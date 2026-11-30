@@ -585,13 +585,13 @@ and runs cmd.exe with `/e:on /v:off`. The generated launcher still applied the
 containing cmd metacharacters: the Windows launcher test exited 255 instead of
 7 and reported `'b' is not recognized`.
 
-The launcher now applies that manual pass only when the bundled cross-spawn has
-no `batchArgument`, keeping 7.0.x working. The lockfile refreshed the in-range
-resolution from 7.0.6 to 7.1.2 without moving the catalog range, removed the
-duplicate 7.0.6 resolution, and the example artifacts were regenerated. The
-existing Windows launcher test fails against 7.1.2 without the gate and passes
-with it, on both 7.0.6 and 7.1.2, which clears the Windows and dedupe failures
-on #314.
+The launcher and the playback test helper now apply that manual pass only when
+the bundled cross-spawn has no `batchArgument`, keeping 7.0.x working. The
+lockfile refreshed the in-range resolution from 7.0.6 to 7.1.2 without moving
+the catalog range, removed the duplicate 7.0.6 resolution, and the example
+artifacts were regenerated. The existing Windows launcher test fails against
+7.1.2 without the gate and passes with it, on both 7.0.6 and 7.1.2, which clears
+the Windows and dedupe failures on #314.
 
 `packages/sdk/src/process.ts` carries its own copy of the older escaping and
 does not consume cross-spawn, so it is unchanged here. Its `%` and `!` handling
