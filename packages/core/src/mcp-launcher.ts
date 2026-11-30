@@ -103,9 +103,14 @@ import escape from "cross-spawn/lib/util/escape.js";
 function run({ cwd, command, args, env }) {
   const options = env === undefined ? { cwd, stdio: "inherit" } : { cwd, stdio: "inherit", env };
   const parsed = spawn._parse(command, args, options);
-  // npm's global shims also forward %*. cross-spawn only double-escapes shims
-  // under node_modules/.bin; apply that protection to other batch files too.
-  if (process.platform === "win32" && /\\.(cmd|bat)$/i.test(parsed.file ?? "")) {
+  // cross-spawn 7.1+ escapes every batch file itself, with quoting that keeps a
+  // forwarded %* literal. Older versions only double-escape shims under
+  // node_modules/.bin, so apply that protection to other batch files too.
+  if (
+    process.platform === "win32" &&
+    typeof escape.batchArgument !== "function" &&
+    /\\.(cmd|bat)$/i.test(parsed.file ?? "")
+  ) {
     const line = [escape.command(normalize(parsed.file)), ...args.map(arg => escape.argument(arg, true))].join(" ");
     parsed.args = ["/d", "/s", "/c", '"' + line + '"'];
   }
