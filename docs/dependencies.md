@@ -574,3 +574,28 @@ The `dependency-policy` job now requires `pnpm dedupe --check --lockfile-only`,
 so a grouped catalog bump that leaves a stale resolution fails the pull request
 instead of only surfacing at the next monthly refresh. The check runs after
 generation, so it prevents the merge rather than the artifact commit.
+
+### cross-spawn 7.1 batch escaping: 2026-11-30
+
+Renovate's npm group (#314) raised `cross-spawn` to 7.1.2 and exposed a
+compatibility bug in the MCP launcher. cross-spawn 7.1.2 detects every `.cmd`
+and `.bat`, escapes its arguments itself through `batchArgument`, neutralizes
+`%`, and runs cmd.exe with `/e:on /v:off`. (The 7.1.0 and 7.1.1 releases had
+detection gaps; the lockfile pins 7.1.2.) The generated launcher still applied
+the 7.0.x double-escape for batch files, so the second pass corrupted arguments
+containing cmd metacharacters: the Windows launcher test exited 255 instead of
+7 and reported `'b' is not recognized`.
+
+The launcher and the playback test helper now apply that manual pass only when
+the cross-spawn they resolve has no `batchArgument`, keeping 7.0.x working. The
+lockfile refreshed the in-range resolution from 7.0.6 to 7.1.2 without moving
+the catalog range, so the second 7.0.6 resolution #314 carries disappears when
+it rebases; the example artifacts were regenerated. The existing Windows
+launcher test fails against 7.1.2 without the gate and passes with it, on both
+7.0.6 and 7.1.2, which clears the Windows and dedupe failures on #314. CI now
+exercises 7.1.2 only; the 7.0.6 path was verified manually, and it keeps its
+existing `%`/`!` and delayed-expansion limits.
+
+`packages/sdk/src/process.ts` carries its own copy of the older escaping and
+does not consume cross-spawn, so it is unchanged here. Its `%` and `!` handling
+is a separate hardening follow-up, not a blocker for the 7.1 refresh.
