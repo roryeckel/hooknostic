@@ -93,8 +93,10 @@ export interface McpLauncherOptions {
 /**
  * Spawn, Windows shim escaping, signal forwarding and exit propagation.
  *
- * The `.cmd`/`.bat` double-escape is load-bearing and was measured, not
- * reasoned: `cross-spawn` applies it only to shims under `node_modules/.bin`.
+ * The `.cmd`/`.bat` double-escape is load-bearing under cross-spawn 7.0.x and
+ * was measured, not reasoned: those versions apply it only to shims under
+ * `node_modules/.bin`. cross-spawn 7.1+ escapes every batch file itself, so the
+ * manual pass is skipped there.
  */
 const LAUNCHER_CORE = `import spawn from "cross-spawn";
 import { spawn as nativeSpawn } from "node:child_process";
