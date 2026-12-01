@@ -18,8 +18,9 @@ import { delimiter, extname, isAbsolute, join } from "node:path";
  * - **It starts on Windows.** Node refuses to spawn a `.cmd`/`.bat` file
  *   directly, and much of what a hook calls is one (`az`, `npx`, npm global
  *   shims). A bare command name is looked up on PATH with PATHEXT, and a batch
- *   file is run through `cmd.exe` with the argument escaping the MCP launcher
- *   uses, which was measured rather than reasoned (see core's mcp-launcher).
+ *   file is run through `cmd.exe` with the argument escaping this module
+ *   implements. It mirrors the 7.0.x strategy the MCP launcher used; cross-spawn
+ *   7.1+ handles batch files differently (see core's mcp-launcher).
  * - **It never throws.** A missing program, a timeout or an abort is a result
  *   with a `failure`, so a hook can degrade to "no effect" without a
  *   try/catch around every call.
@@ -65,7 +66,7 @@ export interface ProcessResult {
   };
 }
 
-/** cmd.exe metacharacters, as cross-spawn escapes them. */
+/** cmd.exe metacharacters, as cross-spawn 7.0.x escaped them. */
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
 
 function escapeCommand(command: string): string {

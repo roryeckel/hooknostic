@@ -586,6 +586,7 @@ const crossSpawn = require("cross-spawn") as {
 const cmdEscape = require("cross-spawn/lib/util/escape.js") as {
   command(value: string): string;
   argument(value: string, doubleEscape: boolean): string;
+  batchArgument?(value: string): string;
 };
 
 /**
@@ -614,8 +615,9 @@ export async function resolveNativeExecutable(
 
 /**
  * Spawn without a shell splitting arguments. On Windows a harness CLI is usually
- * an npm `.cmd` shim, which cross-spawn resolves through cmd.exe; global shims
- * forward `%*` too, so they get the double escape the MCP launcher applies.
+ * an npm `.cmd` shim, which cross-spawn resolves through cmd.exe. cross-spawn 7.1
+ * escapes every batch file itself; older versions only double-escape shims under
+ * `node_modules/.bin`, so those get the double escape the MCP launcher applies.
  */
 export function spawnIntact(
   command: string,
@@ -623,7 +625,11 @@ export function spawnIntact(
   options: SpawnOptions & { stdio: ["pipe", "pipe", "pipe"] },
 ): ChildProcessWithoutNullStreams {
   const parsed = crossSpawn._parse(command, args, options);
-  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(parsed.file ?? "")) {
+  if (
+    process.platform === "win32" &&
+    typeof cmdEscape.batchArgument !== "function" &&
+    /\.(cmd|bat)$/i.test(parsed.file ?? "")
+  ) {
     const line = [cmdEscape.command(normalize(parsed.file!)), ...args.map((arg) => cmdEscape.argument(arg, true))].join(
       " ",
     );

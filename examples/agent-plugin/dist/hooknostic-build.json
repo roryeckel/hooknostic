@@ -15,7 +15,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:8cafedce42a46a1d6a8ed4fc42248db6af83a11ebc489dc323c0738efd15d8d6",
+        "contentDigest": "sha256:e26aba087403655ce6b8d902567ea3c21325d3c087de0869a4590220eca01d76",
         "copiedFileCount": 3,
         "components": {
           "agent-plugin.manifest": {
@@ -63,7 +63,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:12a11763cd642fe508251b6a7a7f9de80f599637e8929222135edfd2a82af500",
+        "contentDigest": "sha256:ed3acb21560a0c3cd27cce94b888a4608f99471fdbf76d6f25f0a6cc5ac67d18",
         "copiedFileCount": 3,
         "directories": [
           ".agents",
@@ -171,7 +171,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:e9cafb7ff06c7b076efd064c870eebf257c675c5d223af2d3a20d8695eda68c8",
+        "contentDigest": "sha256:91e9a2060feb80bba45280b2b237565ecf74057d3b93884bb6fca1369e3eb333",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
@@ -226,7 +226,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:03a8b6c470c4e8a9965e27d020a02205733772abb159a0e8135e70d34a79805c",
+        "contentDigest": "sha256:f06856b5eb1828b87875c6dcc69b2b72140b9bc8ae98ad525977b96901c75bf9",
         "copiedFileCount": 5,
         "directories": [
           "package/.agents",
@@ -282,7 +282,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:25c436b8da85a7580b69b3ec0ba5c282fa979f48998cf6226f693c4ad5094600",
+        "contentDigest": "sha256:dfeb5f1b40afe0ba90b85eee0c86759fde3d81a1da4a32fdd9285d28c03a463d",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
