@@ -223,7 +223,7 @@ catalogs:
       specifier: ^3.3.1
       version: 3.3.1
     minimatch:
-      specifier: ^11.0.9
+      specifier: ^11.0.10
       version: 11.0.10
     node-pty:
       specifier: ^1.1.0
@@ -232,8 +232,8 @@ catalogs:
       specifier: ^14.0.0
       version: 14.0.0
     prettier:
-      specifier: ^3.10.1
-      version: 3.10.1
+      specifier: ^3.10.2
+      version: 3.10.2
     toml-eslint-parser:
       specifier: ^1.0.3
       version: 1.0.3
@@ -293,7 +293,7 @@ importers:
         version: 14.0.0(eslint@10.16.0)
       prettier:
         specifier: 'catalog:'
-        version: 3.10.1
+        version: 3.10.2
       semver:
         specifier: catalog:semver-tooling
         version: 7.8.6
@@ -1549,8 +1549,8 @@ packages:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
     engines: {node: '>= 0.8.0'}
 
-  prettier@3.10.1:
-    resolution: {integrity: sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==}
+  prettier@3.10.2:
+    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -2523,7 +2523,7 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  prettier@3.10.1: {}
+  prettier@3.10.2: {}
 
   proc-log@7.0.0: {}
 
