@@ -181,7 +181,20 @@ const SHAPES = {
   },
 };
 
-const LATE_REJECTION = `setTimeout(() => Promise.reject(new Error("late")), 10);`;
+/**
+ * A config prelude that runs `late` once the config's load window has
+ * closed, while the command still runs. The window ends on a zero-delay
+ * timer it starts as the import resolves, and Node runs zero-delay timers in
+ * the order they started: the first one here, started while the config
+ * loads, runs inside the window, and the second, started from the first,
+ * after it. A delay counted from the load is no such point: on a stalled
+ * runner it ends inside the window, failing the load instead. `late` runs
+ * in an async function, so a throw from it is an unhandled rejection.
+ */
+const afterLoad = (late: string): string =>
+  `(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => setTimeout(r, 0)); ${late} })();`;
+
+const LATE_REJECTION = afterLoad(`Promise.reject(new Error("late"));`);
 
 describe("a failure while the config or hook source loads", () => {
   it(
@@ -401,10 +414,7 @@ describe("a failure after the config or hook source loaded", () => {
   });
 
   it("cannot end the command early with an exit of its own", async () => {
-    const result = await run(
-      ["recover"],
-      atLoad("config", `(async () => { await new Promise((r) => setTimeout(r, 10)); process.exit(4); })();`),
-    );
+    const result = await run(["recover"], atLoad("config", afterLoad("process.exit(4);")));
 
     expect(result.status).toBe(2);
     expect(result.lines).toContain("recover succeeded.");
