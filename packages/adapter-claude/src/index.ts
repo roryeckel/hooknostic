@@ -22,6 +22,7 @@ import { claudeCapabilityProfiles } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { claudeAgentPluginProjector } from "./project-agent-plugin.js";
 import { claudeSkillPolicy } from "./skill-policy.js";
+import { claudeNativeStandIn } from "./standin.js";
 import {
   classifyClaudeTool,
   CLAUDE_FILE_SHAPES,
@@ -200,6 +201,7 @@ export function claudeAdapter(): HarnessAdapter {
       },
       apply: applyClaude,
       validateEffect: validateClaudeEffect,
+      nativeStandIn: claudeNativeStandIn,
     },
   };
 }

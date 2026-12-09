@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { claudeHarness } from "@hooknostic/adapter-claude";
+import { CLAUDE_UPDATED_TOOL_OUTPUT_SINCE, claudeHarness } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE, codexHarness } from "@hooknostic/adapter-codex";
 import { opencodeHarness } from "@hooknostic/adapter-opencode";
 import {
@@ -145,6 +145,67 @@ const toolBefore = (nativeName: string, input: Record<string, unknown>) => ({
 });
 
 describe("hooknostic dispatch", () => {
+  it("replaces Claude output for a portable event that carries no native payload", async () => {
+    // Review finding: validation and the native reply read event.raw, which a
+    // portable event leaves null, so valid Bash and MCP string replacements
+    // were refused with HN401. The adapter's stand-in, from the canonical tool
+    // name and the output as it was before dispatch, takes raw's place.
+    const dir = await project(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+export default definePlugin({ name: "redact", hooks: [
+  hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+    run() { return replaceOutput("[redacted]"); } }),
+  hook("tool.after", { id: "again", capabilities: { "output.replace": "required" },
+    run(event) { return event.tool.nativeName === "Bash" ? replaceOutput("[again]") : undefined; } }),
+  hook("tool.after", { id: "raw", capabilities: { "context.add": "required" },
+    run(event) { return addContext("raw " + JSON.stringify(event.raw)); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: `>=${CLAUDE_UPDATED_TOOL_OUTPUT_SINCE} <3`,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const toolAfter = (nativeName: string, output: unknown) => ({
+      event: "tool.after",
+      session: { id: "s" },
+      tool: { nativeName, input: {} },
+      output,
+    });
+    const [bash, mcp] = await dispatched(dir, "claude", [
+      toolAfter("Bash", { stdout: "secret", stderr: "", interrupted: false, isImage: false }),
+      toolAfter("mcp__vault__read", [{ type: "text", text: "secret" }]),
+    ]);
+    // The second Bash replacement is checked against the original Bash result,
+    // not the string the first one left in the event.
+    // The stand-in is the checks' and the reply's; the hooks still see raw null.
+    expect(bash!.errors).toEqual([]);
+    expect(bash!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: "raw null",
+          updatedToolOutput: { stdout: "[again]", stderr: "", interrupted: false, isImage: false },
+        },
+      },
+    });
+    expect(mcp!.errors).toEqual([]);
+    expect(mcp!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: "raw null",
+          updatedToolOutput: "[redacted]",
+        },
+      },
+    });
+  });
+
   it("refuses a Claude Monitor replacement that switches its source, as the shim does", async () => {
     // A WebSocket watch is not a shell call, so a kind-shell guard is not
     // selected for it; turning it into a command must not slip past that guard.

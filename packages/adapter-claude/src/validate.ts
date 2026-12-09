@@ -4,8 +4,10 @@ import { encodeClaudeToolOutput } from "./output.js";
 
 /**
  * An output replacement Claude cannot take, refused before it applies. The
- * encoding is the one apply uses, from the untouched native payload, so a
- * value it would not send never becomes the event's output for later handlers
+ * encoding is the one apply uses, from the untouched native payload (for a
+ * portable event that carries none, `hooknostic dispatch` passes the
+ * adapter's stand-in, `claudeNativeStandIn`, built before dispatch, in raw's
+ * place), so a value it would not send never becomes the event's output for later handlers
  * and never displaces an earlier replacement that can be sent. Under
  * onHookError "block" this still cannot make a redaction fail closed:
  * tool.after has no portable block, so the original output reaches the model

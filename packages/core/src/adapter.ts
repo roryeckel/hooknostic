@@ -295,6 +295,14 @@ export interface RuntimeAdapter {
    * Checks requiring a live native object remain in the shim.
    */
   validateEffect?(effect: Effect, event: HookEvent): string | undefined;
+  /**
+   * The native payload a portable event stands for when it carries none
+   * (`hooknostic dispatch` leaves `raw` null): built once from the event before
+   * dispatch, so it holds the tool's original input and output, and given to
+   * validateEffect (as the event's `raw`) and apply in the payload's place.
+   * Hooks never see it. Absent, both receive `raw` as it is.
+   */
+  nativeStandIn?(event: HookEvent): unknown;
 }
 
 /** Build-time inputs for generating a target's shim entry module source. */
