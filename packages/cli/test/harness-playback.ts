@@ -114,8 +114,13 @@ function targetFor(adapter: HarnessAdapter, output: string, override: PlaybackTa
   };
 }
 
-export function observedEvents(adapter: HarnessAdapter): HookEventName[] {
-  const target = targetFor(adapter, ".");
+/**
+ * Events whose `observe` cell resolves for the build: the adapter's
+ * referenceVersion, or the version an artifact is built for, where a newer
+ * profile can observe more (Codex's model.request.before from 0.171.0).
+ */
+export function observedEvents(adapter: HarnessAdapter, version?: string): HookEventName[] {
+  const target = targetFor(adapter, ".", version === undefined ? {} : { version });
   const resolved = adapter.capabilities(target);
   if (resolved.matrix === undefined || resolved.diagnostics.length > 0) {
     throw new Error(
@@ -397,13 +402,14 @@ export async function buildPlaybackArtifact(
     throw new Error(`${adapter.id}: playback requires a generated shim entry and aliases`);
   }
 
-  const events = observedEvents(adapter);
+  const events = observedEvents(adapter, override.version);
   const contextAdd = contextAddEvents(adapter);
   const target = targetFor(adapter, artifactDir, override);
   const resolution = adapter.capabilities(target);
   const fields = (
     [
       "prompt.before.correlation.turnId",
+      "model.request.before.correlation.turnId",
       "turn.stop.lastMessage",
       "turn.stop.correlation.turnId",
       "agent.stop.lastMessage",

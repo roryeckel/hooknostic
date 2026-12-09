@@ -82,3 +82,15 @@ file-watcher). The test is whether the *moment* is universal, not whether the *h
   answer; `shim.test.ts` pins the in-place behaviour with a mutation-verified test.
 - `chat.params` is now documented as *not* a context channel, in the OpenCode profile
   rationale, so the next person does not rediscover it the expensive way.
+
+## Amendment — 2026-12-09: Codex exposes the moment, for observation only
+
+Codex 0.164.0 added `PreModelRequest`, the hook this decision anticipated. From 0.171.0
+it runs before every model request attempt, the auto-compaction request included, so
+the Codex profile for those builds rates `model.request.before.observe` **exact**
+(`.capture/codex-model-request`). Its output is diagnostic: `additionalContext` and
+every control field are ignored, so `model.request.before.context.add` is stated
+**unsupported** there, and the two-hook pattern above still holds for injection on
+Codex. 0.164.0 to 0.170.x run the hook around sampling requests but not the compaction
+request, so they get no cell. Its companion `PostModelRequest` reports a request's
+outcome; no portable event names a model response, so the decoder declines it.

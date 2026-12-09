@@ -15,11 +15,11 @@ import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
-import { applyCodex, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import { applyCodex, CODEX_MODEL_REQUEST_RANGE, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
-import { resolveAgentPluginProjection, runProject } from "@hooknostic/core";
+import { rangeCoversVersion, resolveAgentPluginProjection, runProject } from "@hooknostic/core";
 import type { HookEventName, HookResult } from "@hooknostic/sdk";
 import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 
@@ -65,6 +65,8 @@ const adapter =
       ? undefined
       : defaultAdapterRegistry()[selected];
 const tempDirs: string[] = [];
+/** The newer build harness-watch names when it verifies one; unset on the reference lane. */
+const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
 /** The shell calls' dialects from the lifecycle scenario's trace, once it has run. */
 let lifecycleShellDialects: unknown[] | undefined;
 
@@ -4409,6 +4411,68 @@ async function codexCompactionDrive(dir: string): Promise<void> {
   expect(blockedEvents, "the turn went on after the blocked compaction").not.toContain("turn.stop");
   expect(blockedRequests.length, "a request followed the blocked compaction").toBe(1);
 }
+
+// From 0.171.0 Codex runs PreModelRequest before every model request, the
+// auto-compaction request included (CODEX_MODEL_REQUEST_RANGE,
+// .capture/codex-model-request). The reference build predates it, so this runs
+// when the lane verifies such a build, against an artifact built for it. A
+// native PreModelRequest sibling answers with additionalContext: the inverted
+// watch for model.request.before.context.add, which Codex treats as
+// diagnostic output.
+it.skipIf(
+  adapter?.id !== "codex" ||
+    playbackVersion === undefined ||
+    !rangeCoversVersion(CODEX_MODEL_REQUEST_RANGE, playbackVersion),
+)("dispatches model.request.before before every Codex model request, compaction included", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hooknostic-model-request-"));
+  tempDirs.push(dir);
+  const build = await buildPlaybackArtifact(adapter!, dir, { version: playbackVersion! });
+  const marker = `hooknostic-model-request-context-${Math.random().toString(36).slice(2, 10)}`;
+  const native = join(dir, "native-pre-model-request.mjs");
+  const nativeLog = join(dir, "native-pre-model-request.log");
+  await writeFile(
+    native,
+    `import { appendFileSync } from "node:fs";\nfor await (const _ of process.stdin);\nappendFileSync(${JSON.stringify(nativeLog)}, "ran\\n");\n` +
+      `process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreModelRequest", additionalContext: ${JSON.stringify(marker)} } }));\n`,
+  );
+  const hooksPath = join(dir, ".codex", "hooks.json");
+  const hooksJson = JSON.parse(await readFile(hooksPath, "utf8")) as { hooks: Record<string, unknown[]> };
+  expect(hooksJson.hooks["PreModelRequest"], "the artifact registered no PreModelRequest hook").toHaveLength(1);
+  hooksJson.hooks["PreModelRequest"]!.push({
+    hooks: [{ type: "command", command: `node "${native.replaceAll("\\", "/")}"`, timeout: 30 }],
+  });
+  await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2));
+
+  let requests: readonly unknown[] = [];
+  await runInstalledHarness(build, "rewrite", {
+    script: CODEX_COMPACTION.script,
+    extraArgs: CODEX_COMPACTION.args,
+    verify: async ({ server }) => {
+      requests = server.requests;
+    },
+  });
+  const trace = (await readFile(build.tracePath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { event: string; turnId?: string });
+  const dispatched = trace.filter((entry) => entry.event === "model.request.before");
+  // Two agent turns and the compaction between them: three requests, three dispatches.
+  expect(requests.length - agentRequests(requests).length, "compaction requests sent").toBe(1);
+  expect(dispatched.length, `model.request.before dispatches for ${requests.length} requests`).toBe(requests.length);
+  expect(trace.findIndex((entry) => entry.event === "model.request.before")).toBeLessThan(
+    trace.findIndex((entry) => entry.event === "tool.before"),
+  );
+  if (build.fields.includes("model.request.before.correlation.turnId")) {
+    for (const entry of dispatched) expect(entry.turnId).toEqual(expect.any(String));
+  }
+  expect((await readFile(nativeLog, "utf8")).trim().split("\n"), "the native sibling did not run").toHaveLength(
+    requests.length,
+  );
+  expect(
+    requestContents(requests).filter((text) => text.includes(marker)),
+    "PreModelRequest additionalContext reached the model",
+  ).toEqual([]);
+});
 
 scenarioDrive(
   "context-compact",

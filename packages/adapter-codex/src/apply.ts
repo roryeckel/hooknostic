@@ -5,6 +5,7 @@ const NATIVE_EVENT: Record<string, string> = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
   "prompt.before": "UserPromptSubmit",
+  "model.request.before": "PreModelRequest",
   "tool.before": "PreToolUse",
   "tool.after": "PostToolUse",
   "permission.request": "PermissionRequest",
@@ -25,6 +26,11 @@ export function applyCodex(
   _nativeEvent: unknown,
   _invocation: InvocationContext,
 ): Promise<NativeHookResult> {
+  // PreModelRequest output is diagnostic: no field of it changes the request
+  // or the model's context (.capture/codex-model-request), so nothing is
+  // written. The profile rates only observe; any other effect is refused by
+  // capability analysis before it gets here.
+  if (result.event === "model.request.before") return Promise.resolve({ exitCode: 0 });
   const context = result.effects
     .filter((e) => e.effect.kind === "addContext")
     .map((e) => (e.effect as { context: string }).context);

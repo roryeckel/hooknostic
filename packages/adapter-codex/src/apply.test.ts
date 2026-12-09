@@ -200,6 +200,18 @@ describe("applyCodex", () => {
     expect(native).toEqual({ exitCode: 0, body: { continue: false, stopReason: "keep the full history" } });
   });
 
+  it("writes nothing for model.request.before, whose output Codex treats as diagnostic", async () => {
+    const native = await applyCodex(
+      result({
+        event: "model.request.before",
+        effects: [{ hookId: "ctx", effect: { kind: "addContext", context: "never delivered" } }],
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native).toEqual({ exitCode: 0 });
+  });
+
   it("emits no systemMessage on the stop family, which discards it", async () => {
     const native = await applyCodex(
       result({ event: "turn.stop", effects: [{ hookId: "a", effect: { kind: "notify", message: "x" } }] }),

@@ -41,11 +41,15 @@ export const CODEX_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
   "agent.start": "SubagentStart",
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop",
-  // Neither event exists on Codex; capability analysis rejects a hook on them
-  // first (HN202). Mapped explicitly rather than omitted so the Record stays
-  // total and a future SDK event cannot be forgotten here silently.
+  // Before every model request from 0.171.0 (CODEX_MODEL_REQUEST_RANGE); a
+  // target reaching back before that is rejected by capability analysis first
+  // (HN202). The entry carries only type, command and timeout: 0.173.0 refuses
+  // an onFailure: block handler on this event at load (.capture/codex-model-request).
+  "model.request.before": "PreModelRequest",
+  // No such event on Codex; capability analysis rejects a hook on it first
+  // (HN202). Mapped explicitly rather than omitted so the Record stays total
+  // and a future SDK event cannot be forgotten here silently.
   "tool.error": undefined,
-  "model.request.before": undefined,
 };
 
 const RUNTIME_PATH = ".codex/hooknostic/hooknostic.mjs";

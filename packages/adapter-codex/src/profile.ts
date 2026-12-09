@@ -8,6 +8,17 @@ const NOTIFY_ACCEPTED_AND_DISCARDED =
   'systemMessage is accepted by the stop.command.output / subagent-stop.command.output wire schemas -- a live 0.148.0 run validates cleanly and logs "Stop Completed" -- but 0.148.0 has no rendering path for it and the message appears nowhere. Accepted-and-discarded is not support: claiming it would make a portable hook lose every notice on this target, silently.';
 
 /**
+ * The builds whose PreModelRequest runs before every model request, the
+ * auto-compaction request included: 0.171.0 is the first (0.170.0 sent that
+ * request with no hook around it; .capture/codex-model-request). The earlier
+ * builds with the event (0.164.0 to 0.170.x) stay in the legacy profile, where
+ * model.request.before is absent.
+ */
+export const CODEX_MODEL_REQUEST_RANGE = ">=0.171 <1";
+/** Every build before {@link CODEX_MODEL_REQUEST_RANGE} that the adapter covers. */
+export const CODEX_LEGACY_RANGE = ">=0.140 <0.171";
+
+/**
  * Shared by every context cell. Source-read, not live-probed: the spill is in
  * codex-rs hooks/src/output_spill.rs at every tag from 0.148.0 to 0.174.0.
  */
@@ -28,6 +39,182 @@ const COMPACT_BEFORE_BLOCK: NonNullable<CapabilityProfile["matrix"]["context.com
     "PreCompact {continue: false} skips the compaction -- the compaction request is never sent and PostCompact never runs -- but it also interrupts the turn: no further model request, no Stop, and codex exec exits 1. Observed on auto-compaction over the loopback model on 0.148.0, 0.164.0, 0.165.0, 0.170.0, 0.171.0 and 0.175.0 (.capture/codex-model-request); a manual /compact was not driven.",
 };
 
+const CODEX_NOTES: string[] = [
+  "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
+  // Source-read 2026-12-08; there is no ValidationMethod for source, so
+  // these stay notes rather than validatedOn records.
+  "openai/codex#64000 (rust-v0.174.0, not in 0.173.0): SessionEnd skipped for a child thread that inherits the root session id",
+  "openai/codex#54619 (rust-v0.164.0, not in 0.163.0): plugin hook approval bound to plugin contents (trusted_content_hash)",
+  "codex-rs hooks/src/output_spill.rs (rust-v0.148.0 through rust-v0.174.0): additionalContext over ~2,500 tokens spilled to a temp file",
+  "openai/codex#40511 (rust-v0.150.0, not in 0.149.0): a vendor-only Interrupt hook event for interrupted turns, not generated or decoded here",
+];
+
+// Optional event fields (ADR-0027): exactly what the fixtures in
+// fixtures/codex/0.148 carry, captured or schema-derived as its README
+// records per fixture. turn_id is absent from SessionStart and SessionEnd,
+// and the PermissionRequest payload (captured since 2026-12-08) has no
+// tool_use_id.
+const CODEX_FIELDS: CapabilityProfile["fields"] = {
+  "session.start.how": { level: "exact" },
+  "session.end.reason": { level: "exact" },
+  "prompt.before.correlation.turnId": { level: "exact" },
+  "tool.before.correlation.turnId": { level: "exact" },
+  "tool.before.correlation.toolCallId": { level: "exact" },
+  "tool.after.correlation.turnId": { level: "exact" },
+  "tool.after.correlation.toolCallId": { level: "exact" },
+  "permission.request.correlation.turnId": { level: "exact" },
+  "context.compact.before.trigger": { level: "exact" },
+  "context.compact.before.correlation.turnId": { level: "exact" },
+  "context.compact.after.correlation.turnId": { level: "exact" },
+  "agent.start.agent.id": { level: "exact" },
+  "agent.start.agent.type": { level: "exact" },
+  "agent.start.correlation.turnId": { level: "exact" },
+  "agent.start.correlation.agentId": { level: "exact" },
+  "agent.stop.agent.id": { level: "exact" },
+  "agent.stop.agent.type": { level: "exact" },
+  "agent.stop.lastMessage": { level: "exact" },
+  "agent.stop.correlation.turnId": { level: "exact" },
+  "agent.stop.correlation.agentId": { level: "exact" },
+  "turn.stop.lastMessage": { level: "exact" },
+  "turn.stop.correlation.turnId": { level: "exact" },
+};
+
+const CODEX_MATRIX: CapabilityProfile["matrix"] = {
+  "session.start.observe": { level: "exact" },
+  "session.start.context.add": { level: "exact", rationale: CONTEXT_SPILL },
+  "session.start.notify": {
+    level: "approximate",
+    rationale:
+      "systemMessage on SessionStart renders in the interactive TUI for every source and reached no model request, but codex exec, plain or --json, shows it nowhere. The TUI dispatches SessionStart with the first submitted prompt, so the notice appears then, not when the session opens (.capture/codex-session-start).",
+  },
+
+  "session.end.observe": {
+    level: "exact",
+    rationale:
+      "Before 0.174.0 a hosted child thread that inherits the root's session id without a subagent session source could " +
+      "fire SessionEnd when it shut down, while the root session was still running; 0.174.0 skips SessionEnd for any thread " +
+      "whose id differs from the session id (upstream openai/codex#64000). Read from the upstream change, not reproduced here.",
+  },
+
+  "prompt.before.observe": { level: "exact" },
+  "prompt.before.block": { level: "exact" },
+  "prompt.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
+
+  // model.request.before is absent here: before 0.164.0 Codex has no hook at
+  // the model request, and 0.164.0 to 0.170.x run PreModelRequest around
+  // sampling requests but not the compaction request. The profile for
+  // CODEX_MODEL_REQUEST_RANGE rates it. Capability analysis rejects a hook on
+  // it first (HN202) for a target reaching back before that range.
+
+  "tool.before.observe": {
+    level: "exact",
+    rationale:
+      "tool-path coverage, not a security boundary: hosted tools (e.g. web_search) bypass hooks and write_stdin does not re-trigger PreToolUse. " +
+      "Under Code Mode (tool_mode code_mode_only, which the gpt-5.6 catalog models carry) the model's exec script never reaches a hook; " +
+      "each tool call the script makes does, one by one (observed on 0.156.1, .capture/codex-code-mode). An apply_patch heredoc run " +
+      "through the shell, which Codex intercepts and applies itself, reached PreToolUse only as that shell call on 0.174.0, and " +
+      "also as apply_patch on 0.175.0 (.capture/codex-tool-cwd).",
+  },
+  "tool.before.block": {
+    level: "exact",
+    rationale:
+      "Code Mode does not route around it: a nested tools.exec_command reaches PreToolUse as Bash/{command}, is selected by the " +
+      "generated shell matcher, and a deny stops it (payload captured, dispatch and deny verified live on 0.156.1, " +
+      ".capture/codex-code-mode). The exec " +
+      "script has no filesystem, process, or network API of its own (codex-rs source), so its side effects all pass through such calls.",
+  },
+  // The wire schema lists "ask", but the output parser rejects it
+  // (upstream unsupported_permission_decision_fails_open). apply.ts keeps
+  // the encoding as defensive wire, as with updatedMCPToolOutput; the
+  // tool-before-approval playback drive is the inverted watch.
+  "tool.before.requestApproval": {
+    level: "unsupported",
+    rationale:
+      'the hook engine rejects permissionDecision "ask": the hook run is marked failed ("PreToolUse hook returned ' +
+      'unsupported permissionDecision:ask"), no approval prompt appears, and the tool call runs as if the hook had ' +
+      "not answered. Observed by effect on 0.148.0, 0.174.0 and 0.175.0, in codex exec and the interactive TUI " +
+      "(.capture/codex-hook-ask), and pinned by upstream codex-rs unsupported_permission_decision_fails_open. Use " +
+      "block where a call must not run unreviewed.",
+  },
+  "tool.before.input.replace": {
+    level: "exact",
+    rationale:
+      'vendor protocol requires permissionDecision "allow" alongside updatedInput, so a rewrite also resolves the permission decision.',
+  },
+  "tool.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
+
+  "tool.after.observe": {
+    level: "exact",
+    rationale:
+      "An apply_patch heredoc run through the shell, which Codex intercepts and applies itself, dispatched no PostToolUse on " +
+      "0.174.0; 0.175.0 dispatches it as apply_patch, not as the shell call (.capture/codex-tool-cwd).",
+  },
+  // The output parser strictly rejects updatedMCPToolOutput from a
+  // PostToolUse hook (fails open, run status Failed; captured live on
+  // 0.151.0 and pinned by upstream's own
+  // unsupported_updated_mcp_tool_output_fails_open test). The
+  // updatedMCPToolOutput encoding stays in apply.ts as defensive wire
+  // correctness, but no hook can deliver an output replacement here.
+  // The output parser strictly rejects updatedMCPToolOutput from a
+  // PostToolUse hook (fails open, run status Failed; captured live on
+  // 0.151.0 and pinned by upstream's own
+  // unsupported_updated_mcp_tool_output_fails_open test). The
+  // updatedMCPToolOutput encoding stays in apply.ts as defensive wire
+  // correctness, but no hook can deliver an output replacement here; the
+  // mcp-stdio playback drive is the inverted watch. The MCP connector
+  // path (not hooks) is the only output-replacement surface upstream.
+  "tool.after.output.replace": {
+    level: "unsupported",
+    rationale:
+      "the hook engine strictly rejects updatedMCPToolOutput from a PostToolUse hook " +
+      '(fails open: run logs "PostToolUse hook returned unsupported updatedMCPToolOutput", ' +
+      "status Failed; captured live on 0.151.0, .capture/codex-tools, and pinned by upstream " +
+      "codex-rs unsupported_updated_mcp_tool_output_fails_open). Only additionalContext is " +
+      "honoured on this event; the MCP connector path is the only output-replacement surface.",
+  },
+  "tool.after.blockContinuation": { level: "exact" },
+  "tool.after.context.add": { level: "exact", rationale: CONTEXT_SPILL },
+
+  // No PostToolUseFailure equivalent in 0.148.0 → tool.error unsupported.
+
+  "permission.request.observe": { level: "exact" },
+  "permission.request.block": {
+    level: "exact",
+    rationale: 'hookSpecificOutput.decision.behavior "deny" with message.',
+  },
+  // PermissionRequest output wire has no additionalContext channel.
+
+  "context.compact.before.observe": { level: "exact" },
+  // The pre-compact output wire has no decision field; `continue: false`
+  // skips the compaction and interrupts the turn with it. This used to read
+  // "halts the turn rather than the compaction", which the probe disproved
+  // on 0.148.0 itself.
+  "context.compact.before.block": COMPACT_BEFORE_BLOCK,
+
+  "context.compact.after.observe": { level: "exact" },
+
+  "agent.start.observe": { level: "exact" },
+
+  "agent.stop.observe": { level: "exact" },
+  "agent.stop.prevent": { level: "exact" },
+
+  "turn.stop.observe": { level: "exact" },
+  "turn.stop.prevent": { level: "exact" },
+
+  // Stated explicitly rather than left absent. Absent would resolve to the
+  // same level, but `hooknostic inspect` can only print a rationale that
+  // belongs to an entry -- and "we checked, and it does not work" is worth
+  // more to a user than silence.
+  "turn.stop.notify": {
+    level: "unsupported",
+    rationale: NOTIFY_ACCEPTED_AND_DISCARDED,
+  },
+  "agent.stop.notify": {
+    level: "unsupported",
+    rationale: NOTIFY_ACCEPTED_AND_DISCARDED,
+  },
+};
+
 /**
  * Codex CLI capability data. Where docs and the binary disagreed, the binary
  * won (e.g. `permissionDecision` uses "ask", not an escalate variant) -- and
@@ -42,7 +229,7 @@ const COMPACT_BEFORE_BLOCK: NonNullable<CapabilityProfile["matrix"]["context.com
  */
 export const codexCapabilityProfiles: CapabilityProfile[] = [
   {
-    range: ">=0.140 <1",
+    range: CODEX_LEGACY_RANGE,
     source: {
       date: "2026-08-29",
       validatedOn: [
@@ -200,19 +387,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "Windows host, Code Mode deny drives with a 2s native timeout failed open in 2 of 15 (hook timed out after 2s, command ran) " +
             "while the hook's own code took at most 264ms; with 11s, 0 of 15. codex exec prints only 'hook: <Event> Failed', with no cause.",
         },
-        // scheduled-playback: at most one rolling live-probe record, rewritten
-        // in place by scripts/record-playback-validation.mjs (harness-watch
-        // workflow). Git history is the audit trail; see ADR-0009 and
-        // .capture/harness-playback/README.md. Keep field order stable.
-        // scheduled-playback:begin
-        {
-          version: "0.174.0",
-          date: "2026-12-07",
-          method: "live-probe",
-          artifact: ".capture/harness-playback",
-          what: "scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified",
-        },
-        // scheduled-playback:end
         {
           version: "0.156.1",
           date: "2026-10-04",
@@ -260,15 +434,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             'permissionDecision:ask". A deny control blocked the same call. tool.before.requestApproval is unsupported.',
         },
         {
-          version: "0.174.0",
-          date: "2026-12-08",
-          method: "live-probe",
-          artifact: ".capture/codex-hook-ask",
-          what:
-            'The same "ask" probe on 0.174.0, exec and TUI: identical outcome -- no prompt, the call ran, the hook run failed with ' +
-            '"PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
-        },
-        {
           version: "0.165.0",
           date: "2026-12-08",
           method: "live-probe",
@@ -285,6 +450,57 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           what:
             "The same call's PreToolUse and PostToolUse cwd named the call's workdir, not the session's directory (SessionStart, " +
             "UserPromptSubmit and Stop still did); no key was added, so session.cwd on a tool event is the call's directory from here.",
+        },
+        {
+          version: "0.148.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what:
+            "permission-request, captured in the interactive TUI when an escalation request drew Codex's own approval prompt " +
+            "(.capture/codex-hook-ask, native control): tool_input carries the justification as description beside command, " +
+            "there is no tool_use_id, and cwd is the session's directory. Replaces the schema-derived payload.",
+        },
+        {
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-model-request",
+          what:
+            "PreCompact on auto-compaction over the loopback model (one response reporting usage above model_auto_compact_token_limit): " +
+            "{continue: false} kept the compaction request from being sent and PostCompact from running, interrupted the turn before any " +
+            "further request or Stop, and codex exec exited 1; answered {}, the compaction ran. The same on 0.164.0, 0.165.0 and 0.170.0.",
+        },
+        {
+          version: "0.164.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-model-request",
+          what:
+            "PreModelRequest/PostModelRequest over the loopback model: one pair around each sampling attempt, a failed attempt and its " +
+            "retry each getting one; a matcher was ignored; Pre or Post answering block, continue:false, additionalContext or systemMessage, " +
+            "or exiting 2, changed no request. The auto-compaction request ran with no pair around it, as on 0.165.0, 0.166.0, 0.169.0 and " +
+            "0.170.0, and the payload had no kind, attempt_number, request_id or thread_id; so model.request.before stays absent here.",
+        },
+      ],
+      notes: CODEX_NOTES,
+    },
+    fields: CODEX_FIELDS,
+    matrix: CODEX_MATRIX,
+  },
+  {
+    range: CODEX_MODEL_REQUEST_RANGE,
+    source: {
+      date: "2026-12-09",
+      validatedOn: [
+        {
+          version: "0.174.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-hook-ask",
+          what:
+            'The same "ask" probe on 0.174.0, exec and TUI: identical outcome -- no prompt, the call ran, the hook run failed with ' +
+            '"PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
         },
         {
           version: "0.174.0",
@@ -336,16 +552,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "policy assertion applies from this build.",
         },
         {
-          version: "0.148.0",
-          date: "2026-12-08",
-          method: "captured",
-          artifact: "fixtures/codex/0.148",
-          what:
-            "permission-request, captured in the interactive TUI when an escalation request drew Codex's own approval prompt " +
-            "(.capture/codex-hook-ask, native control): tool_input carries the justification as description beside command, " +
-            "there is no tool_use_id, and cwd is the session's directory. Replaces the schema-derived payload.",
-        },
-        {
           version: "0.174.0",
           date: "2026-12-08",
           method: "captured",
@@ -355,188 +561,74 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd.",
         },
         {
-          version: "0.148.0",
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.171",
+          what:
+            "PreModelRequest and PostModelRequest payloads over the loopback model (.capture/codex-model-request): one pair around each " +
+            "request attempt, sampling and auto-compaction alike (kind sampling / foreground_compaction), a failed attempt's retry with " +
+            "the same request_id and attempt_number 2; fixtures pre-model-request-*, post-model-request.",
+        },
+        {
+          version: "0.171.0",
           date: "2026-12-09",
           method: "live-probe",
           artifact: ".capture/codex-model-request",
           what:
-            "PreCompact on auto-compaction over the loopback model (one response reporting usage above model_auto_compact_token_limit): " +
-            "{continue: false} kept the compaction request from being sent and PostCompact from running, interrupted the turn before any " +
-            "further request or Stop, and codex exec exited 1; answered {}, the compaction ran. The same on 0.164.0, 0.165.0 and 0.170.0.",
+            "The first build whose PreModelRequest also precedes the auto-compaction request (0.170.0 sent it unhooked) and whose " +
+            "payload carries kind, attempt_number, request_id and thread_id; as on 0.175.0, a matcher was ignored, Pre or Post answering " +
+            "block, continue:false, additionalContext or systemMessage, or exiting 2, changed neither the requests nor the context, and " +
+            "PreCompact {continue: false} skipped the compaction and interrupted the turn.",
         },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-model-request",
+          what:
+            "The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block " +
+            "requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run.",
+        },
+        // scheduled-playback: at most one rolling live-probe record, rewritten
+        // in place by scripts/record-playback-validation.mjs (harness-watch
+        // workflow). Git history is the audit trail; see ADR-0009 and
+        // .capture/harness-playback/README.md. Keep field order stable.
+        // scheduled-playback:begin
+        {
+          version: "0.174.0",
+          date: "2026-12-07",
+          method: "live-probe",
+          artifact: ".capture/harness-playback",
+          what: "scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified",
+        },
+        // scheduled-playback:end
       ],
       notes: [
-        "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
-        // Source-read 2026-12-08; there is no ValidationMethod for source, so
-        // these stay notes rather than validatedOn records.
-        "openai/codex#64000 (rust-v0.174.0, not in 0.173.0): SessionEnd skipped for a child thread that inherits the root session id",
-        "openai/codex#54619 (rust-v0.164.0, not in 0.163.0): plugin hook approval bound to plugin contents (trusted_content_hash)",
-        "codex-rs hooks/src/output_spill.rs (rust-v0.148.0 through rust-v0.174.0): additionalContext over ~2,500 tokens spilled to a temp file",
-        "openai/codex#40511 (rust-v0.150.0, not in 0.149.0): a vendor-only Interrupt hook event for interrupted turns, not generated or decoded here",
+        ...CODEX_NOTES,
+        "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
       ],
     },
-    // Optional event fields (ADR-0027): exactly what the fixtures in
-    // fixtures/codex/0.148 carry, captured or schema-derived as its README
-    // records per fixture. turn_id is absent from SessionStart and SessionEnd,
-    // and the PermissionRequest payload (captured since 2026-12-08) has no
-    // tool_use_id.
     fields: {
-      "session.start.how": { level: "exact" },
-      "session.end.reason": { level: "exact" },
-      "prompt.before.correlation.turnId": { level: "exact" },
-      "tool.before.correlation.turnId": { level: "exact" },
-      "tool.before.correlation.toolCallId": { level: "exact" },
-      "tool.after.correlation.turnId": { level: "exact" },
-      "tool.after.correlation.toolCallId": { level: "exact" },
-      "permission.request.correlation.turnId": { level: "exact" },
-      "context.compact.before.trigger": { level: "exact" },
-      "context.compact.before.correlation.turnId": { level: "exact" },
-      "context.compact.after.correlation.turnId": { level: "exact" },
-      "agent.start.agent.id": { level: "exact" },
-      "agent.start.agent.type": { level: "exact" },
-      "agent.start.correlation.turnId": { level: "exact" },
-      "agent.start.correlation.agentId": { level: "exact" },
-      "agent.stop.agent.id": { level: "exact" },
-      "agent.stop.agent.type": { level: "exact" },
-      "agent.stop.lastMessage": { level: "exact" },
-      "agent.stop.correlation.turnId": { level: "exact" },
-      "agent.stop.correlation.agentId": { level: "exact" },
-      "turn.stop.lastMessage": { level: "exact" },
-      "turn.stop.correlation.turnId": { level: "exact" },
+      ...CODEX_FIELDS,
+      "model.request.before.correlation.turnId": { level: "exact" },
     },
     matrix: {
-      "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact", rationale: CONTEXT_SPILL },
-      "session.start.notify": {
-        level: "approximate",
-        rationale:
-          "systemMessage on SessionStart renders in the interactive TUI for every source and reached no model request, but codex exec, plain or --json, shows it nowhere. The TUI dispatches SessionStart with the first submitted prompt, so the notice appears then, not when the session opens (.capture/codex-session-start).",
-      },
-
-      "session.end.observe": {
+      ...CODEX_MATRIX,
+      "model.request.before.observe": {
         level: "exact",
         rationale:
-          "Before 0.174.0 a hosted child thread that inherits the root's session id without a subagent session source could " +
-          "fire SessionEnd when it shut down, while the root session was still running; 0.174.0 skips SessionEnd for any thread " +
-          "whose id differs from the session id (upstream openai/codex#64000). Read from the upstream change, not reproduced here.",
+          "PreModelRequest runs before every model request attempt, sampling and auto-compaction alike, so a turn with a tool call fires " +
+          "it at least twice and a retried request once per attempt (with one request_id); a matcher is ignored (0.171.0 and 0.175.0, " +
+          ".capture/codex-model-request). Requests a memory-consolidation agent makes run a filtered hook set upstream " +
+          "(openai/codex#55144) and were not driven.",
       },
-
-      "prompt.before.observe": { level: "exact" },
-      "prompt.before.block": { level: "exact" },
-      "prompt.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
-
-      // Codex exposes no per-model-request lifecycle point: no hook sits
-      // between system-prompt assembly and the model request. model.request.before
-      // is therefore absent entirely rather than rated unsupported -- a defined
-      // .observe cell would advertise the event and require a native fixture.
-      // Capability analysis rejects a hook on it first (HN202).
-
-      "tool.before.observe": {
-        level: "exact",
-        rationale:
-          "tool-path coverage, not a security boundary: hosted tools (e.g. web_search) bypass hooks and write_stdin does not re-trigger PreToolUse. " +
-          "Under Code Mode (tool_mode code_mode_only, which the gpt-5.6 catalog models carry) the model's exec script never reaches a hook; " +
-          "each tool call the script makes does, one by one (observed on 0.156.1, .capture/codex-code-mode). An apply_patch heredoc run " +
-          "through the shell, which Codex intercepts and applies itself, reached PreToolUse only as that shell call on 0.174.0, and " +
-          "also as apply_patch on 0.175.0 (.capture/codex-tool-cwd).",
-      },
-      "tool.before.block": {
-        level: "exact",
-        rationale:
-          "Code Mode does not route around it: a nested tools.exec_command reaches PreToolUse as Bash/{command}, is selected by the " +
-          "generated shell matcher, and a deny stops it (payload captured, dispatch and deny verified live on 0.156.1, " +
-          ".capture/codex-code-mode). The exec " +
-          "script has no filesystem, process, or network API of its own (codex-rs source), so its side effects all pass through such calls.",
-      },
-      // The wire schema lists "ask", but the output parser rejects it
-      // (upstream unsupported_permission_decision_fails_open). apply.ts keeps
-      // the encoding as defensive wire, as with updatedMCPToolOutput; the
-      // tool-before-approval playback drive is the inverted watch.
-      "tool.before.requestApproval": {
+      "model.request.before.context.add": {
         level: "unsupported",
         rationale:
-          'the hook engine rejects permissionDecision "ask": the hook run is marked failed ("PreToolUse hook returned ' +
-          'unsupported permissionDecision:ask"), no approval prompt appears, and the tool call runs as if the hook had ' +
-          "not answered. Observed by effect on 0.148.0, 0.174.0 and 0.175.0, in codex exec and the interactive TUI " +
-          "(.capture/codex-hook-ask), and pinned by upstream codex-rs unsupported_permission_decision_fails_open. Use " +
-          "block where a call must not run unreviewed.",
-      },
-      "tool.before.input.replace": {
-        level: "exact",
-        rationale:
-          'vendor protocol requires permissionDecision "allow" alongside updatedInput, so a rewrite also resolves the permission decision.',
-      },
-      "tool.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
-
-      "tool.after.observe": {
-        level: "exact",
-        rationale:
-          "An apply_patch heredoc run through the shell, which Codex intercepts and applies itself, dispatched no PostToolUse on " +
-          "0.174.0; 0.175.0 dispatches it as apply_patch, not as the shell call (.capture/codex-tool-cwd).",
-      },
-      // The output parser strictly rejects updatedMCPToolOutput from a
-      // PostToolUse hook (fails open, run status Failed; captured live on
-      // 0.151.0 and pinned by upstream's own
-      // unsupported_updated_mcp_tool_output_fails_open test). The
-      // updatedMCPToolOutput encoding stays in apply.ts as defensive wire
-      // correctness, but no hook can deliver an output replacement here.
-      // The output parser strictly rejects updatedMCPToolOutput from a
-      // PostToolUse hook (fails open, run status Failed; captured live on
-      // 0.151.0 and pinned by upstream's own
-      // unsupported_updated_mcp_tool_output_fails_open test). The
-      // updatedMCPToolOutput encoding stays in apply.ts as defensive wire
-      // correctness, but no hook can deliver an output replacement here; the
-      // mcp-stdio playback drive is the inverted watch. The MCP connector
-      // path (not hooks) is the only output-replacement surface upstream.
-      "tool.after.output.replace": {
-        level: "unsupported",
-        rationale:
-          "the hook engine strictly rejects updatedMCPToolOutput from a PostToolUse hook " +
-          '(fails open: run logs "PostToolUse hook returned unsupported updatedMCPToolOutput", ' +
-          "status Failed; captured live on 0.151.0, .capture/codex-tools, and pinned by upstream " +
-          "codex-rs unsupported_updated_mcp_tool_output_fails_open). Only additionalContext is " +
-          "honoured on this event; the MCP connector path is the only output-replacement surface.",
-      },
-      "tool.after.blockContinuation": { level: "exact" },
-      "tool.after.context.add": { level: "exact", rationale: CONTEXT_SPILL },
-
-      // No PostToolUseFailure equivalent in 0.148.0 → tool.error unsupported.
-
-      "permission.request.observe": { level: "exact" },
-      "permission.request.block": {
-        level: "exact",
-        rationale: 'hookSpecificOutput.decision.behavior "deny" with message.',
-      },
-      // PermissionRequest output wire has no additionalContext channel.
-
-      "context.compact.before.observe": { level: "exact" },
-      // The pre-compact output wire has no decision field; `continue: false`
-      // skips the compaction and interrupts the turn with it. This used to read
-      // "halts the turn rather than the compaction", which the probe disproved
-      // on 0.148.0 itself.
-      "context.compact.before.block": COMPACT_BEFORE_BLOCK,
-
-      "context.compact.after.observe": { level: "exact" },
-
-      "agent.start.observe": { level: "exact" },
-
-      "agent.stop.observe": { level: "exact" },
-      "agent.stop.prevent": { level: "exact" },
-
-      "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
-
-      // Stated explicitly rather than left absent. Absent would resolve to the
-      // same level, but `hooknostic inspect` can only print a rationale that
-      // belongs to an entry -- and "we checked, and it does not work" is worth
-      // more to a user than silence.
-      "turn.stop.notify": {
-        level: "unsupported",
-        rationale: NOTIFY_ACCEPTED_AND_DISCARDED,
-      },
-      "agent.stop.notify": {
-        level: "unsupported",
-        rationale: NOTIFY_ACCEPTED_AND_DISCARDED,
+          "PreModelRequest output is diagnostic: additionalContext, a decision block, continue:false, a systemMessage or exit 2 changed " +
+          "neither the request nor the model's context (0.171.0 and 0.175.0, .capture/codex-model-request). session.start.context.add " +
+          "and prompt.before.context.add are Codex's model-context channels.",
       },
     },
   },
