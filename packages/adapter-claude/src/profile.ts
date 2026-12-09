@@ -277,6 +277,13 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "A hook matched Bash alone behaves as one matched Bash and PowerShell: it received a Monitor command as a Bash-named copy, its deny held and its rewrite was ignored. Matched Bash and Monitor, it received Monitor's own input.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-auto-mode-rewrite",
+          what: "One interactive auto-mode session on the real API (Haiku 5.5, direct connection, feature-flag fetching off, project settings only): a project-settings command hook's bare updatedInput on Bash, a tool the reference exempts, was denied with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), so the rewrite never ran. The MCP rewrite the run also aimed at was not reached.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",

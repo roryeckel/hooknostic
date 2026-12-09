@@ -39,12 +39,8 @@ export function claudeVersion(binary) {
   return out.trim().split(/\s/)[0];
 }
 
-/**
- * The playback pty lane's environment rule (withoutClaudeSession in
- * harness-playback.test.ts): no model credentials, no enclosing Claude
- * session's variables except the Windows shell locator, then the loopback.
- */
-export function probeEnv(baseUrl, configDir, extra = {}) {
+/** The inherited environment minus model credentials and an enclosing Claude session's variables. */
+export function cleanEnv() {
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
     const session = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
@@ -52,8 +48,17 @@ export function probeEnv(baseUrl, configDir, extra = {}) {
     if (/^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION|HARNESS_LLM)_/.test(name)) continue;
     env[name] = value;
   }
+  return env;
+}
+
+/**
+ * The playback pty lane's environment rule (withoutClaudeSession in
+ * harness-playback.test.ts): no model credentials, no enclosing Claude
+ * session's variables except the Windows shell locator, then the loopback.
+ */
+export function probeEnv(baseUrl, configDir, extra = {}) {
   return {
-    ...env,
+    ...cleanEnv(),
     CLAUDE_CONFIG_DIR: configDir,
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
