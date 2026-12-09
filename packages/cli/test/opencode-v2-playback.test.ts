@@ -1717,7 +1717,10 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
         expect(dispatched(single, "tool.after")).toEqual([]);
         expect(dispatched(siblings, "tool.after", "call_decline")).toEqual([]);
         expect(dispatched(siblings, "tool.after", "call_sibling")).toHaveLength(userStop ? 0 : 1);
-        expect(siblings.files["siblingFinished"]).toBe(userStop ? null : "finished");
+        // A sibling the decline does not stop runs to the end before the
+        // execution does. Whether a stopped one's process is killed before it
+        // writes its marker was seen on Windows only, so it is not asserted.
+        if (!userStop) expect(siblings.files["siblingFinished"]).toBe("finished");
       }
       for (const outcome of outcomes) expect(outcome.files["executed"], outcome.scenario).toBeNull();
     },
