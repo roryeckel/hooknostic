@@ -65,7 +65,10 @@ and their tests record exactly why:
 - **Compaction** — the free lane cannot fill the context deterministically
   (shell results are capped ~30k chars, turn count is capped at 6 against a
   200k-token context). Decisive validation requires a separately captured
-  live run.
+  live run. Codex is the exception: its auto-compaction follows the token
+  usage a response reports, so a scripted response reporting more than a low
+  `model_auto_compact_token_limit` makes it compact before its next request,
+  and its drive runs on every lane (`.capture/codex-model-request`).
 - **Codex interactive permission** — this suite has no captured Codex
   interactive driver. The Claude pty driver is never treated as evidence for
   Codex; these cells remain explicitly inconclusive in scheduled playback

@@ -32,6 +32,8 @@ const CASES = [
   "subagent-start",
   "subagent-stop",
   "pre-compact",
+  "pre-compact-auto",
+  "post-compact-auto",
   "stop",
 ] as const;
 

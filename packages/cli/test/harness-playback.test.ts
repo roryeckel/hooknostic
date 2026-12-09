@@ -4348,11 +4348,77 @@ scenarioDrive(
   },
 );
 
+/** Model requests that offered the model tools: agent turns, as opposed to a compaction request. */
+function agentRequests(requests: readonly unknown[]): unknown[] {
+  return requests.filter((request) => {
+    const tools = (request as { tools?: unknown } | null)?.tools;
+    return Array.isArray(tools) && tools.length > 0;
+  });
+}
+
+/**
+ * Codex settings and a script that make compaction deterministic over the
+ * loopback (.capture/codex-model-request): the first response reports more
+ * input tokens than model_auto_compact_token_limit, so Codex compacts before
+ * its next request, on every build probed from 0.148.0. No context fill.
+ */
+const CODEX_COMPACTION = {
+  args: ["-c", "model_auto_compact_token_limit=10000", "-c", "model_context_window=32768"],
+  script: [{ kind: "tool" as const, reportedInputTokens: 20_000 }, { kind: "text" as const }],
+};
+
+/**
+ * Codex's half of the context-compact scenario. One session compacts with its
+ * hooks observing; another blocks the compaction, which Codex honours by
+ * skipping it and interrupting the turn (context.compact.before.block,
+ * approximate). Codex rates no context.compact.before.context.add.
+ */
+async function codexCompactionDrive(dir: string): Promise<void> {
+  const observed = await buildPlaybackArtifact(adapter!, join(dir, "observe"));
+  let observedRequests: readonly unknown[] = [];
+  await runInstalledHarness(observed, "rewrite", {
+    script: CODEX_COMPACTION.script,
+    extraArgs: CODEX_COMPACTION.args,
+    verify: async ({ server }) => {
+      observedRequests = server.requests;
+    },
+  });
+  const events = await traceEvents(observed.tracePath);
+  expect(events, `compaction never dispatched; events: ${JSON.stringify(events)}`).toEqual(
+    expect.arrayContaining(["context.compact.before", "context.compact.after", "turn.stop"]),
+  );
+  expect(events.indexOf("context.compact.before")).toBeLessThan(events.indexOf("context.compact.after"));
+  // The compaction itself is the one request that offered no tools.
+  expect(observedRequests.length - agentRequests(observedRequests).length, "compaction requests sent").toBe(1);
+
+  const blocked = await buildPlaybackArtifact(adapter!, join(dir, "block"));
+  let blockedRequests: readonly unknown[] = [];
+  await runInstalledHarness(blocked, "rewrite", {
+    script: CODEX_COMPACTION.script,
+    extraArgs: CODEX_COMPACTION.args,
+    effects: ["block-compact"],
+    // The interrupted turn ends codex exec with 1.
+    expectedExitCodes: [1],
+    verify: async ({ server }) => {
+      blockedRequests = server.requests;
+    },
+  });
+  const blockedEvents = await traceEvents(blocked.tracePath);
+  expect(blockedEvents).toContain("context.compact.before");
+  expect(blockedEvents, "a blocked compaction still ran its PostCompact").not.toContain("context.compact.after");
+  expect(blockedEvents, "the turn went on after the blocked compaction").not.toContain("turn.stop");
+  expect(blockedRequests.length, "a request followed the blocked compaction").toBe(1);
+}
+
 scenarioDrive(
   "context-compact",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-compact-${adapter!.id}-`));
     tempDirs.push(dir);
+    if (adapter!.id === "codex") {
+      await codexCompactionDrive(dir);
+      return;
+    }
     const build = await buildPlaybackArtifact(adapter!, dir);
     // Each scripted turn is a tool call whose result carries a huge fill
     // payload (see HOOKNOSTIC_PLAYBACK_FILL in harness-playback.ts): after a

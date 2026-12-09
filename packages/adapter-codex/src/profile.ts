@@ -19,6 +19,16 @@ const CONTEXT_SPILL =
   "through 0.174.0), not observed here.";
 
 /**
+ * PreCompact `continue: false`, observed by effect on every build probed (the
+ * reference build included).
+ */
+const COMPACT_BEFORE_BLOCK: NonNullable<CapabilityProfile["matrix"]["context.compact.before.block"]> = {
+  level: "approximate",
+  rationale:
+    "PreCompact {continue: false} skips the compaction -- the compaction request is never sent and PostCompact never runs -- but it also interrupts the turn: no further model request, no Stop, and codex exec exits 1. Observed on auto-compaction over the loopback model on 0.148.0, 0.164.0, 0.165.0, 0.170.0, 0.171.0 and 0.175.0 (.capture/codex-model-request); a manual /compact was not driven.",
+};
+
+/**
  * Codex CLI capability data. Where docs and the binary disagreed, the binary
  * won (e.g. `permissionDecision` uses "ask", not an escalate variant) -- and
  * where the binary's schema and its behaviour disagreed, behaviour won: the
@@ -344,6 +354,16 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "permission-request-workdir: the same PermissionRequest keys, with cwd the call's workdir rather than the session's " +
             "directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd.",
         },
+        {
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-model-request",
+          what:
+            "PreCompact on auto-compaction over the loopback model (one response reporting usage above model_auto_compact_token_limit): " +
+            "{continue: false} kept the compaction request from being sent and PostCompact from running, interrupted the turn before any " +
+            "further request or Stop, and codex exec exited 1; answered {}, the compaction ran. The same on 0.164.0, 0.165.0 and 0.170.0.",
+        },
       ],
       notes: [
         "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
@@ -490,8 +510,11 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
       // PermissionRequest output wire has no additionalContext channel.
 
       "context.compact.before.observe": { level: "exact" },
-      // pre-compact output wire exposes no decision; `continue:false` halts
-      // the turn rather than the compaction → block unsupported.
+      // The pre-compact output wire has no decision field; `continue: false`
+      // skips the compaction and interrupts the turn with it. This used to read
+      // "halts the turn rather than the compaction", which the probe disproved
+      // on 0.148.0 itself.
+      "context.compact.before.block": COMPACT_BEFORE_BLOCK,
 
       "context.compact.after.observe": { level: "exact" },
 

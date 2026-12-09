@@ -212,7 +212,9 @@ describe("codexAdapter capability data", () => {
     // rejects updatedMCPToolOutput outright (fails open).
     expect(resolved.matrix?.["tool.after.output.replace"]?.level).toBe("unsupported");
     expect(resolved.matrix?.["tool.error.observe"]).toBeUndefined();
-    expect(resolved.matrix?.["context.compact.before.block"]).toBeUndefined();
+    // continue:false skips the compaction and interrupts the turn, on every
+    // build probed from 0.148.0 (.capture/codex-model-request).
+    expect(resolved.matrix?.["context.compact.before.block"]?.level).toBe("approximate");
     // The rationale sweep lives in the shared adapter contract
     // (@hooknostic/testkit), so it covers a third-party adapter too. These
     // assertions stay because they pin THIS adapter's specific ratings.

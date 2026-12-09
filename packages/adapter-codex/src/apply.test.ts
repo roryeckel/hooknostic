@@ -186,6 +186,20 @@ describe("applyCodex", () => {
     });
   });
 
+  it("encodes a compaction block as continue:false with its stop reason", async () => {
+    // The pre-compact wire has no decision field (.capture/codex-model-request).
+    const native = await applyCodex(
+      result({
+        event: "context.compact.before",
+        effects: [{ hookId: "keep", effect: { kind: "block", reason: "keep the full history" } }],
+        terminatedBy: "keep",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native).toEqual({ exitCode: 0, body: { continue: false, stopReason: "keep the full history" } });
+  });
+
   it("emits no systemMessage on the stop family, which discards it", async () => {
     const native = await applyCodex(
       result({ event: "turn.stop", effects: [{ hookId: "a", effect: { kind: "notify", message: "x" } }] }),

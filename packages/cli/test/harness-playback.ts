@@ -160,6 +160,7 @@ export type PlaybackEffect =
   | "permission-deny" // permission.request.block on any permission prompt
   | "replace-outputs" // tool.after.output.replace
   | "replace-mcp-outputs" // tool.after.output.replace, on MCP tools only
+  | "block-compact" // context.compact.before.block on every compaction
   | "handler-error" // tool.before throws, before any effect, so the shim must report it
   | "internal-error"; // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
 
@@ -181,6 +182,7 @@ export const ALL_PLAYBACK_EFFECTS: readonly Exclude<PlaybackEffect, "handler-err
   "permission-deny",
   "replace-outputs",
   "replace-mcp-outputs",
+  "block-compact",
 ];
 
 /** The message the `handler-error` effect throws, and the line a shim must report for it. */
@@ -216,6 +218,7 @@ function playbackPluginSource(
         : undefined,
       event === "permission.request" ? `"permission.request.block": "optional"` : undefined,
       event === "prompt.before" ? `"prompt.before.block": "optional"` : undefined,
+      event === "context.compact.before" ? `"context.compact.before.block": "optional"` : undefined,
       event === "session.start" ? `"session.start.notify": "optional"` : undefined,
       event === "agent.stop"
         ? `"agent.stop.prevent": "optional",
@@ -296,6 +299,9 @@ function playbackPluginSource(
         }
         if (effects.includes("permission-deny") && "${event}" === "permission.request") {
           return block("permission denied by harness playback");
+        }
+        if (effects.includes("block-compact") && "${event}" === "context.compact.before") {
+          return block("compaction blocked by harness playback");
         }
         if (effects.includes("prevent-stop-once") && ("${event}" === "turn.stop" || "${event}" === "agent.stop") &&
             (event.raw?.stop_hook_active ?? false) !== true && !preventedSessions.has("${event}:" + (event.session.id ?? ""))) {
@@ -466,6 +472,9 @@ export async function buildPlaybackArtifact(
       }
       if (event === "prompt.before") {
         declared["prompt.before.block"] = "optional" as const;
+      }
+      if (event === "context.compact.before") {
+        declared["context.compact.before.block"] = "optional" as const;
       }
       if (event === "session.start") declared["session.start.notify"] = "optional" as const;
       if (event === "agent.stop") {
@@ -1058,6 +1067,13 @@ export interface TurnAction {
   freeformInput?: string;
   /** Text emitted for `kind: "text"`. */
   text?: string;
+  /**
+   * The input token count the turn's `response.completed` reports
+   * (`openai-responses` only; default 10). Above a harness's auto-compaction
+   * limit, it makes the harness compact before its next request: Codex's
+   * `model_auto_compact_token_limit` (.capture/codex-model-request).
+   */
+  reportedInputTokens?: number;
   /** Extra nested `exec_command` arguments beside `cmd`; only for `kind: "code"`. */
   codeArgs?: Record<string, unknown>;
 }
@@ -1259,16 +1275,17 @@ function responsesTurn(
       },
     });
   }
+  const inputTokens = action.reportedInputTokens ?? 10;
   events.push({
     type: "response.completed",
     response: {
       id,
       usage: {
-        input_tokens: 10,
+        input_tokens: inputTokens,
         input_tokens_details: null,
         output_tokens: 3,
         output_tokens_details: null,
-        total_tokens: 13,
+        total_tokens: inputTokens + 3,
       },
     },
   });

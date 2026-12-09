@@ -86,6 +86,11 @@ export function applyCodex(
       } else if (result.event === "permission.request") {
         hookSpecificOutput["decision"] = { behavior: "deny", message: terminal.reason };
         hasHookSpecific = true;
+      } else if (result.event === "context.compact.before") {
+        // The pre-compact wire has no decision: continue:false skips the
+        // compaction, and interrupts the turn with it (.capture/codex-model-request).
+        body["continue"] = false;
+        body["stopReason"] = terminal.reason;
       } else {
         // prompt.before: decision "block" + reason.
         body["decision"] = "block";
