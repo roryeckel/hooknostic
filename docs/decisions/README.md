@@ -49,6 +49,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0040 — The SDK's Zod schemas are a subpath](0040-sdk-schemas-subpath.md) | Why does writing hooks need no Zod, and where did the schemas go? |
 | [0041 — Yarn Plug'n'Play builds run under Yarn's runtime](0041-yarn-pnp-runtime.md) | Why does `npx hooknostic` fail with HN504 in a Yarn Plug'n'Play project, and what runs instead? |
 | [0046 — OpenCode v2 stop prevention at the idle boundary](0046-opencode-v2-idle-stop.md) (proposed) | Should OpenCode v2's stop come from its idle hook, and what would that change? |
+| [0047 — OpenCode v2 permission requests could carry an MCP call's input](0047-opencode-v2-permission-mcp-input.md) (proposed) | Can a v2 permission hook see what an MCP call is about to send? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

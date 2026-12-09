@@ -161,6 +161,14 @@ From 2.4.4 (`route.setup` on 2.4.4, 2.4.5 and 2.4.6). The 2.4.6 types say
 Whether a notification reaches a phone, and what it shows, cannot be checked
 without a paired phone, so this route stays unused and unrated.
 
+## MCP evaluations carry `metadata.input` (from 2.3.0)
+
+An MCP tool's permission evaluation carries `metadata: { input }` from 2.3.0
+(`metadata: {}` on 2.0.17). Every capture had empty arguments, so it is not
+shown that this is the call's input. Decoding it would add a normalized field;
+[ADR-0047](../../docs/decisions/0047-opencode-v2-permission-mcp-input.md)
+proposes the capture and the field.
+
 ## `experimental.idle`: `turn.stop.prevent`
 
 **Question.** Can the idle hook replace the continuation that
