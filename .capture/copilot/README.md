@@ -152,7 +152,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | `preCompact` | Interactive `/compact` produced `{trigger:"manual", transcriptPath, customInstructions:""}`. A `{decision:"block"}` answer and an exit 2 both left `session.compaction_complete` in the log, and `{additionalContext}` did not reach the model afterwards. Neither a `postCompact` entry nor `sessionStart` fired after compaction. | `context.compact.before.observe` and the `trigger` field exact; block, context and `context.compact.after` unsupported. |
 | `sessionStart` context | `{additionalContext}` was injected verbatim; the model quoted the token. | `session.start.context.add` exact. |
 | `agentStop` prevent | `{decision:"block",reason}` forced another turn. The harness stopped after eight consecutive blocks; later calls had `stop_hook_active:true`. | `turn.stop.prevent` exact. |
-| `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
+| `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. 1.0.123 allowed forty in a row as well ([Subagent stop guard](#subagent-stop-guard-subagent-stop)). | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
 | User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. 1.0.123's progress lines show only from a shell-form entry ([Hook progress lines](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `*.notify` unsupported. |
 | User-facing notice at session start | `{systemMessage}` on `sessionStart` was shown nowhere and never reached the model. A `type:"prompt"` entry is an auto-submitted user turn, not a notice. See [Session-start notice](#session-start-notice). | No `session.start.notify` channel. |
 
@@ -510,6 +510,31 @@ channel at build time by the same test: native only for a range within
 range. A playback drive checks the native channel whenever the lane verifies
 a build of 1.0.111 or later. Messages steered into a running turn (changelog
 1.0.115) were not probed.
+
+### Subagent stop guard (`subagent-stop`)
+
+Question: the hooks reference says a custom agent's own scoped `Stop` hooks
+stop counting after eight consecutive blocks, and its decision-control section
+describes an eight-block runaway guard. On 1.0.101 a session-scoped
+`subagentStop` hook blocked more than forty times. Does 1.0.123 bound it?
+
+Method: the parent runs an `explore` subagent through `task`; a repository
+`subagentStop` hook answers `{decision: "block", reason}` for its first forty
+calls and `{}` after. The loopback model answers every subagent turn with
+text, so only the hook keeps the subagent going. A second session gives a
+custom agent (`.github/agents/probe.agent.md`) the same blocking hook as a
+frontmatter `Stop` hook and runs it as the subagent.
+
+Observation (1.0.123, Windows): the session-scoped hook was called 41 times,
+and forty subagent requests followed a block; `stop_hook_active` was `false`
+on the first call and `true` on every later one. The custom agent was
+selected and ran, but its frontmatter `Stop` hook never started, so the
+scoped guard could not be observed from `-p`; why it did not run is not
+established.
+
+Consequence: `agent.stop.prevent` stays `approximate`, its rationale now
+naming 1.0.123: the eight-block guard does not bound the session-scoped hook
+Hooknostic generates, and the canonical event has no `stop_hook_active`.
 
 ## Declined events
 

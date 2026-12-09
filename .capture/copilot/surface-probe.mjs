@@ -18,6 +18,8 @@
 //                           surface-probe-pty.mjs)
 //   prompt-context [v...]   userPromptSubmitted additionalContext, beside and
 //                           without modifiedPrompt, and two hooks' context
+//   subagent-stop [scope]   how many consecutive subagentStop blocks run, for a
+//                           session-scoped hook and a custom agent's own Stop
 //   promote                 reviewed captures -> fixtures/copilot/1.0
 //
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
@@ -692,6 +694,90 @@ async function promptContext(argv) {
   save("prompt-context", "summary.json", { build: BUILD, nonce: NONCE, summary });
 }
 
+// ---------------------------------------------------------------- subagent-stop
+
+/**
+ * How many consecutive subagentStop blocks run, for a session-scoped
+ * (repository) hook and for a custom agent's own scoped Stop hook. Each hook
+ * blocks its first 40 calls and then allows, so a run without a guard still
+ * ends; the count of calls and subagent model requests shows where it stopped.
+ */
+async function subagentStop(argv) {
+  const scopes = argv.length > 0 ? argv : ["session", "agent-scoped"];
+  const summary = {};
+  for (const scope of scopes) {
+    let hooks;
+    const label = scope === "session" ? "subagentStop" : "scoped-Stop";
+    const paths = prepareProject(`substop-${scope}`, {
+      hooks: ({ root }) => {
+        hooks = answering(root, {
+          [label]: { lines: [{ decision: "block", reason: `Continue working (HKN-BLOCK-${NONCE}).` }], firstN: 40, then: [{}] },
+          agentStop: { lines: [{}] },
+        });
+        return scope === "session"
+          ? { subagentStop: [hooks.entry(label)], agentStop: [hooks.entry("agentStop")] }
+          : { agentStop: [hooks.entry("agentStop")] };
+      },
+      files: ({ root }) => {
+        if (scope !== "agent-scoped") return {};
+        const command = ["node", join(root, "answer.mjs"), join(root, "answer-log.jsonl"), label, join(root, "answer-specs.json")]
+          .map((part) => `"${part}"`)
+          .join(" ");
+        return {
+          "project/.github/agents/probe.agent.md": [
+            "---",
+            "name: probe",
+            "description: Probe agent whose scoped Stop hook always blocks.",
+            "hooks:",
+            "  Stop:",
+            "    - type: command",
+            `      command: '${command}'`,
+            `      windows: '& ${command}'`,
+            "---",
+            "Reply with the word ready.",
+            "",
+          ].join("\n"),
+        };
+      },
+    });
+    const script = [
+      {
+        kind: "tool",
+        toolName: "task",
+        arguments: {
+          name: "probe",
+          agent_type: scope === "session" ? "explore" : "probe",
+          description: "Probe subagent run",
+          prompt: "Reply with the word ready.",
+          mode: "sync",
+        },
+      },
+      { kind: "text", text: "subagent ready" },
+    ];
+    const run = await headless(paths, { script, modelId: "claude-sonnet-4.5" });
+    const records = hooks.read();
+    const calls = records.filter((record) => record.label === label);
+    // Subagent requests carry the subagent's own prompt; count the requests that
+    // answer a block reason.
+    const continued = run.requests.filter((request) => JSON.stringify(request.messages ?? []).includes(`HKN-BLOCK-${NONCE}`)).length;
+    summary[scope] = {
+      exit: run.result.code,
+      errors: run.errors,
+      calls: calls.length,
+      stopHookActive: calls.map((record) => record.received?.stop_hook_active ?? record.received?.stopHookActive ?? null),
+      events: [...new Set(calls.map((record) => record.received?.hook_event_name ?? "camel"))],
+      requests: run.requests.length,
+      requestsAfterABlock: continued,
+      agentStops: records.filter((record) => record.label === "agentStop").length,
+      tail: (run.result.stdout + run.result.stderr).slice(-1500),
+    };
+    console.log(
+      `[subagent-stop ${scope}] exit=${run.result.code} calls=${calls.length} requests=${run.requests.length} requestsAfterABlock=${continued} stop_hook_active=${JSON.stringify(summary[scope].stopHookActive)}`,
+    );
+  }
+  save("subagent-stop", "summary.json", { build: BUILD, nonce: NONCE, summary });
+}
+
 // ---------------------------------------------------------------- promote
 
 /** The account segment to redact, and nothing else about a path (as make-fixtures.mjs). */
@@ -743,6 +829,7 @@ const MODES = {
   tools,
   progress,
   "prompt-context": promptContext,
+  "subagent-stop": subagentStop,
   promote,
 };
 

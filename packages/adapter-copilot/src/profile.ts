@@ -200,6 +200,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: 'Hook progress lines over the loopback model, headless and in the TUI, camelCase and PascalCase, on sessionStart, preToolUse, subagentStop and agentStop: from a powershell-form entry each {"type":"progress"} line was shown (TUI timeline, -p stdout) and reached no model request or session log, and the final answer after it still applied; from an exec entry, LF or CRLF, the lines were shown nowhere and the final answer was dropped, while the same answer alone applied.',
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: "subagentStop guard over the loopback model: a repository subagentStop hook answering decision block for its first forty calls forced forty consecutive subagent turns and was called a forty-first time, stop_hook_active true from the second call; no eight-block guard applied. A custom agent's frontmatter Stop hook did not run for that agent as a -p subagent.",
+  },
 ];
 
 /**
@@ -323,7 +330,7 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
     "agent.stop.prevent": {
       level: "approximate",
       rationale:
-        'decision "block" forces another subagent turn (verified). A captured session-scoped subagentStop hook blocked more than forty consecutive completions: the documented eight-block guard was not observed to bound it, and the canonical event carries no stop_hook_active field, so a handler that always prevents can loop indefinitely.',
+        'decision "block" forces another subagent turn (verified). A session-scoped subagentStop hook blocked more than forty consecutive completions on 1.0.101 and forty in a row on 1.0.123, with stop_hook_active true from the second call: the eight-block guard the hook reference documents for a custom agent\'s own scoped Stop hooks does not bound the hook Hooknostic generates. The canonical event carries no stop_hook_active field, so a handler that always prevents can loop indefinitely.',
     },
 
     "turn.stop.observe": { level: "exact" },
