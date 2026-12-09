@@ -646,61 +646,122 @@ describe("createHooknosticExtension", () => {
       return { pi, seen };
     }
 
-    /** A captured agent_settled, fired with the branch its session held. */
-    async function settle(pi: ReturnType<typeof fakePi>, dir: string, fixture: string) {
+    /** Every handler subscribed to `event`, in order; none is a no-op, as in pi. */
+    async function emit(pi: ReturnType<typeof fakePi>, event: string, payload: unknown, ctx?: unknown) {
+      for (const handler of pi.subscriptions.get(event) ?? []) {
+        await (handler as (e: unknown, c: unknown) => unknown)(payload, ctx ?? { cwd: "C:/project" });
+      }
+    }
+
+    /**
+     * A shell result queued during the run (RPC `bash`, the TUI's `!`), which
+     * pi appended to the branch after the run's last message and before
+     * agent_settled on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md,
+     * queued-bash-*). The role is what pi gave it; the other fields are
+     * constructed and do not reach the shim's decision.
+     */
+    const QUEUED_SHELL = {
+      type: "message",
+      id: "queued-shell",
+      message: { role: "bashExecution", command: "echo hkn-queued-bash", output: "hkn-queued-bash\n", exitCode: 0 },
+    };
+
+    /**
+     * A captured settled run replayed as pi emits it: agent_start, a
+     * message_end for each message the run added (from its user prompt on),
+     * then the captured agent_settled with the session's branch, which
+     * `queued` extends as a queued shell result does.
+     */
+    async function settle(pi: ReturnType<typeof fakePi>, dir: string, fixture: string, queued: unknown[] = []) {
       const input = loadFixture<PiNativeEvent>("pi", dir, `${fixture}.input.json`);
-      const { branch } = loadFixture<PiEnrichment>("pi", dir, `${fixture}.enrichment.json`);
-      await fire(pi, "agent_settled", input.event, {
+      const branch = loadFixture<PiEnrichment>("pi", dir, `${fixture}.enrichment.json`).branch as {
+        type: string;
+        message?: { role?: string };
+      }[];
+      let prompt = 0;
+      branch.forEach((entry, index) => {
+        if (entry.type === "message" && entry.message?.role === "user") prompt = index;
+      });
+      await emit(pi, "agent_start", { type: "agent_start" });
+      for (const entry of branch.slice(prompt)) {
+        if (entry.type === "message") await emit(pi, "message_end", { type: "message_end", message: entry.message });
+      }
+      await emit(pi, "agent_settled", input.event, {
         ...input.ctx,
-        sessionManager: { getBranch: () => branch },
-      } as unknown as PiNativeEvent["ctx"]);
+        sessionManager: { getBranch: () => [...branch, ...queued] },
+      });
     }
 
     // Captured by effect: without this, pi started another run after each of
     // these outcomes (.capture/pi/README.md, on 0.84.4, 1.3.0 and 1.8.0). A
     // tool aborted mid-run settles like the error fixtures on 0.84.4 and
-    // 1.3.0, and with aborted at the tip on 1.8.0.
+    // 1.3.0, and with aborted on 1.8.0.
     it.each([
-      { dir: piHarness.fixtureDir, fixture: "agent-settled-aborted", why: "aborted in flight (aborted: true)" },
-      { dir: piHarness.fixtureDir, fixture: "agent-settled-error", why: "a failed request (error at the tip)" },
+      { dir: piHarness.fixtureDir, fixture: "agent-settled-aborted", queued: [], why: "aborted in flight" },
+      { dir: piHarness.fixtureDir, fixture: "agent-settled-error", queued: [], why: "a failed request" },
       {
         dir: piHarness.fixtureDir,
         fixture: "agent-settled-retry-aborted",
-        why: "a retry cancelled in its backoff (aborted: false, error at the tip)",
+        queued: [],
+        why: "a retry cancelled in its backoff (aborted: false)",
       },
-      { dir: "0.84", fixture: "agent-settled-aborted", why: "a 0.84.4 abort (no flag, aborted at the tip)" },
-      { dir: "0.84", fixture: "agent-settled-error", why: "a 0.84.4 failed request (no flag, error at the tip)" },
-    ])("still dispatches turn.stop but posts nothing after $why", async ({ dir, fixture }) => {
+      { dir: "0.84", fixture: "agent-settled-aborted", queued: [], why: "a 0.84.4 abort (no flag)" },
+      { dir: "0.84", fixture: "agent-settled-error", queued: [], why: "a 0.84.4 failed request (no flag)" },
+      {
+        dir: piHarness.fixtureDir,
+        fixture: "agent-settled-error",
+        queued: [QUEUED_SHELL],
+        why: "a failed request with a queued shell result",
+      },
+      {
+        dir: "0.84",
+        fixture: "agent-settled-aborted",
+        queued: [QUEUED_SHELL],
+        why: "a 0.84.4 abort with a queued shell result",
+      },
+    ])("still dispatches turn.stop but posts nothing after $why", async ({ dir, fixture, queued }) => {
       const { pi, seen } = preventing();
-      await settle(pi, dir, fixture);
+      await settle(pi, dir, fixture, queued);
       expect(seen).toHaveLength(1);
       expect(pi.sendMessage).not.toHaveBeenCalled();
     });
 
-    it.each(["agent-settled-with-message", "agent-settled-retry", "agent-settled-resumed"])(
-      "still prevents after a completed run: %s",
-      async (fixture) => {
-        const { pi } = preventing();
-        await settle(pi, piHarness.fixtureDir, fixture);
-        expect(pi.sendMessage).toHaveBeenCalledTimes(1);
-      },
-    );
+    it.each([
+      { fixture: "agent-settled-with-message", queued: [] },
+      { fixture: "agent-settled-retry", queued: [] },
+      { fixture: "agent-settled-resumed", queued: [] },
+      { fixture: "agent-settled-with-message", queued: [QUEUED_SHELL] },
+    ])("still prevents after a completed run: $fixture, $queued.length queued", async ({ fixture, queued }) => {
+      const { pi } = preventing();
+      await settle(pi, piHarness.fixtureDir, fixture, queued);
+      expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
 
-    it("lets the aborted flag decide when the branch cannot be read", async () => {
-      const unreadable = {
-        cwd: "C:/project",
-        sessionManager: {
-          getBranch: () => {
-            throw new Error("stale ctx");
-          },
-        },
-      } as unknown as PiNativeEvent["ctx"];
-      const aborted = preventing();
-      await fire(aborted.pi, "agent_settled", { type: "agent_settled", aborted: true }, unreadable);
-      expect(aborted.pi.sendMessage).not.toHaveBeenCalled();
-      const completed = preventing();
-      await fire(completed.pi, "agent_settled", { type: "agent_settled", aborted: false }, unreadable);
-      expect(completed.pi.sendMessage).toHaveBeenCalledTimes(1);
+    it("judges each run by its own messages", async () => {
+      const { pi } = preventing();
+      await settle(pi, piHarness.fixtureDir, "agent-settled-error");
+      await settle(pi, piHarness.fixtureDir, "agent-settled-with-message");
+      expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("judges a settle without a run of its own by its aborted flag", async () => {
+      for (const aborted of [true, false]) {
+        const { pi } = preventing();
+        await settle(pi, piHarness.fixtureDir, "agent-settled-error");
+        await emit(pi, "agent_settled", { type: "agent_settled", aborted });
+        expect(pi.sendMessage).toHaveBeenCalledTimes(aborted ? 0 : 1);
+      }
+    });
+
+    it("follows pi's runs only when a turn.stop hook can prevent", () => {
+      const observing = fakePi();
+      createHooknosticExtension(pluginWith([hook("turn.stop", { id: "o", async run() {} })]), {
+        ...INVOCATION,
+        capabilities: LEVELS,
+      })(observing);
+      expect([...observing.subscriptions.keys()]).toEqual(["agent_settled"]);
+      const { pi } = preventing();
+      expect([...pi.subscriptions.keys()].sort()).toEqual(["agent_settled", "agent_start", "message_end"]);
     });
   });
 

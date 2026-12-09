@@ -7675,12 +7675,6 @@ function finalAssistant(branch) {
     ...typeof entry["id"] === "string" ? { turnId: entry["id"] } : {}
   };
 }
-function piSettledWithoutCompletion(event, branch) {
-  if (record2(event)["aborted"] === true) return true;
-  if (!Array.isArray(branch)) return false;
-  const message = record2(record2(branch.filter((value) => record2(value)["type"] === "message").at(-1))["message"]);
-  return message["role"] === "assistant" && (message["stopReason"] === "aborted" || message["stopReason"] === "error");
-}
 function snapshotPiValue(input, label) {
   try {
     return structuredClone(input);
@@ -7834,6 +7828,32 @@ function decodePi(nativeEvent, invocation, enrichment = {}, options = {}) {
       throw new PiDecodeError(`unmapped pi event "${type}"`);
   }
 }
+function record22(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+var PiRunTracker = class {
+  #stopReason;
+  /** `agent_start`: a run, or a retry of one, begins; an earlier attempt's outcome no longer stands. */
+  runStarted() {
+    this.#stopReason = void 0;
+  }
+  /** `message_end`: an assistant message is the run's outcome so far; other roles are not the run's. */
+  messageEnded(event) {
+    const message = record22(record22(event)["message"]);
+    if (message["role"] === "assistant") this.#stopReason = message["stopReason"];
+  }
+  /**
+   * `agent_settled`, before any hook runs. The outcome is consumed, so a later
+   * settle with no run of its own is judged by its flag alone.
+   */
+  settled(event) {
+    const stopReason = this.#stopReason;
+    this.#stopReason = void 0;
+    return {
+      incomplete: record22(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error"
+    };
+  }
+};
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -7872,6 +7892,9 @@ function createHooknosticExtension(plugin, options) {
   );
   const readsTurnFields = plugin.hooks.some(
     (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.fields?.some((field) => field === "turn.stop.lastMessage" || field === "turn.stop.correlation.turnId")
+  );
+  const mayPreventStop = plugin.hooks.some(
+    (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.capabilities["turn.stop.prevent"] !== void 0
   );
   const run = async (native, enrichment) => {
     let event;
@@ -7951,7 +7974,24 @@ function createHooknosticExtension(plugin, options) {
     }
   };
   return (pi) => {
+    const runs = new PiRunTracker();
+    const tracking = (update) => (event) => {
+      try {
+        update(event);
+      } catch (error2) {
+        reportInternalError(error2, "run tracking");
+      }
+      return void 0;
+    };
     const handler = (name) => async (event, ctx) => {
+      let settledRun;
+      if (name === "agent_settled" && mayPreventStop) {
+        try {
+          settledRun = runs.settled(event);
+        } catch (error2) {
+          reportInternalError(error2, name);
+        }
+      }
       const { result, application } = await runFailingOpen(name, () => {
         const ctxCwd = ctx?.cwd;
         const ctxMode = ctx?.mode;
@@ -7985,7 +8025,7 @@ function createHooknosticExtension(plugin, options) {
           }
         }
       }
-      if (name === "agent_settled" && application.sendMessage !== void 0 && !piSettledWithoutCompletion(event, settledBranch(ctx))) {
+      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.incomplete === false) {
         for (const message of application.sendMessage) {
           try {
             pi.sendMessage?.(
@@ -8014,6 +8054,16 @@ function createHooknosticExtension(plugin, options) {
       pi.on?.("session_compact_failed", handler("session_compact_failed"));
     }
     if (events.has("turn.stop")) pi.on?.("agent_settled", handler("agent_settled"));
+    if (events.has("turn.stop") && mayPreventStop) {
+      pi.on?.(
+        "agent_start",
+        tracking(() => runs.runStarted())
+      );
+      pi.on?.(
+        "message_end",
+        tracking((event) => runs.messageEnded(event))
+      );
+    }
   };
 }
 

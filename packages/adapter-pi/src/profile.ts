@@ -138,7 +138,7 @@ function piMatrix(
     },
     "turn.stop.prevent": {
       level: "emulated",
-      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). It is withheld when the settled branch ends in an assistant message that stopped on aborted or error, where pi would restart a run the user cancelled or a request that failed (verified by effect on ${version}); turn.stop is still observed`,
+      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). It is withheld when the run's last assistant message, from its own message_end events, stopped on aborted or error, where pi would restart a run the user cancelled or a request that failed; the branch is not read for this, since a shell result queued during the run follows that message (verified by effect on ${version}); turn.stop is still observed`,
     },
     "session.end.observe": {
       level: "emulated",
@@ -199,7 +199,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         piLegacyCompletionEdgesValidation,
         piAbortPreventValidation(
           piLegacyFeatureValidation.version,
-          "a settled branch ending in an assistant message stopped on aborted or error (0.84.4's agent_settled has no aborted field, and an abort during a tool ends on error)",
+          "a run whose last assistant message (message_end) stopped on aborted or error (0.84.4's agent_settled has no aborted field, and an abort during a tool ends on error)",
         ),
         {
           version: "0.84.4",
@@ -268,7 +268,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         ...[piFeatureValidation.version, "1.8.0"].map((version) =>
           piAbortPreventValidation(
             version,
-            "agent_settled.aborted or a settled branch ending in an assistant message stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false)",
+            "agent_settled.aborted or a run whose last assistant message (message_end) stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false)",
           ),
         ),
         // scheduled-playback:begin
@@ -374,7 +374,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       "turn.stop.prevent": {
         level: "emulated",
         rationale:
-          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. It is withheld when agent_settled.aborted is true or the settled branch ends in an assistant message that stopped on aborted or error (an abort, a failed request, exhausted retries, or a retry cancelled in its backoff, which settles with aborted false), where pi would restart the run (verified by effect on 1.3.0 and 1.8.0); turn.stop is still observed",
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. It is withheld when agent_settled.aborted is true or the run's last assistant message, from its own message_end events, stopped on aborted or error (an abort, a failed request, exhausted retries, or a retry cancelled in its backoff, which settles with aborted false), where pi would restart the run; the branch is not read for this, since a shell result queued during the run follows that message (verified by effect on 1.3.0 and 1.8.0); turn.stop is still observed",
       },
     }),
   },

@@ -7,7 +7,8 @@ import { hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { type PiApplication, planPiApplication } from "./apply.js";
 import type { PiEnrichment, PiNativeEvent } from "./decode.js";
-import { decodePi, PiDecodeError, piSettledWithoutCompletion } from "./decode.js";
+import { decodePi, PiDecodeError } from "./decode.js";
+import { PiRunTracker, type PiSettledRun } from "./settle.js";
 import { PI_MCP_PREFIX, piFileCodec, piShellCodec } from "./toolmap.js";
 import { isPlainRecord, validatePiEffect } from "./validate.js";
 
@@ -83,8 +84,10 @@ function isMutablePlainRecord(value: unknown): value is Record<string, unknown> 
  * Build the pi event subscriptions for a portable plugin. pi imports the
  * extension module in-process and calls the default factory with the
  * ExtensionAPI; every handler invocation decodes and dispatches independently
- * (ADR-0002) and nothing is cached across invocations, respecting pi's
+ * (ADR-0002) and no ctx is cached across invocations, respecting pi's
  * stale-ctx discipline (captured: a captured ctx used after a reload errors).
+ * The one thing kept between pi events is the run tracker (settle.ts), which
+ * decides how a stop prevention lowers and is never shown to a hook.
  */
 export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOptions): HooknosticExtension {
   const targetId = options.targetId ?? "pi";
@@ -101,6 +104,12 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       h.event === "turn.stop" &&
       hookAppliesToTarget(h, targetId) &&
       h.fields?.some((field) => field === "turn.stop.lastMessage" || field === "turn.stop.correlation.turnId"),
+  );
+  // Only a hook that declares turn.stop.prevent can have its stop lowered to a
+  // continuation, so only then does the shim follow pi's runs.
+  const mayPreventStop = plugin.hooks.some(
+    (h) =>
+      h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.capabilities["turn.stop.prevent"] !== undefined,
   );
 
   /**
@@ -223,9 +232,31 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
   };
 
   return (pi: PiExtensionApi) => {
+    const runs = new PiRunTracker();
+    /** A tracker update, failing open: it reads the host's live event. */
+    const tracking =
+      (update: (event: unknown) => void): PiHandler =>
+      (event) => {
+        try {
+          update(event);
+        } catch (error) {
+          reportInternalError(error, "run tracking");
+        }
+        return undefined;
+      };
+
     const handler =
       (name: string): PiHandler =>
       async (event, ctx) => {
+        // Judged as the settle arrives, before any hook runs or awaits.
+        let settledRun: PiSettledRun | undefined;
+        if (name === "agent_settled" && mayPreventStop) {
+          try {
+            settledRun = runs.settled(event);
+          } catch (error) {
+            reportInternalError(error, name);
+          }
+        }
         const { result, application } = await runFailingOpen(name, () => {
           const ctxCwd = (ctx as { cwd?: unknown } | undefined)?.cwd;
           const ctxMode = (ctx as { mode?: unknown } | undefined)?.mode;
@@ -278,15 +309,11 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         // preventStop posts back into the session after the settled run.
         // Verified by effect (.capture/pi): sendMessage({triggerTurn: true})
         // starts another turn. A missing sendMessage is a silent no-op.
-        // Never after a run that did not complete: that turn would restart
-        // work the user cancelled or a request that failed, as it did by
-        // effect on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md). The hooks
-        // still observe the stop; only the prevention is withheld.
-        if (
-          name === "agent_settled" &&
-          application.sendMessage !== undefined &&
-          !piSettledWithoutCompletion(event, settledBranch(ctx))
-        ) {
+        // Only after a run that completed: after one that did not, that turn
+        // would restart work the user cancelled or a request that failed, as
+        // it did by effect on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md).
+        // The hooks still observe the stop; only the prevention is withheld.
+        if (name === "agent_settled" && application.sendMessage !== undefined && settledRun?.incomplete === false) {
           for (const message of application.sendMessage) {
             try {
               pi.sendMessage?.(
@@ -317,6 +344,16 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       pi.on?.("session_compact_failed", handler("session_compact_failed"));
     }
     if (events.has("turn.stop")) pi.on?.("agent_settled", handler("agent_settled"));
+    if (events.has("turn.stop") && mayPreventStop) {
+      pi.on?.(
+        "agent_start",
+        tracking(() => runs.runStarted()),
+      );
+      pi.on?.(
+        "message_end",
+        tracking((event) => runs.messageEnded(event)),
+      );
+    }
   };
 }
 

@@ -282,7 +282,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:a1a64a01769e71188828d43beb269cf2d2276db8803f8f2d934529e99edaeaca",
+        "contentDigest": "sha256:9bd419951c92f0e9c050fbde6704bc87f892de5d6ef711f9defa1b9361969e86",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
