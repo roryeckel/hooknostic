@@ -385,21 +385,49 @@ export async function setupOpenCodeV2(
   // the request's metadata: on 2.0.29 and 2.4.6 that event reached the plugin's
   // subscription before assert settled whenever the host asked, and never when
   // it did not (.capture/opencode-v2-routes). So the call proceeds only once
-  // that event, for this request id, session and action, has been heard. Any
+  // that event, for this request id, session, action and tool call, has been heard. Any
   // rejection is the host's answer and goes back as it came. Everything else
   // fails closed, since failing open would run the call unapproved: no
   // `assert` (before 2.0.29, where the capability is not claimed), no
   // permission.asked within APPROVAL_CONFIRM_MS of assert resolving, or an
   // error building the request.
-  const approvals = new Map<string, { sessionID: string; admitted: boolean; admit: () => void }>();
+  interface PendingApproval {
+    sessionID: string;
+    /** The call the request is about, as its `source` names it. */
+    messageID: string;
+    callID: string;
+    admitted: boolean;
+    admit: () => void;
+  }
+  const approvals = new Map<string, PendingApproval>();
+  /**
+   * The pending request a permission evaluation or permission.asked payload is
+   * about: its metadata names a request this instance is waiting on, and its
+   * session, action and source (the tool call: type, message id and call id,
+   * carried by both on 2.0.29 and 2.4.6) are that request's. The metadata id is
+   * only a correlation, which any plugin can read and copy; the call it names
+   * must match too.
+   */
+  const pendingFor = (payload: Record<string, unknown>): PendingApproval | undefined => {
+    const metadata = record(payload.metadata);
+    if (payload.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return undefined;
+    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : undefined;
+    const source = record(payload.source);
+    if (
+      pending === undefined ||
+      payload.sessionID !== pending.sessionID ||
+      source.type !== "tool" ||
+      source.messageID !== pending.messageID ||
+      source.id !== pending.callID
+    )
+      return undefined;
+    return pending;
+  };
   /** The host's permission.asked for a request this instance is waiting on admits it; nothing else does. */
   const noteAsked = (event: Record<string, unknown>) => {
     if (event.type !== "permission.asked" || approvals.size === 0) return;
-    const data = record(event.data);
-    const metadata = record(data.metadata);
-    if (data.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return;
-    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : undefined;
-    if (pending === undefined || data.sessionID !== pending.sessionID) return;
+    const pending = pendingFor(record(event.data));
+    if (pending === undefined) return;
     pending.admitted = true;
     pending.admit();
   };
@@ -407,7 +435,7 @@ export async function setupOpenCodeV2(
     const because = reason === undefined ? "" : `: ${reason}`;
     const request = approvalRequestId();
     let assert: NonNullable<NonNullable<OpenCodeV2Context["permission"]>["assert"]>;
-    let input: OpenCodeV2Assertion;
+    let input: OpenCodeV2Assertion & { source: NonNullable<OpenCodeV2Assertion["source"]> };
     try {
       const found = ctx.permission?.assert;
       const sessionID = native.sessionID;
@@ -415,12 +443,16 @@ export async function setupOpenCodeV2(
         throw new HooknosticBlock(`approval was requested, but this OpenCode build cannot ask for it${because}`);
       assert = found;
       const { agent, messageID, id } = native;
+      // Every captured execute.before carries both; without them the request
+      // could not be told from another call's, so it is not made.
+      if (typeof messageID !== "string" || typeof id !== "string")
+        throw new HooknosticBlock(`approval was requested, but the call carries no id to ask for it by${because}`);
       input = {
         sessionID,
         ...(typeof agent === "string" ? { agent } : {}),
         action: APPROVAL_ACTION,
         resources: [String(native.tool)],
-        ...(typeof messageID === "string" && typeof id === "string" ? { source: { type: "tool", messageID, id } } : {}),
+        source: { type: "tool", messageID, id },
         metadata: { ...APPROVAL_METADATA, request, ...(reason === undefined ? {} : { reason }) },
       };
     } catch (error) {
@@ -430,7 +462,13 @@ export async function setupOpenCodeV2(
     }
     let admit!: () => void;
     const heard = new Promise<true>((resolve) => (admit = () => resolve(true)));
-    const pending = { sessionID: input.sessionID, admitted: false, admit };
+    const pending: PendingApproval = {
+      sessionID: input.sessionID,
+      messageID: input.source.messageID,
+      callID: input.source.id,
+      admitted: false,
+      admit,
+    };
     approvals.set(request, pending);
     let admitted = false;
     try {
@@ -840,8 +878,8 @@ export async function setupOpenCodeV2(
           guarded("evaluate", async (e) => {
             const metadata = record(e.metadata);
             if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
-              const waiting = typeof metadata.request === "string" && approvals.has(metadata.request);
-              if (approves && waiting && e.effect === "allow") e.effect = "ask";
+              // Only the evaluation of the very call a pending request is about.
+              if (approves && pendingFor(e) !== undefined && e.effect === "allow") e.effect = "ask";
               return;
             }
             if (events.has("permission.request")) await run("evaluate", e);

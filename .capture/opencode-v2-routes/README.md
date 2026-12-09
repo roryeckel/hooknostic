@@ -84,7 +84,11 @@ when each permission event reached its subscription (`route-assert`,
 - `permission.replied` came after `assert` settled, with no `metadata`.
 
 So the call goes on only after the shim heard `permission.asked` for that
-request id, session and action. It waits at most 2 s after `assert` resolves,
+request id, session and action, and for the same tool call: the event's
+`source` (`type` tool, `messageID` and call `id`), which both builds carried on
+the evaluation and on `permission.asked`. The evaluate hook makes only that
+call's evaluation ask, and a call without those ids is blocked unasked. It
+waits at most 2 s after `assert` resolves,
 in case the subscription runs late. Otherwise it is blocked: when the host did
 not ask, whatever an evaluation said on the way, when the request cannot be
 built, or when an earlier hook's rewrite of the call could not be written. A

@@ -7999,13 +7999,19 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
     }
   };
   const approvals = /* @__PURE__ */ new Map();
+  const pendingFor = (payload) => {
+    const metadata = record2(payload.metadata);
+    if (payload.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return void 0;
+    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : void 0;
+    const source = record2(payload.source);
+    if (pending === void 0 || payload.sessionID !== pending.sessionID || source.type !== "tool" || source.messageID !== pending.messageID || source.id !== pending.callID)
+      return void 0;
+    return pending;
+  };
   const noteAsked = (event) => {
     if (event.type !== "permission.asked" || approvals.size === 0) return;
-    const data = record2(event.data);
-    const metadata = record2(data.metadata);
-    if (data.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return;
-    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : void 0;
-    if (pending === void 0 || data.sessionID !== pending.sessionID) return;
+    const pending = pendingFor(record2(event.data));
+    if (pending === void 0) return;
     pending.admitted = true;
     pending.admit();
   };
@@ -8021,12 +8027,14 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
         throw new HooknosticBlock(`approval was requested, but this OpenCode build cannot ask for it${because}`);
       assert2 = found;
       const { agent, messageID, id } = native;
+      if (typeof messageID !== "string" || typeof id !== "string")
+        throw new HooknosticBlock(`approval was requested, but the call carries no id to ask for it by${because}`);
       input = {
         sessionID,
         ...typeof agent === "string" ? { agent } : {},
         action: APPROVAL_ACTION,
         resources: [String(native.tool)],
-        ...typeof messageID === "string" && typeof id === "string" ? { source: { type: "tool", messageID, id } } : {},
+        source: { type: "tool", messageID, id },
         metadata: { ...APPROVAL_METADATA, request, ...reason === void 0 ? {} : { reason } }
       };
     } catch (error2) {
@@ -8036,7 +8044,13 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
     }
     let admit;
     const heard = new Promise((resolve) => admit = () => resolve(true));
-    const pending = { sessionID: input.sessionID, admitted: false, admit };
+    const pending = {
+      sessionID: input.sessionID,
+      messageID: input.source.messageID,
+      callID: input.source.id,
+      admitted: false,
+      admit
+    };
     approvals.set(request, pending);
     let admitted = false;
     try {
@@ -8316,8 +8330,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
           guarded("evaluate", async (e) => {
             const metadata = record2(e.metadata);
             if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
-              const waiting = typeof metadata.request === "string" && approvals.has(metadata.request);
-              if (approves && waiting && e.effect === "allow") e.effect = "ask";
+              if (approves && pendingFor(e) !== void 0 && e.effect === "allow") e.effect = "ask";
               return;
             }
             if (events.has("permission.request")) await run("evaluate", e);

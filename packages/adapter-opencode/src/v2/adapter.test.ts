@@ -1311,7 +1311,13 @@ describe("v2 captured boundary", () => {
         },
       };
     }
-    type Assertion = { sessionID: string; action: string; resources: string[]; metadata: Record<string, unknown> };
+    type Assertion = {
+      sessionID: string;
+      action: string;
+      resources: string[];
+      metadata: Record<string, unknown>;
+      source?: { type: string; messageID: string; id: string };
+    };
     type Host = (
       callbacks: Record<string, Callback>,
       publish: (event: Record<string, unknown>) => void,
@@ -1383,6 +1389,7 @@ describe("v2 captured boundary", () => {
               sessionID: input.sessionID,
               resources: input.resources,
               metadata: input.metadata,
+              source: input.source,
               effect: "allow",
             },
             index,
@@ -1403,6 +1410,7 @@ describe("v2 captured boundary", () => {
             action: input.action,
             resources: input.resources,
             metadata: input.metadata,
+            source: input.source,
           },
         };
         if (options.lateMs === undefined) publish(event);
@@ -1583,6 +1591,61 @@ describe("v2 captured boundary", () => {
       const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
       blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
       await cleanup();
+    });
+
+    it("is not confirmed by a permission.asked for another tool call", async () => {
+      // The host does not ask for this call (a later hook reverts it), but in
+      // the same session, with this request's metadata and action, it asks
+      // about another call: another call id, another message, or no call.
+      const mock = host("2.4.6", {
+        after: (e) => void (e.effect = "allow"),
+        publish: (input) => {
+          const base = askedEvent("2.4.6");
+          const like = (source: unknown) => ({
+            ...base,
+            data: { ...base.data, sessionID: input.sessionID, action: input.action, metadata: input.metadata, source },
+          });
+          return [
+            like({ ...input.source, id: "call_other" }),
+            like({ ...input.source, messageID: "msg_other" }),
+            like({ ...input.source, type: "other" }),
+            like(undefined),
+          ];
+        },
+      });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+    });
+
+    it("makes only the evaluation of its own call ask", async () => {
+      // With this request pending, the host also evaluates another call under
+      // the same metadata: that one keeps the effect the rules gave it.
+      const mock = host("2.4.6");
+      let other: Record<string, unknown> | undefined;
+      const { callbacks, cleanup } = await approving([asking], {
+        assert: (cbs, publish) => async (input: Assertion) => {
+          other = { ...evaluation("2.4.6"), sessionID: input.sessionID, metadata: input.metadata, effect: "allow" };
+          other.source = { ...input.source, id: "call_other" };
+          await cbs["permission:evaluate"]!(other);
+          await mock.assert(cbs, publish)(input as never);
+        },
+      });
+      await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+      await cleanup();
+      expect(other?.effect).toBe("allow");
+      expect(mock.effects).toEqual(["ask"]);
+    });
+
+    it("blocks without asking when the call carries no message or call id to ask by", async () => {
+      const mock = host("2.4.6");
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      const { messageID: _messageID, ...native } = call();
+      await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+        "approval was requested, but the call carries no id to ask for it by: needs review",
+      );
+      await cleanup();
+      expect(mock.calls).toEqual([]);
     });
 
     it("blocks rather than release the original call when its rewrite cannot be applied", async () => {

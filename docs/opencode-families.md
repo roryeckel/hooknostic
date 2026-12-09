@@ -102,8 +102,10 @@ the API get it in `metadata.reason`.
   also resolves without asking where the final evaluation is allow, for
   example when another plugin's permission hook turned the shim's ask back
   into allow. So the call goes on only after OpenCode published
-  `permission.asked` for that very request, matched by the request id the shim
-  puts in its metadata, with the same session and action. On 2.0.29 and 2.4.6
+  `permission.asked` for that very request: matched by the request id the shim
+  puts in its metadata, the same session and action, and the same tool call
+  (the event's `source`: message id and call id). A call without those ids is
+  blocked without asking. On 2.0.29 and 2.4.6
   that event came before `assert` settled whenever OpenCode asked; the shim
   waits at most 2 s more for it. The call is also blocked when an earlier
   hook's rewrite of the call could not be written, since the original call
