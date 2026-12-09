@@ -216,8 +216,8 @@ var STOP = new Error("not a canonical JSON value");
 function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
-function inheritsToJson(prototype) {
-  const seen = /* @__PURE__ */ new Set();
+function inheritsToJson(prototype, origin) {
+  const seen = /* @__PURE__ */ new Set([origin]);
   for (let link = prototype; link !== null; link = Object.getPrototypeOf(link)) {
     if (seen.has(link))
       return true;
@@ -233,9 +233,12 @@ function dataValue(descriptor) {
 function inspect(current, path, stop) {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current);
-  if (inheritsToJson(prototype))
+  const array2 = Array.isArray(current);
+  if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
     return stop(path);
-  if (Array.isArray(current)) {
+  if (inheritsToJson(prototype, current))
+    return stop(path);
+  if (array2) {
     const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
     if (typeof length !== "number" || keys.length !== length + 1)
       return stop(path);
@@ -255,10 +258,8 @@ function inspect(current, path, stop) {
         return stop(`${path}[${index}]`);
       children2.push([String(index), item.value]);
     }
-    return { array: true, prototype: null, children: children2 };
+    return { array: true, prototype, children: children2 };
   }
-  if (!isPlainPrototype(prototype))
-    return stop(path);
   const descriptors = [];
   for (const key of keys) {
     if (typeof key !== "string" || key === "toJSON")
