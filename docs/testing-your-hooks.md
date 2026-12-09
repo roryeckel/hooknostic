@@ -112,7 +112,11 @@ runtime policy in a real harness. That is still a successful dispatch.
 Dispatch also runs the adapter's effect validator. For example, Pi and OpenCode
 reject a replacement input that is not a plain object with HN401, and OpenCode
 also rejects any replacement for an event whose `tool.input` is not a plain
-object, since its shims write the replacement into that object. Rejected
+object, since its shims write the replacement into that object. That in-place
+write guards against what hooks return and against a later hook replacing the
+input, not against other in-process code that tampers with built-ins,
+prototypes or the live input: where the shims notice such tampering they fail
+open with a report, and never claim a rewrite they did not make. Rejected
 effects obey `onHookError`: under `continue` the input stays the last one
 accepted, and under `block` the call is blocked where the target supports
 blocking it.

@@ -673,19 +673,78 @@ describe("v2 captured boundary", () => {
       ...(typeof Blob === "function" ? [["a Blob", () => new Blob(["x"])] as const] : []),
       ...(typeof File === "function" ? [["a File", () => new File(["x"], "f")] as const] : []),
     ];
-    it.each(exotic)(
-      "refuses to write into %s posing as a plain object, and leaves it untouched",
-      async (_name, make) => {
-        const live = posing(make);
-        const before = ownState(live);
-        const { outcome, seen, reports } = await drive({ command: "echo rewritten" }, () => live);
-        expect(outcome).toBe("ran");
-        expect(ownState(live)).toEqual(before);
-        // Refused at dispatch where the hooks ran; one the decoder cannot clone never reaches them.
-        if (seen.length > 0) expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
-        expect(reports.filter(internal("the tool input cannot be rewritten in place"))).toEqual([]);
-      },
-    );
+    // A host object posing as a plain record is outside the threat model
+    // (validate.ts): OpenCode never passes one. What still holds is that the
+    // input is never half written: rewritten whole, or left as it was with a
+    // report.
+    it.each(exotic)("never half writes %s posing as a plain object", async (_name, make) => {
+      const live = posing(make);
+      const before = ownState(live);
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, () => live);
+      expect(outcome).toBe("ran");
+      const after = Reflect.ownKeys(live).map((key) => [key, Object.getOwnPropertyDescriptor(live, key)?.value]);
+      if (JSON.stringify(ownState(live)) === JSON.stringify(before)) expect(reports.length).toBeGreaterThan(0);
+      else expect(after).toEqual([["command", "echo rewritten"]]);
+    });
+
+    // Checking the input calls nothing a hook can reach: here, getters on
+    // Object.prototype for the symbols a Node Blob keeps its state in, which a
+    // brand probe through Blob.prototype.size used to read.
+    const blobSymbols = typeof Blob === "function" ? Object.getOwnPropertySymbols(new Blob([])) : [];
+    it.runIf(blobSymbols.length > 0)("runs no inherited getter while checking the input", async () => {
+      let calls = 0;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        defineSlot: () => {
+          for (const symbol of blobSymbols)
+            Object.defineProperty(Object.prototype, symbol, { configurable: true, get: () => void calls++ });
+        },
+        settled: () => {
+          for (const symbol of blobSymbols) delete (Object.prototype as Record<symbol, unknown>)[symbol];
+        },
+      });
+      expect(calls).toBe(0);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // The write removes every own key it checked: a non-enumerable key, or a
+    // symbol, the replacement leaves out does not survive it.
+    it("leaves no key the rewrite left out, enumerable or not", async () => {
+      const tag = Symbol("tag");
+      const live = Object.defineProperty({ command: "echo original", [tag]: 1 }, "workdir", {
+        value: ".",
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, () => live);
+      expect(outcome).toBe("ran");
+      expect(Reflect.ownKeys(live)).toEqual(["command"]);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // An accessor on the live input is tampering the shim notices: it fails
+    // open with a report, never calls the accessor, and writes nothing.
+    it("writes nothing into an input a later hook gave an accessor", async () => {
+      let calls = 0;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) =>
+          void Object.defineProperty(holder.input as object, "workdir", {
+            configurable: true,
+            enumerable: true,
+            get: () => (calls++, "."),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(calls).toBe(0);
+      expect(Object.keys(live as object)).toEqual(["command", "workdir"]);
+      expect(Object.getOwnPropertyDescriptor(live, "command")?.value).toBe("echo original");
+      expect(
+        reports.filter(internal("the tool input cannot be rewritten in place: a key is not a data property")),
+      ).toHaveLength(1);
+    });
 
     // The slot is read once: the decoder clones the very input the write goes
     // into, so an input that cannot be cloned (a proxy) never reaches it.

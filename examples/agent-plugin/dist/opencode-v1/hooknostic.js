@@ -231,10 +231,10 @@ function dataProperty(value, key) {
 }
 function hasIgnoredOwnProperties(value) {
   if (Array.isArray(value)) {
-    const keys2 = Reflect.ownKeys(value);
-    if (keys2.length !== value.length + 1)
+    const keys = Reflect.ownKeys(value);
+    if (keys.length !== value.length + 1)
       return true;
-    return keys2.some((key) => {
+    return keys.some((key) => {
       if (key === "length")
         return false;
       if (typeof key !== "string")
@@ -686,9 +686,9 @@ function putProp(target, key, value) {
   else
     target[key] = value;
 }
-function mirrorShape(target, source, keys2, wrap) {
+function mirrorShape(target, source, keys, wrap) {
   const raw = sourceShape(source);
-  for (const key of keys2) {
+  for (const key of keys) {
     const desc = Object.getOwnPropertyDescriptor(raw, key);
     if (!desc.enumerable)
       continue;
@@ -729,12 +729,12 @@ function getElementAtPath(obj, path) {
   return path.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
-  const keys2 = Object.keys(promisesObj);
-  const promises = keys2.map((key) => promisesObj[key]);
+  const keys = Object.keys(promisesObj);
+  const promises = keys.map((key) => promisesObj[key]);
   return Promise.all(promises).then((results) => {
     const resolvedObj = {};
-    for (let i = 0; i < keys2.length; i++) {
-      resolvedObj[keys2[i]] = results[i];
+    for (let i = 0; i < keys.length; i++) {
+      resolvedObj[keys[i]] = results[i];
     }
     return resolvedObj;
   });
@@ -956,15 +956,15 @@ function pick(schema, mask) {
 }
 function maskedKeys(schema, mask) {
   const raw = sourceShape(schema);
-  const keys2 = [];
+  const keys = [];
   for (const key of Reflect.ownKeys(mask)) {
     if (!Object.getOwnPropertyDescriptor(raw, key)?.enumerable) {
       throw new Error(`Unrecognized key: "${String(key)}"`);
     }
     if (mask[key])
-      keys2.push(key);
+      keys.push(key);
   }
-  return keys2;
+  return keys;
 }
 function omit(schema, mask) {
   const currDef = schema._zod.def;
@@ -2782,10 +2782,10 @@ function handlePropertyResult(result, final, key, input, optin, optout) {
 }
 var NO_SYMBOL_KEYS = [];
 function normalizeDef(def) {
-  const keys2 = Object.keys(def.shape);
+  const keys = Object.keys(def.shape);
   const ownSymbols = Object.getOwnPropertySymbols(def.shape);
   const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
-  const allKeys = symbolKeys.length ? [...keys2, ...symbolKeys] : keys2;
+  const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
   for (const k of allKeys) {
     if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) {
       throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
@@ -2797,8 +2797,8 @@ function normalizeDef(def) {
     allKeys,
     symbolKeys,
     // string-only: handleCatchall matches it against `for...in`, which never yields a symbol
-    keySet: new Set(keys2),
-    numKeys: keys2.length,
+    keySet: new Set(keys),
+    numKeys: keys.length,
     optionalKeys: new Set(okeys)
   };
 }
@@ -3271,19 +3271,19 @@ function handleIntersectionResults(result, left, right) {
   let unrecIssue;
   const keyIssues = /* @__PURE__ */ new Map();
   const collect = (iss, side) => {
-    let keys2;
+    let keys;
     if (iss.code === "unrecognized_keys" && !iss.path?.length) {
       unrecIssue ?? (unrecIssue = iss);
-      keys2 = iss.keys;
+      keys = iss.keys;
     } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
       const k = String(iss.path[0]);
       if (!keyIssues.has(k))
         keyIssues.set(k, iss);
-      keys2 = [k];
+      keys = [k];
     } else {
       return false;
     }
-    for (const k of keys2) {
+    for (const k of keys) {
       if (!unrecKeys.has(k))
         unrecKeys.set(k, {});
       unrecKeys.get(k)[side] = true;
@@ -4940,8 +4940,8 @@ function compactTypeUnion(schema) {
     if (!option || typeof option !== "object")
       return;
     compactTypeUnion(option);
-    const keys2 = Object.keys(option);
-    if (keys2.length !== 1 || keys2[0] !== "type")
+    const keys = Object.keys(option);
+    if (keys.length !== 1 || keys[0] !== "type")
       return;
     const type = option.type;
     for (const member of Array.isArray(type) ? type : [type]) {
@@ -6530,11 +6530,11 @@ var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
   inst._zod.processJSONSchema = (ctx, json, params) => enumProcessor(inst, ctx, json, params);
   inst.enum = def.entries;
   inst.options = [...inst._zod.values];
-  const keys2 = new Set(Object.keys(def.entries));
+  const keys = new Set(Object.keys(def.entries));
   inst.extract = (values, params) => {
     const newEntries = {};
     for (const value of values) {
-      if (keys2.has(value)) {
+      if (keys.has(value)) {
         newEntries[value] = def.entries[value];
       } else
         throw new Error(`Key ${value} not found in enum`);
@@ -6549,7 +6549,7 @@ var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
   inst.exclude = (values, params) => {
     const newEntries = { ...def.entries };
     for (const value of values) {
-      if (keys2.has(value)) {
+      if (keys.has(value)) {
         delete newEntries[value];
       } else
         throw new Error(`Key ${value} not found in enum`);
@@ -7722,100 +7722,66 @@ function classifyOpenCodeTool(nativeName, input, reported) {
   }
   return { kind: "other", nativeName, input };
 }
-var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, isExtensible, keys } = Object;
+var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, isExtensible } = Object;
 var objectPrototype = Object.prototype;
-var { apply, ownKeys } = Reflect;
+var { ownKeys } = Reflect;
 var { isArray } = Array;
 var { isView } = ArrayBuffer;
 var clone2 = structuredClone.bind(globalThis);
-var isError = Error.isError;
-var brands = (() => {
-  const checks = [];
-  const getter = (owner, name) => {
-    const get = owner === void 0 ? void 0 : getOwnPropertyDescriptor(owner.prototype, name)?.get;
-    if (get !== void 0) checks.push((value) => apply(get, value, []));
-  };
-  const method = (owner, name, args = []) => {
-    const fn = owner === void 0 ? void 0 : owner.prototype[name];
-    if (typeof fn === "function") checks.push((value) => apply(fn, value, args));
-  };
-  const present = (name) => globalThis[name];
-  method(Date, "getTime");
-  getter(RegExp, "source");
-  getter(Map, "size");
-  getter(Set, "size");
-  method(WeakMap, "has", [void 0]);
-  method(WeakSet, "has", [void 0]);
-  getter(ArrayBuffer, "byteLength");
-  getter(present("SharedArrayBuffer"), "byteLength");
-  method(Boolean, "valueOf");
-  method(Number, "valueOf");
-  method(String, "valueOf");
-  method(present("BigInt"), "valueOf");
-  method(Symbol, "valueOf");
-  getter(present("Blob"), "size");
-  return checks;
-})();
-function isOrdinaryRecord(value) {
-  if (value === null || typeof value !== "object") return false;
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || isArray(value) || isView(value)) return false;
   const prototype = getPrototypeOf(value);
-  if (prototype !== objectPrototype && prototype !== null) return false;
-  if (isArray(value) || isView(value)) return false;
-  if (isError !== void 0 && isError(value)) return false;
-  for (let index = 0; index < brands.length; index += 1) {
-    try {
-      brands[index](value);
-      return false;
-    } catch {
-    }
-  }
-  return true;
+  return prototype === objectPrototype || prototype === null;
 }
-function clonesAsOrdinary(value) {
-  let copy;
+function plainReplacement(value) {
+  if (!isPlainRecord(value)) return false;
   try {
-    copy = clone2(value);
+    return isPlainRecord(clone2(value));
   } catch {
     return false;
   }
-  return isOrdinaryRecord(copy);
 }
-var writable = (value) => isOrdinaryRecord(value) && clonesAsOrdinary(value);
 function validateOpenCodeEffect(effect) {
-  if (effect.kind === "replaceInput" && !writable(effect.input)) {
+  if (effect.kind === "replaceInput" && !plainReplacement(effect.input)) {
     return "OpenCode cannot apply a replacement that is not a plain object";
   }
   return void 0;
 }
 function validateOpenCodeRewrite(effect, input) {
   if (effect.kind !== "replaceInput") return void 0;
-  if (!writable(input)) {
+  if (!isPlainRecord(input)) {
     return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
   }
   return validateOpenCodeEffect(effect);
 }
 function writeRewrite(entry, readSlot, replacement) {
+  const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
   const snapshot = clone2(replacement);
   const current = readSlot();
-  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
-  if (!isOrdinaryRecord(entry) || !isOrdinaryRecord(snapshot))
-    throw new Error("the rewritten tool input could not be written in place");
-  const fixed = () => new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
-  if (!isExtensible(entry)) throw fixed();
-  const own2 = ownKeys(entry);
-  for (let index = 0; index < own2.length; index += 1)
-    if (getOwnPropertyDescriptor(entry, own2[index])?.configurable !== true) throw fixed();
-  const names = keys(snapshot);
+  if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
+  const names = ownKeys(snapshot);
   const descriptors = create(null);
   for (let index = 0; index < names.length; index += 1) {
+    const own2 = getOwnPropertyDescriptor(snapshot, names[index]);
+    if (own2 === void 0 || !hasOwn(own2, "value"))
+      throw new Error("the rewritten tool input could not be written in place");
     const descriptor = create(null);
-    descriptor.value = snapshot[names[index]];
+    descriptor.value = own2.value;
     descriptor.writable = true;
     descriptor.enumerable = true;
     descriptor.configurable = true;
     descriptors[names[index]] = descriptor;
   }
-  const old = keys(entry);
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (!isPlainRecord(entry)) throw new Error("the rewritten tool input could not be written in place");
+  if (!isExtensible(entry)) throw unwritable("it takes no new keys, or a key cannot be removed");
+  const old = ownKeys(entry);
+  for (let index = 0; index < old.length; index += 1) {
+    const own2 = getOwnPropertyDescriptor(entry, old[index]);
+    if (own2 === void 0 || own2.configurable !== true)
+      throw unwritable("it takes no new keys, or a key cannot be removed");
+    if (!hasOwn(own2, "value")) throw unwritable("a key is not a data property");
+  }
   for (let index = 0; index < old.length; index += 1) delete entry[old[index]];
   for (let index = 0; index < names.length; index += 1)
     defineProperty(entry, names[index], descriptors[names[index]]);
