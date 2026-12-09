@@ -1589,9 +1589,11 @@ function requestsWithoutMarker(
 }
 
 // --- pty-approval lane ----------------------------------------------------
-// Interactive-only cells (Claude permission.request.*, tool.before
-// requestApproval) need a real pseudo-terminal: headless `-p` sessions decide
-// without prompting. The drive starts the interactive TUI under node-pty in
+// Cells the reference build exercises only interactively (Claude
+// permission.request.*, tool.before requestApproval) need a real
+// pseudo-terminal: its headless `-p` sessions decide without prompting (from
+// 2.1.268 `-p` fires PermissionRequest too; .capture/claude-hook-surface).
+// The drive starts the interactive TUI under node-pty in
 // the prompting permission mode, walks the first-run dialogs, sends a prompt
 // whose scripted tool call trips the approval prompt, and lets the hook answer
 // it — proven by the trace.

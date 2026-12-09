@@ -58,6 +58,9 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.238 | 2026-10-30 | live-probe | `.capture/claude-output` | Interactive TUI SessionStart over the loopback model, driven under node-pty: systemMessage rendered on screen for source startup, clear (/clear), compact (/compact) and resume (/resume and --resume), and no model request carried it. hookSpecificOutput.additionalContext reached the next model request after every source. The notice is stored in the transcript as a hook_system_message attachment and is redrawn when the session is resumed. The same held on 2.1.312 (2026-10-30). |
 | 2.1.238 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | Interactive pty over the loopback model (--permission-mode manual): hookSpecificOutput.additionalContext from a PermissionRequest hook reached no model request, beside an allow, beside a deny, or alone (the native prompt then rendered). The deny message and the UserPromptSubmit and PreToolUse context controls did, and the extra key left the decision in force. |
 | 2.1.337 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | The same PermissionRequest additionalContext probe as on 2.1.238, with the same result: no model request carried it in any variant, and allow and deny beside it took effect. |
+| 2.1.238 | 2026-12-08 | captured | `fixtures/claude/2.1` | Interactive PermissionRequest payload over the loopback model (permission-request, replacing the doc-derived one): no tool_use_id; prompt_id, effort and permission_suggestions present. |
+| 2.1.238 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | Headless -p with no mode flag and with --permission-mode manual: PermissionRequest never fired, and the unanswered Bash call was denied as needing approval. |
+| 2.1.337 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk, bypassPermissions or auto (the loopback cannot carry auto mode's server-side check, so it refused the call). Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id. |
 
 #### Optional event fields
 
@@ -75,7 +78,6 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | `tool.error.correlation.turnId` | exact | — |
 | `tool.error.correlation.toolCallId` | exact | — |
 | `permission.request.correlation.turnId` | exact | — |
-| `permission.request.correlation.toolCallId` | exact | — |
 | `context.compact.before.trigger` | exact | — |
 | `context.compact.before.correlation.turnId` | exact | — |
 | `context.compact.after.correlation.turnId` | exact | — |

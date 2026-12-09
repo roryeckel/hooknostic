@@ -207,6 +207,27 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "The same PermissionRequest additionalContext probe as on 2.1.238, with the same result: no model request carried it in any variant, and allow and deny beside it took effect.",
         },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "Interactive PermissionRequest payload over the loopback model (permission-request, replacing the doc-derived one): no tool_use_id; prompt_id, effort and permission_suggestions present.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Headless -p with no mode flag and with --permission-mode manual: PermissionRequest never fired, and the unanswered Bash call was denied as needing approval.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk, bypassPermissions or auto (the loopback cannot carry auto mode's server-side check, so it refused the call). Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -218,7 +239,9 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     // fixtures/claude/2.1 carry. prompt_id is on every payload except
     // SessionStart; agent_id is claimed only where a fixture shows it (the
     // subagent events), not on events fired inside a subagent, which no
-    // capture has recorded.
+    // capture has recorded. PermissionRequest carries no tool_use_id
+    // (captured on 2.1.238 and 2.1.337, .capture/claude-hook-surface), so its
+    // toolCallId is not claimed.
     fields: {
       "session.start.how": { level: "exact" },
       "session.end.reason": { level: "exact" },
@@ -232,7 +255,6 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.error.correlation.turnId": { level: "exact" },
       "tool.error.correlation.toolCallId": { level: "exact" },
       "permission.request.correlation.turnId": { level: "exact" },
-      "permission.request.correlation.toolCallId": { level: "exact" },
       "context.compact.before.trigger": { level: "exact" },
       "context.compact.before.correlation.turnId": { level: "exact" },
       "context.compact.after.correlation.turnId": { level: "exact" },
@@ -291,7 +313,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "permission.request.observe": {
         level: "exact",
         rationale:
-          "fires on interactive permission prompts; headless -p sessions decide without prompting, so coverage is interactive-only.",
+          "Fires where Claude Code would ask for permission: interactive sessions in a prompting mode, and from 2.1.268 headless -p too (CHANGELOG). On 2.1.337 -p fired it with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions; 2.1.238 never fired it in -p. It did not fire in auto mode (2.1.283 interactive, 2.1.337 -p). A call nobody answers in -p is denied.",
       },
       "permission.request.block": { level: "exact" },
       // No context channel on PermissionRequest → context.add unsupported.
