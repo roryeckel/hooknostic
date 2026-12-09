@@ -287,7 +287,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-09",
           method: "live-probe",
           artifact: ".capture/claude-auto-mode-rewrite",
-          what: "One interactive auto-mode session on the real API (Haiku 5.5, direct connection, feature-flag fetching off, project settings only): a project-settings command hook's bare updatedInput on Bash, a tool the reference exempts, was denied with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), so the rewrite never ran. The MCP rewrite the run also aimed at was not reached.",
+          what: "Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record (that command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit): in one interactive auto-mode session on the real API (Haiku 5.5, direct connection, feature-flag fetching off, project settings only) a project-settings command hook's bare updatedInput on Bash was denied with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), so the rewrite never ran. Whether either setting removed the exemption is not established. The MCP rewrite the run also aimed at was not reached.",
         },
       ],
       notes: [

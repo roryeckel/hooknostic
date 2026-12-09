@@ -388,6 +388,26 @@ describe("claudeAdapter capability data", () => {
     });
   });
 
+  it("names, in the live auto-mode record, the claim of the doc-derived record it supersedes", () => {
+    // Review finding: the generated support page listed the doc-derived
+    // exemption claim with nothing marking it superseded. Records are
+    // append-only, so the old one stays as written and the appended live-probe
+    // record says which claim it overturns; the page renders both.
+    const records = claudeAdapter()
+      .capabilities(TARGET)
+      .profilesUsed.flatMap((profile) => profile.source.validatedOn);
+    const docDerived = records.find(
+      (record) => record.method === "doc-derived" && record.artifact === ".capture/claude-hook-surface",
+    );
+    expect(docDerived?.date).toBe("2026-12-08");
+    expect(docDerived?.what).toContain(
+      "command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit",
+    );
+    const live = records.find((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
+    expect(live?.what).toMatch(/^Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record/);
+    expect(live?.what).toContain("exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit");
+  });
+
   it("reports HN203 outside validated ranges", () => {
     const resolved = claudeAdapter().capabilities({ ...TARGET, version: ">=99" });
     expect(resolved.diagnostics[0]?.code).toBe("HN203");
