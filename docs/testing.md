@@ -263,8 +263,10 @@ an error for up to a second. Which errors count:
 - **Linux and macOS:** only `EBUSY` is retried. There `EPERM` and `EACCES`
   mean permission is denied, so they fail at once.
 
-An error that ends a wait names the code and the file. A file that stays
-busy is never taken for a missing one:
+When a filesystem error ends a wait or an acquisition, the error names its
+code and file. It also carries them as `code` and `path`, with the original
+error as `cause`; that holds for any read, link or removal on the way. A
+file that stays busy is never taken for a missing one:
 
 - while waiting for a lock, it counts as held;
 - on release, sweep or cleanup, it fails the bundle, which reports the

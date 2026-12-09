@@ -45,6 +45,7 @@ vi.mock("node:fs", async (importOriginal) => {
     linkSync: faulty("linkSync"),
     readFileSync: faulty("readFileSync"),
     rmSync: faulty("rmSync"),
+    writeFileSync: faulty("writeFileSync"),
   };
 });
 /** A rule's answer for its first `count` matching calls: `code`, then nothing. */
@@ -1317,6 +1318,68 @@ describe("filesystem faults", () => {
     expect(changes).toEqual([]);
     expect(records(root)).toEqual(row.left);
   });
+
+  /** Every filesystem call an acquisition makes on its records, each reached through a scenario. */
+  const deadLockDeadBreak = (root) => {
+    deadLock(root);
+    plant(root, { pid: UNUSED_PID, token: "dead break" }, { file: ".dist.lock.break" });
+  };
+  const deadBreak = (root) => plant(root, { pid: UNUSED_PID, token: "dead break" }, { file: ".dist.lock.break" });
+  const temporary = (record) => (operation, path) =>
+    operation === "writeFileSync" && path.startsWith(`${record}.`) && path.endsWith(".tmp");
+  const linking = (record) => (operation, _path, args) => operation === "linkSync" && String(args[1]) === record;
+  const doing = (op, record) => (operation, path) => operation === op && path === record;
+  const sites = [
+    { site: "write the lock's temporary file", setup: () => {}, at: (r) => temporary(lockOf(r)) },
+    { site: "link the lock into place", setup: () => {}, at: (r) => linking(lockOf(r)) },
+    { site: "read the lock", setup: liveLock, at: (r) => doing("readFileSync", lockOf(r)) },
+    { site: "write the break's temporary file", setup: deadLock, at: (r) => temporary(breakOf(r)) },
+    { site: "link the break into place", setup: deadLock, at: (r) => linking(breakOf(r)) },
+    { site: "read the break's owner", setup: deadLockLiveBreak, at: (r) => doing("readFileSync", breakOf(r)) },
+    {
+      site: "read the lock again, beside a break",
+      setup: deadLockLiveBreak,
+      armedBy: "checkingBreak",
+      at: (r) => doing("readFileSync", lockOf(r)),
+    },
+    {
+      site: "read the break again, its owner dead",
+      setup: deadLockDeadBreak,
+      armedBy: "checkingBreak",
+      at: (r) => doing("readFileSync", breakOf(r)),
+    },
+    {
+      site: "read the lock under the break",
+      setup: deadLock,
+      armedBy: "reclaiming",
+      at: (r) => doing("readFileSync", lockOf(r)),
+    },
+    { site: "remove the dead lock", setup: deadLock, at: (r) => doing("rmSync", lockOf(r)) },
+    { site: "remove the break after a reclaim", setup: deadLock, at: (r) => doing("rmSync", breakOf(r)) },
+    { site: "read a dead break, to sweep it", setup: deadBreak, at: (r) => doing("readFileSync", breakOf(r)) },
+    { site: "remove a dead break, sweeping it", setup: deadBreak, at: (r) => doing("rmSync", breakOf(r)) },
+  ];
+  it.each(sites.flatMap((row) => ["EBUSY", "EPERM", "EACCES", "EIO"].map((code) => ({ ...row, code }))))(
+    "keeps $code and the path when it fails to $site",
+    (row) => {
+      stderr();
+      const root = scratch();
+      row.setup(root);
+      const matches = row.at(root);
+      let armed = !row.armedBy;
+      let faulted;
+      faults.rule = (operation, path, args) => {
+        if (!armed || !matches(operation, path, args)) return undefined;
+        faulted = path;
+        return row.code;
+      };
+      const hooks = row.armedBy ? { [row.armedBy]: () => (armed = true) } : {};
+      const error = caught(() => acquireLock(root, { waitLimitMs: 30, transientRetryMs: 20, hooks }));
+      faults.rule = undefined;
+      expect(faulted).toBeDefined();
+      expect({ code: error.code, path: error.path }).toEqual({ code: row.code, path: faulted });
+    },
+  );
 
   const strays = (root) => readdirSync(root).filter((name) => name.endsWith(".tmp"));
 

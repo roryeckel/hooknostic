@@ -217,7 +217,8 @@ function defaultWaitLimitMs() {
  * The link is the commit point. Once it succeeds, `path` is the caller's,
  * whatever becomes of the temporary file: removing that is best effort, so
  * a failure there can never hide a lock or break this process now owns.
- * Returns "created", "exists", or "busy" (a transient error) with its code.
+ * Returns "created", "exists", or "busy" (a transient error) with its code
+ * and the error. Any other failure throws, keeping the code and path.
  */
 function tryCreate(path, content) {
   const temp = tempName(path);
@@ -234,10 +235,11 @@ function tryCreate(path, content) {
   } catch (error) {
     if (error.code === "EEXIST") result = { state: "exists" };
     // ENOENT: another build's leftover sweep took the temporary file.
-    else if (transient(error.code) || error.code === "ENOENT") result = { state: "busy", code: error.code };
+    else if (transient(error.code) || error.code === "ENOENT") result = { state: "busy", code: error.code, error };
     else {
       discard(temp);
-      throw new Error(`cannot create ${path} by hard link (${error.code}); the file system must support hard links`);
+      const message = `cannot create ${path} by hard link (${error.code} on ${error.path}); the file system must allow hard links`;
+      throw Object.assign(new Error(message, { cause: error }), { code: error.code, path: error.path });
     }
   }
   discard(temp);
@@ -342,14 +344,16 @@ const ownerRecord = (token) =>
  * change to the wall clock moves, and the backoff between attempts. Every
  * path that tries again without having made progress checks it.
  */
-function waiting(waitLimitMs) {
+function waiting(waitLimitMs, retryMs) {
   const deadline = performance.now() + waitLimitMs;
   let delay = 10;
   return {
     waitLimitMs,
     expired: () => performance.now() >= deadline,
     /** How long a read may retry a busy file: its usual bound, but never past the deadline. */
-    readUntil: () => Math.min(deadline, retryUntil()),
+    readUntil: () => Math.min(deadline, performance.now() + retryMs),
+    /** How long cleanup may retry a busy file: its usual bound, whatever the deadline. */
+    cleanupUntil: () => performance.now() + retryMs,
     /** Sleep before the next attempt, backing off, and never past the deadline. */
     pause() {
       sleep(Math.max(0, Math.min(delay, deadline - performance.now())));
@@ -366,18 +370,19 @@ function waiting(waitLimitMs) {
  */
 function gaveUp(path, owner, waitedMs, code, failure = isBusy(owner) ? owner.error : undefined) {
   const tail = `(waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer); remove it if no build is running`;
+  const detail = failure && `${failure.code} on ${failure.path ?? path}`;
+  const lastError = detail ? `; last error: ${detail}` : "";
   let message;
-  if (isBusy(owner)) message = `${path} could not be read: ${failure.code} ${tail}`;
-  else if (owner && (failure || exited(owner))) {
-    const why = failure ? `: ${failure.code} on ${failure.path}` : " in time";
-    message = `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed${why} ${tail}`;
+  if (isBusy(owner)) message = `${path} could not be read: ${detail} ${tail}`;
+  else if (owner && exited(owner)) {
+    message = `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed${detail ? `: ${detail}` : " in time"} ${tail}`;
   } else if (owner) {
     const blind = lockScope() === null ? `; this process ${identity.problem}, so it reclaims no lock` : "";
-    message = `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind} ${tail}`;
-  } else if (owner === null) message = `${path} cannot be read as a build lock ${tail}`;
-  else message = `cannot create ${path}${code ? ` (${code})` : ""} ${tail}`;
+    message = `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind}${lastError} ${tail}`;
+  } else if (owner === null) message = `${path} cannot be read as a build lock${lastError} ${tail}`;
+  else message = `cannot create ${path}${detail ? `: ${detail}` : code ? ` (${code})` : ""} ${tail}`;
   if (!failure) return new Error(message);
-  return Object.assign(new Error(message, { cause: failure }), { code: failure.code, path: failure.path });
+  return Object.assign(new Error(message, { cause: failure }), { code: failure.code, path: failure.path ?? path });
 }
 
 /**
@@ -399,13 +404,16 @@ function withBreak(packageDir, lock, dead, clock, hooks, fn) {
   const path = join(packageDir, BREAK);
   const observed = dead.token;
   const content = ownerRecord(randomBytes(12).toString("hex"));
-  // What the last look at the break saw, for the error should the deadline pass.
+  // What the last look at the break saw, and the latest filesystem error in
+  // it, for the error should the deadline pass.
   let seen;
   for (;;) {
     if (clock.expired()) {
-      throw seen ? gaveUp(path, seen.owner, clock.waitLimitMs, seen.code) : gaveUp(lock, dead, clock.waitLimitMs);
+      throw seen
+        ? gaveUp(path, seen.owner, clock.waitLimitMs, seen.code, seen.failure)
+        : gaveUp(lock, dead, clock.waitLimitMs);
     }
-    const { state, code } = tryCreate(path, content);
+    const { state, code, error: linkError } = tryCreate(path, content);
     if (state === "created") break;
     // A break is stuck only if three things hold: its owner has exited, the
     // break is still that owner's, and the dead lock this contender came for
@@ -428,8 +436,9 @@ function withBreak(packageDir, lock, dead, clock, hooks, fn) {
     const stopped = named(owner) && exited(owner);
     const current = peekOwner(lock, clock.readUntil());
     if (!isBusy(current) && current?.token !== observed) return "changed";
+    let again;
     if (stopped && !isBusy(current)) {
-      const again = peekOwner(path, clock.readUntil());
+      again = peekOwner(path, clock.readUntil());
       if (!isBusy(again)) {
         if (again?.token !== owner.token) return "changed";
         throw new Error(
@@ -437,7 +446,9 @@ function withBreak(packageDir, lock, dead, clock, hooks, fn) {
         );
       }
     }
-    seen = { owner, code };
+    // The latest failure first: a busy re-read, then a busy first read, then the link.
+    const failure = [again, current, owner].find(isBusy)?.error ?? linkError;
+    seen = { owner, code, failure };
     // Backs off, then the deadline is checked before the next attempt.
     clock.pause();
     hooks.paused?.("break");
@@ -448,10 +459,10 @@ function withBreak(packageDir, lock, dead, clock, hooks, fn) {
   } catch (error) {
     // The reclaim's own error is the one to report. A break that cannot be
     // removed is this live process's, and counts as dead once it exits.
-    quietly(() => unlink(path));
+    quietly(() => unlink(path, clock.cleanupUntil()));
     throw error;
   }
-  unlink(path);
+  unlink(path, clock.cleanupUntil());
   return result;
 }
 
@@ -461,14 +472,14 @@ function withBreak(packageDir, lock, dead, clock, hooks, fn) {
  * alive), and only the lock's owner removes a break that is not its own, so
  * nothing can replace this break between reading and removing it.
  */
-function sweepBreak(packageDir, hooks) {
+function sweepBreak(packageDir, hooks, until) {
   const path = join(packageDir, BREAK);
   // A break that stays busy throws, rather than passing for absent: the
   // caller then gives the lock up and fails.
-  const owner = readOwner(path);
+  const owner = readOwner(path, until);
   if (!named(owner) || !exited(owner)) return;
   hooks.sweeping?.(owner);
-  unlink(path);
+  unlink(path, until);
 }
 
 /**
@@ -480,19 +491,29 @@ function sweepBreak(packageDir, hooks) {
  * `hooks.reclaimed(owner)`, `hooks.checkingBreak(owner)`, `hooks.wait(owner)`,
  * `hooks.paused(where)` (after each backoff, in the "lock" or "break" loop)
  * and `hooks.sweeping(owner)` let tests interleave contenders and inject
- * failures.
+ * failures. `transientRetryMs` bounds each retry of a busy file (a second;
+ * tests shorten it): within the deadline while acquiring, on its own for
+ * cleanup and release.
  */
-export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), hooks = {} } = {}) {
+export function acquireLock(
+  packageDir,
+  { waitLimitMs = defaultWaitLimitMs(), transientRetryMs = TRANSIENT_RETRY_MS, hooks = {} } = {},
+) {
   // Zero is allowed here: a single attempt.
   if (!(Number.isFinite(waitLimitMs) && waitLimitMs >= 0 && waitLimitMs <= MAX_WAIT_MS)) {
     throw new Error(
       `waitLimitMs must be a number of milliseconds from 0 to ${MAX_WAIT_MS} (a day), not ${String(waitLimitMs)}`,
     );
   }
+  if (!(Number.isFinite(transientRetryMs) && transientRetryMs >= 0 && transientRetryMs <= 60_000)) {
+    throw new Error(
+      `transientRetryMs must be a number of milliseconds from 0 to 60000, not ${String(transientRetryMs)}`,
+    );
+  }
   const path = join(packageDir, LOCK);
   const token = randomBytes(12).toString("hex");
   const content = ownerRecord(token);
-  const clock = waiting(waitLimitMs);
+  const clock = waiting(waitLimitMs, transientRetryMs);
   // What the last attempt saw, for the error should the deadline pass.
   let last;
   for (;;) {
@@ -504,11 +525,13 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
       const seen = moved ? peekOwner(path, performance.now()) : last.owner;
       throw gaveUp(path, seen, waitLimitMs, last.code, moved ? undefined : last.failure);
     }
-    const { state, code } = tryCreate(path, content);
+    const { state, code, error: linkError } = tryCreate(path, content);
     if (state === "created") break;
     // A lock that stays busy is judged like a live one: wait for it.
     const owner = peekOwner(path, clock.readUntil());
     let outcome;
+    // The latest filesystem error this attempt met: the reclaim's, else the
+    // lock's busy read, else its busy link.
     let failure;
     if (named(owner) && exited(owner)) {
       hooks.abandoned?.(owner);
@@ -539,6 +562,7 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
         return "reclaimed";
       });
     } else if (named(owner)) hooks.wait?.(owner);
+    failure ??= isBusy(owner) ? owner.error : linkError;
     last = { owner, code, outcome, failure };
     // A reclaim tries again at once; anything else backs off first.
     if (outcome !== "reclaimed") {
@@ -547,21 +571,22 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     }
   }
   try {
-    sweepBreak(packageDir, hooks);
+    sweepBreak(packageDir, hooks, clock.cleanupUntil());
   } catch (error) {
     // This acquisition fails, so keep no lock behind it: its process may
     // live on, and the lock would then count as live. The sweep's error is
     // the one to report.
     quietly(() => {
-      if (readOwner(path)?.token === token) unlink(path);
+      if (readOwner(path, clock.cleanupUntil())?.token === token) unlink(path, clock.cleanupUntil());
     });
     throw error;
   }
   let released = false;
+  const retryFor = () => performance.now() + transientRetryMs;
   return {
     path,
     token,
-    held: () => readOwner(path)?.token === token,
+    held: () => readOwner(path, retryFor())?.token === token,
     /**
      * Remove the lock. Throws if it is no longer this process's, or if it
      * cannot be read or removed (busy past the retries, or another error);
@@ -570,12 +595,12 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     release() {
       if (released) return;
       // No one removes a live owner's lock, so it should still be ours.
-      if (readOwner(path)?.token !== token) {
+      if (readOwner(path, retryFor())?.token !== token) {
         throw new Error(
           `${path} was removed or replaced while this process held it, so another build may have written the same dist/; build again`,
         );
       }
-      unlink(path);
+      unlink(path, retryFor());
       released = true;
     },
   };
