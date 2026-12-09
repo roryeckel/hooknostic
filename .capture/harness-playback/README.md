@@ -411,3 +411,115 @@ or auxiliary requests replenished the budget. Each mutated source was restored
 byte for byte. Lint, formatting, build and example regeneration exited zero;
 the committed examples were unchanged. The full repository suite passed
 2,405 tests with 98 skips after registering the new capture with Git.
+
+## Account home (Windows, 2026-12-09)
+
+A local lane run starts from the developer's account. Windows CI's wrapper
+gives the whole lane a scratch profile (`scripts/without-network.ps1`), and a
+Linux runner's home starts empty, so only a local run can show a drive reading
+or writing the account's home. The lane test "reads and writes nothing in the
+account's home" simulates one. It points HOME and USERPROFILE (on Windows also
+HOMEDRIVE and HOMEPATH) at a fresh directory holding a marker skill and
+instruction file wherever each harness looks for user ones, unsets CODEX_HOME
+and the XDG directories, and drives the rewrite scenario. No marker may reach
+the model, no request may name a harness directory (`.agents`, `.claude`,
+`.codex`, `.copilot`, `.config/opencode`, `.pi`) in that home or in the
+profile the operating system reports, and the home's file listing must not
+change. Every request went to the loopback model server; no paid model was
+used.
+
+Against the drives as they were, three lanes failed:
+
+| Harness | Build | Observed |
+| --- | --- | --- |
+| Codex | 0.148.0 | Wrote into the home: logs from an MCP server named in the account's real `~/.codex/config.toml`, and an empty `AppData\Roaming` |
+| Copilot | 1.0.123 | Wrote an empty `AppData\Roaming` into the home |
+| OpenCode v1 | 1.18.18 | Sent the home's marker skill and `AGENTS.md` instructions to the model |
+
+Claude Code passed, because its drives already name a scratch
+`CLAUDE_CONFIG_DIR`. Pi passed, because its drives already point HOME and
+USERPROFILE at scratch.
+
+Moving the home does not move Codex's own. Without CODEX_HOME, Codex 0.148.0 on
+Windows listed skill roots under the profile's `~/.codex` (its system skills
+and plugin cache) and `~/.agents/skills`, whether HOME and USERPROFILE were
+moved or not. That run was ad hoc and is not kept, because running against the
+account's `~/.codex` starts any MCP servers its config names;
+`.capture/codex-isolated-home` already records that CODEX_HOME relocates
+Codex's own state. With a scratch CODEX_HOME, Codex still listed the profile's
+`~/.agents/skills` by full path, whatever HOME, USERPROFILE, HOMEDRIVE and
+HOMEPATH said. The source agrees. At rust-v0.148.0,
+`codex-rs/ext/skills/src/host_roots.rs` adds `<home>/.agents/skills` as a user
+root, taking `<home>` from the `dirs` crate's `home_dir()`. On Windows that is
+the profile folder the operating system reports, not an environment variable;
+on Linux and macOS it is HOME (the crate's documented behaviour, not run here).
+
+Codex has no setting for that root. Its session flags do accept
+`skills.config` rules that disable a skill by its document's path
+(`codex-rs/config/src/skills_config.rs`). One rule per `SKILL.md` under the
+profile's `~/.agents/skills` removed every mention of the account's skill
+roots, and a project skill stayed listed. The probe is
+[codex-account-skills.mjs](codex-account-skills.mjs); every variant has a
+scratch CODEX_HOME, and the account held two skills.
+
+| Build | Account home | Scratch home | Scratch home and rules |
+| --- | --- | --- | --- |
+| 0.148.0 | 2 mentions | 2 mentions | 0 mentions |
+| 0.175.0 | 1 mention | 1 mention | 0 mentions |
+
+The project skill was listed in all six runs. An earlier ad hoc run on both
+builds got the same result whether the rules' paths used native separators or
+forward slashes.
+
+OpenCode 1.18.18 on Windows ran with HOME, USERPROFILE, APPDATA and
+LOCALAPPDATA all moved to fresh directories and no XDG directory set. It
+wrote its data (`.local/share/opencode`: log, repos, snapshot), state
+(`.local/state/opencode`), cache (`.cache/opencode/bin`) and Bun's install
+cache (`.bun/install/cache`) under the home, along with an empty
+`AppData\Roaming`. It wrote nothing under APPDATA or LOCALAPPDATA; the only
+entries there were the test tooling's npm, pnpm and vitest caches.
+
+The correction:
+
+- Every Codex process that the lane or the drift driver starts gets its own
+  CODEX_HOME and a scratch home outside the project (`codexPlaybackEnv`). Every
+  `exec` also passes the rules above (`codexAccountSkillArgs`).
+- OpenCode v1 drives get a scratch home with XDG data, cache and state
+  directories under it, outside the project, because OpenCode snapshots the
+  project into its data directory. Config stays in the project, where the
+  plugin dependency is installed (`openCodeV1HomeEnv`).
+- Copilot drives get a scratch home beside their COPILOT_HOME.
+- The strip also drops `OPENCHAMBER_*` names: an agent host's own settings,
+  which an OpenCode run under it would otherwise inherit.
+
+With the correction, the test passes on all five lanes, and each lane passes
+in full from the developer's own environment:
+
+| Lane | Build | Passed | Skipped |
+| --- | --- | --- | --- |
+| Codex | 0.148.0 | 68 | 22 |
+| Copilot | 1.0.123 | 70 | 20 |
+| Copilot | 1.0.101 | 69 | 21 |
+| OpenCode v1 | 1.18.18 | 62 | 28 |
+| Claude Code | 2.1.340 | 68, plus the version pin on rerun | 21 |
+| Pi | 1.3.0 | 69 | 21 |
+
+The Codex lane's passes include "runs repository-local integration". Before
+the correction, that test failed from the developer's environment, because
+the project skill was missing from the listing beside the account's skills.
+Claude Code's version pin failed only because the run named 2.1.337 while
+the install had updated itself to 2.1.340. Rerun with the installed version,
+the pin passed.
+
+The drift driver's Codex, OpenCode and Copilot 1.0.101 drives each reported a
+clean verdict. Each assertion was shown to fail against the defect it pins:
+
+- the marker check, on OpenCode v1;
+- the listing check, on Codex and Copilot;
+- the request-path check, on Codex without the rules.
+
+Mutants of each builder failed the environment tests, and each mutant was
+restored.
+
+Not established: Linux and macOS were not run locally. There Codex's home
+follows HOME, and a runner's home starts empty.

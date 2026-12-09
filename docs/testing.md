@@ -200,17 +200,25 @@ and the loopback capture probes start begins from `withoutCredentials()` in
 `packages/cli/test/harness-playback.ts`. That drops, case-insensitively, any
 inherited variable that could run a command, redirect the model or its
 endpoint, or carry a credential: every `COPILOT_*`, `ANTHROPIC_*`, `CLAUDE*`,
-`OPENAI_*`, `OPENCODE*` and `PI_*` name, and any name containing `API_KEY`,
-`TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `ACCESS_KEY`, and the drift
-workflow's `HARNESS_LLM_PROXY_KEY`, except the suite's own
-`HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`; `CODEX_HOME` passes, as
-the Windows CI scratch home. A developer's `COPILOT_PROVIDER_API_KEY_COMMAND`
+`OPENAI_*`, `OPENCODE*`, `OPENCHAMBER_*` and `PI_*` name, and any name
+containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or
+`ACCESS_KEY`, and the drift workflow's `HARNESS_LLM_PROXY_KEY`, except the
+suite's own `HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`;
+`CODEX_HOME` passes, as the Windows CI scratch home for a `--version` probe,
+and every Codex drive names its own. A developer's `COPILOT_PROVIDER_API_KEY_COMMAND`
 or `COPILOT_MODEL`, for one, never reaches Copilot. The drive then sets each
 harness's own variables, with a dummy credential where a non-empty one is
 required: the Codex llm drive restores the proxy credential for its own
 provider, and every Claude drive names a scratch `CLAUDE_CONFIG_DIR`, because
 without one Claude reads the account's `~/.claude`, settings and hooks
-included. The same strip covers the package drives' installs and the lane's
+included. Every Codex, Copilot and OpenCode v1 drive also gets a scratch
+account home, so that a local run touches the developer's home no more than CI
+does. Codex drives also name their own `CODEX_HOME`. On Windows they disable
+each skill under the profile's `~/.agents/skills`, which Codex finds through
+the operating system whatever `HOME` says. OpenCode v1 drives keep their XDG
+data, cache and state directories under the scratch home. The lane test
+"reads and writes nothing in the account's home" pins this
+(`.capture/harness-playback/README.md`, "Account home"). The same strip covers the package drives' installs and the lane's
 `--version` checks. The lane's version pin runs an adapter's own `detect()`,
 which `hooknostic doctor` shares and which inherits the test process's
 environment, so the pin hides the same settings from that process while it

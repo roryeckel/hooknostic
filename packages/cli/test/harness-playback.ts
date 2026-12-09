@@ -1,9 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
+import { mkdirSync, readdirSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
+import { userInfo } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -678,6 +680,10 @@ const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   // commands, plugins), OPENCODE_CONFIG_DIR, OPENCODE_MODELS_URL, and a host
   // session's OPENCODE / OPENCODE_PID linkage.
   /^OPENCODE(?:_|$)/i,
+  // An OpenChamber agent host's own settings (OPENCHAMBER_RUNTIME, _HOST,
+  // _PORT, _CHATS_DIR, _INJECTED_ENV, its tool token), which an OpenCode run
+  // under it inherits.
+  /^OPENCHAMBER_/i,
   // Pi: PI_PROVIDER, PI_MODEL, PI_CODING_AGENT_DIR (settings, models.json,
   // extensions).
   /^PI_/i,
@@ -733,17 +739,43 @@ export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise
 }
 
 /**
+ * A scratch account home for a harness process: HOME and USERPROFILE (and on
+ * Windows HOMEDRIVE and HOMEPATH) name `home`, created if missing. A local
+ * run otherwise hands a harness, and every process it starts, the developer's
+ * own home, where each harness keeps user skills, instructions, settings and
+ * data. Windows CI's lane wrapper gives the whole lane a scratch profile
+ * (scripts/without-network.ps1) and a Linux runner's home starts empty, so
+ * this makes a local run match them. It does not move a home a harness
+ * resolves through the operating system rather than the environment: Codex on
+ * Windows finds the profile directory itself, so its drives also name a
+ * CODEX_HOME and disable the profile's skills (codexAccountSkillArgs;
+ * .capture/harness-playback/README.md, "Account home").
+ */
+export function scratchHomeEnv(home: string): NodeJS.ProcessEnv {
+  mkdirSync(home, { recursive: true });
+  const drive = /^[A-Za-z]:/.exec(home)?.[0];
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    ...(process.platform === "win32" && drive !== undefined ? { HOMEDRIVE: drive, HOMEPATH: home.slice(2) } : {}),
+  };
+}
+
+/**
  * The environment of every Copilot process the playback lane starts: the
- * stripped inheritance, then BYOK chat completions against the loopback, so no
- * GitHub login or provider key is involved.
+ * stripped inheritance, a scratch account home beside the drive's COPILOT_HOME,
+ * then BYOK chat completions against the loopback, so no GitHub login or
+ * provider key is involved.
  */
 export function copilotPlaybackEnv(options: {
   baseUrl: string;
   home: string;
+  accountHome: string;
   extra?: NodeJS.ProcessEnv;
 }): NodeJS.ProcessEnv {
   return {
     ...withoutCredentials(),
+    ...scratchHomeEnv(options.accountHome),
     COPILOT_HOME: options.home,
     COPILOT_PROVIDER_BASE_URL: `${options.baseUrl}/v1`,
     COPILOT_PROVIDER_TYPE: "openai",
@@ -764,12 +796,88 @@ export function copilotPlaybackEnv(options: {
 }
 
 /**
- * The environment of a Codex process a package drive starts (`plugin
- * marketplace add`, `plugin add` and the `exec` that loads the install): the
- * stripped inheritance and the drive's own CODEX_HOME.
+ * The environment of every Codex process the lane starts: the stripped
+ * inheritance, a scratch account home, and the drive's own CODEX_HOME, created
+ * if missing. Without CODEX_HOME, Codex on Windows reads the account's
+ * ~/.codex (its config.toml, MCP servers included, AGENTS.md, skills and plugin
+ * cache) whatever HOME and USERPROFILE say. The scratch home keeps the
+ * processes Codex starts, such as an MCP server or a hook, out of the account
+ * home too. Neither moves ~/.agents/skills on Windows; an `exec` also passes
+ * codexAccountSkillArgs (.capture/harness-playback/README.md, "Account home").
  */
-export function codexPlaybackEnv(codexHome: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  return { ...withoutCredentials(), CODEX_HOME: codexHome, ...extra };
+export function codexPlaybackEnv(
+  options: { codexHome: string; home: string },
+  extra: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
+  mkdirSync(options.codexHome, { recursive: true });
+  return { ...withoutCredentials(), ...scratchHomeEnv(options.home), CODEX_HOME: options.codexHome, ...extra };
+}
+
+/**
+ * Session flags for a Codex `exec` that keep the account's own skills out of
+ * it on Windows: a `skills.config` rule disabling each SKILL.md under the
+ * profile's ~/.agents/skills. Codex lists that root from dirs::home_dir()
+ * (codex-rs/ext/skills/src/host_roots.rs, rust-v0.148.0), which on Windows asks
+ * the operating system for the profile folder, so neither a scratch home nor
+ * CODEX_HOME moves it. Rules by path leave a project's skills listed. On other
+ * platforms Codex follows HOME, which the drive's scratch home moves, so this
+ * returns none (.capture/harness-playback/README.md, "Account home").
+ */
+export function codexAccountSkillArgs(profile = userInfo().homedir): string[] {
+  if (process.platform !== "win32") return [];
+  const root = join(profile, ".agents", "skills");
+  let documents: string[];
+  try {
+    documents = (readdirSync(root, { recursive: true }) as string[])
+      .filter((path) => basename(path) === "SKILL.md")
+      .map((path) => join(root, path));
+  } catch {
+    return [];
+  }
+  if (documents.length === 0) return [];
+  // JSON string syntax is a TOML basic string.
+  const rules = documents.map((path) => `{path=${JSON.stringify(path)},enabled=false}`);
+  return ["-c", `skills.config=[${rules.join(",")}]`];
+}
+
+/**
+ * An OpenCode v1 process's own directories in `projectDir`: PWD (which OpenCode
+ * trusts over the spawn cwd), a scratch account home `home`, and XDG
+ * directories: config inside the project, where the plugin dependency is
+ * installed (prepareOpenCodePluginDependency), and data, cache and state under
+ * `home`, which must lie outside the project because OpenCode snapshots the
+ * project into its data directory. On Windows OpenCode 1.18.18 kept all of
+ * these, and Bun's install cache, under the home directory, and nothing under
+ * LOCALAPPDATA or APPDATA (.capture/harness-playback/README.md, "Account home").
+ */
+export function openCodeV1HomeEnv(projectDir: string, home: string): NodeJS.ProcessEnv {
+  return {
+    ...scratchHomeEnv(home),
+    PWD: projectDir,
+    XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
+  };
+}
+
+/**
+ * The environment of every OpenCode v1 process the lane starts in
+ * `projectDir`: the stripped inheritance (every OPENCODE* and OPENCHAMBER_*
+ * name, in any case), the network-quiet settings, then the drive's own
+ * directories (openCodeV1HomeEnv).
+ */
+export function openCodeV1PlaybackEnv(
+  projectDir: string,
+  home: string,
+  extra: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
+  return {
+    ...withoutCredentials(),
+    ...playbackQuiet.opencodeV1Env,
+    ...openCodeV1HomeEnv(projectDir, home),
+    ...extra,
+  };
 }
 
 /**
