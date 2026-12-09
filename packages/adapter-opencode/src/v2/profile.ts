@@ -470,7 +470,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "tool.before.input.replace": {
         level: "exact",
         rationale:
-          "Mutating event.input before execution changes the executed command. The replacement is written into that object in place, so only a plain object replacing a plain-object input can be: null, a string, a number or an array is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on as it was; under block it is blocked.",
+          "Mutating event.input before execution changes the executed command. The replacement is written into that object in place, so only a plain object replacing a plain-object input can be: null, a string, a number or an array, or any replacement for an input that is not a plain object, is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on with the last input accepted; under block it is blocked. A write that cannot complete (an input that takes no new keys, has a key that cannot be removed, or was replaced in the slot by a hook) is checked before anything changes and reported as an internal error, with the input left whole.",
       },
       "tool.after.observe": {
         level: "exact",

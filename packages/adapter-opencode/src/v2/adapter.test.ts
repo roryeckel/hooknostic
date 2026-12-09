@@ -121,21 +121,26 @@ describe("field acceptance across families (ADR-0027)", () => {
 
 describe("rewrite validation for hooknostic dispatch", () => {
   // The CLI's dispatch has no live call to write into; it holds each family to
-  // the payload rule its shim enforces.
+  // the rule its shim enforces, with the event's tool input standing for the
+  // host's.
   it.each([
     ["v1", opencodeHarness.recommendedRange],
     ["v2", opencodeV2Harness.recommendedRange],
-  ])("refuses a %s replacement that is not a plain object", (_family, version) => {
+  ])("refuses a %s rewrite the shim could not write in place", (_family, version) => {
     const family = resolveTargetAdapter(facade, { ...target, version }).adapter!;
     const validate = family.runtime.validateEffect?.bind(family.runtime);
-    // The payload rule reads no event.
-    const event = {} as never;
+    const calling = (input: unknown) => ({ event: "tool.before", tool: { input } }) as never;
+    const event = calling({ command: "echo original" });
     for (const input of [null, "echo rewritten", 7, ["echo rewritten"]])
       expect(validate?.(replaceInput(input), event)).toBe(
         "OpenCode cannot apply a replacement that is not a plain object",
       );
+    expect(validate?.(replaceInput({ command: "echo rewritten" }), calling(["echo original"]))).toBe(
+      "OpenCode cannot apply a rewrite because the live tool input is not a plain object",
+    );
     expect(validate?.(replaceInput({ command: "echo rewritten" }), event)).toBeUndefined();
-    expect(validate?.(block("no"), event)).toBeUndefined();
+    // Any other effect is accepted without looking at the input.
+    expect(validate?.(block("no"), calling(["echo original"]))).toBeUndefined();
   });
 });
 

@@ -332,7 +332,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.input.replace": {
         level: "exact",
         rationale:
-          "mutating output.args in tool.execute.before rewrites the tool input. OpenCode ignores a reassigned output.args (1.18.18), so the replacement is written into it in place, and only a plain object replacing plain-object args can be: null, a string, a number or an array is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on as it was; under block it is blocked.",
+          "mutating output.args in tool.execute.before rewrites the tool input. OpenCode ignores a reassigned output.args (1.18.18), so the replacement is written into it in place, and only a plain object replacing plain-object args can be: null, a string, a number or an array, or any replacement for args that are not a plain object, is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on with the last input accepted; under block it is blocked. A write that cannot complete (args that take no new keys, have a key that cannot be removed, or were replaced in output.args by a hook) is checked before anything changes and reported as an internal error, with the args left whole.",
       },
       // No model-visible context channel on tool events → context.add unsupported.
 

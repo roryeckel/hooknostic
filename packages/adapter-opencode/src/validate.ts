@@ -1,4 +1,4 @@
-import type { Effect } from "@hooknostic/sdk";
+import type { Effect, HookEvent } from "@hooknostic/sdk";
 
 /** An object, not an array, with the plain prototype or none: what a tool input is, and all a rewrite can be. */
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -32,6 +32,16 @@ export function validateOpenCodeRewrite(effect: Effect, input: unknown): string 
     return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
   }
   return validateOpenCodeEffect(effect);
+}
+
+/**
+ * For `hooknostic dispatch`, which has no live call to write into: the
+ * decoded tool input stands for it (the input the hooks were given, or the
+ * last rewrite accepted), so dispatch refuses what the shims refuse.
+ */
+export function validateOpenCodeDispatchEffect(effect: Effect, event: HookEvent): string | undefined {
+  if (effect.kind !== "replaceInput") return undefined;
+  return validateOpenCodeRewrite(effect, (event as { tool?: { input?: unknown } }).tool?.input);
 }
 
 /**
