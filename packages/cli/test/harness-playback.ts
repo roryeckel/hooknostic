@@ -268,8 +268,10 @@ function playbackPluginSource(
         }
         // Constructed test infrastructure, not a harness behaviour: no real
         // host is known to freeze a tool input. The v2 envelope's input is
-        // swapped for a frozen copy, so the shim's in-place rewrite below
-        // throws on the copy; the host's own input object is never touched.
+        // swapped for a frozen copy, so the shim finds a different input in
+        // the slot than the one it was handed, and reports that instead of
+        // writing the rewrite below; the host's own input object is never
+        // touched.
         if (effects.includes("internal-error") && "${event}" === "tool.before" &&
             typeof event.raw?.event?.input === "object" && event.raw.event.input !== null) {
           event.raw.event.input = Object.freeze({ ...event.raw.event.input });

@@ -7627,11 +7627,22 @@ function validateOpenCodeEffect(effect) {
   }
   return void 0;
 }
-function validateOpenCodeRewrite(effect, live) {
-  if (effect.kind === "replaceInput" && !isPlainRecord(live)) {
+function validateOpenCodeRewrite(effect, input) {
+  if (effect.kind !== "replaceInput") return void 0;
+  if (!isPlainRecord(input)) {
     return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
   }
   return validateOpenCodeEffect(effect);
+}
+function writeRewrite(entry, current, replacement) {
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (!isPlainRecord(entry) || !isPlainRecord(replacement))
+    throw new Error("the rewritten tool input could not be written in place");
+  if (!Object.isExtensible(entry) || Reflect.ownKeys(entry).some((key) => Object.getOwnPropertyDescriptor(entry, key)?.configurable !== true))
+    throw new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
+  const snapshot = structuredClone(replacement);
+  for (const key of Object.keys(entry)) delete entry[key];
+  Object.defineProperties(entry, Object.getOwnPropertyDescriptors(snapshot));
 }
 function planOpenCodeV2Application(result) {
   const application = {};
@@ -7935,6 +7946,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
   };
   const run = async (hook2, native, modelRequest = false, execution, child, subagent) => {
     let event;
+    const handedInput = hook2 === "execute.before" ? native.input : void 0;
     const shell = typeof native.sessionID === "string" ? statedShells.get(native.sessionID) : void 0;
     const shellDialect = dialectOfStatedShell(shell);
     try {
@@ -7964,7 +7976,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       // A rewrite is written into the host's input object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.
-      validateEffect: (effect) => validateOpenCodeRewrite(effect, native.input),
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedInput),
       ...options2.policy ? { policy: options2.policy } : {},
       ...options2.minimumCapabilityLevel ? { minimumCapabilityLevel: options2.minimumCapabilityLevel } : {},
       ...options2.pluginRoot ? { plugin: { root: options2.pluginRoot } } : {}
@@ -7996,13 +8008,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (application.input !== void 0) {
-      if (!isPlainRecord(native.input) || !isPlainRecord(application.input))
-        throw new Error("the rewritten tool input could not be written in place");
-      const replacement = structuredClone(application.input);
-      for (const key of Object.keys(native.input)) delete native.input[key];
-      Object.defineProperties(native.input, Object.getOwnPropertyDescriptors(replacement));
-    }
+    if (application.input !== void 0) writeRewrite(handedInput, native.input, application.input);
     if (application.content !== void 0 && native.result && typeof native.result === "object")
       native.result.content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

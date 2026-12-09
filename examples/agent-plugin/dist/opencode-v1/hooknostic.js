@@ -7895,11 +7895,22 @@ function validateOpenCodeEffect(effect) {
   }
   return void 0;
 }
-function validateOpenCodeRewrite(effect, live) {
-  if (effect.kind === "replaceInput" && !isPlainRecord(live)) {
+function validateOpenCodeRewrite(effect, input) {
+  if (effect.kind !== "replaceInput") return void 0;
+  if (!isPlainRecord(input)) {
     return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
   }
   return validateOpenCodeEffect(effect);
+}
+function writeRewrite(entry, current, replacement) {
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (!isPlainRecord(entry) || !isPlainRecord(replacement))
+    throw new Error("the rewritten tool input could not be written in place");
+  if (!Object.isExtensible(entry) || Reflect.ownKeys(entry).some((key) => Object.getOwnPropertyDescriptor(entry, key)?.configurable !== true))
+    throw new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
+  const snapshot = structuredClone(replacement);
+  for (const key of Object.keys(entry)) delete entry[key];
+  Object.defineProperties(entry, Object.getOwnPropertyDescriptors(snapshot));
 }
 var OPENCODE_V2_SHELL_SHAPES = { shell: { commandKey: "command", cwdKey: "workdir" } };
 var opencodeV2ShellCodec = shellCodec(OPENCODE_V2_SHELL_SHAPES);
@@ -7946,6 +7957,7 @@ function createHooknosticHooks(plugin, options, pluginInput) {
   class HooknosticBlock2 extends Error {
   }
   const run = async (native) => {
+    const handedArgs = native.hook === "tool.execute.before" ? native.output?.["args"] : void 0;
     const enrichment = {
       ...await enrich(native),
       ...statedShell !== void 0 ? { shell: statedShell } : {}
@@ -7971,20 +7983,12 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       // A rewrite is written into the host's args object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.
-      validateEffect: (effect) => validateOpenCodeRewrite(effect, output["args"]),
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedArgs),
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planOpenCodeApplication(result);
     if (application.mutations?.args !== void 0) {
-      const existing = output["args"];
-      const replacement = application.mutations.args;
-      if (!isPlainRecord(existing) || !isPlainRecord(replacement))
-        throw new Error("the rewritten tool args could not be written in place");
-      const replacementSnapshot = { ...replacement };
-      for (const key of Object.keys(existing)) {
-        delete existing[key];
-      }
-      Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
+      writeRewrite(handedArgs, output["args"], application.mutations.args);
     }
     if (application.mutations?.output !== void 0) {
       output["output"] = application.mutations.output;

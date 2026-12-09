@@ -5,7 +5,7 @@ import { hookAppliesToTarget } from "@hooknostic/sdk";
 import { withTimeout } from "../bounded-post.js";
 import { dialectOfStatedShell, statedShellV2 } from "../shell-statement.js";
 import type { OpenCodeShimOptions } from "../shim.js";
-import { isPlainRecord, validateOpenCodeRewrite } from "../validate.js";
+import { validateOpenCodeRewrite, writeRewrite } from "../validate.js";
 import type { OpenCodeV2Application } from "./apply.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import type { OpenCodeV2Child, OpenCodeV2Execution } from "./decode.js";
@@ -325,6 +325,11 @@ export async function setupOpenCodeV2(
     subagent?: OpenCodeV2Child,
   ) => {
     let event: HookEvent;
+    // The input object the host handed a tool call. Read once, before
+    // decoding and only for a tool call: a rewrite is checked against this
+    // object and written into it, and checking any other effect reads nothing,
+    // whatever a hook has since put in the slot.
+    const handedInput = hook === "execute.before" ? native.input : undefined;
     const shell = typeof native.sessionID === "string" ? statedShells.get(native.sessionID) : undefined;
     // Also given to dispatch, which re-derives the view after a rewrite and
     // could not otherwise know a dialect the first input had no view to carry.
@@ -356,7 +361,7 @@ export async function setupOpenCodeV2(
       // A rewrite is written into the host's input object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.
-      validateEffect: (effect) => validateOpenCodeRewrite(effect, native.input),
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedInput),
       ...(options.policy ? { policy: options.policy } : {}),
       ...(options.minimumCapabilityLevel ? { minimumCapabilityLevel: options.minimumCapabilityLevel } : {}),
       ...(options.pluginRoot ? { plugin: { root: options.pluginRoot } } : {}),
@@ -397,16 +402,9 @@ export async function setupOpenCodeV2(
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (application.input !== undefined) {
-      // Validated at dispatch against this input. A hook that has since put
-      // something else in its place (through event.raw) leaves a rewrite that
-      // cannot be written: an internal error, reported, never a silent skip.
-      if (!isPlainRecord(native.input) || !isPlainRecord(application.input))
-        throw new Error("the rewritten tool input could not be written in place");
-      const replacement = structuredClone(application.input);
-      for (const key of Object.keys(native.input)) delete (native.input as Record<string, unknown>)[key];
-      Object.defineProperties(native.input, Object.getOwnPropertyDescriptors(replacement));
-    }
+    // Anything that would stop the write, a hook having put another input in
+    // the slot included, is an internal error before anything is changed.
+    if (application.input !== undefined) writeRewrite(handedInput, native.input, application.input);
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

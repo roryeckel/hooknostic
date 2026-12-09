@@ -151,10 +151,20 @@ describe("createHooknosticHooks", () => {
     ] as const;
     const refusal =
       /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
+    /**
+     * One call through a rewriting hook (none when `replacement` is undefined)
+     * and a later guard. `args` are the host's args, or a function that makes
+     * them when their property attributes matter (a clone would drop them).
+     */
     async function drive(
       replacement: unknown,
       args: unknown,
-      options: { blocks?: (input: unknown) => boolean; onHookError?: "continue" | "block"; swap?: boolean } = {},
+      options: {
+        blocks?: (input: unknown) => boolean;
+        onHookError?: "continue" | "block";
+        /** Run by the guard once it has looked: may change the host's args slot, and block. */
+        later?: (holder: Record<string, unknown>) => ReturnType<typeof block> | undefined;
+      } = {},
     ) {
       const seen: unknown[] = [];
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -165,7 +175,7 @@ describe("createHooknosticHooks", () => {
             hook("tool.before", {
               id: "rewrite",
               capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
-              run: () => replaceInput(structuredClone(replacement)),
+              run: () => (replacement === undefined ? undefined : replaceInput(structuredClone(replacement))),
             }),
             // A later guard, which must judge the input that will run.
             hook("tool.before", {
@@ -173,8 +183,8 @@ describe("createHooknosticHooks", () => {
               capabilities: { "tool.before.block": "required" },
               run(event) {
                 seen.push(structuredClone(event.tool.input));
-                // The host's args taken away after the rewrite was checked.
-                if (options.swap) (event.raw as { output: Record<string, unknown> }).output.args = null;
+                const effect = options.later?.((event.raw as { output: Record<string, unknown> }).output);
+                if (effect !== undefined) return effect;
                 return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
               },
             }),
@@ -188,8 +198,8 @@ describe("createHooknosticHooks", () => {
           },
           PLUGIN_INPUT,
         );
-        const live = structuredClone(args);
-        const output = { args: live as unknown };
+        const live: unknown = typeof args === "function" ? (args as () => unknown)() : structuredClone(args);
+        const output = { args: live };
         const outcome = await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output).then(
           () => "ran",
           (thrown: Error) => thrown.message,
@@ -229,15 +239,72 @@ describe("createHooknosticHooks", () => {
       expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
     });
 
-    it("reports, rather than assign, a rewrite a later hook left no args to write into", async () => {
-      const { outcome, output, reports } = await drive({ command: "echo rewritten" }, original, { swap: true });
+    const internal = (message: string) => (line: string) =>
+      line.startsWith(`hooknostic internal [tool.execute.before]: ${message}`);
+    const refuse = (): never => {
+      throw new Error("host refused the args");
+    };
+
+    // A later hook can change what output.args holds, through event.raw, but
+    // OpenCode runs the args object it handed over (a reassigned one is
+    // ignored, verified on 1.18.18). The rewrite is checked against, and
+    // written into, that object; anything else in the slot by then is reported
+    // and nothing is written.
+    it.each([
+      ["no args", () => null, null],
+      // Written into, it would lose the rewrite unreported.
+      ["another object", () => ({ command: "echo swapped" }), { command: "echo swapped" }],
+      // A proxy of the handed-over args that refuses inspection: `live`
+      // staying as it was shows nothing was written through it.
+      ["args that refuse inspection", (live: object) => new Proxy(live, { getPrototypeOf: refuse }), undefined],
+    ] as const)("reports, and writes nothing, when a later hook leaves %s in the slot", async (_name, swap, stays) => {
+      let swapped: unknown;
+      const { outcome, output, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => void (holder.args = swapped = swap(holder.args as object)),
+      });
       expect(outcome).toBe("ran");
-      expect(output.args).toBeNull();
+      expect(output.args).toBe(swapped);
+      expect(live).toEqual(original);
+      if (stays !== undefined) expect(swapped).toEqual(stays);
+      expect(reports.filter(internal("the tool input was replaced after the hooks were given it"))).toHaveLength(1);
+    });
+
+    it("reports, and writes nothing, when the args slot throws once the hooks have run", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => void Object.defineProperty(holder, "args", { get: refuse, configurable: true }),
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(original);
+      expect(reports.filter(internal("host refused the args"))).toHaveLength(1);
+    });
+
+    // Checking a block never reads the args slot.
+    it("delivers a later hook's block whatever the args slot does after decoding", async () => {
+      const { outcome, reports } = await drive(undefined, original, {
+        later: (holder) => {
+          Object.defineProperty(holder, "args", { get: refuse, configurable: true });
+          return block("blocked by guard");
+        },
+      });
+      expect(outcome).toBe("blocked by guard");
+      expect(reports.filter((line) => line.startsWith("hooknostic HN401"))).toEqual([]);
+    });
+
+    // Every key is checked before any is removed: an internal error, never
+    // half-written args.
+    it.each([
+      [
+        "have a key that cannot be removed",
+        () => Object.defineProperty({ command: "echo original" }, "fixed", { value: 1, enumerable: true }),
+      ],
+      ["take no new keys", () => Object.preventExtensions({ command: "echo original" })],
+    ] as const)("leaves whole, and reports, args that %s", async (_name, make) => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, make);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(make());
       expect(
-        reports.filter((line) =>
-          /^hooknostic internal \[tool\.execute\.before\]: the rewritten tool args could not be written in place/.test(
-            line,
-          ),
+        reports.filter(
+          internal("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed"),
         ),
       ).toHaveLength(1);
     });

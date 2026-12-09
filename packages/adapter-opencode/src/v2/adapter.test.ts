@@ -309,10 +309,20 @@ describe("v2 captured boundary", () => {
     ] as const;
     const refusal =
       /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
+    /**
+     * One call through a rewriting hook (none when `replacement` is undefined)
+     * and a later guard. `input` is the host's input, or a function that makes
+     * it when its property attributes matter (a clone would drop them).
+     */
     async function drive(
       replacement: unknown,
       input: unknown,
-      options: { blocks?: (input: unknown) => boolean; onHookError?: "continue" | "block"; swap?: boolean } = {},
+      options: {
+        blocks?: (input: unknown) => boolean;
+        onHookError?: "continue" | "block";
+        /** Run by the guard once it has looked: may change the host's input slot, and block. */
+        later?: (holder: Record<string, unknown>) => ReturnType<typeof block> | undefined;
+      } = {},
     ) {
       const seen: unknown[] = [];
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -327,7 +337,7 @@ describe("v2 captured boundary", () => {
               hook("tool.before", {
                 id: "rewrite",
                 capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
-                run: () => replaceInput(structuredClone(replacement)),
+                run: () => (replacement === undefined ? undefined : replaceInput(structuredClone(replacement))),
               }),
               // A later guard, which must judge the input that will run.
               hook("tool.before", {
@@ -335,8 +345,8 @@ describe("v2 captured boundary", () => {
                 capabilities: { "tool.before.block": "required" },
                 run(event) {
                   seen.push(structuredClone(event.tool.input));
-                  // The host's input taken away after the rewrite was checked.
-                  if (options.swap) (event.raw as { event: Record<string, unknown> }).event.input = null;
+                  const effect = options.later?.((event.raw as { event: Record<string, unknown> }).event);
+                  if (effect !== undefined) return effect;
                   return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
                 },
               }),
@@ -362,8 +372,8 @@ describe("v2 captured boundary", () => {
             event: { async *subscribe() {} },
           },
         );
-        const live = structuredClone(input);
-        const native = { tool: "shell", sessionID: "session", id: "call", input: live as unknown };
+        const live: unknown = typeof input === "function" ? (input as () => unknown)() : structuredClone(input);
+        const native = { tool: "shell", sessionID: "session", id: "call", input: live };
         const outcome = await callback!(native).then(
           () => "ran",
           (thrown: Error) => thrown.message,
@@ -404,13 +414,71 @@ describe("v2 captured boundary", () => {
       expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
     });
 
-    it("reports, rather than skip, a rewrite a later hook left no input to write into", async () => {
-      const { outcome, native, reports } = await drive({ command: "echo rewritten" }, original, { swap: true });
+    const internal = (message: string) => (line: string) =>
+      line.startsWith(`hooknostic internal [execute.before]: ${message}`);
+    const refuse = (): never => {
+      throw new Error("host refused the input");
+    };
+
+    // A later hook can change what the host's input slot holds, through
+    // event.raw. The rewrite is checked against, and written into, the input
+    // the callback was handed; anything else in the slot by then is reported
+    // and nothing is written.
+    it.each([
+      ["no input", () => null, null],
+      // The host runs the object it handed over, not this one.
+      ["another object", () => ({ command: "echo swapped" }), { command: "echo swapped" }],
+      // A proxy of the handed-over input that refuses inspection: `live`
+      // staying as it was shows nothing was written through it.
+      ["an input that refuses inspection", (live: object) => new Proxy(live, { getPrototypeOf: refuse }), undefined],
+    ] as const)("reports, and writes nothing, when a later hook leaves %s in the slot", async (_name, swap, stays) => {
+      let swapped: unknown;
+      const { outcome, native, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => void (holder.input = swapped = swap(holder.input as object)),
+      });
       expect(outcome).toBe("ran");
-      expect(native.input).toBeNull();
+      expect(native.input).toBe(swapped);
+      expect(live).toEqual(original);
+      if (stays !== undefined) expect(swapped).toEqual(stays);
+      expect(reports.filter(internal("the tool input was replaced after the hooks were given it"))).toHaveLength(1);
+    });
+
+    it("reports, and writes nothing, when the input slot throws once the hooks have run", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => void Object.defineProperty(holder, "input", { get: refuse, configurable: true }),
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(original);
+      expect(reports.filter(internal("host refused the input"))).toHaveLength(1);
+    });
+
+    // Checking a block never reads the input slot.
+    it("delivers a later hook's block whatever the input slot does after decoding", async () => {
+      const { outcome, reports } = await drive(undefined, original, {
+        later: (holder) => {
+          Object.defineProperty(holder, "input", { get: refuse, configurable: true });
+          return block("blocked by guard");
+        },
+      });
+      expect(outcome).toBe("blocked by guard");
+      expect(reports.filter((line) => line.startsWith("hooknostic HN401"))).toEqual([]);
+    });
+
+    // Every key is checked before any is removed: an internal error, never a
+    // half-written input.
+    it.each([
+      [
+        "has a key that cannot be removed",
+        () => Object.defineProperty({ command: "echo original" }, "fixed", { value: 1, enumerable: true }),
+      ],
+      ["takes no new keys", () => Object.preventExtensions({ command: "echo original" })],
+    ] as const)("leaves whole, and reports, an input that %s", async (_name, make) => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, make);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(make());
       expect(
-        reports.filter((line) =>
-          /^hooknostic internal \[execute\.before\]: the rewritten tool input could not be written in place/.test(line),
+        reports.filter(
+          internal("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed"),
         ),
       ).toHaveLength(1);
     });

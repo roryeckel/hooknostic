@@ -11,7 +11,7 @@ import type { OpenCodeEnrichment, OpenCodeNativeEvent } from "./decode.js";
 import { decodeOpenCode, OpenCodeDecodeError } from "./decode.js";
 import { dialectOfStatedShell, statedShellV1 } from "./shell-statement.js";
 import { opencodeFileCodec, opencodeShellCodec } from "./toolmap.js";
-import { isPlainRecord, validateOpenCodeRewrite } from "./validate.js";
+import { validateOpenCodeRewrite, writeRewrite } from "./validate.js";
 
 export { setupOpenCodeV2 } from "./v2/shim.js";
 
@@ -195,6 +195,15 @@ export function createHooknosticHooks(
   class HooknosticBlock extends Error {}
 
   const run = async (native: OpenCodeNativeEvent): Promise<void> => {
+    // The args object the host handed a tool call, which is the one it runs
+    // (a reassigned output.args is ignored, verified on 1.18.18). Read once,
+    // before anything else and only for a tool call: a rewrite is checked
+    // against these args and written into them, and checking any other effect
+    // reads nothing, whatever a hook has since put in the slot.
+    const handedArgs =
+      native.hook === "tool.execute.before"
+        ? (native.output as Record<string, unknown> | undefined)?.["args"]
+        : undefined;
     const enrichment: OpenCodeEnrichment = {
       ...(await enrich(native)),
       ...(statedShell !== undefined ? { shell: statedShell } : {}),
@@ -224,7 +233,7 @@ export function createHooknosticHooks(
       // A rewrite is written into the host's args object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.
-      validateEffect: (effect) => validateOpenCodeRewrite(effect, output["args"]),
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedArgs),
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     const application = planOpenCodeApplication(result);
@@ -233,22 +242,9 @@ export function createHooknosticHooks(
       // OpenCode reads the *original* args object after the callback, so the
       // replacement must mutate it in place (verified live on 1.18.18:
       // reassigning output.args is ignored, and the original call runs).
-      const existing = output["args"];
-      const replacement = application.mutations.args;
-      // Validated at dispatch against these args. A hook that has since put
-      // something else in their place (through event.raw) leaves a rewrite
-      // that cannot be written: an internal error, reported, never a silent
-      // skip or an ignored reassignment.
-      if (!isPlainRecord(existing) || !isPlainRecord(replacement))
-        throw new Error("the rewritten tool args could not be written in place");
-      // Snapshot before clearing the live OpenCode args object so a
-      // replacement cannot be erased while the original is updated in place.
-      const replacementSnapshot = { ...replacement };
-      for (const key of Object.keys(existing)) {
-        delete existing[key];
-      }
-      // Defining data properties avoids inherited setters (notably __proto__).
-      Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
+      // Anything that would stop the write, a hook having put other args in
+      // the slot included, is an internal error before anything is changed.
+      writeRewrite(handedArgs, output["args"], application.mutations.args);
     }
     if (application.mutations?.output !== undefined) {
       output["output"] = application.mutations.output;

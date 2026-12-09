@@ -22,12 +22,43 @@ export function validateOpenCodeEffect(effect: Effect): string | undefined {
 }
 
 /**
- * The same, against the live call: the tool input the host handed over must
- * be a plain object too, for the replacement to be written into it.
+ * The same, against the tool input the replacement would be written into,
+ * which must be a plain object too. Only a rewrite is checked: any other
+ * effect is accepted without looking at the input.
  */
-export function validateOpenCodeRewrite(effect: Effect, live: unknown): string | undefined {
-  if (effect.kind === "replaceInput" && !isPlainRecord(live)) {
+export function validateOpenCodeRewrite(effect: Effect, input: unknown): string | undefined {
+  if (effect.kind !== "replaceInput") return undefined;
+  if (!isPlainRecord(input)) {
     return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
   }
   return validateOpenCodeEffect(effect);
+}
+
+/**
+ * Write a validated replacement into the tool input the host handed the
+ * callback (`entry`), in place. Everything that could stop the write is
+ * checked before anything is deleted, so a failure throws, for the callback's
+ * guard to report as an internal error, and leaves the input whole:
+ *
+ * - the slot must still hold `entry` (`current`, read by the caller): a hook
+ *   that put another object there through event.raw would have the rewrite
+ *   written where the host does not look (v1 runs the object it handed over,
+ *   verified on 1.18.18);
+ * - every own key of `entry` must be deletable, and it must take new keys.
+ */
+export function writeRewrite(entry: unknown, current: unknown, replacement: unknown): void {
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (!isPlainRecord(entry) || !isPlainRecord(replacement))
+    throw new Error("the rewritten tool input could not be written in place");
+  if (
+    !Object.isExtensible(entry) ||
+    Reflect.ownKeys(entry).some((key) => Object.getOwnPropertyDescriptor(entry, key)?.configurable !== true)
+  )
+    throw new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
+  // Cloned before the input is cleared, so a replacement that shares objects
+  // with it cannot be erased by the write.
+  const snapshot = structuredClone(replacement);
+  for (const key of Object.keys(entry)) delete entry[key];
+  // Data properties, so an inherited setter (notably __proto__) is never called.
+  Object.defineProperties(entry, Object.getOwnPropertyDescriptors(snapshot));
 }
