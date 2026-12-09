@@ -265,7 +265,8 @@ cannot each remove the other's new one.
   bundle killed outright leaves one, and the next bundle takes it over.
 - **A dead break.** A `.dist.lock.break` whose owner has exited, while no
   dead lock remains. The bundle that next takes the lock removes it before
-  doing any work.
+  doing any work. If that removal fails, the bundle releases the lock it
+  just took, then fails with the removal's error.
 - **Leftovers.** Staging directories, and temporary files whose writer has
   exited.
 

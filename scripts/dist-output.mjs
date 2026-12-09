@@ -296,18 +296,22 @@ function withBreak(packageDir, lock, observed, deadline, waitLimitMs, fn) {
  * alive), and only the lock's owner removes a break that is not its own, so
  * nothing can replace this break between reading and removing it.
  */
-function sweepBreak(packageDir) {
+function sweepBreak(packageDir, hooks) {
   const path = join(packageDir, BREAK);
   const owner = readOwner(path);
-  if (owner && exited(owner)) rmSync(path, { force: true });
+  if (!owner || !exited(owner)) return;
+  hooks.sweeping?.(owner);
+  rmSync(path, { force: true });
 }
 
 /**
  * Take `<packageDir>/.dist.lock`, reclaiming it from an owner known to have
  * exited, and waiting up to `waitLimitMs` for any other. Returns `{ path,
- * token, held(), release() }`. `hooks.abandoned(owner)`,
- * `hooks.reclaimed(owner)` and `hooks.wait(owner)` let tests interleave
- * contenders.
+ * token, held(), release() }`. Once it holds the lock, it sweeps a dead
+ * break; if that fails, it releases the lock and throws the sweep's error.
+ * `hooks.abandoned(owner)`, `hooks.reclaimed(owner)`, `hooks.wait(owner)`
+ * and `hooks.sweeping(owner)` let tests interleave contenders and inject
+ * failures.
  */
 export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), hooks = {} } = {}) {
   const path = join(packageDir, LOCK);
@@ -334,7 +338,17 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
     sleep(WAIT_STEP_MS);
   }
-  sweepBreak(packageDir);
+  try {
+    sweepBreak(packageDir, hooks);
+  } catch (error) {
+    // This acquisition fails, so keep no lock behind it: its process may
+    // live on, and the lock would then count as live. The sweep's error is
+    // the one to report.
+    quietly(() => {
+      if (readOwner(path)?.token === token) rmSync(path);
+    });
+    throw error;
+  }
   let released = false;
   return {
     path,

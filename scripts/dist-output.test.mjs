@@ -484,6 +484,31 @@ describe("the build lock", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
+  it("releases the lock it just took when sweeping a dead break fails, and reports the sweep's error", async () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "reclaimer" }, { file: ".dist.lock.break" });
+    const owner = start(
+      `try {
+        lib.acquireLock(${JSON.stringify(root)}, { hooks: { sweeping: () => {
+          throw Object.assign(new Error("EBUSY: resource busy or locked, unlink '.dist.lock.break'"), { code: "EBUSY" });
+        } } });
+        say("acquired");
+      } catch (error) {
+        say("failed: " + error.code);
+      }
+      pause("checked");`,
+      scratch(),
+    );
+    await owner.said("failed: EBUSY");
+    // The failed process lives on, so a lock it kept would count as live.
+    expect(readdirSync(root)).toEqual([".dist.lock.break"]);
+    const lock = acquireLock(root, { waitLimitMs: 300 });
+    expect(readdirSync(root)).toEqual([".dist.lock"]);
+    lock.release();
+    owner.go("checked");
+    await owner.exitsWith(0);
+  });
+
   it("fails a release that finds another holder's lock, and leaves that lock", () => {
     const root = scratch();
     const lock = acquireLock(root);
