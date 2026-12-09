@@ -122,9 +122,12 @@ function piMatrix(
       rationale:
         "pi has no idle event; agent_settled fires after an agent run fully settles (no retry, compaction, or queued continuation remains), the closest semantic match to a turn boundary",
     },
+    // Each line states its own evidence for this cell in an override: the
+    // continuation is verified on 1.3.0 and unverified on 0.84.4.
     "turn.stop.prevent": {
       level: "emulated",
-      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version})`,
+      rationale:
+        "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which is meant to start another agent turn",
     },
     "session.end.observe": {
       level: "emulated",
@@ -266,7 +269,14 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
     // request (.capture/pi/README.md, "Playback-era findings" and "Print-mode
     // continuation"). No other 0.84.4 run shows the continuation.
     matrix: citing(
-      piMatrix("0.84.4", "0.84"),
+      piMatrix("0.84.4", "0.84", {
+        "turn.stop.prevent": {
+          // emulated pending the owner's decision; nothing verifies it on 0.84.
+          level: "emulated",
+          rationale:
+            "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which is meant to start another agent turn. On 0.84.4 the continuation is unverified: the original probe's two agent_start events came from a launcher that split the prompt into separate submissions, and with the prompt intact 0.84.4 printed the first reply and exited after one request (print mode, .capture/pi/README.md). No 0.84 run has shown a second turn.",
+        },
+      }),
       [{ record: "pi-effect-probes-0.84.4" }],
       [
         "prompt.before.context.add",

@@ -550,6 +550,23 @@ describe("pi capability evidence (ADR-0043)", () => {
     expect(legacy.matrix["turn.stop.prevent"]).toBeDefined();
     expect(legacy.matrix["turn.stop.prevent"]!.evidence).toBeUndefined();
   });
+
+  it("tells inspect that 0.84 stop prevention is unverified, and 1.x's is verified on 1.3.0", () => {
+    const rationale = (range: string) =>
+      piCapabilityProfiles.find((profile) => profile.range === range)!.matrix["turn.stop.prevent"]!;
+    const legacy = rationale(PI_LEGACY_RANGE);
+    expect(legacy.level).toBe("emulated");
+    expect(legacy.rationale).not.toContain("verified by effect");
+    expect(legacy.rationale).toContain("On 0.84.4 the continuation is unverified");
+    expect(legacy.rationale).toContain("exited after one request");
+    expect(rationale(PI_RANGE)).toEqual(
+      expect.objectContaining({
+        level: "emulated",
+        rationale:
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
+      }),
+    );
+  });
 });
 
 describe("pi output replacement fidelity", () => {
