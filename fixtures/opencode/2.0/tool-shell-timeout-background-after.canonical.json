@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "opencode",
+    "nativeEvent": "execute.after",
+    "version": "2.0.17"
+  },
+  "session": {
+    "id": "ses_da75b0d02ffeLU0b2P0r86ulBn",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-jVmuSe\\project"
+  },
+  "correlation": {
+    "toolCallId": "call_probe_1"
+  },
+  "event": "tool.after",
+  "tool": {
+    "nativeName": "shell",
+    "input": {
+      "command": "node -e \"setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),4000)\"",
+      "timeout": 1000
+    },
+    "kind": "shell",
+    "shell": {
+      "command": "node -e \"setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),4000)\"",
+      "commandKey": "command",
+      "cwdKey": "workdir"
+    }
+  },
+  "output": [
+    {
+      "type": "text",
+      "text": "Command moved to the background (shell ID: sh_258a4f6cc001fQDPeEEgSHlD1l).\nPID: 115204\nOutput is streaming to: C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-jVmuSe\\data\\opencode\\shell\\ca74b92d71ac3117cd1535bf5d2e4c805bc9dc4a\\sh_258a4f6cc001fQDPeEEgSHlD1l.out\n\nThe command did not finish within its timeout of 1 seconds and was moved to the background. Do not start another copy while it is running."
+    },
+    {
+      "type": "text",
+      "text": "You will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes."
+    }
+  ]
+}

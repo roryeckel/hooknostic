@@ -429,6 +429,32 @@ and verify phases are unchanged. Inside the namespace they find the verified
 copy, and any fetch they attempted would fail as `ripgrep pre-seed failed: …`
 instead of downloading.
 
+**2.4.4 to 2.4.6: an embedded ripgrep (2026-12-08).** Release notes say
+ripgrep is bundled from 2.4.4 or 2.4.5. Binary reading (weaker than capture,
+as above) of the Windows x64 executables:
+
+- 2.4.4 downloads ripgrep **15.2.0**, not 15.1.0, and still looks for `rg.exe`
+  on `PATH`, then in `<cache>/opencode/bin/rg.exe`, so the pre-seed (15.1.0)
+  is still found first and used.
+- 2.4.5 and 2.4.6 embed ripgrep **16.0.0** in the executable
+  (`B:/~BUN/root/rg-*.exe`, with a SHA-256 pin). The lookup is `rg.exe` on
+  `PATH`, then `OPENCODE_RIPGREP_PATH`, then the embedded copy, which is
+  written to `<cache>/opencode/bin/ripgrep/<version>-<hash>/rg.exe`. A download
+  remains only for a build with nothing embedded. `<cache>/opencode/bin/rg.exe`
+  is no longer looked up at all.
+
+Live, the `tools` drive on 2.4.6: `glob` and `grep` completed; the harness
+wrote its embedded copy to `bin/ripgrep/16.0.0-73fbf84fb6190911/rg.exe`
+(SHA-256 `73fbf84f…`, the embedded pin); the seed at `bin/rg.exe` was left
+untouched and unused; the log named no ripgrep at all; and the seed check
+passed with `verified: true` and `coversTools: true`. So from 2.4.5 the
+pre-seed is inert but harmless: the download scan still holds, while
+`ripgrep.json`'s `expected` no longer names the `rg` that ran, which no log
+line shows. The pre-seed stays: the reference build and every build through
+2.4.4 still use it, and the Linux and macOS executables of 2.4.5 and later
+were not read. Whether to teach the check about the embedded copy, or to skip
+the seed on such builds, is an owner decision.
+
 ## Remaining-capability audit
 
 The later `results`, `notifications`, `provider-anthropic`, `provider-responses`,
@@ -1041,3 +1067,57 @@ Also seen, not acted on: from 2.3.0 the MCP call's evaluation carries
 `metadata: { input: {} }` (2.0.17: `metadata: {}`); shell evaluations carry no
 `metadata` on any build probed. Whether `metadata.input` is the inner call's
 input was not probed with a non-empty input, and nothing decodes it.
+
+## Shell timeouts and background commands (2026-12-08)
+
+**Question.** From 2.3.1 a shell command that outlives its timeout moves to
+the background instead of being killed. What does `execute.after`, and so
+`tool.after`, report for it?
+
+**Method.** `drive.mjs shell-background` (`run --standalone`, generated
+project wiring) scripts two shell calls: one whose command writes
+`timeout-finished.txt` after 4 s, given `timeout: 1000`, and one whose command
+writes `background-finished.txt` after 2 s, given `background: true`, both
+arguments the advertised shell schema lists (on 2.0.17 too). Windows 11,
+2.0.17, 2.3.0, 2.3.1 and 2.4.6, isolated state, loopback model.
+
+**Observed.**
+
+| Build | Outlived its timeout | `background: true` |
+| --- | --- | --- |
+| 2.0.17 | killed; `execute.after` completed with `Command exceeded timeout of 1000 ms…` and `Timed out before completion`; the marker never written | the launch notice at once; `run --standalone` exited as the execution ended, before the command finished: no marker, no result |
+| 2.3.0 | killed (`exit 143`, `SIGTERM`); `execute.after` completed with `Command timed out after 1 seconds…`; the marker never written | `execute.after` completed at once with `Command moved to the background (shell ID: …)`; the command finished, and its result reached the inbox as a synthetic `<shell id=… state="completed" …>` message that started another execution |
+| 2.3.1 | `execute.after` completed at once with the launch notice and `The command did not finish within its timeout of 1 seconds and was moved to the background…` (`result.output` has the `shellID`, `exitCode: null`); the command finished, and its result started another execution as above | the same as 2.3.0 |
+| 2.4.6 | as 2.3.1; the result wrapped as `<background-result kind="shell" …>` | as 2.3.1, with the new wrapper |
+
+Each execution a result started dispatched `turn.stop` without a turn id:
+two in all on 2.3.0, three on 2.3.1 and 2.4.6 (one on 2.0.17). The builds
+between 2.0.17 and 2.3.0 were not probed for when `run` began waiting.
+
+**Consequences.** No code change. `tool.after` for a backgrounded command
+reports the launch notice, as for a background subagent, and the command's
+output reaches no tool hook; `tool.after.observe`, `turn.stop.observe` and the
+`turn.stop.correlation.turnId` rationale say so.
+`promote-audits.mjs shell-background <version>=<root> ...` promoted
+`tool-shell-timeout-after` (2.3.0), `tool-shell-timeout-background-after`
+(2.3.1) and each build's result message as
+`shell-background/inbox-<version>.json` (2.0.17's run was not promoted).
+The playback test "reports a backgrounded shell command's launch notice"
+asserts the table for the build under test, with the 2.3.1 and 2.3.0
+thresholds read from their validation records. Not probed: a backgrounded
+command that fails, and the TUI.
+
+## Compaction on 2.4.6 (2026-12-08)
+
+Upstream's 2.3.1 runs automatic compaction in the background by default
+(`compaction.background`). `drive.mjs lifecycle` was re-run on 2.4.6
+(Windows, isolated state, loopback model). Manual compaction through
+`POST /session/:id/compact` now answers with a queued inbox item
+(`type: "compaction"`, `delivery: "steer"`) and runs as an execution of its
+own (`session.execution.started`, `session.compaction.started`, `…ended`,
+`session.execution.succeeded`). The compaction callback ran before summary
+generation, the summary request carried the generated
+`context.compact.before` marker, and `context.compact.before` and
+`context.compact.after` dispatched once each, so the `exact` ratings stand
+for manual compaction. Automatic compaction was not driven: the free lane
+cannot fill a context deterministically (`docs/testing.md`).

@@ -33,6 +33,12 @@ export async function startToolModel(project, mcpOnly = false, remote = false, a
     // `cwd` instead of the advertised `workdir`: from 2.4.5 the repair renames
     // it. The relative witness file lands in whichever directory the command ran.
     ["shell", { command: `node -e "require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())"`, cwd: join(project, "working directory") }],
+  ] : audit === "shell-background" ? [
+    // README, "Shell timeouts and background commands": a command that
+    // outlives its 1 s timeout, and one started in the background. Each
+    // writes its marker when it finishes.
+    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),4000)"`, timeout: 1000 }],
+    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('background-finished.txt','finished'),2000)"`, background: true }],
   ] : audit === "codemode" ? [
     // README, "Code Mode call ids and permission prompts": two inner calls
     // in one program, started together.

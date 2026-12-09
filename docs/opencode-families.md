@@ -278,7 +278,11 @@ earlier builds refuse it unrun; a shell call's `cwd` is renamed to `workdir`
 from 2.4.5, and dropped before that, when the command runs in the session
 directory. Either way `tool.shell.cwd` names where the command ran, or is
 absent when that is the session directory. A plugin's own `bash` tool is not
-repaired and stays `kind: "other"`.
+repaired and stays `kind: "other"`. A shell command that runs in the
+background (the tool's `background` argument, or from 2.3.1 one that outlives
+its `timeout`, which earlier builds killed) reports its launch notice to
+`tool.after`; its output reaches the session later as a message no tool hook
+sees, and starts another execution, which reports its own `turn.stop`.
 [Capture](../.capture/opencode-v2/README.md). Websearch
 coverage is limited to admission. A subagent runs in a separate session. Up to
 2.2.7 it runs in the foreground by default, and `tool.after` carries its result.
