@@ -351,11 +351,14 @@ Consequence (`packages/adapter-pi/src/settle.ts`, `shim.ts`):
   `message_end` replaces it, and `agent_settled` takes it before any hook
   runs. The run is incomplete when it is flagged `aborted` or its last
   assistant message stopped on `aborted` or `error`. The branch is not read
-  for this.
-- **Refusing.** For an incomplete run, `validateEffect` refuses `preventStop`
-  as an HN401 before it can end the dispatch, so the hooks after it still run
-  and nothing is posted. A completed run's `preventStop` still ends the
-  dispatch.
+  for this. A settle with no assistant message since the previous one is
+  unattributed. pi 0.84.4 hands a later extension such a settle when an
+  earlier extension holds it past a newer run's settle ("Settle delivery and
+  held continuations", `late-settle`).
+- **Refusing.** For an incomplete or unattributed run, `validateEffect`
+  refuses `preventStop` as an HN401 before it can end the dispatch, so the
+  hooks after it still run and nothing is posted. A completed run's
+  `preventStop` still ends the dispatch.
 - **Posting.** After the hooks, the shim posts only if no run started, pi is
   idle, the session id is unchanged, and the settled leaf is still on the
   branch. A read that throws counts as a change.

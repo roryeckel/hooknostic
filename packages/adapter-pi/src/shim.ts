@@ -149,11 +149,15 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
         }
         // Refused here, before preventStop becomes terminal, so the hooks
-        // after it still run on a run that did not complete; a continuation
-        // would restart it (.capture/pi/README.md). The refusal is an HN401,
-        // as for the rewrite above.
-        if (effect.kind === "preventStop" && settledRun?.incomplete === true) {
+        // after it still run on a run that did not complete, or on a stop with
+        // no run of its own to judge; a continuation would restart a run or
+        // continue a newer one (.capture/pi/README.md). The refusal is an
+        // HN401, as for the rewrite above.
+        if (effect.kind === "preventStop" && settledRun?.outcome === "incomplete") {
           return "the run did not complete (it was aborted or failed), and continuing would restart it";
+        }
+        if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
+          return "no run of its own reached the shim before this stop (pi can deliver a stop after a newer run's), so continuing could restart a run that did not complete";
         }
         return validatePiEffect(effect);
       },
@@ -333,7 +337,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         if (
           name === "agent_settled" &&
           application.sendMessage !== undefined &&
-          settledRun?.incomplete === false &&
+          settledRun?.outcome === "completed" &&
           runs.stillCurrent(settledRun, ctx)
         ) {
           for (const message of application.sendMessage) {

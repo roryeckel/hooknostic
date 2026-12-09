@@ -7833,7 +7833,7 @@ var PiRunTracker = class {
   }
   /**
    * `agent_settled`, before any hook runs. The outcome is consumed, so a later
-   * settle with no run of its own is judged by its flag alone.
+   * settle with no run of its own is `unattributed`.
    */
   settled(event, ctx) {
     const stopReason = this.#stopReason;
@@ -7845,11 +7845,8 @@ var PiRunTracker = class {
     } catch {
       place = void 0;
     }
-    return {
-      incomplete: record22(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error",
-      generation: this.#generation,
-      place
-    };
+    const outcome = record22(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error" ? "incomplete" : stopReason === void 0 ? "unattributed" : "completed";
+    return { outcome, generation: this.#generation, place };
   }
   /**
    * Whether pi still holds the settled run, now that its hooks have run: no
@@ -7943,8 +7940,11 @@ function createHooknosticExtension(plugin, options) {
         if (effect.kind === "replaceInput" && !isMutablePlainRecord(native.event["input"])) {
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
         }
-        if (effect.kind === "preventStop" && settledRun?.incomplete === true) {
+        if (effect.kind === "preventStop" && settledRun?.outcome === "incomplete") {
           return "the run did not complete (it was aborted or failed), and continuing would restart it";
+        }
+        if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
+          return "no run of its own reached the shim before this stop (pi can deliver a stop after a newer run's), so continuing could restart a run that did not complete";
         }
         return validatePiEffect(effect);
       },
@@ -8054,7 +8054,7 @@ function createHooknosticExtension(plugin, options) {
           }
         }
       }
-      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.incomplete === false && runs.stillCurrent(settledRun, ctx)) {
+      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.outcome === "completed" && runs.stillCurrent(settledRun, ctx)) {
         for (const message of application.sendMessage) {
           try {
             pi.sendMessage?.(

@@ -31,15 +31,26 @@ interface PiSettleContext {
   };
 }
 
+/**
+ * How a settled run ended, as far as its own events say. Only `completed` may
+ * be continued.
+ *
+ * - `incomplete`: pi flagged it aborted, or its last assistant message stopped
+ *   on `aborted` (a cancellation; 0.84.4 carries no flag) or `error` (a failed
+ *   request, exhausted or cancelled retries, and a tool abort on 0.84.4 and
+ *   1.3.0, all settled with aborted false or no flag).
+ * - `unattributed`: no assistant message reached the shim since the previous
+ *   settle, so this settle has no run of its own to judge. pi 0.84.4 handed a
+ *   later extension one run's settle after a newer run's, once an earlier
+ *   extension held the first (.capture/pi/README.md, late-settle); the newer
+ *   run's outcome was taken by its own settle.
+ * - `completed`: its last assistant message stopped otherwise.
+ */
+export type PiRunOutcome = "completed" | "incomplete" | "unattributed";
+
 /** A settled run, as judged when `agent_settled` arrives and before any hook runs. */
 export interface PiSettledRun {
-  /**
-   * The run did not complete: pi flagged it aborted, or its last assistant
-   * message stopped on `aborted` (a cancellation; 0.84.4 carries no flag) or
-   * `error` (a failed request, exhausted or cancelled retries, and a tool
-   * abort on 0.84.4 and 1.3.0, all settled with aborted false or no flag).
-   */
-  incomplete: boolean;
+  outcome: PiRunOutcome;
   /** Runs started before this settle. */
   generation: number;
   /** The session and leaf the run settled in; undefined when ctx could not give them. */
@@ -64,7 +75,7 @@ export class PiRunTracker {
 
   /**
    * `agent_settled`, before any hook runs. The outcome is consumed, so a later
-   * settle with no run of its own is judged by its flag alone.
+   * settle with no run of its own is `unattributed`.
    */
   settled(event: unknown, ctx: unknown): PiSettledRun {
     const stopReason = this.#stopReason;
@@ -76,11 +87,13 @@ export class PiRunTracker {
     } catch {
       place = undefined;
     }
-    return {
-      incomplete: record(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error",
-      generation: this.#generation,
-      place,
-    };
+    const outcome: PiRunOutcome =
+      record(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error"
+        ? "incomplete"
+        : stopReason === undefined
+          ? "unattributed"
+          : "completed";
+    return { outcome, generation: this.#generation, place };
   }
 
   /**

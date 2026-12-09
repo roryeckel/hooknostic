@@ -623,6 +623,9 @@ describe("createHooknosticExtension", () => {
       { ...INVOCATION, capabilities: LEVELS },
     );
     extension(pi);
+    // A completed run, as pi emits it: a stop with no run of its own is refused.
+    await emit(pi, "agent_start", { type: "agent_start" });
+    await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
     await fire(pi, "agent_settled", { type: "agent_settled" });
     expect(pi.sendMessage).toHaveBeenCalledTimes(1);
     expect(pi.sendMessage).toHaveBeenCalledWith(
@@ -787,12 +790,43 @@ describe("createHooknosticExtension", () => {
       expect(pi.sendMessage).toHaveBeenCalledTimes(1);
     });
 
-    it("judges a settle without a run of its own by its aborted flag", async () => {
-      for (const aborted of [true, false]) {
-        const { pi } = preventing();
-        await settle(pi, piHarness.fixtureDir, "agent-settled-error");
-        await emit(pi, "agent_settled", { type: "agent_settled", aborted });
-        expect(pi.sendMessage).toHaveBeenCalledTimes(aborted ? 0 : 1);
+    it("refuses preventStop on a stop with no run of its own, whatever its flag", async () => {
+      const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        for (const aborted of [true, false, undefined]) {
+          const { pi, seen } = preventing();
+          await settle(pi, piHarness.fixtureDir, "agent-settled-with-message");
+          await emit(pi, "agent_settled", { type: "agent_settled", ...(aborted === undefined ? {} : { aborted }) });
+          expect(seen).toHaveLength(2);
+          expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+        }
+        expect(reported.mock.calls.flat().join("\n")).toContain("no run of its own reached the shim before this stop");
+      } finally {
+        reported.mockRestore();
+      }
+    });
+
+    // The order pi 0.84.4 handed a later extension, once an earlier one held
+    // its first agent_settled while a second prompt ran (.capture/pi/README.md,
+    // late-settle): run 2's settle came first and took run 2's outcome, and
+    // run 1's came after, with nothing of its own since.
+    it("refuses preventStop on a stop delivered after a newer run's", async () => {
+      const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const { pi, seen } = preventing();
+        const assistant = { type: "message_end", message: { role: "assistant", stopReason: "stop" } };
+        await emit(pi, "agent_start", { type: "agent_start" });
+        await emit(pi, "message_end", assistant);
+        await emit(pi, "agent_start", { type: "agent_start" });
+        await emit(pi, "message_end", assistant);
+        await emit(pi, "agent_settled", { type: "agent_settled" });
+        expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+        await emit(pi, "agent_settled", { type: "agent_settled" });
+        expect(seen).toHaveLength(2);
+        expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+        expect(reported.mock.calls.flat().join("\n")).toContain("no run of its own reached the shim before this stop");
+      } finally {
+        reported.mockRestore();
       }
     });
 
