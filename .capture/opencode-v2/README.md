@@ -923,7 +923,8 @@ isolated state, no credential or paid model.
 | 2.4.5, 2.4.6 | `shell` | the same | `workdir`, so `tool.shell.cwd` set | `working directory` |
 
 The capture plugin, a project plugin like the generated one, saw the same
-repaired call in every run, and on 2.4.6 all three routes agree. The bus
+repaired call in every run, and on 2.4.6 all three routes agree. No other
+plugin was loaded. The bus
 events still say what the model sent: `session.tool.input.started` names
 `bash`, and `session.tool.called` carries the raw `cwd`. Only the hook
 boundary is repaired.
@@ -933,13 +934,21 @@ tool, which echoes its input and runs no shell. The repair then left both
 `bash` calls alone: the hooks saw `bash` (kind `other`), and the plugin's
 tool ran, writing neither marker.
 
-**Consequences.** No hook sees a raw `bash` call that the host runs, or a raw
-`cwd`: the repair runs before every plugin's `execute.before`, and before it
-existed the host refused `bash`. `tool.shell.cwd` matches where the command
-ran on every build, and is absent exactly when it ran in the session
-directory. The toolmap is unchanged: `bash` stays absent, which is right for a
-plugin that registers a real `bash` tool (the repair leaves the call alone, as
-`alias-plugin-bash` shows, and its shape is that plugin's). `promote-audits.mjs alias
+**Consequences.** The guarantee is scoped to what ran. In every configuration
+probed, the repair ran before the generated hooks' `execute.before`: project
+wiring on each build from 2.2.5, and on 2.4.6 also a packed hooks-only
+package and a `kind: "shell"` matcher, which would not have run for these
+calls had the hooks seen `bash`. In those configurations a model's `bash`
+call that the host runs as its built-in `shell` reached the hooks as `shell`,
+and before the repair existed the host refused it. Only the generated plugin
+and the capture plugin were loaded, so this does not establish the order
+against every other plugin. A plugin that registers its own `bash` tool is a
+different case (`alias-plugin-bash`): its calls are not repaired, run that
+tool, and reach the hooks as `bash`, kind `other`, so a `kind: "shell"` hook
+does not guard them. No hook in these runs saw a raw `cwd`, and
+`tool.shell.cwd` matched where the command ran, absent exactly when that was
+the session directory. The toolmap is unchanged: `bash` stays absent, which
+is right for a plugin's own `bash` tool, whose shape is that plugin's. `promote-audits.mjs alias
 <version>=<root> ...` promoted `tool-bash-before` (2.0.17),
 `tool-bash-repaired-after` (2.2.5), `tool-shell-cwd-dropped-before` (2.0.17)
 and `tool-shell-cwd-renamed-before` (2.4.5), and each build's tool hooks and
@@ -951,7 +960,9 @@ hooks saw `bash`), and `cwdKey: "cwd"` run against 2.4.6 (`tool.shell.cwd`
 missing while the command ran in `working directory`), each failed all three
 modes.
 
-Not probed: Linux and macOS, the TUI and the background service, a Code Mode
+Not probed: other plugins loaded beside the generated one (npm packages,
+user-level plugins, plugins registering `execute.before` themselves) in any
+order, Linux and macOS, the TUI and the background service, a Code Mode
 script calling `tools.bash` or passing `cwd` (the upstream review says Code
 Mode calls take the same repair), and a call sending its whole input as a JSON
 string, where upstream says `cwd` is still dropped.
