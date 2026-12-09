@@ -33,18 +33,37 @@ Sources read first:
   `HookHandlerConfig` has no such field, so the key cannot change the hash
   there.
 
-**Live-probed on Windows, 2026-12-08, over the loopback playback model**, on
-Claude Code 2.1.295 and 2.1.337 and Codex 0.173.0 and 0.175.0, and for tolerance
-on Claude 2.1.238 and 2.1.294 and Codex 0.148.0 and 0.172.0. Every build was a
-scratch `npm install --prefix` install, run directly from its native binary.
-No model credits were spent.
+**Live-probed on Windows over the loopback playback model**, in scratch
+`npm install --prefix` installs, with no model credits spent. Not every build
+ran every case:
+
+| Build | Date | Cases |
+| --- | --- | --- |
+| Claude Code 2.1.337 | 2026-12-08 | the full matrix: every failure mode on PreToolUse, and UserPromptSubmit, PermissionRequest, PreCompact, PostToolUse, Stop, SessionStart and SessionEnd, plus controls. Plugin `hooks.json`; project `.claude/settings.json` for PreToolUse exit 1 only |
+| Claude Code 2.1.295 | 2026-12-08 | exit 1 under block, and unset or `continue` controls, on PreToolUse, UserPromptSubmit, PermissionRequest and PreCompact. Project settings for PreToolUse exit 1 only |
+| Codex 0.175.0 | 2026-12-08 | the full matrix, as for Claude 2.1.337 (no PreCompact) |
+| Codex 0.173.0 | 2026-12-08 | exit 1 under block and controls on PreToolUse, UserPromptSubmit and PermissionRequest, and the SessionEnd load case |
+| Claude 2.1.238, 2.1.294; Codex 0.148.0, 0.172.0 | 2026-12-08 | tolerance (below), Claude on both routes |
+| Claude Code 2.0.0 | 2026-12-09 | tolerance on project settings, with the entries in shell form (below) |
+
+The native builds ran from their binaries; 2.0.0 ships `cli.js`, run under Node.
+Codex 0.140.0 and 0.147.0, the bottom of the Codex profile's range, were not
+run. By source inspection (`codex-rs/config/src/hook_config.rs` at
+`rust-v0.140.0` and `rust-v0.147.0`), only the top-level `HooksFile` is
+`deny_unknown_fields`; `MatcherGroup` and `HookHandlerConfig` are not, so an
+unknown handler key is ignored there as it is on 0.148.0.
 
 ## Method
 
 ```bash
 node --experimental-strip-types .capture/hook-on-failure/drive.mjs \
-  --harness claude|codex --bin <claude.exe|codex.exe> [--out <dir>] [--set feature|tolerance] [--only <case>]
+  --harness claude|codex --bin <claude.exe|cli.js|codex.exe> [--out <dir>] [--set feature|tolerance] \
+  [--only <case>] [--claude-form exec|shell]
 ```
+
+Claude entries are exec form (`command` plus `args`), as Hooknostic generates
+them, unless `--claude-form shell` writes one command string. A `--bin` ending
+in `.js` runs under Node.
 
 Each case gets a fresh scratch project and an isolated home (`CLAUDE_CONFIG_DIR`
 or `CODEX_HOME`). It registers probe hooks on the events under test and scripts
@@ -75,20 +94,31 @@ session. Codex runs `codex exec`; its PermissionRequest cases use
 the number of model requests, which probe hooks started, and the hook-failure
 messages, with scratch paths replaced by `<scratch>`.
 
-| Event, under `onFailure: "block"` | Claude 2.1.295 / 2.1.337 | Codex 0.173.0 / 0.175.0 |
+The full matrix, on Claude Code 2.1.337 and Codex 0.175.0:
+
+| Event, under `onFailure: "block"` | Claude 2.1.337 | Codex 0.175.0 |
 | --- | --- | --- |
 | PreToolUse | **blocked** for timeout, exit 1, invalid JSON and missing executable; the model got the command and `failed; blocking because onFailure is "block"` (`timed out` for a timeout) and the hook's stderr | **blocked** for timeout, exit 1, exit 2, invalid JSON and missing executable; `hook: PreToolUse Blocked`, and the model got `PreToolUse hook failed. This hook is configured to block continuation on failure.` |
 | UserPromptSubmit | **prompt blocked**: no model request, an `operation blocked by hook` notice | **prompt blocked**: no model request |
-| PermissionRequest | **denied**, decision reason `hook`, with the same message | **rejected** on 0.175.0 (`PermissionRequest hook failed. …`); on 0.173.0 PermissionRequest did not fire in `exec` (its own tests list the event) |
+| PermissionRequest | **denied**, decision reason `hook`, with the same message | **rejected** (`PermissionRequest hook failed. …`) |
 | PreCompact | **compaction blocked** (`Compaction blocked by PreCompact hook`) | not probed: Hooknostic has no Codex compaction block |
 | PostToolUse | the tool ran; the model got a `hook blocking error` | the tool ran; its result was **withheld** |
 | Stop | unaffected (one model request) | a Stop hook that always failed **kept the turn going without end**: 373 model requests before the driver's 120 s limit |
 | SessionStart | unaffected | **the turn ended** before any model request |
 | SessionEnd | one run and no warning; the case registered two identical handlers, which Claude runs once, so it cannot say which loaded | `warning: onFailure:block requires a synchronous hook that supports blocking`, and **that handler was dropped**; the file's other handlers, an unset SessionEnd one included, ran |
 
+On the first builds with the feature, the exit-1 cases agreed with this table:
+Claude 2.1.295 blocked the PreToolUse call (plugin and project settings), the
+UserPromptSubmit prompt and the PreCompact compaction, and denied the
+PermissionRequest. Codex 0.173.0 blocked the PreToolUse call and the
+UserPromptSubmit prompt, and dropped the SessionEnd handler set to block, with
+the same warning. On 0.173.0 PermissionRequest did not fire in `exec` (its own
+tests list the event), so that cell rests on source there.
+
 Controls on every feature build: the same failing hook unset, or set to
-`"continue"`, let the call run. A hook that succeeded under `"block"` let it run.
-On Claude the plugin and project routes agreed.
+`"continue"`, let the call run. On 2.1.337 and 0.175.0 a hook that succeeded
+under `"block"` let it run. Where the Claude project route was probed, it
+agreed with the plugin route.
 
 **Tolerance.** On Claude 2.1.238 and 2.1.294 (both routes) and Codex 0.148.0 and
 0.172.0, a handler carrying `onFailure: "block"`:
@@ -97,7 +127,18 @@ On Claude the plugin and project routes agreed.
 - left the file's other entries running (a SessionStart hook beside it ran);
 - when it failed, failed open, as it would without the key.
 
-The key is ignored, not rejected.
+The key is ignored, not rejected. Claude Code 2.0.0, the bottom of the Claude
+profile's range, did the same on project settings with the entries written in
+shell form (`commandForm: "shell"` in `tolerance.json`).
+
+**Exec form below 2.1.200.** Hooknostic's Claude entries are exec form
+(`command` plus `args`). With the entries in that form, no probe hook started on
+2.0.0, 2.0.77, 2.1.0 or 2.1.100: the `args` were dropped and `node` ran alone,
+reading the payload as a script (`[stdin]:1` syntax error, a non-blocking hook
+failure). On 2.1.200 and 2.1.238 the same entries ran (`exec-form.json`). That
+says nothing about `onFailure`, but it means Hooknostic's Claude hooks do not run
+at the bottom of the profile's declared range; it is recorded here and left to a
+separate change.
 
 ## What this establishes
 
@@ -110,7 +151,9 @@ The key is ignored, not rejected.
   three of them are hazards: SessionEnd drops the handler, Stop loops, and
   SessionStart ends the turn.
 - Older builds ignore the key, so emitting it needs no version gate. They keep
-  failing open on a native failure.
+  failing open on a native failure. That is observed from Claude Code 2.0.0
+  (shell form) and 2.1.238, and Codex 0.148.0, up to the first builds with the
+  feature, and read from source for Codex 0.140.0 and 0.147.0.
 
 ## Consequences recorded in the adapters
 
@@ -129,4 +172,7 @@ The key is ignored, not rejected.
 
 - macOS and Linux; `http` and `mcp_tool` handlers (Hooknostic emits neither).
 - Codex PermissionRequest under `exec` on 0.173.0, and Codex PreCompact.
+- The failure modes other than exit 1 on Claude 2.1.295 and Codex 0.173.0, and
+  on Claude project settings anywhere.
+- Codex 0.140.0 and 0.147.0, live (source only, above).
 - SubagentStop (documented as unaffected on Claude, and not driven on either).

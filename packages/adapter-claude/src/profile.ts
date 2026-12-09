@@ -221,6 +221,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/hook-on-failure/tolerance.json",
           what: "The onFailure tolerance probe on the last build before the feature: as 2.1.238, the key was ignored and the entry ran, in plugin hooks.json and project settings.",
         },
+        {
+          version: "2.0.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: "The onFailure tolerance probe at the bottom of the range, project settings only (2.0.0 has no --plugin-dir), with the entries in shell form: the key was ignored, the deny applied, a failing hook failed open and the SessionStart entry beside it ran.",
+        },
+        {
+          version: "2.1.200",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/exec-form.json",
+          what: "Exec-form entries (command plus args, as this adapter generates) ran on 2.1.200 and 2.1.238. On 2.0.0, 2.0.77, 2.1.0 and 2.1.100 the args were dropped and node ran alone, reading the payload as a script, so no hook ran: this adapter's entries do not run at the bottom of the declared range.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -305,7 +319,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "permission.request.observe": {
         level: "exact",
         rationale:
-          "fires on interactive permission prompts; headless -p sessions decide without prompting, so coverage is interactive-only.",
+          'fires when a tool call needs a permission decision: in the TUI before Claude shows its prompt, and in headless -p when the permission mode asks for one (--permission-mode default), where a call nothing decides is denied ("This command requires approval"; .capture/hook-on-failure, 2.1.295 and 2.1.337). It does not fire when the mode decides by itself, as under bypassPermissions or auto mode.',
       },
       "permission.request.block": { level: "exact" },
       "permission.request.context.add": { level: "exact" },

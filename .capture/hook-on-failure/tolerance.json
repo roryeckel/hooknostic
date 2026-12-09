@@ -386,5 +386,65 @@
       "PreToolUse:exit1"
     ],
     "messages": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.0.0",
+    "case": "tol-deny-block@project",
+    "commandForm": "shell",
+    "hooks": {
+      "PreToolUse": [
+        "deny:block"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:deny"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.0.0",
+    "case": "tol-deny-unset@project",
+    "commandForm": "shell",
+    "hooks": {
+      "PreToolUse": [
+        "deny:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:deny"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.0.0",
+    "case": "tol-exit1-block@project",
+    "commandForm": "shell",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:exit1"
+    ]
   }
 ]

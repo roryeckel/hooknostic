@@ -34,12 +34,17 @@ if ((HARNESS !== "claude" && HARNESS !== "codex") || BIN === undefined) {
   console.error("usage: drive.mjs --harness claude|codex --bin <exe> [--out <dir>] [--set feature|tolerance] [--only <case>]");
   process.exit(2);
 }
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8" })
+// Claude Code before the native builds shipped cli.js, which runs under Node.
+const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
+const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8" })
   .trim()
   .replace(/^codex-cli\s+/, "")
   .replace(/\s*\(Claude Code\)$/, "");
 const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/hook-on-failure/captured")), HARNESS, VERSION);
 const SET = option("--set") ?? "feature";
+// Claude entries are exec form (command + args), as Hooknostic generates them;
+// `--claude-form shell` writes one command string instead.
+const CLAUDE_FORM = option("--claude-form") ?? "exec";
 const ONLY = option("--only");
 const MARKER = "hkn-onfail-marker.txt";
 const MISSING = "hkn-missing-executable-7f3";
@@ -145,7 +150,9 @@ function prepare(c) {
           ...(HARNESS === "claude"
             ? mode === "missing"
               ? { command: MISSING, args: [] }
-              : { command: "node", args: [probe, mode, event] }
+              : CLAUDE_FORM === "shell"
+                ? { command: `node "${probe.replaceAll("\\", "/")}" ${mode} ${event}` }
+                : { command: "node", args: [probe, mode, event] }
             : { command: mode === "missing" ? MISSING : `node "${probe.replaceAll("\\", "/")}" ${mode} ${event}` }),
           timeout: mode === "timeout" ? 3 : 30,
           ...(onFailure === undefined ? {} : { onFailure }),
@@ -243,8 +250,7 @@ async function run(scratch, playback, c, prompt, extra = []) {
   const env = environment(scratch, playback.baseUrl);
   if (HARNESS === "claude") {
     return runProcess(
-      BIN,
-      [
+      ...invoke([
         "-p",
         prompt,
         "--model",
@@ -257,7 +263,7 @@ async function run(scratch, playback, c, prompt, extra = []) {
         "--verbose",
         ...(c.route === "plugin" ? ["--plugin-dir", scratch.plugin] : []),
         ...extra,
-      ],
+      ]),
       { cwd: scratch.project, env, timeoutMs: 120_000 },
     );
   }
