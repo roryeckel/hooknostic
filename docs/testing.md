@@ -232,12 +232,22 @@ The check has limits:
 
 Separate checkouts are independent.
 
-A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM. A
-bundle killed outright leaves the lock, and the next bundle takes it over
-once the holder's process has exited or the lock has gone a minute without
-its heartbeat. A lock or `.dist.lock.break` that cannot be read or judged is
-never removed automatically: the error names the file to remove when no
-build is running.
+A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM.
+
+- **Reclaimed automatically:** a lock whose owner is known to have exited.
+  The owner must have run on this machine, under this OS (and, on Linux, in
+  this PID namespace), and no process may now have its PID. A bundle killed
+  outright leaves such a lock, and the next bundle takes it over.
+- **Never reclaimed:** a lock owned by a process that is still running, or
+  by a process on another machine, OS or container. A lock that cannot be
+  read is never reclaimed either. The age of a lock does not count, so a
+  suspended or slow bundle keeps its lock.
+- **When a lock is never reclaimed:** the next bundle or suite waits up to
+  five minutes, then fails, naming the file. Set
+  `HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS` to wait longer, for example on slow
+  CI. A dead owner whose PID a new process has reused also ends in this
+  error. Delete the named file only when no bundle is running in that
+  checkout.
 
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses

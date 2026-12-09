@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -18,7 +17,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { acquireLock, buildDist, distProblems, exportProblems, publish } from "./dist-output.mjs";
+import { acquireLock, buildDist, distProblems, exportProblems, LOCK_SCOPE, publish, WAIT_ENV } from "./dist-output.mjs";
 import { checkBuiltPackages } from "./vitest-dist-check.mjs";
 
 /** A PID no process has: above every platform's PID range. */
@@ -44,17 +43,25 @@ const write = (path, text) => {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, text);
 };
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/** Write a lock as another process would have, `ageMs` since its last refresh. */
-function plant(root, holder, { ageMs = 0 } = {}) {
-  const path = join(root, ".dist.lock");
-  writeFileSync(path, JSON.stringify({ host: hostname(), since: "earlier", ...holder }));
+/** Write a lock (or `file`) as another process in `holder.scope` would have, last modified `ageMs` ago. */
+function plant(root, holder, { ageMs = 0, file = ".dist.lock" } = {}) {
+  const path = join(root, file);
+  writeFileSync(path, JSON.stringify({ host: hostname(), scope: LOCK_SCOPE, since: "earlier", ...holder }));
   if (ageMs) {
     const at = new Date(Date.now() - ageMs);
     utimesSync(path, at, at);
   }
 }
 const holderOf = (root) => JSON.parse(readFileSync(join(root, ".dist.lock"), "utf8"));
+/** The message `fn` throws; fails if it returns. */
+function thrown(fn) {
+  try {
+    fn();
+  } catch (error) {
+    return error.message;
+  }
+  throw new Error("expected a throw");
+}
 
 /** A package whose one declared entry point, dist/index.js, re-exports a value from a module named for its build. */
 function makePackage(dir = scratch()) {
@@ -125,6 +132,7 @@ function start(body, handshake) {
     }),
   );
   const child = {
+    pid: proc.pid,
     exited,
     /** Resolve once the child has said `line`; reject if it exits first or takes too long. */
     said(line) {
@@ -223,82 +231,81 @@ describe("publish", () => {
 });
 
 describe("the build lock", () => {
-  it("is created whole, names its holder, and leaves nothing after release", () => {
+  const lockOf = (root) => join(root, ".dist.lock");
+  const live = (path, holder, seconds) =>
+    `${path} is held by process ${holder.pid} on ${holder.host ?? hostname()} since earlier, which may still be running (waited ${seconds} s; set ${WAIT_ENV} to wait longer); remove it if no build is running`;
+
+  it("is created whole, names its owner and scope, and leaves nothing after release", () => {
     const root = scratch();
-    const lock = acquireLock(root, { heartbeat: false });
-    expect(holderOf(root)).toMatchObject({ pid: process.pid, host: hostname(), token: lock.token });
+    const lock = acquireLock(root);
+    expect(holderOf(root)).toMatchObject({ pid: process.pid, host: hostname(), scope: LOCK_SCOPE, token: lock.token });
+    expect(LOCK_SCOPE.startsWith(`${hostname()} ${process.platform}`)).toBe(true);
     expect(readdirSync(root)).toEqual([".dist.lock"]);
     expect(lock.held()).toBe(true);
     lock.release();
     expect(readdirSync(root)).toEqual([]);
   });
 
+  it("reclaims a lock whose owner has exited in this scope", () => {
+    const root = scratch();
+    expect(() => process.kill(UNUSED_PID, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    plant(root, { pid: UNUSED_PID, token: "exited" });
+    const lock = acquireLock(root, { waitLimitMs: 0 });
+    expect(holderOf(root).token).toBe(lock.token);
+    lock.release();
+  });
+
+  it.each([
+    ["a running process, however old the lock", { pid: process.pid, token: "live" }, 24 * 60 * 60_000],
+    ["a process on another host", { pid: UNUSED_PID, host: "elsewhere", scope: "elsewhere linux", token: "remote" }, 0],
+    [
+      "a process under another OS that shares this hostname (WSL)",
+      { pid: UNUSED_PID, scope: `${hostname()} ${process.platform === "win32" ? "linux" : "win32"}`, token: "wsl" },
+      0,
+    ],
+  ])("counts a lock held by %s as live: waits, then fails closed naming it", (_name, holder, ageMs) => {
+    const root = scratch();
+    plant(root, holder, { ageMs });
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toBe(live(lockOf(root), holder, 0.3));
+    expect(holderOf(root).token).toBe(holder.token);
+  });
+
   it.each([
     ["empty", ""],
     ["a bare PID", "1234"],
     ["torn JSON", '{"pid":'],
-  ])("fails closed on a lock it cannot read (%s), and leaves it", (_name, content) => {
+    ["no scope, as an earlier lock", JSON.stringify({ pid: UNUSED_PID, host: hostname(), token: "earlier" })],
+  ])("counts a lock it cannot read (%s) as live: waits, then fails closed and leaves it", (_name, content) => {
     const root = scratch();
-    writeFileSync(join(root, ".dist.lock"), content);
-    expect(() => acquireLock(root, { waitLimitMs: 0, heartbeat: false })).toThrow(
-      /\.dist\.lock is not a lock a bundle wrote; remove it if no build is running/,
+    writeFileSync(lockOf(root), content);
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toBe(
+      `${lockOf(root)} cannot be read as a build lock (waited 0.3 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
     );
-    expect(readFileSync(join(root, ".dist.lock"), "utf8")).toBe(content);
+    expect(readFileSync(lockOf(root), "utf8")).toBe(content);
   });
 
-  it("takes over a lock whose process has exited on this host", () => {
+  it(`waits as long as ${WAIT_ENV} says, and refuses a value that is not a number of seconds`, () => {
     const root = scratch();
-    expect(() => process.kill(UNUSED_PID, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
-    plant(root, { pid: UNUSED_PID, token: "exited" });
-    const lock = acquireLock(root, { waitLimitMs: 0, heartbeat: false });
-    expect(holderOf(root).token).toBe(lock.token);
-    lock.release();
-  });
-
-  it("takes over a lock left unrefreshed, even when a live process has its PID", () => {
-    const root = scratch();
-    plant(root, { pid: process.pid, token: "reused" }, { ageMs: 2 * 60_000 });
-    const lock = acquireLock(root, { waitLimitMs: 0, heartbeat: false });
-    expect(holderOf(root).token).toBe(lock.token);
-    lock.release();
-  });
-
-  it.each([
-    ["a live process on this host", { pid: process.pid, token: "live" }],
-    ["a process on another host", { pid: UNUSED_PID, host: "elsewhere", token: "remote" }],
-  ])("waits for a refreshed lock held by %s, then fails naming it", (_name, holder) => {
-    const root = scratch();
-    plant(root, holder);
-    expect(() => acquireLock(root, { waitLimitMs: 300, heartbeat: false })).toThrow(
-      `held by process ${holder.pid} on ${holder.host ?? hostname()} since earlier; remove it if no build is running`,
-    );
-    expect(holderOf(root).token).toBe(holder.token);
-  });
-
-  it("is refreshed by its holder's heartbeat while the holder's main thread is blocked", () => {
-    const root = scratch();
-    const path = join(root, ".dist.lock");
-    const lock = acquireLock(root, { heartbeatMs: 50 });
+    plant(root, { pid: process.pid, token: "live" });
+    const saved = process.env[WAIT_ENV];
     try {
-      const old = new Date(Date.now() - 10 * 60_000);
-      utimesSync(path, old, old);
-      // This thread never yields from here on, as during a synchronous tsc run.
-      const deadline = Date.now() + CHILD_TIMEOUT_MS;
-      while (Date.now() - statSync(path).mtimeMs > 60_000 && Date.now() < deadline) sleepSync(50);
-      expect(Date.now() - statSync(path).mtimeMs).toBeLessThan(60_000);
+      process.env[WAIT_ENV] = "0.2";
+      expect(thrown(() => acquireLock(root))).toBe(live(lockOf(root), { pid: process.pid }, 0.2));
+      process.env[WAIT_ENV] = "soon";
+      expect(thrown(() => acquireLock(root))).toBe(`${WAIT_ENV} must be a number of seconds, not "soon"`);
     } finally {
-      lock.release();
+      if (saved === undefined) delete process.env[WAIT_ENV];
+      else process.env[WAIT_ENV] = saved;
     }
   });
 
-  it("lets only one of two contenders clear an abandoned lock", async () => {
+  it("lets only one of two contenders reclaim a dead owner's lock", async () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "abandoned" });
     const contender = start(
       `try {
         const lock = lib.acquireLock(${JSON.stringify(root)}, {
           waitLimitMs: 1000,
-          heartbeat: false,
           hooks: { abandoned: () => pause("judged") },
         });
         say("acquired");
@@ -309,10 +316,10 @@ describe("the build lock", () => {
       }`,
       scratch(),
     );
-    // The contender has judged the lock abandoned and stopped before clearing
-    // it; this process clears it first and takes it.
+    // The contender has judged the lock dead and stopped before reclaiming
+    // it; this process reclaims it first and takes it.
     await contender.said("judged");
-    const lock = acquireLock(root, { waitLimitMs: 0, heartbeat: false });
+    const lock = acquireLock(root, { waitLimitMs: 0 });
     try {
       contender.go("judged");
       const { code, stdout } = await contender.ended();
@@ -326,23 +333,20 @@ describe("the build lock", () => {
 
   it("never lets a release remove a lock another holder has taken since", () => {
     const root = scratch();
-    const lock = acquireLock(root, { heartbeat: false });
-    rmSync(join(root, ".dist.lock"));
+    const lock = acquireLock(root);
+    rmSync(lockOf(root));
     plant(root, { pid: process.pid, token: "successor" });
     expect(lock.held()).toBe(false);
     lock.release();
     expect(holderOf(root).token).toBe("successor");
   });
 
-  it("fails closed on a break that a stopped process left, and leaves both files", () => {
+  it("waits for a break held by a running process, then fails closed naming it", () => {
     const root = scratch();
-    plant(root, { pid: UNUSED_PID, token: "abandoned" });
-    const path = join(root, ".dist.lock.break");
-    writeFileSync(path, "{}");
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(path, old, old);
-    expect(() => acquireLock(root, { waitLimitMs: 0, heartbeat: false })).toThrow(
-      /\.dist\.lock\.break was left by a process that stopped while it cleared or released the build lock; remove it if no build is running/,
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    plant(root, { pid: process.pid, token: "reclaiming" }, { file: ".dist.lock.break" });
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toBe(
+      live(join(root, ".dist.lock.break"), { pid: process.pid }, 0.3),
     );
     expect(readdirSync(root).sort()).toEqual([".dist.lock", ".dist.lock.break"]);
   });
@@ -461,6 +465,30 @@ describe("buildDist", () => {
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
   });
 
+  it("never reclaims a live publisher's lock, however old the lock looks", async () => {
+    const root = makePackage();
+    await buildDist(root, generation(0));
+    const publisher = start(
+      `await lib.buildDist(${JSON.stringify(root)}, (staging) => {
+        writeFileSync(join(staging, "index.js"), 'export { value } from "./shared-1.js";\\n');
+        writeFileSync(join(staging, "shared-1.js"), "export const value = 1;\\n");
+      }, { hooks: { beforeManifest: () => pause("publishing") } });`,
+      scratch(),
+    );
+    // Paused with its files moved in and its manifest not yet written.
+    await publisher.said("publishing");
+    const { pid } = holderOf(root);
+    // A day old, as a suspended process, a stalled heartbeat or a clock jump would leave it.
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60_000);
+    utimesSync(join(root, ".dist.lock"), dayAgo, dayAgo);
+    await expect(buildDist(root, generation(2), { waitLimitMs: 500 })).rejects.toThrow(`held by process ${pid}`);
+    publisher.go("publishing");
+    await publisher.exitsWith(0);
+    expect(distProblems(root)).toEqual([]);
+    expect(loadValue(root)).toBe("1");
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+  });
+
   it("releases its lock and staging when a signal interrupts the build", async () => {
     const root = scratch();
     write(join(root, "dist", "index.js"), "previous");
@@ -484,7 +512,7 @@ describe("buildDist", () => {
     expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("previous");
   });
 
-  it("leaves its lock and staging when killed outright, and the next build takes them over", async () => {
+  it("leaves its lock and staging when killed outright, and the next build reclaims them", async ({ skip }) => {
     const root = scratch();
     write(join(root, "dist", "index.js"), "previous");
     const builder = start(
@@ -498,8 +526,16 @@ describe("buildDist", () => {
     builder.kill();
     await builder.ended();
     expect(readdirSync(root).filter((name) => name.startsWith(".dist"))).toHaveLength(2);
-    // Its PID is gone, or, if a new process took it, its heartbeat has stopped.
-    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), { staleMs: 3000 });
+    // Reclaimed because its PID is gone. Should a new process have taken the
+    // PID already, the lock rightly counts as live, and there is nothing to test.
+    let reused = true;
+    try {
+      process.kill(builder.pid, 0);
+    } catch (error) {
+      reused = error.code !== "ESRCH";
+    }
+    if (reused) skip("the killed builder's PID was reused at once");
+    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), { waitLimitMs: 0 });
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist"]);
     expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("export {};");
   });

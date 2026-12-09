@@ -28,147 +28,171 @@
  *
  * Every file this keeps sits beside dist/ (inside it, npm would ship it).
  *
- * The build lock, <package>/.dist.lock, holds JSON naming its holder: pid, host and a random
- * token. It is written to a temporary file and hard-linked into place, so no
- * process ever reads it empty or half written, and the link fails if a lock
- * exists. While held, a worker thread refreshes its modification time every
- * two seconds, even while the build blocks its main thread (tsc runs
- * synchronously). A lock counts as abandoned when its process has exited on
- * this host, or when it has gone a minute unrefreshed (an abandoned lock
- * whose PID a new process has taken). Only a contender holding the brief
- * <package>/.dist.lock.break may remove the lock, and only after reading it
- * again there: two contenders that judged the same lock abandoned cannot
- * remove one another's. A holder releases its own lock the same way, so a
- * release never removes a lock someone else has taken since. A lock or break
- * this cannot read or judge is never removed automatically; the error names
- * the file to remove. The lock and the build's staging are released on exit,
- * SIGINT, SIGTERM and SIGHUP; a process killed outright leaves them to the
- * next build, which takes them over.
+ * The build lock, <package>/.dist.lock, holds JSON naming its owner: pid,
+ * host, scope and a random token. The scope says where that PID names one
+ * process: host, OS and, on Linux, PID namespace. (WSL reports the Windows
+ * computer name as its hostname, and a container can share its host's, yet
+ * neither sees the other's processes.) The lock is written to a temporary
+ * file and hard-linked into place, so no process ever reads it empty or half
+ * written, and the link fails if a lock exists.
+ *
+ * A lock is reclaimed only from an owner known to have exited: one in this
+ * scope whose PID no process has (ESRCH). Everything else counts as live: a
+ * running PID, even one a new process has reused; another host, OS or
+ * container; a file that does not parse. Age counts for nothing, so a
+ * suspended or slow owner keeps its lock. A contender waits for a live lock
+ * up to five minutes (HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS), then fails, naming
+ * the file to remove if no build is running. A reused PID therefore costs a
+ * clear error, never two writers.
+ *
+ * Two contenders that find the same dead lock must not remove each other's
+ * new one. So a contender removes a dead lock only while holding
+ * <package>/.dist.lock.break, created the same way, and only if the lock
+ * still carries the dead owner's token. An owner removes its own lock
+ * without the break: no one else removes a live owner's lock. The lock and
+ * the build's staging are released on exit, SIGINT, SIGTERM and SIGHUP. A
+ * build killed outright leaves them to the next build, which reclaims them.
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  closeSync,
   existsSync,
-  fstatSync,
   linkSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { constants, hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import { Worker } from "node:worker_threads";
 
 const LOCK = ".dist.lock";
 const BREAK = ".dist.lock.break";
 const MARKER = ".dist.publishing";
 const MANIFEST = ".dist.manifest.json";
 const STAGING_PREFIX = ".dist-staging-";
-/** The temporary files tryCreate() links from: `<name>.<12 hex>.tmp`. */
-const TEMP = /^\.dist\..*\.[0-9a-f]{12}\.tmp$/;
+/** The temporary files tryCreate() and writeWhole() write: `<name>.<pid>-<12 hex>.tmp`. */
+const TEMP = /^\.dist\..*\.(\d+)-[0-9a-f]{12}\.tmp$/;
 const WAIT_STEP_MS = 100;
-const WAIT_LIMIT_MS = 10 * 60 * 1000;
-const HEARTBEAT_MS = 2 * 1000;
-const STALE_MS = 60 * 1000;
-/** The break is held for an instant; one older than this was left by a process that stopped. */
-const BREAK_STALE_MS = 10 * 1000;
+/** Seconds to wait for a lock held by a live process, or one that cannot be judged. */
+export const WAIT_ENV = "HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS";
+const DEFAULT_WAIT_SECONDS = 5 * 60;
 /** Windows reports a file whose deletion is still pending, or one another process holds, this way. */
 const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const tempName = (path) => `${path}.${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
 
-function alive(pid) {
+/** Where a PID names one process: this host, OS and, on Linux, PID namespace. */
+function scopeOf() {
+  let namespace = "";
+  if (process.platform === "linux") {
+    try {
+      namespace = ` ${readlinkSync("/proc/self/ns/pid")}`;
+    } catch {
+      // no /proc: the host and OS have to do
+    }
+  }
+  return `${hostname()} ${process.platform}${namespace}`;
+}
+export const LOCK_SCOPE = scopeOf();
+
+/** Whether no process has `pid` here. Only ESRCH says so; EPERM means another user's process. */
+function pidGone(pid) {
   try {
     process.kill(pid, 0);
-    return true;
+    return false;
   } catch (error) {
-    // EPERM: the process exists but belongs to someone else.
-    return error.code === "EPERM";
+    return error.code === "ESRCH";
   }
+}
+
+/** Whether the process that wrote `owner` is known to have exited. Anything else may still be running. */
+const exited = (owner) => owner.scope === LOCK_SCOPE && pidGone(owner.pid);
+
+/** How long a contender waits for a live lock: HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS, or five minutes. */
+function defaultWaitLimitMs() {
+  const raw = process.env[WAIT_ENV];
+  if (raw === undefined || raw.trim() === "") return DEFAULT_WAIT_SECONDS * 1000;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    throw new Error(`${WAIT_ENV} must be a number of seconds, not ${JSON.stringify(raw)}`);
+  }
+  return seconds * 1000;
 }
 
 /**
  * Create `path` holding `content`, written whole before it appears: a
  * temporary file is hard-linked into place, which fails if `path` exists.
- * Returns "created", "exists", or "busy" (a transient Windows error) with its code.
+ * Returns "created", "exists", or "busy" (a transient error) with its code.
  */
 function tryCreate(path, content) {
-  const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  const temp = tempName(path);
   writeFileSync(temp, content, { flag: "wx" });
   try {
     linkSync(temp, path);
     return { state: "created" };
   } catch (error) {
     if (error.code === "EEXIST") return { state: "exists" };
-    if (TRANSIENT.has(error.code)) return { state: "busy", code: error.code };
+    // ENOENT: another build's leftover sweep took the temporary file.
+    if (TRANSIENT.has(error.code) || error.code === "ENOENT") return { state: "busy", code: error.code };
     throw new Error(`cannot create ${path} by hard link (${error.code}); the file system must support hard links`);
   } finally {
     rmSync(temp, { force: true });
   }
 }
 
-const isHolder = (value) =>
+const isOwner = (value) =>
   typeof value === "object" &&
   value !== null &&
   Number.isInteger(value.pid) &&
   value.pid > 0 &&
   typeof value.host === "string" &&
+  typeof value.scope === "string" &&
   typeof value.token === "string";
 
-/** The lock's holder and when it was last refreshed; undefined if there is no lock, null if it is not one. */
-function readHolder(lock) {
-  let fd;
+/** The process a lock or break file names; undefined if there is no file, null if it is not one. */
+function readOwner(path) {
+  let text;
   try {
-    fd = openSync(lock, "r");
+    text = readFileSync(path, "utf8");
   } catch (error) {
     if (error.code === "ENOENT" || TRANSIENT.has(error.code)) return undefined;
     throw error;
   }
   try {
-    const { mtimeMs } = fstatSync(fd);
-    const holder = JSON.parse(readFileSync(fd, "utf8"));
-    return isHolder(holder) ? { ...holder, mtimeMs } : null;
+    const owner = JSON.parse(text);
+    return isOwner(owner) ? owner : null;
   } catch {
     return null;
-  } finally {
-    closeSync(fd);
   }
 }
 
-/** Why the lock's holder is gone, or undefined while it may still be building. */
-function abandonment(holder, staleMs) {
-  if (holder.host === hostname() && !alive(holder.pid)) return `process ${holder.pid} has exited`;
-  const silent = Date.now() - holder.mtimeMs;
-  if (silent > staleMs) return `it has not been refreshed for ${Math.round(silent / 1000)} s`;
-  return undefined;
+const ownerRecord = (token) =>
+  JSON.stringify({ pid: process.pid, host: hostname(), scope: LOCK_SCOPE, token, since: new Date().toISOString() });
+
+/** Why a contender gave up on `path` after `waitedMs`. */
+function gaveUp(path, owner, waitedMs, code) {
+  const waited = `waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer`;
+  if (owner) {
+    return `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running (${waited}); remove it if no build is running`;
+  }
+  if (owner === null) return `${path} cannot be read as a build lock (${waited}); remove it if no build is running`;
+  return `cannot create ${path}${code ? ` (${code})` : ""} (${waited}); remove it if no build is running`;
 }
 
-/** Run `fn` holding <package>/.dist.lock.break, the right to remove the build lock. */
-function withBreak(packageDir, fn) {
+/** Run `fn` holding <package>/.dist.lock.break, the right to remove a dead owner's lock. */
+function withBreak(packageDir, lock, deadline, waitLimitMs, fn) {
   const path = join(packageDir, BREAK);
-  const content = JSON.stringify({ pid: process.pid, host: hostname(), since: new Date().toISOString() });
-  const started = Date.now();
+  const content = ownerRecord(randomBytes(12).toString("hex"));
   for (;;) {
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
-    let age = 0;
-    try {
-      age = Date.now() - statSync(path).mtimeMs;
-    } catch {
-      // released meanwhile
-    }
-    if (age > BREAK_STALE_MS || Date.now() - started > BREAK_STALE_MS) {
-      throw new Error(
-        `${path} was left by a process that stopped while it cleared or released the build lock${code ? ` (${code})` : ""}; remove it if no build is running`,
-      );
-    }
+    if (Date.now() > deadline) throw new Error(gaveUp(path, readOwner(path), waitLimitMs, code));
     sleep(10);
   }
   try {
@@ -178,99 +202,56 @@ function withBreak(packageDir, fn) {
   }
 }
 
-/** Refreshes the lock's modification time while it holds this holder's token; off the main thread. */
-const HEARTBEAT = `
-const { workerData: { lock, token, every } } = require("node:worker_threads");
-const { readFileSync, utimesSync } = require("node:fs");
-setInterval(() => {
-  try {
-    if (JSON.parse(readFileSync(lock, "utf8")).token !== token) return;
-    const now = new Date();
-    utimesSync(lock, now, now);
-  } catch {
-    // released, or taken over: nothing to refresh
-  }
-}, every);
-`;
-
 /**
- * Take `<packageDir>/.dist.lock`, waiting up to `waitLimitMs` for a live
- * holder and clearing an abandoned one. Returns `{ path, token, held(),
- * release() }`. `heartbeat: false` suits a holder that releases within a
- * synchronous call, well inside `staleMs`. `hooks.abandoned(holder)` and
- * `hooks.wait(holder)` let tests interleave contenders.
+ * Take `<packageDir>/.dist.lock`, reclaiming it from an owner known to have
+ * exited, and waiting up to `waitLimitMs` for any other. Returns `{ path,
+ * token, held(), release() }`. `hooks.abandoned(owner)`,
+ * `hooks.reclaimed(owner)` and `hooks.wait(owner)` let tests interleave
+ * contenders.
  */
-export function acquireLock(
-  packageDir,
-  { waitLimitMs = WAIT_LIMIT_MS, staleMs = STALE_MS, heartbeatMs = HEARTBEAT_MS, heartbeat = true, hooks = {} } = {},
-) {
+export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), hooks = {} } = {}) {
   const path = join(packageDir, LOCK);
   const token = randomBytes(12).toString("hex");
-  const content = JSON.stringify({ pid: process.pid, host: hostname(), token, since: new Date().toISOString() });
-  const started = Date.now();
+  const content = ownerRecord(token);
+  const deadline = Date.now() + waitLimitMs;
   for (;;) {
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
-    const holder = readHolder(path);
-    if (holder === null) throw new Error(`${path} is not a lock a bundle wrote; remove it if no build is running`);
-    if (holder && abandonment(holder, staleMs)) {
-      hooks.abandoned?.(holder);
-      withBreak(packageDir, () => {
-        const current = readHolder(path);
-        if (current?.token === holder.token && abandonment(current, staleMs)) rmSync(path);
+    const owner = readOwner(path);
+    if (owner && exited(owner)) {
+      hooks.abandoned?.(owner);
+      // Read again under the break: the token says whether the lock is still
+      // the dead owner's. A process that has exited cannot come back, so a
+      // matching token needs no second look at its PID.
+      withBreak(packageDir, path, deadline, waitLimitMs, () => {
+        if (readOwner(path)?.token !== owner.token) return;
+        rmSync(path);
+        hooks.reclaimed?.(owner);
       });
       continue;
     }
-    if (holder) hooks.wait?.(holder);
-    if (Date.now() - started > waitLimitMs) {
-      throw new Error(
-        holder
-          ? `${path} is held by process ${holder.pid} on ${holder.host} since ${holder.since}; remove it if no build is running`
-          : `cannot create ${path}${code ? ` (${code})` : ""}; remove it if no build is running`,
-      );
-    }
+    if (owner) hooks.wait?.(owner);
+    if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
     sleep(WAIT_STEP_MS);
-  }
-  let worker;
-  if (heartbeat) {
-    try {
-      // No inherited execArgv: under --input-type=module the source would be read as ESM.
-      worker = new Worker(HEARTBEAT, {
-        eval: true,
-        execArgv: [],
-        workerData: { lock: path, token, every: heartbeatMs },
-      });
-      worker.unref();
-    } catch (error) {
-      rmSync(path, { force: true });
-      throw error;
-    }
   }
   let released = false;
   return {
     path,
     token,
-    held: () => readHolder(path)?.token === token,
+    held: () => readOwner(path)?.token === token,
     release() {
       if (released) return;
       released = true;
-      void worker?.terminate();
-      try {
-        withBreak(packageDir, () => {
-          if (readHolder(path)?.token === token) rmSync(path);
-        });
-      } catch (error) {
-        // Left for the next build, which finds it abandoned once this process
-        // has exited or its heartbeat has stopped for a minute.
-        console.error(`could not release ${path}: ${error.message}`);
-      }
+      // No one removes a live owner's lock, so this is still ours.
+      if (readOwner(path)?.token === token) rmSync(path);
+      else console.error(`${path} was removed or replaced while this process held it`);
     },
   };
 }
 
 /** Run `fn` synchronously holding the package's build lock. */
 export function withLock(packageDir, fn, options = {}) {
-  const lock = acquireLock(packageDir, { heartbeat: false, ...options });
+  const lock = acquireLock(packageDir, options);
   try {
     return fn();
   } finally {
@@ -278,13 +259,17 @@ export function withLock(packageDir, fn, options = {}) {
   }
 }
 
-/** Under the lock, nothing else stages: remove what killed builds left. */
+/**
+ * Under the lock, nothing else stages: remove what killed builds left, and
+ * the temporary files of processes that have exited.
+ */
 function removeLeftovers(packageDir) {
   for (const name of readdirSync(packageDir)) {
     const path = join(packageDir, name);
+    const temp = TEMP.exec(name);
     try {
       if (name.startsWith(STAGING_PREFIX)) rmSync(path, { recursive: true, force: true });
-      else if (TEMP.test(name) && Date.now() - statSync(path).mtimeMs > STALE_MS) rmSync(path, { force: true });
+      else if (temp && pidGone(Number(temp[1]))) rmSync(path, { force: true });
     } catch {
       // gone already
     }
@@ -322,7 +307,8 @@ export async function buildDist(packageDir, build, { required = [], hooks = {}, 
     if (problems.length > 0) {
       throw new Error(`the build's output is unusable, so dist/ is left as it was:\n${problems.join("\n")}`);
     }
-    if (!lock.held()) throw new Error(`${lock.path} was taken over while this build ran; nothing was published`);
+    if (!lock.held())
+      throw new Error(`${lock.path} was removed or replaced while this build ran; nothing was published`);
     publish(staging, packageDir, { entries, hooks });
   } finally {
     cleanup();
@@ -381,7 +367,7 @@ function renameOver(from, to) {
 
 /** Write `path` whole: a temporary file renamed over it. */
 function writeWhole(path, text) {
-  const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  const temp = tempName(path);
   writeFileSync(temp, text);
   renameOver(temp, path);
 }
@@ -420,6 +406,7 @@ export function publish(staging, packageDir, { entries = [], hooks = {} } = {}) 
     for (const file of files(dist)) if (!Object.hasOwn(manifest.files, file)) rmSync(join(dist, file), { force: true });
     removeEmptyDirectories(dist);
   }
+  hooks.beforeManifest?.();
   writeWhole(join(packageDir, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   const problems = generationProblems(packageDir, manifest);
   if (problems.length > 0) {
