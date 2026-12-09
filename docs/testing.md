@@ -310,11 +310,20 @@ first counts against it, with backoff:
 - waiting on a break;
 - a reclaim that keeps finding a file busy.
 
-A reclaim's own reads and its removal of the dead lock stop at the deadline
-too. After a reclaim, the next attempt skips the backoff, but it still
-checks the deadline, so dead locks that keep reappearing cannot hold a
-bundle past it. Removing the break has its own bound, so a bundle past its
-deadline still lets the break go.
+The first attempt at the lock always runs. After that, the deadline is
+checked:
+
+- before every attempt at the lock, including straight after a reclaim
+  (the next attempt skips the backoff, but not the check);
+- before every attempt at the break, the first included;
+- immediately before removing the dead lock;
+- inside a retry of a busy file, which never tries again once it reaches
+  its bound.
+
+Past the deadline, a bundle creates no lock or break and removes no lock.
+So dead locks that keep reappearing cannot hold a bundle past the
+deadline. Removing the bundle's own break has its own bound, so a bundle
+past its deadline still lets the break go.
 
 **Fails closed at once:** a stuck break, which means all three of these
 hold:

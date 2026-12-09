@@ -280,6 +280,8 @@ function retryTransient(operation, until = retryUntil()) {
       const left = until - performance.now();
       if (!transient(error.code) || left <= 0) throw error;
       sleep(Math.min(delay, left));
+      // A try after the bound would act past it: a removal after a deadline.
+      if (performance.now() >= until) throw error;
     }
   }
 }
@@ -345,7 +347,7 @@ function waiting(waitLimitMs) {
   let delay = 10;
   return {
     waitLimitMs,
-    expired: () => performance.now() > deadline,
+    expired: () => performance.now() >= deadline,
     /** How long a read may retry a busy file: its usual bound, but never past the deadline. */
     readUntil: () => Math.min(deadline, retryUntil()),
     /** Sleep before the next attempt, backing off, and never past the deadline. */
@@ -379,8 +381,11 @@ function gaveUp(path, owner, waitedMs, code, failure = isBusy(owner) ? owner.err
 }
 
 /**
- * Run `fn` holding <package>/.dist.lock.break, the right to remove the dead
- * lock whose token is `observed`, and return what `fn` returns. Returns
+ * Run `fn` holding <package>/.dist.lock.break, the right to remove `dead`'s
+ * lock (the one carrying its token), and return what `fn` returns. Every
+ * attempt at the break, the first included, is held to `clock`'s deadline:
+ * taking the break starts a reclaim, which an expired acquisition must not
+ * do. Returns
  * "changed" without running `fn` once that lock is gone or replaced, or once
  * the break that blocked it changes hands. Then the caller tries to take the
  * lock afresh (and, holding it, sweeps a dead break). Waits on `clock`, the
@@ -390,10 +395,16 @@ function gaveUp(path, owner, waitedMs, code, failure = isBusy(owner) ? owner.err
  * break: two might, and then each would remove the other's.
  * `hooks.checkingBreak(owner)` runs just before the owner's liveness check.
  */
-function withBreak(packageDir, lock, observed, clock, hooks, fn) {
+function withBreak(packageDir, lock, dead, clock, hooks, fn) {
   const path = join(packageDir, BREAK);
+  const observed = dead.token;
   const content = ownerRecord(randomBytes(12).toString("hex"));
+  // What the last look at the break saw, for the error should the deadline pass.
+  let seen;
   for (;;) {
+    if (clock.expired()) {
+      throw seen ? gaveUp(path, seen.owner, clock.waitLimitMs, seen.code) : gaveUp(lock, dead, clock.waitLimitMs);
+    }
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
     // A break is stuck only if three things hold: its owner has exited, the
@@ -414,10 +425,10 @@ function withBreak(packageDir, lock, observed, clock, hooks, fn) {
     // that stays busy proves nothing either way: wait and look again.
     const owner = peekOwner(path, clock.readUntil());
     if (named(owner)) hooks.checkingBreak?.(owner);
-    const dead = named(owner) && exited(owner);
+    const stopped = named(owner) && exited(owner);
     const current = peekOwner(lock, clock.readUntil());
     if (!isBusy(current) && current?.token !== observed) return "changed";
-    if (dead && !isBusy(current)) {
+    if (stopped && !isBusy(current)) {
       const again = peekOwner(path, clock.readUntil());
       if (!isBusy(again)) {
         if (again?.token !== owner.token) return "changed";
@@ -426,8 +437,10 @@ function withBreak(packageDir, lock, observed, clock, hooks, fn) {
         );
       }
     }
-    if (clock.expired()) throw gaveUp(path, owner, clock.waitLimitMs, code);
+    seen = { owner, code };
+    // Backs off, then the deadline is checked before the next attempt.
     clock.pause();
+    hooks.paused?.("break");
   }
   let result;
   try {
@@ -464,7 +477,8 @@ function sweepBreak(packageDir, hooks) {
  * token, held(), release() }`. Once it holds the lock, it sweeps a dead
  * break; if that fails, it releases the lock and throws the sweep's error.
  * `hooks.abandoned(owner)`, `hooks.reclaiming(owner)`,
- * `hooks.reclaimed(owner)`, `hooks.checkingBreak(owner)`, `hooks.wait(owner)`
+ * `hooks.reclaimed(owner)`, `hooks.checkingBreak(owner)`, `hooks.wait(owner)`,
+ * `hooks.paused(where)` (after each backoff, in the "lock" or "break" loop)
  * and `hooks.sweeping(owner)` let tests interleave contenders and inject
  * failures.
  */
@@ -504,7 +518,7 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
       // nothing, so nothing is removed on it. Reading and removing the dead
       // lock are held to the acquisition's deadline; removing the break after
       // is not, so an expired acquisition still lets its break go.
-      outcome = withBreak(packageDir, path, owner.token, clock, hooks, () => {
+      outcome = withBreak(packageDir, path, owner, clock, hooks, () => {
         hooks.reclaiming?.(owner);
         const current = peekOwner(path, clock.readUntil());
         if (isBusy(current)) {
@@ -512,6 +526,8 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
           return "busy";
         }
         if (current?.token !== owner.token) return "changed";
+        // Removing the dead lock is the reclaim itself: never past the deadline.
+        if (clock.expired()) return "expired";
         try {
           unlink(path, clock.readUntil());
         } catch (error) {
@@ -525,7 +541,10 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     } else if (named(owner)) hooks.wait?.(owner);
     last = { owner, code, outcome, failure };
     // A reclaim tries again at once; anything else backs off first.
-    if (outcome !== "reclaimed") clock.pause();
+    if (outcome !== "reclaimed") {
+      clock.pause();
+      hooks.paused?.("lock");
+    }
   }
   try {
     sweepBreak(packageDir, hooks);

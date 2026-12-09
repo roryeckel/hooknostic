@@ -33,7 +33,7 @@ vi.mock("node:fs", async (importOriginal) => {
     (operation) =>
     (...args) => {
       const path = String(args[0]);
-      const code = faults.rule?.(operation, path);
+      const code = faults.rule?.(operation, path, args);
       if (code) {
         throw Object.assign(new Error(`${code}: injected fault, ${operation} '${path}'`), { code, path });
       }
@@ -1103,7 +1103,7 @@ describe("filesystem faults", () => {
       on("rmSync", lockOf(root), () => "EIO"),
       on("rmSync", breakOf(root), () => "EIO"),
     );
-    expect(caught(() => acquireLock(root, { waitLimitMs: 0 }))).toMatchObject({ code: "EIO", path: lockOf(root) });
+    expect(caught(() => acquireLock(root, { waitLimitMs: 5000 }))).toMatchObject({ code: "EIO", path: lockOf(root) });
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(breakOf(root)));
   });
 
@@ -1143,7 +1143,7 @@ describe("filesystem faults", () => {
       on("rmSync", breakOf(root), firstCalls(2, "EBUSY")),
     );
     const started = performance.now();
-    const error = caught(() => acquireLock(root, { waitLimitMs: 1 }));
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30 }));
     const took = performance.now() - started;
     faults.rule = undefined;
     expect(error).toMatchObject({ code: "EBUSY", path: lockOf(root) });
@@ -1164,13 +1164,13 @@ describe("filesystem faults", () => {
     const another = () => {
       reclaims += 1;
       if (reclaims > 25) throw new Error("reclaimed past its wait limit");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 35);
       plant(root, { pid: UNUSED_PID, token: `dead ${reclaims}` });
     };
-    const error = caught(() => acquireLock(root, { waitLimitMs: 1, hooks: { reclaimed: another } }));
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30, hooks: { reclaimed: another } }));
     expect(reclaims).toBe(1);
     expect(error.message).toBe(
-      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed in time (waited 0.001 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
+      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed in time (waited 0.03 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
     );
     expect(holderOf(root).token).toBe("dead 1");
   });
@@ -1187,13 +1187,135 @@ describe("filesystem faults", () => {
       if (attempts > 5) throw new Error("spun past its wait limit");
     };
     const started = performance.now();
-    const error = caught(() => acquireLock(root, { waitLimitMs: 1, hooks: { reclaiming: counted } }));
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30, hooks: { reclaiming: counted } }));
     expect(error.message).toBe(
-      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: EBUSY on ${lockOf(root)} (waited 0.001 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
+      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: EBUSY on ${lockOf(root)} (waited 0.03 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
     );
     expect(attempts).toBe(1);
     expect(performance.now() - started).toBeLessThan(1000);
     expect(holderOf(root).token).toBe("dead");
+  });
+
+  /** The deadline checkpoints, each reached through the hook just before it. */
+  const WAIT = 100;
+  const sleepUntil = (at) => {
+    const left = at - performance.now();
+    if (left > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, left);
+  };
+  /** The lock and break files left, by token: what an acquisition changed. */
+  const records = (root) =>
+    Object.fromEntries(
+      [".dist.lock", ".dist.lock.break"]
+        .filter((name) => existsSync(join(root, name)))
+        .map((name) => [name, JSON.parse(readFileSync(join(root, name), "utf8")).token]),
+    );
+  const deadLock = (root) => plant(root, { pid: UNUSED_PID, token: "dead" });
+  const deadLockLiveBreak = (root) => {
+    deadLock(root);
+    plant(root, { pid: process.pid, token: "live break" }, { file: ".dist.lock.break" });
+  };
+  const liveLock = (root) => plant(root, { pid: process.pid, token: "live" });
+  it.each([
+    {
+      checkpoint: "before reclaiming, once the lock is judged dead",
+      setup: deadLock,
+      hook: "abandoned",
+      left: { ".dist.lock": "dead" },
+    },
+    {
+      checkpoint: "before a break attempt, after the break loop backs off",
+      setup: deadLockLiveBreak,
+      hook: "paused",
+      where: "break",
+      // Meanwhile the break's holder lets it go.
+      change: (root) => rmSync(join(root, ".dist.lock.break")),
+      left: { ".dist.lock": "dead" },
+    },
+    {
+      checkpoint: "before a break attempt, once the break's owner has been read",
+      setup: deadLockLiveBreak,
+      hook: "checkingBreak",
+      change: (root) => rmSync(join(root, ".dist.lock.break")),
+      left: { ".dist.lock": "dead" },
+    },
+    {
+      checkpoint: "before removing the dead lock, holding the break",
+      setup: deadLock,
+      hook: "reclaiming",
+      left: { ".dist.lock": "dead" },
+    },
+    {
+      checkpoint: "before retrying a busy removal of the dead lock",
+      setup: deadLock,
+      // The first removal fails just before the deadline; a retry would
+      // succeed, after it.
+      fault: (root, start) => {
+        let first = true;
+        return (op, p) => {
+          if (op !== "rmSync" || p !== join(root, ".dist.lock") || !first) return undefined;
+          first = false;
+          sleepUntil(start + WAIT - 2);
+          return "EBUSY";
+        };
+      },
+      left: { ".dist.lock": "dead" },
+    },
+    {
+      checkpoint: "before a lock attempt, after a reclaim",
+      setup: deadLock,
+      hook: "reclaimed",
+      left: {},
+    },
+    {
+      checkpoint: "before a lock attempt, while waiting on a live lock",
+      setup: liveLock,
+      hook: "wait",
+      // Meanwhile its holder releases it.
+      change: (root) => rmSync(join(root, ".dist.lock")),
+      left: {},
+    },
+    {
+      checkpoint: "before a lock attempt, after the lock loop backs off",
+      setup: liveLock,
+      hook: "paused",
+      where: "lock",
+      change: (root) => rmSync(join(root, ".dist.lock")),
+      left: {},
+    },
+  ])("times out with no further change when paused just past the deadline $checkpoint", (row) => {
+    const root = scratch();
+    row.setup(root);
+    let fired = !row.hook;
+    // Once past the deadline: what the acquisition still did to the records.
+    // Creating a lock or break is a change, and so is removing the lock;
+    // removing its own break is cleanup, which may run late.
+    let past = false;
+    const changes = [];
+    const hooks = {};
+    if (row.hook) {
+      hooks[row.hook] = (argument) => {
+        if (fired || (row.where && argument !== row.where)) return;
+        fired = true;
+        row.change?.(root);
+        sleepUntil(start + WAIT + 5);
+        past = true;
+      };
+    }
+    const start = performance.now();
+    const fault = row.fault?.(root, start);
+    faults.rule = (operation, path, args) => {
+      if (past && operation === "linkSync") changes.push(`create ${args[1]}`);
+      if (past && operation === "rmSync" && path === join(root, ".dist.lock")) changes.push(`remove ${path}`);
+      return fault?.(operation, path, args);
+    };
+    const error = caught(() => acquireLock(root, { waitLimitMs: WAIT, hooks }));
+    faults.rule = undefined;
+    expect(fired).toBe(true);
+    expect(error.message).toMatch(
+      /\(waited 0\.1 s; set HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS to wait longer\); remove it if no build is running$/,
+    );
+    expect(changes).toEqual([]);
+    expect(records(root)).toEqual(row.left);
   });
 
   const strays = (root) => readdirSync(root).filter((name) => name.endsWith(".tmp"));
