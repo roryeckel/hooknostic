@@ -322,11 +322,19 @@ describe("OpenCode ripgrep pre-seed", () => {
       expect(Math.round((await stat(expected)).mtimeMs / 1000)).toBe(Date.UTC(2001, 0, 1) / 1000);
       await mkdir(join(root, "data", "opencode", "log"), { recursive: true });
       await writeFile(join(root, "data", "opencode", "log", "opencode.log"), serverLine + "\n");
-      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual({
-        expected,
+      // No download; the legacy lookup reaches the seed, but a log that names no
+      // spawn cannot say which rg ran, so that stays unknown, not "the seed".
+      const unlogged = {
+        downloaded: false,
+        lookup: "legacy",
+        accepted: [expected],
+        embedded: null,
+        executable: null,
+        usedSeed: null,
         spawned: [],
         coversTools: false,
-      });
+      };
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual(unlogged);
       // The drive passes the first glob/grep call's time. A log that reaches it and
       // records the server's processes must include rg; one that ends before it cannot.
       await writeFile(
@@ -336,15 +344,21 @@ describe("OpenCode ripgrep pre-seed", () => {
       await expect(
         verifyRipgrepSeed(seed, join(root, "data"), "", Date.parse("2026-11-20T01:13:28.000Z")),
       ).rejects.toThrow(/no ripgrep among them/);
-      expect(await verifyRipgrepSeed(seed, join(root, "data"), "", Date.parse("2026-11-20T03:00:00.000Z"))).toEqual({
-        expected,
-        spawned: [],
-        coversTools: false,
-      });
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "", Date.parse("2026-11-20T03:00:00.000Z"))).toEqual(
+        unlogged,
+      );
       const ran = (command: string) =>
         `timestamp=2026-11-20T01:13:27.785Z level=INFO run=496ad607 message="spawning process" command=${JSON.stringify(command)} args="[]" role=server`;
       const log = (...lines: string[]) =>
         writeFile(join(root, "data", "opencode", "log", "opencode.log"), lines.join("\n") + "\n");
+      // A build that logs its spawns (2.0.17) and ran the seed: now known.
+      await log(serverLine, ran(expected));
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual({
+        ...unlogged,
+        executable: expected,
+        usedSeed: true,
+        spawned: [expected],
+      });
       // Some other rg ran, although nothing was on the harness's PATH.
       const other = join(root, "elsewhere", basename(expected));
       await log(serverLine, ran(other));
@@ -358,19 +372,73 @@ describe("OpenCode ripgrep pre-seed", () => {
       if (process.platform !== "win32") {
         await chmod(join(onPath, basename(expected)), 0o644);
         await log(serverLine, ran(expected));
-        expect((await verifyRipgrepSeed(seed, join(root, "data"), searchPath)).expected).toBe(expected);
+        expect((await verifyRipgrepSeed(seed, join(root, "data"), searchPath)).accepted).toEqual([expected]);
         await chmod(join(onPath, basename(expected)), 0o755);
       }
       await log(serverLine, ran(join(onPath, basename(expected))));
       expect(await verifyRipgrepSeed(seed, join(root, "data"), searchPath)).toEqual({
-        expected: join(onPath, basename(expected)),
+        ...unlogged,
+        lookup: "path",
+        accepted: [join(onPath, basename(expected))],
+        executable: join(onPath, basename(expected)),
+        usedSeed: false,
         spawned: [join(onPath, basename(expected))],
-        coversTools: false,
       });
       // A harness that wrote its own ripgrep over the seed.
       await log(serverLine);
       await writeFile(expected, bytes);
       await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/was replaced/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("accepts a build's own embedded ripgrep instead of the seed, and still refuses a download", async () => {
+    // 2.4.5 and later write the ripgrep they embed under <bin>/ripgrep/<version>-<hash>/
+    // and never look up the seed (README, "ripgrep pre-seed"); 2.4.6 logs no spawns.
+    const root = await mkdtemp(join(tmpdir(), "hooknostic-ripgrep-embedded-"));
+    const dir = join(root, "shared");
+    try {
+      await mkdir(dir);
+      await writeFile(join(dir, fake.executable), bytes);
+      const seed = await seedRipgrep(join(root, "cache"), { dir, asset: fake, fetch: refuse });
+      const name = basename(seed.seeded);
+      const embedded = join(root, "cache", "opencode", "bin", "ripgrep", "16.0.0-73fbf84fb6190911", name);
+      await mkdir(join(embedded, ".."), { recursive: true });
+      await writeFile(embedded, "embedded");
+      const ran = (command: string) =>
+        `timestamp=2026-11-20T01:13:27.785Z level=INFO run=496ad607 message="spawning process" command=${JSON.stringify(command)} args="[]" role=server`;
+      const log = (...lines: string[]) =>
+        writeFile(join(root, "data", "opencode", "log", "opencode.log"), lines.join("\n") + "\n");
+      await mkdir(join(root, "data", "opencode", "log"), { recursive: true });
+      const found = {
+        downloaded: false,
+        lookup: "embedded",
+        accepted: [embedded],
+        embedded: [embedded],
+        executable: null,
+        usedSeed: null,
+        spawned: [],
+        coversTools: false,
+      };
+      // No spawn logged (2.4.6): the candidate is recorded, the executable unknown.
+      await log(serverLine);
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual(found);
+      // A later build that logs spawning the embedded copy is not rejected.
+      await log(serverLine, ran(embedded));
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual({
+        ...found,
+        executable: embedded,
+        usedSeed: false,
+        spawned: [embedded],
+      });
+      // The seed path is enforced only for the legacy lookup, which this build does not use.
+      await log(serverLine, ran(seed.seeded));
+      await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/not the expected ripgrep/);
+      await log(serverLine, ran(join(root, "elsewhere", name)));
+      await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/not the expected ripgrep/);
+      // "No download" holds whichever rg the lookup reaches.
+      await log(serverLine, download);
+      await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/downloaded ripgrep/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1365,6 +1433,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     // on a machine where the harness's own download succeeds.
     expect(JSON.parse(await readFile(join(root, "ripgrep.json"), "utf8"))).toMatchObject({
       seeded: join(root, "cache", "opencode", "bin", process.platform === "win32" ? "rg.exe" : "rg"),
+      downloaded: false,
       verified: true,
     });
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));

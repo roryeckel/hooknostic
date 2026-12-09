@@ -343,11 +343,14 @@ only, the drive does the following:
      and under any message name.
    - No INFO line comes from the server process (`role=server`). The drive's
      own `--version` call does not count.
-   - The server logged an `rg` other than the expected one. The server's
-     lines are those tagged `role=server`, plus untagged lines from the same
-     run; the CLI's own spawns do not count. The expected one is the seeded file,
-     unless the harness's `PATH` holds an `rg`, which the harness looks up
-     first.
+   - The server logged an `rg` other than the one the build's lookup should
+     reach. The server's lines are those tagged `role=server`, plus untagged
+     lines from the same run; the CLI's own spawns do not count. That `rg` is
+     the harness's `PATH` one if it has one (`lookup: path`, looked up first by
+     every build read); else, if the build wrote its own copy under
+     `<cache>/opencode/bin/ripgrep/` (`lookup: embedded`, 2.4.5 and later),
+     that copy; else the seeded file (`lookup: legacy`). Only the legacy
+     lookup requires the seed.
    - The log covers the tool calls, the server logs the processes it starts
      (2.0.17), and no `rg` is among them. "Covers" means at least one server
      line at or after the first `glob`/`grep` call, timed by the capture's
@@ -355,9 +358,13 @@ only, the drive does the following:
    - The seeded file no longer carries its modification time, meaning
      something replaced it.
 
-   `ripgrep.json` records the seed, the expected `rg`, the `rg` processes
-   logged, and `coversTools`. Its `verified: true` means the checks ran and
-   passed; with `coversTools: false` they could not see the tool calls.
+   `ripgrep.json` records the seed, `downloaded: false`, the `lookup`, the
+   `rg` paths it `accepted`, any `embedded` copy found, the `rg` processes
+   logged, `coversTools`, and, separately from "no download", which
+   `executable` ran and whether that was the seed (`usedSeed`). Both are null
+   when the server logged no `rg` spawn (2.3.2 and later log none): unknown,
+   not "the seed". Its `verified: true` means the checks ran and passed; with
+   `coversTools: false` they could not see the tool calls.
 
    A `tools` run that produced no seed record fails before the harness
    starts, so the check is never skipped. The playback test also requires
@@ -448,12 +455,19 @@ wrote its embedded copy to `bin/ripgrep/16.0.0-73fbf84fb6190911/rg.exe`
 (SHA-256 `73fbf84f…`, the embedded pin); the seed at `bin/rg.exe` was left
 untouched and unused; the log named no ripgrep at all; and the seed check
 passed with `verified: true` and `coversTools: true`. So from 2.4.5 the
-pre-seed is inert but harmless: the download scan still holds, while
-`ripgrep.json`'s `expected` no longer names the `rg` that ran, which no log
-line shows. The pre-seed stays: the reference build and every build through
-2.4.4 still use it, and the Linux and macOS executables of 2.4.5 and later
-were not read. Whether to teach the check about the embedded copy, or to skip
-the seed on such builds, is an owner decision.
+pre-seed is inert but harmless, and the download scan still holds.
+
+The check now tells the two apart (review follow-up, 2026-12-08). It still
+seeds every run: the reference build and every build through 2.4.4 use the
+seed, and the Linux and macOS executables of 2.4.5 and later were not read.
+It records the embedded candidate on its own and accepts it as the `rg` an
+embedded build runs, so a later build that logs spawning it is not
+rejected, while a spawn of the seed or of any other `rg` on such a build
+still fails. Re-run on 2.4.6: `lookup: embedded`, the 16.0.0 copy recorded,
+`executable` and `usedSeed` null (no spawn logged). On 2.0.17: `lookup:
+legacy`, `executable` the seed, `usedSeed: true`. Unit mutants (the old
+seed-only lookup, accepting any `rg` once a copy exists, and reporting the
+seed as used with no spawn logged) each fail a test.
 
 ## Remaining-capability audit
 
