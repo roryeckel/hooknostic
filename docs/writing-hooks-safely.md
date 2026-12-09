@@ -232,7 +232,9 @@ that pairs a Bash-only hook able to block with such a hook fails with HN301 and
 names the hook; select `kind: "shell"` in it, or add `Monitor` to its `nativeName`
 list. A hook can block if it declares `block` (or `requestApproval` before a tool
 runs), and under `runtime.onHookError: "block"` any hook can, because a failure
-becomes a deny.
+becomes a deny. Bash-only is judged as dispatch matches: a hook whose `match` also
+requires a kind Bash's payload lacks, such as `kind: "file.read"` with
+`nativeName: ["Bash", "Read"]`, never meets Bash and is not affected.
 
 Monitor's kind follows its input: a `command` is a shell call, a `ws` WebSocket
 watch is `other`. The hooks that run for a call are chosen by the kind it arrived

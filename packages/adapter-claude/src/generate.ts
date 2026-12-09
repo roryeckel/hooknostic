@@ -17,9 +17,9 @@ import {
   wordListOrAnchoredMatcher,
 } from "@hooknostic/core";
 import type { CapabilityId, HookEventName } from "@hooknostic/sdk";
-import { isToolScopedEvent } from "@hooknostic/sdk";
+import { isToolScopedEvent, matchesTool } from "@hooknostic/sdk";
 
-import { CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolmap.js";
+import { classifyClaudeTool, CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolmap.js";
 
 /**
  * Native events whose timeout the harness caps regardless of what we ask for.
@@ -75,6 +75,19 @@ const MONITOR_COPY_GATES: Record<string, readonly CapabilityId[] | undefined> = 
   PermissionRequest: ["permission.request.block"],
 };
 
+/**
+ * The two payloads one Monitor command reaches a hook as, classified by this
+ * adapter as dispatch would: Claude's Bash-named copy, `{command, description}`
+ * under a `Bash` matcher, and Monitor's own input under a matcher naming
+ * Monitor or none (.capture/claude-hook-surface, pre-tool-monitor).
+ */
+const MONITOR_AS_BASH = classifyClaudeTool("Bash", { command: "monitored", description: "watch" });
+const MONITOR_ITSELF = classifyClaudeTool("Monitor", {
+  command: "monitored",
+  description: "watch",
+  timeout_ms: 60_000,
+});
+
 /** Whether a native matcher lets Monitor's own input through: no matcher, or one naming Monitor. */
 function admitsMonitor(selection: NativeToolSelection | undefined): boolean {
   if (selection === undefined) return true;
@@ -97,9 +110,12 @@ function admitsMonitor(selection: NativeToolSelection | undefined): boolean {
  * Monitor from a `Bash` selection would change what a name match means
  * (proposed, pending an ADR); until then the build fails rather than ship it.
  *
- * A hook can deny if it declares a blocking capability, or whatever it
- * declares under `onHookError: "block"`: dispatch then turns its failure into
- * a deny.
+ * Stranded means what dispatch itself would do: its own `matchesTool` accepts
+ * the hook for the Bash-named copy and not for Monitor's own input, so every
+ * part of a compound match counts (`kind: "file.read"` with `nativeName:
+ * ["Bash", "Read"]` never matches Bash at all). And a hook can deny if it
+ * declares a blocking capability, or whatever it declares under
+ * `onHookError: "block"`: dispatch then turns its failure into a deny.
  */
 function assertBashGuardsSeeMonitor(
   nativeEvent: string,
@@ -110,14 +126,12 @@ function assertBashGuardsSeeMonitor(
   const gates = MONITOR_COPY_GATES[nativeEvent];
   if (gates === undefined || !admitsMonitor(selection)) return;
   const failClosed = runtime.onHookError === "block";
-  const stranded = reaching.filter((hook) => {
-    const names = hook.match?.nativeName === undefined ? [] : [hook.match.nativeName].flat();
-    return (
+  const stranded = reaching.filter(
+    (hook) =>
       (failClosed || gates.some((gate) => hook.capabilities[gate] !== undefined)) &&
-      names.includes("Bash") &&
-      !names.includes("Monitor")
-    );
-  });
+      matchesTool(hook.match, MONITOR_AS_BASH) &&
+      !matchesTool(hook.match, MONITOR_ITSELF),
+  );
   if (stranded.length === 0) return;
   const ids = stranded.map((hook) => `"${hook.id}"`).join(", ");
   const why =

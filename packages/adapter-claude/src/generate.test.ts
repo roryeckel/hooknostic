@@ -250,6 +250,22 @@ describe("Claude native tool matchers", () => {
       expect(buildUnder("continue", bashObserver, shellObserver)).not.toThrow();
     });
 
+    it("still builds a guard whose compound match never meets Bash, as dispatch matches it", () => {
+      // Review finding: kind and nativeName must both match, so this guard
+      // matches Read only; Monitor's Bash-named copy is a shell call it never
+      // sees, and widening the matcher strands nothing.
+      const fileGuard = hook("tool.before", {
+        id: "file-guard",
+        match: { kind: "file.read", nativeName: ["Bash", "Read"] },
+        capabilities: { "tool.before.block": "required" },
+        async run() {
+          return block("no");
+        },
+      });
+      expect(build(fileGuard, shellObserver)).not.toThrow();
+      expect(buildUnder("block", fileGuard, shellObserver)).not.toThrow();
+    });
+
     it("guards PermissionRequest the same way", () => {
       const generate = build(
         hook("permission.request", {
