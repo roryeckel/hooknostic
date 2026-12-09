@@ -395,14 +395,19 @@ Codex's profile would split at 0.166.0 and 0.175.0.
   The base is absent wherever a call may be remote and the event does not
   say.
 - **Reviews: absent, not an intended base.** On a Codex recorded review
-  (`review_only: true`), `tool.cwd` is absent, though stdin's `cwd` there is
-  the directory the patch or command would run in.
+  (`review_only: true`), `tool.cwd` is absent.
   - `tool.cwd` names where a call executes, and a review executes nothing.
   - Defining it as the intended base on reviews would give one field two
     meanings, which a hook could not tell apart without reading `raw`.
-  - A hook that reasons about a reviewed call reads `cwd` and `review_only`
-    from `raw`. If reviews need a portable base, that is a separately named
-    field, decided when a review is captured.
+  - `review_only: true` does not make stdin's `cwd` the directory the call
+    would run in: upstream drops the tool's directory for a remote target, and
+    a direct `apply_patch` supplies none even locally, so both report the hook
+    host's directory (source-read, `hook_runtime.rs` at `rust-v0.175.0`). A
+    hook may read raw `cwd` as the intended base of a reviewed call only where
+    the specific tool and event establish that meaning, as the local
+    intercepted patch's markers do.
+  - If reviews need a portable base, that is a separately named field, decided
+    when a review is captured.
 - **`tool.shell.cwd`.** It stays what ADR-0007 made it: the shell tool's own
   input key.
 - **ADR-0026's paths stay verbatim.** `tool.file.paths` is unchanged, and
