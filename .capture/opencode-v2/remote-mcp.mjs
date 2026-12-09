@@ -52,7 +52,9 @@ function legacy(body) {
 const isPlainObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Canonical Base64: whole quanta, padding only at the end. Node's own decoder skips invalid characters. */
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM keeps a leading U+FEFF as part of the name: stripping it would let a
+// sentinel naming "﻿hooknostic_echo" match a body naming "hooknostic_echo".
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * A header value as sent, or decoded from its Base64 sentinel form (Value
@@ -63,8 +65,13 @@ function decodeHeader(value) {
   const encoded = /^=\?base64\?(.*)\?=$/.exec(value);
   if (encoded === null) return value;
   if (!BASE64.test(encoded[1])) return undefined;
+  const bytes = Buffer.from(encoded[1], "base64");
+  // Canonical only: the regex admits non-zero padding bits ("YR==" decodes to
+  // "a", whose canonical form is "YQ=="), so the bytes must re-encode to the
+  // payload exactly.
+  if (bytes.toString("base64") !== encoded[1]) return undefined;
   try {
-    return UTF8.decode(Buffer.from(encoded[1], "base64"));
+    return UTF8.decode(bytes);
   } catch {
     return undefined;
   }

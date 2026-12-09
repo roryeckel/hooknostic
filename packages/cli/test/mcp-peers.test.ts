@@ -620,11 +620,26 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
         sentinel(valid.slice(0, -1)),
         sentinel(Buffer.from([0xff, 0xfe, 0xfd]).toString("base64")),
         sentinel("!!!!"),
+        // Non-zero padding bits: "YR==" decodes to "a", whose canonical form is "YQ==".
+        sentinel("YR=="),
       ]) {
         const reply = await post(url, CALL, { ...headers, "mcp-name": value });
         expect(reply, value).toMatchObject(failure(3, -32020));
         expect(reply.body?.error?.message, value).toMatch(/not a valid Base64 sentinel/);
       }
+      // A leading U+FEFF is part of the decoded name, not a byte-order mark to
+      // strip: it must not match a body naming the tool without it, and must
+      // match a body naming the tool with it.
+      const bomName = "﻿hooknostic_echo";
+      const bomSentinel = sentinel(Buffer.from(bomName, "utf8").toString("base64"));
+      const withoutBom = await post(url, CALL, { ...headers, "mcp-name": bomSentinel });
+      expect(withoutBom, "BOM-prefixed sentinel against a plain body").toMatchObject(failure(3, -32020));
+      expect(withoutBom.body?.error?.message).toMatch(/does not match/);
+      const bomCall: Message = { ...CALL, params: { ...(CALL.params as Record<string, unknown>), name: bomName } };
+      const withBom = await post(url, bomCall, { ...modernHeaders(bomCall), "mcp-name": bomSentinel });
+      expect(withBom.body?.error?.message ?? "", "BOM-prefixed sentinel against a matching body").not.toMatch(
+        /does not match|not a valid Base64 sentinel/,
+      );
     });
   });
 
