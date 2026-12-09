@@ -112,16 +112,16 @@ interface DoctorEntry {
    * For a configured target only: another family of the same adapter that
    * the installed build belongs to, by the families' declared builds rather
    * than their validated ranges. `artifact` is present only where the
-   * target's family declares evidence that its hook artifact does not run
-   * there and the configuration generates one. Additive, so schemaVersion
-   * stays 2.
+   * target's family declares evidence about its plugin modules there and a
+   * consequence applies to this configuration (hooks, components, or both).
+   * Additive, so schemaVersion stays 2.
    */
   installedFamily?: {
     displayName: string;
     builds: string;
     recommendedRange: string;
     installedInRecommendedRange: boolean;
-    artifact?: { statement: string; method: string; evidence: string };
+    artifact?: { statement: string; consequences: string[]; method: string; evidence: string };
   };
 }
 
@@ -230,17 +230,22 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
   // True when `adapters` are the configuration's own resolved targets rather
   // than the whole registry.
   const configuredTargets = loaded?.config !== undefined;
+  // Resolved families with a configured target that receives the
+  // configuration's components.
+  const componentFamilies = new Set<string>();
+  const familyKey = (adapter: HarnessAdapter) => `${adapter.id}:${adapter.harness.referenceVersion}`;
   if (loaded) {
     if (loaded.config) {
-      const selected = Object.entries(loaded.config.targets).flatMap(([name, target]) => {
+      const { components, targets } = loaded.config;
+      const componentTargets = components === undefined ? [] : (components.targets ?? Object.keys(targets));
+      const selected = Object.entries(targets).flatMap(([name, target]) => {
         const registered = registeredAdapter(options.registry, target.adapter ?? name);
         if (!registered) return [];
         const adapter = resolveTargetAdapter(registered, targetSpecFromConfig(name, target)).adapter;
+        if (adapter && componentTargets.includes(name)) componentFamilies.add(familyKey(adapter));
         return adapter ? [{ ...adapter, ...(registered.detect ? { detect: registered.detect } : {}) }] : [];
       });
-      adapters = [
-        ...new Map(selected.map((adapter) => [`${adapter.id}:${adapter.harness.referenceVersion}`, adapter])).values(),
-      ];
+      adapters = [...new Map(selected.map((adapter) => [familyKey(adapter), adapter])).values()];
     }
   }
   for (const registered of adapters) {
@@ -324,13 +329,33 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
     // target to retarget.
     const installedFamily =
       inRange || !configuredTargets ? undefined : otherInstalledFamily(options.registry, adapter, detection.version);
-    // The family metadata's statement is about the generated hook plugin,
-    // which a target gets exactly when the configuration has an entry; a
-    // components-only configuration generates none.
-    const artifact =
-      installedFamily === undefined || loaded?.config?.entry === undefined
+    // The family metadata's statement concerns generated plugin modules. Its
+    // hooks consequence applies when the configuration has an entry, which
+    // gives every target a compiled hook plugin; its components consequence
+    // when this target receives the configuration's components, which may be
+    // registered through a generated plugin. Neither: no claim.
+    const incompatibility =
+      installedFamily === undefined
         ? undefined
         : adapter.harness.family?.artifactDoesNotRunOn?.find((entry) => entry.family === installedFamily.displayName);
+    const consequences =
+      incompatibility === undefined
+        ? []
+        : [
+            ...(loaded?.config?.entry !== undefined ? [incompatibility.hooks] : []),
+            ...(componentFamilies.has(familyKey(adapter)) && incompatibility.components !== undefined
+              ? [incompatibility.components]
+              : []),
+          ];
+    const artifact =
+      incompatibility === undefined || consequences.length === 0
+        ? undefined
+        : {
+            statement: incompatibility.statement,
+            consequences,
+            method: incompatibility.method,
+            evidence: incompatibility.evidence,
+          };
     entries.push({
       ...base,
       installed: true,
@@ -346,9 +371,7 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
               // False when retargeting alone is not enough: the installed
               // build is outside the range the family's target recommends.
               installedInRecommendedRange: semver.satisfies(detection.version, installedFamily.recommendedRange),
-              ...(artifact !== undefined
-                ? { artifact: { statement: artifact.statement, method: artifact.method, evidence: artifact.evidence } }
-                : {}),
+              ...(artifact !== undefined ? { artifact } : {}),
             },
           }
         : {}),
@@ -470,9 +493,9 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           `${entry.newestValidated.method} ${entry.newestValidated.date}); behavior may ` +
           `have drifted since — see docs/harness-support.md`
         : "";
-    // The family mismatch itself is neutral; a claim about the artifact is
-    // printed only where the target's family declares evidence and the
-    // configuration generates that artifact, with its source and provenance.
+    // The family mismatch itself is neutral; the evidence about plugin modules
+    // is printed, with its source and provenance, only with the consequences
+    // that apply to this configuration.
     const family = entry.installedFamily;
     // Retargeting alone leaves a build below the recommended range outside it.
     const upgradeNote =
@@ -484,7 +507,8 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
     const artifactNote =
       family?.artifact === undefined
         ? ""
-        : `. ${family.artifact.statement} (${family.artifact.method}: ${family.artifact.evidence})`;
+        : `. ${family.artifact.statement} (${family.artifact.method}: ${family.artifact.evidence}). ` +
+          family.artifact.consequences.join(" ");
     options.io.stdout(
       `${marker}  ${entry.adapter}  ${version}  (recommended: ${entry.recommendedRange}; ` +
         `validated: ${entry.validatedRanges.join(", ")})${

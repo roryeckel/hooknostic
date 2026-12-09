@@ -20,8 +20,14 @@ export const opencodeHarness: HarnessMetadata = {
     artifactDoesNotRunOn: [
       {
         family: "OpenCode v2",
-        statement:
-          "OpenCode's migration guide says V1 plugin implementations do not run in V2, so this target's generated plugin does not run on it",
+        statement: "OpenCode's migration guide says V1 plugin implementations do not run in V2",
+        hooks: "This target's compiled hook plugin is one.",
+        // Package delivery registers components through hooknostic-agent-plugin.js
+        // (project-agent-plugin.ts); project delivery copies skills as files and
+        // generates .opencode/plugins/hooknostic-components.js only for MCP
+        // servers or skill invocation policies (project.ts).
+        components:
+          "A plugin that registers this target's components is one as well: package delivery always generates one (HooknosticComponents), and project delivery generates one for MCP servers or skill invocation policies; skills that project delivery copies to .agents/skills are files, not a plugin.",
         method: "doc-derived",
         evidence: "https://opencode.ai/docs/migrate-v1",
       },
