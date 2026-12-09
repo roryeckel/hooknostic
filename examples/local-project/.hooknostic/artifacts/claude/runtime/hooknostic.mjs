@@ -7985,6 +7985,11 @@ var CLAUDE_FILE_SHAPES = {
 };
 var claudeFileCodec = fileCodec(CLAUDE_FILE_SHAPES);
 var CLAUDE_MCP_TOOL = /^mcp__(.+)__([^_].*)$/;
+function claudeToolKind(nativeName, input) {
+  const kind = (Object.hasOwn(CLAUDE_TOOL_KINDS, nativeName) ? CLAUDE_TOOL_KINDS[nativeName] : void 0) ?? "other";
+  const watch = nativeName === "Monitor" && input !== null && typeof input === "object" && Object.hasOwn(input, "ws") && !Object.hasOwn(input, "command");
+  return watch ? "other" : kind;
+}
 function classifyClaudeTool(nativeName, input) {
   const mcpMatch = CLAUDE_MCP_TOOL.exec(nativeName);
   if (mcpMatch) {
@@ -7998,7 +8003,7 @@ function classifyClaudeTool(nativeName, input) {
   const shell = claudeShellCodec.classify(nativeName, input);
   const file = claudeFileCodec.classify(nativeName, input);
   return {
-    kind: (Object.hasOwn(CLAUDE_TOOL_KINDS, nativeName) ? CLAUDE_TOOL_KINDS[nativeName] : void 0) ?? "other",
+    kind: claudeToolKind(nativeName, input),
     nativeName,
     input,
     ...shell !== void 0 ? { shell } : {},

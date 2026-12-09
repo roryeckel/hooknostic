@@ -13,7 +13,9 @@
 // (`Bash|PowerShell`) or no matcher (every tool, as a hook without a match).
 // Writes <out>/monitor/<version>/<case>/ (summary.json, the tee records, the
 // redacted stream-json transcript) and <out>/monitor/<version>/discovery.json.
+import { createHash } from "node:crypto";
 import { cpSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 
 import {
@@ -114,6 +116,29 @@ const monitorArguments = {
   ...(properties.includes("timeout_ms") ? { timeout_ms: 60_000 } : {}),
 };
 const SCRIPT = [{ kind: "tool", toolName: "Monitor", arguments: monitorArguments }, { kind: "text" }, { kind: "text" }];
+
+// A WebSocket watch: the schema's `ws` source instead of `command`. A minimal
+// local server (RFC 6455 handshake, one text frame, then close) gives it
+// something to connect to on loopback; `connections` records whether it did.
+const ws = { connections: 0, url: "" };
+const wsServer = createServer();
+wsServer.on("upgrade", (request, socket) => {
+  ws.connections += 1;
+  const accept = createHash("sha1")
+    .update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+    .digest("base64");
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  const text = Buffer.from("hkn-ws-event");
+  socket.write(Buffer.concat([Buffer.from([0x81, text.length]), text, Buffer.from([0x88, 0x00])]));
+  socket.end();
+});
+await new Promise((resolveListen) => wsServer.listen(0, "127.0.0.1", resolveListen));
+ws.url = `ws://127.0.0.1:${wsServer.address().port}`;
+const WS_SCRIPT = [
+  { kind: "tool", toolName: "Monitor", arguments: { description: "Playback socket watch", timeout_ms: 60_000, ws: { url: ws.url } } },
+  { kind: "text" },
+  { kind: "text" },
+];
 
 // --- cases ------------------------------------------------------------------
 const observeHooks = {
@@ -251,6 +276,44 @@ const CASES = {
     mode: BYPASS,
     script: [{ kind: "tool", toolName: "Bash", arguments: { command: COMMAND, description: "Playback probe command" } }, { kind: "text" }],
   },
+  // An author's exact selection: `nativeName: "Bash"` generates the matcher
+  // `Bash`, and naming Monitor beside it would give `Bash|Monitor`.
+  "observe-bash-matcher": {
+    hooks: {
+      PreToolUse: [
+        { label: "PreToolUse-bash-matcher", matcher: "Bash" },
+        { label: "PreToolUse-bash-monitor-matcher", matcher: "Bash|Monitor" },
+      ],
+    },
+    answers: {},
+    mode: BYPASS,
+  },
+  "rewrite-bash-matcher": {
+    hooks: { PreToolUse: [{ label: "PreToolUse-bash-matcher", matcher: "Bash" }] },
+    answers: { "PreToolUse-bash-matcher": { $rewrite: REWRITE, hookSpecificOutput: { hookEventName: "PreToolUse" } } },
+    mode: BYPASS,
+  },
+  "deny-bash-matcher": {
+    hooks: { PreToolUse: [{ label: "PreToolUse-bash-matcher", matcher: "Bash" }] },
+    answers: {
+      "PreToolUse-bash-matcher": pre({ permissionDecision: "deny", permissionDecisionReason: "monitor denied by probe" }),
+    },
+    mode: BYPASS,
+  },
+  // A WebSocket watch: which hooks see it, with what input, and does it run?
+  "ws-observe": {
+    hooks: {
+      PreToolUse: [
+        { label: "PreToolUse-shell-matcher", matcher: SHELL_MATCHER },
+        { label: "PreToolUse-monitor-matcher", matcher: MONITOR_MATCHER },
+        { label: "PreToolUse-no-matcher" },
+      ],
+      PostToolUse: [{ label: "PostToolUse-monitor-matcher", matcher: MONITOR_MATCHER }],
+    },
+    answers: {},
+    mode: BYPASS,
+    script: WS_SCRIPT,
+  },
 };
 const selected = process.argv.slice(2).filter((arg) => arg in CASES);
 const cases = selected.length > 0 ? selected : Object.keys(CASES);
@@ -267,6 +330,7 @@ const brief = (record) => ({
 
 for (const name of cases) {
   const spec = CASES[name];
+  const connectionsBefore = ws.connections;
   const { r, server, result } = await session(name, spec.hooks, spec.answers, spec.script ?? SCRIPT, spec.mode);
   const labels = Object.values(spec.hooks)
     .flat()
@@ -281,6 +345,7 @@ for (const name of cases) {
     monitorArguments,
     exit: result.code,
     marker: readMarker(r.project, MARKER),
+    ...(spec.script === WS_SCRIPT ? { wsConnections: ws.connections - connectionsBefore } : {}),
     hooks,
     modelRequests: server.requests.length,
     agentTurns: server.turnCount,
@@ -299,5 +364,8 @@ for (const name of cases) {
   const fired = Object.entries(hooks)
     .map(([label, records]) => `${label}=${records.map((record) => record.tool_name).join("/") || 0}`)
     .join(" ");
-  console.log(`[${version} ${name}] exit=${result.code} marker=${summary.marker} ${fired}`);
+  console.log(
+    `[${version} ${name}] exit=${result.code} marker=${summary.marker}${summary.wsConnections === undefined ? "" : ` ws=${summary.wsConnections}`} ${fired}`,
+  );
 }
+wsServer.close();

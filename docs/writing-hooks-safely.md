@@ -253,7 +253,7 @@ edition, so a hook cannot assume a PowerShell 7 operator such as `&&`.
 
 | Target | `dialect` |
 | --- | --- |
-| Claude Code | Set whenever the view is: `Bash` is `posix`, `PowerShell` is `powershell` |
+| Claude Code | `Bash` is `posix`, `PowerShell` is `powershell`. A `Monitor` command's view has none: no capture has established which shell runs it, so a parsing guard refuses it. A `Monitor` WebSocket watch runs no command and is not a shell call |
 | OpenCode | Set once the harness has stated a shell this adapter maps: bash, zsh, powershell, pwsh or cmd. Absent before that, and for any other shell |
 | Codex | Never set: the model picks the interpreter per call, and no hook input says which |
 | Pi | `powershell` is `powershell`; `bash` stays unknown because `shellPath` can select different interpreter families without changing the hook input |

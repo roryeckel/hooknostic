@@ -82,6 +82,7 @@ for (const version of [...versions].sort()) {
         mode: s.mode,
         exit: s.exit,
         marker: s.marker,
+        ...(s.wsConnections !== undefined ? { wsConnections: s.wsConnections } : {}),
         hooks: Object.fromEntries(
           Object.entries(s.hooks).map(([label, records]) => [
             label,
@@ -151,6 +152,16 @@ if (process.argv.includes("--fixtures")) {
     write(
       "pre-tool-mcp",
       pick(join(root, "mcp/2.1.337/bypass/captured/PreToolUse.jsonl"), (r) => r?.tool_name?.startsWith("mcp__"), "MCP PreToolUse"),
+    );
+  // A WebSocket watch under the same matcher: no command, a ws source.
+  if (want("pre-tool-monitor-ws"))
+    write(
+      "pre-tool-monitor-ws",
+      pick(
+        join(root, "monitor/2.1.337/ws-observe/captured/PreToolUse-monitor-matcher.jsonl"),
+        (r) => r?.tool_name === "Monitor",
+        "Monitor WebSocket PreToolUse",
+      ),
     );
   // The generated shell matcher once Monitor is named in it: Monitor's own input.
   if (want("pre-tool-monitor"))

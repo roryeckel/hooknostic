@@ -639,6 +639,45 @@
         },
         "lastToolResult": "\"(Bash completed with no output)\""
       },
+      "deny-bash-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PreToolUse-bash-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "permissionDecision": "deny",
+                  "permissionDecisionReason": "monitor denied by probe"
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"PreToolUse:Monitor hook error: monitor denied by probe\""
+      },
       "deny-monitor-matcher": {
         "mode": [
           "--dangerously-skip-permissions"
@@ -901,6 +940,61 @@
           "PostToolUseFailure-no-matcher": []
         },
         "lastToolResult": "\"Monitor started (task bst5aulbl, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "observe-bash-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-original",
+        "hooks": {
+          "PreToolUse-bash-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PreToolUse-bash-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task b02djiuix, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
       },
       "observe-monitor-matcher": {
         "mode": [
@@ -1320,6 +1414,47 @@
         },
         "lastToolResult": "\"Monitor started (task bh5o0cayw, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
       },
+      "rewrite-bash-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-original",
+        "hooks": {
+          "PreToolUse-bash-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "updatedInput": {
+                    "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-rewritten')\"",
+                    "description": "Playback marker watch"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task b1khkx6fa, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
       "rewrite-monitor-matcher": {
         "mode": [
           "--dangerously-skip-permissions"
@@ -1466,6 +1601,109 @@
           ]
         },
         "lastToolResult": "\"Monitor started (task b7sk2mapf, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "ws-observe": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": null,
+        "wsConnections": 1,
+        "hooks": {
+          "PreToolUse-shell-matcher": [],
+          "PreToolUse-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "ws"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PreToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "ws"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PostToolUse-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "ws"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_response",
+                "tool_use_id",
+                "duration_ms"
+              ]
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task slo0glnz2, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
       }
     },
     "mcp": {

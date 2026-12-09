@@ -76,8 +76,11 @@ node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--fixt
   `hooknostic-rewritten`, so the marker names the command that ran. Hooks use
   the matcher hooknostic generated for `kind: "shell"` (`Bash|PowerShell`), no
   matcher, or the matcher it generates once Monitor is classified as shell
-  (`Bash|Monitor|PowerShell`). Rewrites are a bare `updatedInput`, as the
-  adapter emits them, and once with `permissionDecision: "allow"`.
+  (`Bash|Monitor|PowerShell`), and, for an author's exact selection, `Bash`
+  alone and `Bash|Monitor`. Rewrites are a bare `updatedInput`, as the adapter
+  emits them, and once with `permissionDecision: "allow"`. A `ws-observe` case
+  runs a minimal WebSocket server on loopback (RFC 6455 handshake, one text
+  frame, close) and scripts a watch against it.
 - **`mcp.mjs`** calls the playback lane's stdio MCP fixture server
   (`--strict-mcp-config --mcp-config`), under `--dangerously-skip-permissions`
   and under `manual`.
@@ -152,8 +155,18 @@ watch.") or `ws` (a WebSocket, "Cannot be combined with command").
 | PermissionRequest (`manual`), `Bash\|PowerShell` | one, `tool_name: "Bash"` | `allow` | did not run (allow ignored) |
 | | | `deny` | did not run; the hook's message is the tool result |
 | PermissionRequest (`manual`), no matcher or `Bash\|Monitor\|PowerShell` | one, `tool_name: "Monitor"` | `deny` | did not run; the hook's message is the tool result |
+| PreToolUse, `Bash` alone | one, `tool_name: "Bash"`, as under `Bash\|PowerShell` | `deny` | did not run |
+| | | bare `updatedInput` | **original ran** |
+| PreToolUse, `Bash\|Monitor` | one, `tool_name: "Monitor"`, Monitor's own input | none | original ran |
 
 A plain Bash call under `Bash|Monitor|PowerShell` was rewritten as before.
+
+A **WebSocket watch** (`ws: {url}` against a WebSocket server the probe ran on
+loopback, which the watch reached) reached PreToolUse hooks with no matcher or
+`Bash|Monitor|PowerShell` as Monitor's own input, `{description, timeout_ms,
+ws: {url}}` with no `command`, and PostToolUse under the latter. A hook matched
+`Bash|PowerShell` did not run for it, as the hooks reference says of a `Bash`
+matcher.
 
 The `Bash`-named dispatch carries the same keys as a real Bash call's, so
 nothing in the payload tells a hook it stands for a Monitor command: a shell
@@ -225,10 +238,19 @@ and [errors, `a hook changed this call's input after auto mode reviewed it`](htt
   gain `Monitor` (`commandKey: "command"`, no dialect: no probe established the
   interpreter a Monitor command runs in). The generated `kind: "shell"`
   matcher becomes `Bash|Monitor|PowerShell`, which makes Claude send Monitor's
-  own input, where a rewrite applies and a deny holds. A WebSocket watch has
-  no `command`, so it gets no shell view. Fixture: `pre-tool-monitor`. The
-  Claude playback lane drives a deny and a rewrite of a Monitor command through
-  the generated matcher on builds at or above this capture.
+  own input, where a rewrite applies and a deny holds. A WebSocket watch runs
+  no command: the classifier makes it `other`, not shell, by its `ws`-only
+  input (fixture `pre-tool-monitor-ws`), so a shell guard that refuses what it
+  cannot read never meets it. Fixture: `pre-tool-monitor`. The Claude playback
+  lane drives a deny and a rewrite of a Monitor command through the generated
+  matcher on builds at or above this capture.
+- **A hook that selects `Bash` by `nativeName`** keeps the matcher `Bash` (or
+  the author's own name list), so it still sees a Monitor command as Claude's
+  Bash-named copy: its deny holds, its rewrite is ignored. Naming Monitor
+  beside it would hand that hook Monitor's own input, which its exact name no
+  longer matches, so its deny would stop applying. Closing the rewrite gap
+  without that loss needs a `Bash` selection to cover Monitor calls, a change
+  to what a name match means; that is proposed, not made.
 - **`tool.before.input.replace` stays `exact`, with the auto-mode caveat in
   its rationale.** The rewrite is never silently dropped while the original
   runs: outside the exemption the call is denied or re-reviewed. Whether to
@@ -246,4 +268,4 @@ and [errors, `a hook changed this call's input after auto mode reviewed it`](htt
 - Auto mode's behaviour with a real server-side check. The loopback cannot
   carry it, so a bare `updatedInput` in auto mode is documented from the hooks
   reference only (see the `tool.before.input.replace` rationale).
-- A WebSocket Monitor watch's payload; macOS and Linux.
+- What a WebSocket watch does with a hook's answer; macOS and Linux.

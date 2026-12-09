@@ -164,8 +164,10 @@ describe("Claude's Monitor tool", () => {
     });
   });
 
-  it("gives a WebSocket watch no shell view", () => {
+  it("classifies a WebSocket watch as no shell call at all", () => {
+    // pre-tool-monitor-ws: a watch runs no shell command, and a shell guard
+    // that refuses calls it cannot read (writing-hooks-safely) would deny it.
     const input = { description: "watch", timeout_ms: 60_000, ws: { url: "ws://127.0.0.1:1" } };
-    expect(classifyClaudeTool("Monitor", input)).toEqual({ kind: "shell", nativeName: "Monitor", input });
+    expect(classifyClaudeTool("Monitor", input)).toEqual({ kind: "other", nativeName: "Monitor", input });
   });
 });

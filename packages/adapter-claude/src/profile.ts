@@ -263,6 +263,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "The same MCP fixture call: PreToolUse and PostToolUse carry no mcp_server on the reference build.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/pre-tool-monitor-ws.input.json",
+          what: "Monitor WebSocket watch PreToolUse payload against a loopback server, which it reached: a ws source with url beside description and timeout_ms, and no command. A hook matched Bash and PowerShell did not run for it; hooks naming Monitor or no tool did.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "A hook matched Bash alone behaves as one matched Bash and PowerShell: it received a Monitor command as a Bash-named copy, its deny held and its rewrite was ignored. Matched Bash and Monitor, it received Monitor's own input.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
