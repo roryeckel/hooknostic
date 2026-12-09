@@ -196,21 +196,45 @@ function defaultWaitLimitMs() {
 /**
  * Create `path` holding `content`, written whole before it appears: a
  * temporary file is hard-linked into place, which fails if `path` exists.
+ * The link is the commit point. Once it succeeds, `path` is the caller's,
+ * whatever becomes of the temporary file: removing that is best effort, so
+ * a failure there can never hide a lock or break this process now owns.
  * Returns "created", "exists", or "busy" (a transient error) with its code.
  */
 function tryCreate(path, content) {
   const temp = tempName(path);
-  writeFileSync(temp, content, { flag: "wx" });
+  try {
+    writeFileSync(temp, content, { flag: "wx" });
+  } catch (error) {
+    discard(temp);
+    throw error;
+  }
+  let result;
   try {
     linkSync(temp, path);
-    return { state: "created" };
+    result = { state: "created" };
   } catch (error) {
-    if (error.code === "EEXIST") return { state: "exists" };
+    if (error.code === "EEXIST") result = { state: "exists" };
     // ENOENT: another build's leftover sweep took the temporary file.
-    if (TRANSIENT.has(error.code) || error.code === "ENOENT") return { state: "busy", code: error.code };
-    throw new Error(`cannot create ${path} by hard link (${error.code}); the file system must support hard links`);
-  } finally {
+    else if (TRANSIENT.has(error.code) || error.code === "ENOENT") result = { state: "busy", code: error.code };
+    else {
+      discard(temp);
+      throw new Error(`cannot create ${path} by hard link (${error.code}); the file system must support hard links`);
+    }
+  }
+  discard(temp);
+  return result;
+}
+
+/**
+ * Remove a temporary file, as best one can. One left behind does no harm:
+ * a later build sweeps it once its writer has exited.
+ */
+function discard(temp) {
+  try {
     rmSync(temp, { force: true });
+  } catch (error) {
+    console.error(`could not remove ${temp} (${error.code ?? error.message}); a later build removes it`);
   }
 }
 

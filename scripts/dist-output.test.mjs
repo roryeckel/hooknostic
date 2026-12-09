@@ -16,7 +16,36 @@ import { join } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * Filesystem faults for dist-output.mjs's own calls. While `faults.rule` is
+ * set, each call of a wrapped function asks it `(operation, path)` and throws
+ * the error code it returns, as the real call would. Rules match the paths
+ * under test only; this file's own calls pass through. Child processes use
+ * the real node:fs.
+ */
+const faults = vi.hoisted(() => ({ rule: undefined }));
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal();
+  const faulty =
+    (operation) =>
+    (...args) => {
+      const path = String(args[0]);
+      const code = faults.rule?.(operation, path);
+      if (code) {
+        throw Object.assign(new Error(`${code}: injected fault, ${operation} '${path}'`), { code, path });
+      }
+      return real[operation](...args);
+    };
+  return {
+    ...real,
+    default: real,
+    linkSync: faulty("linkSync"),
+    readFileSync: faulty("readFileSync"),
+    rmSync: faulty("rmSync"),
+  };
+});
 
 import {
   acquireLock,
@@ -38,12 +67,16 @@ const CHILD_TIMEOUT_MS = 20_000;
 const dirs = [];
 const children = [];
 afterEach(async () => {
+  faults.rule = undefined;
+  vi.restoreAllMocks();
   for (const child of children.splice(0)) {
     child.kill();
     await child.exited;
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+/** Silence, and record, what dist-output.mjs reports on stderr. */
+const stderr = () => vi.spyOn(console, "error").mockImplementation(() => {});
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "hooknostic-dist-output-"));
   dirs.push(dir);
@@ -931,5 +964,35 @@ describe("damaged dist/", () => {
     ]);
     plant(sdk, { pid: process.pid, token: "building" });
     expect(() => checkBuiltPackages(repo, { waitLimitMs: 300 })).toThrow(`held by process ${process.pid}`);
+  });
+});
+
+describe("filesystem faults", () => {
+  const strays = (root) => readdirSync(root).filter((name) => name.endsWith(".tmp"));
+
+  it("keeps a lock and a break it created when their temporary files cannot be removed", () => {
+    const logged = stderr();
+    faults.rule = (operation, path) => (operation === "rmSync" && path.endsWith(".tmp") ? "EBUSY" : undefined);
+    // A plain acquisition: the link made the lock this process's.
+    const root = scratch();
+    const lock = acquireLock(root, { waitLimitMs: 0 });
+    expect(lock.held()).toBe(true);
+    expect(strays(root)).toHaveLength(1);
+    // A reclaim: the break, too, was this process's once linked, and goes as usual.
+    const reclaimed = scratch();
+    plant(reclaimed, { pid: UNUSED_PID, token: "dead" });
+    const second = acquireLock(reclaimed, { waitLimitMs: 0 });
+    expect(second.held()).toBe(true);
+    expect(readdirSync(reclaimed).filter((name) => !name.endsWith(".tmp"))).toEqual([".dist.lock"]);
+    // One per attempt: the lock found taken, the break, the lock.
+    expect(strays(reclaimed)).toHaveLength(3);
+    faults.rule = undefined;
+    lock.release();
+    second.release();
+    expect(readdirSync(root)).toEqual(strays(root));
+    expect(readdirSync(reclaimed)).toEqual(strays(reclaimed));
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringMatching(/^could not remove .*\.tmp \(EBUSY\); a later build removes it$/),
+    );
   });
 });
