@@ -285,11 +285,20 @@ lock. The next bundle or suite waits up to five minutes; set
 It then fails, naming the file. A dead owner whose process ID has already
 been reused ends here too: a clear error, never two writers.
 
-**Fails closed at once:** a dead lock together with a dead break. The
-bundle that held the break died before removing the lock, and no contender
-can safely clear the break on its own. A bundle that finds a dead break
-after the dead lock it came for is gone doesn't fail; it simply takes the
-lock, then clears the break.
+**Fails closed at once:** a stuck break, which means all three of these
+hold:
+
+- the break's owner has exited;
+- the break is still that owner's;
+- the dead lock the bundle came for is still there.
+
+That owner died before removing the lock, and no contender can safely clear
+the break on its own. The bundle checks these in an order that rules out a
+break whose owner removed the lock just before exiting.
+
+Anything less isn't stuck: the dead lock is gone, or the break has changed
+hands or disappeared. Then the bundle tries to take the lock afresh, and
+clears a dead break once it holds the lock.
 
 **What to delete:** only the file an error names, and only when no bundle
 or suite is running in that checkout. After a dead lock and dead break,

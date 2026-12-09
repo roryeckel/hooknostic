@@ -484,6 +484,107 @@ describe("the build lock", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
+  /** A contender that reports what it got, stopping just before it checks whether a break's owner is alive. */
+  const checkingContender = (root, handshake) =>
+    start(
+      `try {
+        const lock = lib.acquireLock(${JSON.stringify(root)}, {
+          waitLimitMs: 5000,
+          hooks: { checkingBreak: () => pause("checking") },
+        });
+        say("acquired");
+        lock.release();
+      } catch (error) {
+        say(error.message);
+        process.exitCode = 3;
+      }`,
+      handshake,
+    );
+
+  it("takes the lock when the live reclaimer it met removes the dead lock and exits before it is checked", async () => {
+    const root = scratch();
+    const handshake = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    // The reclaimer holds the break, stopped before it removes the dead lock.
+    const reclaimer = start(
+      `const lock = lib.acquireLock(${JSON.stringify(root)}, { hooks: { reclaiming: () => pause("reclaiming") } });
+      lock.release();`,
+      handshake,
+    );
+    await reclaimer.said("reclaiming");
+    // The contender has met the reclaimer's break while the dead lock was
+    // still there, and stopped just before checking the reclaimer.
+    const contender = checkingContender(root, handshake);
+    await contender.said("checking");
+    // Now the reclaimer removes the dead lock, takes and releases the lock,
+    // and exits: dead by the time it is checked, with nothing left to reclaim.
+    reclaimer.go("reclaiming");
+    await reclaimer.exitsWith(0);
+    expect(readdirSync(root)).toEqual([]);
+    contender.go("checking");
+    const { stdout } = await contender.exitsWith(0);
+    expect(stdout).toContain("acquired");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("takes the lock when the reclaimer it met removes the dead lock and is killed before it is checked, leaving its break", async () => {
+    const root = scratch();
+    const handshake = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    const reclaimer = start(
+      `lib.acquireLock(${JSON.stringify(root)}, {
+        hooks: { reclaiming: () => pause("reclaiming"), reclaimed: () => pause("reclaimed") },
+      });`,
+      handshake,
+    );
+    await reclaimer.said("reclaiming");
+    const contender = checkingContender(root, handshake);
+    await contender.said("checking");
+    // The reclaimer removes the dead lock and is killed before it can remove
+    // its break: by the time it is checked it is dead and its break unchanged,
+    // but the lock it guarded is gone, so a fresh attempt succeeds.
+    reclaimer.go("reclaiming");
+    await reclaimer.said("reclaimed");
+    reclaimer.kill();
+    await reclaimer.ended();
+    expect(readdirSync(root)).toEqual([".dist.lock.break"]);
+    contender.go("checking");
+    const { stdout } = await contender.exitsWith(0);
+    expect(stdout).toContain("acquired");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("reclaims the dead lock when the reclaimer it met let its break go and exited, leaving the lock", async () => {
+    const root = scratch();
+    const handshake = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    // A reclaimer that came for an earlier lock: under the break it finds this
+    // one is not that lock, lets the break go, and exits.
+    const breakFile = join(root, ".dist.lock.break");
+    const reclaimer = start(
+      `const { rmSync } = await import("node:fs");
+      const { hostname } = await import("node:os");
+      writeFileSync(${JSON.stringify(breakFile)}, JSON.stringify({
+        pid: process.pid, host: hostname(), scope: lib.lockScope(), token: "reclaimer", since: "now",
+      }));
+      pause("holding");
+      rmSync(${JSON.stringify(breakFile)});`,
+      handshake,
+    );
+    await reclaimer.said("holding");
+    const contender = checkingContender(root, handshake);
+    await contender.said("checking");
+    reclaimer.go("holding");
+    await reclaimer.exitsWith(0);
+    // The reclaimer is dead and the same dead lock is there, but the break is
+    // gone: not stuck.
+    expect(readdirSync(root)).toEqual([".dist.lock"]);
+    contender.go("checking");
+    const { stdout } = await contender.exitsWith(0);
+    expect(stdout).toContain("acquired");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
   it("releases the lock it just took when sweeping a dead break fails, and reports the sweep's error", async () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "reclaimer" }, { file: ".dist.lock.break" });
