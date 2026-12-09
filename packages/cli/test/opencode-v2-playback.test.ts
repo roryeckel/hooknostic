@@ -1734,15 +1734,24 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(capture.terminals.map((terminal: { type: string }) => terminal.type)).toEqual([
       "session.execution.succeeded",
     ]);
-    type Row = { event: string; toolNativeName?: string; toolCallId?: string };
+    type Row = { event: string; toolNativeName?: string; toolCallId?: unknown };
     const trace: Row[] = capture.trace;
-    const id = (event: string, toolNativeName: string) =>
-      trace.filter((row) => row.event === event && row.toolNativeName === toolNativeName).map((row) => row.toolCallId);
-    const [program] = id("tool.before", "execute");
-    expect(program).toEqual(expect.any(String));
+    // Exactly one dispatch of the event for the tool, carrying a non-empty id:
+    // a call whose id went missing on both hooks must not pass as "equal".
+    const onlyId = (event: string, toolNativeName: string): string => {
+      const ids = trace
+        .filter((row) => row.event === event && row.toolNativeName === toolNativeName)
+        .map((row) => row.toolCallId);
+      expect(ids, `${event} ${toolNativeName}`).toHaveLength(1);
+      const [only] = ids;
+      expect(typeof only === "string" && only !== "", `${event} ${toolNativeName}: ${JSON.stringify(only)}`).toBe(true);
+      return only as string;
+    };
+    const program = onlyId("tool.before", "execute");
+    expect(onlyId("tool.after", "execute")).toBe(program);
     const inner = ["hooknostic_hooknostic_echo", "hooknostic_custom_echo"].map((name) => {
-      const [before] = id("tool.before", name);
-      expect(id("tool.after", name), name).toEqual([before]);
+      const before = onlyId("tool.before", name);
+      expect(onlyId("tool.after", name), name).toBe(before);
       return before;
     });
     const ownIds = semver.gte(
@@ -1762,7 +1771,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
         source: expect.objectContaining({ id: program }),
       }),
     ]);
-    expect(id("permission.request", "unknown")).toEqual([program]);
+    expect(onlyId("permission.request", "unknown")).toBe(program);
   }, 100000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
