@@ -34,7 +34,7 @@
 //     by the next run that extracts the lane.
 // Each lane's outcome is also written to the step summary.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -327,29 +327,35 @@ export function report({ lane, version, downloadOutcome, evidenceDir, runUrl, gh
     );
     return { failed: true };
   }
-  const api = issues(gh, mkdtempSync(join(tmpdir(), "hkn-surface-report-")));
-  let evidence;
+  // Issue bodies go to gh as files; the directory lives only as long as this report.
+  const bodies = mkdtempSync(join(tmpdir(), "hkn-surface-report-"));
   try {
-    evidence = readEvidence(evidenceDir, lane, version);
-  } catch {
-    // Malformed evidence is this lane's incident, never a crash that reports nothing.
-    evidence = { verdict: "invalid", reason: "the artifact could not be read" };
+    const api = issues(gh, bodies);
+    let evidence;
+    try {
+      evidence = readEvidence(evidenceDir, lane, version);
+    } catch {
+      // Malformed evidence is this lane's incident, never a crash that reports nothing.
+      evidence = { verdict: "invalid", reason: "the artifact could not be read" };
+    }
+    let failed = false;
+    let actions;
+    try {
+      actions = reportLane({ lane, version, evidence, api, runUrl });
+    } catch (error) {
+      failed = true;
+      actions = [
+        `gh failed: ${String(error?.message ?? error)
+          .split("\n")[0]
+          .replace(/[|`]/g, "")}`,
+      ];
+    }
+    lines.push(`| ${lane} | ${version} | ${evidence.verdict} | ${actions.join("; ")} |`);
+    summary(`${lines.join("\n")}\n`);
+    return { failed };
+  } finally {
+    rmSync(bodies, { recursive: true, force: true });
   }
-  let failed = false;
-  let actions;
-  try {
-    actions = reportLane({ lane, version, evidence, api, runUrl });
-  } catch (error) {
-    failed = true;
-    actions = [
-      `gh failed: ${String(error?.message ?? error)
-        .split("\n")[0]
-        .replace(/[|`]/g, "")}`,
-    ];
-  }
-  lines.push(`| ${lane} | ${version} | ${evidence.verdict} | ${actions.join("; ")} |`);
-  summary(`${lines.join("\n")}\n`);
-  return { failed };
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

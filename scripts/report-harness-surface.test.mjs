@@ -1,9 +1,9 @@
 // Tests for the surface lane's issue writer against an in-memory GitHub:
 // where a leg's artifact lands, the artifact boundary checks, the body cap,
 // per-lane fingerprint dedupe, and the extraction incident's lifecycle.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, normalize, posix } from "node:path";
+import { dirname, join, normalize, posix } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -503,5 +503,40 @@ describe("extraction incidents", () => {
     const result = run(github, matrixOf(["codex", "0.175.0"]), dir);
     expect(result.summary).toMatch(/\| codex \| 0\.175\.0 \| unchanged \| none \|/);
     expect(github.calls.filter(([, verb]) => verb === "create" || verb === "comment")).toEqual([]);
+  });
+
+  it("removes the directory it writes issue bodies to, even when gh fails", () => {
+    const bodyDirs = (calls) =>
+      calls
+        .filter((args) => args.includes("--body-file"))
+        .map((args) => dirname(args[args.indexOf("--body-file") + 1]));
+    // An issue and an incident: each report writes a body file.
+    const github = fakeGitHub();
+    run(github, matrixOf(["codex", "0.175.0"]), evidence("scratch-changed", "codex", { verdict: "changed" }));
+    run(
+      github,
+      matrixOf(["pi", "1.9.0"]),
+      evidence("scratch-failure", "pi", { verdict: "extraction-failure", version: "1.9.0", reason: "npm pack failed" }),
+    );
+    // A gh that fails after the body is written: the report fails, and still cleans up.
+    const failing = fakeGitHub();
+    const failed = run(
+      {
+        ...failing,
+        gh: (args) => {
+          if (args[1] === "create") {
+            failing.calls.push(args);
+            throw new Error("gh: HTTP 502");
+          }
+          return failing.gh(args);
+        },
+      },
+      matrixOf(["codex", "0.175.0"]),
+      evidence("scratch-gh-fails", "codex", { verdict: "changed" }),
+    );
+    expect(failed.failed).toBe(true);
+    const dirs = [...bodyDirs(github.calls), ...bodyDirs(failing.calls)];
+    expect(dirs).toHaveLength(3);
+    for (const dir of dirs) expect(existsSync(dir), dir).toBe(false);
   });
 });
