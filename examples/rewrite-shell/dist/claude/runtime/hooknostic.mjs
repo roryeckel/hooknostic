@@ -7966,6 +7966,10 @@ function applyClaude(result, _nativeEvent, _invocation) {
 var CLAUDE_TOOL_KINDS = {
   Bash: "shell",
   PowerShell: "shell",
+  // A shell command Claude watches in the background (.capture/claude-hook-surface).
+  // Classified here, it also joins the native matcher generated for
+  // `kind: "shell"` (see CLAUDE_SHELL_SHAPES for why that matters).
+  Monitor: "shell",
   BashOutput: "other",
   Read: "file.read",
   Glob: "file.read",
@@ -7981,6 +7985,7 @@ var CLAUDE_TOOL_KINDS = {
 };
 var CLAUDE_SHELL_SHAPES = {
   Bash: { commandKey: "command", dialect: "posix" },
+  Monitor: { commandKey: "command" },
   PowerShell: { commandKey: "command", dialect: "powershell" }
 };
 var claudeShellCodec = shellCodec(CLAUDE_SHELL_SHAPES);

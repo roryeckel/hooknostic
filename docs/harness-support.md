@@ -61,6 +61,8 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.238 | 2026-12-08 | captured | `fixtures/claude/2.1` | Interactive PermissionRequest payload over the loopback model (permission-request, replacing the doc-derived one): no tool_use_id; prompt_id, effort and permission_suggestions present. |
 | 2.1.238 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | Headless -p with no mode flag and with --permission-mode manual: PermissionRequest never fired, and the unanswered Bash call was denied as needing approval. |
 | 2.1.337 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk, bypassPermissions or auto (the loopback cannot carry auto mode's server-side check, so it refused the call). Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id. |
+| 2.1.337 | 2026-12-08 | captured | `fixtures/claude/2.1/pre-tool-monitor.input.json` | Monitor PreToolUse payload under a matcher naming Bash, Monitor and PowerShell: Monitor's own input, with its shell command under command beside the required description and timeout_ms. |
+| 2.1.337 | 2026-12-08 | live-probe | `.capture/claude-hook-surface` | Monitor commands over the loopback model: a PreToolUse hook whose matcher named Bash and PowerShell received a Bash-named copy (command, description, the Monitor call's tool_use_id); its deny held and its updatedInput was ignored, bare or with allow, and PostToolUse never ran for Monitor. With Monitor named in the matcher the hook received Monitor's own input, a rewrite ran and a deny held, and PostToolUse and PermissionRequest received Monitor too. A Bash call under that matcher was rewritten as before. |
 
 #### Optional event fields
 
@@ -194,7 +196,7 @@ Project support is independent of package projection.
 
 #### Shell dialect
 
-`tool.shell.dialect` is established from **the tool name**. Set on every shell view: Bash is posix and PowerShell is powershell. Each tool ran only shells of its family in every captured host configuration, so the tool name establishes it; the family, not the interpreter (Bash ran bash and zsh, PowerShell both editions). A Windows host without Git for Windows produced no Bash call: where Claude Code started, PowerShell was its only shell tool.
+`tool.shell.dialect` is established from **the tool name**. Bash is posix and PowerShell is powershell. Each tool ran only shells of its family in every captured host configuration, so the tool name establishes it; the family, not the interpreter (Bash ran bash and zsh, PowerShell both editions). A Windows host without Git for Windows produced no Bash call: where Claude Code started, PowerShell was its only shell tool. A Monitor command's shell view carries no dialect: no capture has established which interpreter runs it.
 Evidence: `.capture/shell-dialects`.
 
 #### Agent Plugin projection

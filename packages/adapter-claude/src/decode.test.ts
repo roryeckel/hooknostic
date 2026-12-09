@@ -19,6 +19,7 @@ const CASES = [
   "pre-tool-write",
   "pre-tool-edit",
   "pre-tool-notebookedit",
+  "pre-tool-monitor",
   "post-tool-bash",
   "post-tool-failure",
   "permission-request",

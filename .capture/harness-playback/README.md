@@ -137,6 +137,12 @@ A successful run is a **live-probe** for only the installed version and harness:
   Below that build the two drives skip with that reason. CI's `code-mode` job
   runs them on the captured build, where skipping is a failure
   (`scripts/verify-code-mode.mjs`).
+- on a Claude build at or above the Monitor capture (`pre-tool-monitor`,
+  `.capture/claude-hook-surface`), a `match: { kind: "shell" }` guard, with its
+  generated native matcher, denies and rewrites the shell command of a
+  scripted Monitor call, and its trace names the tool `Monitor`. Below that
+  build the two drives skip: under the lane's traffic settings the reference
+  build does not offer Monitor.
 - on Claude 2.1.260, a projected skill is discovered; projected stdio,
   Streamable HTTP, and SSE MCP servers initialize; the stdio process receives
   Claude's plugin-root/plugin-data values translated into the Agent Plugin

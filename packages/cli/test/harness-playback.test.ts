@@ -3431,6 +3431,83 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     },
   );
 
+  // Monitor. Claude runs a Monitor call's `command` as a background watch. A
+  // `match: { kind: "shell" }` guard's generated matcher names Monitor, so the
+  // hook gets Monitor's own input, where a rewrite applies and a deny holds;
+  // under `Bash|PowerShell` it got a Bash-named copy whose rewrite Claude
+  // ignored (.capture/claude-hook-surface). The minimum version is the
+  // captured record's: on the reference build, under this lane's traffic
+  // settings, Monitor is not offered, so the ordinary lane skips these.
+  it.skipIf(adapter?.id !== "claude").for([
+    ["denies", "block"],
+    ["rewrites", "rewrite"],
+  ] as const)(
+    "%s a Monitor command through the generated shell matcher",
+    { timeout: 240_000 },
+    async ([, scenario], context) => {
+      const baseline = adapter!
+        .supportedHarnessVersions()
+        .flatMap(
+          (range) =>
+            adapter!.capabilities({ id: adapter!.id, version: range, delivery: "project", output: "." }).profilesUsed,
+        )
+        .flatMap((profile) => profile.source.validatedOn)
+        .find(
+          (record) =>
+            record.method === "captured" && record.artifact === "fixtures/claude/2.1/pre-tool-monitor.input.json",
+        )?.version;
+      expect(baseline, "the Monitor capture record").toBeTypeOf("string");
+      const reported = await runProcess("claude", ["--version"], {
+        cwd: tmpdir(),
+        env: process.env,
+        timeoutMs: 30_000,
+      });
+      const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
+      expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
+      if (semver.lt(installedVersion!, baseline!)) {
+        context.skip(`Monitor hook dispatch is captured from ${baseline}; installed ${installedVersion}`);
+      }
+
+      const dir = await mkdtemp(join(tmpdir(), `hooknostic-claude-monitor-${scenario}-`));
+      tempDirs.push(dir);
+      const build = await buildPlaybackArtifact(adapter!, dir, { shellMatch: true });
+      const hooksJson = JSON.parse(await readFile(join(build.artifactDir, "hooks/hooks.json"), "utf8")) as {
+        hooks: { PreToolUse: { matcher?: string }[] };
+      };
+      expect(hooksJson.hooks.PreToolUse[0]?.matcher, "the drive must exercise the generated matcher").toBe(
+        "Bash|Monitor|PowerShell",
+      );
+      const command =
+        scenario === "block"
+          ? `node -e "require('node:fs').writeFileSync('hooknostic-blocked.txt','unexpected-execution')"`
+          : `node -e "require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"`;
+      await runInstalledHarness(build, scenario, {
+        // Monitor's required keys, as its 2.1.337 schema declares them.
+        script: [
+          {
+            kind: "tool",
+            toolName: "Monitor",
+            arguments: { description: "Playback marker watch", timeout_ms: 60_000, command },
+          },
+          { kind: "text" },
+        ],
+        verify: async () => {
+          if (scenario === "block") {
+            await expect(access(join(dir, "hooknostic-blocked.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+          } else {
+            expect(await readFile(join(dir, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
+          }
+          const toolBefore = (await readFile(build.tracePath, "utf8"))
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as { event: string; toolKind?: string; toolNativeName?: string })
+            .filter((entry) => entry.event === "tool.before");
+          expect(toolBefore).toEqual([expect.objectContaining({ toolKind: "shell", toolNativeName: "Monitor" })]);
+        },
+      });
+    },
+  );
+
   it("drives the fixture MCP tool through the generated production artifact", async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-mcp-${adapter!.id}-`));
     tempDirs.push(dir);

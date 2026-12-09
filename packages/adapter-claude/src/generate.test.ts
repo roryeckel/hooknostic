@@ -176,8 +176,12 @@ describe("Claude native tool matchers", () => {
       { id: "a", match: { kind: "shell" }, async run() {} },
       { id: "b", match: { kind: "shell" }, async run() {} },
     );
-    expect(hooks.PreToolUse[0].matcher).toBe("Bash|PowerShell");
-    expect(hooks.PostToolUse[0].matcher).toBe("Bash|PowerShell");
+    // Monitor is named so Claude sends a Monitor command as Monitor's own
+    // input, where a rewrite applies; under `Bash|PowerShell` the hook got a
+    // Bash-named copy whose updatedInput was ignored, and PostToolUse did not
+    // run for it at all (.capture/claude-hook-surface).
+    expect(hooks.PreToolUse[0].matcher).toBe("Bash|Monitor|PowerShell");
+    expect(hooks.PostToolUse[0].matcher).toBe("Bash|Monitor|PowerShell");
     expect(hooks.SessionStart[0]).not.toHaveProperty("matcher");
   });
 

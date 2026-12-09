@@ -190,7 +190,9 @@ not list. 2.1.238 sends no `mcp_server`, and, as above, no PermissionRequest in
   interpreter a Monitor command runs in). The generated `kind: "shell"`
   matcher becomes `Bash|Monitor|PowerShell`, which makes Claude send Monitor's
   own input, where a rewrite applies and a deny holds. A WebSocket watch has
-  no `command`, so it gets no shell view. Fixture: `pre-tool-monitor`.
+  no `command`, so it gets no shell view. Fixture: `pre-tool-monitor`. The
+  Claude playback lane drives a deny and a rewrite of a Monitor command through
+  the generated matcher on builds at or above this capture.
 - **`mcp_server` stays raw**: fixtures `pre-tool-mcp` and
   `permission-request-mcp` carry it; the decoder is unchanged and `tool.mcp`
   is still read from the name.

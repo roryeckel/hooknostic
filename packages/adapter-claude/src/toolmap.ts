@@ -10,6 +10,10 @@ import { fileCodec, shellCodec } from "@hooknostic/sdk";
 export const CLAUDE_TOOL_KINDS: Record<string, ToolKind> = {
   Bash: "shell",
   PowerShell: "shell",
+  // A shell command Claude watches in the background (.capture/claude-hook-surface).
+  // Classified here, it also joins the native matcher generated for
+  // `kind: "shell"` (see CLAUDE_SHELL_SHAPES for why that matters).
+  Monitor: "shell",
   BashOutput: "other",
   Read: "file.read",
   Glob: "file.read",
@@ -41,9 +45,21 @@ export const CLAUDE_TOOL_KINDS: Record<string, ToolKind> = {
  * Code started, `PowerShell` was the only shell tool it advertised, whatever
  * its Git Bash path variable named. `toolmap.test.ts` holds both pins to
  * every captured call.
+ *
+ * `Monitor` runs its `command` as a background watch (pre-tool-monitor,
+ * captured 2.1.337). A hook matched as `Bash` gets a Bash-named copy of that
+ * command, indistinguishable from a real Bash call, whose `updatedInput` Claude
+ * ignores while a deny holds; a matcher naming `Monitor` gets Monitor's own
+ * input, where both apply. Classifying Monitor as shell puts it in the
+ * generated matcher, so a shell rewrite is either applied or not attempted,
+ * never silently dropped, and a plugin with a matcherless hook still shows its
+ * shell guards the command. A WebSocket watch (`ws`, no `command`) gets no
+ * shell view. No dialect: no capture has established which interpreter runs a
+ * Monitor command, so it stays absent (ADR-0029).
  */
 export const CLAUDE_SHELL_SHAPES: ShellShapes = {
   Bash: { commandKey: "command", dialect: "posix" },
+  Monitor: { commandKey: "command" },
   PowerShell: { commandKey: "command", dialect: "powershell" },
 };
 

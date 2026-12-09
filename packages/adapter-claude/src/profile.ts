@@ -228,6 +228,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk, bypassPermissions or auto (the loopback cannot carry auto mode's server-side check, so it refused the call). Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/pre-tool-monitor.input.json",
+          what: "Monitor PreToolUse payload under a matcher naming Bash, Monitor and PowerShell: Monitor's own input, with its shell command under command beside the required description and timeout_ms.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Monitor commands over the loopback model: a PreToolUse hook whose matcher named Bash and PowerShell received a Bash-named copy (command, description, the Monitor call's tool_use_id); its deny held and its updatedInput was ignored, bare or with allow, and PostToolUse never ran for Monitor. With Monitor named in the matcher the hook received Monitor's own input, a rewrite ran and a deny held, and PostToolUse and PermissionRequest received Monitor too. A Bash call under that matcher was rewritten as before.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
