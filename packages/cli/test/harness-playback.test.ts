@@ -1,4 +1,4 @@
-import { execSync, spawn } from "node:child_process";
+import { execSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
@@ -59,6 +59,7 @@ import {
   scriptedTool,
   startModelPlayback,
   traceEvents,
+  withInheritedHarnessSettingsHidden,
   withoutCredentials,
   writePiProviderExtension,
 } from "./harness-playback.js";
@@ -1640,14 +1641,17 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
  * every CLAUDECODE and CLAUDE_* variable goes, plus
  * AI_AGENT and TRACEPARENT from the same child-environment builder; the drive
  * sets what it needs. CLAUDE_CODE_GIT_BASH_PATH stays: it locates the Windows
- * shell the harness needs, not a session.
+ * shell the harness needs, not a session. Names compare case-insensitively, as
+ * withoutCredentials() does and Windows resolves them, so the locator survives
+ * in any spelling the shared strip keeps.
  */
 function withoutClaudeSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) {
+    const upper = name.toUpperCase();
     const inherited =
-      name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") result[name] = value;
+      upper === "CLAUDECODE" || upper === "AI_AGENT" || upper === "TRACEPARENT" || upper.startsWith("CLAUDE_");
+    if (!inherited || upper === "CLAUDE_CODE_GIT_BASH_PATH") result[name] = value;
   }
   return result;
 }
@@ -1723,6 +1727,32 @@ describe("harness process environment", () => {
     },
   );
 
+  it("hides inherited harness settings from a probe that inherits this process's environment", async () => {
+    // The lane's version pin runs an adapter's detect(), which spawns
+    // `<harness> --version` with this process's environment, as doctor does.
+    for (const [name, value] of Object.entries(inherited)) vi.stubEnv(name, value);
+    vi.stubEnv("HKN_ENV_PROBE_KEPT", "kept");
+    try {
+      const seen = await withInheritedHarnessSettingsHidden(async () => {
+        const child = spawnSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], {
+          encoding: "utf8",
+        });
+        return new Map(
+          Object.entries(JSON.parse(child.stdout) as Record<string, string>).map(([name, value]) => [
+            name.toUpperCase(),
+            value,
+          ]),
+        );
+      });
+      for (const name of Object.keys(inherited)) expect(seen.has(name.toUpperCase()), name).toBe(false);
+      expect(seen.get("HKN_ENV_PROBE_KEPT")).toBe("kept");
+      // And they are back for the rest of the suite.
+      for (const [name, value] of Object.entries(inherited)) expect(process.env[name], name).toBe(value);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("strips Copilot's lane settings case-insensitively and keeps the drive's own", async () => {
     vi.stubEnv("COPILOT_PROVIDER_API_KEY_COMMAND", inherited.COPILOT_PROVIDER_API_KEY_COMMAND);
     try {
@@ -1773,6 +1803,22 @@ describe("Claude PTY environment", () => {
         CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe",
       }),
     ).toEqual({ PATH: "/bin", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
+  });
+
+  it("keeps the Git Bash locator and drops session markers in any spelling, after the shared strip", () => {
+    // The pty drives apply both filters; the shared one keeps the locator
+    // case-insensitively, so this one must too.
+    expect(
+      withoutClaudeSession(
+        withoutCredentials({
+          PATH: "/bin",
+          CLAUDE_Code_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe",
+          Claude_Code_Entrypoint: "claude-desktop",
+          Ai_Agent: "agent",
+          TraceParent: "00-outer",
+        }),
+      ),
+    ).toEqual({ PATH: "/bin", CLAUDE_Code_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
   });
 });
 
@@ -2148,7 +2194,8 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   );
 
   it("uses exactly the captured reference harness version", async () => {
-    const detection = await adapter!.detect!();
+    // detect() is doctor's, and inherits this process's environment.
+    const detection = await withInheritedHarnessSettingsHidden(() => adapter!.detect!());
     expect(detection.installed, detection.detail).toBe(true);
     // harness-watch installs a build newer than referenceVersion and names it
     // here so verification runs against the build under test; unset means

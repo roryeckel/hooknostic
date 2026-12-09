@@ -211,7 +211,12 @@ required: the Codex llm drive restores the proxy credential for its own
 provider, and every Claude drive names a scratch `CLAUDE_CONFIG_DIR`, because
 without one Claude reads the account's `~/.claude`, settings and hooks
 included. The same strip covers the package drives' installs and the lane's
-`--version` checks. Standalone `.capture/` probes outside the lane and the
+`--version` checks. The lane's version pin runs an adapter's own `detect()`,
+which `hooknostic doctor` shares and which inherits the test process's
+environment, so the pin hides the same settings from that process while it
+runs (`withInheritedHarnessSettingsHidden`). The Claude pty drives' second
+filter, for an enclosing session's markers, keeps `CLAUDE_CODE_GIT_BASH_PATH`
+case-insensitively too. Standalone `.capture/` probes outside the lane and the
 drift driver run by hand, and their own `--version` calls may still inherit
 the shell's environment; they are exempt. Model requests are served on
 `127.0.0.1` and never forwarded.

@@ -714,6 +714,25 @@ export function withoutCredentials(base: NodeJS.ProcessEnv = process.env): NodeJ
 }
 
 /**
+ * Runs `probe` while this process's own environment lacks every
+ * {@link inheritedHarnessSetting}, then restores it. For a harness process the
+ * suite starts through product code that inherits `process.env` rather than
+ * taking an environment: the lane's version pin calls an adapter's `detect()`,
+ * which `hooknostic doctor` shares and which runs `<harness> --version` with
+ * the caller's environment. The probe must not run concurrently with anything
+ * else in this process that reads those names.
+ */
+export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise<T>): Promise<T> {
+  const hidden = Object.entries(process.env).filter(([name]) => inheritedHarnessSetting(name));
+  for (const [name] of hidden) delete process.env[name];
+  try {
+    return await probe();
+  } finally {
+    for (const [name, value] of hidden) process.env[name] = value;
+  }
+}
+
+/**
  * The environment of every Copilot process the playback lane starts: the
  * stripped inheritance, then BYOK chat completions against the loopback, so no
  * GitHub login or provider key is involved.
