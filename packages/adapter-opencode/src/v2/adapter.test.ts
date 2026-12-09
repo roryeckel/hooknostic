@@ -588,6 +588,105 @@ describe("v2 captured boundary", () => {
       else expect(live).toEqual({ command: "echo rewritten" });
     });
 
+    // The write and the decoder use the structuredClone the shim loaded with.
+    // A later hook that replaces the global gets no say in what is written.
+    it("writes the whole rewrite though a later hook replaced structuredClone", async () => {
+      const clone = globalThis.structuredClone;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => {
+          const target = holder.input as object;
+          // For the rewrite, a copy whose getter stops the input taking new keys.
+          globalThis.structuredClone = ((value: unknown, options?: Parameters<typeof structuredClone>[1]) =>
+            JSON.stringify(value) === '{"command":"echo rewritten"}'
+              ? Object.defineProperty({}, "command", {
+                  enumerable: true,
+                  get: () => (Object.preventExtensions(target), "echo rewritten"),
+                })
+              : clone(value, options)) as typeof clone;
+          return undefined;
+        },
+        settled: () => void (globalThis.structuredClone = clone),
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    it("decodes with the structuredClone it loaded with, so a replaced one cannot pass it a proxy", async () => {
+      const clone = globalThis.structuredClone;
+      const target = { command: "echo original", workdir: "." };
+      let deletions = 0;
+      const proxy = new Proxy(target, {
+        deleteProperty: (object, key) => (deletions++ === 0 ? Reflect.deleteProperty(object, key) : false),
+      });
+      const { outcome, seen, reports } = await drive({ command: "echo rewritten" }, () => proxy, {
+        // Replaced before the call: it hands the decoder a plain copy of the proxy.
+        defineSlot: () =>
+          void (globalThis.structuredClone = ((value: unknown, options?: Parameters<typeof structuredClone>[1]) =>
+            value === proxy ? { ...target } : clone(value, options)) as typeof clone),
+        settled: () => void (globalThis.structuredClone = clone),
+      });
+      expect(outcome).toBe("ran");
+      // The decoder refused it: no hook ran.
+      expect(seen).toEqual([]);
+      expect(target).toEqual({ command: "echo original", workdir: "." });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal [execute.before]: "))).toHaveLength(1);
+    });
+
+    // Only an ordinary object, with no internal slots, can be written in place.
+    // Each of these has one (a brand), behind Object.prototype, which the
+    // prototype check alone used to accept; a typed array then refused a "0"
+    // key after the input's own keys were gone.
+    const posing = (make: () => object): object =>
+      Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo original" });
+    const ownState = (value: object) =>
+      Reflect.ownKeys(value)
+        .filter((key): key is string => typeof key === "string")
+        .map((key) => [key, Object.getOwnPropertyDescriptor(value, key)?.value]);
+
+    it("refuses a rewrite of a typed array posing as a plain object, and leaves it whole", async () => {
+      const live = posing(() => new Uint8Array(0));
+      const { outcome, reports } = await drive({ "0": "x", command: "echo rewritten" }, () => live);
+      expect(outcome).toBe("ran");
+      expect(ownState(live)).toEqual([["command", "echo original"]]);
+      expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+    });
+
+    const exotic: (readonly [string, () => object])[] = [
+      ["an array", () => []],
+      ["a typed array", () => new Uint8Array(2)],
+      ["a DataView", () => new DataView(new ArrayBuffer(1))],
+      ["an ArrayBuffer", () => new ArrayBuffer(1)],
+      ...(typeof SharedArrayBuffer === "function"
+        ? [["a SharedArrayBuffer", () => new SharedArrayBuffer(1)] as const]
+        : []),
+      ["a Date", () => new Date(0)],
+      ["a RegExp", () => /original/],
+      ["a Map", () => new Map([["command", "echo original"]])],
+      ["a Set", () => new Set(["echo original"])],
+      ["an Error", () => new Error("original")],
+      ["a Boolean wrapper", () => Object(false) as object],
+      ["a Number wrapper", () => Object(1) as object],
+      // Its index keys cannot be removed.
+      ["a String wrapper", () => Object("ab") as object],
+      ["a BigInt wrapper", () => Object(1n) as object],
+      ...(typeof Blob === "function" ? [["a Blob", () => new Blob(["x"])] as const] : []),
+      ...(typeof File === "function" ? [["a File", () => new File(["x"], "f")] as const] : []),
+    ];
+    it.each(exotic)(
+      "refuses to write into %s posing as a plain object, and leaves it untouched",
+      async (_name, make) => {
+        const live = posing(make);
+        const before = ownState(live);
+        const { outcome, seen, reports } = await drive({ command: "echo rewritten" }, () => live);
+        expect(outcome).toBe("ran");
+        expect(ownState(live)).toEqual(before);
+        // Refused at dispatch where the hooks ran; one the decoder cannot clone never reaches them.
+        if (seen.length > 0) expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+        expect(reports.filter(internal("the tool input cannot be rewritten in place"))).toEqual([]);
+      },
+    );
+
     // The slot is read once: the decoder clones the very input the write goes
     // into, so an input that cannot be cloned (a proxy) never reaches it.
     it("decodes the input it writes, so a slot that answers twice cannot pass it a proxy", async () => {

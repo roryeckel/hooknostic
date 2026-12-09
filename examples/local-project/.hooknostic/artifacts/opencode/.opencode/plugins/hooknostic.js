@@ -7697,18 +7697,117 @@ function classifyOpenCodeTool(nativeName, input, reported) {
   }
   return { kind: "other", nativeName, input };
 }
+var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, isExtensible, keys } = Object;
+var objectPrototype = Object.prototype;
+var { apply, ownKeys } = Reflect;
+var { isArray } = Array;
+var { isView } = ArrayBuffer;
+var clone2 = structuredClone.bind(globalThis);
+var isError = Error.isError;
+var brands = (() => {
+  const checks = [];
+  const getter = (owner, name) => {
+    const get = owner === void 0 ? void 0 : getOwnPropertyDescriptor(owner.prototype, name)?.get;
+    if (get !== void 0) checks.push((value) => apply(get, value, []));
+  };
+  const method = (owner, name, args = []) => {
+    const fn = owner === void 0 ? void 0 : owner.prototype[name];
+    if (typeof fn === "function") checks.push((value) => apply(fn, value, args));
+  };
+  const present = (name) => globalThis[name];
+  method(Date, "getTime");
+  getter(RegExp, "source");
+  getter(Map, "size");
+  getter(Set, "size");
+  method(WeakMap, "has", [void 0]);
+  method(WeakSet, "has", [void 0]);
+  getter(ArrayBuffer, "byteLength");
+  getter(present("SharedArrayBuffer"), "byteLength");
+  method(Boolean, "valueOf");
+  method(Number, "valueOf");
+  method(String, "valueOf");
+  method(present("BigInt"), "valueOf");
+  method(Symbol, "valueOf");
+  getter(present("Blob"), "size");
+  return checks;
+})();
+function isOrdinaryRecord(value) {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = getPrototypeOf(value);
+  if (prototype !== objectPrototype && prototype !== null) return false;
+  if (isArray(value) || isView(value)) return false;
+  if (isError !== void 0 && isError(value)) return false;
+  for (let index = 0; index < brands.length; index += 1) {
+    try {
+      brands[index](value);
+      return false;
+    } catch {
+    }
+  }
+  return true;
+}
+function clonesAsOrdinary(value) {
+  let copy;
+  try {
+    copy = clone2(value);
+  } catch {
+    return false;
+  }
+  return isOrdinaryRecord(copy);
+}
+var writable = (value) => isOrdinaryRecord(value) && clonesAsOrdinary(value);
+function validateOpenCodeEffect(effect) {
+  if (effect.kind === "replaceInput" && !writable(effect.input)) {
+    return "OpenCode cannot apply a replacement that is not a plain object";
+  }
+  return void 0;
+}
+function validateOpenCodeRewrite(effect, input) {
+  if (effect.kind !== "replaceInput") return void 0;
+  if (!writable(input)) {
+    return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
+  }
+  return validateOpenCodeEffect(effect);
+}
+function writeRewrite(entry, readSlot, replacement) {
+  const snapshot = clone2(replacement);
+  const current = readSlot();
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (!isOrdinaryRecord(entry) || !isOrdinaryRecord(snapshot))
+    throw new Error("the rewritten tool input could not be written in place");
+  const fixed = () => new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
+  if (!isExtensible(entry)) throw fixed();
+  const own2 = ownKeys(entry);
+  for (let index = 0; index < own2.length; index += 1)
+    if (getOwnPropertyDescriptor(entry, own2[index])?.configurable !== true) throw fixed();
+  const names = keys(snapshot);
+  const descriptors = create(null);
+  for (let index = 0; index < names.length; index += 1) {
+    const descriptor = create(null);
+    descriptor.value = snapshot[names[index]];
+    descriptor.writable = true;
+    descriptor.enumerable = true;
+    descriptor.configurable = true;
+    descriptors[names[index]] = descriptor;
+  }
+  const old = keys(entry);
+  for (let index = 0; index < old.length; index += 1) delete entry[old[index]];
+  for (let index = 0; index < names.length; index += 1)
+    defineProperty(entry, names[index], descriptors[names[index]]);
+}
+var { isArray: isArray2 } = Array;
 var OpenCodeDecodeError = class extends Error {
 };
 function snapshotOpenCodeArgs(args) {
   try {
-    return structuredClone(args);
+    return clone2(args);
   } catch {
     throw new OpenCodeDecodeError("tool.execute.before arguments cannot be cloned");
   }
 }
-var record2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+var record2 = (value) => value !== null && typeof value === "object" && !isArray2(value) ? value : {};
 function turnFields(messages) {
-  if (!Array.isArray(messages)) return {};
+  if (!isArray2(messages)) return {};
   let lastMessage;
   let turnId;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -7717,7 +7816,7 @@ function turnFields(messages) {
     if (info["role"] !== "assistant") break;
     if (turnId === void 0 && typeof info["parentID"] === "string") turnId = info["parentID"];
     if (lastMessage === void 0) {
-      const parts = Array.isArray(entry["parts"]) ? entry["parts"] : [];
+      const parts = isArray2(entry["parts"]) ? entry["parts"] : [];
       const text = parts.map(record2).filter((part) => part["type"] === "text" && part["synthetic"] !== true && part["ignored"] !== true).map((part) => part["text"]).filter((value) => typeof value === "string" && value !== "").join("\n");
       if (text !== "") lastMessage = text;
     }
@@ -7798,7 +7897,7 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       };
     }
     case "chat.message": {
-      const parts = Array.isArray(output["parts"]) ? output["parts"] : [];
+      const parts = isArray2(output["parts"]) ? output["parts"] : [];
       const prompt = parts.map((p) => typeof p.text === "string" ? p.text : "").filter(Boolean).join("\n");
       const messageId = record2(output["message"])["id"];
       return {
@@ -7863,54 +7962,6 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       throw new OpenCodeDecodeError(`unmapped native callback "${native.hook}"`);
   }
 }
-var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, isExtensible, keys } = Object;
-var objectPrototype = Object.prototype;
-var { ownKeys } = Reflect;
-var { isArray } = Array;
-function isPlainRecord(value) {
-  if (value === null || typeof value !== "object" || isArray(value)) return false;
-  const prototype = getPrototypeOf(value);
-  return prototype === objectPrototype || prototype === null;
-}
-function validateOpenCodeEffect(effect) {
-  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
-    return "OpenCode cannot apply a replacement that is not a plain object";
-  }
-  return void 0;
-}
-function validateOpenCodeRewrite(effect, input) {
-  if (effect.kind !== "replaceInput") return void 0;
-  if (!isPlainRecord(input)) {
-    return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
-  }
-  return validateOpenCodeEffect(effect);
-}
-function writeRewrite(entry, readSlot, replacement) {
-  const snapshot = structuredClone(replacement);
-  const current = readSlot();
-  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
-  if (!isPlainRecord(entry) || !isPlainRecord(snapshot))
-    throw new Error("the rewritten tool input could not be written in place");
-  const fixed = () => new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
-  if (!isExtensible(entry)) throw fixed();
-  const own2 = ownKeys(entry);
-  for (let index = 0; index < own2.length; index += 1)
-    if (getOwnPropertyDescriptor(entry, own2[index])?.configurable !== true) throw fixed();
-  const names = keys(snapshot);
-  const descriptors = create(null);
-  for (let index = 0; index < names.length; index += 1) {
-    const descriptor = create(null);
-    descriptor.value = snapshot[names[index]];
-    descriptor.writable = true;
-    descriptor.enumerable = true;
-    descriptor.configurable = true;
-    descriptors[names[index]] = descriptor;
-  }
-  const old = keys(entry);
-  for (let index = 0; index < old.length; index += 1) delete entry[old[index]];
-  for (let index = 0; index < names.length; index += 1)
-    defineProperty(entry, names[index], descriptors[names[index]]);
-}
 var OPENCODE_V2_SHELL_SHAPES = { shell: { commandKey: "command", cwdKey: "workdir" } };
 var opencodeV2ShellCodec = shellCodec(OPENCODE_V2_SHELL_SHAPES);
 var OPENCODE_V2_FILE_SHAPES = {
@@ -7920,6 +7971,7 @@ var OPENCODE_V2_FILE_SHAPES = {
   patch: { patchKey: "patchText" }
 };
 var opencodeV2FileCodec = fileCodec(OPENCODE_V2_FILE_SHAPES);
+var { isArray: isArray3 } = Array;
 var TOAST_DURATION_MS = 15e3;
 var DISPOSE_CAP_MS = 15e3;
 function createHooknosticHooks(plugin, options, pluginInput) {

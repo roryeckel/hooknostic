@@ -3,6 +3,11 @@ import type { HookEvent } from "@hooknostic/sdk";
 
 import { dialectOfStatedShell } from "./shell-statement.js";
 import { classifyOpenCodeTool } from "./toolmap.js";
+import { clone } from "./validate.js";
+
+// Taken when the shim loads, as the write's built-ins are (validate.ts, I2 and I4): a
+// hook that replaces one later cannot change how a tool input is decoded.
+const { isArray } = Array;
 
 export class OpenCodeDecodeError extends Error {}
 
@@ -63,14 +68,14 @@ interface ToolCallbackInput {
  */
 function snapshotOpenCodeArgs(args: unknown): unknown {
   try {
-    return structuredClone(args);
+    return clone(args);
   } catch {
     throw new OpenCodeDecodeError("tool.execute.before arguments cannot be cloned");
   }
 }
 
 const record = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value !== null && typeof value === "object" && !isArray(value) ? (value as Record<string, unknown>) : {};
 
 /**
  * The finished turn's fields from a session read at `session.idle`, newest
@@ -81,7 +86,7 @@ const record = (value: unknown): Record<string, unknown> =>
  * the turn's, and the latest one with text is what the model said last.
  */
 function turnFields(messages: unknown): { lastMessage?: string; turnId?: string } {
-  if (!Array.isArray(messages)) return {};
+  if (!isArray(messages)) return {};
   let lastMessage: string | undefined;
   let turnId: string | undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -90,7 +95,7 @@ function turnFields(messages: unknown): { lastMessage?: string; turnId?: string 
     if (info["role"] !== "assistant") break;
     if (turnId === undefined && typeof info["parentID"] === "string") turnId = info["parentID"];
     if (lastMessage === undefined) {
-      const parts = Array.isArray(entry["parts"]) ? (entry["parts"] as unknown[]) : [];
+      const parts = isArray(entry["parts"]) ? (entry["parts"] as unknown[]) : [];
       const text = parts
         .map(record)
         // Reasoning, tool, step and patch parts are not what the model said;
@@ -187,7 +192,7 @@ export function decodeOpenCode(
       };
     }
     case "chat.message": {
-      const parts = Array.isArray(output["parts"]) ? (output["parts"] as unknown[]) : [];
+      const parts = isArray(output["parts"]) ? (output["parts"] as unknown[]) : [];
       const prompt = parts
         .map((p) => (typeof (p as { text?: string }).text === "string" ? (p as { text: string }).text : ""))
         .filter(Boolean)

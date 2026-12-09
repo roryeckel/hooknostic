@@ -7618,31 +7618,81 @@ var opencodeFileCodec = fileCodec(OPENCODE_FILE_SHAPES, {
 });
 var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, isExtensible, keys } = Object;
 var objectPrototype = Object.prototype;
-var { ownKeys } = Reflect;
+var { apply, ownKeys } = Reflect;
 var { isArray } = Array;
-function isPlainRecord(value) {
-  if (value === null || typeof value !== "object" || isArray(value)) return false;
+var { isView } = ArrayBuffer;
+var clone2 = structuredClone.bind(globalThis);
+var isError = Error.isError;
+var brands = (() => {
+  const checks = [];
+  const getter = (owner, name) => {
+    const get = owner === void 0 ? void 0 : getOwnPropertyDescriptor(owner.prototype, name)?.get;
+    if (get !== void 0) checks.push((value) => apply(get, value, []));
+  };
+  const method = (owner, name, args = []) => {
+    const fn = owner === void 0 ? void 0 : owner.prototype[name];
+    if (typeof fn === "function") checks.push((value) => apply(fn, value, args));
+  };
+  const present = (name) => globalThis[name];
+  method(Date, "getTime");
+  getter(RegExp, "source");
+  getter(Map, "size");
+  getter(Set, "size");
+  method(WeakMap, "has", [void 0]);
+  method(WeakSet, "has", [void 0]);
+  getter(ArrayBuffer, "byteLength");
+  getter(present("SharedArrayBuffer"), "byteLength");
+  method(Boolean, "valueOf");
+  method(Number, "valueOf");
+  method(String, "valueOf");
+  method(present("BigInt"), "valueOf");
+  method(Symbol, "valueOf");
+  getter(present("Blob"), "size");
+  return checks;
+})();
+function isOrdinaryRecord(value) {
+  if (value === null || typeof value !== "object") return false;
   const prototype = getPrototypeOf(value);
-  return prototype === objectPrototype || prototype === null;
+  if (prototype !== objectPrototype && prototype !== null) return false;
+  if (isArray(value) || isView(value)) return false;
+  if (isError !== void 0 && isError(value)) return false;
+  for (let index = 0; index < brands.length; index += 1) {
+    try {
+      brands[index](value);
+      return false;
+    } catch {
+    }
+  }
+  return true;
 }
+function clonesAsOrdinary(value) {
+  let copy;
+  try {
+    copy = clone2(value);
+  } catch {
+    return false;
+  }
+  return isOrdinaryRecord(copy);
+}
+var writable = (value) => isOrdinaryRecord(value) && clonesAsOrdinary(value);
 function validateOpenCodeEffect(effect) {
-  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
+  if (effect.kind === "replaceInput" && !writable(effect.input)) {
     return "OpenCode cannot apply a replacement that is not a plain object";
   }
   return void 0;
 }
 function validateOpenCodeRewrite(effect, input) {
   if (effect.kind !== "replaceInput") return void 0;
-  if (!isPlainRecord(input)) {
+  if (!writable(input)) {
     return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
   }
   return validateOpenCodeEffect(effect);
 }
 function writeRewrite(entry, readSlot, replacement) {
-  const snapshot = structuredClone(replacement);
+  const snapshot = clone2(replacement);
   const current = readSlot();
   if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
-  if (!isPlainRecord(entry) || !isPlainRecord(snapshot))
+  if (!isOrdinaryRecord(entry) || !isOrdinaryRecord(snapshot))
     throw new Error("the rewritten tool input could not be written in place");
   const fixed = () => new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
   if (!isExtensible(entry)) throw fixed();
@@ -7664,6 +7714,7 @@ function writeRewrite(entry, readSlot, replacement) {
   for (let index = 0; index < names.length; index += 1)
     defineProperty(entry, names[index], descriptors[names[index]]);
 }
+var { isArray: isArray2 } = Array;
 function planOpenCodeV2Application(result) {
   const application = {};
   const terminal = result.terminatedBy ? result.effects.at(-1)?.effect : void 0;
@@ -7714,9 +7765,10 @@ function classifyOpenCodeV2Tool(nativeName, input, reported) {
   const kind = Object.hasOwn(kinds, nativeName) ? kinds[nativeName] : "other";
   return { nativeName, input, kind, ...shell ? { shell } : {}, ...file ? { file } : {} };
 }
+var { isArray: isArray3 } = Array;
 var OpenCodeV2DecodeError = class extends Error {
 };
-var record2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+var record2 = (value) => value !== null && typeof value === "object" && !isArray3(value) ? value : {};
 function turnFields2(execution) {
   const messageID = record2(execution?.prompt)["messageID"];
   const segments = (execution?.text ?? []).map(record2);
@@ -7755,7 +7807,7 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
     const pinned = native.hook === "execute.before" ? enrichment.toolInput : void 0;
     const tool = classifyOpenCodeV2Tool(
       event.tool,
-      structuredClone(pinned !== void 0 ? pinned.value : event.input),
+      clone2(pinned !== void 0 ? pinned.value : event.input),
       shellDialect !== void 0 ? { shellDialect } : void 0
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
@@ -7764,7 +7816,7 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
       return { ...base, event: "tool.error", tool, error: typeof message === "string" ? { message } : {} };
     }
     if (event.status !== "completed") throw new OpenCodeV2DecodeError("unknown v2 tool status");
-    return { ...base, event: "tool.after", tool, output: structuredClone(record2(event.result).content) };
+    return { ...base, event: "tool.after", tool, output: clone2(record2(event.result).content) };
   }
   if (native.hook === "prompt")
     return {
