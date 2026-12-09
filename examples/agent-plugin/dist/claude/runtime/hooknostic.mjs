@@ -263,66 +263,72 @@ var init_hook = __esm({
 function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
-function hasToJson(value) {
-  let prototype = value;
-  while (prototype !== null) {
-    if (Object.getOwnPropertyDescriptor(prototype, "toJSON") !== void 0)
+function inheritsToJson(prototype) {
+  const seen = /* @__PURE__ */ new Set();
+  for (let link = prototype; link !== null; link = Object.getPrototypeOf(link)) {
+    if (seen.has(link))
       return true;
-    prototype = Object.getPrototypeOf(prototype);
+    seen.add(link);
+    if (Object.getOwnPropertyDescriptor(link, "toJSON") !== void 0)
+      return true;
   }
   return false;
 }
 function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function inspect(current, path) {
-  if (hasToJson(current))
-    throw new NotJson(path);
+function inspect(current, path, stop) {
   const keys = Reflect.ownKeys(current);
+  const prototype = Object.getPrototypeOf(current);
+  if (inheritsToJson(prototype))
+    return stop(path);
   if (Array.isArray(current)) {
     const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
     if (typeof length !== "number" || keys.length !== length + 1)
-      throw new NotJson(path);
+      return stop(path);
     for (const key of keys) {
       if (key === "length")
         continue;
       if (typeof key !== "string")
-        throw new NotJson(path);
+        return stop(path);
       const index = Number(key);
       if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key)
-        throw new NotJson(path);
+        return stop(path);
     }
     const children2 = [];
     for (let index = 0; index < length; index += 1) {
       const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
       if (item === void 0)
-        throw new NotJson(`${path}[${index}]`);
+        return stop(`${path}[${index}]`);
       children2.push([String(index), item.value]);
     }
     return { array: true, prototype: null, children: children2 };
   }
+  if (!isPlainPrototype(prototype))
+    return stop(path);
   const descriptors = [];
   for (const key of keys) {
-    if (typeof key !== "string")
-      throw new NotJson(path);
+    if (typeof key !== "string" || key === "toJSON")
+      return stop(path);
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
     if (descriptor?.enumerable !== true)
-      throw new NotJson(path);
+      return stop(path);
     descriptors.push([key, descriptor]);
   }
-  const prototype = Object.getPrototypeOf(current);
-  if (!isPlainPrototype(prototype))
-    throw new NotJson(path);
   const children = [];
   for (const [key, descriptor] of descriptors) {
     const property = dataValue(descriptor);
     if (property === void 0)
-      throw new NotJson(`${path}.${key}`);
+      return stop(`${path}.${key}`);
     children.push([key, property.value]);
   }
   return { array: false, prototype, children };
 }
-function walk(value, copy) {
+function walk(value, copy, state) {
+  const stop = (path) => {
+    state.stoppedAt = path;
+    throw STOP;
+  };
   const ancestors = /* @__PURE__ */ new Set();
   const visit = (current, path) => {
     switch (typeof current) {
@@ -330,81 +336,70 @@ function walk(value, copy) {
       case "boolean":
         return current;
       case "number":
-        if (!Number.isFinite(current))
-          throw new NotJson(path);
-        return current;
+        return Number.isFinite(current) ? current : stop(path);
       case "object":
         break;
       default:
-        throw new NotJson(path);
+        return stop(path);
     }
     if (current === null)
       return null;
     if (ancestors.has(current))
-      throw new NotJson(path);
-    let inspected;
+      return stop(path);
     try {
-      inspected = inspect(current, path);
-    } catch (error2) {
-      if (error2 instanceof NotJson)
-        throw error2;
-      throw new NotJson(path);
-    }
-    ancestors.add(current);
-    const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
-    let result;
-    if (copy === void 0) {
-      for (const [key, child] of inspected.children)
-        visit(child, childPath(key));
-    } else if (inspected.array) {
-      result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
-    } else {
-      const record2 = Object.create(inspected.prototype);
-      for (const [key, child] of inspected.children) {
-        Object.defineProperty(record2, key, {
-          value: visit(child, childPath(key)),
-          writable: true,
-          enumerable: true,
-          configurable: true
-        });
+      const inspected = inspect(current, path, stop);
+      ancestors.add(current);
+      const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
+      let result;
+      if (copy === void 0) {
+        for (const [key, child] of inspected.children)
+          visit(child, childPath(key));
+      } else if (inspected.array) {
+        result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+      } else {
+        const record2 = Object.create(inspected.prototype);
+        for (const [key, child] of inspected.children) {
+          Object.defineProperty(record2, key, {
+            value: visit(child, childPath(key)),
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        }
+        result = record2;
       }
-      result = record2;
+      ancestors.delete(current);
+      return copy?.freeze === true ? Object.freeze(result) : result;
+    } catch (error2) {
+      if (error2 === STOP)
+        throw STOP;
+      return stop(path);
     }
-    ancestors.delete(current);
-    return copy?.freeze === true ? Object.freeze(result) : result;
   };
   return visit(value, "$");
 }
 function findNonJsonPath(value) {
+  const state = {};
   try {
-    walk(value, void 0);
+    walk(value, void 0, state);
     return void 0;
-  } catch (error2) {
-    if (error2 instanceof NotJson)
-      return error2.path;
-    throw error2;
+  } catch {
+    return state.stoppedAt ?? "$";
   }
 }
 function copyJsonValue(value, options) {
+  const state = {};
   try {
-    return walk(value, options);
-  } catch (error2) {
-    if (error2 instanceof NotJson) {
-      throw new TypeError(`not a JSON value at ${error2.path}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
-    }
-    throw error2;
+    return walk(value, options, state);
+  } catch {
+    throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
 }
-var NotJson;
+var STOP;
 var init_json = __esm({
   "../../packages/sdk/dist/json.js"() {
     "use strict";
-    NotJson = class {
-      path;
-      constructor(path) {
-        this.path = path;
-      }
-    };
+    STOP = new Error("not a canonical JSON value");
   }
 });
 

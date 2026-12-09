@@ -75,15 +75,19 @@ data.
 
 The check and the copy are one walk: `copyJsonValue` in the SDK shares its
 implementation with `findNonJsonPath`, the check behind the effect schema. Every object
-the copy meets passes the same rules before any value is read from it: no `toJSON` on its
-prototype chain; own keys taken with symbols included, so a symbol or non-enumerable key
-is refused rather than skipped; an array with exactly its indices, so a hole (which
-would read an inherited element) or an extra property (which JSON drops) is refused; and
-the plain-object prototype. Each element and property is then read once, from its own
-data descriptor: an accessor is refused without being called, and no Proxy `get` trap
-runs. A Proxy can still describe different values to the effect check and to the copy,
-but the copy holds only what it checked itself. A payload that breaks a rule, or a read
-that throws, is refused as HN401. The input an `updateShell` lowers to, which no effect
+the copy meets passes the same rules before any value is read from it: no `toJSON` of
+its own (refused by its key) or on its prototype chain; own keys taken with symbols
+included, so a symbol or non-enumerable key is refused rather than skipped; an array
+with exactly its indices, so a hole (which would read an inherited element) or an extra
+property (which JSON drops) is refused; and the plain-object prototype. Everything about
+an object is derived from three kinds of observation, each made once: its own keys, its
+prototype, and each own key's descriptor. Values come from those data descriptors: an
+accessor is refused without being called, and no Proxy `get` trap runs. A Proxy can
+still answer the effect check and the copy differently, but within the copy it is never
+asked twice, so the copy holds only what it checked, and the check accepts the copy. A
+payload that breaks a rule, or a trap that throws, is refused as HN401; the check never
+inspects what a trap threw, so neither it nor the copy can be made to throw anything
+else. The input an `updateShell` lowers to, which no effect
 check sees, goes through the same walk. Validation and the wire still see a JSON value:
 everything in the copy is one.
 
