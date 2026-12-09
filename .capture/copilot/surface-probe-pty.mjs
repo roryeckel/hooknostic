@@ -2,7 +2,8 @@
 // Interactive (TUI) half of surface-probe.mjs, under node-pty with an
 // @xterm/headless screen, against the same loopback model and isolation.
 //
-//   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs progress
+//   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs progress [exec|exec-crlf|exec-noprogress|shell]
+//   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs session-end
 //
 // progress: sessionStart, preToolUse, subagentStop and agentStop hooks each
 // print a kept and a temporary {"type":"progress"} line, hold their final
@@ -225,7 +226,74 @@ async function progress([form = "exec"] = []) {
   }
 }
 
-const MODES = { progress };
+/**
+ * `session-end`: does sessionEnd fire for a TUI session closed with /exit
+ * before its first prompt (changelog 1.0.115 says no longer), and for one
+ * closed after a prompt (the control)?
+ */
+async function sessionEnd() {
+  const summary = {};
+  for (const variant of ["no-prompt", "one-prompt"]) {
+    let hooks;
+    const paths = prepareProject(`pty-session-end-${variant}`, {
+      hooks: ({ root }) => {
+        hooks = answering(root, { sessionStart: { lines: [{}] }, sessionEnd: { lines: [{}] } });
+        return { sessionStart: [hooks.entry("sessionStart")], sessionEnd: [hooks.entry("sessionEnd")] };
+      },
+    });
+    const playback = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
+    const terminal = screen();
+    let exited = false;
+    const child = pty.spawn(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
+      name: "xterm-256color",
+      cols: COLS,
+      rows: ROWS,
+      cwd: paths.project,
+      env: { ...copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5" }), TERM: "xterm-256color" },
+    });
+    child.onData((data) => void terminal.write(data));
+    child.onExit(() => {
+      exited = true;
+    });
+    try {
+      await waitFor(() => terminal.text(), promptReady, 120_000, "main prompt");
+      await sleep(1500);
+      if (variant === "one-prompt") {
+        child.write("Reply with the word ready.");
+        await sleep(400);
+        child.write("\r");
+        await waitFor(() => playback.requests.length, (count) => count > 0, 60_000, "model request");
+        await sleep(3000);
+      }
+      child.write("/exit");
+      await sleep(400);
+      child.write("\r");
+      await waitFor(() => exited, (done) => done, 30_000, "exit");
+      // sessionEnd may be dispatched as the process winds down.
+      await sleep(3000);
+    } finally {
+      if (!exited) {
+        try {
+          child.kill();
+        } catch {
+          // ConPTY teardown is best effort.
+        }
+      }
+      await playback.close();
+    }
+    const records = hooks.read();
+    summary[variant] = {
+      exited,
+      requests: playback.requests.length,
+      fired: records.map((record) => record.label),
+      sessionEndReason: records.find((record) => record.label === "sessionEnd")?.received?.reason ?? null,
+    };
+    console.log(`[pty session-end ${variant}] exited=${exited} requests=${playback.requests.length} fired=${summary[variant].fired.join(",") || "none"} reason=${summary[variant].sessionEndReason}`);
+  }
+  save("pty-session-end", "summary.json", { build: BUILD, summary });
+}
+
+const MODES = { progress, "session-end": sessionEnd };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);

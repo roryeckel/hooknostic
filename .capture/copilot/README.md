@@ -125,7 +125,8 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
   mode per question ([Re-probe on 1.0.123](#re-probe-on-10123)); its
   `promote` mode writes the reviewed 1.0.123 fixtures, redacted the same way,
   without touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
-  (node-pty, an `@xterm/headless` screen sampled while hooks run).
+  (node-pty, an `@xterm/headless` screen sampled while hooks run; modes
+  `progress` and `session-end`).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -133,7 +134,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | Question | Observation on 1.0.101 | Consequence |
 | --- | --- | --- |
 | Where do repository hooks live? | `.github/hooks/*.json`, `{version: 1, hooks: {...}}`; loaded at CLI start. User hooks are `$COPILOT_HOME/hooks/*.json`. | Project integration writes one whole file at `.github/hooks/hooknostic.json`. |
-| Are repository hooks gated? | Without `--trust-folder` (or `COPILOT_ALLOW_ALL=true`) they silently do not run: same project, same prompt, zero payloads. | Documented human prerequisite. |
+| Are repository hooks gated? | Without `--trust-folder` (or `COPILOT_ALLOW_ALL=true`) they silently do not run: same project, same prompt, zero payloads. On 1.0.123 a `--plugin-dir` hook runs untrusted while the repository hook still does not ([Lifecycle and trust notes](#lifecycle-and-trust-notes-trust-surface-probe-ptymjs-session-end-subagent-response)). | Documented human prerequisite, for project delivery. |
 | Which directory do they load from? | A session started in `nested/` loaded only `nested/.github/hooks`, not the repo root's file. A linked worktree loaded the worktree's own file. | Project guidance: start Copilot at the project root. No `rootCheckoutProjectPaths` quirk. |
 | CamelCase vs PascalCase events | Configuring `sessionStart` and `SessionStart` for one event fires both entries. CamelCase payloads use `sessionId`/`toolName`/`toolArgs`; PascalCase payloads state `hook_event_name` and use `session_id`/`tool_name`/`tool_input`. | Decoder accepts both. Generation uses camelCase, which keeps `powershell` beside `bash`. |
 | Does a camelCase payload name its event? | No `hook_event_name`; `permissionRequest` uniquely carries `hookName: "permissionRequest"`; `notification` carries `hook_event_name: "Notification"`. | The generated entry passes its native event as argv[1] (the shim's `process.argv[2]`), and decode treats it as a hint. `raw` is untouched. |
@@ -611,6 +612,35 @@ project and temp when the user turns the sandbox on; Hooknostic surfaces
 (from `COPILOT_PLUGIN_DATA`) would be a proposal of its own. Copied installs
 (`installed-plugin-probe.mjs`) and Linux were not re-probed.
 
+### Lifecycle and trust notes (`trust`, `surface-probe-pty.mjs session-end`, `subagent-response`)
+
+Three changelog claims, each checked on 1.0.123 by effect, and one documented
+policy that was not:
+
+- **Plugin hooks in an untrusted folder** (changelog 1.0.119). A repository
+  `sessionStart` hook and a `--plugin-dir` one, run once with `--trust-folder`
+  and `COPILOT_ALLOW_ALL=true`, once with neither (`COPILOT_ALLOW_ALL=1`
+  approves tools without trusting the folder): trusted, both ran; untrusted,
+  only the plugin's did. Trust stays a prerequisite of project delivery only;
+  `docs/installing-artifacts.md` says so.
+- **`sessionEnd` before the first prompt** (changelog 1.0.115). A TUI session
+  closed with `/exit` before any prompt fired neither `sessionStart` nor
+  `sessionEnd`; a control that sent one prompt fired both, `reason:
+  "user_exit"`. The pair stays balanced; the `session.end.observe` rationale
+  says so.
+- **`subagentStop` `modifiedResponse`** (hooks reference only). A hook
+  answering `{modifiedResponse: <marker>}` replaced the subagent's own text in
+  the task result the parent's next request carried; the original was absent
+  from it, and `-p` printed the replacement. No capability id names a
+  subagent-result rewrite, so this stays evidence for a proposal.
+- **Enterprise policy.** The hooks reference documents
+  `strictPluginOnlyCustomization` (blocks standalone user and repository
+  hooks; the 2026-11-16 changelog extends it to skills, custom agents, MCP
+  servers and extensions) and `allowManagedHooksOnly` (only managed hooks and
+  hooks of plugins managed settings require). Probing them needs managed
+  settings, so they are recorded as doc-derived prerequisites in
+  `docs/installing-artifacts.md` and `docs/project-integration.md`.
+
 ## Declined events
 
 - `errorOccurred` and `userPromptTransformed` are captured and declined: no
@@ -627,3 +657,8 @@ project and temp when the user turns the sandbox on; Hooknostic surfaces
 - Any host without a native platform package.
 - The `permission_prompt`, `elicitation_dialog` and `shell_detached_completed`
   notification types; the event is declined whatever its type.
+- From the 1.0.123 re-probe: why a custom agent's frontmatter `Stop` hook did
+  not run for it as a `-p` subagent; prompt hooks on a message steered into a
+  running turn (changelog 1.0.115); progress lines, the sandbox and the
+  Claude-settings exclusion on Linux; enterprise managed settings; and the
+  first build that states `toolCallId`, which the decoder does not read yet.

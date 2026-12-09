@@ -20,7 +20,9 @@
 //                           without modifiedPrompt, and two hooks' context
 //   subagent-stop [scope]   how many consecutive subagentStop blocks run, for a
 //                           session-scoped hook and a custom agent's own Stop
+//   subagent-response       subagentStop modifiedResponse: does the parent see it
 //   plugin-env [plain|sandbox]  a --plugin-dir hook's environment and writes
+//   trust                   repository and --plugin-dir hooks in an untrusted folder
 //   promote                 reviewed captures -> fixtures/copilot/1.0
 //
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
@@ -779,6 +781,40 @@ async function subagentStop(argv) {
   save("subagent-stop", "summary.json", { build: BUILD, nonce: NONCE, summary });
 }
 
+// ---------------------------------------------------------------- subagent-response
+
+/** subagentStop {modifiedResponse}: does the parent's next request carry it instead of the subagent's text? */
+async function subagentResponse() {
+  let hooks;
+  const marker = `HKN-MODRESP-${NONCE}`;
+  const paths = prepareProject("subresp", {
+    hooks: ({ root }) => {
+      hooks = answering(root, { subagentStop: { lines: [{ modifiedResponse: marker }] } });
+      return { subagentStop: [hooks.entry("subagentStop")] };
+    },
+  });
+  const script = [
+    SUBAGENT_SCRIPT[0],
+    { kind: "text", text: `subagent original ${NONCE}` },
+    { kind: "text", text: "done" },
+  ];
+  const run = await headless(paths, { script, modelId: "claude-sonnet-4.5" });
+  const parentAfter = run.requests.slice(2);
+  const summary = {
+    exit: run.result.code,
+    fired: hooks.read().map((record) => record.label),
+    response: hooks.read()[0]?.received?.response ?? null,
+    modified: surfaces(marker, { ...run.result, home: paths.home, requests: run.requests }),
+    originalInParentRequest: parentAfter.some((request) => JSON.stringify(request).includes(`subagent original ${NONCE}`)),
+    modifiedInParentRequest: parentAfter.some((request) => JSON.stringify(request).includes(marker)),
+  };
+  save("subagent-response", "summary.json", { build: BUILD, nonce: NONCE, summary });
+  save("subagent-response", "requests.json", run.requests);
+  console.log(
+    `[subagent-response] exit=${run.result.code} fired=${summary.fired.join(",")} modified=${brief(summary.modified)} parentSeesOriginal=${summary.originalInParentRequest} parentSeesModified=${summary.modifiedInParentRequest}`,
+  );
+}
+
 // ---------------------------------------------------------------- plugin-env
 
 const PLUGIN_ENV_NAMES = [
@@ -893,6 +929,53 @@ process.stdout.write(JSON.stringify(process.argv[2] === "sessionStart" ? { addit
   save("plugin-env", "summary.json", { build: BUILD, nonce: NONCE, summary });
 }
 
+// ---------------------------------------------------------------- trust
+
+/**
+ * Which hook sources run in an untrusted folder: a repository hook and a
+ * --plugin-dir hook on sessionStart, with and without folder trust. Untrusted
+ * runs pass neither --trust-folder nor COPILOT_ALLOW_ALL=true (the variable is
+ * set to "1", which approves tools without trusting the folder).
+ */
+async function trust() {
+  const summary = {};
+  for (const trusted of [true, false]) {
+    let hooks;
+    const paths = prepareProject(`trust-${trusted ? "trusted" : "untrusted"}`, {
+      hooks: ({ root }) => {
+        hooks = answering(root, { repo: { lines: [{}] }, plugin: { lines: [{}] } });
+        return { sessionStart: [hooks.entry("repo")] };
+      },
+    });
+    const plugin = join(paths.root, "plugin");
+    mkdirSync(join(plugin, "com.github.copilot", "hooks"), { recursive: true });
+    writeFileSync(
+      join(plugin, "plugin.json"),
+      JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "hkn-trust-probe", version: "1.0.0", description: "Probe" }),
+    );
+    writeFileSync(join(plugin, "com.github.copilot", "hooks", "hooks.json"), JSON.stringify({ version: 1, hooks: { sessionStart: [hooks.entry("plugin")] } }));
+    const playback = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
+    let result;
+    try {
+      result = await runProcess(
+        BIN,
+        [...(trusted ? ["--trust-folder"] : []), "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "--plugin-dir", plugin, "-p", "Reply ready."],
+        {
+          cwd: paths.project,
+          timeoutMs: 180_000,
+          env: copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5", extra: { COPILOT_ALLOW_ALL: trusted ? "true" : "1" } }),
+        },
+      );
+    } finally {
+      await playback.close();
+    }
+    const fired = hooks.read().map((record) => record.label);
+    summary[trusted ? "trusted" : "untrusted"] = { exit: result.code, fired, tail: (result.stdout + result.stderr).slice(-1200) };
+    console.log(`[trust ${trusted ? "trusted" : "untrusted"}] exit=${result.code} fired=${fired.join(",") || "none"}`);
+  }
+  save("trust", "summary.json", { build: BUILD, summary });
+}
+
 // ---------------------------------------------------------------- promote
 
 /** The account segment to redact, and nothing else about a path (as make-fixtures.mjs). */
@@ -945,7 +1028,9 @@ const MODES = {
   progress,
   "prompt-context": promptContext,
   "subagent-stop": subagentStop,
+  "subagent-response": subagentResponse,
   "plugin-env": pluginEnv,
+  trust,
   promote,
 };
 

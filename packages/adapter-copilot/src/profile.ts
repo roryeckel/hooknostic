@@ -228,6 +228,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: "A --plugin-dir hook in the generated form (exec node, ${PLUGIN_ROOT}/runtime/<script>) on Windows: its environment carried COPILOT_PLUGIN_ROOT, PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT, COPILOT_PLUGIN_DATA and CLAUDE_PLUGIN_DATA (the plugin-data directory), COPILOT_PROJECT_DIR, COPILOT_HOOK_DIR and COPILOT_HOOK_DEPTH, but no bare PLUGIN_DATA, and it ran in the plugin root. Unsandboxed it could write anywhere; with --sandbox it could write the data directory, the project and the temp directory, and got EPERM in the plugin root and outside them.",
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: "Lifecycle and trust over the loopback model: without --trust-folder or COPILOT_ALLOW_ALL=true a --plugin-dir sessionStart hook ran and a repository one did not, trusted both ran; a TUI session closed with /exit before its first prompt fired neither sessionStart nor sessionEnd, one closed after a prompt fired both (reason user_exit); subagentStop modifiedResponse replaced the text the parent's next request carried as the task result.",
+  },
 ];
 
 /**
@@ -283,7 +290,11 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
       rationale: `No user-only channel a generated hook can use at session start: a sessionStart systemMessage is dropped at parse, headless and in the TUI, additionalContext reaches the model, and a type:"prompt" entry is an auto-submitted user turn the model answers. ${PROGRESS_NOTICE}`,
     },
 
-    "session.end.observe": { level: "exact" },
+    "session.end.observe": {
+      level: "exact",
+      rationale:
+        "Fires as a session closes, with its reason. A TUI session closed before its first prompt fires neither sessionStart nor sessionEnd (1.0.123, as the 1.0.115 changelog says), so the two stay paired; one closed after a prompt fired both, reason user_exit.",
+    },
 
     "context.compact.before.observe": {
       level: "exact",
