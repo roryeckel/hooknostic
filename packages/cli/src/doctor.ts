@@ -3,7 +3,14 @@ import { delimiter, dirname, isAbsolute, relative, resolve, sep } from "node:pat
 
 import semver from "semver";
 
-import type { AdapterRegistry, Diagnostic, McpServerCommand, ProjectSdkRelease } from "@hooknostic/core";
+import type {
+  AdapterRegistry,
+  Diagnostic,
+  HarnessAdapter,
+  HarnessMetadata,
+  McpServerCommand,
+  ProjectSdkRelease,
+} from "@hooknostic/core";
 import {
   buildProject,
   formatDiagnostics,
@@ -101,6 +108,36 @@ interface DoctorEntry {
   status:
     "ok" | "outside-recommended" | "newer-than-validated" | "outside-validated" | "not-detected" | "unknown-version";
   detail?: string;
+  /**
+   * A newer family of the same adapter that the installed build belongs to,
+   * when a configured target is pinned to an older one. Additive, so
+   * schemaVersion stays 2.
+   */
+  installedFamily?: { displayName: string; recommendedRange: string };
+}
+
+/**
+ * The family of `adapter`'s registered adapter that `version` belongs to, when
+ * it is not `adapter`'s own: a target configured for one family meeting a
+ * binary of another. Undefined for a single-family adapter, or a version no
+ * family covers.
+ */
+function otherInstalledFamily(
+  registry: AdapterRegistry,
+  adapter: HarnessAdapter,
+  version: string,
+): HarnessMetadata | undefined {
+  const registered = registeredAdapter(registry, adapter.id);
+  if (registered?.harnessFamilies === undefined) return undefined;
+  const family = resolveTargetAdapter(registered, {
+    id: adapter.id,
+    version,
+    delivery: "project",
+    output: ".",
+  }).adapter;
+  return family !== undefined && family.harness.displayName !== adapter.harness.displayName
+    ? family.harness
+    : undefined;
 }
 
 /** `path` relative to the current directory when it is inside it, else absolute. */
@@ -274,12 +311,26 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       // own advisory, distinct from outside-validated.
       status = "outside-recommended";
     }
+    // Only a newer family: the evidence is that V1 plugins do not run in V2
+    // (docs/opencode-families.md); the reverse has not been established.
+    const installedFamily =
+      status === "newer-than-validated"
+        ? otherInstalledFamily(options.registry, adapter, detection.version)
+        : undefined;
     entries.push({
       ...base,
       installed: true,
       version: detection.version,
       status,
       ...(detection.detail !== undefined ? { detail: detection.detail } : {}),
+      ...(installedFamily !== undefined
+        ? {
+            installedFamily: {
+              displayName: installedFamily.displayName,
+              recommendedRange: installedFamily.recommendedRange,
+            },
+          }
+        : {}),
     });
   }
 
@@ -398,16 +449,23 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           `${entry.newestValidated.method} ${entry.newestValidated.date}); behavior may ` +
           `have drifted since — see docs/harness-support.md`
         : "";
+    // OpenCode, the only multi-family adapter, says in its migration guide that
+    // V1 plugin implementations do not run in V2 (docs/opencode-families.md).
+    const family = entry.installedFamily;
     options.io.stdout(
       `${marker}  ${entry.adapter}  ${version}  (recommended: ${entry.recommendedRange}; ` +
         `validated: ${entry.validatedRanges.join(", ")})${
-          entry.status === "newer-than-validated"
-            ? " — newer than the adapter's validated range; capability data may be stale"
-            : entry.status === "outside-validated"
-              ? " — outside the adapter's validated range"
-              : entry.status === "outside-recommended"
-                ? " — validated, but outside the recommended target range (docs/harness-support.md)"
-                : drift
+          family !== undefined
+            ? ` — this build belongs to ${family.displayName}, and an artifact built for this target's range ` +
+              `does not run on it; target ${family.displayName} (${family.recommendedRange}) instead ` +
+              `(docs/harness-support.md)`
+            : entry.status === "newer-than-validated"
+              ? " — newer than the adapter's validated range; capability data may be stale"
+              : entry.status === "outside-validated"
+                ? " — outside the adapter's validated range"
+                : entry.status === "outside-recommended"
+                  ? " — validated, but outside the recommended target range (docs/harness-support.md)"
+                  : drift
         }`,
     );
   }

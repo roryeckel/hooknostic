@@ -4183,7 +4183,8 @@ scenarioDrive(
     }
     if (adapter!.id === "opencode") {
       // Captured live on 1.18.25 (.capture/opencode-permission): the
-      // permission.ask callback never fires (upstream #9229); the ask
+      // permission.ask callback never fires (upstream #7006, closed for 1.x as
+      // "The 1.x permission.ask hook still doesn't fire"); the ask
       // surfaces as the permission.asked bus event and the deny is delivered
       // via the client reply API. The bus fires whether or not a terminal is
       // attached, so the serve lane drives it headlessly: bash:ask makes the

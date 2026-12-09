@@ -18,7 +18,8 @@ the harness then executes.
   observes (`tool.execute.before/after`, `chat.message`,
   `experimental.session.compacting`, the generic `event` bus) plus the
   never-fires `permission.ask` channel as negative evidence (captured:
-  `.capture/opencode-permission`, upstream anomalyco/opencode #9229).
+  `.capture/opencode-permission`, upstream anomalyco/opencode #7006, closed
+  on 2026-10-01 with "The 1.x `permission.ask` hook still doesn't fire").
   Envelope matches the fixtures' invocation shape
   (`{ hook, directory, input, output }`, `fixtures/opencode/1.18/README.md`).
 - `captured/` (created at runtime, gitignored via `.capture/*/captured/`) —

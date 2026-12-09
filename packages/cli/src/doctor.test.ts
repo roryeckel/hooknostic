@@ -87,6 +87,7 @@ describe("doctor version comparison", () => {
       status: "ok",
       recommendedRange,
     });
+    expect(report.harnesses[0]).not.toHaveProperty("installedFamily");
     expect(detect).toHaveBeenCalledOnce();
   });
 
@@ -121,8 +122,49 @@ describe("doctor version comparison", () => {
         recommendedRange: opencodeHarness.recommendedRange,
         version: opencodeV2Harness.referenceVersion,
         status: "newer-than-validated",
+        installedFamily: {
+          displayName: opencodeV2Harness.displayName,
+          recommendedRange: opencodeV2Harness.recommendedRange,
+        },
       });
       expect(detect).toHaveBeenCalledOnce();
+
+      // The text names the family the binary belongs to and the range to
+      // target, rather than calling a v2 binary merely newer than v1.
+      const text = fakeIO();
+      await runDoctor({ config: configPath, registry: { opencode: { ...opencodeAdapter(), detect } }, io: text.io });
+      const line = text.out.find((entry) => entry.includes(opencodeV2Harness.referenceVersion))!;
+      expect(line).toContain(
+        `this build belongs to ${opencodeV2Harness.displayName}, and an artifact built for this target's range does not run on it`,
+      );
+      expect(line).toContain(`target ${opencodeV2Harness.displayName} (${opencodeV2Harness.recommendedRange}) instead`);
+      expect(line).not.toContain("capability data may be stale");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("claims no family mismatch for a configured v2 target on a v1 binary", async () => {
+    // Only V1-plugins-on-V2 is established, so an older binary keeps the
+    // plain outside-validated report.
+    const root = await mkdtemp(join(tmpdir(), "hooknostic-doctor-opencode-older-"));
+    try {
+      const configPath = join(root, "hooknostic.config.ts");
+      await writeFile(join(root, "hooks.ts"), 'export default { name: "doctor-family", hooks: [] };');
+      await writeFile(
+        configPath,
+        `export default { entry: "./hooks.ts", targets: { current: { adapter: "opencode", version: ${JSON.stringify(opencodeV2Harness.recommendedRange)}, delivery: "package", output: "dist" } } };`,
+      );
+      const detect = vi.fn(async () => ({ installed: true, version: opencodeHarness.referenceVersion }));
+      const { io, out } = fakeIO();
+      await runDoctor({ config: configPath, json: true, registry: { opencode: { ...opencodeAdapter(), detect } }, io });
+      const report = JSON.parse(out.join(""));
+      expect(report.harnesses[0]).toMatchObject({
+        recommendedRange: opencodeV2Harness.recommendedRange,
+        version: opencodeHarness.referenceVersion,
+        status: "outside-validated",
+      });
+      expect(report.harnesses[0]).not.toHaveProperty("installedFamily");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -9,6 +9,24 @@ family. Supported ranges and exact capture baselines are generated in
 [Harness support](harness-support.md). V2's npm package is `@opencode/cli`;
 v1's is `opencode-ai`.
 
+OpenCode 2 is the current upstream release. The 1.x line still ships
+releases, but stays on 1.x: from 1.19.2 its update checks follow only
+`opencode-ai`'s latest version, so a 1.x install is never offered a 2.x
+build as a regular update, and moving to 2 is an explicit choice through
+`/update` or `opencode upgrade --major`
+([changelog](https://opencode.ai/changelog/v1.19.3)). From 1.19.6 the desktop
+app also offers the upgrade to 2.0, which installs only when the user chooses
+([release notes](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)).
+Upstream says V1 plugin implementations do not run in V2
+([migration guide](https://opencode.ai/docs/migrate-v1)), so a v1 artifact
+stops working when its user upgrades: build a v2 target for them. With a
+configuration, `hooknostic doctor` reports a v1 target whose installed
+OpenCode is 2.x as a build of OpenCode v2 that the target's artifact does not
+run on, with the v2 range to target (`installedFamily` in `--json`). The v1
+plugin documentation moved to
+[opencode.ai/v1/docs/plugins](https://opencode.ai/v1/docs/plugins/);
+`opencode.ai/docs/plugins` now documents v2.
+
 One output targets one family. To produce both, configure two named targets
 with `adapter: "opencode"`, each using that family's supported range and a
 distinct output directory. A range spanning both families is rejected with
