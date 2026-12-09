@@ -1,6 +1,6 @@
 # Decision 0044 — A portable `turn.interrupt` event
 
-**Status:** Proposed — 2026-12-09, revised twice the same day after independent review. Not
+**Status:** Proposed — 2026-12-09, revised three times the same day after independent review. Not
 accepted, and nothing in it is implemented.
 **Builds on:** ADR-0001 (capabilities are separate from events), ADR-0016 (the
 precedent for a new portable event, and design §6.1's two-harness rule), ADR-0010
@@ -86,7 +86,8 @@ What does **not** carry across:
   message in its TUI, and the bus-based harnesses only observe.
 - **Subagents and exit.** Claude covers the main conversation only and not exit; Codex
   skips subagent sessions. OpenCode v2 reports a child session's interruption as it does
-  the parent's, and its `shutdown` reason may also mean a server stopping.
+  the parent's. Whether it also reports a server's exit as an interrupted execution is
+  not known: `shutdown` was captured only for a user's permission decline.
 
 ## What counts as an interrupted turn
 
@@ -152,12 +153,13 @@ What each harness then does against the definition:
   - for Codex's interrupted standalone compaction, whose `turn_id` has no
     `prompt.before` to match;
   - for a turn with a prompt steered into it, on any harness (not captured);
-  - on OpenCode v2 beyond what `turn.stop` gets. The id is the same emulated
-    enrichment, so it is missing where that field's rationale says so, and wrong in the
-    case it records: after a plugin reload that adds the first subscribing hook, a
-    prompt steered into an execution the old instance never tracked can lend its id to
-    a later execution (`packages/adapter-opencode/src/v2/profile.ts`,
-    `turn.stop.correlation.turnId`);
+  - on OpenCode v2 beyond what `turn.stop` gets. The id is the same enrichment, so it
+    is missing where that field's rationale says so, and wrong in the case it records:
+    after a plugin reload that adds the first subscribing hook, a prompt steered into an
+    execution the old instance never tracked can lend its id to a later execution
+    (`packages/adapter-opencode/src/v2/profile.ts`, `turn.stop.correlation.turnId`).
+    The adapter does not omit the id there, so the field is rated `approximate`
+    (below);
   - on pi, where it is absent.
 - **No cause.** A missing cause does not lower `turn.interrupt.observe`: under ADR-0027
   a field is rated on its own, so `turn.interrupt.reason` absent on Codex is an HN108
@@ -171,7 +173,11 @@ What each harness then does against the definition:
      (Claude's `reason`, OpenCode v2's `reason`), as `session.end.reason` is today;
    - `turn.interrupt.correlation.turnId`: Codex `turn_id` and Claude `prompt_id`,
      exact, with the join promised only where it is established (above); OpenCode v2
-     emulated, with `turn.stop`'s limits; pi absent.
+     `approximate`, because the adapter can report a known-wrong id after a reload
+     rather than omit it (`emulated` only if the implementation omits the id in that
+     case); pi absent. `turn.stop.correlation.turnId` on OpenCode v2 is rated
+     `emulated` today with the same case recorded in its rationale; whether it should
+     be `approximate` too is outside this record, and is noted for the owner.
 
    No normalized "who" field: only one harness states it (open decision 4).
 2. **Capabilities: `turn.interrupt.observe` only**, with no `block`, `prevent` or
@@ -184,7 +190,7 @@ What each harness then does against the definition:
    | --- | --- | --- |
    | Claude Code | `exact` from 2.1.337 (live), **pending** the `/compact` and backoff probes above; 2.1.335 and 2.1.336 by changelog, to be probed before the split moves down | if a probe shows the hook firing outside the definition, the cell drops to `approximate` |
    | Codex | `approximate` from 0.175.0 (live); 0.150.0 by source, to be probed | also fires for an interrupted standalone compaction, indistinguishable in the payload. The native cap is 3 s, so the default 5 s handler budget cannot build (below) |
-   | OpenCode v2 | `approximate` | `shutdown` named a user's permission decline before 2.4.5 and may also be a server shutting down, which is exit and outside the definition. Top-level sessions only, as on Claude and Codex. Asynchronous, which the event allows |
+   | OpenCode v2 | `approximate`, **provisional** | its one reason is unproven: that a server's exit, which is outside the definition, also ends an execution as interrupted. `shutdown` was captured only for a user's permission decline (2.0.17 and 2.4.4; the `execution-interrupted` fixture is that decline), and no server exit was captured or read in source. A probe of a server exit with an execution running settles it: if it emits the event, `approximate` stands; if not, the cell is rated as pi's is, pending the same kinds of probe. Top-level sessions only, as on Claude and Codex. Asynchronous, which the event allows |
    | OpenCode v1 | not rated | a separate decision, after the probe above |
    | pi | `unsupported` below 1.3.0, the first build probed with `aborted` (0.84.4 has none); `exact` from 1.3.0 (live on 1.3.0 and 1.8.0), **pending** the TUI backoff and compaction probes above | TUI Esc and RPC aborts captured. As for Claude Code, a probe showing the flag outside the definition drops the cell to `approximate` |
    | Copilot | `unsupported` | no hook sees an interrupt |
@@ -255,8 +261,9 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
      builds below their floors. The fix is to exclude that target from the hook
      (`targets: { exclude: [...] }`) or drop it from the build.
    - **HN201, observation below the minimum**: on each target the hook keeps where
-     `turn.interrupt.observe` is `approximate` in the table above (Codex and OpenCode v2,
-     and Claude Code or pi too if a pending probe drops their cell), below the default
+     `turn.interrupt.observe` is `approximate` in the table above (Codex; OpenCode v2 while
+     its provisional rating stands; Claude Code or pi too if a pending probe drops their
+     cell), below the default
      `compatibility.minimum` of `emulated`.
      The fix is to opt into approximate fidelity there,
      `targets.<id>.compatibility: { minimum: "approximate" }`, or to downgrade the
@@ -328,6 +335,7 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
   `rpc-retry-abort` on 0.84.4, 1.3.0 and 1.8.0); `packages/adapter-pi/src/apply.ts`.
 - Copilot CLI: the hooks reference (fetched 2026-12-09); `.capture/interrupt`.
 - Process: `CONTRIBUTING.md` asks for an issue before a change to the portable
-  vocabulary. The owner directed this proposal, and for a docs-only Proposed record
-  its pull request is where the evidence and scope are discussed, so no separate issue
-  precedes it. Implementing it is a later change, under the usual process.
+  vocabulary. This record was written at the maintainer's direction: on 2026-12-08 the
+  maintainer explicitly asked for a Proposed ADR on a portable interrupt event. Its
+  pull request therefore carries the discussion of evidence and scope that such an
+  issue would hold.

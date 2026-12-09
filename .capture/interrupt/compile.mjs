@@ -8,11 +8,13 @@
 //   node .capture/interrupt/compile.mjs [--account <name> ...]
 //
 // Redaction does not depend on the machine running the reducer. The account
-// names come from the capture itself: every Windows home path it holds
-// (`X:\Users\<name>\...`, raw or JSON-escaped), plus any `--account` given.
-// Only two shapes are rewritten: that path segment, and the project slug Claude
-// Code derives from a path (`X--Users-<name>-...`). Text elsewhere that happens
-// to contain the same letters is left alone.
+// names come from the capture itself, plus any `--account` given: every string
+// that begins with a Windows home path (`X:\Users\<name>\...`, a payload's cwd
+// or transcript path) names one, and the name runs to the next separator, so
+// it may hold spaces, dots or apostrophes. Only two shapes are rewritten: that
+// path segment, and the project slug Claude Code derives from a path
+// (`X--Users-<name>-...`, every character but letters and digits made `-`).
+// Text elsewhere that happens to contain the same letters is left alone.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,28 +23,44 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const CAPTURED = join(HERE, "captured");
 const argv = process.argv.slice(2);
 const explicitAccounts = argv.flatMap((arg, index) => (argv[index - 1] === "--account" ? [arg] : []));
-/** A Windows home path's account segment: separator, `Users`, separator, name. */
-const HOME_SEGMENT = /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))([^\\/"'\s]+)/g;
+const SEP = String.raw`(?:\\|/)`;
+/** Characters a Windows account folder cannot hold, and line ends. */
+const NAME_CHAR = String.raw`[^\\/:*?"<>|\r\n]`;
+const HOME = String.raw`[A-Za-z]:${SEP}Users${SEP}`;
+/** A string that begins with a home path: its account segment, up to a separator or the end. */
+const LEADING_HOME = new RegExp(String.raw`^${HOME}(${NAME_CHAR}+?)(?:${SEP}|$)`);
+/** Any other home path whose account segment a separator closes: the fallback. */
+const CLOSED_HOME = new RegExp(String.raw`(${HOME})(${NAME_CHAR}+?)(?=${SEP})`, "g");
 const KEEP = new Set(["user", "public", "default", "all users"]);
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The account names in a capture's own home paths, and any given explicitly. */
-function accountsOf(rawText) {
+/** The account names in the home paths a capture's strings begin with, and any given explicitly. */
+function accountsOf(summary) {
   const found = new Set(explicitAccounts);
-  for (const match of rawText.matchAll(HOME_SEGMENT)) {
-    if (!KEEP.has(match[2].toLowerCase())) found.add(match[2]);
-  }
-  return [...found];
+  const walk = (value) => {
+    if (typeof value === "string") {
+      const name = LEADING_HOME.exec(value)?.[1];
+      if (name !== undefined && !KEEP.has(name.toLowerCase())) found.add(name);
+    } else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(summary);
+  // Longest first, so "Two Words" wins over an account named "Two".
+  return [...found].sort((a, b) => b.length - a.length);
 }
 
 /** A redactor for one capture: home-path segments, and the slugs derived from them. */
 function redactorFor(accounts) {
+  const names = accounts.map(escapeRegExp);
+  const KNOWN = names.length > 0 ? new RegExp(String.raw`(${HOME})(?:${names.join("|")})(?![A-Za-z0-9])`, "g") : null;
   // Claude's slug replaces every character but letters and digits with "-".
   const slugs = accounts.map((name) => escapeRegExp(name.replace(/[^A-Za-z0-9]/g, "-")));
   const SLUG = slugs.length > 0 ? new RegExp(`([A-Za-z])--Users-(?:${slugs.join("|")})(?=-|$)`, "g") : null;
   const redact = (text) => {
-    const paths = String(text).replace(HOME_SEGMENT, "$1user");
-    return SLUG ? paths.replace(SLUG, "$1--Users-user") : paths;
+    let out = String(text);
+    if (KNOWN) out = out.replace(KNOWN, "$1user");
+    out = out.replace(CLOSED_HOME, (whole, home, name) => (KEEP.has(name.toLowerCase()) ? whole : `${home}user`));
+    return SLUG ? out.replace(SLUG, "$1--Users-user") : out;
   };
   const deep = (value) => {
     if (typeof value === "string") return redact(value);
@@ -107,7 +125,7 @@ for (const harness of readdirSync(CAPTURED)) {
     if (!existsSync(path)) continue;
     const raw = readFileSync(path, "utf8");
     const summary = JSON.parse(raw);
-    const redactor = redactorFor(accountsOf(raw));
+    const redactor = redactorFor(accountsOf(summary));
     const cases = summary.cases ?? summary.processes.flatMap((p) => p.cases.map((c) => ({ ...c, process: p.process })));
     // A captured directory named before copilot-pty.mjs normalized its version.
     const clean = version.replace(/[^0-9.]+$|\.+$/g, "");

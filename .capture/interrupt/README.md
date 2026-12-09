@@ -20,6 +20,7 @@ HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs
 node .capture/interrupt/codex-pty.mjs --bin <codex.exe>
 node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe>
 node .capture/interrupt/compile.mjs [--account <name> ...]
+node .capture/interrupt/check-redaction.mjs
 ```
 
 `lib.mjs` puts a proxy in front of the playback model. An agent-turn request
@@ -43,14 +44,21 @@ sent the key. The Codex drive did; the Claude and Copilot drives did not in
 the runs recorded here, and record it from now on.
 
 Redaction does not depend on the machine running `compile.mjs`. The account
-names come from the capture itself: every Windows home path in it
-(`X:\Users\<name>\...`, raw or JSON-escaped), plus any `--account` given. Only
-two shapes are rewritten: that path segment, and the project slug Claude Code
-derives from a path (`X--Users-<name>-...`, every character but letters and
-digits made `-`). Text elsewhere that contains the same letters is left as it
-is. Reducing a copy of the raw captures with the account renamed (a name with
-a `.` in it, so its slug differs from its path segment) gave byte-identical
-observations.
+names come from the capture itself, plus any `--account` given: every string
+that begins with a Windows home path (`X:\Users\<name>\...`, such as a
+payload's cwd) names one, and the name runs to the next separator, so it may
+hold spaces, dots or apostrophes. Only two shapes are rewritten: that path
+segment wherever it appears, and the project slug Claude Code derives from a
+path (`X--Users-<name>-...`, every character but letters and digits made `-`).
+A home path whose segment a separator closes is redacted even if its name was
+not derived. Text elsewhere that contains the same letters is left as it is.
+
+`check-redaction.mjs` holds the reducer to that. It reduces temporary copies
+of the raw captures with the account renamed to `Jane.Doe`, `Two Words` and
+`Ann O'Brien`, each with and without `--account`, and requires observations
+byte-identical to the committed ones, with a plain mention of the name kept
+and the path and slug beside it redacted. It passes; the previous reducer,
+which stopped a name at a space or an apostrophe, failed 16 of its checks.
 
 ## Observed
 
