@@ -1,14 +1,17 @@
-// Issue writer for the harness-watch surface lane (the report-surface job).
+// Issue writer for the harness-watch surface lane (one report-surface leg).
 //
 //   node scripts/report-harness-surface.mjs <evidence-dir>
 //
-// Environment: SURFACE_MATRIX (surface-detect's matrix), DOWNLOAD_OUTCOME
-// (the artifact download step's outcome), RUN_URL, GH_REPO and GH_TOKEN
-// (for gh), GITHUB_STEP_SUMMARY.
+// Environment: LANE and VERSION (this leg's surface-detect matrix entry),
+// DOWNLOAD_OUTCOME (the artifact download step's outcome), RUN_URL, GH_REPO
+// and GH_TOKEN (for gh), GITHUB_STEP_SUMMARY. The leg's `surface-<lane>`
+// artifact is read from <evidence-dir>/surface-<lane>/: the workflow
+// downloads it there by its exact name, which matches at most one artifact,
+// and download-artifact extracts a single match directly into the path given.
 //
 // The downloaded artifacts are an input boundary: the surface job that wrote
 // them processed third-party package bytes. Every value is checked before it
-// is used: the lane and version against the matrix, the verdict against its
+// is used: the lane and version against this leg's, the verdict against its
 // enum, the fingerprint's form, the diff's line grammar and size.
 //
 // Per lane, at most one open issue of each kind:
@@ -46,17 +49,16 @@ const changeMarker = (lane, version, fingerprint) =>
   `<!-- harness-surface lane=${lane} version=${version} fingerprint=${fingerprint} -->`;
 const incidentMarker = (lane, version) => `<!-- harness-surface-incident lane=${lane} version=${version} -->`;
 
-/** Lanes and versions from surface-detect's matrix, each checked. */
-export function parseMatrix(text) {
-  const matrix = JSON.parse(text);
-  if (!Array.isArray(matrix?.include)) throw new Error("SURFACE_MATRIX has no include list");
-  return matrix.include.map((entry) => {
-    if (!Object.hasOwn(harnessLanes, entry?.harness ?? "") || !VERSION.test(entry?.latest ?? "")) {
-      throw new Error(`invalid matrix entry ${JSON.stringify(entry)}`);
-    }
-    return { lane: entry.harness, version: entry.latest };
-  });
+/** This leg's lane and version, as surface-detect's matrix gave them: a known lane and a version. */
+export function checkLane(lane, version) {
+  if (typeof lane !== "string" || !Object.hasOwn(harnessLanes, lane) || !VERSION.test(version ?? "")) {
+    throw new Error(`invalid lane or version ${JSON.stringify({ lane, version })}`);
+  }
+  return { lane, version };
 }
+
+/** Where this leg's artifact is read from (see the header). */
+export const laneEvidenceDir = (evidenceDir, lane) => join(evidenceDir, `surface-${lane}`);
 
 /**
  * The rendered diff's grammar (formatDiff): anything else is refused, so an
@@ -90,7 +92,7 @@ function readJson(file) {
  * a check. Neither is ever read as unchanged.
  */
 export function readEvidence(dir, lane, version) {
-  const base = join(dir, `surface-${lane}`);
+  const base = laneEvidenceDir(dir, lane);
   const verdict = readJson(join(base, `surface-verdict-${lane}.json`));
   if (verdict === undefined)
     return { verdict: "missing", reason: "no verdict arrived: the surface leg did not finish" };
@@ -269,41 +271,42 @@ export function reportLane({ lane, version, evidence, api, runUrl }) {
   return actions;
 }
 
-export function report({ matrixText, downloadOutcome, evidenceDir, runUrl, gh = runGh, summary = () => {} }) {
+/** Report one lane (this leg's) from its downloaded artifact; writes the step summary. */
+export function report({ lane, version, downloadOutcome, evidenceDir, runUrl, gh = runGh, summary = () => {} }) {
   if (!RUN_URL.test(runUrl ?? "")) throw new Error(`RUN_URL ${JSON.stringify(runUrl)} is not a run link`);
-  const lanes = parseMatrix(matrixText);
-  const lines = ["### Hook surface reports", "", "| Lane | Version | Verdict | Action |", "| --- | --- | --- | --- |"];
+  checkLane(lane, version);
+  const lines = ["### Hook surface report", "", "| Lane | Version | Verdict | Action |", "| --- | --- | --- | --- |"];
   if (downloadOutcome !== "success") {
-    // Files a failed download left behind are not evidence; report nothing and fail visibly.
+    // A failed download (a digest mismatch, say) is not evidence about the
+    // lane, and files it left behind are not read: report nothing, fail.
     summary(
-      `${lines.slice(0, 2).join("\n")}The surface artifacts did not download (${downloadOutcome}); nothing was reported.\n`,
+      `${lines[0]}\n\nThe \`surface-${lane}\` artifact did not download (${downloadOutcome}); nothing was reported.\n`,
     );
     return { failed: true };
   }
   const api = issues(gh, mkdtempSync(join(tmpdir(), "hkn-surface-report-")));
+  const evidence = readEvidence(evidenceDir, lane, version);
   let failed = false;
-  for (const { lane, version } of lanes) {
-    const evidence = readEvidence(evidenceDir, lane, version);
-    let actions;
-    try {
-      actions = reportLane({ lane, version, evidence, api, runUrl });
-    } catch (error) {
-      failed = true;
-      actions = [
-        `gh failed: ${String(error?.message ?? error)
-          .split("\n")[0]
-          .replace(/[|`]/g, "")}`,
-      ];
-    }
-    lines.push(`| ${lane} | ${version} | ${evidence.verdict} | ${actions.join("; ")} |`);
+  let actions;
+  try {
+    actions = reportLane({ lane, version, evidence, api, runUrl });
+  } catch (error) {
+    failed = true;
+    actions = [
+      `gh failed: ${String(error?.message ?? error)
+        .split("\n")[0]
+        .replace(/[|`]/g, "")}`,
+    ];
   }
+  lines.push(`| ${lane} | ${version} | ${evidence.verdict} | ${actions.join("; ")} |`);
   summary(`${lines.join("\n")}\n`);
   return { failed };
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   const { failed } = report({
-    matrixText: process.env.SURFACE_MATRIX ?? "",
+    lane: process.env.LANE,
+    version: process.env.VERSION,
     downloadOutcome: process.env.DOWNLOAD_OUTCOME ?? "",
     evidenceDir: process.argv[2] ?? "surface-evidence",
     runUrl: process.env.RUN_URL,

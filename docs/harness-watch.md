@@ -380,9 +380,15 @@ normalization, limits and measured cost are recorded in
    diff, the verdict and the log are uploaded as `surface-<lane>`, kept for
    seven days.
 4. `report-surface` (`contents: read` to check out this run's reporter,
-   `issues: write`; the job token reaches the reporting step alone) runs
-   `scripts/report-harness-surface.mjs`. It skips cancelled runs and dry runs.
-   A failed artifact download reports nothing and fails the job. The reporter
+   `issues: write`; the job token reaches the reporting step alone) runs one
+   leg per planned lane, each running `scripts/report-harness-surface.mjs`. It
+   skips cancelled runs and dry runs. Each leg downloads its own lane's
+   artifact with the exact name as the pattern, which matches that artifact or
+   nothing. download-artifact v8 extracts a single match directly into the
+   path given, so the files land in `surface-evidence/surface-<lane>/`
+   whatever the number of lanes in the run. No match means the leg uploaded
+   nothing, which counts as a missing verdict. A failed download reports
+   nothing and fails that leg. The reporter
    treats every artifact value as untrusted and checks it. Per lane it keeps
    one `harness-watch: <lane> hook surface changed` issue, which a newer build
    comments on only when its findings' fingerprint changes. It also keeps one

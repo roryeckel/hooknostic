@@ -266,7 +266,7 @@ describe("harness-watch workflow structure", () => {
     ]);
     expect(report).not.toMatch(/^ {4}env:/m);
     expect(report.match(/GH_TOKEN: \$\{\{ github\.token \}\}/g)).toHaveLength(1);
-    const reporting = report.slice(report.indexOf("name: Report surface verdicts"));
+    const reporting = report.slice(report.indexOf("name: Report the surface verdict"));
     expect(reporting).toContain("GH_TOKEN: ${{ github.token }}");
     expect(reporting).toContain("run: node scripts/report-harness-surface.mjs surface-evidence");
     expect(report).not.toContain("secrets.");
@@ -274,8 +274,27 @@ describe("harness-watch workflow structure", () => {
     expect(report).toContain("ref: ${{ github.sha }}");
     expect(report).toContain("persist-credentials: false");
     expect(report.indexOf("actions/checkout")).toBeLessThan(report.indexOf("actions/download-artifact"));
-    expect(report).toContain("path: surface-evidence");
     expect(report).toContain("DOWNLOAD_OUTCOME: ${{ steps.artifacts.outcome }}");
+  });
+
+  it("report-surface reads each lane's artifact from that lane's own directory", () => {
+    const report = jobSource("report-surface");
+    // One leg per lane, from the same plan the surface legs ran.
+    expect(report).toContain("include: ${{ fromJson(needs.surface-detect.outputs.matrix).include }}");
+    expect(report).toContain("fail-fast: false");
+    const download = report.slice(report.indexOf("uses: actions/download-artifact@v8"));
+    const input = (key) => download.match(new RegExp(`^ {10}${key}: (.+?)\\r?$`, "m"))?.[1];
+    // The exact artifact name, no glob: zero or one match, and v8 extracts a
+    // single match directly into `path`, so the layout never depends on how
+    // many lanes the run checked.
+    expect(input("pattern")).toBe("surface-${{ matrix.harness }}");
+    expect(input("pattern").replace("${{ matrix.harness }}", "")).not.toMatch(/[*?[{!]/);
+    expect(input("path")).toBe("surface-evidence/surface-${{ matrix.harness }}");
+    expect(input("merge-multiple")).toBeUndefined();
+    const reporting = report.slice(report.indexOf("name: Report the surface verdict"));
+    expect(reporting).toContain("LANE: ${{ matrix.harness }}");
+    expect(reporting).toContain("VERSION: ${{ matrix.latest }}");
+    expect(report).not.toContain("SURFACE_MATRIX");
   });
 
   it("verify runs the newer build's playback without network, after preparing what it fetches", () => {

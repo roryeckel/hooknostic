@@ -1,9 +1,9 @@
 // Tests for the surface lane's issue writer against an in-memory GitHub:
-// the artifact boundary checks, the body cap, per-lane fingerprint dedupe,
-// and the extraction incident's lifecycle.
+// where a leg's artifact lands, the artifact boundary checks, the body cap,
+// per-lane fingerprint dedupe, and the extraction incident's lifecycle.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize, posix } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -11,9 +11,10 @@ import {
   capBody,
   changeTitle,
   checkDiff,
+  checkLane,
   incidentTitle,
+  laneEvidenceDir,
   MAX_BODY_CHARS,
-  parseMatrix,
   readEvidence,
   report,
 } from "./report-harness-surface.mjs";
@@ -26,8 +27,8 @@ const FP_A = "a".repeat(64);
 const FP_B = "b".repeat(64);
 const DIFF =
   "Hook surface of `codex`: committed snapshot `0.174.0` → `0.175.0`.\n\n**Added** (1)\n\n- `events.x`: `{}`\n";
-const matrixOf = (...entries) =>
-  JSON.stringify({ include: entries.map(([harness, latest]) => ({ harness, latest, snapshotVersion: "0.174.0" })) });
+/** One report-surface leg's matrix entry, as the reporter receives it. */
+const matrixOf = ([lane, version]) => ({ lane, version });
 
 /** Writes one lane's artifact the way the surface job lays it out. */
 function evidence(name, lane, { verdict, version = "0.175.0", fingerprint = FP_A, diff = DIFF, entries = true } = {}) {
@@ -101,10 +102,10 @@ function fakeGitHub() {
   return { issues, calls, gh };
 }
 
-const run = (github, matrixText, evidenceDir, downloadOutcome = "success") => {
+const run = (github, leg, evidenceDir, downloadOutcome = "success") => {
   let summary = "";
   const result = report({
-    matrixText,
+    ...leg,
     downloadOutcome,
     evidenceDir,
     runUrl: RUN,
@@ -114,11 +115,86 @@ const run = (github, matrixText, evidenceDir, downloadOutcome = "success") => {
   return { ...result, summary };
 };
 
+/**
+ * Where actions/download-artifact v8 puts each artifact it downloads,
+ * transcribed from v8.0.2 (9000827) src/download-artifact.ts, lines 185-194:
+ * a download by name, with merge-multiple, or of exactly one matched
+ * artifact goes directly into `path`; otherwise each artifact gets
+ * `path/<artifact name>/`. Patterns here only ever use `*`.
+ */
+function downloadArtifactV8({ name, pattern, path, "merge-multiple": merge }, runArtifacts) {
+  const glob = (p) =>
+    new RegExp(
+      `^${p
+        .split("*")
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^/]*")}$`,
+    );
+  const matched = name
+    ? runArtifacts.filter((a) => a === name)
+    : pattern
+      ? runArtifacts.filter((a) => glob(pattern).test(a))
+      : runArtifacts;
+  const direct = Boolean(name) || merge === "true" || matched.length === 1;
+  return matched.map((artifact) => ({ artifact, dir: direct ? path : posix.join(path, artifact) }));
+}
+
+/** The report-surface download step's inputs for one lane, read from the workflow. */
+function downloadInputs(lane) {
+  const workflow = readFileSync(new URL("../.github/workflows/harness-watch.yml", import.meta.url), "utf8");
+  const job = workflow.slice(workflow.indexOf("\n  report-surface:\n"), workflow.indexOf("\n  drift:\n"));
+  const step = job.slice(job.indexOf("uses: actions/download-artifact@v8"));
+  const inputs = {};
+  for (const key of ["name", "pattern", "path", "merge-multiple"]) {
+    const value = step.match(new RegExp(`^ {10}${key}: (.+?)\\r?$`, "m"))?.[1];
+    if (value !== undefined) inputs[key] = value.replaceAll("${{ matrix.harness }}", lane);
+  }
+  return inputs;
+}
+
+describe("where a leg's artifact lands", () => {
+  const verdictFor = (lane) => JSON.stringify({ harness: lane, latest: "1.0.0", exitCode: "0", verdict: "unchanged" });
+
+  it.each([
+    ["one artifact in the run", ["surface-codex"]],
+    ["several artifacts in the run", ["surface-codex", "surface-copilot", "surface-opencode-v2"]],
+  ])("reads each lane's verdict where download-artifact v8 puts it: %s", (_, runArtifacts) => {
+    for (const artifact of runArtifacts) {
+      const lane = artifact.slice("surface-".length);
+      const placed = downloadArtifactV8(downloadInputs(lane), runArtifacts);
+      // Exactly this lane's artifact, in the directory the reporter reads.
+      expect(placed.map((p) => p.artifact)).toEqual([artifact]);
+      expect(normalize(placed[0].dir)).toBe(normalize(laneEvidenceDir("surface-evidence", lane)));
+      const root = mkdtempSync(join(scratch, "layout-"));
+      mkdirSync(join(root, placed[0].dir), { recursive: true });
+      writeFileSync(join(root, placed[0].dir, `surface-verdict-${lane}.json`), verdictFor(lane));
+      expect(readEvidence(join(root, "surface-evidence"), lane, "1.0.0").verdict).toBe("unchanged");
+    }
+  });
+
+  it("downloads nothing for a lane whose leg uploaded nothing, which reads as missing", () => {
+    expect(downloadArtifactV8(downloadInputs("pi"), ["surface-codex"])).toEqual([]);
+    expect(readEvidence(join(scratch, "nothing-downloaded"), "pi", "1.0.0").verdict).toBe("missing");
+  });
+
+  it("transcribes v8's rule: a lone pattern match is not given its own directory", () => {
+    const inputs = { pattern: "surface-*", path: "surface-evidence" };
+    expect(downloadArtifactV8(inputs, ["surface-codex"])).toEqual([
+      { artifact: "surface-codex", dir: "surface-evidence" },
+    ]);
+    expect(downloadArtifactV8(inputs, ["surface-codex", "surface-pi"])).toEqual([
+      { artifact: "surface-codex", dir: "surface-evidence/surface-codex" },
+      { artifact: "surface-pi", dir: "surface-evidence/surface-pi" },
+    ]);
+  });
+});
+
 describe("artifact boundary", () => {
-  it("accepts only known lanes and versions from the matrix", () => {
-    expect(parseMatrix(matrixOf(["codex", "0.175.0"]))).toEqual([{ lane: "codex", version: "0.175.0" }]);
-    expect(() => parseMatrix(matrixOf(["../etc", "0.175.0"]))).toThrow(/invalid matrix entry/);
-    expect(() => parseMatrix(matrixOf(["codex", "0.175.0\nverdict=changed"]))).toThrow(/invalid matrix entry/);
+  it("accepts only a known lane and a version for its leg", () => {
+    expect(checkLane("codex", "0.175.0")).toEqual({ lane: "codex", version: "0.175.0" });
+    expect(() => checkLane("../etc", "0.175.0")).toThrow(/invalid lane or version/);
+    expect(() => checkLane("codex", "0.175.0\nverdict=changed")).toThrow(/invalid lane or version/);
+    expect(() => checkLane(undefined, undefined)).toThrow(/invalid lane or version/);
   });
 
   it("never reads a missing, mismatched or out-of-enum verdict as unchanged", () => {
@@ -174,20 +250,20 @@ describe("body size", () => {
 describe("per-lane dedupe by fingerprint", () => {
   it("opens one issue per lane, stays quiet on the same findings, and comments on new ones", () => {
     const github = fakeGitHub();
-    const matrix = (version) => matrixOf(["codex", version]);
-    run(github, matrix("0.175.0"), evidence("first", "codex", { verdict: "changed" }));
+    const leg = (version) => matrixOf(["codex", version]);
+    run(github, leg("0.175.0"), evidence("first", "codex", { verdict: "changed" }));
     expect(github.issues.map((issue) => issue.title)).toEqual([changeTitle("codex")]);
     expect(github.issues[0].body).toContain(DIFF.trim());
     expect(github.issues[0].body).toContain(`<!-- harness-surface lane=codex version=0.175.0 fingerprint=${FP_A} -->`);
     // A newer build with the same findings writes nothing.
-    const same = run(github, matrix("0.176.0"), evidence("same", "codex", { verdict: "changed", version: "0.176.0" }));
+    const same = run(github, leg("0.176.0"), evidence("same", "codex", { verdict: "changed", version: "0.176.0" }));
     expect(github.issues).toHaveLength(1);
     expect(github.issues[0].comments).toHaveLength(0);
     expect(same.summary).toContain("already has these findings");
     // Different findings add one comment to the same issue.
     run(
       github,
-      matrix("0.177.0"),
+      leg("0.177.0"),
       evidence("new", "codex", { verdict: "changed", version: "0.177.0", fingerprint: FP_B }),
     );
     expect(github.issues).toHaveLength(1);

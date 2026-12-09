@@ -214,7 +214,12 @@ surface check is retried on the next run. A pinned dispatch, and a lane with
 no snapshot yet, are always checked. The cost of this choice is a repeated
 check while a snapshot is behind; an unchanged result writes no issue.
 
-`report-surface` keeps at most one open issue of each kind per lane:
+`report-surface` runs one leg per lane. Each leg downloads only its lane's
+`surface-<lane>` artifact, into `surface-evidence/surface-<lane>/`. The exact
+name is the pattern, so it matches one artifact or none, and
+download-artifact v8 extracts a single match directly into the path given
+(`artifacts.length === 1` in v8.0.2's `src/download-artifact.ts`). It keeps
+at most one open issue of each kind per lane:
 
 - `harness-watch: <lane> hook surface changed`. It is opened for the first
   changed verdict. A later build adds a comment only when the fingerprint of

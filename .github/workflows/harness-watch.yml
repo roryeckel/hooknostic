@@ -742,6 +742,12 @@ jobs:
       # only write. The job token reaches the reporting step alone.
       contents: read
       issues: write
+    # One leg per lane: each reads only its own artifact, from its own
+    # directory, and a malformed or missing one affects that lane alone.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.surface-detect.outputs.matrix).include }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -752,22 +758,28 @@ jobs:
         with:
           node-version-file: .github/node/ci/.node-version
 
-      - name: Download the surface artifacts
+      - name: Download this lane's surface artifact
         id: artifacts
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          pattern: surface-*
-          path: surface-evidence
+          # The exact name as a pattern matches this lane's artifact or none.
+          # download-artifact extracts a single match directly into `path`
+          # (v8.0.2 src/download-artifact.ts, `artifacts.length === 1`), so
+          # the files always land in surface-evidence/surface-<lane>/; no
+          # match is a successful download of nothing: a missing verdict.
+          pattern: surface-${{ matrix.harness }}
+          path: surface-evidence/surface-${{ matrix.harness }}
 
-      - name: Report surface verdicts
-        # scripts/report-harness-surface.mjs checks every artifact value, files
+      - name: Report the surface verdict
+        # scripts/report-harness-surface.mjs checks every artifact value, keeps
         # one issue per lane (commented when the findings' fingerprint
-        # changes), and opens or closes a lane's extraction incident.
+        # changes), and opens or closes the lane's extraction incident.
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SURFACE_MATRIX: ${{ needs.surface-detect.outputs.matrix }}
+          LANE: ${{ matrix.harness }}
+          VERSION: ${{ matrix.latest }}
           DOWNLOAD_OUTCOME: ${{ steps.artifacts.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/report-harness-surface.mjs surface-evidence
