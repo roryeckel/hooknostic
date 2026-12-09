@@ -737,6 +737,49 @@ describe("createHooknosticExtension", () => {
       expect(pi.sendMessage).toHaveBeenCalledTimes(1);
     });
 
+    it("refuses preventStop on such a run before it ends dispatch, so the hooks after it still run", async () => {
+      const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const ran: string[] = [];
+        const extension = createHooknosticExtension(
+          pluginWith([
+            hook("turn.stop", {
+              id: "p",
+              capabilities: { "turn.stop.prevent": "required" },
+              async run() {
+                ran.push("p");
+                return { kind: "preventStop" as const, reason: "keep going" };
+              },
+            }),
+            hook("turn.stop", {
+              id: "o",
+              async run() {
+                ran.push("o");
+              },
+            }),
+          ]),
+          { ...INVOCATION, capabilities: LEVELS },
+        );
+        const failed = fakePi();
+        extension(failed);
+        await settle(failed, piHarness.fixtureDir, "agent-settled-error");
+        expect(ran).toEqual(["p", "o"]);
+        expect(failed.sendMessage).not.toHaveBeenCalled();
+        expect(reported.mock.calls.flat().join("\n")).toContain(
+          'hook "p" returned "preventStop" that target "pi" cannot apply: the run did not complete',
+        );
+        // A completed run's prevention still ends the dispatch, as on every target.
+        ran.length = 0;
+        const completed = fakePi();
+        extension(completed);
+        await settle(completed, piHarness.fixtureDir, "agent-settled-with-message");
+        expect(ran).toEqual(["p"]);
+        expect(completed.sendMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        reported.mockRestore();
+      }
+    });
+
     it("judges each run by its own messages", async () => {
       const { pi } = preventing();
       await settle(pi, piHarness.fixtureDir, "agent-settled-error");

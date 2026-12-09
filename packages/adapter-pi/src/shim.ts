@@ -120,6 +120,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
   const run = async (
     native: PiNativeEvent,
     enrichment: PiEnrichment,
+    settledRun: PiSettledRun | undefined,
   ): Promise<{ result: unknown; application: PiApplication }> => {
     let event;
     try {
@@ -146,6 +147,13 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       validateEffect(effect) {
         if (effect.kind === "replaceInput" && !isMutablePlainRecord(native.event["input"])) {
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
+        }
+        // Refused here, before preventStop becomes terminal, so the hooks
+        // after it still run on a run that did not complete; a continuation
+        // would restart it (.capture/pi/README.md). The refusal is an HN401,
+        // as for the rewrite above.
+        if (effect.kind === "preventStop" && settledRun?.incomplete === true) {
+          return "the run did not complete (it was aborted or failed), and continuing would restart it";
         }
         return validatePiEffect(effect);
       },
@@ -221,10 +229,11 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
   const runFailingOpen = async (
     name: string,
     prepare: () => { native: PiNativeEvent; enrichment: PiEnrichment },
+    settledRun?: PiSettledRun,
   ): Promise<{ result: unknown; application: PiApplication }> => {
     try {
       const { native, enrichment } = prepare();
-      return await run(native, enrichment);
+      return await run(native, enrichment, settledRun);
     } catch (error) {
       reportInternalError(error, name);
       return { result: undefined, application: {} };
@@ -257,39 +266,43 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
             reportInternalError(error, name);
           }
         }
-        const { result, application } = await runFailingOpen(name, () => {
-          const ctxCwd = (ctx as { cwd?: unknown } | undefined)?.cwd;
-          const ctxMode = (ctx as { mode?: unknown } | undefined)?.mode;
-          const eventCwd = (event as { cwd?: unknown }).cwd;
-          const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
-          const native: PiNativeEvent = {
-            event: event as Record<string, unknown>,
-            ctx: { cwd, ...(typeof ctxMode === "string" ? { mode: ctxMode } : {}) },
-          };
-          const enrichment: PiEnrichment = {};
-          if (name === "agent_settled" && readsTurnFields) {
-            // An unavailable native read leaves optional fields absent; the hook still runs.
-            const branch = settledBranch(ctx);
-            if (branch !== undefined) enrichment.branch = branch;
-          }
-          // Whose `details` an MCP-named result carries: pi's MCP extension, or
-          // another extension under the same kind of name (.capture/pi-mcp).
-          const toolName = (event as { toolName?: unknown }).toolName;
-          if (
-            name === "tool_result" &&
-            options.nativeMcp !== false &&
-            typeof toolName === "string" &&
-            toolName.startsWith(PI_MCP_PREFIX)
-          ) {
-            try {
-              const source = registeredToolSource(pi, toolName);
-              if (source !== undefined) enrichment.toolSource = source;
-            } catch {
-              // An unavailable native read leaves the split absent; the hook still runs.
+        const { result, application } = await runFailingOpen(
+          name,
+          () => {
+            const ctxCwd = (ctx as { cwd?: unknown } | undefined)?.cwd;
+            const ctxMode = (ctx as { mode?: unknown } | undefined)?.mode;
+            const eventCwd = (event as { cwd?: unknown }).cwd;
+            const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
+            const native: PiNativeEvent = {
+              event: event as Record<string, unknown>,
+              ctx: { cwd, ...(typeof ctxMode === "string" ? { mode: ctxMode } : {}) },
+            };
+            const enrichment: PiEnrichment = {};
+            if (name === "agent_settled" && readsTurnFields) {
+              // An unavailable native read leaves optional fields absent; the hook still runs.
+              const branch = settledBranch(ctx);
+              if (branch !== undefined) enrichment.branch = branch;
             }
-          }
-          return { native, enrichment };
-        });
+            // Whose `details` an MCP-named result carries: pi's MCP extension, or
+            // another extension under the same kind of name (.capture/pi-mcp).
+            const toolName = (event as { toolName?: unknown }).toolName;
+            if (
+              name === "tool_result" &&
+              options.nativeMcp !== false &&
+              typeof toolName === "string" &&
+              toolName.startsWith(PI_MCP_PREFIX)
+            ) {
+              try {
+                const source = registeredToolSource(pi, toolName);
+                if (source !== undefined) enrichment.toolSource = source;
+              } catch {
+                // An unavailable native read leaves the split absent; the hook still runs.
+              }
+            }
+            return { native, enrichment };
+          },
+          settledRun,
+        );
 
         // Warning, not info: Pi's own status line replaced an info notice after
         // reload, resume and fork (.capture/pi/README.md). Print mode has no UI
@@ -312,7 +325,8 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         // Only after a run that completed: after one that did not, that turn
         // would restart work the user cancelled or a request that failed, as
         // it did by effect on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md).
-        // The hooks still observe the stop; only the prevention is withheld.
+        // Dispatch already refused preventStop for such a run (validateEffect
+        // above), so no sendMessage is planned for it.
         // And only while pi still holds that run: the hooks awaited, and pi
         // had already marked it idle, so a newer run, session or branch would
         // otherwise get a stale continuation (settle.ts, stillCurrent).

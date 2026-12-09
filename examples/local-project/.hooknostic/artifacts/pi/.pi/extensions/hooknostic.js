@@ -7906,7 +7906,7 @@ function createHooknosticExtension(plugin, options) {
   const mayPreventStop = plugin.hooks.some(
     (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.capabilities["turn.stop.prevent"] !== void 0
   );
-  const run = async (native, enrichment) => {
+  const run = async (native, enrichment, settledRun) => {
     let event;
     try {
       event = decodePi(
@@ -7930,6 +7930,9 @@ function createHooknosticExtension(plugin, options) {
       validateEffect(effect) {
         if (effect.kind === "replaceInput" && !isMutablePlainRecord(native.event["input"])) {
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
+        }
+        if (effect.kind === "preventStop" && settledRun?.incomplete === true) {
+          return "the run did not complete (it was aborted or failed), and continuing would restart it";
         }
         return validatePiEffect(effect);
       },
@@ -7974,10 +7977,10 @@ function createHooknosticExtension(plugin, options) {
     }
     return { result: Object.keys(result).length > 0 ? result : void 0, application };
   };
-  const runFailingOpen = async (name, prepare) => {
+  const runFailingOpen = async (name, prepare, settledRun) => {
     try {
       const { native, enrichment } = prepare();
-      return await run(native, enrichment);
+      return await run(native, enrichment, settledRun);
     } catch (error2) {
       reportInternalError(error2, name);
       return { result: void 0, application: {} };
@@ -8002,30 +8005,34 @@ function createHooknosticExtension(plugin, options) {
           reportInternalError(error2, name);
         }
       }
-      const { result, application } = await runFailingOpen(name, () => {
-        const ctxCwd = ctx?.cwd;
-        const ctxMode = ctx?.mode;
-        const eventCwd = event.cwd;
-        const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
-        const native = {
-          event,
-          ctx: { cwd, ...typeof ctxMode === "string" ? { mode: ctxMode } : {} }
-        };
-        const enrichment = {};
-        if (name === "agent_settled" && readsTurnFields) {
-          const branch = settledBranch(ctx);
-          if (branch !== void 0) enrichment.branch = branch;
-        }
-        const toolName = event.toolName;
-        if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
-          try {
-            const source = registeredToolSource(pi, toolName);
-            if (source !== void 0) enrichment.toolSource = source;
-          } catch {
+      const { result, application } = await runFailingOpen(
+        name,
+        () => {
+          const ctxCwd = ctx?.cwd;
+          const ctxMode = ctx?.mode;
+          const eventCwd = event.cwd;
+          const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
+          const native = {
+            event,
+            ctx: { cwd, ...typeof ctxMode === "string" ? { mode: ctxMode } : {} }
+          };
+          const enrichment = {};
+          if (name === "agent_settled" && readsTurnFields) {
+            const branch = settledBranch(ctx);
+            if (branch !== void 0) enrichment.branch = branch;
           }
-        }
-        return { native, enrichment };
-      });
+          const toolName = event.toolName;
+          if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
+            try {
+              const source = registeredToolSource(pi, toolName);
+              if (source !== void 0) enrichment.toolSource = source;
+            } catch {
+            }
+          }
+          return { native, enrichment };
+        },
+        settledRun
+      );
       if (name === "session_start" && application.notices !== void 0) {
         for (const message of application.notices) {
           try {
