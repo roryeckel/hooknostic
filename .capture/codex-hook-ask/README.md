@@ -115,6 +115,37 @@ test pins the outcome: not blocked, no updated input, run status `Failed`.
   `Failed` while the artifact's own hook `Completed`, and the call to run. If
   upstream starts honouring `ask`, the watch fails and this probe is rerun.
 
+## Which policy `codex exec` runs under
+
+The watch runs headless (`codex exec`) and asks for `approval_policy =
+"on-request"`, a policy under which Codex can prompt. The lane's CI job on the
+reference build 0.148.0 showed `approval: never` in the session header instead.
+`exec-approval.mjs` checks, per build, what a configured policy does in `codex
+exec`: set by the lane's own `-c` order (`never`, then `on-request`), by
+`-c` alone, by `config.toml`, or not at all. Windows, loopback model, isolated
+`CODEX_HOME`, 2026-12-09; results in `exec-approval.json`.
+
+| Build | Every variant reports |
+| --- | --- |
+| 0.148.0, 0.172.0, 0.173.0 | `approval: never` |
+| 0.174.0, 0.175.0 | `approval: on-request` (unset included: the default changed too) |
+
+By source: up to rust-v0.173.0, `codex-rs/exec/src/lib.rs` passes
+`approval_policy: Some(AskForApproval::Never)` as a config override, which
+beats `-c` and `config.toml` ("Default to never ask for approvals in headless
+mode"), and drops it only when the approvals reviewer resolves to AutoReview.
+From rust-v0.174.0 exec sets `never` only under
+`--dangerously-bypass-approvals-and-sandbox`. There is no 0.173.x patch
+release between the two.
+
+So below 0.174.0 the watch cannot run `codex exec` under a policy that can
+prompt. It still checks the parser's rejection there: the ask hook must be
+reported `Failed` and the call must run, as the `exec-ask` case above observed
+on 0.148.0 under `never`. A build that started honouring `ask` would stop
+reporting `Failed` under either policy. The header assertion is gated on the
+profile's 0.174.0 record: from that build it must read `on-request`, and below
+it `never`, which holds the recorded reason.
+
 ## Not established
 
 - macOS and Linux; the app-server and desktop surfaces.

@@ -315,6 +315,17 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             'hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
         },
         {
+          version: "0.174.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-hook-ask/exec-approval.json",
+          what:
+            "codex exec ran under a configured approval_policy (session header approval: on-request, set by -c, config.toml or " +
+            "the lane's later -c), as 0.175.0 did. 0.148.0, 0.172.0 and 0.173.0 reported approval: never for every variant: up to " +
+            "rust-v0.173.0 exec passes approval_policy Never as a config override that beats -c and config.toml. The ask watch's " +
+            "policy assertion applies from this build.",
+        },
+        {
           version: "0.148.0",
           date: "2026-12-08",
           method: "captured",

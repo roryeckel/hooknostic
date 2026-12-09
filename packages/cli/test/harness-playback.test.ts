@@ -4391,10 +4391,14 @@ scenarioDrive(
 // the watch cannot ride on it: a raw native hook beside the artifact answers
 // the call with the adapter's own `ask` wire (pre-tool-ask.output.json). The
 // call must still run and Codex must report that hook Failed. The drive is
-// headless (`codex exec`) but runs under approval_policy "on-request", a
-// policy under which Codex can ask, not the lane's "never". It notices an
-// engine that stops rejecting `ask`; a change confined to the interactive TUI
-// is the manual .capture/codex-hook-ask drive's to find.
+// headless (`codex exec`) and asks for approval_policy "on-request", a policy
+// under which Codex can ask, not the lane's "never". From the build the
+// profile's exec-approval record names (0.174.0) exec honours that; below it
+// exec forces "never" whatever is configured, so there the watch checks the
+// parser's rejection under "never", which is what the 0.148.0 exec capture
+// observed (.capture/codex-hook-ask). It notices an engine that stops
+// rejecting `ask`; a change confined to the interactive TUI is the manual
+// .capture/codex-hook-ask drive's to find.
 /**
  * Adds a raw native Codex hook beside a generated artifact. An inverted watch
  * needs it to send a wire the artifact itself never emits, because the
@@ -4437,6 +4441,23 @@ if (${matches}) {
   await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2), "utf8");
 }
 
+/**
+ * The first Codex build whose `codex exec` runs under a configured approval
+ * policy, read from the profile's own record (.capture/codex-hook-ask,
+ * exec-approval.json). Below it exec forces "never".
+ */
+function codexExecApprovalPolicyFrom(target: NonNullable<typeof adapter>): string {
+  const record = target
+    .supportedHarnessVersions()
+    .flatMap(
+      (range) => target.capabilities({ id: target.id, version: range, delivery: "project", output: "." }).profilesUsed,
+    )
+    .flatMap((profile) => profile.source.validatedOn)
+    .find((entry) => entry.artifact === ".capture/codex-hook-ask/exec-approval.json" && entry.method === "live-probe");
+  if (!record) throw new Error(`${target.id}: missing codex exec approval-policy evidence`);
+  return record.version;
+}
+
 /** The statuses `codex exec` printed for one native event's hook runs, sorted. */
 function codexHookStatuses(output: string, nativeEvent: string): string[] {
   return [...output.matchAll(new RegExp(`^hook: ${nativeEvent} (\\w+)\\s*$`, "gm"))].map((match) => match[1]!).sort();
@@ -4473,15 +4494,26 @@ async function codexAskWatch(): Promise<void> {
       },
       { kind: "text" },
     ],
-    // A later `-c` overrides the drive's approval_policy="never"; the header
-    // assertion below proves the override took.
+    // A later `-c` overrides the drive's approval_policy="never" from the
+    // recorded build on; the header assertion below proves which policy ran.
     extraArgs: ["-c", 'approval_policy="on-request"'],
     capture: (raw) => {
       output = `${raw.stdout}\n${raw.stderr}`;
     },
     verify: async () => {},
   });
-  expect(output, "the watch must run under a policy that can prompt").toMatch(/^approval: on-request\s*$/m);
+  const installed = /OpenAI Codex v(\d+\.\d+\.\d+)/.exec(output)?.[1];
+  expect(installed, `codex exec printed no version header:\n${output}`).toBeTypeOf("string");
+  const honoursPolicy = codexExecApprovalPolicyFrom(adapter!);
+  if (semver.gte(installed!, honoursPolicy)) {
+    expect(output, "the watch must run under a policy that can prompt").toMatch(/^approval: on-request\s*$/m);
+  } else {
+    // codex exec forces "never" before the recorded build; if it stops doing
+    // so, the record is wrong and the watch should run under on-request here.
+    expect(output, `codex exec below ${honoursPolicy} is recorded as forcing approval never`).toMatch(
+      /^approval: never\s*$/m,
+    );
+  }
   expect(await readFile(answered, "utf8").catch(() => ""), "the raw ask hook never answered the call").toContain(
     "Bash",
   );
