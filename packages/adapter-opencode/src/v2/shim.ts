@@ -601,6 +601,9 @@ export async function setupOpenCodeV2(
         `approval was requested, but the call's rewritten input could not be applied${application.approval?.reason === undefined ? "" : `: ${application.approval.reason}`}`,
       );
     if (application.input !== undefined) {
+      // The writer rereads the host's input slot in here too, so with an
+      // approval due an input that throws when read again or inspected blocks
+      // without asking, like any write that cannot complete.
       try {
         // Anything that would stop the write, a hook having put another input
         // in the slot included, is an internal error before anything is changed.

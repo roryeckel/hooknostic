@@ -1705,6 +1705,43 @@ describe("v2 captured boundary", () => {
       });
     });
 
+    // The input decoded fine (the decoder clones it, which a proxy would fail);
+    // once the hooks have run, reading or inspecting it for the rewrite throws.
+    // With an approval due that must block, not fail open into the original call.
+    it.each([
+      // A different object in the slot than the one the callback was handed.
+      ["refuses to have its prototype inspected", false, "the tool input was replaced after the hooks were given it"],
+      ["throws when read again", true, "host refused the input"],
+    ] as const)("blocks without asking when the host's input %s", async (_name, rereadThrows, report) => {
+      await quietly(async (reports) => {
+        let armed = false;
+        const arming = hook("tool.before", {
+          id: "rewrite",
+          capabilities: { "tool.before.input.replace": "required" },
+          run: () => ((armed = true), replaceInput({ command: "echo rewritten" })),
+        });
+        const refuse = (): never => {
+          throw new Error("host refused the input");
+        };
+        const original = { command: "echo original" };
+        const inspected = new Proxy(original, { getPrototypeOf: refuse });
+        const native: Record<string, unknown> = call();
+        Object.defineProperty(native, "input", {
+          enumerable: true,
+          get: () => (!armed ? original : rereadThrows ? refuse() : inspected),
+        });
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([arming, asking], { assert: mock.assert });
+        await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+          "approval was requested, but the call's rewritten input could not be applied: needs review",
+        );
+        await cleanup();
+        expect(mock.calls).toEqual([]);
+        expect(original).toEqual({ command: "echo original" });
+        expect(reports().some((line) => line.startsWith(`hooknostic internal [execute.before]: ${report}`))).toBe(true);
+      });
+    });
+
     it("rethrows the host's answer as it came, and reports no internal error", async () => {
       // The rejection 2.0.29 and 2.4.6 raised when the user rejected the request.
       const declined = Object.assign(new Error(""), { _tag: "Permission.DeclinedError" });
