@@ -249,6 +249,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "Hooks, permission-modes and errors reference: in auto mode a PreToolUse updatedInput without a permissionDecision can be denied as changed after the server's review; command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit in interactive terminal and VS Code sessions on a direct API connection, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. Not observable over the loopback.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "MCP tool payloads from the playback fixture server in -p (pre-tool-mcp, permission-request-mcp): PreToolUse, PostToolUse and PermissionRequest carry mcp_server {name, source}, source dynamic for an --mcp-config server. Kept in raw; tool.mcp is still read from the name.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "The same MCP fixture call: PreToolUse and PostToolUse carry no mcp_server on the reference build.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
