@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-08; revised 2026-12-09 after review. Not accepted, and
+Proposed, 2026-12-08; revised twice on 2026-12-09 after review. Not accepted, and
 nothing in it is implemented. Builds on ADR-0007 (the shell view), ADR-0023
 (dispatching portable events), ADR-0026 (the file view, and the amendment PR
 #336 proposes), ADR-0027 (optional rated event fields), ADR-0029 and ADR-0032
@@ -74,14 +74,30 @@ The decoder maps every payload's `cwd` to `session.cwd`
 | Event and tool | What stdin's `cwd` names | Evidence |
 | --- | --- | --- |
 | SessionStart, UserPromptSubmit, Stop | the turn's directory | captured, 0.148.0 to 0.175.0 |
-| PreToolUse, PostToolUse for `Bash` (`exec_command`) with a `workdir`, local | the call's `workdir` | captured 0.166.0, 0.174.0, 0.175.0; the marker landed there (live-probe) |
+| PreToolUse, PostToolUse for `Bash` (`exec_command`) with a `workdir`, local | the call's `workdir`; on 0.175.0 with no `tool_target_is_remote` | captured 0.166.0, 0.174.0, 0.175.0; the marker landed there (live-probe) |
 | the same without a `workdir` | the turn's directory, which is where the call runs | source-read |
-| the same on a remote executor | the hook host's directory, not the call's. The shell payload does not mark the call as remote. | source-read: `exec_command.rs` `pre_tool_use_cwd` returns `None` when remote |
+| the same on a remote executor, 0.166.0 to 0.174.0 | the hook host's directory, not the call's, and nothing marks the call as remote | source-read: `exec_command.rs` `pre_tool_use_cwd` returns `None` when remote |
+| the same on a remote executor, 0.175.0 | the hook host's directory, with `tool_target_is_remote: true` when the call's target resolves to one remote environment | source-read: `hook_runtime.rs` `tool_target_is_remote`, which also drops the call's directory |
 | PreToolUse, PostToolUse for any other tool (MCP calls, a direct `apply_patch`) | the hook host's directory. The default `pre_tool_use_cwd` supplies none. | source-read (`tools/registry.rs`); not driven |
 | PermissionRequest for a local shell command (also `write_stdin` and network access) | the action's directory | source-read from 0.166.0 (`tools/approvals.rs`, `events/permission_request.rs`); first driven on 0.174.0 and 0.175.0 (captured) |
+| PermissionRequest for a remote one | the hook host's directory, unmarked: approvals carry no `tool_target_is_remote`, on 0.175.0 too | source-read (`approvals.rs` drops a remote action's directory) |
 | PermissionRequest for `apply_patch`, an MCP call or `request_permissions` | the hook host's directory: these carry no tool directory | source-read |
-| an intercepted `apply_patch`, 0.175.0: `Bash` PreToolUse, then `apply_patch` PreToolUse and PostToolUse | the call's `workdir` on all three. The patch's relative paths landed under it (live-probe). | captured |
+| an intercepted `apply_patch`, 0.175.0: `Bash` PreToolUse, then `apply_patch` PreToolUse and PostToolUse | the call's `workdir` on all three. The two `apply_patch` events carry `tool_target_is_remote: false`. The patch's relative paths landed under it (live-probe). | captured; on a remote target the `apply_patch` events carry `true` and the host's directory (source-read) |
 | the same, 0.174.0 | `Bash` PreToolUse only, carrying the heredoc; no PostToolUse | captured |
+
+- **The locality marker, 0.175.0 only.** `tool_target_is_remote` is `true`
+  when a tool event's target resolves to one remote environment, and then
+  stdin's `cwd` is the host's. It is `false` only on a local intercepted patch.
+  It is absent on a local call of any other tool, and also whenever the
+  invocation does not name exactly one environment. For a shell call the tool
+  router dispatches, `registry.rs` selects one executor before PreToolUse
+  (`environments_for_input`, `single_executor`), so there an absent marker
+  means local. But `selected_executor` also accepts a handler called directly
+  with no selection (`ToolEnvironments::All`), which yields no marker whatever
+  the locality. Whether any such path delivers shell hooks, such as Code
+  Mode's nested calls, is not established (source-read, `rust-v0.175.0`
+  `core/src/hook_runtime.rs`, `tools/registry.rs`, `tools/context.rs`,
+  `tools/handlers/mod.rs`).
 
 - **`workspace_cwd`:** 0.175.0 adds it on the intercepted patch's two
   `apply_patch` events only, beside `parent_tool_use_id` and
@@ -94,17 +110,23 @@ The decoder maps every payload's `cwd` to `session.cwd`
   directory (`tool_hook_cwd` in `core/src/hook_runtime.rs`, and
   `current_dir(cwd)` in `hooks/src/engine/command_runner.rs`; source-read at
   `rust-v0.166.0`, not captured). A command shim could read it as its own
-  working directory. Whether a turn's directory can change within a session is
-  not established.
+  working directory.
+- **The turn's directory moves.** The app-server's `TurnStartParams.cwd`
+  overrides the working directory "for this turn and subsequent turns"
+  (source-read, `app-server-protocol/src/protocol/v2/turn.rs` at
+  `rust-v0.166.0` and `rust-v0.175.0`). So the host's directory, and the
+  `workspace_cwd` taken from it, is the current turn's, not where the session
+  started. A capture in which it stays fixed cannot show otherwise.
 - **Not established:** macOS and Linux, MCP calls, a direct `apply_patch`, a
   remote executor, and a `review_only` review.
 
 ### GitHub Copilot CLI 1.x
 
 - **Payload:** `cwd` on every event, required by the decoder
-  (`packages/adapter-copilot/src/decode.ts`). The captured values are each
-  session's directory (`fixtures/copilot/1.0`).
-- **Not established:** whether `cwd` follows a `cd`, and where a call runs.
+  (`packages/adapter-copilot/src/decode.ts`). The captured values are the
+  directory each captured session ran in (`fixtures/copilot/1.0`).
+- **Not established:** whether `cwd` follows a `cd`, whether it means where
+  the session started, and where a call runs.
 - **Shell tools:** they take no directory key (captured).
 - **`GITHUB_WORKSPACE`:** the Linux 1.0.101 result (`workspace-probe.sh`,
   live-probe) is about where a stdio MCP server spawns. It is not evidence
@@ -121,22 +143,30 @@ The decoder maps every payload's `cwd` to `session.cwd`
 - **Shell tools:** `bash` advertises a `workdir` argument on Windows, Linux and
   macOS (`.capture/shell-dialects/opencode-v1-tools*.json`, 1.18.34). But no
   hook-boundary fixture carries one, and the decoder maps none (`bash` is
-  `{ commandKey: "command" }`). So `tool.shell.cwd` is absent.
+  `{ commandKey: "command" }`). So `tool.shell.cwd` is absent. Whether a call's
+  `workdir` reaches the hook is not established.
+- **Scope of the directory:** the plugin input's `directory` belongs to the
+  plugin instance, given when it loads. That it is where a session started is
+  not established.
 
 ### OpenCode 2.x
 
 - **Payload:** `session.cwd` is the event's `location.directory`, else the
-  plugin's `directory` (`packages/adapter-opencode/src/v2/decode.ts`).
-- **`shell` with a `workdir`:** `tool.shell.cwd` is the `workdir`
-  (`fixtures/opencode/2.0/tool-shell-workdir-before`, captured). The command's
-  output confirmed it ran there (live-probe, 2.0.17).
+  plugin's `directory` (`packages/adapter-opencode/src/v2/decode.ts`). Both
+  are scoped to an event or a plugin instance. That either is where a session
+  started is not established.
+- **`shell` with a `workdir`:** `tool.shell.cwd` is the `workdir`, verbatim
+  (`fixtures/opencode/2.0/tool-shell-workdir-before`, captured). That fixture's
+  `workdir` is one absolute path containing a space, and the command's output
+  confirmed the call ran there (live-probe, 2.0.17). Other forms, such as a
+  relative `workdir`, were not driven.
 - **`shell` without a `workdir`:** the `observe` drive's relative marker
   landed in the project, the session's location, in that setup (live-probe,
   2.0.17).
 - **File tools:** `tool-write-after` and `tool-patch-after` report absolute
   `target`s under the project for relative inputs (`probe.txt`, `added.txt`;
   captured).
-- **Where the candidates differ:** in those setups, the location, the plugin
+- **Where the directories differ:** in those setups, the location, the plugin
   `directory` and the project were one directory. In nested checkouts they are
   not: a plugin instance received another location's session events
   (`.capture/opencode-v2`, "Nested checkouts"). Which directory a call without
@@ -148,13 +178,14 @@ The decoder maps every payload's `cwd` to `session.cwd`
   (`packages/adapter-pi/src/decode.ts`). The captured values are in
   `fixtures/pi/0.84` and `fixtures/pi/1.3`.
 - **Shell tools:** `bash` and `powershell` take no directory key (captured).
-- **Not established:** that each call runs in `ctx.cwd` (inferred), and
-  whether `ctx.cwd` moves.
+- **Not established:** that each call runs in `ctx.cwd` (inferred), whether
+  `ctx.cwd` moves, and whether it means where the session started.
 
 So `session.cwd` is already several things:
 
-- the session's directory, as captured, on OpenCode, Pi, Copilot and Codex
-  before 0.166.0;
+- a directory that stayed put in every capture on OpenCode, Pi and Copilot,
+  and Codex's turn directory before 0.166.0. Whether any of them means where
+  the session started is not established;
 - on Claude Code, a current directory that a `cd` or a worktree moves
   (doc-derived);
 - on Codex from 0.166.0, the call's directory, but only for local shell calls
@@ -209,8 +240,8 @@ ADR-0026's base stays "the `cwd` the payload reports".
   - Stdin states no session directory, so the required field cannot be filled
     from stdin alone.
   - The hook process's own working directory is the host's directory
-    (source-read). It is a candidate, but not captured, and it is the session's
-    only if a turn's directory never changes (not established).
+    (source-read, not captured). It is the current turn's, which a client can
+    override for later turns, so it is not the session's.
   - On 0.175.0 an intercepted patch would take `workspace_cwd`, moving
     `session.cwd` from `sub/` to the project. A hook that resolves that
     patch's paths against `session.cwd`, as ADR-0026 and PR #336 tell it to,
@@ -228,26 +259,37 @@ directories until a migration could give `session.cwd` strict semantics.
 - `session.cwd`: unchanged everywhere, with (a)'s definition.
 - **`tool.cwd`, the effective base:** the directory the call executes in, in
   the executor's path namespace. It is present only where the adapter has
-  established that.
+  established both that directory and that the call runs where the hook can
+  name it. A value that may belong to another machine, with nothing in the
+  event to tell, is never emitted: a hook that checks `!== undefined` would
+  trust it. So no level below `exact` stands in for that doubt.
 - **A session field** (`session.root` here; the name is open), session
-  metadata only. It promises: a directory the harness states as where the
-  session started, which a `cd`, a `workdir` or entering a worktree does not
-  move. It is not the active workspace, and not a policy root.
+  metadata only. It promises: the directory the harness states as where the
+  session started, which a `cd`, a `workdir`, entering a worktree or a later
+  turn does not move. It is not the active workspace, and not a policy root.
+  A mapping qualifies only on evidence of that meaning: documentation or
+  source that gives it, confirmed by a capture of a session that moved after
+  starting. A value that merely stays fixed in a capture does not qualify, and
+  neither does one scoped to a plugin instance or an event.
+
+In the table, a **candidate** is a mapping that awaits the evidence named;
+until then the field is absent.
 
 | Harness, builds, event and tool | `tool.cwd` under (c) | `session.root` under (c) |
 | --- | --- | --- |
-| Claude Code, tool events | absent until a capture shows calls run in the payload's `cwd` | `CLAUDE_PROJECT_DIR`, once captured, if environment enrichment is accepted |
-| Codex before 0.166.0 | absent: `workdir` is dropped | absent until it is established that the turn's directory never changes |
-| Codex from 0.166.0, `Bash` Pre/PostToolUse | `cwd` (captured, live-probe); a remote executor reports the host's directory unmarked, so the rating is `approximate` | absent until the hook process's directory is captured |
-| Codex from 0.166.0, `Bash` PermissionRequest | `cwd` (source-read from 0.166.0; captured on 0.174.0 and 0.175.0); the same remote caveat | as above |
+| Claude Code, tool events | candidate: the payload's `cwd`, once a capture shows calls run there | candidate: `CLAUDE_PROJECT_DIR`, documented as where the session started (doc-derived), once a capture of a moved session confirms it and environment enrichment is accepted |
+| Codex before 0.166.0 | absent: `workdir` is dropped | absent: `cwd` is the turn's directory, and nothing states the session's start |
+| Codex 0.166.0 to 0.174.0, `Bash` Pre/PostToolUse | candidate: `cwd`, once locality can be established; a remote call reports the host's directory unmarked | absent: the host's directory follows the turn, which a client can override |
+| Codex 0.175.0, `Bash` Pre/PostToolUse | absent when `tool_target_is_remote` is `true`. Without the marker, candidate: `cwd`, which is local for a router-dispatched call (source-read), once it is established that no other path delivers shell hooks unmarked | as above |
+| Codex from 0.166.0, `Bash` PermissionRequest | candidate: `cwd`, once approvals carry a locality marker or a capture establishes locality | as above |
 | Codex from 0.166.0, other tools and other approvals | absent: stdin carries the host's directory, not the call's | as above |
-| Codex 0.175.0, intercepted `apply_patch` | `cwd` (captured, live-probe) | `workspace_cwd`, the host's directory (source-read; captured as the project), once the turn's directory is shown not to change |
-| Codex, events other than tool events | none (not tool-scoped) | absent, as before 0.166.0 |
-| Copilot | absent until a capture shows where a call runs | the payload's `cwd`, once a capture shows a `cd` does not move it |
-| OpenCode 1.x | absent: `workdir` never reaches the hook | the plugin input's `directory` (captured at plugin load) |
-| OpenCode 2.x `shell` | `workdir` when present (captured, live-probe); absent without one until the nested-checkout probe | `location.directory` (captured) |
+| Codex 0.175.0, intercepted `apply_patch` | `cwd` when `tool_target_is_remote` is `false` (captured, live-probe); absent when `true` | absent: `workspace_cwd` is the host's directory, the current turn's |
+| Codex, events other than tool events | none (not tool-scoped) | as above |
+| Copilot | absent until a capture shows where a call runs | candidate: the payload's `cwd`, once evidence shows it means where the session started |
+| OpenCode 1.x | absent: whether `workdir` reaches the hook is not established | candidate: the plugin input's `directory`, plugin-scoped (captured at plugin load), once evidence shows it is the session's start |
+| OpenCode 2.x `shell` | `workdir` when it is an absolute path (one captured and honoured, live-probe); a relative `workdir`, and a call without one, absent until established (the nested-checkout probe) | candidate: `location.directory`, event-scoped (captured), on the same condition |
 | OpenCode 2.x file tools | absent until the nested-checkout probe | as above |
-| Pi | absent until captured | `ctx.cwd`, once a capture shows it does not move |
+| Pi | absent until captured | candidate: `ctx.cwd`, once evidence shows it means where the session started |
 
 Codex's profile would split at 0.166.0 and 0.175.0.
 
@@ -260,10 +302,13 @@ Codex's profile would split at 0.166.0 and 0.175.0.
   - So a rating states the fidelity of the value when the decoder sets it, and
     its rationale says when it is set. Whether one call carries it is
     per-call: `!== undefined`.
-  - OpenCode 2.x's `workdir`, present when the model passes one, and Codex's
-    `workspace_cwd`, present on an intercepted patch, are the same case and
-    are rated the same way. The first version of this record rated them
+  - OpenCode 2.x's absolute `workdir`, present when the model passes one, and
+    Codex's base on an intercepted patch marked local, are the same case and
+    are rated the same way. The first version of this record rated such cases
     differently.
+  - Uncertainty about whether a value is right is not partial availability. A
+    value that may be wrong with nothing in the event to tell is not emitted
+    (above).
   - HN108 reports a target's rating for a declared field: an error where the
     target never produces it, the `onBelowMinimum` severity below the minimum,
     and information otherwise. It cannot report a value missing from one
@@ -289,12 +334,23 @@ Codex's profile would split at 0.166.0 and 0.175.0.
   - `updateShell` stays command-only (ADR-0007), so it never moves a call.
   - An envelope-backed base (Codex) survives a rewrite only where the adapter
     has established that a rewrite cannot change where the call runs. For
-    Codex, whether rewritten input can carry a `workdir` is not established,
-    so the base is removed after a rewrite until it is.
+    Codex that is source-read on two paths:
+    - `exec_command`, at `rust-v0.166.0` and `rust-v0.175.0`:
+      `with_updated_hook_input` takes only the rewritten command and
+      replaces only the `cmd` argument, keeping the call's `workdir`.
+    - an intercepted patch, at `rust-v0.175.0`: its directory (`patch_cwd`)
+      is computed before the hooks run and reused after a rewrite, and a
+      rewrite naming another environment is refused (`handlers/apply_patch.rs`
+      `prepare_intercepted_patch`).
+
+    There the base is kept. On a path not read, such as the builds between
+    the two tags or a handler called directly, it is removed after a rewrite
+    until that path is read or captured.
 - **Path namespace.** Upstream renders Codex's value in the executing tool's
   path convention (source-read). A remote call's directory is not in the
-  hook host's namespace, which is why a remote executor leaves the base unset
-  upstream, and why the rating carries that case.
+  hook host's namespace, which is why upstream drops it for a remote target.
+  The base is absent wherever a call may be remote and the event does not
+  say.
 - **`tool.shell.cwd`.** It stays what ADR-0007 made it: the shell tool's own
   input key.
 - **ADR-0026's paths stay verbatim.** `tool.file.paths` is unchanged, and
@@ -308,18 +364,23 @@ Adopt **(c)**, in steps.
 
 1. Now: document `session.cwd` with (a)'s definition, per adapter, in the
    SDK's documentation. No value changes on any harness.
-2. Add `tool.cwd` where it is established:
-   - Codex from 0.166.0, `Bash` tool events and `Bash` approvals, rated
-     `approximate` for the remote case;
-   - Codex 0.175.0's intercepted `apply_patch`;
-   - OpenCode 2.x `shell` with a `workdir`.
+2. Add `tool.cwd`, rated `exact`, only where both the directory and the
+   call's locality are established:
+   - Codex 0.175.0's intercepted `apply_patch`, when the event carries
+     `tool_target_is_remote: false`;
+   - OpenCode 2.x `shell` with an absolute `workdir`.
 
-   Absent elsewhere. Amend ADR-0026 decision 3 to name `tool.cwd` as the base.
-3. Add `session.root` adapter by adapter, as captures establish its promise.
-   OpenCode is nearest: its values are captured and do not follow a `workdir`.
-   OpenCode 2.x still needs the nested-checkout probe. Codex's
-   `workspace_cwd` and hook process directory wait on a capture showing the
-   turn's directory does not change.
+   Absent elsewhere, the candidates in the table included, until their
+   evidence lands. The nearest is Codex 0.175.0's `Bash` tool events without
+   the marker, which needs only a source read or capture of the paths that
+   can deliver a shell hook. Amend ADR-0026 decision 3 to name `tool.cwd` as
+   the base.
+3. Add `session.root` only where evidence establishes that a value means
+   where the session started. No mapping qualifies today. Claude Code's
+   `CLAUDE_PROJECT_DIR` comes nearest: its meaning is documented, but not
+   captured. OpenCode's directories are scoped to a plugin or an event,
+   Copilot's and Pi's are captured but not shown to be start directories, and
+   Codex states none, since its host directory follows the turn.
 4. Document for hooks that reason about paths:
    - a base is needed only for a relative target;
    - when one is absent, the hook decides per call, and failing closed is the
@@ -346,16 +407,22 @@ is unproven on the Codex builds that motivated it.
 
   Each needs a capture of what it holds before a rating.
 - **Migration timing:**
-  - whether steps 2 and 3 land together;
+  - whether steps 2 and 3 land together, and whether `session.root` is worth
+    adding before any harness qualifies;
   - whether `session.cwd` ever takes a strict meaning, and in which
     `schemaVersion`.
-- **Captures needed before ratings:**
-  - Claude Code's `cwd` after a `cd` and in a worktree, `CLAUDE_PROJECT_DIR`
+- **Evidence needed before ratings:**
+  - Claude Code: `cwd` after a `cd` and in a worktree, `CLAUDE_PROJECT_DIR`
     beside it, and where a `Bash` call runs;
-  - Codex's hook process directory, a remote executor, MCP calls and a direct
-    `apply_patch`, and a `workdir` outside the project;
-  - Copilot's and Pi's directory after a `cd`, and where their calls run;
-  - OpenCode 2.x in nested checkouts.
+  - Codex: the paths that deliver shell hooks on 0.175.0, Code Mode's nested
+    calls among them; a remote executor (a `true` marker, and the
+    directory); a locality signal for approvals; MCP calls and a direct
+    `apply_patch`; and a `workdir` outside the project;
+  - Copilot and Pi: whether their directory follows a `cd` or means where the
+    session started, and where their calls run;
+  - OpenCode: v2 in nested checkouts and with a relative `workdir`; whether
+    v1's `workdir` reaches the hook; and whether either version's directory
+    means where the session started.
 
 Codex 0.175.0's `parent_tool_use_id` is out of scope. It stays in `raw`.
 
