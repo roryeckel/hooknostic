@@ -17,7 +17,16 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { acquireLock, buildDist, distProblems, exportProblems, LOCK_SCOPE, publish, WAIT_ENV } from "./dist-output.mjs";
+import {
+  acquireLock,
+  buildDist,
+  distProblems,
+  exportProblems,
+  LOCK_SCOPE,
+  publish,
+  WAIT_ENV,
+  withLock,
+} from "./dist-output.mjs";
 import { checkBuiltPackages } from "./vitest-dist-check.mjs";
 
 /** A PID no process has: above every platform's PID range. */
@@ -331,14 +340,40 @@ describe("the build lock", () => {
     }
   });
 
-  it("never lets a release remove a lock another holder has taken since", () => {
+  it("fails closed on a dead lock whose reclaimer died holding the break, naming the break", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    plant(root, { pid: UNUSED_PID, token: "reclaimer" }, { file: ".dist.lock.break" });
+    const brk = join(root, ".dist.lock.break");
+    expect(() => acquireLock(root, { waitLimitMs: 60_000 })).toThrow(
+      `${brk} was left by process ${UNUSED_PID}, which exited while it reclaimed ${join(root, ".dist.lock")}; remove it if no build is running`,
+    );
+    expect(readdirSync(root).sort()).toEqual([".dist.lock", ".dist.lock.break"]);
+    rmSync(brk);
+    acquireLock(root, { waitLimitMs: 0 }).release();
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("fails a release that finds another holder's lock, and leaves that lock", () => {
     const root = scratch();
     const lock = acquireLock(root);
     rmSync(lockOf(root));
     plant(root, { pid: process.pid, token: "successor" });
     expect(lock.held()).toBe(false);
-    lock.release();
+    expect(() => lock.release()).toThrow(`${lockOf(root)} was removed or replaced while this process held it`);
     expect(holderOf(root).token).toBe("successor");
+  });
+
+  it("fails a synchronous hold whose lock was removed, after running it", () => {
+    const root = scratch();
+    let ran = false;
+    expect(() =>
+      withLock(root, () => {
+        rmSync(lockOf(root));
+        ran = true;
+      }),
+    ).toThrow(`${lockOf(root)} was removed or replaced while this process held it`);
+    expect(ran).toBe(true);
   });
 
   it("waits for a break held by a running process, then fails closed naming it", () => {
@@ -487,6 +522,47 @@ describe("buildDist", () => {
     expect(distProblems(root)).toEqual([]);
     expect(loadValue(root)).toBe("1");
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+  });
+
+  it("clears the break of a reclaimer killed after removing a dead lock, and leaves nothing behind", async () => {
+    const root = makePackage();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    const reclaimer = start(
+      `lib.acquireLock(${JSON.stringify(root)}, { hooks: { reclaimed: () => pause("reclaimed") } });`,
+      scratch(),
+    );
+    await reclaimer.said("reclaimed");
+    reclaimer.kill();
+    await reclaimer.ended();
+    // Killed between removing the dead lock and removing its break.
+    expect(readdirSync(root).sort()).toEqual([".dist.lock.break", "package.json"]);
+    await buildDist(root, generation(1));
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+    // A later build that must reclaim a dead lock is not wedged by it.
+    plant(root, { pid: UNUSED_PID, token: "dead again" });
+    await buildDist(root, generation(2), { waitLimitMs: 0 });
+    expect(loadValue(root)).toBe("2");
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+  });
+
+  it("fails the build when its lock was removed while it ran", async () => {
+    const root = makePackage();
+    const lock = join(root, ".dist.lock");
+    const removeLock = () => rmSync(lock);
+    await expect(buildDist(root, generation(1), { hooks: { beforeManifest: removeLock } })).rejects.toThrow(
+      `${lock} was removed or replaced while this process held it`,
+    );
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+  });
+
+  it("reports a failed build's own error when its release fails too", async () => {
+    const root = makePackage();
+    const failing = () => {
+      rmSync(join(root, ".dist.lock"));
+      throw new Error("esbuild: the service was stopped");
+    };
+    await expect(buildDist(root, failing)).rejects.toThrow("esbuild: the service was stopped");
+    expect(readdirSync(root)).toEqual(["package.json"]);
   });
 
   it("releases its lock and staging when a signal interrupts the build", async () => {

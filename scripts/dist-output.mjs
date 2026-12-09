@@ -49,9 +49,19 @@
  * new one. So a contender removes a dead lock only while holding
  * <package>/.dist.lock.break, created the same way, and only if the lock
  * still carries the dead owner's token. An owner removes its own lock
- * without the break: no one else removes a live owner's lock. The lock and
- * the build's staging are released on exit, SIGINT, SIGTERM and SIGHUP. A
- * build killed outright leaves them to the next build, which reclaims them.
+ * without the break: no one else removes a live owner's lock. If the lock is
+ * gone or replaced when its owner releases it, the release fails, and so
+ * does the build. The lock and the build's staging are released on exit,
+ * SIGINT, SIGTERM and SIGHUP. A build killed outright leaves them to the
+ * next build, which reclaims them.
+ *
+ * A reclaimer killed while it holds the break leaves the break behind:
+ * - If it had already removed the dead lock, the next process to take the
+ *   lock removes the break before doing anything else, because the break's
+ *   owner has exited.
+ * - If it had not, the dead lock and the break both remain. No contender can
+ *   safely clear the break, since two might and then remove each other's.
+ *   So each contender fails at once, naming the break to remove.
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -185,14 +195,26 @@ function gaveUp(path, owner, waitedMs, code) {
   return `cannot create ${path}${code ? ` (${code})` : ""} (${waited}); remove it if no build is running`;
 }
 
-/** Run `fn` holding <package>/.dist.lock.break, the right to remove a dead owner's lock. */
+/**
+ * Run `fn` holding <package>/.dist.lock.break, the right to remove a dead
+ * owner's lock. A break whose own owner has exited fails at once: that
+ * process died while it reclaimed `lock`, so it may have left that lock too,
+ * and no contender can safely clear the break (two might, and then each
+ * remove the other's).
+ */
 function withBreak(packageDir, lock, deadline, waitLimitMs, fn) {
   const path = join(packageDir, BREAK);
   const content = ownerRecord(randomBytes(12).toString("hex"));
   for (;;) {
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
-    if (Date.now() > deadline) throw new Error(gaveUp(path, readOwner(path), waitLimitMs, code));
+    const owner = readOwner(path);
+    if (owner && exited(owner)) {
+      throw new Error(
+        `${path} was left by process ${owner.pid}, which exited while it reclaimed ${lock}; remove it if no build is running`,
+      );
+    }
+    if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
     sleep(10);
   }
   try {
@@ -200,6 +222,18 @@ function withBreak(packageDir, lock, deadline, waitLimitMs, fn) {
   } finally {
     rmSync(path, { force: true });
   }
+}
+
+/**
+ * Remove a break whose owner has exited, as its owner would have. Called only
+ * while holding the lock. Then no one is reclaiming (the lock's owner is
+ * alive), and only the lock's owner removes a break that is not its own, so
+ * nothing can replace this break between reading and removing it.
+ */
+function sweepBreak(packageDir) {
+  const path = join(packageDir, BREAK);
+  const owner = readOwner(path);
+  if (owner && exited(owner)) rmSync(path, { force: true });
 }
 
 /**
@@ -234,29 +268,48 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
     sleep(WAIT_STEP_MS);
   }
+  sweepBreak(packageDir);
   let released = false;
   return {
     path,
     token,
     held: () => readOwner(path)?.token === token,
+    /** Remove the lock; throws if it is no longer this process's. */
     release() {
       if (released) return;
       released = true;
-      // No one removes a live owner's lock, so this is still ours.
-      if (readOwner(path)?.token === token) rmSync(path);
-      else console.error(`${path} was removed or replaced while this process held it`);
+      // No one removes a live owner's lock, so it should still be ours.
+      if (readOwner(path)?.token !== token) {
+        throw new Error(
+          `${path} was removed or replaced while this process held it, so another build may have written the same dist/; build again`,
+        );
+      }
+      rmSync(path);
     },
   };
 }
 
-/** Run `fn` synchronously holding the package's build lock. */
+/** Run `cleanup` after a failure: its own error is printed, so the first one stands. */
+function quietly(cleanup) {
+  try {
+    cleanup();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Run `fn` synchronously holding the package's build lock; a failed release fails the call. */
 export function withLock(packageDir, fn, options = {}) {
   const lock = acquireLock(packageDir, options);
+  let result;
   try {
-    return fn();
-  } finally {
-    lock.release();
+    result = fn();
+  } catch (error) {
+    quietly(() => lock.release());
+    throw error;
   }
+  lock.release();
+  return result;
 }
 
 /**
@@ -282,21 +335,35 @@ function removeLeftovers(packageDir) {
  * package.json declares under dist/, and the `required` files, must have
  * been built; they are published last. A build that fails, or stages
  * something unfit, leaves dist/ as it was. The lock and the staging
- * directory go however the build ends, a signal included.
+ * directory go however the build ends, a signal included. A lock that is
+ * no longer this build's when it ends fails the build.
  */
 export async function buildDist(packageDir, build, { required = [], hooks = {}, ...lockOptions } = {}) {
   const lock = acquireLock(packageDir, { ...lockOptions, hooks });
   let staging;
+  let cleaned = false;
+  /** Remove the staging directory (left to the next build if it cannot be), then release the lock. */
   const cleanup = () => {
-    if (staging) rmSync(staging, { recursive: true, force: true });
+    if (cleaned) return;
+    cleaned = true;
+    if (staging) quietly(() => rmSync(staging, { recursive: true, force: true, maxRetries: 5 }));
     lock.release();
   };
   const onSignal = (signal) => {
-    cleanup();
+    quietly(cleanup);
     process.exit(128 + (constants.signals[signal] ?? 0));
   };
-  process.on("exit", cleanup);
+  const onExit = () => {
+    try {
+      cleanup();
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  };
+  process.on("exit", onExit);
   for (const signal of SIGNALS) process.on(signal, onSignal);
+  let built = false;
   try {
     removeLeftovers(packageDir);
     staging = join(packageDir, `${STAGING_PREFIX}${process.pid}-${randomBytes(4).toString("hex")}`);
@@ -310,10 +377,14 @@ export async function buildDist(packageDir, build, { required = [], hooks = {}, 
     if (!lock.held())
       throw new Error(`${lock.path} was removed or replaced while this build ran; nothing was published`);
     publish(staging, packageDir, { entries, hooks });
+    built = true;
   } finally {
-    cleanup();
-    process.off("exit", cleanup);
+    process.off("exit", onExit);
     for (const signal of SIGNALS) process.off(signal, onSignal);
+    // After a success, a failed release fails the build; after a failure,
+    // the build's own error stands and the release's is printed.
+    if (built) cleanup();
+    else quietly(cleanup);
   }
 }
 

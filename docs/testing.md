@@ -232,22 +232,49 @@ The check has limits:
 
 Separate checkouts are independent.
 
-A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM.
+The lock is `.dist.lock`, next to the package's `dist/`. It records the
+owner's process ID and where that ID applies: this machine, this OS and, on
+Linux, this PID namespace. A bundle releases its lock when it ends,
+including on Ctrl+C and SIGTERM. If, at that point, its lock is gone or
+belongs to another process, the bundle fails, since another build may have
+written the same `dist/`.
 
-- **Reclaimed automatically:** a lock whose owner is known to have exited.
-  The owner must have run on this machine, under this OS (and, on Linux, in
-  this PID namespace), and no process may now have its PID. A bundle killed
-  outright leaves such a lock, and the next bundle takes it over.
-- **Never reclaimed:** a lock owned by a process that is still running, or
-  by a process on another machine, OS or container. A lock that cannot be
-  read is never reclaimed either. The age of a lock does not count, so a
-  suspended or slow bundle keeps its lock.
-- **When a lock is never reclaimed:** the next bundle or suite waits up to
-  five minutes, then fails, naming the file. Set
-  `HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS` to wait longer, for example on slow
-  CI. A dead owner whose PID a new process has reused also ends in this
-  error. Delete the named file only when no bundle is running in that
-  checkout.
+To take over a lock whose owner has exited, a bundle briefly holds a second
+file, `.dist.lock.break`. That way, two bundles that find the same dead lock
+cannot each remove the other's new one.
+
+**Reclaimed automatically:**
+
+- **A dead lock.** A `.dist.lock` whose owner is known to have exited: same
+  machine, OS and PID namespace, and no process now has its ID. A bundle
+  killed outright leaves one, and the next bundle takes it over.
+- **A dead break.** A `.dist.lock.break` whose owner has exited, while no
+  dead lock remains. The bundle that next takes the lock removes it before
+  doing any work.
+- **Leftovers.** Staging directories, and temporary files whose writer has
+  exited.
+
+**Waited for, then fails closed:**
+
+- a lock or break owned by a process that is still running;
+- a lock or break owned by a process on another machine, OS or container
+  (WSL shares the Windows computer name, so it counts as another OS);
+- a lock or break that cannot be read, including a lock written by an
+  earlier version of this protocol.
+
+The age of a lock never counts, so a suspended or slow bundle keeps its
+lock. The next bundle or suite waits up to five minutes; set
+`HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS` to wait longer, for example on slow CI.
+It then fails, naming the file. A dead owner whose process ID has already
+been reused ends here too: a clear error, never two writers.
+
+**Fails closed at once:** a dead lock together with a dead break. The
+bundle that held the break died before removing the lock, and no contender
+can safely clear the break on its own.
+
+**What to delete:** only the file an error names, and only when no bundle
+or suite is running in that checkout. After a dead lock and dead break,
+deleting the break is enough; the next bundle then reclaims the dead lock.
 
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses
