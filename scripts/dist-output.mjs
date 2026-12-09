@@ -312,11 +312,39 @@ const named = (owner) => typeof owner === "object" && owner !== null;
 const ownerRecord = (token) =>
   JSON.stringify({ pid: process.pid, host: hostname(), scope: lockScope(), token, since: new Date().toISOString() });
 
-/** Why a contender gave up on `path` after `waitedMs`. */
-function gaveUp(path, owner, waitedMs, code) {
+/**
+ * One acquisition's clock: a single deadline on performance.now(), which no
+ * change to the wall clock moves, and the backoff between attempts. Every
+ * path that tries again without having made progress checks it.
+ */
+function waiting(waitLimitMs) {
+  const deadline = performance.now() + waitLimitMs;
+  let delay = 10;
+  return {
+    waitLimitMs,
+    expired: () => performance.now() > deadline,
+    /** How long a read may retry a busy file: its usual bound, but never past the deadline. */
+    readUntil: () => Math.min(deadline, retryUntil()),
+    /** Sleep before the next attempt, backing off, and never past the deadline. */
+    pause() {
+      sleep(Math.max(0, Math.min(delay, deadline - performance.now())));
+      delay = Math.min(delay * 2, WAIT_STEP_MS);
+    },
+  };
+}
+
+/**
+ * Why a contender gave up on `path` after `waitedMs`. `unreclaimed`: its
+ * owner had exited, but a record stayed busy whenever the contender tried
+ * to reclaim it.
+ */
+function gaveUp(path, owner, waitedMs, code, unreclaimed = false) {
   const waited = `waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer`;
   if (owner === BUSY) {
     return `${path} stayed busy, held open by another process (${waited}); remove it if no build is running`;
+  }
+  if (owner && unreclaimed) {
+    return `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed: a record stayed busy (${waited}); remove it if no build is running`;
   }
   if (owner) {
     const blind = lockScope() === null ? `; this process ${identity.problem}, so it reclaims no lock` : "";
@@ -328,16 +356,17 @@ function gaveUp(path, owner, waitedMs, code) {
 
 /**
  * Run `fn` holding <package>/.dist.lock.break, the right to remove the dead
- * lock whose token is `observed`. Returns without running `fn` once that
- * lock is gone or replaced, or once the break that blocked it changes hands.
- * Then the caller tries to take the lock afresh (and, holding it, sweeps a
- * dead break). Fails at once only on a stuck break: one whose owner has
+ * lock whose token is `observed`, and return what `fn` returns. Returns
+ * "changed" without running `fn` once that lock is gone or replaced, or once
+ * the break that blocked it changes hands. Then the caller tries to take the
+ * lock afresh (and, holding it, sweeps a dead break). Waits on `clock`, the
+ * acquisition's. Fails at once only on a stuck break: one whose owner has
  * exited, that is still that owner's, over the same dead lock. That owner
  * died while reclaiming the lock, and no contender can safely clear the
  * break: two might, and then each would remove the other's.
  * `hooks.checkingBreak(owner)` runs just before the owner's liveness check.
  */
-function withBreak(packageDir, lock, observed, deadline, waitLimitMs, hooks, fn) {
+function withBreak(packageDir, lock, observed, clock, hooks, fn) {
   const path = join(packageDir, BREAK);
   const content = ownerRecord(randomBytes(12).toString("hex"));
   for (;;) {
@@ -359,22 +388,22 @@ function withBreak(packageDir, lock, observed, deadline, waitLimitMs, hooks, fn)
     //    afresh may succeed.
     // Whatever falls short of all three returns to taking the lock. A read
     // that stays busy proves nothing either way: wait and look again.
-    const owner = peekOwner(path);
+    const owner = peekOwner(path, clock.readUntil());
     if (named(owner)) hooks.checkingBreak?.(owner);
     const dead = named(owner) && exited(owner);
-    const current = peekOwner(lock);
-    if (current !== BUSY && current?.token !== observed) return;
+    const current = peekOwner(lock, clock.readUntil());
+    if (current !== BUSY && current?.token !== observed) return "changed";
     if (dead && current !== BUSY) {
-      const again = peekOwner(path);
+      const again = peekOwner(path, clock.readUntil());
       if (again !== BUSY) {
-        if (again?.token !== owner.token) return;
+        if (again?.token !== owner.token) return "changed";
         throw new Error(
           `${path} was left by process ${owner.pid}, which exited while it reclaimed ${lock}; remove it if no build is running`,
         );
       }
     }
-    if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
-    sleep(10);
+    if (clock.expired()) throw new Error(gaveUp(path, owner, clock.waitLimitMs, code));
+    clock.pause();
   }
   let result;
   try {
@@ -419,29 +448,38 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
   const path = join(packageDir, LOCK);
   const token = randomBytes(12).toString("hex");
   const content = ownerRecord(token);
-  const deadline = Date.now() + waitLimitMs;
+  const clock = waiting(waitLimitMs);
   for (;;) {
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
     // A lock that stays busy is judged like a live one: wait for it.
-    const owner = peekOwner(path);
+    const owner = peekOwner(path, clock.readUntil());
+    let outcome;
     if (named(owner) && exited(owner)) {
       hooks.abandoned?.(owner);
       // Read again under the break: the token says whether the lock is still
       // the dead owner's. A process that has exited cannot come back, so a
       // matching token needs no second look at its PID. A busy read matches
       // nothing, so nothing is removed on it.
-      withBreak(packageDir, path, owner.token, deadline, waitLimitMs, hooks, () => {
+      outcome = withBreak(packageDir, path, owner.token, clock, hooks, () => {
         hooks.reclaiming?.(owner);
-        if (peekOwner(path)?.token !== owner.token) return;
+        const current = peekOwner(path, clock.readUntil());
+        if (current === BUSY) return "busy";
+        if (current?.token !== owner.token) return "changed";
         unlink(path);
         hooks.reclaimed?.(owner);
+        return "reclaimed";
       });
-      continue;
+      // A reclaim is progress: try at once. Anything else waits, on the same
+      // deadline, however often it repeats.
+      if (outcome === "reclaimed") continue;
+    } else if (named(owner)) hooks.wait?.(owner);
+    if (clock.expired()) {
+      // After a change, say what is there now.
+      const seen = outcome === "changed" ? peekOwner(path, performance.now()) : owner;
+      throw new Error(gaveUp(path, seen, waitLimitMs, code, outcome === "busy"));
     }
-    if (named(owner)) hooks.wait?.(owner);
-    if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
-    sleep(WAIT_STEP_MS);
+    clock.pause();
   }
   try {
     sweepBreak(packageDir, hooks);

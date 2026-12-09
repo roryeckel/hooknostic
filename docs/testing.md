@@ -294,6 +294,15 @@ lock. The next bundle or suite waits up to five minutes; set
 It then fails, naming the file. A dead owner whose process ID has already
 been reused ends here too: a clear error, never two writers.
 
+The limit is one deadline on a monotonic clock, and every retry counts
+against it, with backoff:
+
+- waiting on a lock;
+- waiting on a break;
+- a reclaim that keeps finding a file busy.
+
+Only reclaiming a dead lock lets the next attempt go at once.
+
 **Fails closed at once:** a stuck break, which means all three of these
 hold:
 

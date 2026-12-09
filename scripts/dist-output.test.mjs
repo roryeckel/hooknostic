@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
@@ -145,6 +146,7 @@ const mixed = (root) => `${join(root, "dist")} mixes two builds: a publish by pr
 const PRELUDE = `
 import { existsSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 const lib = await import(${JSON.stringify(new URL("./dist-output.mjs", import.meta.url).href)});
 const say = (line) => writeSync(1, line + "\\n");
 const pause = (name) => {
@@ -670,13 +672,21 @@ describe("the build lock", () => {
     expect(ran).toBe(true);
   });
 
-  it("waits for a break held by a running process, then fails closed naming it", () => {
+  it("waits for a break held by a running process, backing off, then fails closed naming it", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead" });
     plant(root, { pid: process.pid, token: "reclaiming" }, { file: ".dist.lock.break" });
-    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toBe(
+    // Each look at the break: a loop past its deadline fails here rather than
+    // spinning on, and the count shows the looks back off.
+    let looks = 0;
+    const look = () => {
+      looks += 1;
+      if (looks > 100) throw new Error("spun past its wait limit");
+    };
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300, hooks: { checkingBreak: look } }))).toBe(
       live(join(root, ".dist.lock.break"), { pid: process.pid }, 0.3),
     );
+    expect(looks).toBeLessThan(15);
     expect(readdirSync(root).sort()).toEqual([".dist.lock", ".dist.lock.break"]);
   });
 });
@@ -1060,6 +1070,27 @@ describe("filesystem faults", () => {
     );
     expect(caught(() => acquireLock(root, { waitLimitMs: 0 }))).toMatchObject({ code: "EIO", path: lockOf(root) });
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(breakOf(root)));
+  });
+
+  it("gives up at its wait limit while a reclaim keeps finding the dead lock busy", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    // Busy whenever this process holds the break: the reclaim's own read.
+    faults.rule = (op, p) =>
+      op === "readFileSync" && p === lockOf(root) && existsSync(breakOf(root)) ? "EBUSY" : undefined;
+    let attempts = 0;
+    const counted = () => {
+      attempts += 1;
+      if (attempts > 5) throw new Error("spun past its wait limit");
+    };
+    const started = performance.now();
+    const error = caught(() => acquireLock(root, { waitLimitMs: 1, hooks: { reclaiming: counted } }));
+    expect(error.message).toBe(
+      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: a record stayed busy (waited 0.001 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
+    );
+    expect(attempts).toBe(1);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(holderOf(root).token).toBe("dead");
   });
 
   const strays = (root) => readdirSync(root).filter((name) => name.endsWith(".tmp"));
