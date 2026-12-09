@@ -37,6 +37,10 @@ contracts introduced on master after the original Pi adapter.
   tool call reaches, with its own scripted chat server so a call can name a
   tool pi does not have. It writes to ignored `captured-tool-failures/`. See
   [tool failures](#tool-failures-before-execution-0844-130-and-180-windows-2026-12-08).
+- `isolated-pi.mjs` — shared by the probes: the disposable-home environment,
+  the scratch-install requirement for `HKN_PI_BINARY`, and a `--version`
+  check run in a disposable home, since pi reads its agent directory's
+  settings and cleans its own package directory before it prints the version.
 - `probe-console-close.mjs` — Windows-only probe of whether closing the TUI's
   console fires `session_shutdown`. It writes to ignored
   `captured-console-close/`. See
@@ -298,30 +302,46 @@ calls with raw argument text. The tee's `abort-on-tool-call` mode calls
 `ctx.abort()` from the first `tool_call`. The scripted calls are
 constructed; every event is pi's own.
 
-| Case | `tool_call` | `tool_result` | `tool_execution_end` |
-|---|---|---|---|
-| `executed-error`: bash `exit 7` (control) | yes | yes, `isError: true` | error |
-| `invalid-arguments`: bash with `cmd` instead of `command` | no | no | error: `Validation failed for tool "bash"` |
-| `malformed-arguments`: truncated JSON | no (1.3.0, 1.8.0); yes on 0.84.4 | no (1.3.0, 1.8.0); yes on 0.84.4 | error: `Invalid arguments for tool "bash"` (1.3.0, 1.8.0); 0.84.4 repaired the JSON and ran the command |
-| `unknown-tool`: `hkn_no_such_tool` | no | no | error: `Tool hkn_no_such_tool not found` |
-| `blocked`: the tee's `block-bash` probe | yes | no | error: the block reason |
-| `aborted`: two bash calls, abort from the first `tool_call` | first call only | no | 1.8.0: both calls, `Operation aborted`; 0.84.4 and 1.3.0: the first call only, and the second never started |
+Events per case, counted from the tee:
 
-Each error text also reached the next model request as the call's tool
-result. The aborted run exited 1 with `This operation was aborted`. 1.8.0
-checks the aborted signal before preparing a call and records a result for
-every call in the batch (#9986, pi 1.6.0).
+| Case | `tool_execution_start` | `tool_call` | `tool_result` | `tool_execution_end` |
+|---|---|---|---|---|
+| `executed-error`: bash `exit 7` (control) | 1 | 1 | 1, `isError: true` | 1, error |
+| `invalid-arguments`: bash with `cmd` instead of `command` | 1 | 0 | 0 | 1, `Validation failed for tool "bash"` |
+| `malformed-arguments`: truncated JSON | 1 | 0 (1.3.0, 1.8.0); 1 on 0.84.4 | 0 (1.3.0, 1.8.0); 1 on 0.84.4 | 1: `Invalid arguments for tool "bash"` (1.3.0, 1.8.0); 0.84.4 repaired the JSON and ran the command |
+| `unknown-tool`: `hkn_no_such_tool` | 1 | 0 | 0 | 1, `Tool hkn_no_such_tool not found` |
+| `blocked`: the tee's `block-bash` probe | 1 | 1 | 0 | 1, the block reason |
+| `aborted`: two bash calls, abort from the first `tool_call` | 1.8.0: 2; 0.84.4 and 1.3.0: 1 | 1, the first call | 0 | 1.8.0: 2, both `Operation aborted`; 0.84.4 and 1.3.0: 1, and the second call fired no event |
 
-Consequence: `tool.error` sees a tool that ran and failed, but not a call pi
-answers without running it. The capability rationale now says so. The rating
-stays `emulated`: whether `tool.error` should cover calls that never ran is
-a portable-contract question. A shim that also read `tool_execution_end`
-would need the arguments from `tool_execution_start`, since the end event
-carries none. No decode or shim change follows.
+In every case but `aborted`, the session made a second model request, and
+it carried the call's error text (or, for the repaired 0.84.4 call, its
+output) as the tool result. The aborted run made only the one model request
+and exited 1 with `This operation was aborted`, so no request carried its
+results. 1.8.0 checks the aborted signal before preparing a call and records
+a result for every call in the batch (#9986, pi 1.6.0).
 
-Reproduce from the repository root after `pnpm run bundle`, naming the build
-in `HKN_PI_BINARY` and, for a build other than the reference one, in
-`HKN_PI_EXPECTED_VERSION`:
+Consequence: the portable `tool.error` event reports the failure of a tool
+that executed. On pi that is a `tool_result` with `isError: true`. An
+invocation attempt pi rejects before execution (schema validation, invalid
+JSON on 1.x, an unknown tool, a block, or an abort before the call starts)
+is not reported, and the capability rationale says so. The rating stays
+`emulated`. Rated `approximate`, a default build with a `tool.error` hook
+for pi would report HN201 (observation below the configured minimum). A shim
+that also read `tool_execution_end` would need the arguments from
+`tool_execution_start`, since the end event carries none. No decode or shim
+change follows. Pi playback checks the executed failure and the validation
+rejection through the generated extension.
+
+These runs were repeated on 2026-12-08 after the probe moved its own
+`--version` check into a disposable home (`isolated-pi.mjs`) and began
+requiring a scratch install; every count above was unchanged. Earlier runs
+had answered `--version` with the user's home, where pi reads its global
+settings before printing the version.
+
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_BINARY` naming a build installed with `npm install --prefix
+<scratch>` (`<scratch>/node_modules/.bin/pi`; the probe refuses any other)
+and, for a build other than the reference one, `HKN_PI_EXPECTED_VERSION`:
 
 ```sh
 node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
@@ -336,17 +356,22 @@ Pi's changelog says closing the console window or terminal tab on Windows
 skipped `session_shutdown` until 1.6.1, and that 1.8.0 also shuts down when
 the terminal goes away without SIGHUP. `probe-console-close.mjs` starts the
 interactive TUI as `node <package>/dist/bundle/cli.js` under a ConPTY with
-the passive tee, waits for `session_start`, then closes the pseudoconsole and
-nothing else. node-pty's `kill()` also terminates every console process,
-which no terminal does when a tab closes; closing the pseudoconsole is what a
-terminal host does. No prompt is sent.
+the passive tee and `--no-session`, waits for `session_start`, then closes
+the pseudoconsole and nothing else. node-pty's `kill()` also terminates
+every console process, which no terminal does when a tab closes; closing the
+pseudoconsole is what a terminal host does. No prompt is sent. A run whose
+session never started, or whose pi was still running 10 s after the close,
+writes no result and makes the probe exit 1.
 
 | Build | Exit after the close | `session_shutdown` |
 |---|---|---|
 | 1.3.0 | code 1, about 100 ms | none |
 | 1.6.0 | code 1, about 100 ms | none |
-| 1.6.1 | code 0, about 1 s | `{reason: "quit"}` |
+| 1.6.1 | code 0, 1.06 s and 0.15 s in two runs | `{reason: "quit"}` |
 | 1.8.0 | code 0, about 150 ms | `{reason: "quit"}` |
+
+Each build was run twice, the second time with the stricter probe above
+(and 1.6.1's prefix given as a relative path); both runs agreed.
 
 So `session.end` fires on a Windows terminal close from 1.6.1 with reason
 `quit`, and not on the reference build 1.3.0. The 1.8.0 path for a terminal
@@ -354,7 +379,7 @@ that goes away without a close event (exit 129 per the changelog) was not
 exercised, and neither was a real console window.
 
 Reproduce from the repository root after `pnpm run bundle`, naming each
-installed package prefix:
+`npm install --prefix` directory:
 
 ```powershell
 node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix-1.3.0> <prefix-1.8.0>

@@ -105,7 +105,7 @@ function piMatrix(
     },
     "tool.error.observe": {
       level: "emulated",
-      rationale: `pi has no dedicated tool-error event; a tool that ran and failed surfaces through tool_result with isError: true (captured, fixtures/pi/${fixtureDir}/tool-result-error). A call pi answers without running it -- arguments that fail schema validation, an unknown tool, a call a tool_call handler blocked, or a call in an aborted run -- fires no tool_result, only the observability event tool_execution_end, so tool.error never sees it (live-probe on ${version}, .capture/pi/README.md)`,
+      rationale: `pi has no dedicated tool-error event. tool.error reports the failure of a tool that executed, which pi surfaces through tool_result with isError: true (captured, fixtures/pi/${fixtureDir}/tool-result-error). An invocation attempt pi rejects before execution is not reported: a call whose arguments fail schema validation, or that names an unknown tool, fires tool_execution_start and tool_execution_end but neither tool_call nor tool_result; a call a tool_call handler blocks, or the call whose tool_call aborts the run, also fires tool_call, and still no tool_result (live-probe on ${version}, .capture/pi/README.md)`,
     },
     "context.compact.before.observe": {
       level: "exact",
@@ -237,7 +237,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/pi/README.md",
-          what: "Windows loopback tool-failure probe: calls failing schema validation or naming an unknown tool fired neither tool_call nor tool_result, a blocked call and the first call of an aborted batch fired tool_call only, and each ended at tool_execution_end with isError; truncated JSON arguments were repaired and the command ran",
+          what: "Windows loopback tool-failure probe: a call failing schema validation or naming an unknown tool fired tool_execution_start and tool_execution_end (isError) but neither tool_call nor tool_result; a blocked call, and the first call of a batch aborted from its tool_call, fired tool_execution_start, tool_call and tool_execution_end (isError) but no tool_result, and the batch's second call fired no event; truncated JSON arguments were repaired and the command ran through tool_call and tool_result",
         },
       ],
       notes: [
@@ -332,7 +332,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/pi/README.md",
-          what: "Windows loopback probes: a bash call that exited 7 fired tool_call and tool_result; calls failing schema validation, with unparseable arguments, or naming an unknown tool fired neither, a call another tool_call handler blocked and the first call of an aborted batch fired tool_call only, and each ended at tool_execution_end with isError; the aborted batch's second call never started. Closing the TUI's pseudoconsole exited pi with code 1 and no session_shutdown",
+          what: "Windows loopback probes: a bash call that exited 7 fired tool_call and tool_result; a call failing schema validation, with unparseable arguments, or naming an unknown tool fired tool_execution_start and tool_execution_end (isError) but neither tool_call nor tool_result; a call another tool_call handler blocked, and the first call of a batch aborted from its tool_call, fired tool_execution_start, tool_call and tool_execution_end (isError) but no tool_result; the aborted batch's second call fired no event. Closing the TUI's pseudoconsole exited pi with code 1 and no session_shutdown",
         },
         {
           version: "1.3.0",
@@ -367,14 +367,14 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/pi/README.md",
-          what: "Windows loopback probes: tool failures behaved as on 1.3.0 except that both calls of the aborted batch started and ended with Operation aborted (#9986), still without tool_result; RPC fired session_start once per replacement and print and TUI matched 1.3.0; closing the TUI's pseudoconsole fired session_shutdown with reason quit and pi exited 0",
+          what: "Windows loopback probes: tool failures behaved as on 1.3.0 except that the aborted batch's second call also fired tool_execution_start and tool_execution_end (Operation aborted, #9986), so the batch gave two start/end pairs, one tool_call, and no tool_result; RPC fired session_start once per replacement and print and TUI matched 1.3.0; closing the TUI's pseudoconsole fired session_shutdown with reason quit and pi exited 0",
         },
         {
           version: "1.8.0",
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/pi-mcp/README.md",
-          what: 'Windows loopback probes: an MCP call sending {count: "42", tags: "one"} reached tool_call with the coerced input {count: 42, tags: ["one"]}, directly and as a codemode nested call, while the transcript kept the model\'s text; an in-place count mutation in tool_call reached the server; the extension-direct and codemode-nested tool_call and tool_result payloads matched fixtures/pi/1.3 apart from ctx.cwd',
+          what: 'Windows loopback probes: an MCP call sending {count: "42", tags: "one"} reached tool_call with the coerced input {count: 42, tags: ["one"]}, directly and as a codemode nested call; the next model request kept the direct call\'s original argument text, and for codemode the original script with the uncoerced literal; setting count in place to "seven", which the integer schema rejects, from tool_call delivered "seven" to the server, so the mutated input was not validated again; the extension-direct and codemode-nested tool_call and tool_result payloads matched fixtures/pi/1.3 apart from ctx.cwd',
         },
         {
           version: "1.8.0",
@@ -386,7 +386,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       ],
       notes: [
         "Installed package CHANGELOG.md and dist/core/extensions/types.d.ts (read 2026-10-19) are the schema-derived source; 1.2.0 made before_agent_start a messageType union",
-        "From 1.5.0 pi coerces tool arguments against the tool's JSON Schema before tool_call (numeric strings to numbers, a single value to an array), MCP tools included: tool.input is the coerced value, not the model's text, and a call that 1.3.0 rejected in validation now reaches the hooks (.capture/pi-mcp/README.md)",
+        "pi coerces tool arguments against the tool's JSON Schema before tool_call, MCP tools included, so tool.input is the coerced value rather than the model's text, and a call 1.3.0 rejected in validation now reaches the hooks (live-probe comparing 1.3.0 with 1.8.0, .capture/pi-mcp/README.md). That the change arrived in 1.5.0, for plain JSON Schema tools (numeric strings to numbers, a single value to an array), is changelog-derived",
       ],
     },
     fields: piFields,
@@ -419,7 +419,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       "tool.error.observe": {
         level: "emulated",
         rationale:
-          "pi has no dedicated tool-error event; a tool that ran and failed surfaces through tool_result with isError: true (captured, fixtures/pi/1.3/tool-result-error). A call pi answers without running it -- arguments that fail schema validation or are not valid JSON, an unknown tool, a call a tool_call handler blocked, or a call in an aborted run -- fires no tool_result, only the observability event tool_execution_end, so tool.error never sees it (live-probe on 1.3.0 and 1.8.0, .capture/pi/README.md)",
+          "pi has no dedicated tool-error event. tool.error reports the failure of a tool that executed, which pi surfaces through tool_result with isError: true (captured, fixtures/pi/1.3/tool-result-error). An invocation attempt pi rejects before execution is not reported: a call whose arguments fail schema validation or are not valid JSON, or that names an unknown tool, fires tool_execution_start and tool_execution_end but neither tool_call nor tool_result; a call a tool_call handler blocks, or the call whose tool_call aborts the run, also fires tool_call, and still no tool_result; a later call of that aborted batch fires tool_execution_start and tool_execution_end on 1.8.0 and no event on 1.3.0 (live-probe on 1.3.0 and 1.8.0, .capture/pi/README.md)",
       },
       "session.end.observe": {
         level: "emulated",

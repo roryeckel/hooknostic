@@ -93,9 +93,9 @@ const SESSIONS = {
 const only = process.argv[2];
 if (only !== undefined && !(only in SESSIONS)) throw new Error("Unknown session: " + only);
 mkdirSync(out, { recursive: true });
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+// pi reads its agent directory before it answers --version (isolated-pi.mjs).
+const { isolatedPiVersion } = await import("./isolated-pi.mjs");
+const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 writeFileSync(

@@ -12,8 +12,9 @@
 // repository boundary. Raw results stay in ignored captured-tool-failures/.
 // Run with Node's type stripping, after `pnpm run bundle`:
 //   node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
-// HKN_PI_BINARY names the build; HKN_PI_EXPECTED_VERSION accepts a build other
-// than the reference one.
+// HKN_PI_BINARY must name a build installed with npm install --prefix
+// <scratch>; HKN_PI_EXPECTED_VERSION accepts a build other than the reference
+// one. The version check runs in its own disposable home (isolated-pi.mjs).
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { register } from "node:module";
@@ -25,8 +26,9 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
+const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+const executable = scratchPiBinary();
 
 const call = (name, args) => ({ name, arguments: typeof args === "string" ? args : JSON.stringify(args) });
 const reply = (text) => ({ text });
@@ -119,9 +121,7 @@ async function startModel(turns) {
 
 const only = process.argv[2];
 if (only !== undefined && !(only in CASES)) throw new Error("Unknown case: " + only);
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const out = resolve(
@@ -144,12 +144,7 @@ for (const [label, config] of Object.entries(CASES)) {
     writeFileSync(join(project, ".pi/settings.json"), "{}");
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
     const env = {
-      ...withoutCredentials(),
-      HOME: root,
-      USERPROFILE: root,
-      PI_CODING_AGENT_DIR: join(root, "agent"),
-      PI_OFFLINE: "1",
-      PI_SKIP_VERSION_CHECK: "1",
+      ...isolatedPiEnvironment(withoutCredentials(), root),
       HKN_CAPTURE_DIR: capture,
       HKN_PI_PROBE: config.probe ?? "tee",
     };

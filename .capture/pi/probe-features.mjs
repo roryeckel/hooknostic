@@ -18,9 +18,9 @@ if (!["all", "shells", "files", "skills", "fields"].includes(mode)) throw new Er
 const only = process.argv[3];
 const out = resolve(process.env.HKN_PI_FEATURE_OUTPUT ?? join(repo, ".capture/pi/captured-features", process.platform));
 mkdirSync(out, { recursive: true });
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+// pi reads its agent directory before it answers --version (isolated-pi.mjs).
+const { isolatedPiVersion } = await import("./isolated-pi.mjs");
+const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
 // A capture session may probe a candidate build before the metadata moves to it.
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);

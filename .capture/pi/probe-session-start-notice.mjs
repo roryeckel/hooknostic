@@ -30,6 +30,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
+const { isolatedPiEnvironment, isolatedPiVersion } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const requireFromCli = createRequire(join(repo, "packages/cli/package.json"));
 const pty = requireFromCli("node-pty");
@@ -76,13 +77,10 @@ function environment(root) {
     if (!/^CLAUDE/.test(name) && name !== "AI_AGENT") env[name] = value;
   }
   return {
-    ...env,
-    HOME: root,
-    USERPROFILE: root,
-    PI_CODING_AGENT_DIR: join(root, "agent"),
-    // No version check or tool download: the only traffic is the loopback model.
-    PI_OFFLINE: "1",
-    PI_SKIP_VERSION_CHECK: "1",
+    // A disposable home and agent directory, offline (no version check or tool
+    // download: the only traffic is the loopback model), and no inherited
+    // session directory, since this probe resumes and forks sessions.
+    ...isolatedPiEnvironment(env, root),
     HKN_NOTICE: NOTICE,
     HKN_MESSAGE: MESSAGE,
     HKN_NOTICE_LOG: join(root, "session-start.jsonl"),
@@ -368,9 +366,7 @@ async function tuiSurface(executable) {
 const binaries = process.argv.slice(2);
 if (binaries.length === 0) binaries.push(process.env.HKN_PI_BINARY ?? "pi");
 for (const executable of binaries) {
-  const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-  if (detected.code !== 0) throw new Error(detected.stderr);
-  const version = detected.stdout.trim();
+  const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
   const out = join(repo, ".capture/pi/captured-session-start", version);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });

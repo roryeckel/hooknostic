@@ -4,9 +4,11 @@
 // started the server (recording-server.mjs), which tools it declared to the
 // model, the tool_call/tool_result payloads its extension hooks saw, and, for
 // HTTP, the headers the loopback MCP endpoint received.
-// Run from the repository root after `pnpm run bundle`:
+// Run from the repository root after `pnpm run bundle`, with HKN_PI_BINARY
+// naming a build installed with npm install --prefix <scratch>:
 //   node --experimental-strip-types .capture/pi-mcp/probe.mjs [case]
-// Raw results stay in ignored captured/<platform>/.
+// Raw results stay in ignored captured/<platform>/. The version check and
+// every session run in disposable homes (../pi/isolated-pi.mjs).
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { register } from "node:module";
@@ -19,9 +21,10 @@ const { runProcess, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
+const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("../pi/isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const here = fileURLToPath(new URL("./", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+const executable = scratchPiBinary();
 const out = resolve(process.env.HKN_PI_MCP_OUTPUT ?? join(here, "captured", process.platform));
 const serverScript = join(here, "recording-server.mjs");
 
@@ -131,11 +134,14 @@ const squatExtension = (name, details) =>
 const UNCOERCED = { count: "42", tags: "one" };
 
 // A tool_call handler that replaces probe_typed's count in place, as the
-// Hooknostic extension does for an input replacement.
+// Hooknostic extension does for an input replacement, with a value the
+// schema rejects: a string no coercion turns into an integer. The server
+// receiving it shows that pi did not validate the mutated input again.
+const MUTATED_COUNT = "seven";
 const mutateTypedExtension = [
   "export default function (pi) {",
   '  pi.on("tool_call", (event) => {',
-  '    if (event.toolName.endsWith("probe_typed")) event.input.count = 7;',
+  `    if (event.toolName.endsWith("probe_typed")) event.input.count = ${JSON.stringify(MUTATED_COUNT)};`,
   "  });",
   "}",
   "",
@@ -242,8 +248,8 @@ const CASES = {
       { kind: "text", text: "DIRECT_COERCE_REPLY" },
     ],
   }),
-  // The same call with a tool_call handler that sets count in place: whether
-  // the server receives the mutated value after coercion.
+  // The same call with a tool_call handler that sets count in place to a
+  // value the schema rejects: whether the server receives it unvalidated.
   "direct-coerce-mutate": ({ project, record }) => ({
     files: {
       "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"), "direct")),
@@ -414,9 +420,7 @@ async function startHttpEndpoint() {
 const only = process.argv[2];
 if (only !== undefined && !(only in CASES)) throw new Error("Unknown case: " + only);
 mkdirSync(out, { recursive: true });
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 writeFileSync(
@@ -451,11 +455,8 @@ for (const [label, build] of Object.entries(CASES)) {
       writeFileSync(join(project, path), contents);
     }
     const env = {
-      ...withoutCredentials(),
+      ...isolatedPiEnvironment(withoutCredentials(), root),
       ...PARENT,
-      HOME: root,
-      USERPROFILE: root,
-      PI_CODING_AGENT_DIR: join(root, "agent"),
       HKN_CAPTURE_DIR: capture,
       HKN_PI_PROBE: "tee",
     };

@@ -59,7 +59,10 @@ each request's headers.
 | `http-headers` | a streamable-HTTP registration with `${NAME}`, `$!…`, and `${NAME}` header values |
 
 Reproduce from the repository root, after `pnpm run bundle`, with
-`HKN_PI_BINARY` naming the build:
+`HKN_PI_BINARY` naming a build installed with `npm install --prefix <scratch>`
+(`<scratch>/node_modules/.bin/pi`; the probe refuses any other). The version
+check and every session run in disposable homes and agent directories
+(`../pi/isolated-pi.mjs`):
 
 ```sh
 node --experimental-strip-types .capture/pi-mcp/probe.mjs
@@ -141,29 +144,38 @@ included, get the same coercion as TypeBox tools, such as numeric strings
 to numbers and a single value into an array. In pi-agent-core the validated
 value is what `beforeToolCall` receives, and `AgentSession` hands it to
 `tool_call` as `input` (installed `dist`, schema-derived). The three coercion
-cases ran on both builds, with `HKN_PI_EXPECTED_VERSION` naming the build and
-`HKN_PI_MCP_OUTPUT` a per-build directory:
+cases ran on both builds, with `HKN_PI_BINARY` naming a scratch install,
+`HKN_PI_EXPECTED_VERSION` the build, and `HKN_PI_MCP_OUTPUT` a per-build
+directory. The comparison is between 1.3.0 and 1.8.0 only: that the change
+arrived in 1.5.0 is the changelog's statement, and the builds between were
+not run.
 
 | Case | 1.3.0 | 1.8.0 |
 |---|---|---|
 | `direct-coerce` | Validation failed (`tags: must be array`); no `tool_call`, no `tool_result`, no server call | `tool_call` `input` `{count: 42, tags: ["one"]}`; the server received the same; `tool_result` `input` the same |
-| `direct-coerce-mutate` | as above | `tool_call` showed `count: 42`; the server received `{count: 7, tags: ["one"]}`, and `tool_result` reported `input` with `count: 7` |
+| `direct-coerce-mutate` | as above | the handler set `count` to `"seven"`, which the integer schema rejects; the tee, loaded first, saw `count: 42`; the server received `{count: "seven", tags: ["one"]}`, and `tool_result` reported that `input` without an error |
 | `codemode-coerce` | the nested call failed validation, so the script failed | the nested call (`call_playback/1`) reached `tool_call` with the coerced input, and the server received it |
 
-In every 1.8.0 case the next model request still carried the model's own
-argument text, `{"count":"42","tags":"one"}`: pi coerces a copy.
+The next model request kept what the model had sent: for a direct call, the
+tool call's own argument text, `{"count":"42","tags":"one"}`; for codemode,
+the `codemode` call's script, with the uncoerced object literal in its
+source. A nested call has no tool-call entry of its own in that request.
+pi coerces a copy.
 
 Consequences:
 
-- From 1.5.0, `tool.input` on `tool.before`, `tool.after`, and `tool.error`
-  is the coerced value pi hands the hook, not the text the model sent. The
-  decoder keeps pi's value verbatim, as for any input.
+- `tool.input` on `tool.before`, `tool.after`, and `tool.error` is the
+  coerced value pi hands the hook, not the text the model sent (1.8.0; the
+  changelog dates the change to 1.5.0). The decoder keeps pi's value
+  verbatim, as for any input.
 - A call that 1.3.0 rejected in validation, so that no hook saw it (see the
   [tool failures](../pi/README.md#tool-failures-before-execution-0844-130-and-180-windows-2026-12-08)
   section), now reaches the hooks once coerced.
-- `tool.before.input.replace` still holds: an in-place mutation of the
-  coerced input reached the server unvalidated, as pi 1.8.0's `ToolCallEvent`
-  documentation says ("No re-validation is performed after mutation").
+- `tool.before.input.replace` still holds, and the mutated input is not
+  validated again: a value the schema rejects, set in place from `tool_call`,
+  reached the server as written. pi 1.8.0's `ToolCallEvent` documentation
+  says the same ("No re-validation is performed after mutation").
+- These runs, unlike the 1.3.0 captures above, set `PI_OFFLINE`.
 - The 1.8.0 `extension-direct` and `codemode-nested` reruns produced the same
   `tool_call` and `tool_result` payloads as the five fixtures `promote.mjs`
   takes from those cases in `fixtures/pi/1.3`, apart from `ctx.cwd`. They
