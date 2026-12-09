@@ -106,17 +106,25 @@ No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 From OpenCode 2.2.0, a `prompt.before` hook can return `addContext`
 (approximate). The target's range must start at 2.2.0 or later; 2.1.4 and
 earlier have no way to do it. The shim puts the context as one of the
-session's instruction entries, one per prompt, before the prompt is admitted,
-so the turn's first model request has it. Where it appears:
+session's instruction entries, one per prompt, when the prompt is posted. An
+entry is session state, which OpenCode announces at the session's next model
+request, not a part of the prompt. Where it appears:
 
 - **The session's first prompt:** in the system message, as
   `<context key="hooknostic-prompt-…">`.
 - **A later prompt:** just before that prompt, as a user-role
   `<system-update>` around the same tag. `<`, `>` and `&` in your context are
-  written as HTML entities there.
+  written as HTML entities there. This holds for a prompt that starts an
+  execution, and for one steered into a running execution.
+- **A prompt queued behind a running execution** (`delivery: "queue"`): its
+  context is announced in that execution's next request, a step before the
+  queued prompt arrives, so the model reads it in the earlier prompt's turn.
 - **Later turns:** every entry stays in force for the rest of the session.
   After a compaction OpenCode puts every entry into the system message, so
-  contexts accumulate instead of passing with the transcript.
+  contexts accumulate instead of passing with the transcript. Removing an
+  entry would not make context turn-local either: OpenCode announces a removal
+  as "no longer applies. Disregard it." while the old block stays in the
+  system message. So the shim removes none.
 
 If OpenCode refuses the entry, the prompt goes ahead without the context, and
 the refusal is reported as an internal error. Validated on 2.2.0 and 2.4.6.

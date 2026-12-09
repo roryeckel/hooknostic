@@ -1,23 +1,23 @@
 {
   "hook": "event",
   "event": {
-    "id": "evt_25960af700010sokiwhIqRHzpI",
-    "created": 1796795838320,
+    "id": "evt_25997d919001iXjPhnHZihCxA5",
+    "created": 1796799453466,
     "type": "session.instructions.updated",
     "durable": {
-      "aggregateID": "ses_da69f535bffeI3KQBu2uV1oZ7p",
+      "aggregateID": "ses_da6682a55ffeQE7JQTXtMMAgl2",
       "seq": 16,
       "version": 2
     },
     "location": {
-      "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-VZlcj6\\project"
+      "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-XW4aXc\\project"
     },
     "data": {
-      "sessionID": "ses_da69f535bffeI3KQBu2uV1oZ7p",
+      "sessionID": "ses_da6682a55ffeQE7JQTXtMMAgl2",
       "delta": {
-        "api/hooknostic-prompt-msg_25960af61001.pb.x9.sg7oqz.t.fyp": "14cd52b6a14d55742dfdf15bc61b43095a9dad553e11af7e4a3e584e74adf3e1"
+        "api/hooknostic-prompt-msg_25997d911001w.v.d.n1.brzlh6.w.m7": "14cd52b6a14d55742dfdf15bc61b43095a9dad553e11af7e4a3e584e74adf3e1"
       },
-      "text": "<context key=\"hooknostic-prompt-msg_25960af61001.pb.x9.sg7oqz.t.fyp\">\nhooknostic-context [prompt.before]\n</context>"
+      "text": "<context key=\"hooknostic-prompt-msg_25997d911001w.v.d.n1.brzlh6.w.m7\">\nhooknostic-context [prompt.before]\n</context>"
     }
   }
 }

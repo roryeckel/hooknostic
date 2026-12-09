@@ -714,6 +714,20 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           what: "lifecycle drive: manual compaction through the API is queued as a compaction inbox item and runs as its own execution; the compaction callback ran before summary generation, the summary request carried its context.compact.before marker, and session.compaction.ended followed. tools drive: glob and grep ran ripgrep 16.0.0, which the executable embeds and writes to $XDG_CACHE_HOME/opencode/bin/ripgrep/<version>-<hash>/; the drive's pre-seed at bin/rg.exe, which this build never looks up, went unused, and no download was logged.",
         },
         {
+          version: "2.2.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/instructions/prompt-context-2.2.0.json",
+          what: "The prompt-context drive with two more sessions, a second prompt posted while the first prompt's 4 s shell call ran: both prompt hooks ran when the prompts were posted, and the entries were announced at the execution's next request, after the tool result. A steered prompt joined that request, its announcement just before it; a queued one (delivery queue) arrived in the request after, so its context came a step early, in the first prompt's turn.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/instructions/prompt-context-2.4.6.json",
+          what: "The 2.2.0 concurrent-prompt sessions repeated with the same results.",
+        },
+        {
           version: "2.4.6",
           date: "2026-12-08",
           method: "captured",
@@ -778,7 +792,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "prompt.before.context.add": {
         level: "approximate",
         rationale:
-          "Via an instruction entry (ctx.session.instructions, which 2.1.4 does not have), one per prompt, keyed hooknostic-prompt- and the prompt's message id, which the prompt hook puts before the prompt is admitted, so the context reaches the turn's first request. The session's first prompt's context is rendered in the system message, as <context key=...>; a later prompt's is announced just before that prompt as a user-role <system-update> around the same tag, with <, > and & in the context written as HTML entities. Each entry stays in force for the rest of the session: later requests keep it, and after a compaction the host renders every entry into the system message, so contexts accumulate instead of passing with the transcript.",
+          "Via an instruction entry (ctx.session.instructions, which 2.1.4 does not have), one per prompt, keyed hooknostic-prompt- and the prompt's message id. The prompt hook puts it when the prompt is posted, and the entry is session state, announced at the session's next model request. So the context reaches the prompt's first request when the prompt starts an execution, or is steered into a running one, where it is announced just before the steered prompt. A prompt queued behind a running execution (delivery queue) has its context announced in that execution's next request, a step before the queued prompt arrives, so the model reads it in the earlier prompt's turn (2.2.0 and 2.4.6). The session's first prompt's context is rendered in the system message, as <context key=...>; a later one's is announced as a user-role <system-update> around the same tag, with <, > and & in the context written as HTML entities. Each entry stays in force for the rest of the session: later requests keep it, and after a compaction the host renders every entry into the system message, so contexts accumulate instead of passing with the transcript. Removing an entry would not make context turn-local either: OpenCode announces a removal as no longer applying, to be disregarded, while the old block stays in the system message, so the shim removes none.",
       },
     },
   },

@@ -114,8 +114,16 @@ with a validation error.
 **Outcome.**
 
 - **`prompt.before.context.add`: implemented** (approximate) for ranges from
-  2.2.0. The prompt hook puts one entry per prompt before the prompt is
-  admitted, so the turn's first request has it. The key is
+  2.2.0. The prompt hook puts one entry per prompt when the prompt is posted.
+  An entry is session state, announced at the session's next request, so the
+  prompt's first request has it when the prompt starts an execution or is
+  steered into a running one, where it is announced just before the prompt.
+  A prompt queued behind a running execution has its context announced in
+  that execution's next request, a step before the queued prompt arrives
+  (`drive.mjs prompt-context`, 2.2.0 and 2.4.6). The shim removes no entry:
+  a removal announces "no longer applies. Disregard it." while the old block
+  stays in the system message, so it would not make context turn-local. The
+  key is
   `hooknostic-prompt-` and the message id, with each capital written as `.`
   and its lower case (message ids carry capitals). The rendering differs
   between the first prompt and later ones. Values are escaped in an

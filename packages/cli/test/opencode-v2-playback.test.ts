@@ -1996,6 +1996,29 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     // After the compaction both earlier entries are in the system message.
     expect(inSystem(third, first!.key) && inSystem(third, second!.key), "entries after compaction").toBe(true);
     expect(announced(third), "the third prompt's context announced before it").toBe(true);
+    // A second prompt posted while the session's execution runs. Its prompt
+    // hook runs when it is posted, so its entry is announced at the running
+    // execution's next step: just before a steered prompt, which joins that
+    // step, but ahead of a queued one, which the model reads a step later.
+    type Concurrent = {
+      timeline: { hook: string; messageID?: string }[];
+      requests: { role: string; text?: string; fragments: string[] }[][];
+    };
+    const [steer, queue] = capture.concurrent as Concurrent[];
+    const laterKey = (c: Concurrent) => keyOf(c.timeline.filter((row) => row.hook === "prompt")[1]!.messageID!);
+    const announces = (message: { fragments: string[] } | undefined, key: string) =>
+      message?.fragments.some((f) => f.includes("<system-update>") && f.includes(`&lt;context key="${key}"&gt;`)) ===
+      true;
+    const steered = steer!.requests.find((messages) => messages.some((m) => m.text === "Second prompt, steer."))!;
+    const at = steered.findIndex((m) => m.text === "Second prompt, steer.");
+    expect(announces(steered[at - 1], laterKey(steer!)), "a steered prompt's context just before it").toBe(true);
+    const early = queue!.requests.find((messages) => messages.some((m) => announces(m, laterKey(queue!))));
+    expect(early, "a queued prompt's context announced").toBeDefined();
+    expect(
+      early!.some((m) => m.text === "Second prompt, queue."),
+      "a queued prompt's context announced before the prompt arrives",
+    ).toBe(false);
+    expect(queue!.requests.some((messages) => messages.some((m) => m.text === "Second prompt, queue."))).toBe(true);
   }, 120000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));

@@ -266,7 +266,9 @@ if (process.argv[2] === "prompt-context") {
   }));
   await mkdir(new URL("instructions/", destination), { recursive: true });
   await write(`instructions/updated-${version}.json`, { hook: "event", event: updated });
-  await write(`instructions/prompt-context-${version}.json`, { sessionID: capture.sessionID, turns });
+  // And the prompts posted while an execution ran (steered, queued), as the
+  // drive extracted them: their timeline and every agent request's fragments.
+  await write(`instructions/prompt-context-${version}.json`, { sessionID: capture.sessionID, turns, concurrent: capture.concurrent });
   process.exit(0);
 }
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two

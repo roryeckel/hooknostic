@@ -46,6 +46,8 @@ export async function startSessionModel() {
     }
     const call = mode === "subagent"
       ? { name: "subagent", arguments: JSON.stringify({ agent: "general", description: "Offline child stop probe", prompt: "hooknostic-child-task: return the scripted child result." }) }
+      // "slow" runs for 4 s, so a prompt can be posted while the execution runs.
+      : mode === "slow" ? { name: "shell", arguments: JSON.stringify({ command: `node -e "setTimeout(()=>require('node:fs').appendFileSync('permission-executed.txt','slow\\n'),4000)"` }) }
       // "approval" writes the marker the playback hook asks approval for.
       : { name: "shell", arguments: JSON.stringify({ command: `node -e "require('node:fs').appendFileSync('permission-executed.txt','${mode === "approval" ? "hooknostic-approval" : "executed"}\\n')"` }) };
     const delta = tool ? { role: "assistant", tool_calls: [{ index: 0, id: "call_session_probe", type: "function", function: call }] }

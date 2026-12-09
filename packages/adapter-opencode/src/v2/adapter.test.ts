@@ -1528,8 +1528,15 @@ describe("v2 captured boundary", () => {
     // prompt-context): each turn's message id, and the fragments its first
     // agent request carried; plus the entry event the second prompt raised.
     type Turn = { messageID: string; firstAgentRequest: { role: string; fragments: string[] }[] };
+    type Concurrent = {
+      timeline: { hook: string; messageID?: string }[];
+      requests: { role: string; fragments: string[] }[][];
+    };
     const rendered = (version: string) =>
-      JSON.parse(readFileSync(fixtures + `instructions/prompt-context-${version}.json`, "utf8")) as { turns: Turn[] };
+      JSON.parse(readFileSync(fixtures + `instructions/prompt-context-${version}.json`, "utf8")) as {
+        turns: Turn[];
+        concurrent: Concurrent[];
+      };
     const updated = (version: string) =>
       JSON.parse(readFileSync(fixtures + `instructions/updated-${version}.json`, "utf8")).event as {
         data: { delta: Record<string, string> };
@@ -1579,6 +1586,17 @@ describe("v2 captured boundary", () => {
         for (const turn of turns) {
           const fragments = turn.firstAgentRequest.flatMap((message) => message.fragments).join("\n");
           expect(fragments, version).toContain(`key="${promptContextKey(turn.messageID)}"`);
+        }
+        // So did the prompts posted while an execution ran, steered and queued.
+        for (const { timeline, requests } of rendered(version).concurrent) {
+          const fragments = requests
+            .flat()
+            .flatMap((message) => message.fragments)
+            .join("\n");
+          const prompts = timeline.filter((row) => row.hook === "prompt");
+          expect(prompts, version).toHaveLength(2);
+          for (const { messageID } of prompts)
+            expect(fragments, version).toContain(`key="${promptContextKey(messageID!)}"`);
         }
       }
       // Only what the host's key pattern can carry, one to one.

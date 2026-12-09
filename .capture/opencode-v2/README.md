@@ -1225,6 +1225,22 @@ On 2.2.0 and 2.4.6:
 - After the compaction, the third turn's system message held both earlier
   entries, and its own context was announced before its prompt.
 
+Two more sessions post a second prompt while the first prompt's execution
+runs. The session model's `slow` mode makes the first prompt call a 4 s shell
+command, and the second prompt goes in once `execute.before` has fired:
+steered in one session, queued (`delivery: "queue"`) in the other. On both
+builds, both second prompts' hooks ran when they were posted, during the
+shell call, and the entries were announced at the execution's next request,
+after the tool result:
+
+- **Steered:** that request also carried the steered prompt, and the
+  announcement was the message just before it.
+- **Queued:** that request carried no queued prompt. The queued prompt arrived
+  in the request after, so its context had come a step early, in the first
+  prompt's turn.
+
+Both ended in one execution. The playback test asserts both placements.
+
 Each put raised `session.instructions.updated`, with `api/<key>` in `delta`
 and the rendered text. An earlier attempt keyed by the raw message id was
 refused (the key pattern rejects capitals), and the shim reported it and let
@@ -1232,7 +1248,8 @@ the prompt through. That is why the key writes each capital as `.` and its
 lower case.
 
 `promote-audits.mjs prompt-context <root> <version>` promoted each build's
-second-prompt event, and an extraction of each turn's fragments, to
+second-prompt event, an extraction of each turn's fragments, and the two
+concurrent sessions' timelines and fragments to
 `fixtures/opencode/2.0/instructions/`. `opencode-v2-playback.test.ts` runs
 the drive on builds from the 2.2.0 record onward. Checked on 2.1.4 (not
 claimed), 2.2.0 and 2.4.6.
