@@ -216,3 +216,26 @@ files are redacted as above. As elsewhere in this directory, the canonical
 intact: both shapes of each variant are accepted, and the saved 2.4.1 drift
 session compares clean with these added. Procedure and limits:
 `.capture/opencode-v2`, "2.4.0 and 2.4.1".
+
+## bash and cwd repair (Windows, 2026-12-08)
+
+Captured with `drive.mjs alias` against native scratch installs, isolated
+state and the loopback model; the model's calls and their argument values
+were scripted, the envelopes are the harness's own. Promoted with
+`promote-audits.mjs alias <version>=<root> ...`, which redacts the capturing
+account's home-directory segment to `user`, as above. The scratch roots lived
+in a per-session scratch directory under the account's temporary directory,
+whose path the fixtures keep. Procedure: `.capture/opencode-v2`, "bash and cwd
+repair".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| tool-bash-before | captured | 2.0.17: the model's `bash` call reaches `execute.before` unrepaired, so it decodes as `kind: other` with no shell view. The host then refused it; nothing ran (2.2.4 the same) |
+| tool-bash-repaired-after | captured | 2.2.5: the same call, repaired to `shell` before any plugin's hook, completed. Its input carries the playback hook's in-place rewrite, and `result.content` the harness's note that it ran as `shell` |
+| tool-shell-cwd-dropped-before | captured | 2.0.17: a shell call the model sent with `cwd` reaches the hook without it; the command ran in the session directory (likewise through 2.4.4) |
+| tool-shell-cwd-renamed-before | captured | 2.4.5: the same call reaches the hook with `cwd` renamed to `workdir`, and ran there |
+| alias/events-&lt;version&gt;.jsonl | captured | 2.0.17, 2.2.4, 2.2.5, 2.4.4, 2.4.5 and 2.4.6: each drive's `execute.before`/`after` rows and `session.tool.*` events, in capture order. The bus events keep what the model sent (`bash`, `cwd`) |
+
+The sequences are unmapped bus events beside the hooks, kept in a
+subdirectory and not named `*.input.json`. As elsewhere in this directory, the
+canonical `harness.version` is the adapter's reference build.

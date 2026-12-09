@@ -332,6 +332,8 @@ function playbackPluginSource(
           toolNativeName: event.tool?.nativeName,
           toolMcp: event.tool?.mcp,
           shellDialect: event.tool?.shell?.dialect,
+          shellCwd: event.tool?.shell?.cwd,
+          toolInput: event.tool?.input,
           lastMessage: event.lastMessage,
           turnId: event.correlation.turnId,
           sessionId: event.session.id,

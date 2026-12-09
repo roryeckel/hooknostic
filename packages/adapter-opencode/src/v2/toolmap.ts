@@ -27,7 +27,10 @@ export const OPENCODE_V2_FILE_SHAPES: FileShapes = {
 export const opencodeV2FileCodec = fileCodec(OPENCODE_V2_FILE_SHAPES);
 
 // Each name has its own tool-*-before fixture in fixtures/opencode/2.0.
-// Search is admission-only. The subagent after fixtures capture a foreground child
+// `bash` is absent on purpose: a model's call to it reaches execute.before
+// already repaired to `shell` from 2.2.5, and was refused unrun before that
+// (tool-bash-before, tool-bash-repaired-after). A plugin's own `bash` tool is
+// not repaired, and its shape is that plugin's. Search is admission-only. The subagent after fixtures capture a foreground child
 // that has completed (tool-subagent-after, up to 2.2.7) and a background one just
 // launched (tool-subagent-background-after, 2.3.0).
 const kinds: Readonly<Record<string, ToolKind>> = {
