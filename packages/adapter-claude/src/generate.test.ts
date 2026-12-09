@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPluginIR } from "@hooknostic/core";
+import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
 import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
 
 import { generateClaudeArtifacts } from "./generate.js";
@@ -224,6 +224,64 @@ describe("claudeAdapter capability data", () => {
     const resolved = claudeAdapter().capabilities(TARGET);
     expect(resolved.matrix?.["permission.request.context.add"]).toBeUndefined();
     expect(resolved.matrix?.["permission.request.block"]?.level).toBe("exact");
+  });
+
+  describe("a required input rewrite", () => {
+    // Owner decision 2026-12-08: approximate, on the documented auto-mode review
+    // of rewritten calls (.capture/claude-hook-surface). Under the default floor
+    // a hook that requires it no longer builds for Claude until the target
+    // accepts the level.
+    const rewrite = () => {
+      const { ir, diagnostics } = buildPluginIR(
+        definePlugin({
+          name: "rewrite",
+          hooks: [
+            hook("tool.before", {
+              id: "npm-to-pnpm",
+              match: { kind: "shell" },
+              capabilities: { "tool.before.input.replace": "required" },
+              async run() {
+                return replaceInput({ command: "pnpm install" });
+              },
+            }),
+          ],
+        }),
+      );
+      expect(diagnostics).toEqual([]);
+      return ir!;
+    };
+    const claude = (compatibility?: { minimum: "approximate" }) => ({
+      entry: "./src/hooks.ts",
+      targets: {
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package" as const,
+          output: "./dist/claude",
+          ...(compatibility === undefined ? {} : { compatibility }),
+        },
+      },
+    });
+
+    it("fails with HN201 under the default emulated floor", () => {
+      const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
+      expect(analysis.ok).toBe(false);
+      expect(analysis.targets.claude?.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN201",
+          severity: "error",
+          capability: "tool.before.input.replace",
+          support: "approximate",
+        }),
+      );
+    });
+
+    it("builds once the target accepts approximate, and still says so", () => {
+      const analysis = analyzeCapabilities(rewrite(), claude({ minimum: "approximate" }), { claude: claudeAdapter() });
+      expect(analysis.ok).toBe(true);
+      expect(analysis.targets.claude?.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN101", capability: "tool.before.input.replace", support: "approximate" }),
+      );
+    });
   });
 
   it("reports HN203 outside validated ranges", () => {

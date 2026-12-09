@@ -105,11 +105,28 @@ cd examples/rewrite-shell && node ../../packages/cli/bin/hooknostic.mjs build
 ```
 
 Then open `hooknostic-build.json`. For this plugin all four targets support both
-capabilities (`tool.before.input.replace` is `exact` everywhere: `updatedInput` on
-Claude, `allow` + `updatedInput` on Codex, in-place args mutation on OpenCode and Pi). But the
-mechanism generalizes: every optional capability that *didn't* resolve gets recorded
-here too, so "which targets are actually rewriting npm to pnpm?" is a question the
-report answers — you never have to guess what degraded where.
+capabilities, but not equally. `tool.before.input.replace` is `exact` on Codex
+(`allow` + `updatedInput`), OpenCode and Pi (in-place args mutation), and
+`approximate` on Claude Code: there `updatedInput` rewrites the call, but in auto
+mode the server can refuse a rewritten call of a tool outside the documented
+exemptions instead of running it. Under the default floor (`minimum: "emulated"`)
+an approximate capability is unavailable, so the example's Claude target accepts
+it explicitly:
+
+```ts
+claude: {
+  version: ">=2.1 <3",
+  delivery: "package",
+  output: "./dist/claude",
+  compatibility: { minimum: "approximate" },
+},
+```
+
+Without that line the Claude build still succeeds, because the rewrite is optional,
+and the report records `input.replace` as unavailable there: the guard blocks and
+the rewrite is skipped. Every optional capability that *didn't* resolve gets
+recorded the same way, so "which targets are actually rewriting npm to pnpm?" is a
+question the report answers — you never have to guess what degraded where.
 
 `inspect` answers the same question before you even write the hook:
 

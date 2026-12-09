@@ -8,9 +8,9 @@
       "requestedVersion": ">=2.1 <3",
       "output": "./dist/claude",
       "capabilities": {
-        "exact": 3,
+        "exact": 2,
         "emulated": 0,
-        "approximate": 0,
+        "approximate": 1,
         "unsupported": 0
       },
       "artifacts": [

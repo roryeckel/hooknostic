@@ -452,8 +452,15 @@ export default definePlugin({
     tool: { nativeName, input: { command: "ls" }, shell },
   });
 
+  // The "fill" hook requires input.replace, which Claude rates approximate, so
+  // the Claude target accepts that level as a consumer's would.
+  const DIALECT_TARGETS = TARGETS.replace(
+    'output: "./dist/claude" }',
+    'output: "./dist/claude", compatibility: { minimum: "approximate" } }',
+  );
+
   it("gives a shell call the dialect its target would, taking a stated one only where the harness states it", async () => {
-    const dir = await project(DIALECT_HOOKS);
+    const dir = await project(DIALECT_HOOKS, DIALECT_TARGETS);
     const dialects = async (target: string, events: unknown[]) =>
       (await dispatched(dir, target, events)).map((result) => (result.effects[0]!.effect as { reason: string }).reason);
 
@@ -478,7 +485,7 @@ export default definePlugin({
   });
 
   it("refuses a stated dialect the target would not give the call", async () => {
-    const dir = await project(DIALECT_HOOKS);
+    const dir = await project(DIALECT_HOOKS, DIALECT_TARGETS);
     const refusal = async (target: string, event: unknown) => {
       const outcome = await dispatchEvents({
         config: join(dir, "hooknostic.config.ts"),

@@ -344,10 +344,12 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.observe": { level: "exact" },
       "tool.before.block": { level: "exact" },
       "tool.before.requestApproval": { level: "exact" },
+      // Owner decision, 2026-12-08: approximate, keeping a bare updatedInput on
+      // the wire, on the doc-derived auto-mode record below.
       "tool.before.input.replace": {
-        level: "exact",
+        level: "approximate",
         rationale:
-          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so Claude Code can deny a changed call instead of running it, and Claude may reissue it for review; nothing unreviewed runs. Per the hooks reference a command hook from settings or a plugin's hooks file is exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit in interactive terminal and VS Code sessions on a direct Anthropic API connection, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. No exemption is stated for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. Doc-derived: the loopback cannot carry the review.",
+          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so on a direct Anthropic API connection Claude Code can refuse a rewritten call instead of running it (fail-closed), and when Claude reissues the changed call the hook's new updatedInput is dropped, so the reviewed input runs without a fresh rewrite. Rewrites of Bash, PowerShell, Monitor, Edit, Write and NotebookEdit from command hooks in settings or a plugin's hooks file, which is what the adapter generates, are exempt from that denial in interactive terminal and VS Code sessions, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. No exemption is stated for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. Doc-derived: the loopback cannot carry the review.",
       },
       "tool.before.context.add": { level: "exact" },
 

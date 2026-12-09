@@ -1534,7 +1534,11 @@ export default defineConfig({
   compatibility: { minimum: "emulated", onBelowMinimum: "error", optionalUnavailable: "info" },
   runtime: { onHookError: "continue", timeoutMs: 5_000 },
   targets: {
-    claude:   { version: ">=2.1 <3",   delivery: "package", output: "./dist/claude" },
+    claude: {
+      version: ">=2.1 <3", delivery: "package", output: "./dist/claude",
+      // Claude's input.replace is approximate (auto-mode review of rewritten calls).
+      compatibility: { minimum: "approximate" },
+    },
     codex:    { version: ">=0.148 <1", delivery: "project",  output: "./dist/codex" },
     opencode: {
       version: ">=1.18 <2", delivery: "project", output: "./dist/opencode",
