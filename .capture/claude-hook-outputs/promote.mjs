@@ -70,6 +70,11 @@ for (const version of [...versions].sort()) {
       emitted: s.emitted?.hookSpecificOutput ?? null,
       ...(s.emitted === null ? { toolResponse: short(s.toolResponse, 600) } : {}),
       modelSaw: { replacement: s.modelSaw.replacement, original: s.modelSaw.original, toolResult: short(s.modelSaw.toolResult?.content, 300), isError: s.modelSaw.toolResult?.is_error ?? false },
+      // A blocking answer's reason: which requests carried it, beside the one
+      // that carried the tool result.
+      ...(Array.isArray(s.reasonInRequests)
+        ? { reason: { inRequests: s.reasonInRequests.map((match) => match.request), toolResultRequest: s.modelSaw.toolResult?.request ?? null } }
+        : {}),
       exit: s.exit,
     };
   }

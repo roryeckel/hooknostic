@@ -352,6 +352,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-outputs",
           what: "The same PreCompact decision probe in an interactive pty: the hook-object stdout, spaced or not, blocked the compaction; the adapter's prefixed encoding compacted, PostCompact fired and the text reached the compaction request.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "PostToolUse over the loopback model: a Bash replacement without isImage reached the model; one JSON answer carrying updatedToolOutput and a top-level decision block with a reason put the replacement in the tool result and the reason in the same request, for Bash and the MCP fixture tool; a text block without its text reached the model as given.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PostToolUse probe on the reference build: the same results, except that a text block without its text failed the call and the model read 'undefined is not an object (evaluating r.text.length)' as an error result.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",

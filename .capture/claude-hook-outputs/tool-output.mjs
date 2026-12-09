@@ -65,7 +65,22 @@ const CASES = {
   "read-original": { tool: "read" },
   "read-from-response": { tool: "read", answer: (n) => ({ $fromResponse: { path: ["file", "content"], value: n }, ...post({}) }) },
   "read-string": { tool: "read", answer: (n) => post({ updatedToolOutput: n }) },
+  // 2026-12-09. Is isImage required of a Bash replacement?
+  "bash-shape-no-isimage": { tool: "bash", answer: (n) => post({ updatedToolOutput: { stdout: n, stderr: "", interrupted: false } }) },
+  // Can one JSON answer both replace the output and stop the continuation
+  // (top-level decision "block" with a reason, PostToolUse decision control)?
+  "bash-shape-block": {
+    tool: "bash",
+    answer: (n) => ({ decision: "block", reason: reasonOf(n), ...post({ updatedToolOutput: { stdout: n, stderr: "", interrupted: false, isImage: false } }) }),
+  },
+  "mcp-string-block": { tool: "mcp", answer: (n) => ({ decision: "block", reason: reasonOf(n), ...post({ updatedToolOutput: n }) }) },
+  // A text block without its text: does the build that sizes blocks by text.length take it?
+  "mcp-block-no-text": { tool: "mcp", answer: () => post({ updatedToolOutput: [{ type: "text" }] }) },
 };
+/** The reason a blocking answer carries, distinct from its replacement's nonce. */
+function reasonOf(nonce) {
+  return nonce.replace("HKN-REPLACED-", "HKN-REASON-");
+}
 const selected = process.argv.slice(2).filter((arg) => arg in CASES);
 const cases = selected.length > 0 ? selected : Object.keys(CASES);
 
@@ -124,6 +139,8 @@ for (const name of cases) {
       original: lastText.includes(ORIGINAL[spec.tool]),
     },
     nonceInRequests: requestsCarrying(server.requests, nonce).map((match) => match.index),
+    reasonInRequests: requestsCarrying(server.requests, reasonOf(nonce)).map((match) => ({ request: match.index, excerpt: match.excerpt })),
+    requests: server.requests.length,
     hookNotices: result.stdout
       .split("\n")
       .filter((line) => /"subtype":"(?:hook_response|informational)"|hook.{0,20}(?:error|invalid)/i.test(line))

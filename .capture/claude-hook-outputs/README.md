@@ -75,6 +75,16 @@ the tool's own `tool_response`.
 | Read | its own `tool_response` with `file.content` changed | replacement (the line counts stay the original's) |
 | Read | a bare string | **original** |
 
+Added 2026-12-09 (`bash-shape-no-isimage`, `bash-shape-block`,
+`mcp-string-block`, `mcp-block-no-text`):
+
+| Tool | Answer | Model saw |
+| --- | --- | --- |
+| Bash | `{stdout, stderr: "", interrupted: false}`, no `isImage` | replacement |
+| Bash | the four-field replacement **and** top-level `decision: "block"` with a `reason` | the replacement as the tool result, and the reason in the same request, after the hook's command line |
+| MCP tool | a string replacement **and** `decision: "block"` with a `reason` | the same: replacement and reason together |
+| MCP tool | `[{type: "text"}]`, a text block without `text` | 2.1.337: the block as given, no text; **2.1.238: the call failed**, and the model read `undefined is not an object (evaluating 'r.text.length')` as an error result |
+
 No rejection was reported anywhere: not on stderr, not in the stream-json
 transcript. Bash's `tool_response` is `{stdout, stderr, interrupted, isImage,
 noOutputExpected}`; the four-field form was enough. Read's is `{type: "text",
