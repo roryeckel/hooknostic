@@ -212,7 +212,10 @@ codex plugin add combined-example@hooknostic-example
 ```
 
 Restart affected sessions and repeat all three checks. Keep the marketplace definition
-pointing to the rebuilt native output. Retain normal approval and trust review.
+pointing to the rebuilt native output. Retain normal approval and trust review. On Codex
+0.164.0 and later that review recurs on every rebuild: plugin hook approval is bound to the
+plugin's contents, including the bundled runtime, so Codex does not run a rebuilt plugin's
+hooks until they are approved again ([details](../installing-artifacts.md#agent-plugins-layout)).
 
 ## OpenCode package delivery
 

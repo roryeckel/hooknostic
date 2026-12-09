@@ -8,6 +8,17 @@ const NOTIFY_ACCEPTED_AND_DISCARDED =
   'systemMessage is accepted by the stop.command.output / subagent-stop.command.output wire schemas -- a live 0.148.0 run validates cleanly and logs "Stop Completed" -- but 0.148.0 has no rendering path for it and the message appears nowhere. Accepted-and-discarded is not support: claiming it would make a portable hook lose every notice on this target, silently.';
 
 /**
+ * Shared by every context cell. Source-read, not live-probed: the spill is in
+ * codex-rs hooks/src/output_spill.rs at every tag from 0.148.0 to 0.174.0.
+ */
+const CONTEXT_SPILL =
+  "Context longer than about 2,500 tokens by Codex's own estimate (bytes / 4, so about 10,000 bytes) does not reach the model " +
+  "whole: Codex writes it to a file under the OS temp directory (hook_outputs/<thread id>/) and sends a head-and-tail preview " +
+  "ending with that file's path. A hook's additionalContextLimit moves the threshold; Hooknostic does not emit one, and its " +
+  "default contextCharLimit (16,000 characters) is above it. Read from upstream source (codex-rs output_spill.rs, 0.148.0 " +
+  "through 0.174.0), not observed here.";
+
+/**
  * Codex CLI capability data. Where docs and the binary disagreed, the binary
  * won (e.g. `permissionDecision` uses "ask", not an escalate variant) -- and
  * where the binary's schema and its behaviour disagreed, behaviour won: the
@@ -275,7 +286,15 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "report ...\\project; a PermissionRequest for such a call also reported the workdir (.capture/codex-tool-cwd).",
         },
       ],
-      notes: ["https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)"],
+      notes: [
+        "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
+        // Source-read 2026-12-08; there is no ValidationMethod for source, so
+        // these stay notes rather than validatedOn records.
+        "openai/codex#64000 (rust-v0.174.0, not in 0.173.0): SessionEnd skipped for a child thread that inherits the root session id",
+        "openai/codex#54619 (rust-v0.164.0, not in 0.163.0): plugin hook approval bound to plugin contents (trusted_content_hash)",
+        "codex-rs hooks/src/output_spill.rs (rust-v0.148.0 through rust-v0.174.0): additionalContext over ~2,500 tokens spilled to a temp file",
+        "openai/codex#40511 (rust-v0.150.0, not in 0.149.0): a vendor-only Interrupt hook event for interrupted turns, not generated or decoded here",
+      ],
     },
     // Optional event fields (ADR-0027): exactly what the fixtures in
     // fixtures/codex/0.148 carry, captured or schema-derived as its README
@@ -307,18 +326,24 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
+      "session.start.context.add": { level: "exact", rationale: CONTEXT_SPILL },
       "session.start.notify": {
         level: "approximate",
         rationale:
           "systemMessage on SessionStart renders in the interactive TUI for every source and reached no model request, but codex exec, plain or --json, shows it nowhere. The TUI dispatches SessionStart with the first submitted prompt, so the notice appears then, not when the session opens (.capture/codex-session-start).",
       },
 
-      "session.end.observe": { level: "exact" },
+      "session.end.observe": {
+        level: "exact",
+        rationale:
+          "Before 0.174.0 a hosted child thread that inherits the root's session id without a subagent session source could " +
+          "fire SessionEnd when it shut down, while the root session was still running; 0.174.0 skips SessionEnd for any thread " +
+          "whose id differs from the session id (upstream openai/codex#64000). Read from the upstream change, not reproduced here.",
+      },
 
       "prompt.before.observe": { level: "exact" },
       "prompt.before.block": { level: "exact" },
-      "prompt.before.context.add": { level: "exact" },
+      "prompt.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
 
       // Codex exposes no per-model-request lifecycle point: no hook sits
       // between system-prompt assembly and the model request. model.request.before
@@ -359,7 +384,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
         rationale:
           'vendor protocol requires permissionDecision "allow" alongside updatedInput, so a rewrite also resolves the permission decision.',
       },
-      "tool.before.context.add": { level: "exact" },
+      "tool.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
 
       "tool.after.observe": { level: "exact" },
       // The output parser strictly rejects updatedMCPToolOutput from a
@@ -386,7 +411,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           "honoured on this event; the MCP connector path is the only output-replacement surface.",
       },
       "tool.after.blockContinuation": { level: "exact" },
-      "tool.after.context.add": { level: "exact" },
+      "tool.after.context.add": { level: "exact", rationale: CONTEXT_SPILL },
 
       // No PostToolUseFailure equivalent in 0.148.0 → tool.error unsupported.
 
