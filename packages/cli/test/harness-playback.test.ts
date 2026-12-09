@@ -2002,8 +2002,9 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
   // The generated extension's turn.stop hook prevents every first stop. pi
   // honours that after a completed run (control) and must not after a run
-  // that was cancelled or failed: before the fix pi started a second run in
-  // each case (.capture/pi/README.md, "Prevention after an incomplete run").
+  // that was cancelled or failed, or for a stale stop: before the fix pi
+  // started another run in each case (.capture/pi/README.md, "Prevention
+  // after an incomplete or stale run"; abort-prevent-evidence).
   it.skipIf(adapter?.id !== "pi")(
     "prevents the stop of a completed run but never restarts an aborted or failed one",
     async () => {
@@ -2033,11 +2034,22 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         ["rpc-retry-abort", 1],
         ["rpc-retry-exhausted", 2],
         ["rpc-abort-tool", 1],
+        // A shell result queued during the run follows its outcome.
+        ["queued-bash-abort", 1],
+        ["queued-bash-error", 1],
       ] as const) {
         // turn.stop is still dispatched once; only the prevention is withheld.
         expect.soft(cases[label], label).toMatchObject({ agentRequests, turnStopDispatches: 1 });
         expect.soft(cases[label]?.assistantStopReasons, label).not.toContain("stop");
       }
+      // A stale stop: a failed run's prevention is refused before the second
+      // prompt runs, so there are two runs and no continuation. The other
+      // stale cases are recorded, not asserted: pi 1.x holds a prompt or
+      // command sent during the stop hooks until they return and runs it
+      // before the continuation, which no extension sees (stale-prompt,
+      // stale-tree; on 0.84.4 the shim skips the post), and no phase saw a
+      // continuation after new_session (README, abort-prevent-evidence).
+      expect.soft(cases["stale-error"], "stale-error").toMatchObject({ agentRequests: 2, turnStopDispatches: 2 });
     },
     210_000,
   );

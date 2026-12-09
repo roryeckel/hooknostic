@@ -59,15 +59,17 @@ const piCompletionEdgesValidation = {
 
 /**
  * probe-abort-prevent: a turn.stop hook preventing the first stop, against runs
- * that did not complete. `signal` names what the shim reads on that line.
+ * that did not complete and stops that went stale while the hook ran. One
+ * redacted summary per build and phase (before, reviewed, after). `stale` says
+ * what that line did with a prompt, a command or new_session during the hook.
  */
-function piAbortPreventValidation(version: string, signal: string) {
+function piAbortPreventValidation(version: string, stale: string) {
   return {
     version,
     date: "2026-12-09",
     method: "live-probe" as const,
-    artifact: ".capture/pi/README.md",
-    what: `probe-abort-prevent on Windows, with a turn.stop hook preventing the first stop: an RPC abort during a model request and during a tool, a TUI Esc, an HTTP 400, a 503 retry cancelled in its backoff, and 503 retries exhausted each made pi start another run until the shim withheld prevention for ${signal}. Then none continued, each still dispatched turn.stop once, and a completed run still continued`,
+    artifact: ".capture/pi/abort-prevent-evidence",
+    what: `probe-abort-prevent on Windows, with a turn.stop hook preventing the first stop. Before the fix, every abort (RPC, TUI Esc, during a tool), failed request, cancelled or exhausted retry, and queued shell result after an abort or failure got another run; after it none did, turn.stop was still dispatched once, and a completed run still continued. ${stale}`,
   };
 }
 
@@ -199,7 +201,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         piLegacyCompletionEdgesValidation,
         piAbortPreventValidation(
           piLegacyFeatureValidation.version,
-          "a run whose last assistant message (message_end) stopped on aborted or error (0.84.4's agent_settled has no aborted field, and an abort during a tool ends on error)",
+          "A prompt, tree navigation or new_session while the stop hook waited ran at once, and no continuation followed.",
         ),
         {
           version: "0.84.4",
@@ -268,7 +270,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         ...[piFeatureValidation.version, "1.8.0"].map((version) =>
           piAbortPreventValidation(
             version,
-            "agent_settled.aborted or a run whose last assistant message (message_end) stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false)",
+            "A prompt or extension command sent while the stop hook waited ran after it and before the posted continuation, which the shim cannot see; new_session ran during it, and no continuation followed.",
           ),
         ),
         // scheduled-playback:begin
