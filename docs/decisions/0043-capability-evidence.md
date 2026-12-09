@@ -74,8 +74,8 @@ The unevidenced capability ratings:
   `agent_start` events, from a launcher that split multiword prompts into
   separate submissions, which `.capture/pi/README.md` says invalidates cadence
   conclusions. With the prompt intact, 0.84.4 printed the first reply and
-  exited after one request. Its rationale's "verified by effect on 0.84.4"
-  rests on that run. It needs a scoped 0.84 capture of the continuation, or a
+  exited after one request. The profile rationale now marks the continuation
+  as unverified. It needs a scoped 0.84 capture of the continuation, or a
   lower rating.
 
 The leads, deliberately not cited:
