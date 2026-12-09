@@ -4,9 +4,17 @@
 // client to initialize, list one tool, and call it. Every request's URL and
 // headers are recorded so a probe can show whether the harness expanded
 // placeholders in them.
+//
+// The Streamable HTTP endpoint is a legacy (MCP 2025-11-25 or earlier) server:
+// a request whose MCP-Protocol-Version it does not support -- an MCP
+// 2026-07-28 client's `server/discover` probe, for one -- gets a plain 400,
+// the answer that client falls back to `initialize` on
+// (packages/cli/test/mcp-legacy-http.mjs).
 import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+
+import { acceptsProtocolVersion, negotiateProtocolVersion } from "../../packages/cli/test/mcp-legacy-http.mjs";
 
 const TOOL = {
   name: "probe_echo",
@@ -20,7 +28,7 @@ function reply(request, transport, headers) {
       jsonrpc: "2.0",
       id: request.id,
       result: {
-        protocolVersion: "2025-06-18",
+        protocolVersion: negotiateProtocolVersion(request.params?.protocolVersion),
         capabilities: { tools: {} },
         serverInfo: { name: `probe-${transport}`, version: "1.0.0" },
       },
@@ -43,10 +51,8 @@ function reply(request, transport, headers) {
       },
     };
   }
-  // notifications/initialized and anything else the client sends. A legacy
-  // (MCP 2025-11-25 or earlier) server: a request it does not serve,
-  // `server/discover` included, gets -32601, so a client that probes for
-  // MCP 2026-07-28 falls back to `initialize`.
+  // notifications/initialized and anything else the client sends. At a
+  // supported version, an unserved method gets -32601.
   if (request.id === undefined) return undefined;
   return { jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } };
 }
@@ -83,6 +89,11 @@ export async function startMcpTransports(options = {}) {
       response.write(`event: endpoint\ndata: /messages?sessionId=${sessionId}\n\n`);
       streams.set(sessionId, response);
       request.on("close", () => streams.delete(sessionId));
+      return;
+    }
+
+    if (url.pathname === "/mcp" && !acceptsProtocolVersion(request.headers)) {
+      response.writeHead(400).end();
       return;
     }
 

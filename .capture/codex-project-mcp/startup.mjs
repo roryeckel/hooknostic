@@ -20,9 +20,10 @@ const server = createServer(async (req, res) => {
   const message = body ? JSON.parse(body) : {};
   requests.push({ path: req.url, method: req.method, rpc: message.method, header: req.headers["x-synthetic"] });
   if (req.url !== "/mcp") { res.writeHead(503); res.end(); return; }
-  if (message.id === undefined) { res.writeHead(202); res.end(); return; }
+  const reply = answer(message, req.headers);
+  if (reply.message === undefined) { res.writeHead(reply.status); res.end(); return; }
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify(answer(message)));
+  res.end(JSON.stringify(reply.message));
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;

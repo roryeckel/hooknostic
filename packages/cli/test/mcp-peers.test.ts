@@ -11,8 +11,19 @@
  * "Backward Compatibility"). A legacy server must therefore answer what it
  * does not serve with an error. A success-shaped answer to `server/discover`
  * is a malformed DiscoverResult, and silence costs the client its timeout.
- * The fixtures these servers back model legacy servers, so each answers
- * `server/discover` like any other unserved method: JSON-RPC error -32601.
+ *
+ * How that error looks depends on the transport, and each rule below is the
+ * specification's:
+ * - stdio and legacy HTTP+SSE: `server/discover` is an unserved method like
+ *   any other, so it gets JSON-RPC error -32601; on stdio a dual-era client
+ *   falls back on that.
+ * - Streamable HTTP: the probe carries `MCP-Protocol-Version: 2026-07-28`, a
+ *   version no legacy server supports, and the 2025-11-25 binding requires
+ *   400 Bad Request for that header. The 2026-07-28 binding falls back to
+ *   `initialize` on a 400 whose body is empty or not a recognized modern
+ *   error, so every legacy Streamable HTTP peer here answers it a plain 400
+ *   (mcp-legacy-http.mjs). An unserved method at a version it supports, or
+ *   with no header, stays 200 and -32601.
  *
  * The one exception is the OpenCode v2 remote peer's "modern" era, a
  * 2026-07-28 server for the discovery re-probe (.capture/opencode-v2/README.md,
@@ -70,6 +81,8 @@ const DISCOVER: Message = {
 };
 /** Methods no legacy peer here serves; each was answered with a success-shaped result before. */
 const NOT_SERVED = ["resources/list", "prompts/list", "logging/setLevel", "hooknostic/not-a-method"];
+/** The published MCP versions before 2026-07-28: what a legacy Streamable HTTP peer here supports. */
+const LEGACY_HTTP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
 function request(method: string, id: number, tool?: string): Message {
   const params =
@@ -238,12 +251,97 @@ async function ssePeer(streamUrl: string): Promise<{ send: Send; close(): void }
   };
 }
 
-/** An answer function as the capture probes serve it, over a JSON round trip. */
-function answerPeer(answer: (rpc: Message) => Message | undefined): Send {
-  return async (message) => {
-    if (message.id === undefined) return undefined;
-    return JSON.parse(JSON.stringify(answer(JSON.parse(JSON.stringify(message)) as Message))) as Message;
+/** One Streamable HTTP POST, optionally at an MCP-Protocol-Version, as status and body text. */
+type Post = (message: Message, version?: string) => Promise<{ status: number; text: string }>;
+
+/** The request headers a client sends with `message`, lower-cased as a Node server sees them. */
+function postHeaders(message: Message, version: string | undefined): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    ...(version === undefined ? {} : { "mcp-protocol-version": version }),
+    ...(message.method === undefined ? {} : { "mcp-method": message.method }),
   };
+}
+
+function httpPost(url: string, headers: Record<string, string> = {}): Post {
+  return async (message, version) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { ...postHeaders(message, version), ...headers },
+      body: JSON.stringify(message),
+    });
+    return { status: response.status, text: await response.text() };
+  };
+}
+
+/** A capture probe's answer function: the HTTP status, and the JSON-RPC answer when there is one. */
+type Answer = (rpc: Message, headers?: Record<string, string>) => { status: number; message?: Message };
+
+/** An answer function as its probe serves it: no header, as before initialize. */
+function answerPeer(answer: Answer): Send {
+  return async (message) => {
+    const { status, message: reply } = answer(JSON.parse(JSON.stringify(message)) as Message, {});
+    if (message.id === undefined) {
+      expect(status, "notification").toBe(202);
+      return reply;
+    }
+    expect(status, String(message.method)).toBe(200);
+    return JSON.parse(JSON.stringify(reply)) as Message;
+  };
+}
+
+function answerPost(answer: Answer): Post {
+  return async (message, version) => {
+    const { status, message: reply } = answer(
+      JSON.parse(JSON.stringify(message)) as Message,
+      postHeaders(message, version),
+    );
+    return { status, text: reply === undefined ? "" : JSON.stringify(reply) };
+  };
+}
+
+function initializeAt(id: number, protocolVersion: string): Message {
+  const message = request("initialize", id);
+  return { ...message, params: { ...(message.params as object), protocolVersion } };
+}
+
+/**
+ * The legacy Streamable HTTP version rule (2025-11-25 binding, "Protocol
+ * Version Header"): a request with an MCP-Protocol-Version the server does
+ * not support gets 400 Bad Request, and one without the header is served
+ * (read as 2025-03-26). A 2026-07-28 client's discovery probe, sent before
+ * any initialize with `MCP-Protocol-Version: 2026-07-28`, therefore gets a
+ * plain 400: the response the 2026-07-28 binding falls back to `initialize`
+ * on. `initialize` answers with a version the peer supports, so a client
+ * never gets a version its next request would be refused for.
+ */
+async function expectLegacyHttpVersions(post: Post): Promise<void> {
+  expect(await post(DISCOVER, "2026-07-28"), "the discovery probe").toEqual({ status: 400, text: "" });
+  for (const version of ["2026-07-28", "1900-01-01", "not-a-version"]) {
+    expect(await post(request("tools/list", 2), version), version).toEqual({ status: 400, text: "" });
+    expect(await post({ jsonrpc: "2.0", method: "notifications/initialized" }, version), version).toEqual({
+      status: 400,
+      text: "",
+    });
+  }
+  const negotiated = (reply: { text: string }) =>
+    (JSON.parse(reply.text) as { result: { protocolVersion: string } }).result.protocolVersion;
+  const unsupported = await post(initializeAt(3, "2026-07-28"));
+  expect(unsupported.status).toBe(200);
+  expect(LEGACY_HTTP_VERSIONS).toContain(negotiated(unsupported));
+  for (const version of LEGACY_HTTP_VERSIONS) {
+    expect(negotiated(await post(initializeAt(4, version))), version).toBe(version);
+  }
+  for (const version of [...LEGACY_HTTP_VERSIONS, undefined]) {
+    const listed = await post(request("tools/list", 5), version);
+    expect(listed.status, String(version)).toBe(200);
+    expect(JSON.parse(listed.text), String(version)).toMatchObject({ id: 5, result: expect.any(Object) });
+    // An ordinary unserved method at a supported version: 200 and -32601.
+    const discover = await post(DISCOVER, version);
+    expect(discover.status, String(version)).toBe(200);
+    expect(JSON.parse(discover.text), String(version)).toMatchObject({ error: { code: METHOD_NOT_FOUND } });
+  }
 }
 
 describe("hand-written stdio MCP servers are legacy servers", () => {
@@ -287,6 +385,7 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "http_probe",
       });
+      await expectLegacyHttpVersions(httpPost(transports.httpUrl));
       const sse = await ssePeer(transports.sseUrl);
       try {
         await expectLegacyPeer(sse.send, {
@@ -327,6 +426,7 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "hooknostic_echo",
       });
+      await expectLegacyHttpVersions(httpPost(`${peer.url}/http`));
       const sse = await ssePeer(`${peer.url}/sse`);
       try {
         await expectLegacyPeer(sse.send, {
@@ -354,6 +454,7 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "hooknostic_echo",
       });
+      await expectLegacyHttpVersions(httpPost(`${peer.url}/http`, { authorization: `Bearer ${accessToken}` }));
     } finally {
       await peer.close();
     }
@@ -367,6 +468,7 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
         serves: ["initialize", "tools/list", "tools/call"],
         tool: "probe_echo",
       });
+      await expectLegacyHttpVersions(httpPost(`http://127.0.0.1:${transports.port}/mcp`));
     } finally {
       await transports.close();
     }
@@ -379,19 +481,27 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "http_echo",
       });
+      await expectLegacyHttpVersions(httpPost(endpoint.url));
     } finally {
       await endpoint.close();
     }
   });
 
   it.each([
-    ["claude-project-mcp-environment", (rpc: Message) => claudeProbeAnswer(rpc)],
-    ["agent-plugin-mcp-placeholders", (rpc: Message) => placeholderAnswer(rpc, "placeholder-remote")],
-    ["codex-project-mcp", (rpc: Message) => codexProbeAnswer(rpc)],
+    ["claude-project-mcp-environment", claudeProbeAnswer as Answer],
+    [
+      "agent-plugin-mcp-placeholders",
+      ((rpc, headers) =>
+        (placeholderAnswer as (...args: unknown[]) => ReturnType<Answer>)(
+          rpc,
+          headers,
+          "placeholder-remote",
+        )) as Answer,
+    ],
+    ["codex-project-mcp", codexProbeAnswer as Answer],
   ])("the %s probe's Streamable HTTP answers list no tools and serve nothing else", async (_name, answer) => {
-    await expectLegacyPeer(answerPeer(answer as (rpc: Message) => Message), {
-      serves: ["initialize", "ping", "tools/list"],
-    });
+    await expectLegacyPeer(answerPeer(answer), { serves: ["initialize", "ping", "tools/list"] });
+    await expectLegacyHttpVersions(answerPost(answer));
   });
 });
 

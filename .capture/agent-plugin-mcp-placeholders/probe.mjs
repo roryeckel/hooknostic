@@ -527,13 +527,14 @@ const server = createServer(async (request, response) => {
   }
   requests.push({ url: request.url, authorization: request.headers.authorization });
   const rpc = body === "" ? {} : JSON.parse(body);
-  if (rpc.id === undefined) {
-    response.writeHead(202).end();
+  const reply = answer(rpc, request.headers, "placeholder-remote");
+  if (reply.message === undefined) {
+    response.writeHead(reply.status).end();
     return;
   }
   response
     .writeHead(200, { "content-type": "application/json", "mcp-session-id": "placeholder-probe" })
-    .end(JSON.stringify(answer(rpc, "placeholder-remote")));
+    .end(JSON.stringify(reply.message));
 });
 
 try {

@@ -26,9 +26,10 @@ test("captures Claude project MCP environment-reference behavior", async () => {
     for await (const chunk of request) body += String(chunk);
     requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization });
     const rpc = body === "" ? {} : JSON.parse(body) as { id?: unknown; method?: string; params?: { protocolVersion?: string } };
-    if (rpc.id === undefined) { response.writeHead(202).end(); return; }
+    const reply = answer(rpc, request.headers);
+    if (reply.message === undefined) { response.writeHead(reply.status).end(); return; }
     response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "hooknostic-environment-probe" });
-    response.end(JSON.stringify(answer(rpc)));
+    response.end(JSON.stringify(reply.message));
   });
   transport.on("connection", socket => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
   await new Promise<void>((resolve, reject) => { transport.once("error", reject); transport.listen(0, "127.0.0.1", resolve); });

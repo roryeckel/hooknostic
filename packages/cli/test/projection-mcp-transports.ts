@@ -5,12 +5,21 @@
  * and records what arrives so a scenario can assert which transport a
  * harness used and which headers it sent.
  *
- * Both endpoints are legacy (MCP 2025-11-25 or earlier) servers. A request
- * they do not serve gets JSON-RPC error -32601, MCP 2026-07-28's
- * `server/discover` included, so a client that probes for the newer protocol
- * falls back to `initialize`. Only the answer to `initialize` names a session.
+ * Both endpoints are legacy (MCP 2025-11-25 or earlier) servers, and each
+ * refuses an MCP 2026-07-28 client's discovery probe as its binding requires:
+ * - `/http` (Streamable HTTP) answers a request whose MCP-Protocol-Version it
+ *   does not support, such as the probe's 2026-07-28, with a plain 400, the
+ *   answer a dual-era client falls back to `initialize` on
+ *   (mcp-legacy-http.mjs). At a supported version or with no header, an
+ *   unserved method gets 200 and JSON-RPC error -32601.
+ * - `/sse` (HTTP+SSE) answers an unserved method, `server/discover`
+ *   included, with -32601 on the stream.
+ * Only the answer to `initialize` names a session.
  */
 import { createServer, type ServerResponse } from "node:http";
+
+// @ts-expect-error The shared legacy-version rule is plain JavaScript, for the capture projects too.
+import { acceptsProtocolVersion, negotiateProtocolVersion } from "./mcp-legacy-http.mjs";
 
 export async function startProjectionMcpTransports(): Promise<{
   httpUrl: string;
@@ -31,7 +40,7 @@ export async function startProjectionMcpTransports(): Promise<{
     if (request.method === "initialize") {
       const parameters = request.params as { protocolVersion?: string } | undefined;
       return {
-        protocolVersion: parameters?.protocolVersion ?? "2024-11-05",
+        protocolVersion: negotiateProtocolVersion(parameters?.protocolVersion) as string,
         capabilities: { tools: {} },
         serverInfo: { name: `hooknostic-${toolName}`, version: "1.0.0" },
       };
@@ -81,7 +90,9 @@ export async function startProjectionMcpTransports(): Promise<{
         if (request.rawHeaders[index]!.toLowerCase() === "__proto__")
           received.protoHeaders.push(request.rawHeaders[index + 1]!);
       }
-      if (rpc.id === undefined) {
+      if (!acceptsProtocolVersion(request.headers)) {
+        response.writeHead(400).end();
+      } else if (rpc.id === undefined) {
         response.writeHead(202).end();
       } else {
         response.writeHead(200, {

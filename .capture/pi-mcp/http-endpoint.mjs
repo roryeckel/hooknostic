@@ -1,10 +1,15 @@
 import { createServer } from "node:http";
 
+import { acceptsProtocolVersion, negotiateProtocolVersion } from "../../packages/cli/test/mcp-legacy-http.mjs";
+
 /**
  * A minimal streamable-HTTP MCP endpoint that records each request's headers.
- * A legacy (MCP 2025-11-25 or earlier) server: a request it does not serve,
- * `server/discover` included, gets JSON-RPC error -32601, so a client that
- * probes for MCP 2026-07-28 falls back to `initialize`.
+ * A legacy (MCP 2025-11-25 or earlier) server: a request whose
+ * MCP-Protocol-Version it does not support -- an MCP 2026-07-28 client's
+ * `server/discover` probe, for one -- gets a plain 400, the answer that
+ * client falls back to `initialize` on (packages/cli/test/mcp-legacy-http.mjs).
+ * At a supported version, or with no header, an unserved method gets 200 and
+ * JSON-RPC error -32601.
  */
 export async function startHttpEndpoint() {
   const received = [];
@@ -12,6 +17,10 @@ export async function startHttpEndpoint() {
     let body = "";
     for await (const chunk of request) body += String(chunk);
     received.push({ method: request.method, url: request.url, headers: request.headers });
+    if (!acceptsProtocolVersion(request.headers)) {
+      response.writeHead(400).end();
+      return;
+    }
     if (request.method !== "POST") {
       response.writeHead(405).end();
       return;
@@ -24,7 +33,7 @@ export async function startHttpEndpoint() {
     const result =
       rpc.method === "initialize"
         ? {
-            protocolVersion: rpc.params?.protocolVersion ?? "2024-11-05",
+            protocolVersion: negotiateProtocolVersion(rpc.params?.protocolVersion),
             capabilities: { tools: {} },
             serverInfo: { name: "hooknostic-pi-mcp-http", version: "1.0.0" },
           }
