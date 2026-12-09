@@ -1,0 +1,99 @@
+# Codex: which hook replies does the parser accept?
+
+Question: Hooknostic's Codex encoder (`packages/adapter-codex/src/apply.ts`)
+turns every effect a Codex-rated capability admits into a hook reply. Does
+Codex accept each of those replies, and what happens to the action when it
+does not? Two of them are known to be fragile from the source: a deny or
+`decision: "block"` with an empty reason, and `updatedInput: null`.
+
+Source read first: codex-rs `hooks/src/engine/output_parser.rs`, the
+`*CommandOutputWire` structs in `hooks/src/schema.rs`, and
+`hooks/src/events/{pre_tool_use,post_tool_use,user_prompt_submit,stop,permission_request}.rs`,
+at `rust-v0.148.0` (the range floor) and `rust-v0.175.0`. The parser's
+acceptance rules are identical in both; 0.175.0 only adds the Interrupt
+parser. Every output struct is `deny_unknown_fields`.
+
+- PreToolUse: `permissionDecision: "deny"` needs a reason that is not empty
+  after trimming; `"allow"` needs `updatedInput`, and serde reads
+  `updatedInput: null` as absent; `"ask"` is unsupported. A rejected reply
+  also loses its `additionalContext` (`pre_tool_use.rs`, the
+  `invalid_reason.is_none()` guard).
+- UserPromptSubmit, PostToolUse, Stop, SubagentStop: `decision: "block"`
+  needs a reason that is not empty after trimming.
+- PermissionRequest: an empty deny `message` is accepted; Codex substitutes
+  "PermissionRequest hook denied approval".
+
+**Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
+codex-cli 0.148.0 and 0.175.0, scratch `npm install --prefix` installs run from
+their native binaries, with an isolated `CODEX_HOME`. No model credits.
+
+## Method
+
+```bash
+node .capture/codex-reply-acceptance/drive.mjs --bin <codex.exe> [--only <case-prefix>]
+node .capture/codex-reply-acceptance/compile.mjs
+```
+
+Each case registers the same probe hook on PreToolUse, PostToolUse,
+UserPromptSubmit, Stop and PermissionRequest in project `.codex/hooks.json`.
+Only the case's event replies, with an exact JSON reply. The scripted model
+makes one `exec_command` call that writes a marker file. The drive records
+whether that call ran, whether a rewritten command ran instead, how many agent
+requests the model got, and Codex's own `hook: <Event> <Status>` lines. A Stop
+reply is sent once, so a prevented stop ends on the next. PermissionRequest
+cases use `approval_policy = "on-request"` with an escalated call.
+
+`observations.json` holds every case, without scratch paths. The
+reply-acceptance test in `packages/adapter-codex` holds its transcribed parser
+rules to it.
+
+## Observed (identical on 0.148.0 and 0.175.0 unless noted)
+
+| Reply | Codex status | Effect |
+| --- | --- | --- |
+| PreToolUse deny, reason `HKN-DENY` | Blocked | call blocked; the model got "Command blocked by PreToolUse hook: HKN-DENY" |
+| PreToolUse deny, reason `""` or `"   "` | **Failed** | **the call ran** |
+| PreToolUse deny `""` with `additionalContext` | **Failed** | the call ran; **the context did not reach the model** |
+| PreToolUse deny, reason `hooknostic: blocked by a hook` | Blocked | call blocked |
+| PreToolUse allow, `updatedInput: {command}` | Completed | the rewritten command ran instead |
+| PreToolUse allow, `updatedInput: null` | **Failed** | **the original call ran** |
+| PreToolUse allow, `updatedInput` an array, a string, or `{cmd}` | Completed | the call did not run; the model got "hook returned updatedInput without string field `command`" |
+| PreToolUse `additionalContext` only | Completed | call ran; context reached the model |
+| UserPromptSubmit block, reason `HKN-BLOCK` or the default | Blocked | no model request |
+| UserPromptSubmit block, reason `""` | **Failed** | **the prompt reached the model** |
+| PostToolUse block, reason `HKN-POST-BLOCK` or the default | Blocked | the model got the reason in place of the output |
+| PostToolUse block, reason `""` | **Failed** | the model got the output and no reason |
+| Stop block, reason `HKN-CONTINUE` | Blocked | one more turn, the reason as a hook prompt |
+| Stop block, reason `""` or `"  "` | **Failed** | **the stop went ahead** |
+| PermissionRequest deny, message `""` | Blocked (0.175.0) | call rejected with Codex's default message. 0.148.0: PermissionRequest did not fire in `exec` |
+
+## What this establishes
+
+- A portable `block("")`, `blockContinuation("")` or `preventStop("")` on
+  Codex failed open, under the default `onHookError: "continue"`: the call,
+  prompt or stop went ahead, and a deny's context was lost. Under
+  `onFailure: "block"` (0.173.0 and later) the same rejection turns into a hard
+  block with a hook-failure message instead.
+- `replaceInput(null)` silently ran the original call. Any other non-object
+  rewrite reached the tool router, which refused the call.
+
+## Consequences recorded in the adapter
+
+- The encoder sends `hooknostic: blocked by a hook` (`block`,
+  `blockContinuation`) or `hooknostic: continue working` (`preventStop`) when
+  the portable reason is empty or whitespace. The block-family replies above
+  with those defaults were accepted, and they blocked.
+- `validateCodexEffect` refuses a rewrite that is not a plain object at
+  dispatch (HN401), so `runtime.onHookError` decides, as for any effect a
+  target cannot apply.
+- `packages/adapter-codex/src/reply-acceptance.test.ts` feeds the built shim
+  every effect a Codex-rated capability admits, under both policies, and
+  requires each reply to pass the transcribed parser rules or be a clean
+  HN401 refusal.
+
+## Not established
+
+- SubagentStop and SessionStart replies were not driven; their parser rules
+  are the Stop and plain-struct rules above, by source.
+- PermissionRequest on 0.148.0 (it did not fire in `exec`).
+- macOS and Linux.

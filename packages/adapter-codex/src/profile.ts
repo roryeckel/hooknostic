@@ -372,6 +372,20 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/hook-on-failure/tolerance.json",
           what: "The onFailure tolerance probe on the last build before the feature: as 0.148.0, the key was ignored and the entry ran.",
         },
+        {
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-reply-acceptance",
+          what: 'Hook reply acceptance over the loopback model, codex exec: a PreToolUse deny, or a UserPromptSubmit, PostToolUse or Stop decision:block, whose reason was empty or whitespace was marked Failed and dropped, so the call ran, the prompt reached the model or the stop went ahead (a deny\'s additionalContext was lost with it); the same replies with "hooknostic: blocked by a hook" blocked. permissionDecision allow with updatedInput null was Failed and ran the original call; an array, string or {cmd} updatedInput was accepted and then refused by the tool router.',
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-reply-acceptance",
+          what: "The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message.",
+        },
       ],
       notes: [
         "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",

@@ -1,0 +1,716 @@
+[
+  {
+    "version": "0.148.0",
+    "case": "perm-deny-empty",
+    "event": "PermissionRequest",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {
+          "behavior": "deny",
+          "message": ""
+        }
+      }
+    },
+    "fired": false,
+    "status": null,
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "post-block-default",
+    "event": "PostToolUse",
+    "reply": {
+      "decision": "block",
+      "reason": "hooknostic: blocked by a hook"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hooknostic: blocked by a hook"
+  },
+  {
+    "version": "0.148.0",
+    "case": "post-block-empty",
+    "event": "PostToolUse",
+    "reply": {
+      "decision": "block",
+      "reason": ""
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "post-block-reason",
+    "event": "PostToolUse",
+    "reply": {
+      "decision": "block",
+      "reason": "HKN-POST-BLOCK"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "HKN-POST-BLOCK"
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-allow-array",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": []
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hook returned updatedInput without string field `command`"
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-allow-cmd-key",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {
+          "cmd": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\""
+        }
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hook returned updatedInput without string field `command`"
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-allow-null",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": null
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-allow-object",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {
+          "command": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\""
+        }
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": true,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-allow-string",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\""
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hook returned updatedInput without string field `command`"
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-context",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "HKN-CONTEXT"
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-deny-blank",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "   "
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-deny-default",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "hooknostic: blocked by a hook"
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "Command blocked by PreToolUse hook: hooknostic: blocked by a hook. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-deny-empty",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": ""
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-deny-empty-context",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "",
+        "additionalContext": "HKN-CONTEXT-DROPPED"
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-deny-reason",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "HKN-DENY"
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "Command blocked by PreToolUse hook: HKN-DENY. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
+  },
+  {
+    "version": "0.148.0",
+    "case": "prompt-block-default",
+    "event": "UserPromptSubmit",
+    "reply": {
+      "decision": "block",
+      "reason": "hooknostic: blocked by a hook"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 0,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "prompt-block-empty",
+    "event": "UserPromptSubmit",
+    "reply": {
+      "decision": "block",
+      "reason": ""
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "prompt-block-reason",
+    "event": "UserPromptSubmit",
+    "reply": {
+      "decision": "block",
+      "reason": "HKN-BLOCK"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 0,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "stop-block-blank",
+    "event": "Stop",
+    "reply": {
+      "decision": "block",
+      "reason": "  "
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "stop-block-empty",
+    "event": "Stop",
+    "reply": {
+      "decision": "block",
+      "reason": ""
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
+    "case": "stop-block-reason",
+    "event": "Stop",
+    "reply": {
+      "decision": "block",
+      "reason": "HKN-CONTINUE"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 3,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "perm-deny-empty",
+    "event": "PermissionRequest",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {
+          "behavior": "deny",
+          "message": ""
+        }
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "exec_command failed: CreateProcess { message: \"Rejected(\\\"PermissionRequest hook denied approval\\\")\" }"
+  },
+  {
+    "version": "0.175.0",
+    "case": "post-block-default",
+    "event": "PostToolUse",
+    "reply": {
+      "decision": "block",
+      "reason": "hooknostic: blocked by a hook"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hooknostic: blocked by a hook"
+  },
+  {
+    "version": "0.175.0",
+    "case": "post-block-empty",
+    "event": "PostToolUse",
+    "reply": {
+      "decision": "block",
+      "reason": ""
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "post-block-reason",
+    "event": "PostToolUse",
+    "reply": {
+      "decision": "block",
+      "reason": "HKN-POST-BLOCK"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "HKN-POST-BLOCK"
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-allow-array",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": []
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hook returned updatedInput without string field `command`"
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-allow-cmd-key",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {
+          "cmd": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\""
+        }
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hook returned updatedInput without string field `command`"
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-allow-null",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": null
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-allow-object",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {
+          "command": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\""
+        }
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": true,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-allow-string",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\""
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "hook returned updatedInput without string field `command`"
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-context",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "HKN-CONTEXT"
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-deny-blank",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "   "
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-deny-default",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "hooknostic: blocked by a hook"
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "Command blocked by PreToolUse hook: hooknostic: blocked by a hook. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-deny-empty",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": ""
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-deny-empty-context",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "",
+        "additionalContext": "HKN-CONTEXT-DROPPED"
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-deny-reason",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "HKN-DENY"
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "Command blocked by PreToolUse hook: HKN-DENY. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
+  },
+  {
+    "version": "0.175.0",
+    "case": "prompt-block-default",
+    "event": "UserPromptSubmit",
+    "reply": {
+      "decision": "block",
+      "reason": "hooknostic: blocked by a hook"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 0,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "prompt-block-empty",
+    "event": "UserPromptSubmit",
+    "reply": {
+      "decision": "block",
+      "reason": ""
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "prompt-block-reason",
+    "event": "UserPromptSubmit",
+    "reply": {
+      "decision": "block",
+      "reason": "HKN-BLOCK"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 0,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "stop-block-blank",
+    "event": "Stop",
+    "reply": {
+      "decision": "block",
+      "reason": "  "
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "stop-block-empty",
+    "event": "Stop",
+    "reply": {
+      "decision": "block",
+      "reason": ""
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
+    "case": "stop-block-reason",
+    "event": "Stop",
+    "reply": {
+      "decision": "block",
+      "reason": "HKN-CONTINUE"
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 3,
+    "codexError": null
+  }
+]
