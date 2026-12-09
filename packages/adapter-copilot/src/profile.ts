@@ -207,6 +207,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: "subagentStop guard over the loopback model: a repository subagentStop hook answering decision block for its first forty calls forced forty consecutive subagent turns and was called a forty-first time, stop_hook_active true from the second call; no eight-block guard applied. A custom agent's frontmatter Stop hook did not run for that agent as a -p subagent.",
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: "Interactive preToolUse approval over the loopback model (interactive-approval-probe.mjs --loopback): permissionDecision ask surfaced the Hook permission request dialog; Yes was recorded approved, ran the command and the agent continued; No was denied-interactively-by-user, the command did not run and the agent made one more request with the denial; Esc recorded an abort (user_initiated) and a cancelled permission, the command did not run, and no further model request followed.",
+  },
 ];
 
 /**
@@ -286,7 +293,7 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
     "tool.before.requestApproval": {
       level: "exact",
       rationale:
-        'permissionDecision "ask" surfaces the native "Hook permission request" dialog in an interactive session; the captured Yes ran the command and the captured No/Esc denied it. A headless -p session has no user and denies with "unable to ask user for confirmation".',
+        'permissionDecision "ask" surfaces the native "Hook permission request" dialog in an interactive session. Yes runs the call; No denies it and the agent continues with the denial; Esc cancels it and ends the turn (1.0.123, as the 1.0.115 changelog says; 1.0.101 captured Yes and No/Esc). A headless -p session has no user and denies with "unable to ask user for confirmation".',
     },
     "tool.before.input.replace": { level: "exact" },
     "tool.before.context.add": {

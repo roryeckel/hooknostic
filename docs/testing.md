@@ -104,10 +104,10 @@ Copilot's lane loads the package delivery through `--plugin-dir` and points
 or provider key is involved. The runtime tool name pins the dialect: `bash` on
 Linux and `powershell` on Windows. `permissionRequest` fires in `-p` sessions, so
 its observe/deny path is driven without a pty. The interactive
-`permissionDecision: "ask"` prompt and both user choices are captured by
-`.capture/copilot/interactive-approval-probe.mjs`; the scheduled suite still has
-no Copilot pty-approval driver, so that scenario remains inconclusive on the
-automated lane. Copilot's MCP fixture call is classified as `mcp` from the
+`permissionDecision: "ask"` prompt and its Yes, No and Esc answers are captured
+by `.capture/copilot/interactive-approval-probe.mjs` (`--loopback` for no model
+spend); the scheduled suite still has no Copilot pty-approval driver, so that
+scenario remains inconclusive on the automated lane. Copilot's MCP fixture call is classified as `mcp` from the
 server-tool separator, while `tool.mcp` stays absent because the payload never
 states the split. When the lane verifies a build of 1.0.111 or later
 (`HOOKNOSTIC_PLAYBACK_VERSION`), one more drive builds the artifact for that

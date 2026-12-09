@@ -35,6 +35,7 @@ node .capture/copilot/interactive-skill-probe.mjs project
 node .capture/copilot/interactive-skill-probe.mjs plugin
 node .capture/copilot/interactive-approval-probe.mjs allow
 node .capture/copilot/interactive-approval-probe.mjs deny
+node --experimental-strip-types .capture/copilot/interactive-approval-probe.mjs allow|no|esc|deny --loopback
 node .capture/copilot/interactive-compact-probe.mjs [observe|block-json|block-exit2|context]
 node .capture/copilot/probe.mjs hooks-malformed
 node .capture/copilot/probe.mjs plugin-hooks-malformed
@@ -76,9 +77,13 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
   `headless-evidence.json`; it fails on a nonzero exit or if the log lacks the
   `skill(gated)` call and its not-found result.
 - `interactive-approval-probe.mjs` — pty driver for `permissionDecision: "ask"`.
-  `allow` selects Yes and requires the command to run; `deny` selects No/Esc and
-  requires the structured session log to record an interactive denial with no
-  marker file.
+  `allow` selects Yes and requires the command to run; `no` selects No, `esc`
+  presses Esc on the dialog, and `deny` (the 1.0.101 run) selects No and then
+  presses Esc; each refusal requires the structured session log to record it
+  with no marker file. Each run records how many model requests followed the
+  answer. `--loopback` scripts the call from the loopback model, drops every
+  inherited `COPILOT_*` variable and spends nothing; without it the session
+  uses the environment's provider, as the 1.0.101 capture did.
 - `interactive-compact-probe.mjs` — pty driver for a manual `/compact`; it
   attaches a `preCompact` tee and captures the real payload. A mode makes the
   tee answer with a JSON block, exit 2 or `additionalContext`; the probe then
@@ -139,7 +144,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | --- | --- | --- |
 | `preToolUse` deny | `{permissionDecision:"deny", permissionDecisionReason}` blocked the call and the reason reached the model. Exit 2 also blocks (a bare exit-2 probe denied). | Encode the deny as JSON on exit 0; exit 2 remains a harness-side fail-closed path for crashes. |
 | `preToolUse` rewrite | `modifiedArgs` replaced the arguments at execution: the tool result was `marker-modified-args` although the timeline showed the original. | `replaceInput`/`updateShell` lower to `modifiedArgs`. |
-| `preToolUse` ask | `{permissionDecision:"ask"}` denied in `-p` with "unable to ask user for confirmation". Interactively, it surfaced the native "Hook permission request" dialog with the hook reason; Yes ran the command and No/Esc denied it. | Exact: both user choices and the headless deny are captured. |
+| `preToolUse` ask | `{permissionDecision:"ask"}` denied in `-p` with "unable to ask user for confirmation". Interactively, it surfaced the native "Hook permission request" dialog with the hook reason; Yes ran the command and No/Esc denied it. On 1.0.123 Esc ends the turn while No lets the agent continue ([Interactive approval](#interactive-approval-interactive-approval-probemjs---loopback)). | Exact: every user choice and the headless deny are captured. |
 | `preToolUse` context | `{additionalContext}` on the same event reached the model (it quoted the token), though the hook reference does not list the field. | `tool.before.context.add` exact. |
 | Multiple `preToolUse` entries | The first entry's deny short-circuited; the second entry never ran. | A deny is terminal across entries, matching one-dispatcher composition. |
 | `postToolUse` output | `{modifiedResult:{resultType:"success",textResultForLlm}}` replaced what the model saw. `additionalContext` rides beside it. | `tool.after.output.replace` exact, text-encoded. |
@@ -535,6 +540,31 @@ established.
 Consequence: `agent.stop.prevent` stays `approximate`, its rationale now
 naming 1.0.123: the eight-block guard does not bound the session-scoped hook
 Hooknostic generates, and the canonical event has no `stop_hook_active`.
+
+### Interactive approval (`interactive-approval-probe.mjs --loopback`)
+
+Question: changelog 1.0.115 says Esc on a hook permission prompt now stops the
+turn instead of letting the agent continue. What do Yes, No and Esc do on
+1.0.123?
+
+Method: the 1.0.101 pty driver, now able to script the call from the loopback
+model. A `preToolUse` hook answers `permissionDecision: "ask"`; the scripted
+shell call writes a marker file; the driver answers the dialog (`1. Yes`,
+`2. No (Esc to stop)`) and reads the session log and the loopback's request
+count. The loopback answers at once, so the driver no longer sends its second
+Enter once the dialog is up: on the first loopback runs that Enter selected
+Yes before the mode's own answer.
+
+| Answer | Permission result | Command | After the answer |
+| --- | --- | --- | --- |
+| Yes | `approved` | ran | one more model request; the agent finished |
+| No | `denied-interactively-by-user` | did not run | one more model request carrying "Denied by user via preToolUse hook prompt: approval probe"; the agent finished |
+| Esc | `cancelled` ("Session aborted"), with an `abort` event (`user_initiated`) | did not run | no further request; the screen showed "Operation cancelled by user" |
+| No, then Esc | as No | did not run | as No: the agent had continued before the Esc |
+
+Consequence: `tool.before.requestApproval` stays `exact`. Each choice is the
+user's, as the cell promises; the rationale now says No denies and lets the
+agent continue while Esc denies and ends the turn.
 
 ## Declined events
 

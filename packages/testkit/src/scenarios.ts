@@ -128,7 +128,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     inconclusiveByHarness: {
       codex: "the scheduled playback suite has no captured Codex interactive approval driver",
       copilot:
-        "the scheduled playback suite has no captured Copilot interactive approval driver; a manual pty probe captured the prompt and both user choices",
+        "the scheduled playback suite has no captured Copilot interactive approval driver; a manual pty probe captured the prompt and the Yes, No and Esc answers",
     },
   },
   {
