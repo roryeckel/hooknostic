@@ -390,6 +390,35 @@ describe("applyClaude", () => {
       }
     });
 
+    it("leaves the original Bash result no other channel to the model: an allowlisted replacement", async () => {
+      // Review finding: spreading the native response kept structuredContent
+      // and a persistedOutputPath, which Claude's Bash renderers can show in
+      // place of stdout, so a redaction could still deliver the original. The
+      // replacement carries the four fields the capture saw reach the model,
+      // with the original's interrupted flag.
+      const bash = {
+        tool_name: "Bash",
+        tool_response: {
+          stdout: "secret",
+          stderr: "secret on stderr",
+          interrupted: true,
+          isImage: false,
+          noOutputExpected: false,
+          structuredContent: { result: "secret" },
+          persistedOutputPath: "C:\\tool-results\\secret.txt",
+          persistedOutputSize: 99_999,
+        },
+      };
+      const native = await replace("[redacted]", bash);
+      expect(native.body).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: true, isImage: false },
+        },
+      });
+      expect(JSON.stringify(native.body)).not.toContain("secret");
+    });
+
     it("drops an image flag when a string replaces Bash output", async () => {
       const bash = {
         tool_name: "Bash",

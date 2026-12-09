@@ -102,9 +102,12 @@ is the server's content-block array.
     reaches the model on both builds;
   - for a built-in tool an object passes through as the author's native shape,
     which Claude checks;
-  - a string lands where a captured shape says: Bash's `stdout` (with `stderr`
-    emptied, so the model reads only the replacement) and a text Read's
-    `file.content`;
+  - a string lands where a captured shape says: for Bash an allowlisted
+    result, `{stdout: <string>, stderr: "", interrupted: <the original's>,
+    isImage: false}` (from 2026-12-09; it first spread the original response,
+    which kept `structuredContent` and any `persistedOutputPath`, channels
+    Claude's Bash renderers can use in place of `stdout`), so the model reads
+    only the replacement; for a text Read, `file.content`;
   - a string for any other built-in tool, or a non-string non-object, is not
     sent; the shim writes one line to stderr saying the original reaches the
     model, instead of the replacement vanishing silently.

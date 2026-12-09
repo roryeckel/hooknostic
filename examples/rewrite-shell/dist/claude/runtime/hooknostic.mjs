@@ -7954,7 +7954,7 @@ function isContentBlocks(value) {
   return Array.isArray(value) && value.every((block2) => isPlainObject4(block2) && typeof block2["type"] === "string");
 }
 var STRING_SHAPES = {
-  Bash: (response, text) => typeof response["stdout"] === "string" ? { ...response, stdout: text, stderr: "", ...response["isImage"] === true ? { isImage: false } : {} } : void 0,
+  Bash: (response, text) => typeof response["stdout"] === "string" ? { stdout: text, stderr: "", interrupted: response["interrupted"] === true, isImage: false } : void 0,
   Read: (response, text) => {
     const file = response["file"];
     return response["type"] === "text" && isPlainObject4(file) && typeof file["content"] === "string" ? { ...response, file: { ...file, content: text } } : void 0;

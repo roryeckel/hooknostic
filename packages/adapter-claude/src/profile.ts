@@ -294,7 +294,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/claude-hook-outputs",
-          what: "PostToolUse updatedToolOutput over the loopback model, by what the next model request carried: Bash took a replacement only as {stdout, stderr, interrupted, isImage} (or its own tool_response with stdout changed) and kept the original for a bare string, {stdout} alone, a foreign object and updatedMCPToolOutput; Read took its own tool_response with file.content changed and kept the original for a string; the MCP fixture tool took a string, content blocks, updatedMCPToolOutput and an object, which reached the model JSON-encoded. No rejection was reported anywhere.",
+          what: "PostToolUse updatedToolOutput over the loopback model, by what the next model request carried: Bash took a replacement as {stdout, stderr, interrupted, isImage} or as its own tool_response with stdout changed, and kept the original for a bare string, {stdout} alone, a foreign object and updatedMCPToolOutput; Read took its own tool_response with file.content changed and kept the original for a string; the MCP fixture tool took a string, content blocks, updatedMCPToolOutput and an object, which reached the model JSON-encoded. No rejection was reported anywhere.",
         },
         {
           version: "2.1.238",
@@ -453,7 +453,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.after.output.replace": {
         level: "approximate",
         rationale:
-          "hookSpecificOutput.updatedToolOutput, which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or content blocks; the adapter JSON-encodes any other value. For a built-in tool an object passes through as the author's native shape, and a string lands only where the tool's shape is captured: Bash's stdout (stderr emptied) and a text Read's file content. A string for any other built-in tool is not sent; the original reaches the model and the shim says so on stderr.",
+          "hookSpecificOutput.updatedToolOutput, which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or content blocks; the adapter JSON-encodes any other value. For a built-in tool an object passes through as the author's native shape, and a string lands only where the tool's shape is captured: for Bash an allowlisted result (the string as stdout, stderr empty, the original's interrupted flag, isImage false), so no other field of the original, such as structuredContent or a persisted output path, rides along; for a text Read the file content. A string for any other built-in tool is not sent; the original reaches the model and the shim says so on stderr.",
       },
       "tool.after.blockContinuation": {
         level: "approximate",

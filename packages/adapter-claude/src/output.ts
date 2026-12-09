@@ -26,16 +26,26 @@ function isContentBlocks(value: unknown): boolean {
 
 /**
  * Where a string replacement lands in a built-in tool's captured output shape,
- * read from the live `tool_response` so no key is invented. Bash: `stdout`,
- * with `stderr` emptied, so the model reads only the replacement. Read: a text
- * file's `file.content` (its line counts stay the original's, as they did in
- * the capture that reached the model). A tool not listed here is uncaptured,
- * and a string for it is declined rather than guessed into a shape.
+ * read from the live `tool_response` so no key is invented. A tool not listed
+ * here is uncaptured, and a string for it is declined rather than guessed into
+ * a shape.
+ *
+ * Bash: an allowlisted result, never the original spread. Its `tool_response`
+ * can carry other channels to the original result, `structuredContent` and a
+ * `persistedOutputPath`, which Claude's Bash renderers can use in place of
+ * `stdout`; carried over, a redaction would still deliver what it hid. The
+ * replacement is the form that reached the model on 2.1.238 and 2.1.337:
+ * `stdout` the replacement, `stderr` intentionally empty, the original's
+ * `interrupted` flag, and `isImage: false` (optional in both builds' schemas;
+ * a replacement without it reached the model too).
+ *
+ * Read: a text file's `file.content` (its line counts stay the original's, as
+ * they did in the capture that reached the model).
  */
 const STRING_SHAPES: Readonly<Record<string, (response: Record<string, unknown>, text: string) => unknown>> = {
   Bash: (response, text) =>
     typeof response["stdout"] === "string"
-      ? { ...response, stdout: text, stderr: "", ...(response["isImage"] === true ? { isImage: false } : {}) }
+      ? { stdout: text, stderr: "", interrupted: response["interrupted"] === true, isImage: false }
       : undefined,
   Read: (response, text) => {
     const file = response["file"];
