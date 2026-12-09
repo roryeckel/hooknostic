@@ -147,6 +147,13 @@ export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: 'sessionStart output over the loopback model, headless and in the TUI, camelCase and PascalCase: systemMessage was dropped at parse (absent from hook.end, every output stream, the screen and every model request) for sources new, resume and a TUI /clear; additionalContext reached the model as its own user message; a type:"prompt" entry ran only in the TUI, as an auto-submitted user turn the model answered. The same held on 1.0.101.',
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "captured",
+    artifact: FIXTURES,
+    what: "Tool sets per model id over the loopback model: GPT-5 ids get rg instead of grep and lose create/edit, and on the Responses wire a freeform apply_patch edits files. apply_patch's hook input is the bare patch string (PascalCase name Edit), rg's is grep's (PascalCase Grep), and permissionRequest reports every file write, create included, as edit with {file_path, diff}; fixtures tool-before-apply-patch, tool-before-rg and permission-request-create.",
+  },
 ];
 
 /**

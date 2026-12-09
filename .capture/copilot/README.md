@@ -56,6 +56,7 @@ node .capture/copilot/probe.mjs notification-background-agent
 node --experimental-strip-types .capture/copilot/session-start-notify.mjs [variant...]
 node --experimental-strip-types .capture/copilot/session-start-notify-pty.mjs [variant...]
 node .capture/copilot/make-fixtures.mjs
+node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.0.123 re-probe, loopback model
 ```
 
 ## Layout
@@ -109,6 +110,10 @@ node .capture/copilot/make-fixtures.mjs
   (no model spend). `COPILOT_BINARY` selects the build.
 - `make-fixtures.mjs` — redacts the account name to `user` and writes input
   fixtures plus the native-event hints the camelCase payloads need.
+- `surface-probe.mjs` — the 1.0.123 re-probe against a loopback model, one
+  mode per question ([Re-probe on 1.0.123](#re-probe-on-10123)); its
+  `promote` mode writes the reviewed 1.0.123 fixtures, redacted the same way,
+  without touching the 1.0.101 ones.
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -122,7 +127,7 @@ node .capture/copilot/make-fixtures.mjs
 | Does a camelCase payload name its event? | No `hook_event_name`; `permissionRequest` uniquely carries `hookName: "permissionRequest"`; `notification` carries `hook_event_name: "Notification"`. | The generated entry passes its native event as argv[1] (the shim's `process.argv[2]`), and decode treats it as a hint. `raw` is untouched. |
 | PascalCase tool names | `PreToolUse.tool_name` is the Claude name: the runtime `powershell` call arrives as `Bash`; `create`/`view`/`edit` become `Write`/`Read`/`Edit`, while the input keys stay native (`path`, `file_text`, `old_str`, `new_str`). | Pascal shapes map the file keys and the shell `command`; `Bash` carries no dialect because it aliases both runtime tools. |
 | PascalCase subagent payload | `SubagentStart` is hybrid: camelCase base (`sessionId`, `transcriptPath`) with snake agent fields (`agent_id`, `agent_type`, `parent_agent_id`), and no `hook_event_name`. `SubagentStop` is fully snake. | Reader accepts either spelling per field. |
-| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. | Only the stated ids are surfaced; `toolCallId`/`turnId` stay absent. |
+| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. 1.0.123 adds `toolCallId` / `tool_use_id` to tool events other than `permissionRequest`. | Only the stated ids are surfaced; `toolCallId`/`turnId` stay absent (the 1.0.123 id is not read yet). |
 | Timeout | `timeoutSec` (seconds), default 30. | Emitted from the portable runtime budget. |
 | `command` fallback vs `exec` | The cross-platform `command` form reached the shell in a probe but failed under our quoting; `exec` + `args` ran every probe. | Generated artifacts use `exec`/`args` only. |
 
@@ -229,8 +234,11 @@ that reaches anything is `additionalContext`, which is model-visible.
 | `task` | `{name, agent_type, description, prompt}` | agent |
 | `skill` | `{skill}` | other |
 | `list_powershell`, `read_powershell`, `stop_powershell`, `run_dynamic_workflow` | background-session/dynamic-workflow controls | other |
+| `apply_patch` (1.0.123, GPT-5 ids on the Responses wire) | the patch text itself, a bare string (`toolArgs` / `tool_input`); PascalCase name `Edit` | file.edit, no file view |
+| `rg` (1.0.123, GPT-5 ids) | `{pattern, paths, output_mode}`; PascalCase name `Grep` | file.read, no file view |
 
-A Windows host advertised no `bash` tool; a Linux host advertised no
+The 1.0.123 rows come from `surface-probe.mjs` (see
+[Re-probe on 1.0.123](#re-probe-on-10123)). A Windows host advertised no `bash` tool; a Linux host advertised no
 `powershell` tool. macOS was captured separately in `.capture/shell-dialects`
 (the arm64 `bash` tool ran `/bin/bash`). An MCP call arrives as
 `<server>-<tool>` (`probe-probe_echo`); the built-in GitHub server's tools are
@@ -331,6 +339,95 @@ project that also targets Claude Code, **Copilot denied every shell call**.
 | Does Hooknostic's Claude entry run there? | No. Copilot runs `command` as a shell command and ignores `args`, so `{command:"node", args:[<dispatcher>]}` ran a bare `node` that read the payload as a script and exited 1. On `preToolUse` that failed closed: an allowed `echo` was refused with `Denied by preToolUse hook from "repo settings" (hook errored)`. The PascalCase tool name `Bash` matched the entry's `Bash\|PowerShell` matcher. | The entry must not reach Copilot at all. Copilot runs Hooknostic's own Copilot target from `.github/hooks`. |
 | Can a settings file opt out? | One entry with `exec` beside `command`, or a non-numeric `timeoutSec`, made Copilot drop the file's whole `hooks` field: neither that entry, a valid sibling, nor a second event ran, and nothing failed closed. No Copilot setting turns off reading Claude's settings; `disableAllHooks` would also turn off Hooknostic's Copilot hooks. | |
 | Does Claude tolerate the key? | `claude-tolerance-probe.mjs` on 2.1.238 and 2.1.306: an entry carrying either key still ran, and the same file's `env` value reached it, so the settings file was not rejected. | The Claude project integration writes `timeoutSec: "hooknostic: Claude Code only; …"` on every entry. A hand-written hook in the same `.claude/settings.json` therefore no longer runs under Copilot either. |
+
+## Re-probe on 1.0.123
+
+`surface-probe.mjs` re-asks the hook-surface questions that the changelog
+and hooks reference say moved after 1.0.101, with no model spend. Each mode runs
+`@github/copilot@1.0.123` (a scratch `npm install --prefix`, selected with
+`COPILOT_BINARY`) against a loopback model, with a private `COPILOT_HOME`, a
+disposable git repository per session, `COPILOT_AUTO_UPDATE=false`, and BYOK
+variables pointed at `127.0.0.1`. Captured 2026-12-08 on Windows 11.
+
+```
+node --experimental-strip-types .capture/copilot/surface-probe.mjs discover [modelId...] [--responses] [--experimental]
+node --experimental-strip-types .capture/copilot/surface-probe.mjs tools [case...]
+node --experimental-strip-types .capture/copilot/surface-probe.mjs promote
+```
+
+Three driver facts, each found by a run that went wrong first:
+
+- **Inherited BYOK variables.** An account's own `COPILOT_MODEL` wins over
+  `COPILOT_PROVIDER_MODEL_ID` and `COPILOT_PROVIDER_WIRE_MODEL`, and
+  `COPILOT_PROVIDER_API_KEY_COMMAND` is run per request beside an explicit
+  `COPILOT_PROVIDER_API_KEY`. The probe drops every inherited `COPILOT_*`
+  variable before setting its own; the first discovery runs, which did not,
+  all reported the account's model id and one tool set.
+- **Shared caches.** The binary writes its search-index runtime and experiment
+  cache under `%LOCALAPPDATA%\copilot` whatever `COPILOT_HOME` says, so the
+  probe points `LOCALAPPDATA` at a scratch directory.
+- **Responses wire.** The shared playback server's Responses stream follows
+  Codex. Copilot answered every turn of it, text or tool, with "The model
+  returned an empty response": its client reads the finished
+  `response.output` of `response.completed`, which that stream leaves out. The
+  probe has its own small Responses server that states each item in both
+  places.
+
+### Tool sets per model id (`discover`)
+
+The advertised tools depend on `COPILOT_PROVIDER_MODEL_ID` and the wire API:
+
+| Model id | Wire | File edit tools | Search |
+| --- | --- | --- | --- |
+| `gpt-5.4`, `gpt-5.3-codex`, `gpt-5-codex` | completions | none (no `create`, `edit` or patch tool) | `rg` |
+| `gpt-5.4`, `gpt-5.3-codex` | responses | `apply_patch`, a `custom` (freeform, lark grammar) tool | `rg` |
+| `gpt-5-mini`, `gpt-4.1`, `gemini-2.5-pro`, `grok-code-fast-1`, an unknown id | completions | `create`, `edit` | `grep` |
+| `claude-sonnet-4.5`, `claude-opus-4.5` | completions | `create`, `edit` | `grep`, plus `tool_search_tool` |
+
+Every set also listed `powershell` and its background controls, `view`,
+`glob`, `web_fetch`, `web_search`, `task`, `skill` and these tools that
+1.0.101 did not: `lexical_code_search` and `semantic_code_search` (searches of
+GitHub's remote code index, not the checkout), `read_agent`, `write_agent` and
+`list_agents` (background agents), `fetch_copilot_cli_documentation`,
+`dynamic_workflows_manage` and `session_store_sql`. They classify as `other`.
+`--experimental` added `read_resource`, `extensions_reload` and
+`extensions_manage`. The hooks reference's `str_replace_editor` was never
+advertised. The full tool schemas are kept per run under
+`captured/surface/1.0.123/discover/`.
+
+### Tool payloads (`tools`)
+
+One scripted call per case under `gpt-5.4` (the `apply_patch` cases on the
+Responses wire), with camelCase and PascalCase tees on `preToolUse`,
+`postToolUse`, `postToolUseFailure` and `permissionRequest`. Each patch
+applied, by effect on the project files.
+
+| Case | `preToolUse` | `PreToolUse` | `permissionRequest` |
+| --- | --- | --- | --- |
+| `apply_patch` add, update, update with move, delete, two files, an absolute path | `toolName: "apply_patch"`, `toolArgs` the patch string | `tool_name: "Edit"`, `tool_input` the patch string | one per file, `toolName: "edit"`, `toolInput: {file_path, diff}`; `file_path` absolute, the move's is the destination |
+| `rg` | `toolName: "rg"`, `toolArgs: {pattern, paths, output_mode}` | `tool_name: "Grep"` | none (read tools short-circuit) |
+| `create`, `edit` (`claude-sonnet-4.5`) | as on 1.0.101 (`path`) | `Write`, `Edit` | `toolName: "edit"`, `toolInput: {file_path, diff}`, for the create too |
+
+Every 1.0.123 tool event except `permissionRequest` now carries the tool call's
+id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones.
+1.0.101 carried none. The decoder does not read it yet (see the open questions
+in `fixtures/copilot/1.0/README.md`).
+
+Consequences:
+
+- `apply_patch` classifies as `file.edit` and `rg` as `file.read`
+  (`toolmap.ts`). Before this, a GPT-5 session on the Responses wire edited
+  files through a tool that classified as `other`, so a portable
+  `match: { kind: "file.edit" }` guard never ran on it. The PascalCase names
+  were already mapped.
+- Neither gets a file view. `apply_patch`'s hook input is the patch text, not
+  an object holding it, and `FileShapes` has no form for that; a PascalCase
+  `Edit` carrying the string yields no view rather than a wrong one. A form
+  for a whole-input patch would change what `tool.file`'s keys mean, so it
+  is a proposal, not a change here.
+- On `permission.request` every file write is `edit` with `file_path`, so
+  the `edit` entry (`path`) gives no view there, and a create classifies as
+  `file.edit` because that is the name the event states.
 
 ## Declined events
 

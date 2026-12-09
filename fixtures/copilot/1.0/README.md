@@ -1,8 +1,9 @@
-# GitHub Copilot CLI 1.0.101 fixtures
+# GitHub Copilot CLI 1.0 fixtures
 
 Captured from a real **GitHub Copilot CLI 1.0.101** session on 2026-10-20 via
 stdin-teeing command hooks, on Windows except `tool-before-bash`, which is from a
-Debian container. See [`.capture/copilot/README.md`](../../../.capture/copilot/README.md)
+Debian container. Rows marked 1.0.123 were captured from that build on
+2026-12-08. See [`.capture/copilot/README.md`](../../../.capture/copilot/README.md)
 for the procedure and the effect probes.
 
 - `*.input.json` — native hook stdin payload, verbatim as captured.
@@ -37,6 +38,9 @@ path, and every other path shape stay as captured, because the shape is evidence
 | pre-compact | **captured** 1.0.101 (2026-10-21) in an interactive session using `/compact`; the payload carries `trigger: "manual"` and `transcriptPath` |
 | user-prompt-transformed, error-occurred | **captured** 1.0.101 (2026-10-20) and **declined**: no portable event names a pre-model prompt transformation or a generic error |
 | notification-shell-completed, notification-agent-idle | **captured** 1.0.101 (2026-10-21) in a Debian container and **declined**: `notification_type` `shell_completed` (a background shell finished while the agent was busy) and `agent_idle` (a background subagent). Linux paths carry no account name |
+| tool-before-apply-patch, tool-before-pascal-apply-patch, permission-request-apply-patch | **captured** 1.0.123 (2026-12-08), Windows, `surface-probe.mjs tools` case `patch-multi`: model id `gpt-5.4` on the Responses wire against a loopback model, which scripted the call, so the patch text is ours while the payloads are native. They pin `apply_patch` as `file.edit` with the bare patch string as input and no file view, its PascalCase name `Edit` carrying the same string, and `permissionRequest` reporting the first file as `edit` with `{file_path, diff}` |
+| permission-request-create | **captured** 1.0.123 (2026-12-08), Windows, case `create-claude` (`claude-sonnet-4.5`, completions, scripted `create`): `permissionRequest` names a create `edit` with `{file_path, diff}`, so it classifies as `file.edit` with no file view |
+| tool-before-rg, tool-before-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg` (`gpt-5.4`, completions, scripted call): `rg` replaces `grep` under GPT-5 ids with the same `{pattern, paths, output_mode}` input; PascalCase name `Grep`; `file.read`, no file view |
 
 `tool.shell.dialect` is not in any payload. The decoder derives it from the
 runtime tool name (ADR-0029): `powershell` ran Windows PowerShell 5.1, `bash`
@@ -45,3 +49,9 @@ runtime tools, so its shape entry carries no dialect.
 
 The `permissionRequest` payload is the one camelCase shape with `toolInput`
 instead of `toolArgs`, and it omits the shell `description` sibling.
+
+The 1.0.123 tool payloads carry `toolCallId` (camelCase) or `tool_use_id`
+(PascalCase), which 1.0.101's did not. The decoder does not read either, so
+their canonicals have no `correlation.toolCallId`. Rating that field would
+split the profile at 1.0.123, the build these captures prove; it is left for
+a change of its own.

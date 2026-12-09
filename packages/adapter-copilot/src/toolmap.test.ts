@@ -43,6 +43,20 @@ describe("Copilot tool classification", () => {
     expect(classifyCopilotTool("some_future_native_tool", {}).kind).toBe("other");
   });
 
+  it("classifies the GPT-5 tool set's apply_patch and rg, and reads no view from a bare patch string", () => {
+    const patch = "*** Begin Patch\n*** Add File: one.txt\n+one\n*** End Patch\n";
+    expect(classifyCopilotTool("apply_patch", patch)).toEqual({
+      kind: "file.edit",
+      nativeName: "apply_patch",
+      input: patch,
+    });
+    // The PascalCase alias of apply_patch carries the same string under `Edit`,
+    // whose table entry reads `path` from an object; a string yields no view.
+    expect(classifyCopilotTool("Edit", patch)).toEqual({ kind: "file.edit", nativeName: "Edit", input: patch });
+    expect(classifyCopilotTool("rg", { pattern: "x", paths: "/tmp" })).toMatchObject({ kind: "file.read" });
+    expect(classifyCopilotTool("rg", { pattern: "x" }).file).toBeUndefined();
+  });
+
   it("keeps search tools kind-only (no file view) and background shells out of the shell table", () => {
     expect(classifyCopilotTool("grep", { pattern: "x" }).file).toBeUndefined();
     expect(classifyCopilotTool("glob", { pattern: "x" }).file).toBeUndefined();

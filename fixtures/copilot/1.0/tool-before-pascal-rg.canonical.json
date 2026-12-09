@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.101",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "ac904615-00c2-405e-808b-db3745149426",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project"
+  },
+  "correlation": {},
+  "event": "tool.before",
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "Grep",
+    "input": {
+      "pattern": "alpha",
+      "paths": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project",
+      "output_mode": "content"
+    }
+  }
+}

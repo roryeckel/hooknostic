@@ -7993,7 +7993,10 @@ var COPILOT_TOOL_KINDS = {
   view: "file.read",
   create: "file.write",
   edit: "file.edit",
+  // Adds, updates, moves and deletes files (fixture tool-before-apply-patch).
+  apply_patch: "file.edit",
   grep: "file.read",
+  rg: "file.read",
   glob: "file.read",
   web_fetch: "web.fetch",
   web_search: "web.search",

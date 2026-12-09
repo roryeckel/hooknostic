@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "274f8b9a-fb21-465f-bfed-77832cee278f",
+  "timestamp": "2026-12-09T01:44:47.721Z",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-patch-multi-9Sh9bM\\project",
+  "tool_use_id": "custom_call_resp_probe_1_1",
+  "tool_name": "Edit",
+  "tool_input": "*** Begin Patch\n*** Add File: one.txt\n+one\n*** Update File: seed.txt\n@@\n-alpha\n+delta\n*** End Patch\n"
+}
