@@ -1679,6 +1679,44 @@ describe("v2 captured boundary", () => {
       });
     });
 
+    // Reporting never decides the call. With the report of an earlier hook's
+    // refused rewrite throwing, the call is still asked about as it stands,
+    // or blocked when the rewrite accepted after it cannot be written.
+    const throwingSink = async (body: () => Promise<void>) => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {
+        throw new Error("sink refused");
+      });
+      try {
+        await body();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    it("asks about the call as it stands though reporting its refused rewrite throws", async () => {
+      await throwingSink(async () => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([nullRewrite, asking], { assert: mock.assert });
+        const native = call();
+        await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+        await cleanup();
+        expect(mock.calls).toHaveLength(1);
+        expect(native.input).toEqual({ command: "echo original" });
+      });
+    });
+
+    it("blocks without asking a call whose rewrite cannot be written though reporting throws", async () => {
+      await throwingSink(async () => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([nullRewrite, rewrite, asking], { assert: mock.assert });
+        const native = { ...call(), input: Object.freeze({ command: "echo original" }) };
+        await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+          "approval was requested, but the call's rewritten input could not be applied: needs review",
+        );
+        await cleanup();
+        expect(mock.calls).toEqual([]);
+      });
+    });
+
     // Written in place, an array into an object input would leave it "0" keys,
     // and an object into an array input would keep the array: both are refused
     // at dispatch (HN401) before the approval, so the call is asked about, and
