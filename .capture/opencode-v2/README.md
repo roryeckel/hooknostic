@@ -889,8 +889,9 @@ POSTs the SSE endpoint received, in order:
 Every POST was answered 405, and no build sent a GET. All six 2.5.0
 `remote` runs gave the same sequence. The Streamable HTTP server in the same
 2.5.0 drive was probed once and initialized twice, then listed and called the
-tool. So 2.5.0 opens each remote server twice and remembers a working
-server's era between attempts, but probes a failed one again. The release
+tool. So on 2.5.0 the working endpoint was initialized twice but probed
+once, while the failing endpoint was probed before each `initialize`;
+whether OpenCode keeps any state between the two attempts is not observed. The release
 notes mention remote MCP connection pooling (#68977). That it causes the
 second attempt is plausible, not established. 2.4.6 is the last 2.4.x
 release, so the change is first seen in 2.5.0.
