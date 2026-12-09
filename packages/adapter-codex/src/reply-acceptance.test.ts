@@ -1,0 +1,332 @@
+// Every reply the Codex shim can send must be one Codex accepts.
+//
+// Codex marks a hook run "Failed" when its reply breaks a parser rule, and then
+// drops the decision: a deny with an empty reason lets the call run, an empty
+// decision:block lets the prompt or the stop go ahead, and `updatedInput: null`
+// runs the original call (.capture/codex-reply-acceptance, 0.148.0 and
+// 0.175.0). Under `onFailure: "block"` (ADR-0039, 2026-12-08 amendment) the
+// same rejection becomes a hard block. So the built shim is fed every effect a
+// Codex-rated capability admits, including the degenerate ones, under both
+// onHookError policies, and each reply must pass the parser's rules below, or
+// be a clean refusal: empty stdout, exit 0, and HN401 on stderr.
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { bundleRuntime } from "@hooknostic/core";
+import type { RuntimePolicy } from "@hooknostic/sdk";
+
+import { codexAdapter, codexShimEntrySource } from "./index.js";
+
+const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
+const REPO = resolve(PACKAGES, "..");
+const ALIAS = {
+  "@hooknostic/sdk": join(PACKAGES, "sdk/src/index.ts"),
+  "@hooknostic/runtime": join(PACKAGES, "runtime/src/index.ts"),
+  "@hooknostic/adapter-codex/shim": join(PACKAGES, "adapter-codex/src/shim.ts"),
+};
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+/** serde reads a JSON null for an `Option<_>` field as absent. */
+const present = (value: unknown) => value !== undefined && value !== null;
+const blank = (value: unknown) => typeof value !== "string" || value.trim() === "";
+
+/**
+ * Why Codex would reject `stdout` as `nativeEvent`'s reply, or undefined if it
+ * accepts it. Transcribed from codex-rs hooks/src/engine/output_parser.rs and
+ * the `*CommandOutputWire` structs in hooks/src/schema.rs (all
+ * deny_unknown_fields), identical at rust-v0.148.0 and rust-v0.175.0, for the
+ * events and fields this adapter emits. The capture test below holds it to
+ * what Codex did with each captured reply.
+ */
+export function codexReplyProblem(nativeEvent: string, stdout: string): string | undefined {
+  if (stdout.trim() === "") return undefined;
+  let reply: unknown;
+  try {
+    reply = JSON.parse(stdout);
+  } catch {
+    return "not JSON";
+  }
+  if (!isObject(reply)) return "not a JSON object";
+  const universal = ["continue", "stopReason", "suppressOutput", "systemMessage"];
+  const topLevel: Record<string, string[]> = {
+    PreToolUse: ["decision", "reason", "hookSpecificOutput"],
+    PostToolUse: ["decision", "reason", "hookSpecificOutput"],
+    UserPromptSubmit: ["decision", "reason", "hookSpecificOutput"],
+    Stop: ["decision", "reason"],
+    SubagentStop: ["decision", "reason"],
+    SessionStart: ["hookSpecificOutput"],
+    PermissionRequest: ["hookSpecificOutput"],
+  };
+  const specific: Record<string, string[]> = {
+    PreToolUse: ["permissionDecision", "permissionDecisionReason", "updatedInput", "additionalContext"],
+    PostToolUse: ["additionalContext", "updatedMCPToolOutput"],
+    UserPromptSubmit: ["additionalContext"],
+    SessionStart: ["additionalContext"],
+    PermissionRequest: ["decision"],
+  };
+  const allowed = topLevel[nativeEvent];
+  if (allowed === undefined) return `no rules transcribed for ${nativeEvent}`;
+  const unknown = Object.keys(reply).filter((key) => !universal.includes(key) && !allowed.includes(key));
+  if (unknown.length > 0) return `unknown field ${unknown.join(", ")}`;
+  for (const key of ["stopReason", "systemMessage", "reason"]) {
+    if (present(reply[key]) && typeof reply[key] !== "string") return `${key} is not a string`;
+  }
+  const hso = reply["hookSpecificOutput"];
+  if (present(hso)) {
+    if (!isObject(hso)) return "hookSpecificOutput is not an object";
+    if (hso["hookEventName"] !== nativeEvent) return "hookSpecificOutput.hookEventName does not name the event";
+    const extra = Object.keys(hso).filter((key) => key !== "hookEventName" && !specific[nativeEvent]!.includes(key));
+    if (extra.length > 0) return `unknown hookSpecificOutput field ${extra.join(", ")}`;
+    for (const key of ["additionalContext", "permissionDecisionReason"]) {
+      if (present(hso[key]) && typeof hso[key] !== "string") return `${key} is not a string`;
+    }
+  }
+  const specificOutput = isObject(hso) ? hso : {};
+  const stops = reply["continue"] === false;
+  const block = reply["decision"] === "block";
+  if (
+    present(reply["decision"]) &&
+    !["block", ...(nativeEvent === "PreToolUse" ? ["approve"] : [])].includes(reply["decision"] as string)
+  )
+    return "unknown decision";
+
+  switch (nativeEvent) {
+    case "PreToolUse": {
+      if (stops) return "unsupported continue:false";
+      if (present(reply["stopReason"])) return "unsupported stopReason";
+      if (reply["suppressOutput"] === true) return "unsupported suppressOutput";
+      const decision = specificOutput["permissionDecision"];
+      const reason = specificOutput["permissionDecisionReason"];
+      const updated = specificOutput["updatedInput"];
+      if (present(decision) || present(reason) || present(updated)) {
+        if (present(updated) && decision !== "allow") return "updatedInput without permissionDecision:allow";
+        if (decision === "allow") return present(updated) ? undefined : "unsupported permissionDecision:allow";
+        if (decision === "ask") return "unsupported permissionDecision:ask";
+        if (decision === "deny") return blank(reason) ? "deny without a non-empty permissionDecisionReason" : undefined;
+        if (present(decision)) return "unknown permissionDecision";
+        return "permissionDecisionReason without permissionDecision";
+      }
+      if (reply["decision"] === "approve") return "unsupported decision:approve";
+      if (block) return blank(reply["reason"]) ? "decision:block without a non-empty reason" : undefined;
+      return present(reply["reason"]) ? "reason without decision" : undefined;
+    }
+    case "PostToolUse": {
+      if (reply["suppressOutput"] === true) return "unsupported suppressOutput";
+      if (present(specificOutput["updatedMCPToolOutput"])) return "unsupported updatedMCPToolOutput";
+      if (block) return blank(reply["reason"]) ? "decision:block without a non-empty reason" : undefined;
+      return !stops && present(reply["reason"]) ? "reason without decision" : undefined;
+    }
+    case "UserPromptSubmit":
+    case "Stop":
+    case "SubagentStop":
+      return block && blank(reply["reason"]) ? "decision:block without a non-empty reason" : undefined;
+    case "PermissionRequest": {
+      if (stops) return "unsupported continue:false";
+      if (present(reply["stopReason"])) return "unsupported stopReason";
+      if (reply["suppressOutput"] === true) return "unsupported suppressOutput";
+      const decision = specificOutput["decision"];
+      if (!present(decision)) return undefined;
+      if (!isObject(decision)) return "decision is not an object";
+      const fields = ["behavior", "updatedInput", "updatedPermissions", "message", "interrupt"];
+      if (Object.keys(decision).some((key) => !fields.includes(key))) return "unknown decision field";
+      if (decision["behavior"] !== "allow" && decision["behavior"] !== "deny") return "unknown behavior";
+      if (present(decision["message"]) && typeof decision["message"] !== "string") return "message is not a string";
+      if (present(decision["updatedInput"])) return "unsupported updatedInput";
+      if (present(decision["updatedPermissions"])) return "unsupported updatedPermissions";
+      if (decision["interrupt"] === true) return "unsupported interrupt:true";
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+interface Observation {
+  version: string;
+  case: string;
+  event: string;
+  reply: Json;
+  fired: boolean;
+  status: string | null;
+}
+
+describe("the Codex reply oracle", () => {
+  it("agrees with what Codex did with every captured reply", async () => {
+    // "Failed" is Codex rejecting the reply; Blocked or Completed accepting it.
+    // (An array, string or {cmd} rewrite passes the parser and is then refused
+    // by Codex's tool router, which the adapter's validator covers.)
+    const observations = JSON.parse(
+      await readFile(join(REPO, ".capture/codex-reply-acceptance/observations.json"), "utf8"),
+    ) as Observation[];
+    const judged = observations.filter((row) => row.fired);
+    expect(judged.length).toBeGreaterThan(30);
+    for (const row of judged) {
+      const problem = codexReplyProblem(row.event, JSON.stringify(row.reply));
+      expect(problem === undefined ? "accepted" : "rejected", `${row.version} ${row.case}: ${problem}`).toBe(
+        row.status === "Failed" ? "rejected" : "accepted",
+      );
+    }
+  });
+});
+
+/**
+ * The hook source: one hook per Codex-rated event, each returning what
+ * HKN_EFFECTS names for its event (an effect or a list of them), or nothing.
+ */
+const PLUGIN = `import { definePlugin, hook } from "@hooknostic/sdk";
+const chosen = (event) => JSON.parse(process.env.HKN_EFFECTS ?? "{}")[event];
+const optional = (...ids) => Object.fromEntries(ids.map((id) => [id, "optional"]));
+export default definePlugin({ name: "reply-acceptance", hooks: [
+  hook("tool.before", { id: "pre", capabilities: optional("tool.before.block", "tool.before.input.replace", "tool.before.context.add"), async run() { return chosen("tool.before"); } }),
+  hook("prompt.before", { id: "prompt", capabilities: optional("prompt.before.block", "prompt.before.context.add"), async run() { return chosen("prompt.before"); } }),
+  hook("tool.after", { id: "post", capabilities: optional("tool.after.blockContinuation", "tool.after.context.add"), async run() { return chosen("tool.after"); } }),
+  hook("permission.request", { id: "perm", capabilities: optional("permission.request.block"), async run() { return chosen("permission.request"); } }),
+  hook("turn.stop", { id: "stop", capabilities: optional("turn.stop.prevent"), async run() { return chosen("turn.stop"); } }),
+  hook("agent.stop", { id: "agent-stop", capabilities: optional("agent.stop.prevent"), async run() { return chosen("agent.stop"); } }),
+  hook("session.start", { id: "start", capabilities: optional("session.start.context.add", "session.start.notify"), async run() { return chosen("session.start"); } }),
+] });
+`;
+
+/** Each portable event, the captured native payload it decodes from, and its native name. */
+const FIXTURE: Record<string, [string, string]> = {
+  "tool.before": ["pre-tool-bash", "PreToolUse"],
+  "prompt.before": ["prompt-submit", "UserPromptSubmit"],
+  "tool.after": ["post-tool-bash", "PostToolUse"],
+  "permission.request": ["permission-request", "PermissionRequest"],
+  "turn.stop": ["stop", "Stop"],
+  "agent.stop": ["subagent-stop", "SubagentStop"],
+  "session.start": ["session-start", "SessionStart"],
+};
+
+const ctx = (context: string) => ({ kind: "addContext", context });
+const block = (reason: string) => ({ kind: "block", reason });
+/** [event, effect(s), what the reply must still do]. */
+const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "notify" | "refused"][] = [
+  ["tool.before", block("not here"), "deny"],
+  ["tool.before", block(""), "deny"],
+  ["tool.before", block("   "), "deny"],
+  ["tool.before", [ctx("why"), block("")], "deny"],
+  ["tool.before", { kind: "replaceInput", input: { command: "ls" } }, "rewrite"],
+  ["tool.before", { kind: "updateShell", command: "ls -a" }, "rewrite"],
+  ["tool.before", [{ kind: "replaceInput", input: { command: "ls" } }, ctx("why")], "rewrite"],
+  ["tool.before", { kind: "replaceInput", input: null }, "refused"],
+  ["tool.before", { kind: "replaceInput", input: [] }, "refused"],
+  ["tool.before", { kind: "replaceInput", input: "ls" }, "refused"],
+  ["tool.before", ctx("why"), "context"],
+  ["prompt.before", block("not now"), "block"],
+  ["prompt.before", block(""), "block"],
+  ["prompt.before", [ctx("why"), block(" ")], "block"],
+  ["prompt.before", ctx("why"), "context"],
+  ["tool.after", { kind: "blockContinuation", reason: "stop there" }, "block"],
+  ["tool.after", { kind: "blockContinuation", reason: "" }, "block"],
+  ["tool.after", ctx("why"), "context"],
+  ["permission.request", block("no"), "deny"],
+  ["permission.request", block(""), "deny"],
+  ["turn.stop", { kind: "preventStop" }, "block"],
+  ["turn.stop", { kind: "preventStop", reason: "" }, "block"],
+  ["turn.stop", { kind: "preventStop", reason: "keep going" }, "block"],
+  ["agent.stop", { kind: "preventStop", reason: "  " }, "block"],
+  ["session.start", ctx("why"), "context"],
+  ["session.start", { kind: "notify", message: "hello" }, "notify"],
+  ["session.start", [{ kind: "notify", message: "hello" }, ctx("why")], "context"],
+];
+
+const cleanup: string[] = [];
+const bundles: Partial<Record<"continue" | "block", string>> = {};
+let capabilities: Record<string, string> = {};
+
+beforeAll(async () => {
+  const resolved = codexAdapter().capabilities({
+    id: "codex",
+    version: codexAdapter().harness.recommendedRange,
+    delivery: "project",
+    output: ".",
+  });
+  capabilities = Object.fromEntries(Object.entries(resolved.matrix ?? {}).map(([id, entry]) => [id, entry.level]));
+  const dir = await mkdtemp(join(tmpdir(), "hooknostic-codex-replies-"));
+  cleanup.push(dir);
+  await writeFile(join(dir, "hooks.ts"), PLUGIN, "utf8");
+  for (const onHookError of ["continue", "block"] as const) {
+    const policy: RuntimePolicy = { onHookError, timeoutMs: 5_000, contextCharLimit: 16_000 };
+    const bundle = await bundleRuntime({
+      source: codexShimEntrySource({
+        entryImportPath: join(dir, "hooks.ts").replaceAll("\\", "/"),
+        capabilities: capabilities as never,
+        minimumCapabilityLevel: "approximate",
+        policy,
+      }),
+      resolveDir: dir,
+      alias: ALIAS,
+    });
+    const path = join(dir, `hooknostic-${onHookError}.mjs`);
+    await writeFile(path, bundle.code, "utf8");
+    bundles[onHookError] = path;
+  }
+}, 120_000);
+
+afterAll(async () => {
+  await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+});
+
+async function runShim(bundle: string, event: string, effects: Json) {
+  const input = await readFile(join(REPO, "fixtures/codex/0.148", `${FIXTURE[event]![0]}.input.json`), "utf8");
+  return new Promise<{ stdout: string; stderr: string; code: number | null }>((resolveRun, rejectRun) => {
+    const child = spawn(process.execPath, [bundle], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, HOOKNOSTIC_DEBUG: "", HKN_EFFECTS: JSON.stringify({ [event]: effects }) },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    child.on("error", rejectRun);
+    child.on("close", (code) => resolveRun({ stdout, stderr, code }));
+    child.stdin.end(input);
+  });
+}
+
+describe.each(["continue", "block"] as const)("the built Codex shim under onHookError %s", (policy) => {
+  it.each(CASES)("%s %j sends a reply Codex accepts", async (event, effects, expected) => {
+    const nativeEvent = FIXTURE[event]![1];
+    const { stdout, stderr, code } = await runShim(bundles[policy]!, event, effects);
+    expect(code, stderr).toBe(0);
+    expect(codexReplyProblem(nativeEvent, stdout), stdout).toBeUndefined();
+    const reply = stdout.trim() === "" ? {} : (JSON.parse(stdout) as Record<string, Record<string, unknown>>);
+    const specific = reply["hookSpecificOutput"] ?? {};
+    switch (expected) {
+      case "deny":
+        expect(
+          specific["permissionDecision"] === "deny" ||
+            (specific["decision"] as { behavior?: string } | undefined)?.behavior === "deny",
+          stdout,
+        ).toBe(true);
+        break;
+      case "block":
+        expect(reply["decision"], stdout).toBe("block");
+        break;
+      case "rewrite":
+        expect(specific["permissionDecision"], stdout).toBe("allow");
+        break;
+      case "context":
+        expect(specific["additionalContext"], stdout).toBe("why");
+        break;
+      case "notify":
+        expect(reply["systemMessage"], stdout).toBe("hello");
+        break;
+      case "refused":
+        // Refused at dispatch: onHookError decides. Under "continue" nothing is
+        // sent and the call runs as it was; under "block" the call is denied.
+        expect(stderr).toContain("HN401");
+        if (policy === "continue") expect(stdout).toBe("");
+        else expect(specific["permissionDecision"], stdout).toBe("deny");
+        break;
+    }
+  });
+});
