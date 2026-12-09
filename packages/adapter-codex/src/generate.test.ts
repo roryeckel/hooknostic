@@ -51,7 +51,7 @@ describe("Codex model requests and stop notices (from 0.171.0)", () => {
   it("rates PreModelRequest as observe-only and Stop's notice as TUI-only", () => {
     const resolved = codexAdapter().capabilities(MODEL_REQUEST_TARGET);
     expect(resolved.diagnostics).toEqual([]);
-    expect(resolved.matrix?.["model.request.before.observe"]?.level).toBe("exact");
+    expect(resolved.matrix?.["model.request.before.observe"]?.level).toBe("approximate");
     expect(resolved.matrix?.["model.request.before.context.add"]?.level).toBe("unsupported");
     expect(resolved.fields?.["model.request.before.correlation.turnId"]?.level).toBe("exact");
     expect(resolved.matrix?.["turn.stop.notify"]?.level).toBe("approximate");
@@ -60,6 +60,41 @@ describe("Codex model requests and stop notices (from 0.171.0)", () => {
     const legacy = codexAdapter().capabilities({ ...TARGET, version: codexHarness.referenceVersion });
     expect(legacy.matrix?.["model.request.before.observe"]).toBeUndefined();
     expect(legacy.matrix?.["turn.stop.notify"]?.level).toBe("unsupported");
+  });
+
+  it("fails a default build of a model.request.before hook, which memory-consolidation requests never reach", () => {
+    const analyze = (compatibility?: { minimum: "approximate" }) =>
+      analyzeCapabilities(
+        buildPluginIR(
+          definePlugin({ name: "requests", hooks: [hook("model.request.before", { id: "count", async run() {} })] }),
+        ).ir!,
+        {
+          entry: "./hooks.ts",
+          targets: {
+            codex: {
+              version: CODEX_MODEL_REQUEST_RANGE,
+              delivery: "project",
+              output: ".",
+              ...(compatibility === undefined ? {} : { compatibility }),
+            },
+          },
+        },
+        { codex: codexAdapter() },
+      );
+
+    // The default floor is emulated, above approximate.
+    const strict = analyze();
+    expect(strict.ok).toBe(false);
+    expect(strict.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN201",
+        severity: "error",
+        capability: "model.request.before.observe",
+        support: "approximate",
+        rationale: expect.stringContaining("memory-consolidation"),
+      }),
+    );
+    expect(analyze({ minimum: "approximate" }).ok).toBe(true);
   });
 
   it("registers a model.request.before hook on PreModelRequest with no matcher or failure policy", () => {

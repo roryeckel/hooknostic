@@ -630,12 +630,14 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
     matrix: {
       ...CODEX_MATRIX,
       "model.request.before.observe": {
-        level: "exact",
+        level: "approximate",
         rationale:
-          "PreModelRequest runs before every model request attempt, sampling and auto-compaction alike, so a turn with a tool call fires " +
-          "it at least twice and a retried request once per attempt (with one request_id); a matcher is ignored (0.171.0 and 0.175.0, " +
-          ".capture/codex-model-request). Requests a memory-consolidation agent makes run a filtered hook set upstream " +
-          "(openai/codex#55144) and were not driven.",
+          "PreModelRequest ran before every model request attempt driven, sampling and auto-compaction alike, so a turn with a tool " +
+          "call fires it at least twice and a retried request once per attempt (with one request_id); a matcher is ignored (0.171.0 " +
+          "and 0.175.0, .capture/codex-model-request; a subagent's requests were not driven). Not every request Codex sends: a " +
+          "memory-consolidation agent's requests run only managed and executor-scoped hooks, never user, project, session-flag or " +
+          "plugin ones, so no Hooknostic hook sees them (codex-rs hooks/src/registry.rs:167-170 and hooks/src/engine/mod.rs:177-194 " +
+          "at rust-v0.171.0, 209-226 at rust-v0.175.0; source-read, not driven).",
       },
       "model.request.before.context.add": {
         level: "unsupported",

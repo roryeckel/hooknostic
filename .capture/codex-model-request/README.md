@@ -92,9 +92,13 @@ compaction ran (`context compacted`).
 
 ## Consequences
 
-- `model.request.before.observe` is rated `exact` from 0.171.0, the first build
-  that runs the hook before every request, compaction included
-  (`CODEX_MODEL_REQUEST_RANGE`). 0.164.0 to 0.170.x hook sampling requests
+- `model.request.before.observe` is rated `approximate` from 0.171.0, the first
+  build that runs the hook before every request driven, compaction included
+  (`CODEX_MODEL_REQUEST_RANGE`). Not `exact`: a memory-consolidation agent's
+  requests run only managed and executor-scoped hooks, never user, project,
+  session-flag or plugin ones (codex-rs `hooks/src/registry.rs:167-170` and
+  `hooks/src/engine/mod.rs:177-194` at rust-v0.171.0, `209-226` at
+  rust-v0.175.0; a source read). 0.164.0 to 0.170.x hook sampling requests
   only, so they stay in the legacy profile without the cell. Rating them
   `approximate` in a third profile is the alternative left to the owner.
 - `model.request.before.context.add` is stated `unsupported`, from the
