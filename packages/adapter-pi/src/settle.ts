@@ -22,7 +22,8 @@
  * Once more than one run is open at a settle, every settle until none is open
  * is unattributed. A run another extension starts without
  * `before_agent_start` (0.84.4's custom-message runs, held-triggered) is
- * indistinguishable from a retry, and the shim cannot see it. The state is the
+ * indistinguishable from a retry, and the shim cannot see it, which is why
+ * turn.stop.prevent is approximate on 0.84 as on 1.x. The state is the
  * adapter's reading of the harness, never shown to a hook (ADR-0002), and it
  * holds no ctx.
  */

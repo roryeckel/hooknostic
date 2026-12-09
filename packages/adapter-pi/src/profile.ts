@@ -152,8 +152,8 @@ function piMatrix(
         "pi has no idle event; agent_settled fires after an agent run fully settles (no retry, compaction, or queued continuation remains), the closest semantic match to a turn boundary",
     },
     "turn.stop.prevent": {
-      level: "emulated",
-      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). On a run that did not complete, whose last assistant message (from the run's own message_end events) stopped on aborted or error, preventStop is refused in dispatch with an HN401 before it ends the dispatch, so the hooks after it still run, and nothing is posted: pi would restart a run the user cancelled or a request that failed. The branch is not read for this, since a shell result queued during the run follows that message. So is a stop whose run the shim cannot tell: runs open at before_agent_start, a settle claims the oldest, and a settle that finds none open, or more than one (pi 0.84.4 delivered held stops late and out of order while a second prompt ran, verified by effect), is refused, as is every stop until those runs have settled. Nor is a prevention posted when, once the stop hooks return, a newer run started, pi is busy, the session changed, or the settled leaf left the branch, as a prompt, new_session or tree navigation during the hooks did (all verified by effect on ${version})`,
+      level: "approximate",
+      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). Approximate because pi 0.84.4 cannot always say which run a stop ends: an earlier extension can hold stops while later runs start and release them in any order, and a run another extension starts with sendMessage({triggerTurn: true}) fires no before_agent_start, exactly as a retry does, so a held stop can be judged by that run's outcome (verified by effect: held-both, held-triggered). What the shim can tell, it guards. On a run that did not complete, whose last assistant message (from the run's own message_end events) stopped on aborted or error, preventStop is refused in dispatch with an HN401 before it ends the dispatch, so the hooks after it still run, and nothing is posted: pi would restart a run the user cancelled or a request that failed. The branch is not read for this, since a shell result queued during the run follows that message. So is a stop whose run the shim cannot tell: runs open at before_agent_start or when none is open, a settle claims the oldest, and a settle that finds none open, or more than one (overlapping prompts while stops are held), is refused, as is every stop until those runs have settled. Nor is a prevention posted when, once the stop hooks return, a newer run started, pi is busy, the session changed, or the settled leaf left the branch, as a prompt, new_session or tree navigation during the hooks did (all verified by effect on ${version})`,
     },
     "session.end.observe": {
       level: "emulated",
@@ -218,7 +218,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         ),
         piSettleDeliveryValidation(
           piLegacyFeatureValidation.version,
-          "with an earlier extension holding its first agent_settled while a second prompt ran, a later extension was handed the second run's agent_start, message_end and agent_settled first and the first run's settle 2 s later, with nothing of its own between them; a continuation posted from the held settle ran after the second prompt's run, and no before_agent_start fired for it",
+          "with an earlier extension holding settles while a second prompt ran, a later extension was handed them late and out of order: the second run's first (late-settle), or the first run's after the second run's reply (held-both); a run another extension started with sendMessage({triggerTurn: true}) fired no before_agent_start, as a retry does, and its settle came before the held one (held-triggered); a continuation posted from a held settle ran after the second prompt's run, and no before_agent_start fired for it",
         ),
         {
           version: "0.84.4",
@@ -298,7 +298,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         ).map(([version, stopReason]) =>
           piSettleDeliveryValidation(
             version,
-            `a prompt sent while an extension held agent_settled waited for it, so settles reached a later extension in order; a continuation posted from the held settle ran after that prompt's run, also after a failed one; a throw from its before_agent_start was reported and ignored, and ctx.abort() there or at agent_start skipped its model request but recorded an ${stopReason} assistant message and left the hidden continuation in the next prompt's request`,
+            `a prompt sent while an extension held agent_settled waited for it, so settles reached a later extension in order, and a run another extension started fired before_agent_start (custom) after the held settle; a continuation posted from the held settle ran after that prompt's run, also after a failed one; a throw from its before_agent_start was reported and ignored, and ctx.abort() there or at agent_start skipped its model request but recorded an ${stopReason} assistant message and left the hidden continuation in the next prompt's request`,
           ),
         ),
         // scheduled-playback:begin

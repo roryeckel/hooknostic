@@ -379,7 +379,9 @@ Consequence (`packages/adapter-pi/src/settle.ts`, `shim.ts`):
   it (`stale-prompt` and `stale-tree` on 1.3.0 and 1.8.0), even when that run
   was cancelled or failed, and nothing can withdraw the continuation then
   ("Settle delivery and held continuations"). So `turn.stop.prevent` is rated
-  `approximate` on `>=1 <2`. Under the default minimum fidelity (`emulated`),
+  `approximate` on `>=1 <2`. It is approximate on `>=0.84 <1` too, where a run
+  another extension starts cannot be told from a retry of a held stop's run
+  (`held-triggered`). On both lines, under the default minimum fidelity (`emulated`),
   a hook that requires it fails the build with HN201, and one that declares it
   optional finds it unavailable at runtime. `targets.pi.compatibility:
   { minimum: "approximate" }` accepts the gap. TUI `/tree` calls
@@ -461,8 +463,10 @@ extension can withdraw it. Aborting it only replaces its run with an aborted
 one, and leaves its message in the model's context for the user's next turn.
 The shim therefore does not try, and `turn.stop.prevent` is rated
 `approximate` on `>=1 <2`. The 0.84 line holds nothing behind the stop hooks,
-so it stays `emulated`. Its late settles are refused as unattributed
-("Prevention after an incomplete or stale run").
+but it cannot always say which run a stop ends. Overlapping prompts are
+detected, and their stops are refused as unattributed ("Prevention after an
+incomplete or stale run"). A run another extension starts looks like a retry,
+so `turn.stop.prevent` is `approximate` on `>=0.84 <1` too.
 
 Reproduce from the repository root after `pnpm run bundle`, with the
 scratch-build variables above:

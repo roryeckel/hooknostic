@@ -635,10 +635,19 @@ describe("pi stop prevention fidelity", () => {
     ).toBe(true);
   });
 
-  it("keeps preventStop emulated on 0.84, where pi holds nothing behind the stop hooks", () => {
-    expect(analyzeCapabilities(plugin(), configFor(piLegacyFeatureValidation.version), { pi: piAdapter() }).ok).toBe(
-      true,
+  // pi 0.84.4 hands a held stop over after a newer run, and a run another
+  // extension starts looks like a retry, so a stop cannot always be tied to
+  // its run (.capture/pi/README.md, held-both, held-triggered).
+  it("requires an explicit approximate minimum for a required preventStop on 0.84 too", () => {
+    const strict = analyzeCapabilities(plugin(), configFor(piLegacyFeatureValidation.version), { pi: piAdapter() });
+    expect(strict.ok).toBe(false);
+    expect(strict.targets.pi?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN201", capability: "turn.stop.prevent", support: "approximate" }),
     );
+    expect(
+      analyzeCapabilities(plugin(), configFor(piLegacyFeatureValidation.version, "approximate"), { pi: piAdapter() })
+        .ok,
+    ).toBe(true);
   });
 });
 
