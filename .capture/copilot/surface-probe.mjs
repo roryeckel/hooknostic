@@ -16,6 +16,8 @@
 //                           subagentStop and agentStop: -p stdout/stderr, the
 //                           events log and every model request (the TUI half is
 //                           surface-probe-pty.mjs)
+//   prompt-context [v...]   userPromptSubmitted additionalContext, beside and
+//                           without modifiedPrompt, and two hooks' context
 //   promote                 reviewed captures -> fixtures/copilot/1.0
 //
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
@@ -618,6 +620,78 @@ async function progress([form = "exec"] = []) {
   }
 }
 
+// ---------------------------------------------------------------- prompt-context
+
+/**
+ * userPromptSubmitted output variants. Each marker names its field, so a hit
+ * says which channel delivered it; the model is scripted to answer with text,
+ * and the first request is the one the prompt hook shaped.
+ */
+const PROMPT_VARIANTS = {
+  context: { userPromptSubmitted: [{ additionalContext: "CTX-A" }] },
+  "context-two": { userPromptSubmitted: [{ additionalContext: "CTX-A" }, { additionalContext: "CTX-B" }] },
+  modified: { userPromptSubmitted: [{ modifiedPrompt: "PROMPT MOD-A" }] },
+  "context-and-modified": { userPromptSubmitted: [{ additionalContext: "CTX-A", modifiedPrompt: "PROMPT MOD-A" }] },
+  "pascal-context": { UserPromptSubmit: [{ additionalContext: "CTX-A" }] },
+  "pascal-hso-context": {
+    UserPromptSubmit: [{ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "HSO-A" } }],
+  },
+};
+
+const PROMPT = "Reply with the word ready.";
+
+/** Replace marker stems with nonced markers; `PROMPT` in a modifiedPrompt stands for the typed prompt. */
+function nonced(value) {
+  return JSON.parse(
+    JSON.stringify(value)
+      .replace(/\b(CTX|MOD|HSO)-([AB])\b/g, (_, kind, which) => `HKN-${kind}-${NONCE}-${which}`)
+      .replaceAll("PROMPT ", `${PROMPT} `),
+  );
+}
+
+async function promptContext(argv) {
+  const only = argv.filter((arg) => !arg.startsWith("--"));
+  const summary = {};
+  for (const [variant, events] of Object.entries(PROMPT_VARIANTS)) {
+    if (only.length > 0 && !only.includes(variant)) continue;
+    let hooks;
+    const paths = prepareProject(`prompt-${variant}`, {
+      hooks: ({ root }) => {
+        const specs = {};
+        const doc = {};
+        for (const [event, answers] of Object.entries(events)) {
+          doc[event] = answers.map((answer, index) => {
+            specs[`${event}-${index}`] = { lines: [nonced(answer)] };
+            return `${event}-${index}`;
+          });
+        }
+        hooks = answering(root, specs);
+        return Object.fromEntries(Object.entries(doc).map(([event, labels]) => [event, labels.map((label) => hooks.entry(label))]));
+      },
+    });
+    const run = await headless(paths, { script: [{ kind: "text", text: "ready" }], prompt: PROMPT, modelId: "claude-sonnet-4.5" });
+    const markers = [...new Set(JSON.stringify(nonced(events)).match(new RegExp(`HKN-[A-Z]+-${NONCE}-[AB]`, "g")))];
+    const first = run.requests.find((request) => Array.isArray(request.messages) && request.tools?.length > 0) ?? {};
+    // The user-side messages of the shaped request, in order, so placement is visible.
+    const userMessages = (first.messages ?? [])
+      .filter((message) => message.role === "user")
+      .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)));
+    const events_ = sessionEvents(paths.home).filter((event) => /user\.message|hook\.end/.test(event.type));
+    summary[variant] = {
+      exit: run.result.code,
+      errors: run.errors,
+      fired: hooks.read().map((record) => record.label),
+      found: Object.fromEntries(markers.map((marker) => [marker, surfaces(marker, { ...run.result, home: paths.home, requests: run.requests })])),
+      userMessages: userMessages.map((text) => text.slice(-400)),
+      log: events_.map((event) => ({ type: event.type, data: JSON.stringify(event.data).slice(0, 600) })),
+    };
+    console.log(`[prompt ${variant}] exit=${run.result.code} fired=${summary[variant].fired.join(",")} requests=${run.requests.length}`);
+    for (const marker of markers) console.log(`  ${marker.replace(`-${NONCE}`, "")}: ${brief(summary[variant].found[marker])}`);
+    console.log(`  user messages: ${JSON.stringify(userMessages.map((text) => text.slice(-160)))}`);
+  }
+  save("prompt-context", "summary.json", { build: BUILD, nonce: NONCE, summary });
+}
+
 // ---------------------------------------------------------------- promote
 
 /** The account segment to redact, and nothing else about a path (as make-fixtures.mjs). */
@@ -668,6 +742,7 @@ const MODES = {
   discover,
   tools,
   progress,
+  "prompt-context": promptContext,
   promote,
 };
 

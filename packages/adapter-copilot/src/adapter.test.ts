@@ -4,10 +4,11 @@ import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { HookResult } from "@hooknostic/sdk";
 import { describeAdapterContract, loadFixtureFrom } from "@hooknostic/testkit";
 
 import { copilotHarness } from "./harness.js";
-import { copilotAdapter } from "./index.js";
+import { COPILOT_LEGACY_RANGE, COPILOT_PROMPT_CONTEXT_RANGE, copilotAdapter } from "./index.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
@@ -22,6 +23,48 @@ describe("Copilot public runtime", () => {
     const event = await copilotAdapter().runtime.decode(input, { targetId: "copilot" }, "sessionStart");
     expect(event.event).toBe("session.start");
     expect(event.harness.nativeEvent).toBe("sessionStart");
+  });
+
+  // The shim, `hooknostic dispatch` and the capability rating must agree on
+  // which prompt.before context channel a target range gets: native
+  // additionalContext only where every admitted build delivers it (1.0.111+),
+  // the modifiedPrompt emulation for any range reaching back before that.
+  it("lowers prompt.before context to the channel its target range's profile rates", async () => {
+    const adapter = copilotAdapter();
+    const context: HookResult = {
+      schemaVersion: 1,
+      event: "prompt.before",
+      effects: [{ hookId: "context", effect: { kind: "addContext", context: "ctx" } }],
+      errors: [],
+    };
+    for (const [range, channel, level] of [
+      [COPILOT_PROMPT_CONTEXT_RANGE, "additionalContext", "exact"],
+      [COPILOT_LEGACY_RANGE, "modifiedPrompt", "emulated"],
+      [copilotHarness.recommendedRange, "modifiedPrompt", "emulated"],
+    ] as const) {
+      const entry = adapter.shimEntry!({
+        entryImportPath: "./hooks.ts",
+        capabilities: {},
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        targetRange: range,
+      });
+      expect(entry, range).toContain(`promptContext: "${channel}"`);
+      const resolved = adapter.capabilities({ id: "copilot", version: range, delivery: "package", output: "dist" });
+      expect(resolved.matrix?.["prompt.before.context.add"]?.level, range).toBe(level);
+      const native = await adapter.runtime.apply(
+        context,
+        { prompt: "deploy" },
+        { targetId: "copilot", targetRange: range },
+      );
+      expect(native.body, range).toEqual(
+        channel === "additionalContext" ? { additionalContext: "ctx" } : { modifiedPrompt: "deploy\n\nctx" },
+      );
+    }
+    // Without a range (a caller that has none), the emulation every build honours.
+    expect((await adapter.runtime.apply(context, { prompt: "deploy" }, { targetId: "copilot" })).body).toEqual({
+      modifiedPrompt: "deploy\n\nctx",
+    });
   });
 });
 

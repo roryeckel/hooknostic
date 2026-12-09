@@ -109,7 +109,10 @@ its observe/deny path is driven without a pty. The interactive
 no Copilot pty-approval driver, so that scenario remains inconclusive on the
 automated lane. Copilot's MCP fixture call is classified as `mcp` from the
 server-tool separator, while `tool.mcp` stays absent because the payload never
-states the split.
+states the split. When the lane verifies a build of 1.0.111 or later
+(`HOOKNOSTIC_PLAYBACK_VERSION`), one more drive builds the artifact for that
+build and requires `prompt.before` context to arrive through native
+`additionalContext`, as a system reminder; the reference build predates it.
 
 The loopback suite never switches to a paid model. Every declared driver
 limitation is written to the harness-watch workflow summary as an

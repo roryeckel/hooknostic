@@ -447,6 +447,8 @@ export async function dispatchEventsWith(
       const native = await adapter.runtime.apply(result, event.raw, {
         targetId: adapter.id,
         ...(event.harness.version === undefined ? {} : { harnessVersion: event.harness.version }),
+        // The encoding a shim built for this range would use (ShimEntryOptions.targetRange).
+        targetRange: spec.version,
       });
       results.push({ ...result, target: options.target, native });
       await hooks.onEventEnd?.(index);

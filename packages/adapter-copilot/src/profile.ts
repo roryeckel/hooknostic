@@ -1,7 +1,6 @@
 import type { AgentPluginProjectionProfile } from "@hooknostic/agent-plugin";
-import type { CapabilityProfile } from "@hooknostic/core";
+import type { CapabilityEntry, CapabilityProfile } from "@hooknostic/core";
 
-import { copilotHarness } from "./harness.js";
 import { COPILOT_SKILL_POLICY_VALIDATION } from "./skill-policy.js";
 
 const CAPTURE = ".capture/copilot/README.md";
@@ -16,11 +15,25 @@ const PROGRESS_NOTICE =
   'On 1.0.123 a {"type":"progress"} stdout line from a shell-form (powershell/bash) entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere and Copilot drops the hook\'s final answer with it, on sessionStart, agentStop and subagentStop alike (.capture/copilot/README.md).';
 
 /**
- * Facts every Copilot profile and Agent Plugin projection may cite. One home
- * for the capture record, so a projection cannot claim a session the adapter
- * profile does not name.
+ * The builds before userPromptSubmitted additionalContext reached the model
+ * beside other hooks' (1.0.111): prompt context is emulated through
+ * modifiedPrompt there.
  */
-export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
+export const COPILOT_LEGACY_RANGE = ">=1.0.101 <1.0.111";
+/** From 1.0.111: native prompt context (captured on 1.0.111 and 1.0.123). */
+export const COPILOT_RANGE = ">=1.0.111 <2";
+/**
+ * Where userPromptSubmitted additionalContext is the prompt.before context
+ * channel. The generated shim lowers to it only for a target range within it.
+ */
+export const COPILOT_PROMPT_CONTEXT_RANGE = COPILOT_RANGE;
+
+/**
+ * Facts from the builds of {@link COPILOT_LEGACY_RANGE}. One home for the
+ * capture record, so a projection cannot claim a session the adapter profile
+ * does not name.
+ */
+const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
   {
     version: "1.0.101",
     date: "2026-10-20",
@@ -155,6 +168,24 @@ export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: 'sessionStart output over the loopback model, headless and in the TUI, camelCase and PascalCase: systemMessage was dropped at parse (absent from hook.end, every output stream, the screen and every model request) for sources new, resume and a TUI /clear; additionalContext reached the model as its own user message; a type:"prompt" entry ran only in the TUI, as an auto-submitted user turn the model answered. The same held on 1.0.101.',
   },
+];
+
+/** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
+const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
+  {
+    version: "1.0.111",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: "userPromptSubmitted additionalContext over the loopback model reached the model appended to the user message as a system reminder, and two hooks' contexts both arrived in order; modifiedPrompt still replaced the prompt text; the PascalCase top-level field worked. On 1.0.110 one hook's context arrived but only the last of two.",
+  },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: "userPromptSubmitted output as on 1.0.111: additionalContext from one or two hooks reached the model as a system reminder after the prompt, beside or without modifiedPrompt, which still applied; PascalCase hookSpecificOutput.additionalContext did not reach it.",
+  },
   {
     version: "1.0.123",
     date: "2026-12-08",
@@ -172,19 +203,179 @@ export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["v
 ];
 
 /**
+ * Every Copilot fact a profile may cite, legacy and current builds alike. The
+ * Agent Plugin and project projections cite the whole list; each capability
+ * profile cites the records from its own builds.
+ */
+export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
+  ...copilotLegacyValidationRecords,
+  ...copilotCurrentValidationRecords,
+];
+
+const COPILOT_NOTES = [
+  "https://docs.github.com/en/copilot/reference/hooks-reference (fetched 2026-10-20, again 2026-12-08)",
+  "https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-cli-plugins (fetched 2026-10-20)",
+];
+
+const COPILOT_FIELDS: CapabilityProfile["fields"] = {
+  "session.start.how": { level: "exact" },
+  "session.end.reason": { level: "exact" },
+  "context.compact.before.trigger": { level: "exact" },
+
+  "tool.before.correlation.agentId": { level: "exact" },
+  "tool.before.correlation.parentAgentId": { level: "exact" },
+
+  "tool.error.error.message": { level: "exact" },
+
+  "agent.start.agent.id": { level: "exact" },
+  "agent.start.agent.type": { level: "exact" },
+  "agent.start.correlation.agentId": { level: "exact" },
+  "agent.start.correlation.parentAgentId": { level: "exact" },
+
+  "agent.stop.agent.id": { level: "exact" },
+  "agent.stop.agent.type": { level: "exact" },
+  "agent.stop.lastMessage": { level: "exact" },
+  "agent.stop.correlation.agentId": { level: "exact" },
+  "agent.stop.correlation.parentAgentId": { level: "exact" },
+
+  "turn.stop.correlation.agentId": { level: "exact" },
+  "turn.stop.correlation.parentAgentId": { level: "exact" },
+};
+
+/**
+ * The capability matrix both profiles rate. Only prompt.before.context.add
+ * differs between the version lines, so it is the one parameter.
+ */
+function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matrix"] {
+  return {
+    "session.start.observe": { level: "exact" },
+    "session.start.context.add": { level: "exact" },
+    "session.start.notify": {
+      level: "unsupported",
+      rationale: `No user-only channel a generated hook can use at session start: a sessionStart systemMessage is dropped at parse, headless and in the TUI, additionalContext reaches the model, and a type:"prompt" entry is an auto-submitted user turn the model answers. ${PROGRESS_NOTICE}`,
+    },
+
+    "session.end.observe": { level: "exact" },
+
+    "context.compact.before.observe": {
+      level: "exact",
+      rationale:
+        'Notification only: an interactive /compact still completed after preCompact returned {decision: "block"} or exited 2, and additionalContext there did not reach the model (all captured). No postCompact payload or post-compaction sessionStart fired, so context.compact.after has no channel.',
+    },
+
+    "prompt.before.observe": {
+      level: "exact",
+      rationale: "Fires once per submitted prompt, before userPromptTransformed and the first model request.",
+    },
+    "prompt.before.block": {
+      level: "exact",
+      rationale:
+        '{decision: "block", reason} on exit 0 kept the prompt from the model: no user message or model turn followed, and the reason was shown. Exit 2 alone did not stop the turn, so the adapter never relies on it.',
+    },
+    "prompt.before.context.add": promptContext,
+
+    "tool.before.observe": { level: "exact" },
+    "tool.before.block": { level: "exact" },
+    "tool.before.requestApproval": {
+      level: "exact",
+      rationale:
+        'permissionDecision "ask" surfaces the native "Hook permission request" dialog in an interactive session; the captured Yes ran the command and the captured No/Esc denied it. A headless -p session has no user and denies with "unable to ask user for confirmation".',
+    },
+    "tool.before.input.replace": { level: "exact" },
+    "tool.before.context.add": {
+      level: "exact",
+      rationale:
+        "additionalContext on preToolUse is consumed and reaches the model, though the hook reference does not list it; verified by an injected token the model quoted.",
+    },
+
+    "tool.after.observe": { level: "exact" },
+    "tool.after.output.replace": {
+      level: "exact",
+      rationale:
+        "Lowered to the native modifiedResult success result. The native field is text (textResultForLlm), so a non-string portable replacement is JSON-encoded.",
+    },
+    "tool.after.blockContinuation": {
+      level: "approximate",
+      rationale:
+        '{decision: "block", reason} replaces the result the model sees with "Tool result blocked: <reason>" (captured); the tool already ran and the turn continues, so stopping depends on the model honouring the reason. In the captured sequential run it made no further call. An additionalContext beside the block is dropped, so context from the same dispatch is joined to the reason.',
+    },
+    "tool.after.context.add": { level: "exact" },
+
+    "tool.error.observe": { level: "exact" },
+    "tool.error.context.add": {
+      level: "exact",
+      rationale:
+        "Lowered to the documented JSON additionalContext field on exit 0. A captured exit-2 form with plain stdout was dropped by 1.0.101, so the adapter never relies on it.",
+    },
+
+    "permission.request.observe": {
+      level: "exact",
+      rationale:
+        "Fires before the permission service even in a -p session with --allow-all-tools; read and hook permission kinds short-circuit before it.",
+    },
+    "permission.request.block": { level: "exact" },
+    // additionalContext beside behavior "allow" did not reach the model
+    // (captured) -> permission.request.context.add unsupported.
+
+    "agent.start.observe": { level: "exact" },
+
+    "agent.stop.observe": { level: "exact" },
+    "agent.stop.prevent": {
+      level: "approximate",
+      rationale:
+        'decision "block" forces another subagent turn (verified). A captured session-scoped subagentStop hook blocked more than forty consecutive completions: the documented eight-block guard was not observed to bound it, and the canonical event carries no stop_hook_active field, so a handler that always prevents can loop indefinitely.',
+    },
+
+    "turn.stop.observe": { level: "exact" },
+    "turn.stop.prevent": {
+      level: "exact",
+      rationale:
+        'decision "block" with a reason forces another turn; the harness stopped after eight consecutive blocks and set stop_hook_active.',
+    },
+    "turn.stop.notify": {
+      level: "unsupported",
+      rationale: `systemMessage on agentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
+    },
+    "agent.stop.notify": {
+      level: "unsupported",
+      rationale: `systemMessage on subagentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
+    },
+  };
+}
+
+/**
  * GitHub Copilot CLI capability data.
  *
  * The hook surface is the documented camelCase format, with the VS Code
  * compatible payload shape decoded as well. Non-exact levels carry a
  * rationale; captured effect evidence lives in .capture/copilot/README.md.
+ * The line splits at 1.0.111, the build captured delivering
+ * userPromptSubmitted additionalContext beside other hooks'. A target range
+ * spanning both resolves to the legacy (emulated) prompt context, and the
+ * generated shim lowers to match. The scheduled-playback record rolls on the
+ * current profile, which holds the builds harness-watch verifies.
  */
 export const copilotCapabilityProfiles: CapabilityProfile[] = [
   {
-    range: copilotHarness.recommendedRange,
+    range: COPILOT_LEGACY_RANGE,
     source: {
       date: "2026-10-20",
+      validatedOn: copilotLegacyValidationRecords,
+      notes: COPILOT_NOTES,
+    },
+    fields: COPILOT_FIELDS,
+    matrix: copilotMatrix({
+      level: "emulated",
+      rationale:
+        "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+    }),
+  },
+  {
+    range: COPILOT_RANGE,
+    source: {
+      date: "2026-12-08",
       validatedOn: [
-        ...copilotValidationRecords,
+        ...copilotCurrentValidationRecords,
         // scheduled-playback: at most one rolling live-probe record, rewritten
         // in place by scripts/record-playback-validation.mjs (harness-watch
         // workflow). Git history is the audit trail; see ADR-0009 and
@@ -199,132 +390,13 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
         },
         // scheduled-playback:end
       ],
-      notes: [
-        "https://docs.github.com/en/copilot/reference/hooks-reference (fetched 2026-10-20)",
-        "https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-cli-plugins (fetched 2026-10-20)",
-      ],
+      notes: COPILOT_NOTES,
     },
-    fields: {
-      "session.start.how": { level: "exact" },
-      "session.end.reason": { level: "exact" },
-      "context.compact.before.trigger": { level: "exact" },
-
-      "tool.before.correlation.agentId": { level: "exact" },
-      "tool.before.correlation.parentAgentId": { level: "exact" },
-
-      "tool.error.error.message": { level: "exact" },
-
-      "agent.start.agent.id": { level: "exact" },
-      "agent.start.agent.type": { level: "exact" },
-      "agent.start.correlation.agentId": { level: "exact" },
-      "agent.start.correlation.parentAgentId": { level: "exact" },
-
-      "agent.stop.agent.id": { level: "exact" },
-      "agent.stop.agent.type": { level: "exact" },
-      "agent.stop.lastMessage": { level: "exact" },
-      "agent.stop.correlation.agentId": { level: "exact" },
-      "agent.stop.correlation.parentAgentId": { level: "exact" },
-
-      "turn.stop.correlation.agentId": { level: "exact" },
-      "turn.stop.correlation.parentAgentId": { level: "exact" },
-    },
-    matrix: {
-      "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
-      "session.start.notify": {
-        level: "unsupported",
-        rationale: `No user-only channel a generated hook can use at session start: a sessionStart systemMessage is dropped at parse, headless and in the TUI, additionalContext reaches the model, and a type:"prompt" entry is an auto-submitted user turn the model answers. ${PROGRESS_NOTICE}`,
-      },
-
-      "session.end.observe": { level: "exact" },
-
-      "context.compact.before.observe": {
-        level: "exact",
-        rationale:
-          'Notification only: an interactive /compact still completed after preCompact returned {decision: "block"} or exited 2, and additionalContext there did not reach the model (all captured). No postCompact payload or post-compaction sessionStart fired, so context.compact.after has no channel.',
-      },
-
-      "prompt.before.observe": {
-        level: "exact",
-        rationale: "Fires once per submitted prompt, before userPromptTransformed and the first model request.",
-      },
-      "prompt.before.block": {
-        level: "exact",
-        rationale:
-          '{decision: "block", reason} on exit 0 kept the prompt from the model: no user message or model turn followed, and the reason was shown. Exit 2 alone did not stop the turn, so the adapter never relies on it.',
-      },
-      "prompt.before.context.add": {
-        level: "emulated",
-        rationale:
-          "additionalContext on userPromptSubmitted is dropped, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context.",
-      },
-
-      "tool.before.observe": { level: "exact" },
-      "tool.before.block": { level: "exact" },
-      "tool.before.requestApproval": {
-        level: "exact",
-        rationale:
-          'permissionDecision "ask" surfaces the native "Hook permission request" dialog in an interactive session; the captured Yes ran the command and the captured No/Esc denied it. A headless -p session has no user and denies with "unable to ask user for confirmation".',
-      },
-      "tool.before.input.replace": { level: "exact" },
-      "tool.before.context.add": {
-        level: "exact",
-        rationale:
-          "additionalContext on preToolUse is consumed and reaches the model, though the hook reference does not list it; verified by an injected token the model quoted.",
-      },
-
-      "tool.after.observe": { level: "exact" },
-      "tool.after.output.replace": {
-        level: "exact",
-        rationale:
-          "Lowered to the native modifiedResult success result. The native field is text (textResultForLlm), so a non-string portable replacement is JSON-encoded.",
-      },
-      "tool.after.blockContinuation": {
-        level: "approximate",
-        rationale:
-          '{decision: "block", reason} replaces the result the model sees with "Tool result blocked: <reason>" (captured); the tool already ran and the turn continues, so stopping depends on the model honouring the reason. In the captured sequential run it made no further call. An additionalContext beside the block is dropped, so context from the same dispatch is joined to the reason.',
-      },
-      "tool.after.context.add": { level: "exact" },
-
-      "tool.error.observe": { level: "exact" },
-      "tool.error.context.add": {
-        level: "exact",
-        rationale:
-          "Lowered to the documented JSON additionalContext field on exit 0. A captured exit-2 form with plain stdout was dropped by 1.0.101, so the adapter never relies on it.",
-      },
-
-      "permission.request.observe": {
-        level: "exact",
-        rationale:
-          "Fires before the permission service even in a -p session with --allow-all-tools; read and hook permission kinds short-circuit before it.",
-      },
-      "permission.request.block": { level: "exact" },
-      // additionalContext beside behavior "allow" did not reach the model
-      // (captured) -> permission.request.context.add unsupported.
-
-      "agent.start.observe": { level: "exact" },
-
-      "agent.stop.observe": { level: "exact" },
-      "agent.stop.prevent": {
-        level: "approximate",
-        rationale:
-          'decision "block" forces another subagent turn (verified). A captured session-scoped subagentStop hook blocked more than forty consecutive completions: the documented eight-block guard was not observed to bound it, and the canonical event carries no stop_hook_active field, so a handler that always prevents can loop indefinitely.',
-      },
-
-      "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": {
-        level: "exact",
-        rationale:
-          'decision "block" with a reason forces another turn; the harness stopped after eight consecutive blocks and set stop_hook_active.',
-      },
-      "turn.stop.notify": {
-        level: "unsupported",
-        rationale: `systemMessage on agentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
-      },
-      "agent.stop.notify": {
-        level: "unsupported",
-        rationale: `systemMessage on subagentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
-      },
-    },
+    fields: COPILOT_FIELDS,
+    matrix: copilotMatrix({
+      level: "exact",
+      rationale:
+        "Lowered to userPromptSubmitted additionalContext, which reaches the model appended to the user message as a system reminder after the prompt, every hook's in order (captured on 1.0.111 and 1.0.123; 1.0.110 delivered only the last of two hooks' contexts). The PascalCase hookSpecificOutput.additionalContext does not reach it; the adapter emits the top-level field.",
+    }),
   },
 ];

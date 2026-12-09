@@ -12,16 +12,16 @@ import type {
   ShellDialectSupport,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, rangeWithin, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
-import { applyCopilot } from "./apply.js";
+import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { decodeCopilot } from "./decode.js";
 import { copilotHookRuntimePath, copilotHooksPath, generateCopilotArtifacts } from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotHookEntryProblem } from "./hook-entries.js";
-import { copilotCapabilityProfiles } from "./profile.js";
+import { COPILOT_PROMPT_CONTEXT_RANGE, copilotCapabilityProfiles } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { copilotAgentPluginProjector } from "./project-agent-plugin.js";
 import { copilotSkillPolicy } from "./skill-policy.js";
@@ -35,7 +35,8 @@ import {
 
 export { copilotHarness } from "./harness.js";
 export { copilotHookEntryProblem } from "./hook-entries.js";
-export { copilotCapabilityProfiles } from "./profile.js";
+export { COPILOT_LEGACY_RANGE, COPILOT_PROMPT_CONTEXT_RANGE, copilotCapabilityProfiles } from "./profile.js";
+export type { CopilotApplyOptions, CopilotPromptContextChannel } from "./apply.js";
 export { copilotAgentPluginProjector, nativeCopilotAgentPluginProjector } from "./project-agent-plugin.js";
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyCopilot } from "./apply.js";
@@ -91,6 +92,7 @@ export function copilotShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  promptContext?: CopilotPromptContextChannel;
 }): string {
   return [
     `import { runCopilotCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-copilot/shim";`,
@@ -106,9 +108,19 @@ export function copilotShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.promptContext !== undefined ? [`  promptContext: ${JSON.stringify(options.promptContext)},`] : []),
     `});`,
     "",
   ].join("\n");
+}
+
+/**
+ * The prompt.before context channel for a target range (or one build): native
+ * `additionalContext` only when every build the range admits is one whose
+ * evidence shows it reaching the model, else the `modifiedPrompt` emulation.
+ */
+export function copilotPromptContextChannel(range: string): CopilotPromptContextChannel {
+  return rangeWithin(range, COPILOT_PROMPT_CONTEXT_RANGE) ? "additionalContext" : "modifiedPrompt";
 }
 
 export function copilotAdapter(): HarnessAdapter {
@@ -158,7 +170,11 @@ export function copilotAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return copilotShimEntrySource(options);
+      const { targetRange, ...entry } = options;
+      return copilotShimEntrySource({
+        ...entry,
+        ...(targetRange === undefined ? {} : { promptContext: copilotPromptContextChannel(targetRange) }),
+      });
     },
 
     shimAliases() {
@@ -244,7 +260,17 @@ export function copilotAdapter(): HarnessAdapter {
       async decode(nativeEvent, invocation, nativeEventName?: string) {
         return decodeCopilot(nativeEvent, invocation, nativeEventName);
       },
-      apply: applyCopilot,
+      // The encoding a shim built for the same range uses; without a range,
+      // the emulation every supported build honours.
+      apply: (result, nativeEvent, invocation) =>
+        applyCopilot(
+          result,
+          nativeEvent,
+          invocation,
+          invocation.targetRange === undefined
+            ? {}
+            : { promptContext: copilotPromptContextChannel(invocation.targetRange) },
+        ),
     },
   };
 }

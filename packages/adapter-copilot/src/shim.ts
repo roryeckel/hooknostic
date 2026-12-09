@@ -15,7 +15,7 @@ import {
 } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
-import { applyCopilot } from "./apply.js";
+import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { CopilotDecodeError, decodeCopilot } from "./decode.js";
 import { copilotFileCodec, copilotShellCodec } from "./toolmap.js";
 
@@ -31,6 +31,11 @@ export interface CopilotShimOptions {
    * (ADR-0020). The generated entry resolves it from its own location.
    */
   pluginRoot?: string;
+  /**
+   * The prompt.before context channel the target's builds honour, settled at
+   * build time from the target range (the shim carries no semver library).
+   */
+  promptContext?: CopilotPromptContextChannel;
 }
 
 async function readStdin(): Promise<string> {
@@ -94,7 +99,12 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     trace?.(describeHookResult(result));
-    const native = await applyCopilot(result, nativeEvent, invocation);
+    const native = await applyCopilot(
+      result,
+      nativeEvent,
+      invocation,
+      options.promptContext !== undefined ? { promptContext: options.promptContext } : {},
+    );
     // The decision: a stray failure from here on keeps this code, so a block stays one.
     exitCode = native.exitCode ?? 0;
     guard.decide(exitCode);

@@ -16,6 +16,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import { copilotPromptContextChannel } from "@hooknostic/adapter-copilot";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
@@ -65,6 +66,8 @@ const adapter =
       ? undefined
       : defaultAdapterRegistry()[selected];
 const tempDirs: string[] = [];
+/** The newer build harness-watch names when it verifies one; unset on the reference lane. */
+const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
 /** The shell calls' dialects from the lifecycle scenario's trace, once it has run. */
 let lifecycleShellDialects: unknown[] | undefined;
 
@@ -3481,6 +3484,37 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         { event: "tool.after", toolMcp: { server: "hooknostic_fixture", tool: "hooknostic_echo" } },
       ]);
     }
+  });
+
+  // From 1.0.111 Copilot delivers userPromptSubmitted additionalContext, and a
+  // target within those builds lowers prompt.before context to it instead of
+  // the modifiedPrompt emulation. The reference build predates it, so this runs
+  // when the lane verifies a newer build, against an artifact built for it.
+  it.skipIf(
+    adapter?.id !== "copilot" ||
+      playbackVersion === undefined ||
+      copilotPromptContextChannel(playbackVersion) !== "additionalContext",
+  )("delivers prompt.before context as native additionalContext on a build that honours it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-promptctx-native-"));
+    tempDirs.push(dir);
+    const build = await buildPlaybackArtifact(adapter!, dir, { version: playbackVersion! });
+    let recordedRequests: readonly unknown[] = [];
+    await runInstalledHarness(build, "rewrite", {
+      effects: ["context-add"],
+      verify: async ({ server }) => {
+        recordedRequests = server.requests;
+      },
+    });
+    const carrying = requestContents(recordedRequests).filter((text) =>
+      text.includes("hooknostic-context [prompt.before]"),
+    );
+    expect(carrying.length, "prompt.before context missing from model requests").toBeGreaterThan(0);
+    // The native channel wraps the context in a system reminder after the
+    // prompt (.capture/copilot/README.md); the emulation would append it bare.
+    expect(
+      carrying.some((text) => /<system_reminder>\s*hooknostic-context \[prompt\.before\]/.test(text)),
+      `prompt.before context did not arrive as a system reminder: ${JSON.stringify(carrying.slice(0, 3), null, 2)}`,
+    ).toBe(true);
   });
 
   it.skipIf(adapter?.id !== "pi")(

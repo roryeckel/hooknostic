@@ -147,7 +147,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | `postToolUseFailure` context | `{additionalContext}` on exit 0 reached the model. Plain stdout with exit 2 did **not**, contrary to the reference's exit-code table. | `tool.error.context.add` uses the JSON field on exit 0. |
 | `permissionRequest` | Fires before the permission service even in `-p` with `--allow-all-tools`. `{behavior:"allow"}` let the call run; `{behavior:"deny",message}` blocked it and the message reached the model. `{additionalContext}` beside an allow did not reach it. | Observe and block exact; `permission.request.context.add` unsupported. |
 | `userPromptSubmitted` block | Exit 2 did not stop the turn. `{decision:"block",reason}` on exit 0 did: the session log has no user message and no model turn, `-p` exited 1, and the reason was printed. | `prompt.before.block` exact, JSON on exit 0. |
-| `userPromptSubmitted` context | `{additionalContext}` was not delivered. `{modifiedPrompt}` was, although the hook reference says config-file output is dropped: the model answered the replacement, and the session log kept the typed prompt as `content` with the replacement in `transformedContent`. | `prompt.before.context.add` emulated: the context is appended to the native `prompt` as `modifiedPrompt`. |
+| `userPromptSubmitted` context | `{additionalContext}` was not delivered. `{modifiedPrompt}` was, although the hook reference says config-file output is dropped: the model answered the replacement, and the session log kept the typed prompt as `content` with the replacement in `transformedContent`. From 1.0.111 `additionalContext` is delivered ([Prompt context](#prompt-context-prompt-context)). | `prompt.before.context.add` emulated before 1.0.111: the context is appended to the native `prompt` as `modifiedPrompt`; native from 1.0.111. |
 | `userPromptTransformed` output | `{modifiedTransformedPrompt}` replaced what the model saw. `{additionalContext}` and a JSON block with exit 2 were ignored. | Declined: `modifiedPrompt` covers the context case on the event `prompt.before` already uses. |
 | `preCompact` | Interactive `/compact` produced `{trigger:"manual", transcriptPath, customInstructions:""}`. A `{decision:"block"}` answer and an exit 2 both left `session.compaction_complete` in the log, and `{additionalContext}` did not reach the model afterwards. Neither a `postCompact` entry nor `sessionStart` fired after compaction. | `context.compact.before.observe` and the `trigger` field exact; block, context and `context.compact.after` unsupported. |
 | `sessionStart` context | `{additionalContext}` was injected verbatim; the model quoted the token. | `session.start.context.add` exact. |
@@ -469,6 +469,47 @@ a progress line is never shown and costs the hook its answer, so the three
 channel would mean generating a shell-form entry for those events, which the
 1.0.101 quoting failure of the `command` form argued against; that is a
 decision for the owner, not a change here. Linux was not probed.
+
+### Prompt context (`prompt-context`)
+
+Question: 1.0.101 dropped `userPromptSubmitted` `additionalContext`, so
+`prompt.before.context.add` is emulated through `modifiedPrompt`. The
+changelog says context from several such hooks reaches the model from 1.0.111,
+and the hooks reference still says config-file `modifiedPrompt` is dropped.
+What does each build deliver?
+
+Method: one headless session per variant (`claude-sonnet-4.5`, completions),
+a hook answering with nonce-marked fields, the first model request inspected
+for each marker and its message, and the session log read. Variants:
+`additionalContext` alone; two hooks each with one; `modifiedPrompt` alone;
+both fields; the PascalCase top-level field; and the PascalCase
+`hookSpecificOutput.additionalContext`. Run on 1.0.123, then on 1.0.111 and
+1.0.110 (scratch installs) to place the change.
+
+| Build | `additionalContext`, one hook | two hooks | `modifiedPrompt` | PascalCase top-level | `hookSpecificOutput` |
+| --- | --- | --- | --- | --- | --- |
+| 1.0.110 | reached the model | only the second hook's | replaced the prompt text | reached it | not probed |
+| 1.0.111 | reached the model | both, in order | replaced the prompt text | reached it | not probed |
+| 1.0.123 | reached the model | both, in order | replaced the prompt text | reached it | did not reach it |
+
+Where it reached the model, the context was appended to the user's own message
+as `\n\n<system_reminder>\n<context>\n</system_reminder>`, several hooks'
+contexts joined by a blank line inside one reminder, after a `modifiedPrompt`
+replacement when both were given. The session log recorded it in `hook.end`
+and `user.message`.
+
+Consequence: the profile splits at 1.0.111, the build that delivers every
+hook's context and the first one these captures prove. From 1.0.111
+`prompt.before.context.add` is `exact`, lowered to `additionalContext`; the
+legacy profile keeps the `modifiedPrompt` emulation, which every probed build
+still honours. Capability resolution takes the least capable level over a
+range, so a target reaching back before 1.0.111 (the recommended
+`>=1.0.101 <2` among them) stays emulated, and the generated shim decides its
+channel at build time by the same test: native only for a range within
+`>=1.0.111 <2`. `hooknostic dispatch` makes the same choice from the target's
+range. A playback drive checks the native channel whenever the lane verifies
+a build of 1.0.111 or later. Messages steered into a running turn (changelog
+1.0.115) were not probed.
 
 ## Declined events
 
