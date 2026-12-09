@@ -335,6 +335,8 @@ Projection validation records:
 | 0.174.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | An exec_command carrying an apply_patch heredoc, which Codex intercepts and applies itself, reached PreToolUse only as the outer Bash call (the heredoc in tool_input.command) and dispatched no PostToolUse at all; the patch was applied. |
 | 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call carries none of these fields. |
 | 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked. |
+| 0.148.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | permission-request, captured in the interactive TUI when an escalation request drew Codex's own approval prompt (.capture/codex-hook-ask, native control): tool_input carries the justification as description beside command, there is no tool_use_id, and cwd is the session's directory. Replaces the schema-derived payload. |
+| 0.174.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | permission-request-workdir: the same PermissionRequest keys, with cwd the call's workdir rather than the session's directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd. |
 
 #### Optional event fields
 

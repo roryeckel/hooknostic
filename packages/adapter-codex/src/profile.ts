@@ -314,6 +314,25 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             'The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse ' +
             'hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
         },
+        {
+          version: "0.148.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what:
+            "permission-request, captured in the interactive TUI when an escalation request drew Codex's own approval prompt " +
+            "(.capture/codex-hook-ask, native control): tool_input carries the justification as description beside command, " +
+            "there is no tool_use_id, and cwd is the session's directory. Replaces the schema-derived payload.",
+        },
+        {
+          version: "0.174.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what:
+            "permission-request-workdir: the same PermissionRequest keys, with cwd the call's workdir rather than the session's " +
+            "directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd.",
+        },
       ],
       notes: [
         "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
@@ -328,7 +347,8 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
     // Optional event fields (ADR-0027): exactly what the fixtures in
     // fixtures/codex/0.148 carry, captured or schema-derived as its README
     // records per fixture. turn_id is absent from SessionStart and SessionEnd,
-    // and the PermissionRequest schema has no tool_use_id.
+    // and the PermissionRequest payload (captured since 2026-12-08) has no
+    // tool_use_id.
     fields: {
       "session.start.how": { level: "exact" },
       "session.end.reason": { level: "exact" },

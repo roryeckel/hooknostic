@@ -105,6 +105,9 @@ test pins the outcome: not blocked, no updated input, run status `Failed`.
 - `apply.ts` keeps the `ask` encoding as defensive wire, as it keeps
   `updatedMCPToolOutput`, and `pre-tool-ask.output.json` is relabelled
   constructed.
+- The `native` control's PermissionRequest payloads replaced the schema-derived
+  `permission-request` fixture (0.148.0) and added `permission-request-workdir`
+  (0.174.0); see the fixtures README.
 - The `tool-before-approval` scenario drives Codex on the loopback lane as an
   **inverted watch** (ADR-0010). The generated artifact cannot emit `ask` any
   more, so the drive adds a raw native PreToolUse hook beside it that answers

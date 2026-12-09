@@ -28,6 +28,7 @@ const CASES = [
   "pre-tool-apply-patch-intercepted",
   "post-tool-apply-patch-intercepted",
   "permission-request",
+  "permission-request-workdir",
   "subagent-start",
   "subagent-stop",
   "pre-compact",
@@ -54,6 +55,26 @@ describe("decodeCodex fixtures", () => {
     const decoded = decodeCodex({ ...input, future_field: 42 }, INVOCATION);
     expect(decoded.event).toBe("tool.before");
     expect((decoded.raw as Record<string, unknown>)["future_field"]).toBe(42);
+  });
+
+  it("keeps a captured PermissionRequest's extra tool_input key verbatim beside the shell view", () => {
+    // Captured live on 0.148.0 (.capture/codex-hook-ask, native control): the
+    // payload's tool_input carries the call's justification as `description`,
+    // which the schema-derived fixture it replaced never had, and there is no
+    // tool_use_id. Normalization is additive: the key stays in `input`.
+    const input = loadFixture<{ tool_input: Record<string, unknown> }>(
+      "codex",
+      "0.148",
+      "permission-request.input.json",
+    );
+    const decoded = decodeCodex(input, INVOCATION) as {
+      tool: { input: unknown; shell?: { command: string } };
+      correlation: { toolCallId?: string };
+    };
+    expect(Object.keys(input.tool_input).sort()).toEqual(["command", "description"]);
+    expect(decoded.tool.input).toBe(input.tool_input);
+    expect(decoded.tool.shell?.command).toBe(input.tool_input["command"]);
+    expect(decoded.correlation.toolCallId).toBeUndefined();
   });
 
   it("handles null last_assistant_message without inventing values", () => {
