@@ -119,12 +119,15 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 - `session-start-notify.mjs` / `session-start-notify-pty.mjs` — the
   session-start notice probe, headless and TUI, against the loopback model
   (no model spend). `COPILOT_BINARY` selects the build.
-- `make-fixtures.mjs` — redacts the account name to `user` and writes input
-  fixtures plus the native-event hints the camelCase payloads need.
+- `make-fixtures.mjs` — redacts the account name to `user` and writes the
+  1.0.101 input fixtures plus the native-event hints the camelCase payloads
+  need. It clears the fixture directory first, so run `surface-probe.mjs
+  promote` with the 1.0.123 build afterwards to restore that build's fixtures.
 - `surface-probe.mjs` — the 1.0.123 re-probe against a loopback model, one
   mode per question ([Re-probe on 1.0.123](#re-probe-on-10123)); its
   `promote` mode writes the reviewed 1.0.123 fixtures, redacted the same way,
-  without touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
+  each with an enrichment naming the build it was captured on, without
+  touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
   (node-pty, an `@xterm/headless` screen sampled while hooks run; modes
   `progress` and `session-end`).
 - `captured/` — gitignored raw tees.

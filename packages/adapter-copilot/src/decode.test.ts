@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -7,17 +7,24 @@ import { loadFixture, loadFixtureFrom } from "@hooknostic/testkit";
 
 import { CopilotDecodeError, decodeCopilot } from "./decode.js";
 import { copilotHarness } from "./harness.js";
+import { copilotCapabilityProfiles } from "./profile.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../../fixtures/copilot/1.0");
 const INVOCATION = { targetId: "copilot", harnessVersion: copilotHarness.referenceVersion };
 
-function hintFor(stem: string): string | undefined {
+/** A fixture's enrichment: the hint, and its build when not the reference build's. */
+function enrichmentFor(stem: string): { nativeEvent?: string; harnessVersion?: string } {
   const path = resolve(FIXTURES, `${stem}.enrichment.json`);
-  try {
-    return (JSON.parse(readFileSync(path, "utf8")) as { nativeEvent?: string }).nativeEvent;
-  } catch {
-    return undefined;
-  }
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as object) : {};
+}
+
+function hintFor(stem: string): string | undefined {
+  return enrichmentFor(stem).nativeEvent;
+}
+
+/** The invocation a fixture was captured under: its stated build, else the reference. */
+function invocationFor(stem: string) {
+  return { ...INVOCATION, harnessVersion: enrichmentFor(stem).harnessVersion ?? copilotHarness.referenceVersion };
 }
 
 describe("decodeCopilot", () => {
@@ -34,8 +41,24 @@ describe("decodeCopilot", () => {
       if (Object.hasOwn(declined, stem)) continue;
       const input = loadFixtureFrom(resolve(FIXTURES, `${stem}.input.json`));
       const canonical = loadFixture<Record<string, unknown>>("copilot", "1.0", `${stem}.canonical.json`);
-      expect(decodeCopilot(input, INVOCATION, hintFor(stem)), stem).toEqual({ ...canonical, raw: input });
+      expect(decodeCopilot(input, invocationFor(stem), hintFor(stem)), stem).toEqual({ ...canonical, raw: input });
     }
+  });
+
+  it("decodes a fixture as a build that captured evidence covers", () => {
+    // A stated build must be one the adapter's profiles record a capture
+    // from, so the version a canonical carries is evidence, not a guess.
+    const captured = new Set(
+      copilotCapabilityProfiles.flatMap((profile) =>
+        profile.source.validatedOn.filter((record) => record.method === "captured").map((record) => record.version),
+      ),
+    );
+    const stated = readdirSync(FIXTURES)
+      .filter((name) => name.endsWith(".enrichment.json"))
+      .map((name) => [name, enrichmentFor(name.slice(0, -".enrichment.json".length)).harnessVersion] as const)
+      .filter(([, version]) => version !== undefined);
+    expect(stated.length).toBeGreaterThan(0);
+    for (const [name, version] of stated) expect(captured, name).toContain(version);
   });
 
   it("declines the captured events outside the portable vocabulary", () => {

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "harness": {
     "id": "copilot",
-    "version": "1.0.101",
+    "version": "1.0.123",
     "nativeEvent": "preToolUse"
   },
   "session": {

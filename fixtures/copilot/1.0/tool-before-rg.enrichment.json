@@ -1,3 +1,4 @@
 {
-  "nativeEvent": "preToolUse"
+  "nativeEvent": "preToolUse",
+  "harnessVersion": "1.0.123"
 }

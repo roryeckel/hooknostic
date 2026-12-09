@@ -33,7 +33,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer } from "node:http";
 import { register } from "node:module";
 import { tmpdir, userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { resolveCopilotBinary } from "./probe.mjs";
@@ -991,9 +991,11 @@ function redact(value) {
 }
 
 /**
- * Reviewed captures -> fixtures/copilot/1.0 input (+ hint) files. Writes only
- * the stems listed here and never removes a fixture; canonical files come from
- * the adapter's generate-canonical test afterwards.
+ * Reviewed captures -> fixtures/copilot/1.0 input and enrichment files: the
+ * hint, and the build the captures came from (OUT_ROOT is that build's), which
+ * canonical generation and the decode test decode them as. Writes only the
+ * stems listed here and never removes a fixture; canonical files come from the
+ * adapter's generate-canonical test afterwards.
  */
 const PROMOTIONS = {
   "tool-before-apply-patch": { from: "tools/patch-multi", label: "camel-preToolUse", hint: "preToolUse" },
@@ -1013,9 +1015,8 @@ function promote(argv) {
     const record = captured[spec.label]?.[spec.index ?? 0];
     if (record === undefined) throw new Error(`${spec.from} has no ${spec.label}[${spec.index ?? 0}]`);
     writeFileSync(join(fixtures, `${stem}.input.json`), `${JSON.stringify(redact(record.input), null, 2)}\n`);
-    if (spec.hint !== undefined) {
-      writeFileSync(join(fixtures, `${stem}.enrichment.json`), `${JSON.stringify({ nativeEvent: spec.hint }, null, 2)}\n`);
-    }
+    const enrichment = { ...(spec.hint === undefined ? {} : { nativeEvent: spec.hint }), harnessVersion: basename(OUT_ROOT) };
+    writeFileSync(join(fixtures, `${stem}.enrichment.json`), `${JSON.stringify(enrichment, null, 2)}\n`);
     console.log(`wrote ${stem} from ${spec.from}/${spec.label}`);
   }
 }

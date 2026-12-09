@@ -7,10 +7,14 @@ Debian container. Rows marked 1.0.123 were captured from that build on
 for the procedure and the effect probes.
 
 - `*.input.json` — native hook stdin payload, verbatim as captured.
-- `*.enrichment.json` — the native event the hook entry was registered for.
-  CamelCase Copilot payloads do not name their own event, so the generated entry
-  passes it to the shim; the canonical fixture is not derived from this file, it
-  only tells the canonical generator what the harness did.
+- `*.enrichment.json` — what the harness did that the payload does not say:
+  `nativeEvent`, the event the hook entry was registered for (camelCase Copilot
+  payloads do not name their own event, so the generated entry passes it to
+  the shim), and `harnessVersion`, the build a fixture was captured on when it
+  is not the reference build 1.0.101. Canonical generation and the decode test
+  decode each input as its build, so a 1.0.123 fixture's canonical carries
+  `harness.version` 1.0.123; the decode test requires that build to have a
+  captured validation record.
 - `*.canonical.json` — expected canonical event from `decode()` **minus `raw`**:
   tests assert `decode(input, hint) === { ...canonical, raw: input }`.
 - `declined.json` — captured inputs the adapter declines, with the expected
