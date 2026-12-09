@@ -106,7 +106,10 @@ the API get it in `metadata.reason`.
   puts in its metadata, with the same session and action. On 2.0.29 and 2.4.6
   that event came before `assert` settled whenever OpenCode asked; the shim
   waits at most 2 s more for it. The call is also blocked when an earlier
-  hook's rewrite of the call cannot be applied.
+  hook's rewrite of the call could not be written, since the original call
+  would run. A rewrite the shim cannot write in place, such as
+  `replaceInput(null)`, is refused before that (HN401), so the user is asked
+  about the call as it stands, which is the call that runs.
 
 No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 [Capture](../.capture/opencode-v2-routes/README.md).

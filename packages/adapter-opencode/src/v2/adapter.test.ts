@@ -1280,6 +1280,12 @@ describe("v2 captured boundary", () => {
         type: string;
         data: Record<string, unknown>;
       };
+    // A hook that replaces the input with a value the shim cannot write in place.
+    const nullRewrite = hook("tool.before", {
+      id: "null-rewrite",
+      capabilities: { "tool.before.input.replace": "required" },
+      run: () => replaceInput(null),
+    });
     // The plugin's event subscription: what the mock host publishes reaches it in order.
     function subscription() {
       const queue: Record<string, unknown>[] = [];
@@ -1590,6 +1596,23 @@ describe("v2 captured boundary", () => {
         await cleanup();
         expect(mock.calls).toEqual([]);
         expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic internal \[execute\.before\]: /));
+      });
+    });
+
+    // Refused at dispatch (HN401) before the approval, a rewrite the shim
+    // cannot write in place leaves the call as it stands: that is the call the
+    // user is asked about, and the call that runs.
+    it("asks about the call as it stands when its rewrite is refused", async () => {
+      await quietly(async (reports) => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([nullRewrite, asking], { assert: mock.assert });
+        const native = call();
+        await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+        await cleanup();
+        expect(mock.calls).toHaveLength(1);
+        expect(native.input).toEqual({ command: "echo original" });
+        expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic HN401 \[null-rewrite\]: /));
+        expect(reports().filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
       });
     });
 

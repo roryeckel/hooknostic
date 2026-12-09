@@ -87,7 +87,9 @@ So the call goes on only after the shim heard `permission.asked` for that
 request id, session and action. It waits at most 2 s after `assert` resolves,
 in case the subscription runs late. Otherwise it is blocked: when the host did
 not ask, whatever an evaluation said on the way, when the request cannot be
-built, or when an earlier hook's rewrite of the call cannot be applied.
+built, or when an earlier hook's rewrite of the call could not be written. A
+rewrite the shim cannot write in place, such as `replaceInput(null)`, is
+refused before that (HN401), and the call is asked about as it stands.
 On a build without `assert`, the call is blocked too. The request id is
 visible to other plugins. It only correlates, and the event is what proves the
 host asked; a co-loaded plugin that answers the permission API itself is

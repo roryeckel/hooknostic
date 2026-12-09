@@ -551,6 +551,16 @@ export async function setupOpenCodeV2(
       }
       throw new HooknosticBlock(application.throwMessage);
     }
+    // With an approval due, a rewrite that is not applied would have the user
+    // approve, and the host run, the original call: a write that fails is
+    // reported and blocks the call instead. A replacement the shim cannot
+    // write in place (replaceInput(null) included) never gets here: dispatch
+    // refuses it first (HN401), and the call is asked about as it stands.
+    const approvalDue = application.approval !== undefined && hook === "execute.before";
+    const unapplied = () =>
+      new HooknosticBlock(
+        `approval was requested, but the call's rewritten input could not be applied${application.approval?.reason === undefined ? "" : `: ${application.approval.reason}`}`,
+      );
     if (application.input !== undefined) {
       try {
         // Anything that would stop the write, a hook having put another input
@@ -562,15 +572,11 @@ export async function setupOpenCodeV2(
           () => (event as { tool?: { input?: unknown } }).tool?.input,
         );
       } catch (error) {
-        // A rewrite that cannot be applied fails open, as if no hook had run;
-        // but with an approval due that would release the original call
-        // unapproved, so the call is blocked instead, and the error reported.
-        if (application.approval === undefined || hook !== "execute.before") throw error;
+        // Without an approval due, a rewrite that cannot be applied fails
+        // open, as if no hook had run.
+        if (!approvalDue) throw error;
         reportInternalError(error, hook);
-        const reason = application.approval.reason;
-        throw new HooknosticBlock(
-          `approval was requested, but the call's rewritten input could not be applied${reason === undefined ? "" : `: ${reason}`}`,
-        );
+        throw unapplied();
       }
     }
     if (application.approval !== undefined && hook === "execute.before")

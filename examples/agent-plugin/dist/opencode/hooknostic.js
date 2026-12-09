@@ -8125,6 +8125,10 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
       throw new HooknosticBlock(application.throwMessage);
     }
+    const approvalDue = application.approval !== void 0 && hook2 === "execute.before";
+    const unapplied = () => new HooknosticBlock(
+      `approval was requested, but the call's rewritten input could not be applied${application.approval?.reason === void 0 ? "" : `: ${application.approval.reason}`}`
+    );
     if (application.input !== void 0) {
       try {
         writeRewrite(
@@ -8134,12 +8138,9 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
           () => event.tool?.input
         );
       } catch (error2) {
-        if (application.approval === void 0 || hook2 !== "execute.before") throw error2;
+        if (!approvalDue) throw error2;
         reportInternalError(error2, hook2);
-        const reason = application.approval.reason;
-        throw new HooknosticBlock(
-          `approval was requested, but the call's rewritten input could not be applied${reason === void 0 ? "" : `: ${reason}`}`
-        );
+        throw unapplied();
       }
     }
     if (application.approval !== void 0 && hook2 === "execute.before")
