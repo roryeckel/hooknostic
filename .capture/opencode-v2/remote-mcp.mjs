@@ -12,9 +12,10 @@
 //   answers any other method with JSON-RPC error -32601 in a 200 response.
 // - "modern": MCP 2026-07-28, with no handshake. It validates each request as
 //   the 2026-07-28 binding's Server Validation requires: a missing or
-//   mismatched MCP-Protocol-Version, Mcp-Method or Mcp-Name is 400
-//   HeaderMismatch (-32020), and a request without the required `_meta`
-//   fields is 400 Invalid params (-32602). An unsupported version is 400
+//   mismatched MCP-Protocol-Version, Mcp-Method or Mcp-Name, or an Mcp-Name
+//   whose Base64 sentinel is malformed, is 400 HeaderMismatch (-32020), and a
+//   request without the required `_meta` fields (client capabilities an
+//   object) is 400 Invalid params (-32602). An unsupported version is 400
 //   UnsupportedProtocolVersion (-32022) naming the one it supports. It
 //   answers `server/discover` with a DiscoverResult, and tools/list and
 //   tools/call with `resultType` (tools/list is also cacheable: `ttlMs`,
@@ -48,10 +49,25 @@ function legacy(body) {
   return [200, { error: METHOD_NOT_FOUND }];
 }
 
-/** A header value as sent, or decoded from its Base64 sentinel form (Value Encoding). */
+const isPlainObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+/** Canonical Base64: whole quanta, padding only at the end. Node's own decoder skips invalid characters. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * A header value as sent, or decoded from its Base64 sentinel form (Value
+ * Encoding); undefined when the sentinel holds anything but canonical Base64
+ * of UTF-8, so a malformed value is refused rather than half-decoded.
+ */
 function decodeHeader(value) {
   const encoded = /^=\?base64\?(.*)\?=$/.exec(value);
-  return encoded === null ? value : Buffer.from(encoded[1], "base64").toString("utf8");
+  if (encoded === null) return value;
+  if (!BASE64.test(encoded[1])) return undefined;
+  try {
+    return UTF8.decode(Buffer.from(encoded[1], "base64"));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Why a 2026-07-28 request is refused before dispatch, as [status, error], or undefined. */
@@ -60,18 +76,23 @@ function modernRefusal(headers, body) {
   const version = headers["mcp-protocol-version"];
   const method = headers["mcp-method"];
   const name = headers["mcp-name"];
-  const nameField = NAMED[body.method];
+  // An own key only: a method named toString names no body field.
+  const nameField = Object.hasOwn(NAMED, body.method) ? NAMED[body.method] : undefined;
   if (version === undefined) return mismatch(`the MCP-Protocol-Version header is missing; this server supports ${MODERN_VERSIONS.join(", ")}`);
   if (method === undefined) return mismatch("the Mcp-Method header is missing");
   if (nameField !== undefined && name === undefined) return mismatch("the Mcp-Name header is missing");
   const meta = body.params?._meta;
-  if (typeof meta?.[PROTOCOL_VERSION] !== "string" || typeof meta[CLIENT_CAPABILITIES] !== "object" || meta[CLIENT_CAPABILITIES] === null) {
-    return [400, { code: -32602, message: `Invalid params: _meta must carry ${PROTOCOL_VERSION} and ${CLIENT_CAPABILITIES}` }];
+  if (!isPlainObject(meta) || typeof meta[PROTOCOL_VERSION] !== "string" || !isPlainObject(meta[CLIENT_CAPABILITIES])) {
+    return [400, { code: -32602, message: `Invalid params: _meta must carry ${PROTOCOL_VERSION} and ${CLIENT_CAPABILITIES}, an object` }];
   }
   if (version !== meta[PROTOCOL_VERSION]) return mismatch(`MCP-Protocol-Version header value '${version}' does not match body value '${meta[PROTOCOL_VERSION]}'`);
   if (method !== body.method) return mismatch(`Mcp-Method header value '${method}' does not match body value '${body.method}'`);
-  if (nameField !== undefined && decodeHeader(name) !== body.params?.[nameField]) {
-    return mismatch(`Mcp-Name header value '${name}' does not match body value '${body.params?.[nameField]}'`);
+  if (nameField !== undefined) {
+    const decoded = decodeHeader(name);
+    if (decoded === undefined) return mismatch(`Mcp-Name header value '${name}' is not a valid Base64 sentinel`);
+    if (decoded !== body.params?.[nameField]) {
+      return mismatch(`Mcp-Name header value '${name}' does not match body value '${body.params?.[nameField]}'`);
+    }
   }
   if (!MODERN_VERSIONS.includes(version)) {
     return [400, { code: -32022, message: "Unsupported protocol version", data: { supported: MODERN_VERSIONS, requested: version } }];

@@ -610,6 +610,21 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
         expect(reply, `${name}: ${value}`).toMatchObject(failure(3, -32020));
         expect(reply.body?.error?.message, `${name}: ${value}`).toMatch(/does not match/);
       }
+      // A malformed Base64 sentinel is refused, not half-decoded. Node's decoder
+      // skips invalid characters, so the first decodes to the right name.
+      const sentinel = (payload: string) => `=?base64?${payload}?=`;
+      const valid = Buffer.from("hooknostic_echo").toString("base64");
+      for (const value of [
+        sentinel(`${valid}!`),
+        sentinel(`!${valid}`),
+        sentinel(valid.slice(0, -1)),
+        sentinel(Buffer.from([0xff, 0xfe, 0xfd]).toString("base64")),
+        sentinel("!!!!"),
+      ]) {
+        const reply = await post(url, CALL, { ...headers, "mcp-name": value });
+        expect(reply, value).toMatchObject(failure(3, -32020));
+        expect(reply.body?.error?.message, value).toMatch(/not a valid Base64 sentinel/);
+      }
     });
   });
 
@@ -617,7 +632,20 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
     await withModernPeer(async (url) => {
       const { "io.modelcontextprotocol/clientCapabilities": _capabilities, ...withoutCapabilities } = MODERN_META;
       const { "io.modelcontextprotocol/protocolVersion": _version, ...withoutVersion } = MODERN_META;
-      for (const meta of [undefined, withoutCapabilities, withoutVersion]) {
+      // ClientCapabilities is an object: an array, null or a string is not one.
+      const capabilities = (value: unknown) => ({
+        ...MODERN_META,
+        "io.modelcontextprotocol/clientCapabilities": value,
+      });
+      for (const meta of [
+        undefined,
+        withoutCapabilities,
+        withoutVersion,
+        capabilities([]),
+        capabilities([{ tools: {} }]),
+        capabilities(null),
+        capabilities("all"),
+      ]) {
         const message: Message = { ...DISCOVER, params: meta === undefined ? {} : { _meta: meta } };
         expect(await post(url, message, modernHeaders(message)), JSON.stringify(meta)).toMatchObject(
           failure(DISCOVER.id, -32602),
@@ -659,8 +687,9 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
 
   it("answers an unimplemented method 404 with -32601", async () => {
     await withModernPeer(async (url) => {
-      // ping is gone in 2026-07-28.
-      for (const method of ["ping", "resources/list"]) {
+      // ping is gone in 2026-07-28. Method names that are also inherited
+      // property names are just unknown methods.
+      for (const method of ["ping", "resources/list", "toString", "constructor", "hasOwnProperty", "__proto__"]) {
         const message: Message = { jsonrpc: "2.0", id: 2, method, params: { _meta: MODERN_META } };
         expect(await post(url, message, modernHeaders(message)), method).toEqual({
           status: 404,
