@@ -132,13 +132,21 @@ describe("harness-watch workflow structure", () => {
   });
 
   it("every matrix-context job declares a strategy matrix", () => {
-    const jobs = ["verify", "record", "report-failure", "surface", "report-surface", "drift", "publish-verdict"];
-    for (const job of jobs) {
+    const sources = {
+      verify: "detect",
+      record: "detect",
+      "report-failure": "detect",
+      drift: "detect",
+      "publish-verdict": "detect",
+      surface: "surface-detect",
+      "report-surface": "surface-detect",
+    };
+    for (const [job, detector] of Object.entries(sources)) {
       const src = jobSource(job);
       const usesMatrix = /\$\{\{ matrix\./.test(src);
       if (usesMatrix) {
         expect(src, `${job} uses matrix context`).toMatch(/strategy:/);
-        expect(src, `${job} matrix source`).toContain("fromJson(needs.detect.outputs.matrix).include");
+        expect(src, `${job} matrix source`).toContain(`fromJson(needs.${detector}.outputs.matrix).include`);
       }
     }
   });
@@ -199,10 +207,23 @@ describe("harness-watch workflow structure", () => {
     expect(drift).toMatch(/inputs\.force_llm == 'true'/);
   });
 
-  it("surface is a read-only, secret-free lead that no other job waits on", () => {
+  it("plans surface checks on their own, against the committed snapshots", () => {
+    const plan = jobSource("surface-detect");
+    expect(plan).toMatch(/^ {4}if: github\.repository == 'roryeckel\/hooknostic'\r?$/m);
+    expect(plan).not.toMatch(/^ {4}needs:/m);
+    expect(plan).toContain('node scripts/harness-surface.mjs "${ARGS[@]}"');
+    expect(plan).toContain("ARGS=(--matrix)");
+    // Dispatch inputs arrive as environment variables, not spliced into the script.
+    expect(plan).toContain("HARNESS: ${{ inputs.harness }}");
+    expect(plan).toContain("PINNED: ${{ inputs.version }}");
+    const run = plan.slice(plan.indexOf("run: |"));
+    expect(run).not.toContain("${{");
+    expect(jobSource("surface")).toMatch(/^ {4}needs: surface-detect\r?$/m);
+    expect(jobSource("surface")).toMatch(/^ {4}if: needs\.surface-detect\.outputs\.count != '0'\r?$/m);
+  });
+
+  it("surface is a read-only, secret-free lead that no playback job waits on", () => {
     const surface = jobSource("surface");
-    expect(surface).toMatch(/^ {4}needs: detect\r?$/m);
-    expect(surface).toMatch(/^ {4}if: needs\.detect\.outputs\.count != '0'\r?$/m);
     const permissions = surface.match(/^ {4}permissions:\r?\n((?: {6}.*\r?\n)+)/m)?.[1];
     expect(permissions?.split(/\r?\n/).filter((line) => /^ {6}[a-z-]+:/.test(line))).toEqual(["      contents: read"]);
     // It fetches third-party packages: no secret, no job token, no persisted credential.
@@ -210,34 +231,51 @@ describe("harness-watch workflow structure", () => {
     expect(surface).not.toContain("github.token");
     expect(surface).not.toContain("GH_TOKEN");
     expect(surface).toContain("persist-credentials: false");
-    expect(surface).toContain('--compare ".capture/harness-surface/${{ matrix.harness }}.json"');
-    expect(surface).toContain("name: surface-${{ matrix.harness }}");
+    const extract = surface.slice(
+      surface.indexOf("name: Extract and compare the hook surface"),
+      surface.indexOf("name: Publish the surface verdict"),
+    );
+    // Lane and version reach the script through the environment, checked first.
+    expect(extract).toContain("LANE: ${{ matrix.harness }}");
+    expect(extract).toContain("VERSION: ${{ matrix.latest }}");
+    expect(extract.slice(extract.indexOf("run: |"))).not.toContain("${{");
+    expect(extract).toContain('--compare ".capture/harness-surface/$LANE.json"');
+    expect(extract).toContain('--entries-out "surface-entries-$LANE.json"');
+    // Package-derived output never reaches workflow-command processing unguarded.
+    expect(extract).toContain('>> "surface-log-$LANE.txt" 2>&1');
+    expect(extract).toContain('echo "::stop-commands::$STOP"');
+    expect(surface).toContain("surface-entries-${{ matrix.harness }}.json");
+    expect(surface).toContain("surface-log-${{ matrix.harness }}.txt");
     // A changed surface or a failed extraction must not hold a record PR or a merge.
-    for (const job of ["verify", "record", "report-failure", "drift", "publish-verdict", "automerge"]) {
-      expect(jobSource(job).match(/^ {4}needs: .*$/m)?.[0], job).not.toMatch(/\bsurface\b/);
+    for (const job of ["detect", "verify", "record", "report-failure", "drift", "publish-verdict", "automerge"]) {
+      expect(jobSource(job).match(/^ {4}needs: .*$/m)?.[0] ?? "", job).not.toMatch(/surface/);
     }
   });
 
-  it("report-surface files deduped issues with the job token alone", () => {
+  it("report-surface hands the job token to the reporting step alone", () => {
     const report = jobSource("report-surface");
-    expect(report).toMatch(/^ {4}needs: \[detect, surface\]\r?$/m);
+    expect(report).toMatch(/^ {4}needs: \[surface-detect, surface\]\r?$/m);
+    // A failed or timed-out surface leg is still reported; a cancelled run is not.
     expect(report).toMatch(
-      /if: \$\{\{ always\(\) && needs\.detect\.result == 'success' && needs\.detect\.outputs\.count != '0' && inputs\.dry_run != 'true' \}\}/,
+      /if: \$\{\{ !cancelled\(\) && needs\.surface-detect\.result == 'success' && needs\.surface-detect\.outputs\.count != '0' && inputs\.dry_run != 'true' \}\}/,
     );
     const permissions = report.match(/^ {4}permissions:\r?\n((?: {6}.*\r?\n)+)/m)?.[1];
     expect(permissions?.split(/\r?\n/).filter((line) => /^ {6}[a-z-]+:/.test(line))).toEqual([
       "      contents: read",
       "      issues: write",
     ]);
-    expect(report).toContain("GH_TOKEN: ${{ github.token }}");
+    expect(report).not.toMatch(/^ {4}env:/m);
+    expect(report.match(/GH_TOKEN: \$\{\{ github\.token \}\}/g)).toHaveLength(1);
+    const reporting = report.slice(report.indexOf("name: Report surface verdicts"));
+    expect(reporting).toContain("GH_TOKEN: ${{ github.token }}");
+    expect(reporting).toContain("run: node scripts/report-harness-surface.mjs surface-evidence");
     expect(report).not.toContain("secrets.");
-    // A checkout would clean the downloaded artifact before the body reads it.
-    expect(report).not.toContain("actions/checkout");
-    expect(report).toContain('TITLE="harness-watch: $LANE $VERSION hook surface changed"');
-    expect(report).toContain('TITLE="harness-watch: $LANE $VERSION hook surface extraction failed"');
-    // Exact-title dedupe: gh's --search is fuzzy and also matches bodies.
-    expect(report).toContain(`jq -r --arg t "$TITLE" 'map(select(.title == $t)) | .[0].number // ""'`);
-    expect(report).toContain(".agents/skills/harness-capture/SKILL.md");
+    // This run's own reporter, and the artifacts beside it rather than over it.
+    expect(report).toContain("ref: ${{ github.sha }}");
+    expect(report).toContain("persist-credentials: false");
+    expect(report.indexOf("actions/checkout")).toBeLessThan(report.indexOf("actions/download-artifact"));
+    expect(report).toContain("path: surface-evidence");
+    expect(report).toContain("DOWNLOAD_OUTCOME: ${{ steps.artifacts.outcome }}");
   });
 
   it("verify runs the newer build's playback without network, after preparing what it fetches", () => {

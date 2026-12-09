@@ -19,13 +19,17 @@ name: Harness watch
 #              (3) file a deduped issue with GITHUB_TOKEN — the PAT
 #              deliberately has no Issues scope.
 #   report-failure — GITHUB_TOKEN only: deduped issue on playback failure.
-#   surface  — free, ZERO secrets, read-only: extracts the newer build's
+#   surface-detect — free, secret-free: npm `latest` vs each lane's COMMITTED
+#              surface snapshot (not the playback baseline), so a version
+#              stays eligible until a human refreshes the snapshot.
+#   surface  — free, ZERO secrets, read-only: extracts that build's
 #              hook/plugin surface from its published npm artifacts (types,
-#              schemas; nothing is run) and diffs it against the committed
-#              snapshot in .capture/harness-surface/. A lead for a capture,
-#              never a gate: no job needs it, so it cannot hold a record PR.
-#   report-surface — GITHUB_TOKEN only: deduped issue when the surface changed
-#              or its extraction failed.
+#              schemas; nothing is run; every archive bounded) and diffs it
+#              against .capture/harness-surface/. A lead for a capture, never
+#              a gate: no playback job needs it, so it cannot hold a record PR.
+#   report-surface — GITHUB_TOKEN (issues) only: one issue per lane, commented
+#              when its findings' fingerprint changes; a lane-level incident
+#              for an extraction that keeps failing, closed on recovery.
 #   drift        — capture-compare: drives a real harness session against the
 #                  loopback model (playback transport, free, no secrets) or the
 #                  owner's LLM via a LiteLLM sidecar (llm transport, paid,
@@ -575,13 +579,59 @@ jobs:
           EOF
           )"
 
-  surface:
-    needs: detect
-    # An advisory lead, never a gate: no other job needs this one, so a
-    # changed surface or a failed extraction cannot hold record or automerge.
-    if: needs.detect.outputs.count != '0'
+  surface-detect:
+    # Fork no-op, as detect. Independent of detect: a lane is checked while
+    # npm's latest is newer than its committed surface snapshot, whatever the
+    # playback baseline says, so a failed surface check is retried next run.
+    if: github.repository == 'roryeckel/hooknostic'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Plan surface checks against the committed snapshots
+        id: plan
+        shell: bash
+        env:
+          HARNESS: ${{ inputs.harness }}
+          PINNED: ${{ inputs.version }}
+        run: |
+          ARGS=(--matrix)
+          if [ -n "$HARNESS" ]; then ARGS+=("$HARNESS"); fi
+          if [ -n "$PINNED" ]; then ARGS+=(--version "$PINNED"); fi
+          # The plan holds only known lane ids and checked versions, on one line.
+          PLAN="$(node scripts/harness-surface.mjs "${ARGS[@]}")"
+          COUNT="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).include.length))' "$PLAN")"
+          echo "$PLAN"
+          {
+            echo "matrix=$PLAN"
+            echo "count=$COUNT"
+          } >> "$GITHUB_OUTPUT"
+
+  surface:
+    needs: surface-detect
+    # An advisory lead, never a gate: no playback, record or merge job needs
+    # this one, so a changed surface or a failed extraction holds nothing.
+    if: needs.surface-detect.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     # Fetches third-party packages and reads their declaration files, schemas
     # and bytes without running them; posts nothing (report-surface writes).
     permissions:
@@ -589,7 +639,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(needs.detect.outputs.matrix).include }}
+        include: ${{ fromJson(needs.surface-detect.outputs.matrix).include }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -609,14 +659,30 @@ jobs:
       - name: Extract and compare the hook surface
         id: extract
         shell: bash
+        env:
+          LANE: ${{ matrix.harness }}
+          VERSION: ${{ matrix.latest }}
         run: |
-          set +e
-          node scripts/harness-surface.mjs '${{ matrix.harness }}' --version '${{ matrix.latest }}' \
-            --out "surface-${{ matrix.harness }}.json" \
-            --compare ".capture/harness-surface/${{ matrix.harness }}.json" \
-            --diff-out "surface-diff-${{ matrix.harness }}.md"
-          CODE=$?
-          set -e
+          # Checked before they name a file or reach a command line.
+          if [[ ! "$LANE" =~ ^[a-z0-9-]+$ ]] || [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "invalid matrix entry"
+            exit 1
+          fi
+          # The extractor retries its own fetches; a second whole attempt a
+          # minute later rides out a longer outage. 0, 4 and 2 are final.
+          for ATTEMPT in 1 2; do
+            set +e
+            node scripts/harness-surface.mjs "$LANE" --version "$VERSION" \
+              --out "surface-$LANE.json" \
+              --compare ".capture/harness-surface/$LANE.json" \
+              --diff-out "surface-diff-$LANE.md" \
+              --entries-out "surface-entries-$LANE.json" \
+              >> "surface-log-$LANE.txt" 2>&1
+            CODE=$?
+            set -e
+            if [ "$CODE" = "0" ] || [ "$CODE" = "4" ] || [ "$CODE" = "2" ] || [ "$ATTEMPT" = "2" ]; then break; fi
+            sleep 60
+          done
           # Exit contract (scripts/harness-surface.mjs): 0 unchanged, 4 changed;
           # anything else is an extraction failure. None fails this job: the
           # verdict artifact carries it to report-surface.
@@ -624,24 +690,34 @@ jobs:
           elif [ "$CODE" = "4" ]; then VERDICT=changed
           else VERDICT=extraction-failure; fi
           printf '{"harness":"%s","latest":"%s","exitCode":"%s","verdict":"%s"}\n' \
-            "${{ matrix.harness }}" "${{ matrix.latest }}" "$CODE" "$VERDICT" > "surface-verdict-${{ matrix.harness }}.json"
-          cat "surface-verdict-${{ matrix.harness }}.json"
+            "$LANE" "$VERSION" "$CODE" "$VERDICT" > "surface-verdict-$LANE.json"
+          # The log holds package-derived text: print it with workflow
+          # commands turned off, under a token nothing in it can know.
+          STOP="$(openssl rand -hex 16)"
+          echo "::stop-commands::$STOP"
+          cat "surface-log-$LANE.txt"
+          echo "::$STOP::"
+          cat "surface-verdict-$LANE.json"
 
       - name: Publish the surface verdict
         if: always()
         shell: bash
+        env:
+          LANE: ${{ matrix.harness }}
         run: |
-          VERDICT_FILE="surface-verdict-${{ matrix.harness }}.json"
-          DIFF_FILE="surface-diff-${{ matrix.harness }}.md"
+          [[ "$LANE" =~ ^[a-z0-9-]+$ ]] || exit 0
+          VERDICT_FILE="surface-verdict-$LANE.json"
+          DIFF_FILE="surface-diff-$LANE.md"
           {
-            echo "### Hook surface: ${{ matrix.harness }} ${{ matrix.latest }}"
+            echo "### Hook surface: $LANE"
             echo
-            if [ -f "$VERDICT_FILE" ]; then cat "$VERDICT_FILE"; else echo "No verdict was written."; fi
+            if [ -f "$VERDICT_FILE" ]; then cat "$VERDICT_FILE"; else echo "No verdict was written: the extraction did not finish."; fi
             echo
+            # The diff renders package-derived text inside code spans only.
             if [ -f "$DIFF_FILE" ]; then cat "$DIFF_FILE"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the surface, diff, and verdict
+      - name: Upload the surface, diff, entries, verdict, and log
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -650,98 +726,51 @@ jobs:
             surface-verdict-${{ matrix.harness }}.json
             surface-${{ matrix.harness }}.json
             surface-diff-${{ matrix.harness }}.md
+            surface-entries-${{ matrix.harness }}.json
+            surface-log-${{ matrix.harness }}.txt
           retention-days: 7
 
   report-surface:
-    needs: [detect, surface]
-    # always(): a failed surface leg still has a verdict to report.
-    if: ${{ always() && needs.detect.result == 'success' && needs.detect.outputs.count != '0' && inputs.dry_run != 'true' }}
+    needs: [surface-detect, surface]
+    # !cancelled(): a failed or timed-out surface leg is still reported (as a
+    # missing verdict); a cancelled run is not.
+    if: ${{ !cancelled() && needs.surface-detect.result == 'success' && needs.surface-detect.outputs.count != '0' && inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
+      # contents: read checks out this run's own reporter; issues: write is its
+      # only write. The job token reaches the reporting step alone.
       contents: read
       issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      # No checkout: it would clean the downloaded artifact before the issue
-      # body reads it.
-      GH_REPO: ${{ github.repository }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJson(needs.detect.outputs.matrix).include }}
     steps:
-      - name: Download the surface artifact
-        id: artifact
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+
+      - name: Download the surface artifacts
+        id: artifacts
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          name: surface-${{ matrix.harness }}
+          pattern: surface-*
+          path: surface-evidence
 
-      - name: Resolve the surface verdict
-        id: verdict
-        shell: bash
-        run: |
-          # A failed download can leave extracted files behind; only a
-          # successful one counts.
-          if [ "${{ steps.artifact.outcome }}" != "success" ] || [ ! -f "surface-verdict-${{ matrix.harness }}.json" ]; then
-            echo "no surface verdict — nothing to report"
-            echo "verdict=none" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "verdict=$(jq -r .verdict "surface-verdict-${{ matrix.harness }}.json")" >> "$GITHUB_OUTPUT"
-
-      - name: Ensure harness-watch label exists
-        if: steps.verdict.outputs.verdict == 'changed' || steps.verdict.outputs.verdict == 'extraction-failure'
-        run: gh label create harness-watch --description "Scheduled harness-version verification" --color 0E8A16 || true
-
-      - name: File or comment on the deduped surface issue
-        if: steps.verdict.outputs.verdict == 'changed' || steps.verdict.outputs.verdict == 'extraction-failure'
-        shell: bash
-        run: |
-          LANE="${{ matrix.harness }}"
-          VERSION="${{ matrix.latest }}"
-          LINK="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          DIFF="surface-diff-$LANE.md"
-          if [ ! -f "$DIFF" ]; then echo "No diff was written; see the run log." > "$DIFF"; fi
-          if [ "${{ steps.verdict.outputs.verdict }}" = "changed" ]; then
-            TITLE="harness-watch: $LANE $VERSION hook surface changed"
-          else
-            TITLE="harness-watch: $LANE $VERSION hook surface extraction failed"
-          fi
-          # Exact title match: --search is fuzzy and also matches bodies.
-          NUMBER="$(gh issue list --label harness-watch --state open --search "$TITLE" --json number,title \
-            | jq -r --arg t "$TITLE" 'map(select(.title == $t)) | .[0].number // ""')"
-          if [ -n "$NUMBER" ]; then
-            { echo "Seen again on this run: $LINK"; echo; cat "$DIFF"; } > surface-comment.md
-            gh issue comment "$NUMBER" --body-file surface-comment.md
-            exit 0
-          fi
-          {
-            if [ "${{ steps.verdict.outputs.verdict }}" = "changed" ]; then
-              echo "The hook surface read from the published \`$LANE $VERSION\` artifacts differs from the committed snapshot \`.capture/harness-surface/$LANE.json\`."
-              echo
-              echo "A surface change is a lead for a capture, never evidence of behaviour: it is what the published declarations or schemas say, not what the harness does. Nothing was changed automatically."
-              echo
-              echo "Triage:"
-              echo "- [ ] Download the run's \`surface-$LANE\` artifact (fresh snapshot and diff)"
-              echo "- [ ] For each change that touches an adapter claim (an event, an output field, a decision value, a tool or its arguments), capture it before implementing: \`.agents/skills/harness-capture/SKILL.md\`"
-              echo "- [ ] For a removal or a changed type, check the fixtures, toolmap entries and capability rationales that rely on it"
-              echo "- [ ] Refresh the snapshot in a reviewed PR: \`node scripts/harness-surface.mjs $LANE --version $VERSION --out .capture/harness-surface/$LANE.json\`"
-            else
-              echo "The hook surface of \`$LANE $VERSION\` could not be extracted from its published artifacts. The record PR and playback are unaffected; only this advisory lane is blind until it is fixed."
-              echo
-              echo "Triage:"
-              echo "- [ ] Reproduce: \`node scripts/harness-surface.mjs $LANE --version $VERSION --work <dir>\` (the run log has the error)"
-              echo "- [ ] Check whether a source moved or was renamed (sources table in \`.capture/harness-surface/README.md\`)"
-              echo "- [ ] Adjust the extractor, with a sample-backed test, in a reviewed PR"
-            fi
-            echo
-            echo "Run: $LINK"
-            echo
-            cat "$DIFF"
-          } > surface-issue.md
-          gh issue create --label harness-watch --title "$TITLE" --body-file surface-issue.md
+      - name: Report surface verdicts
+        # scripts/report-harness-surface.mjs checks every artifact value, files
+        # one issue per lane (commented when the findings' fingerprint
+        # changes), and opens or closes a lane's extraction incident.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SURFACE_MATRIX: ${{ needs.surface-detect.outputs.matrix }}
+          DOWNLOAD_OUTCOME: ${{ steps.artifacts.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/report-harness-surface.mjs surface-evidence
 
   drift:
     needs: [detect, verify]

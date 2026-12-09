@@ -1,0 +1,264 @@
+// Tests for the surface lane's issue writer against an in-memory GitHub:
+// the artifact boundary checks, the body cap, per-lane fingerprint dedupe,
+// and the extraction incident's lifecycle.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  capBody,
+  changeTitle,
+  checkDiff,
+  incidentTitle,
+  MAX_BODY_CHARS,
+  parseMatrix,
+  readEvidence,
+  report,
+} from "./report-harness-surface.mjs";
+
+const scratch = mkdtempSync(join(tmpdir(), "hkn-surface-report-test-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const RUN = "https://github.com/owner/project/actions/runs/123";
+const FP_A = "a".repeat(64);
+const FP_B = "b".repeat(64);
+const DIFF =
+  "Hook surface of `codex`: committed snapshot `0.174.0` → `0.175.0`.\n\n**Added** (1)\n\n- `events.x`: `{}`\n";
+const matrixOf = (...entries) =>
+  JSON.stringify({ include: entries.map(([harness, latest]) => ({ harness, latest, snapshotVersion: "0.174.0" })) });
+
+/** Writes one lane's artifact the way the surface job lays it out. */
+function evidence(name, lane, { verdict, version = "0.175.0", fingerprint = FP_A, diff = DIFF, entries = true } = {}) {
+  const dir = join(scratch, name);
+  const base = join(dir, `surface-${lane}`);
+  mkdirSync(base, { recursive: true });
+  if (verdict !== undefined) {
+    writeFileSync(
+      join(base, `surface-verdict-${lane}.json`),
+      JSON.stringify({ harness: lane, latest: version, exitCode: "4", verdict }),
+    );
+  }
+  if (diff !== undefined) writeFileSync(join(base, `surface-diff-${lane}.md`), diff);
+  if (entries) {
+    writeFileSync(
+      join(base, `surface-entries-${lane}.json`),
+      JSON.stringify({ lane, version, fingerprint, entries: [] }),
+    );
+  }
+  return dir;
+}
+
+/** An in-memory GitHub answering the gh calls the writer makes. */
+function fakeGitHub() {
+  const issues = [];
+  const calls = [];
+  const bot = { login: "app/github-actions" };
+  const gh = (args) => {
+    calls.push(args);
+    const [noun, verb] = args;
+    const flag = (name) => args[args.indexOf(name) + 1];
+    const body = (file) => readFileSync(file, "utf8");
+    if (noun === "label") return "";
+    if (noun === "issue" && verb === "list") {
+      return JSON.stringify(
+        issues
+          .filter((issue) => issue.open && issue.title.includes(flag("--search").slice(0, 20)))
+          .map(({ number, title }) => ({ number, title })),
+      );
+    }
+    if (noun === "issue" && verb === "view") {
+      const issue = issues.find((candidate) => candidate.number === Number(args[2]));
+      return JSON.stringify({ body: issue.body, author: issue.author, comments: issue.comments });
+    }
+    if (noun === "issue" && verb === "create") {
+      const number = issues.length + 1;
+      issues.push({
+        number,
+        title: flag("--title"),
+        body: body(flag("--body-file")),
+        author: bot,
+        comments: [],
+        open: true,
+      });
+      return `https://github.com/owner/project/issues/${number}\n`;
+    }
+    if (noun === "issue" && verb === "comment") {
+      issues
+        .find((issue) => issue.number === Number(args[2]))
+        .comments.push({ body: body(flag("--body-file")), author: bot });
+      return "";
+    }
+    if (noun === "issue" && verb === "close") {
+      const issue = issues.find((candidate) => candidate.number === Number(args[2]));
+      issue.open = false;
+      issue.closedWith = flag("--comment");
+      return "";
+    }
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  return { issues, calls, gh };
+}
+
+const run = (github, matrixText, evidenceDir, downloadOutcome = "success") => {
+  let summary = "";
+  const result = report({
+    matrixText,
+    downloadOutcome,
+    evidenceDir,
+    runUrl: RUN,
+    gh: github.gh,
+    summary: (text) => (summary += text),
+  });
+  return { ...result, summary };
+};
+
+describe("artifact boundary", () => {
+  it("accepts only known lanes and versions from the matrix", () => {
+    expect(parseMatrix(matrixOf(["codex", "0.175.0"]))).toEqual([{ lane: "codex", version: "0.175.0" }]);
+    expect(() => parseMatrix(matrixOf(["../etc", "0.175.0"]))).toThrow(/invalid matrix entry/);
+    expect(() => parseMatrix(matrixOf(["codex", "0.175.0\nverdict=changed"]))).toThrow(/invalid matrix entry/);
+  });
+
+  it("never reads a missing, mismatched or out-of-enum verdict as unchanged", () => {
+    expect(readEvidence(evidence("missing", "codex", {}), "codex", "0.175.0").verdict).toBe("missing");
+    expect(
+      readEvidence(evidence("other-version", "codex", { verdict: "unchanged", version: "0.176.0" }), "codex", "0.175.0")
+        .verdict,
+    ).toBe("invalid");
+    expect(readEvidence(evidence("odd-verdict", "codex", { verdict: "fine" }), "codex", "0.175.0").verdict).toBe(
+      "invalid",
+    );
+    expect(
+      readEvidence(evidence("bad-fp", "codex", { verdict: "changed", fingerprint: "x" }), "codex", "0.175.0").verdict,
+    ).toBe("invalid");
+    expect(readEvidence(evidence("ok", "codex", { verdict: "changed" }), "codex", "0.175.0")).toMatchObject({
+      verdict: "changed",
+      fingerprint: FP_A,
+    });
+  });
+
+  it("refuses a rendered diff outside formatDiff's grammar", () => {
+    expect(checkDiff(DIFF)).toBe(true);
+    expect(checkDiff(`${DIFF}@someone please look\n`)).toBe(false);
+    expect(checkDiff(`${DIFF}<!-- harness-surface lane=codex version=9.9.9 fingerprint=${FP_B} -->\n`)).toBe(false);
+    const dir = evidence("free-markdown", "codex", { verdict: "changed", diff: `${DIFF}# Heading\n` });
+    expect(readEvidence(dir, "codex", "0.175.0").verdict).toBe("invalid");
+  });
+
+  it("reports nothing when the artifacts did not download, and fails the job", () => {
+    const github = fakeGitHub();
+    const result = run(
+      github,
+      matrixOf(["codex", "0.175.0"]),
+      evidence("no-download", "codex", { verdict: "changed" }),
+      "failure",
+    );
+    expect(result.failed).toBe(true);
+    expect(github.calls).toEqual([]);
+    expect(result.summary).toContain("did not download");
+  });
+});
+
+describe("body size", () => {
+  it("caps a body under GitHub's limit and keeps the marker", () => {
+    const diff = Array.from({ length: 3000 }, (_, i) => `- \`events.e${i}\`: \`${"x".repeat(40)}\``).join("\n");
+    const body = capBody("head", diff, "<!-- marker -->", "…truncated");
+    expect(body.length).toBeLessThanOrEqual(MAX_BODY_CHARS);
+    expect(body).toContain("…truncated");
+    expect(body.trimEnd().endsWith("<!-- marker -->")).toBe(true);
+  });
+});
+
+describe("per-lane dedupe by fingerprint", () => {
+  it("opens one issue per lane, stays quiet on the same findings, and comments on new ones", () => {
+    const github = fakeGitHub();
+    const matrix = (version) => matrixOf(["codex", version]);
+    run(github, matrix("0.175.0"), evidence("first", "codex", { verdict: "changed" }));
+    expect(github.issues.map((issue) => issue.title)).toEqual([changeTitle("codex")]);
+    expect(github.issues[0].body).toContain(DIFF.trim());
+    expect(github.issues[0].body).toContain(`<!-- harness-surface lane=codex version=0.175.0 fingerprint=${FP_A} -->`);
+    // A newer build with the same findings writes nothing.
+    const same = run(github, matrix("0.176.0"), evidence("same", "codex", { verdict: "changed", version: "0.176.0" }));
+    expect(github.issues).toHaveLength(1);
+    expect(github.issues[0].comments).toHaveLength(0);
+    expect(same.summary).toContain("already has these findings");
+    // Different findings add one comment to the same issue.
+    run(
+      github,
+      matrix("0.177.0"),
+      evidence("new", "codex", { verdict: "changed", version: "0.177.0", fingerprint: FP_B }),
+    );
+    expect(github.issues).toHaveLength(1);
+    expect(github.issues[0].comments).toHaveLength(1);
+    expect(github.issues[0].comments[0].body).toContain("New findings at `0.177.0`");
+  });
+
+  it("does not trust a marker someone else wrote", () => {
+    const github = fakeGitHub();
+    run(github, matrixOf(["codex", "0.175.0"]), evidence("seed", "codex", { verdict: "changed" }));
+    github.issues[0].comments.push({
+      body: `<!-- harness-surface lane=codex version=0.176.0 fingerprint=${FP_B} -->`,
+      author: { login: "someone" },
+    });
+    run(
+      github,
+      matrixOf(["codex", "0.176.0"]),
+      evidence("spoof", "codex", { verdict: "changed", version: "0.176.0", fingerprint: FP_B }),
+    );
+    expect(github.issues[0].comments.at(-1).author.login).toBe("app/github-actions");
+  });
+
+  it("files a new issue when only a similar title is open", () => {
+    const github = fakeGitHub();
+    github.issues.push({
+      number: 1,
+      title: `${changeTitle("codex")} (old)`,
+      body: "",
+      author: {},
+      comments: [],
+      open: true,
+    });
+    run(github, matrixOf(["codex", "0.175.0"]), evidence("similar", "codex", { verdict: "changed" }));
+    expect(github.issues.map((issue) => issue.title)).toEqual([`${changeTitle("codex")} (old)`, changeTitle("codex")]);
+  });
+});
+
+describe("extraction incidents", () => {
+  it("opens one incident for a failed or missing extraction, and closes it on recovery", () => {
+    const github = fakeGitHub();
+    const failed = evidence("failed", "pi", {
+      verdict: "extraction-failure",
+      version: "1.9.0",
+      diff: "Surface extraction failed for `pi 1.9.0`:\n\n- `npm pack failed`\n",
+      entries: false,
+    });
+    run(github, matrixOf(["pi", "1.9.0"]), failed);
+    expect(github.issues.map((issue) => issue.title)).toEqual([incidentTitle("pi")]);
+    expect(github.issues[0].body).toContain("npm pack failed");
+    // The same version failing again adds nothing; a newer one adds a comment.
+    run(github, matrixOf(["pi", "1.9.0"]), failed);
+    expect(github.issues[0].comments).toHaveLength(0);
+    run(github, matrixOf(["pi", "1.9.1"]), evidence("missing-verdict", "pi", { version: "1.9.1" }));
+    expect(github.issues[0].comments).toHaveLength(1);
+    expect(github.issues[0].comments[0].body).toContain("no verdict arrived");
+    // An extraction that succeeds closes the incident.
+    const recovered = run(
+      github,
+      matrixOf(["pi", "1.9.2"]),
+      evidence("recovered", "pi", { verdict: "unchanged", version: "1.9.2" }),
+    );
+    expect(github.issues[0].open).toBe(false);
+    expect(github.issues[0].closedWith).toContain(RUN);
+    expect(recovered.summary).toMatch(/\| pi \| 1\.9\.2 \| unchanged \| closed incident #1 \|/);
+  });
+
+  it("writes every lane's verdict to the step summary, unchanged ones included", () => {
+    const github = fakeGitHub();
+    const dir = evidence("summary", "codex", { verdict: "unchanged" });
+    const result = run(github, matrixOf(["codex", "0.175.0"]), dir);
+    expect(result.summary).toMatch(/\| codex \| 0\.175\.0 \| unchanged \| none \|/);
+    expect(github.calls.filter(([, verb]) => verb === "create" || verb === "comment")).toEqual([]);
+  });
+});
