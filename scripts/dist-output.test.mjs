@@ -1408,6 +1408,50 @@ describe("filesystem faults", () => {
     expect(records(root)).toEqual(row.left);
   });
 
+  it("keeps the failure it recorded through a reclaim, when its last look finds nothing newer", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    const time = fakeTime();
+    // The first link is busy; the dead lock is then reclaimed, and the limit
+    // passes before the next attempt.
+    const firstLink = firstCalls(1, "EBUSY");
+    let failedAt;
+    faults.rule = (op, p, args) => {
+      if (op !== "linkSync" || String(args[1]) !== lockOf(root)) return undefined;
+      const code = firstLink();
+      if (code) failedAt = p;
+      return code;
+    };
+    const late = () => time.advance(100);
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30, ...time.options, hooks: { reclaimed: late } }));
+    faults.rule = undefined;
+    expect(error).toMatchObject({ code: "EBUSY", path: failedAt });
+    expect(error.cause).toMatchObject({ code: "EBUSY", path: failedAt });
+    expect(error.message).toContain(`cannot create ${lockOf(root)}: EBUSY on ${failedAt}`);
+
+    // When the last look meets a newer failure, that one is reported.
+    const again = scratch();
+    plant(again, { pid: UNUSED_PID, token: "dead" });
+    const later = fakeTime();
+    const busyLink = firstCalls(1, "EBUSY");
+    let looking = false;
+    faults.rule = (op, p, args) => {
+      if (op === "linkSync" && String(args[1]) === lockOf(again)) return busyLink();
+      if (looking && op === "readFileSync" && p === lockOf(again)) return "EIO";
+      return undefined;
+    };
+    const lateThenLook = () => {
+      later.advance(100);
+      looking = true;
+    };
+    const newer = caught(() =>
+      acquireLock(again, { waitLimitMs: 30, ...later.options, hooks: { reclaimed: lateThenLook } }),
+    );
+    faults.rule = undefined;
+    expect(newer).toMatchObject({ code: "EIO", path: lockOf(again) });
+    expect(newer.message).toContain(`${lockOf(again)} could not be read: EIO on ${lockOf(again)}`);
+  });
+
   it("always makes its first attempt at the lock, even past its deadline", () => {
     const root = scratch();
     const time = fakeTime();
@@ -1422,7 +1466,14 @@ describe("filesystem faults", () => {
     lock.release();
   });
 
-  /** Every filesystem call an acquisition makes on its records, each reached through a scenario. */
+  /**
+   * Every filesystem call an acquisition makes on its records, each reached
+   * through a scenario. Two kinds of I/O have no rows, on purpose, because
+   * neither can fail an acquisition. Removing a temporary file is best
+   * effort: a failure is printed, and the stray file left for a later sweep.
+   * Reading or creating the machine identity is best effort too: a failure
+   * leaves this process with no scope, so it reclaims nothing (tested above).
+   */
   const deadLockDeadBreak = (root) => {
     deadLock(root);
     plant(root, { pid: UNUSED_PID, token: "dead break" }, { file: ".dist.lock.break" });
@@ -1461,28 +1512,67 @@ describe("filesystem faults", () => {
     { site: "remove the break after a reclaim", setup: deadLock, at: (r) => doing("rmSync", breakOf(r)) },
     { site: "read a dead break, to sweep it", setup: deadBreak, at: (r) => doing("readFileSync", breakOf(r)) },
     { site: "remove a dead break, sweeping it", setup: deadBreak, at: (r) => doing("rmSync", breakOf(r)) },
+    {
+      // After a reclaim the deadline passes, and the timeout takes one last look.
+      site: "read the lock for its last look, after a reclaim",
+      setup: deadLock,
+      armedBy: "reclaimed",
+      late: true,
+      at: (r) => doing("readFileSync", lockOf(r)),
+    },
+    {
+      // The sweep fails (EIO removing the dead break), so the new lock is
+      // given back; the rollback's own failure is reported, the sweep's stands.
+      site: "read the lock, giving it back after a failed sweep",
+      setup: deadBreak,
+      armedBy: "sweeping",
+      rollback: true,
+      at: (r) => doing("readFileSync", lockOf(r)),
+    },
+    {
+      site: "remove the lock, giving it back after a failed sweep",
+      setup: deadBreak,
+      armedBy: "sweeping",
+      rollback: true,
+      at: (r) => doing("rmSync", lockOf(r)),
+    },
   ];
   it.each(sites.flatMap((row) => ["EBUSY", "EPERM", "EACCES", "EIO"].map((code) => ({ ...row, code }))))(
     "keeps $code and the path when it fails to $site",
     (row) => {
-      stderr();
+      const logged = stderr();
       const root = scratch();
       row.setup(root);
       const matches = row.at(root);
+      const time = fakeTime();
       let armed = !row.armedBy;
       let faulted;
       faults.rule = (operation, path, args) => {
+        if (row.rollback && operation === "rmSync" && path === breakOf(root)) return "EIO";
         if (!armed || !matches(operation, path, args)) return undefined;
         faulted = path;
         return row.code;
       };
-      const hooks = row.armedBy ? { [row.armedBy]: () => (armed = true) } : {};
-      const error = caught(() =>
-        acquireLock(root, { waitLimitMs: 30, transientRetryMs: 20, ...fakeTime().options, hooks }),
-      );
+      const arm = () => {
+        armed = true;
+        if (row.late) time.advance(1000);
+      };
+      const hooks = row.armedBy ? { [row.armedBy]: arm } : {};
+      const error = caught(() => acquireLock(root, { waitLimitMs: 30, transientRetryMs: 20, ...time.options, hooks }));
       faults.rule = undefined;
       expect(faulted).toBeDefined();
-      expect({ code: error.code, path: error.path }).toEqual({ code: row.code, path: faulted });
+      if (row.rollback) {
+        expect({ code: error.code, path: error.path }).toEqual({ code: "EIO", path: breakOf(root) });
+        const reports = logged.mock.calls.flat().map(String);
+        expect(reports.some((report) => report.includes(row.code) && report.includes(faulted))).toBe(true);
+      } else {
+        expect({ code: error.code, path: error.path }).toEqual({ code: row.code, path: faulted });
+      }
+      // The last look only informs the timeout: its failure is the cause, not the error.
+      if (row.late) {
+        expect(error.message).toContain("(waited 0.03 s;");
+        expect(error.cause).toMatchObject({ code: row.code, path: faulted });
+      }
     },
   );
 

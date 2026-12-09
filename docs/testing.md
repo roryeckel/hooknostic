@@ -265,8 +265,13 @@ an error for up to a second. Which errors count:
 
 When a filesystem error ends a wait or an acquisition, the error names its
 code and file. It also carries them as `code` and `path`, with the original
-error as `cause`; that holds for any read, link or removal on the way. A
-file that stays busy is never taken for a missing one:
+error as `cause`; that holds for any read, link or removal on the way. It
+also covers a failure met before a reclaim, unless the last look at the
+lock as the wait ends meets a newer one; that look's own failure is
+reported, never thrown in place of the timeout. When giving the lock back
+after a failed sweep also fails, that failure is printed with its code and
+file, and the sweep's error stands. A file that stays busy is never taken
+for a missing one:
 
 - while waiting for a lock, it counts as held;
 - on release, sweep or cleanup, it fails the bundle, which reports the

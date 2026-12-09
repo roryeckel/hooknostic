@@ -548,10 +548,19 @@ export function acquireLock(
   // What the last attempt saw, for the error should the deadline pass.
   let last;
   const timedOut = () => {
-    // After a reclaim or a change, say what is there now.
     const moved = last.outcome === "reclaimed" || last.outcome === "changed";
-    const seen = moved ? peekOwner(path, clock.once()) : last.owner;
-    return gaveUp(path, seen, waitLimitMs, last.code, moved ? undefined : last.failure);
+    if (!moved) return gaveUp(path, last.owner, waitLimitMs, last.code, last.failure);
+    // After a reclaim or a change, take a last look at what is there now. The
+    // failure recorded stands, unless that look meets a newer one. The look
+    // only informs the error: anything it meets is reported, not thrown in
+    // its place.
+    let seen;
+    try {
+      seen = peekOwner(path, clock.once());
+    } catch (error) {
+      seen = new Busy(error);
+    }
+    return gaveUp(path, seen, waitLimitMs, last.code, isBusy(seen) ? seen.error : last.failure);
   };
   for (;;) {
     // Every attempt after the first is held to the deadline, a reclaim's
