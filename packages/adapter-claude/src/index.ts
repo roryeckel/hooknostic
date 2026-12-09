@@ -29,6 +29,7 @@ import {
   claudeFileCodec,
   claudeShellCodec,
 } from "./toolmap.js";
+import { validateClaudeEffect } from "./validate.js";
 export { claudeHarness } from "./harness.js";
 export { COPILOT_EXCLUSION } from "./project.js";
 
@@ -198,6 +199,7 @@ export function claudeAdapter(): HarnessAdapter {
         return decodeClaude(nativeEvent, invocation);
       },
       apply: applyClaude,
+      validateEffect: validateClaudeEffect,
     },
   };
 }

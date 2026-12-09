@@ -232,6 +232,13 @@ that pairs a Bash-only hook able to block (`block`, or `requestApproval` before 
 tool runs) with such a hook fails with HN301 and names the hook; select
 `kind: "shell"` in it, or add `Monitor` to its `nativeName` list.
 
+Monitor's kind follows its input: a `command` is a shell call, a `ws` WebSocket
+watch is `other`. The hooks that run for a call are chosen by the kind it arrived
+with, so a rewrite may change a command into another command, or a watch into
+another watch, but not one into the other: a watch turned into a command would
+skip every `kind: "shell"` guard. The Claude target refuses such a replacement
+with HN401, handled by your `onHookError` policy.
+
 Applying is not the same as running, though. In auto mode Claude Code can refuse
 rewritten calls, including documented-exempt tools: a Bash rewrite was refused in
 one paid run with feature flags off and project-only settings, and whether either

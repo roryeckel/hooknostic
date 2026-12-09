@@ -8140,6 +8140,21 @@ function decodeClaude(nativeEvent, invocation) {
       throw new ClaudeDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function monitorSource(input) {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return "not an object";
+  const command = Object.hasOwn(input, "command");
+  const ws = Object.hasOwn(input, "ws");
+  if (command === ws) return "neither or both";
+  return command ? "command" : "ws";
+}
+function validateClaudeEffect(effect, event) {
+  if (effect.kind !== "replaceInput" || event.event !== "tool.before") return void 0;
+  if (event.tool.nativeName !== "Monitor") return void 0;
+  const from = monitorSource(event.tool.input);
+  const to = monitorSource(effect.input);
+  if (from === to) return void 0;
+  return `a Monitor replacement must keep the call's ${from} source, not make it ${to}: hooks were chosen by the call's original kind, so a shell guard would not see a command a WebSocket watch became, and Claude Code's handling of the switch is uncaptured`;
+}
 async function readStdin() {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -8181,6 +8196,7 @@ async function runClaudeCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: claudeShellCodec,
       fileCodec: claudeFileCodec,
+      validateEffect: validateClaudeEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     trace?.(describeHookResult(result));

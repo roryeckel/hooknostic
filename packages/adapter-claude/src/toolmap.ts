@@ -94,6 +94,9 @@ export const CLAUDE_MCP_TOOL = /^mcp__(.+)__([^_].*)$/;
  * does not run a `Bash` matcher's hooks for one; here it is `other`, so a
  * shell guard never meets a "shell" call it cannot read. Monitor stays in the
  * shell vocabulary, so the generated matcher still delivers its commands.
+ * Because the kind follows the source, a replacement may not switch it:
+ * `validateClaudeEffect` refuses one (HN401), since the hooks a dispatch runs
+ * were chosen by the kind the call arrived with.
  */
 function claudeToolKind(nativeName: string, input: unknown): ToolKind {
   const kind = (Object.hasOwn(CLAUDE_TOOL_KINDS, nativeName) ? CLAUDE_TOOL_KINDS[nativeName] : undefined) ?? "other";
