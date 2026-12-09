@@ -7277,6 +7277,51 @@ import { writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
 init_dist();
+function copyPayload(value, options) {
+  const ancestors = /* @__PURE__ */ new Set();
+  const copy = (current, path) => {
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        if (!Number.isFinite(current)) throw new Error(`${path} is ${String(current)}, not a finite number`);
+        return current;
+      case "object":
+        break;
+      default:
+        throw new Error(`${path} is ${typeof current}, not a JSON value`);
+    }
+    if (current === null) return null;
+    if (ancestors.has(current)) throw new Error(`${path} refers back to an enclosing value`);
+    ancestors.add(current);
+    let result;
+    if (Array.isArray(current)) {
+      const source = current;
+      const length = source.length;
+      const items = [];
+      for (let index = 0; index < length; index += 1) items.push(copy(source[index], `${path}[${index}]`));
+      result = items;
+    } else {
+      const prototype = Object.getPrototypeOf(current);
+      if (prototype !== Object.prototype && prototype !== null) throw new Error(`${path} is not a plain object`);
+      const source = current;
+      const record2 = Object.create(prototype);
+      for (const key of Object.keys(source)) {
+        Object.defineProperty(record2, key, {
+          value: copy(source[key], `${path}.${key}`),
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
+      }
+      result = record2;
+    }
+    ancestors.delete(current);
+    return options.freeze ? Object.freeze(result) : result;
+  };
+  return copy(value, "$");
+}
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {
@@ -7340,6 +7385,19 @@ function clipText(text, limit) {
   const splitsPair = code >= 55296 && code <= 56319;
   return text.slice(0, splitsPair ? units - 1 : units);
 }
+function detachPayload(value) {
+  return copyPayload(value, { freeze: true });
+}
+function readOnce(effect) {
+  try {
+    if (effect.kind === "replaceInput") return { effect: { kind: "replaceInput", input: detachPayload(effect.input) } };
+    if (effect.kind === "replaceOutput")
+      return { effect: { kind: "replaceOutput", output: detachPayload(effect.output) } };
+    return { effect };
+  } catch (error2) {
+    return { error: errorMessage(error2) };
+  }
+}
 async function dispatch(hooks, event, options) {
   const policy = { ...DEFAULT_RUNTIME, ...options.policy };
   const targetCapabilities = createCapabilitySet(options.capabilities);
@@ -7401,8 +7459,8 @@ async function dispatch(hooks, event, options) {
     }
     return { effect: parsed.data };
   };
-  const applyEffect = (hook2, capabilities, effect) => {
-    const capability = capabilityForEffect(event.event, effect.kind);
+  const applyEffect = (hook2, capabilities, returned) => {
+    const capability = capabilityForEffect(event.event, returned.kind);
     if (capability === void 0) {
       return failDispatch(
         hook2.id,
@@ -7410,7 +7468,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `effect "${effect.kind}" is not defined for event "${event.event}".`
+          message: `effect "${returned.kind}" is not defined for event "${event.event}".`
         },
         capabilities
       );
@@ -7422,7 +7480,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `hook "${hook2.id}" returned "${effect.kind}" without declaring capability "${capability}".`
+          message: `hook "${hook2.id}" returned "${returned.kind}" without declaring capability "${capability}".`
         },
         capabilities
       );
@@ -7439,6 +7497,20 @@ async function dispatch(hooks, event, options) {
         capabilities
       );
     }
+    const read = readOnce(returned);
+    if ("error" in read) {
+      return failDispatch(
+        hook2.id,
+        {
+          hookId: hook2.id,
+          kind: "unsupported-effect",
+          code: "HN401",
+          message: `hook "${hook2.id}" returned "${returned.kind}" with a payload that could not be read as a JSON value: ${read.error}`
+        },
+        capabilities
+      );
+    }
+    const effect = read.effect;
     let loweredShellInput;
     if (effect.kind === "updateShell") {
       const tool = toolOf(event);
@@ -7451,6 +7523,20 @@ async function dispatch(hooks, event, options) {
             kind: "unsupported-effect",
             code: "HN401",
             message: `hook "${hook2.id}" returned "updateShell" for tool "${toolOf(event)?.nativeName ?? "<none>"}", whose argument shape this target has not captured; guard with event.tool.shell !== undefined, and use replaceInput for uncaptured shapes.`
+          },
+          capabilities
+        );
+      }
+      try {
+        loweredShellInput = detachPayload(loweredShellInput);
+      } catch (error2) {
+        return failDispatch(
+          hook2.id,
+          {
+            hookId: hook2.id,
+            kind: "unsupported-effect",
+            code: "HN401",
+            message: `hook "${hook2.id}" returned "updateShell", and the input it lowers to could not be read as a JSON value: ${errorMessage(error2)}`
           },
           capabilities
         );
