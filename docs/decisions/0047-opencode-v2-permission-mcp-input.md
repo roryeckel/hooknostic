@@ -39,10 +39,11 @@ non-empty arguments has not been captured.
    the newest.
 2. **If they match, rate a new field** for `permission.request` on v2,
    version-split at the capture that proves it: `tool.input` from
-   `metadata.input` (ADR-0027). The tool stays `kind: "other"`, and
-   `tool.nativeName` stays the evaluation's `action`. The input would not
-   settle MCP identity, which ADR-0032 still governs. Raw forms survive as
-   now.
+   `metadata.input` (ADR-0027). The tool stays `kind: "other"` with
+   `tool.nativeName` `"unknown"`, as the decoder sets it today; the
+   evaluation's `action` stays in `raw`. This proposes no change to either.
+   The input would not settle MCP identity, which ADR-0032 still governs. Raw
+   forms survive as now.
 3. **If they do not match** (Code Mode wraps or drops them), record that and
    leave the event as it is.
 

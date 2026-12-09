@@ -84,12 +84,25 @@ cancelled, still wakes its parent. If not, the reason waits for the next
 prompt, as a notice does today. B changes no event's meaning, only when a
 prevention's continuation runs.
 
+B has a race. `turn.stop` dispatches from the subscription after the
+execution ends, and the post comes only after the stop hooks return. A child
+that finishes fast can wake the parent in between. Its result then starts the
+next execution, and `background` as last seen is stale. A `resume: false`
+post made after that wake has no child left to wake the session. The reason
+waits for the next prompt, so the prevention is lost, or comes a turn late.
+B would have to check, when it posts, whether the session has woken since the
+stop: a later idle call, or an execution started. If it has, B must fall back,
+for example to `resume` as the shim posts today. Which fallback reaches the
+woken execution, and whether a `resume: false` post made while the child's
+result is still queued reaches that result's execution, is not captured.
+
 **C. Keep everything as it is** and document the idle route as evidence only.
 
 ## Recommendation
 
-B first, after one more probe (a failed and a cancelled background child),
-because it fixes the background-subagent gap without changing `turn.stop`. A
+B first, after one more probe: a failed and a cancelled background child, and
+a child fast enough to wake the parent before the stop hooks return (the race
+above). B fixes the background-subagent gap without changing `turn.stop`. A
 is the closer match to a stop hook, but it changes what `turn.stop` means on
 v2 and needs the `lastMessage` ordering captured first. Either way, the
 `experimental.` prefix argues for a version-split record and a playback test
