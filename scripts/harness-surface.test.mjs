@@ -482,9 +482,24 @@ describe("CLI", () => {
     const blocker = join(scratch, "not-a-directory");
     writeFileSync(blocker, "");
     const diffOut = join(scratch, "failure.md");
-    const result = run("pi", "--version", "1.0.0", "--work", blocker, "--diff-out", diffOut);
+    const verdictOut = join(scratch, "failure-verdict.json");
+    const result = run(
+      "pi",
+      "--version",
+      "1.0.0",
+      "--work",
+      blocker,
+      "--diff-out",
+      diffOut,
+      "--verdict-out",
+      verdictOut,
+    );
     expect(result.status).toBe(EXIT.failure);
     expect(readFileSync(diffOut, "utf8")).toContain("Surface extraction failed for `pi 1.0.0`");
+    const verdict = JSON.parse(readFileSync(verdictOut, "utf8"));
+    expect(verdict).toMatchObject({ harness: "pi", latest: "1.0.0", exitCode: "6", verdict: "extraction-failure" });
+    expect(verdict.reason).toMatch(/EEXIST/);
+    expect(verdict.reason).not.toMatch(/\n/);
   });
 
   it("parses flags in any order and rejects a second lane", () => {
@@ -497,6 +512,9 @@ describe("CLI", () => {
     expect(parseArgs(["--matrix", "codex"])).toMatchObject({ matrix: true, lane: "codex" });
     expect(parseArgs(["codex", "--version", "1.0.0", "--entries-out", "e.json"])).toMatchObject({
       entriesOut: "e.json",
+    });
+    expect(parseArgs(["codex", "--version", "1.0.0", "--verdict-out", "v.json"])).toMatchObject({
+      verdictOut: "v.json",
     });
   });
 

@@ -7,14 +7,17 @@ import { join, normalize, posix } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { verdictOf } from "./harness-surface.mjs";
 import {
   capBody,
   changeTitle,
   checkDiff,
   checkLane,
+  checkVerdict,
   incidentTitle,
   laneEvidenceDir,
   MAX_BODY_CHARS,
+  MAX_VERDICT_BYTES,
   readEvidence,
   report,
 } from "./report-harness-surface.mjs";
@@ -30,27 +33,47 @@ const DIFF =
 /** One report-surface leg's matrix entry, as the reporter receives it. */
 const matrixOf = ([lane, version]) => ({ lane, version });
 
-/** Writes one lane's artifact the way the surface job lays it out. */
-function evidence(name, lane, { verdict, version = "0.175.0", fingerprint = FP_A, diff = DIFF, entries = true } = {}) {
+/** The verdict file harness-surface.mjs writes (verdictOf), for one lane. */
+function verdictFile(lane, { verdict, version = "0.175.0", fingerprint = FP_A, reason }) {
+  const exitCode = { unchanged: "0", changed: "4" }[verdict] ?? "6";
+  const value = { harness: lane, latest: version, exitCode, verdict };
+  if (verdict === "changed") Object.assign(value, { baseline: "0.174.0", entryCount: 1, fingerprint });
+  if (verdict === "unchanged") Object.assign(value, { baseline: "0.174.0", entryCount: 0, fingerprint: FP_A });
+  if (reason !== undefined) value.reason = reason;
+  return value;
+}
+
+/**
+ * Writes one lane's artifact the way the surface job lays it out. `raw`
+ * replaces the verdict file's text; `entries` writes a complete entries file
+ * of that many bytes, which the reporter must never need.
+ */
+function evidence(name, lane, { verdict, raw, diff = DIFF, entries, ...options } = {}) {
   const dir = join(scratch, name);
   const base = join(dir, `surface-${lane}`);
   mkdirSync(base, { recursive: true });
-  if (verdict !== undefined) {
+  if (raw !== undefined) writeFileSync(join(base, `surface-verdict-${lane}.json`), raw);
+  else if (verdict !== undefined) {
     writeFileSync(
       join(base, `surface-verdict-${lane}.json`),
-      JSON.stringify({ harness: lane, latest: version, exitCode: "4", verdict }),
+      JSON.stringify(verdictFile(lane, { verdict, ...options })),
     );
   }
   if (diff !== undefined) writeFileSync(join(base, `surface-diff-${lane}.md`), diff);
-  if (entries) {
+  if (entries !== undefined) {
+    const filler = "x".repeat(entries);
     writeFileSync(
       join(base, `surface-entries-${lane}.json`),
-      JSON.stringify({ lane, version, fingerprint, entries: [] }),
+      JSON.stringify({
+        lane,
+        version: "0.175.0",
+        fingerprint: FP_B,
+        entries: [{ kind: "added", path: ["x"], after: filler }],
+      }),
     );
   }
   return dir;
 }
-
 /** An in-memory GitHub answering the gh calls the writer makes. */
 function fakeGitHub() {
   const issues = [];
@@ -213,6 +236,56 @@ describe("artifact boundary", () => {
       verdict: "changed",
       fingerprint: FP_A,
     });
+    // A verdict must agree with its exit code.
+    const disagreeing = JSON.stringify({ ...verdictFile("codex", { verdict: "changed" }), exitCode: "0" });
+    expect(readEvidence(evidence("disagree", "codex", { raw: disagreeing }), "codex", "0.175.0").verdict).toBe(
+      "invalid",
+    );
+  });
+
+  it("reads the fingerprint from the small verdict, whatever the size of the complete entries", () => {
+    // 2 MiB of entries naming another fingerprint, and none at all: neither matters.
+    const large = evidence("large-entries", "codex", { verdict: "changed", entries: 2 * 1024 * 1024 });
+    expect(readEvidence(large, "codex", "0.175.0")).toMatchObject({ verdict: "changed", fingerprint: FP_A });
+    const none = evidence("no-entries", "codex", { verdict: "changed" });
+    expect(readEvidence(none, "codex", "0.175.0")).toMatchObject({ verdict: "changed", fingerprint: FP_A });
+  });
+
+  it("accepts the verdict the extractor writes, and refuses one past the verdict size", () => {
+    const compared = {
+      code: 4,
+      entries: [{ kind: "added", path: ["hookEvents"], item: "Interrupt" }],
+      fingerprint: FP_B,
+    };
+    const written = verdictOf({ lane: "codex", version: "0.175.0", compared, baseline: "0.174.0" });
+    expect(checkVerdict(written, "codex", "0.175.0")).toBeUndefined();
+    const failure = verdictOf({
+      lane: "codex",
+      version: "0.175.0",
+      failure: new Error("npm pack failed\nsecond line"),
+    });
+    expect(failure).toMatchObject({ verdict: "extraction-failure", exitCode: "6", reason: "npm pack failed" });
+    expect(checkVerdict(failure, "codex", "0.175.0")).toBeUndefined();
+    const padded = JSON.stringify(written).replace("{", `{"padding":"${"x".repeat(MAX_VERDICT_BYTES)}",`);
+    expect(readEvidence(evidence("oversized", "codex", { raw: padded }), "codex", "0.175.0")).toMatchObject({
+      verdict: "invalid",
+      reason: expect.stringMatching(/larger/),
+    });
+  });
+
+  it.each([
+    ["null", "null"],
+    ["an array", "[]"],
+    ["a string", '"changed"'],
+    ["a number", "4"],
+    ["not JSON", "{"],
+  ])("reads a verdict file holding %s as this lane's invalid evidence, not a crash", (_, raw) => {
+    const dir = evidence(`malformed-${raw.length}-${raw.charCodeAt(0)}`, "codex", { raw });
+    expect(readEvidence(dir, "codex", "0.175.0").verdict).toBe("invalid");
+    const github = fakeGitHub();
+    const result = run(github, matrixOf(["codex", "0.175.0"]), dir);
+    expect(result.summary).toMatch(/\| codex \| 0\.175\.0 \| invalid \| opened incident #1 \|/);
+    expect(github.issues.map((issue) => issue.title)).toEqual([incidentTitle("codex")]);
   });
 
   it("refuses a rendered diff outside formatDiff's grammar", () => {
@@ -308,7 +381,6 @@ describe("extraction incidents", () => {
       verdict: "extraction-failure",
       version: "1.9.0",
       diff: "Surface extraction failed for `pi 1.9.0`:\n\n- `npm pack failed`\n",
-      entries: false,
     });
     run(github, matrixOf(["pi", "1.9.0"]), failed);
     expect(github.issues.map((issue) => issue.title)).toEqual([incidentTitle("pi")]);

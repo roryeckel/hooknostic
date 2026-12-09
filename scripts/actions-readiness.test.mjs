@@ -403,19 +403,26 @@ it.each([
   expect(JSON.parse(result.stdout)).toMatchObject({ exitCode: code, verdict });
 });
 
-// The surface extraction step's real body, with node stubbed: it records each
-// call and returns the given exit codes in order (the last one repeats).
+// The surface extraction step's real body, with node stubbed as the extractor:
+// each call takes the next token ("<exit>" or "<exit>:nofile"; the last one
+// repeats) and, as the extractor does for exits 0, 4 and 6, writes its own
+// verdict to the --verdict-out path unless the token says :nofile.
 function runSurfaceExtract({ exits, lane = "codex", version = "0.175.0", log = "log line" }) {
   const result = runWatchStep(
     "Extract and compare the hook surface",
     {},
     `export LANE='${lane}' VERSION='${version}'
-    CODES=(${exits.join(" ")})
+    TOKENS=(${exits.join(" ")})
     node() {
       echo "node $*" >> calls.txt
       echo '${log}'
-      local code="\${CODES[0]}"
-      if [ "\${#CODES[@]}" -gt 1 ]; then CODES=("\${CODES[@]:1}"); fi
+      local token="\${TOKENS[0]}"
+      if [ "\${#TOKENS[@]}" -gt 1 ]; then TOKENS=("\${TOKENS[@]:1}"); fi
+      local code="\${token%%:*}" out="" prev=""
+      for arg in "$@"; do if [ "$prev" = "--verdict-out" ]; then out="$arg"; fi; prev="$arg"; done
+      if [[ "$token" != *:nofile ]] && { [ "$code" = 0 ] || [ "$code" = 4 ] || [ "$code" = 6 ]; }; then
+        printf '{"from":"extractor","exitCode":"%s"}\\n' "$code" > "$out"
+      fi
       return "$code"
     }
     sleep() { echo "sleep $*" >> calls.txt; }
@@ -425,25 +432,46 @@ function runSurfaceExtract({ exits, lane = "codex", version = "0.175.0", log = "
   return result.stdout.split(/\r?\n/);
 }
 
+const verdictLine = (lines) => JSON.parse(lines.find((line) => line.startsWith('{"')));
+
 it.each([
-  [["0"], "unchanged"],
-  [["4"], "changed"],
-  [["6", "6"], "extraction-failure"],
-  [["1", "1"], "extraction-failure"],
-])("maps the surface extractor's exits %j to %s without failing the step", (exits, verdict) => {
+  [["0"], { from: "extractor", exitCode: "0" }],
+  [["4"], { from: "extractor", exitCode: "4" }],
+  [["6", "6"], { from: "extractor", exitCode: "6" }],
+  // The extractor did not finish (a crash), or broke its contract: the step writes the failure.
+  [["1", "1"], { harness: "codex", latest: "0.175.0", exitCode: "1", verdict: "extraction-failure" }],
+  [["6:nofile", "6:nofile"], { harness: "codex", latest: "0.175.0", exitCode: "6", verdict: "extraction-failure" }],
+])("keeps the extractor's verdict for exits %j, and writes a failure only when it has none", (exits, verdict) => {
   const lines = runSurfaceExtract({ exits });
-  const json = lines.find((line) => line.startsWith('{"harness"'));
-  expect(JSON.parse(json)).toEqual({ harness: "codex", latest: "0.175.0", exitCode: exits.at(-1), verdict });
+  expect(verdictLine(lines)).toEqual(verdict);
   expect(lines).toContain(
-    "node scripts/harness-surface.mjs codex --version 0.175.0 --out surface-codex.json --compare .capture/harness-surface/codex.json --diff-out surface-diff-codex.md --entries-out surface-entries-codex.json",
+    "node scripts/harness-surface.mjs codex --version 0.175.0 --out surface-codex.json --compare .capture/harness-surface/codex.json --diff-out surface-diff-codex.md --entries-out surface-entries-codex.json --verdict-out surface-verdict-codex.json",
   );
+});
+
+it("never lets an earlier attempt's verdict stand for a later attempt", () => {
+  // Attempt 1 fails cleanly (6, with its verdict); attempt 2 crashes before writing one.
+  expect(verdictLine(runSurfaceExtract({ exits: ["6", "1"] }))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: "1",
+    verdict: "extraction-failure",
+  });
+  // Attempt 2 exits 4 but leaves no verdict: attempt 1's failure must not be
+  // reported as its outcome; the step's own verdict records the 4 it saw.
+  expect(verdictLine(runSurfaceExtract({ exits: ["6", "4:nofile"] }))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: "4",
+    verdict: "extraction-failure",
+  });
 });
 
 it("retries a failed extraction once, a minute later, and never a final verdict", () => {
   const retried = runSurfaceExtract({ exits: ["6", "4"] });
   expect(retried.filter((line) => line.startsWith("node "))).toHaveLength(2);
   expect(retried).toContain("sleep 60");
-  expect(JSON.parse(retried.find((line) => line.startsWith('{"harness"'))).verdict).toBe("changed");
+  expect(verdictLine(retried)).toEqual({ from: "extractor", exitCode: "4" });
   for (const final of ["0", "4", "2"]) {
     const lines = runSurfaceExtract({ exits: [final, "0"] });
     expect(
@@ -454,14 +482,16 @@ it("retries a failed extraction once, a minute later, and never a final verdict"
   }
 });
 
-it("prints package-derived extractor output only with workflow commands stopped", () => {
+it("prints package-derived output and the verdict only with workflow commands stopped", () => {
   const lines = runSurfaceExtract({ exits: ["4"], log: "::warning::from a package" });
   const start = lines.indexOf("::stop-commands::0123456789abcdef");
   const resume = lines.indexOf("::0123456789abcdef::");
   const injected = lines.indexOf("::warning::from a package");
+  const verdict = lines.findIndex((line) => line.startsWith('{"'));
   expect(start).toBeGreaterThan(-1);
   expect(injected).toBeGreaterThan(start);
-  expect(resume).toBeGreaterThan(injected);
+  expect(verdict).toBeGreaterThan(start);
+  expect(resume).toBeGreaterThan(Math.max(injected, verdict));
 });
 
 it("rejects a malformed lane or version before running anything", () => {

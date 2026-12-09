@@ -2,14 +2,16 @@
 //
 //   node scripts/harness-surface.mjs <lane> --version <v> [--out <file>]
 //     [--compare <committed.json>] [--diff-out <file>] [--entries-out <file>]
-//     [--work <dir>]
+//     [--verdict-out <file>] [--work <dir>]
 //   node scripts/harness-surface.mjs --matrix [<lane>] [--version <v>]
 //
 // --matrix prints the lanes to check as a GitHub Actions matrix: those whose
 // npm `latest` is newer than their committed snapshot (planSurfaceCheck).
-// --entries-out writes the complete diff as JSON with its fingerprint;
-// --diff-out writes the size-bounded Markdown rendering of it. --work names a
-// parent directory: every run unpacks into a fresh private child of it.
+// --verdict-out writes the small verdict report-surface reads, fingerprint
+// included (verdictOf); --entries-out writes the complete diff as JSON, for
+// inspection only; --diff-out writes the size-bounded Markdown rendering.
+// --work names a parent directory: every run unpacks into a fresh private
+// child of it.
 //
 // Harness watch's playback is a regression net: it cannot see what a newer
 // build *adds* (a hook event, an output field, a tool, a plugin context
@@ -61,6 +63,9 @@ import {
 import { isMainModule } from "./is-main-module.mjs";
 
 export const EXIT = { unchanged: 0, usage: 2, changed: 4, failure: 6 };
+
+/** A failure reason in a verdict is one line of at most this many characters. */
+export const MAX_REASON_CHARS = 500;
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -882,6 +887,7 @@ export function parseArgs(argv) {
     "--compare": "compare",
     "--diff-out": "diffOut",
     "--entries-out": "entriesOut",
+    "--verdict-out": "verdictOut",
     "--work": "work",
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -907,9 +913,40 @@ export function compareSnapshots(committed, snapshot) {
   };
 }
 
+/** A failure's message, as one bounded line. */
+export const failureReason = (failure) =>
+  [...String(failure?.message ?? failure).split("\n")[0]].slice(0, MAX_REASON_CHARS).join("");
+
+/**
+ * The small verdict file report-surface reads (--verdict-out): the lane and
+ * version it is for, the exit code, the verdict, and for a comparison the
+ * baseline, the number of entries and their fingerprint. The complete
+ * entries (--entries-out) are for inspection only, whatever their size.
+ */
+export function verdictOf({ lane, version, compared, baseline, failure }) {
+  if (failure !== undefined) {
+    return {
+      harness: lane,
+      latest: version,
+      exitCode: String(EXIT.failure),
+      verdict: "extraction-failure",
+      reason: failureReason(failure),
+    };
+  }
+  return {
+    harness: lane,
+    latest: version,
+    exitCode: String(compared.code),
+    verdict: compared.code === EXIT.changed ? "changed" : "unchanged",
+    baseline,
+    entryCount: compared.entries.length,
+    fingerprint: compared.fingerprint,
+  };
+}
+
 const USAGE =
   `usage: node scripts/harness-surface.mjs <${Object.keys(harnessLanes).join("|")}> --version <semver> [--out <file>]` +
-  " [--compare <committed.json>] [--diff-out <file>] [--entries-out <file>] [--work <dir>]\n" +
+  " [--compare <committed.json>] [--diff-out <file>] [--entries-out <file>] [--verdict-out <file>] [--work <dir>]\n" +
   "       node scripts/harness-surface.mjs --matrix [<lane>] [--version <semver>]\n";
 
 async function main() {
@@ -957,29 +994,43 @@ async function main() {
   process.stderr.write(`surface metrics: fetched ${metrics.fetchedBytes} bytes in ${Date.now() - started} ms\n`);
   if (failure !== undefined) {
     process.stderr.write(`surface extraction failed for ${lane} ${opts.version}: ${failure?.stack ?? failure}\n`);
+    const reason = failureReason(failure);
     if (opts.diffOut) {
-      const reason = String(failure?.message ?? failure).split("\n")[0];
       writeFileSync(
         opts.diffOut,
         `Surface extraction failed for ${code(`${lane} ${opts.version}`)}:\n\n- ${code(reason)}\n`,
       );
     }
+    if (opts.verdictOut)
+      writeFileSync(opts.verdictOut, stableStringify(verdictOf({ lane, version: opts.version, failure })));
     process.exit(EXIT.failure);
   }
   const text = stableStringify(snapshot);
   if (opts.out) writeFileSync(opts.out, text);
   else if (!opts.compare) process.stdout.write(text);
   if (!opts.compare) process.exit(EXIT.unchanged);
-  const { code: exit, diff, entries, fingerprint } = compareSnapshots(committed, snapshot);
-  if (opts.diffOut) writeFileSync(opts.diffOut, diff);
+  const compared = compareSnapshots(committed, snapshot);
+  if (opts.diffOut) writeFileSync(opts.diffOut, compared.diff);
   if (opts.entriesOut) {
     writeFileSync(
       opts.entriesOut,
-      stableStringify({ lane, version: opts.version, baseline: committed.version, fingerprint, entries }),
+      stableStringify({
+        lane,
+        version: opts.version,
+        baseline: committed.version,
+        fingerprint: compared.fingerprint,
+        entries: compared.entries,
+      }),
     );
   }
-  process.stdout.write(diff);
-  process.exit(exit);
+  if (opts.verdictOut) {
+    writeFileSync(
+      opts.verdictOut,
+      stableStringify(verdictOf({ lane, version: opts.version, compared, baseline: committed.version })),
+    );
+  }
+  process.stdout.write(compared.diff);
+  process.exit(compared.code);
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

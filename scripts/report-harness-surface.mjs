@@ -10,9 +10,12 @@
 // and download-artifact extracts a single match directly into the path given.
 //
 // The downloaded artifacts are an input boundary: the surface job that wrote
-// them processed third-party package bytes. Every value is checked before it
-// is used: the lane and version against this leg's, the verdict against its
-// enum, the fingerprint's form, the diff's line grammar and size.
+// them processed third-party package bytes. Everything the reporter needs is
+// in the small verdict file (checkVerdict), which is size-limited and checked
+// whole: the lane and version against this leg's, the verdict against its
+// enum and its exit code, the fingerprint's form. The complete entries file
+// is never read, so a diff of any size is reported. Malformed evidence is
+// this lane's invalid verdict, never a crash.
 //
 // Per lane, at most one open issue of each kind:
 //   - `harness-watch: <lane> hook surface changed` -- opened for the first
@@ -41,6 +44,10 @@ const WORKFLOW_AUTHOR = /^(?:app\/)?github-actions(?:\[bot\])?$/;
 /** Below GitHub's 65,536-character limit for an issue body or a comment. */
 export const MAX_BODY_CHARS = 60_000;
 const MAX_DIFF_FILE_BYTES = 1024 * 1024;
+/** A verdict is a few hundred bytes (verdictOf); anything this large is not one. */
+export const MAX_VERDICT_BYTES = 256 * 1024;
+/** As harness-surface.mjs's MAX_REASON_CHARS: a failure reason is one line this long at most. */
+const MAX_REASON_CHARS = 500;
 const LABEL = "harness-watch";
 
 export const changeTitle = (lane) => `harness-watch: ${lane} hook surface changed`;
@@ -76,42 +83,79 @@ const DIFF_LINE = [
 export const checkDiff = (text) =>
   !text.includes("<!--") && text.split("\n").every((line) => DIFF_LINE.some((pattern) => pattern.test(line)));
 
-function readJson(file) {
-  if (!existsSync(file) || statSync(file).size > MAX_DIFF_FILE_BYTES) return undefined;
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return undefined;
+function readText(file, limit) {
+  if (!existsSync(file)) return { status: "absent" };
+  if (statSync(file).size > limit) return { status: "too-large" };
+  return { status: "read", text: readFileSync(file, "utf8") };
+}
+
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Why a parsed verdict file is not a verdict for this leg, or undefined
+ * when it is: an object naming this lane and version, a verdict from the
+ * set, an exit code that agrees with it, and for `changed` a baseline, an
+ * entry count and a fingerprint. The fingerprint comes from here, never from
+ * the complete entries file, which can be any size and is not read.
+ */
+export function checkVerdict(value, lane, version) {
+  if (!isPlainObject(value)) return "the verdict is not a JSON object";
+  if (value.harness !== lane || value.latest !== version) return "the verdict names another lane or version";
+  if (!VERDICTS.has(value.verdict)) return "the verdict is not unchanged, changed or extraction-failure";
+  if (typeof value.exitCode !== "string" || !/^\d{1,3}$/.test(value.exitCode)) return "the exit code is not a number";
+  const exits = { unchanged: "0", changed: "4" };
+  const agrees =
+    value.verdict in exits ? value.exitCode === exits[value.verdict] : !Object.values(exits).includes(value.exitCode);
+  if (!agrees) return "the verdict and its exit code disagree";
+  if (value.verdict === "changed") {
+    if (!FINGERPRINT.test(value.fingerprint ?? "")) return "the fingerprint is not a SHA-256";
+    if (!VERSION.test(value.baseline ?? "")) return "the baseline is not a version";
+    if (!Number.isInteger(value.entryCount) || value.entryCount < 1) return "the entry count is not a positive integer";
   }
+  if (
+    value.reason !== undefined &&
+    (typeof value.reason !== "string" || [...value.reason].length > MAX_REASON_CHARS || /[\r\n]/.test(value.reason))
+  ) {
+    return "the reason is not one bounded line";
+  }
+  return undefined;
 }
 
 /**
  * One lane's evidence from its downloaded `surface-<lane>` artifact:
- * { verdict, fingerprint?, diff?, reason? }. `missing` means no verdict
- * arrived (the leg did not finish); `invalid` means one arrived and failed
- * a check. Neither is ever read as unchanged.
+ * { verdict, fingerprint?, baseline?, entryCount?, diff?, reason? }.
+ * `missing` means no verdict arrived (the leg did not finish); `invalid`
+ * means one arrived and failed a check. Neither is ever read as unchanged.
  */
 export function readEvidence(dir, lane, version) {
   const base = laneEvidenceDir(dir, lane);
-  const verdict = readJson(join(base, `surface-verdict-${lane}.json`));
-  if (verdict === undefined)
+  const file = readText(join(base, `surface-verdict-${lane}.json`), MAX_VERDICT_BYTES);
+  if (file.status === "absent")
     return { verdict: "missing", reason: "no verdict arrived: the surface leg did not finish" };
-  if (verdict.harness !== lane || verdict.latest !== version || !VERDICTS.has(verdict.verdict)) {
-    return { verdict: "invalid", reason: "the verdict artifact does not match this lane, version and verdict set" };
+  if (file.status === "too-large")
+    return { verdict: "invalid", reason: "the verdict file is larger than a verdict can be" };
+  let value;
+  try {
+    value = JSON.parse(file.text);
+  } catch {
+    return { verdict: "invalid", reason: "the verdict file is not JSON" };
   }
-  const diffFile = join(base, `surface-diff-${lane}.md`);
-  const diff =
-    existsSync(diffFile) && statSync(diffFile).size <= MAX_DIFF_FILE_BYTES ? readFileSync(diffFile, "utf8") : undefined;
+  const problem = checkVerdict(value, lane, version);
+  if (problem !== undefined) return { verdict: "invalid", reason: problem };
+  const diffFile = readText(join(base, `surface-diff-${lane}.md`), MAX_DIFF_FILE_BYTES);
+  const diff = diffFile.status === "read" ? diffFile.text : undefined;
   if (diff !== undefined && !checkDiff(diff)) {
     return { verdict: "invalid", reason: "the rendered diff failed its grammar check" };
   }
-  if (verdict.verdict !== "changed") return { verdict: verdict.verdict, diff };
-  const entries = readJson(join(base, `surface-entries-${lane}.json`));
-  if (entries?.lane !== lane || entries?.version !== version || !FINGERPRINT.test(entries?.fingerprint ?? "")) {
-    return { verdict: "invalid", reason: "the entries artifact is missing or does not match" };
-  }
+  if (value.verdict !== "changed") return { verdict: value.verdict, diff, reason: value.reason };
   if (diff === undefined) return { verdict: "invalid", reason: "the rendered diff is missing" };
-  return { verdict: "changed", fingerprint: entries.fingerprint, diff };
+  return {
+    verdict: "changed",
+    fingerprint: value.fingerprint,
+    baseline: value.baseline,
+    entryCount: value.entryCount,
+    diff,
+  };
 }
 
 /** `head`, then as much of `diff` as fits, then `tail`, within MAX_BODY_CHARS. */
@@ -285,7 +329,13 @@ export function report({ lane, version, downloadOutcome, evidenceDir, runUrl, gh
     return { failed: true };
   }
   const api = issues(gh, mkdtempSync(join(tmpdir(), "hkn-surface-report-")));
-  const evidence = readEvidence(evidenceDir, lane, version);
+  let evidence;
+  try {
+    evidence = readEvidence(evidenceDir, lane, version);
+  } catch {
+    // Malformed evidence is this lane's incident, never a crash that reports nothing.
+    evidence = { verdict: "invalid", reason: "the artifact could not be read" };
+  }
   let failed = false;
   let actions;
   try {

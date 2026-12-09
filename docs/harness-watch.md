@@ -372,13 +372,17 @@ normalization, limits and measured cost are recorded in
    .capture/harness-surface/<lane>.json`: exit 0 `unchanged`, 4 `changed`,
    anything else `extraction-failure`. Fetches retry three times inside the
    extractor, and a failed extraction is attempted once more a minute later.
-   The exit code goes into `surface-verdict-<lane>.json` and never fails the
-   job. The extractor's output, which holds package-derived text, goes to a
-   log file, and the log is printed between `::stop-commands::` markers. The
-   verdict and the bounded diff go to the step summary. The fresh snapshot,
-   the complete diff entries (`surface-entries-<lane>.json`), the rendered
-   diff, the verdict and the log are uploaded as `surface-<lane>`, kept for
-   seven days.
+   For 0, 4 and 6 the extractor writes `surface-verdict-<lane>.json` itself.
+   This small file holds the verdict, its exit code and, for a change, the
+   baseline, the entry count and the findings' fingerprint. A verdict left by
+   an earlier attempt is removed before the next one. Any other exit, or no
+   verdict file, gets a failure verdict from the step. No outcome fails the
+   job. The extractor's output and the verdict, which hold package-derived
+   text, go to a log printed between `::stop-commands::` markers. The bounded
+   diff goes to the step summary. The fresh snapshot, the complete diff
+   entries (`surface-entries-<lane>.json`, for inspection only, never read by
+   the reporter), the rendered diff, the verdict and the log are uploaded as
+   `surface-<lane>`, kept for seven days.
 4. `report-surface` (`contents: read` to check out this run's reporter,
    `issues: write`; the job token reaches the reporting step alone) runs one
    leg per planned lane, each running `scripts/report-harness-surface.mjs`. It

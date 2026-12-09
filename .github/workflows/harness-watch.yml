@@ -671,33 +671,37 @@ jobs:
           # The extractor retries its own fetches; a second whole attempt a
           # minute later rides out a longer outage. 0, 4 and 2 are final.
           for ATTEMPT in 1 2; do
+            # A verdict left by an earlier attempt must not outlive it.
+            rm -f "surface-verdict-$LANE.json"
             set +e
             node scripts/harness-surface.mjs "$LANE" --version "$VERSION" \
               --out "surface-$LANE.json" \
               --compare ".capture/harness-surface/$LANE.json" \
               --diff-out "surface-diff-$LANE.md" \
               --entries-out "surface-entries-$LANE.json" \
+              --verdict-out "surface-verdict-$LANE.json" \
               >> "surface-log-$LANE.txt" 2>&1
             CODE=$?
             set -e
             if [ "$CODE" = "0" ] || [ "$CODE" = "4" ] || [ "$CODE" = "2" ] || [ "$ATTEMPT" = "2" ]; then break; fi
             sleep 60
           done
-          # Exit contract (scripts/harness-surface.mjs): 0 unchanged, 4 changed;
-          # anything else is an extraction failure. None fails this job: the
-          # verdict artifact carries it to report-surface.
-          if [ "$CODE" = "0" ]; then VERDICT=unchanged
-          elif [ "$CODE" = "4" ]; then VERDICT=changed
-          else VERDICT=extraction-failure; fi
-          printf '{"harness":"%s","latest":"%s","exitCode":"%s","verdict":"%s"}\n' \
-            "$LANE" "$VERSION" "$CODE" "$VERDICT" > "surface-verdict-$LANE.json"
-          # The log holds package-derived text: print it with workflow
-          # commands turned off, under a token nothing in it can know.
+          # Exit contract (scripts/harness-surface.mjs): 0 unchanged, 4 changed,
+          # 6 extraction failure, each with the extractor's own verdict file
+          # (fingerprint included). Any other exit, or no verdict file, means
+          # the extractor did not finish: this step writes the failure verdict.
+          # None fails this job: the verdict artifact carries it to report-surface.
+          if { [ "$CODE" != "0" ] && [ "$CODE" != "4" ] && [ "$CODE" != "6" ]; } || [ ! -f "surface-verdict-$LANE.json" ]; then
+            printf '{"harness":"%s","latest":"%s","exitCode":"%s","verdict":"extraction-failure"}\n' \
+              "$LANE" "$VERSION" "$CODE" > "surface-verdict-$LANE.json"
+          fi
+          # The log and the verdict hold package-derived text: print them with
+          # workflow commands turned off, under a token nothing in them can know.
           STOP="$(openssl rand -hex 16)"
           echo "::stop-commands::$STOP"
           cat "surface-log-$LANE.txt"
-          echo "::$STOP::"
           cat "surface-verdict-$LANE.json"
+          echo "::$STOP::"
 
       - name: Publish the surface verdict
         if: always()

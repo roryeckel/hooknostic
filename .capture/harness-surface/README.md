@@ -22,7 +22,8 @@ additions into issues.
 ```bash
 node scripts/harness-surface.mjs <lane> --version <version> \
   [--out <file>] [--compare .capture/harness-surface/<lane>.json] \
-  [--diff-out <file>] [--entries-out <file>] [--work <dir>]
+  [--diff-out <file>] [--entries-out <file>] [--verdict-out <file>] \
+  [--work <dir>]
 node scripts/harness-surface.mjs --matrix [<lane>] [--version <version>]
 ```
 
@@ -33,9 +34,13 @@ node scripts/harness-surface.mjs --matrix [<lane>] [--version <version>]
 | 6 | extraction failed: a fetch, an unpack, a limit, a registry check, or an expected declaration missing |
 | 2 | usage error |
 
-With `--compare`, `--entries-out` writes the complete diff as structured
-JSON with its fingerprint (a SHA-256 of the canonical entries), and
-`--diff-out` writes a Markdown rendering of it. The rendering is bounded at
+With `--compare`, `--verdict-out` writes the small verdict file that
+`report-surface` reads: lane, version, exit code and verdict, and for a
+comparison the baseline, the entry count and the fingerprint (a SHA-256 of
+the canonical entries). An extraction failure writes the verdict with its
+reason, one line of at most 500 characters. `--entries-out` writes the
+complete diff as structured JSON, whatever its size, for inspection only.
+`--diff-out` writes a Markdown rendering of the diff. The rendering is bounded at
 40,000 characters, and package text appears in it only inside code spans.
 `--matrix` prints the lanes to check (see "Which builds are checked").
 
@@ -233,10 +238,14 @@ at most one open issue of each kind per lane:
   version adds a comment, and the next run that extracts the lane closes it.
 
 Every lane's verdict and action also go to the step summary. The reporter
-treats the downloaded artifacts as untrusted. It checks the lane, version
-and verdict enum, the fingerprint's form, and the rendered diff's line
-grammar. It caps each body below GitHub's 65,536-character limit and points
-to the complete `surface-entries-<lane>.json` in the artifact.
+treats the downloaded artifacts as untrusted. It reads the fingerprint from
+the verdict file, which must be under 256 KiB. It checks the lane, version
+and verdict enum, the exit code against the verdict, the fingerprint's
+form, and the rendered diff's line grammar. A malformed verdict (JSON
+`null`, say) is that lane's invalid evidence, never a crash. The reporter
+never reads the complete `surface-entries-<lane>.json`, so a diff of any
+size is reported. It caps each body below GitHub's 65,536-character limit
+and points to that file in the artifact.
 
 ## Cost (measured 2026-12-08)
 
