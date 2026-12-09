@@ -911,7 +911,10 @@ export function codexSkillDocuments(root: string): string[] {
  */
 function codexProjectSkillRoots(projectDir: string, cwd: string): string[] {
   const below = relative(projectDir, cwd);
-  const steps = below === "" || below.startsWith("..") || isAbsolute(below) ? [] : below.split(/[\\/]/);
+  // Outside the project only when the first component is "..": a directory
+  // named "..fixtures" is inside it.
+  const outside = below.split(/[\\/]/)[0] === ".." || isAbsolute(below);
+  const steps = below === "" || outside ? [] : below.split(/[\\/]/);
   const directories = [projectDir, ...steps.map((_, index) => join(projectDir, ...steps.slice(0, index + 1)))];
   if (steps.length === 0 && below !== "") directories.push(cwd);
   return directories.flatMap((directory) => [

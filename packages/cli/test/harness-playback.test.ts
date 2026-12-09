@@ -1942,6 +1942,31 @@ describe("harness process environment", () => {
           platform,
         }),
       ).toEqual([realpathSync.native(join(other, "outside", "nested", "SKILL.md"))]);
+
+      // A directory whose name merely starts with ".." is inside the project,
+      // and Codex lists its skill root like any other.
+      const dotted = join(root, "dotted");
+      const dottedAccount = join(dotted, "profile", ".agents", "skills");
+      const dottedProject = join(dotted, "project");
+      await skill(join(dotted, "outside", "fixture"), "fixture");
+      await mkdir(join(dottedProject, "..fixtures", "session"), { recursive: true });
+      await mkdir(join(dottedProject, "..fixtures", ".agents", "skills"), { recursive: true });
+      await mkdir(dottedAccount, { recursive: true });
+      symlinkSync(
+        join(dotted, "outside", "fixture"),
+        join(dottedProject, "..fixtures", ".agents", "skills", "fixture"),
+        "junction",
+      );
+      symlinkSync(join(dotted, "outside", "fixture"), join(dottedAccount, "fixture-link"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(dotted, "home-a"),
+          projectDir: dottedProject,
+          cwd: join(dottedProject, "..fixtures", "session"),
+          profile: join(dotted, "profile"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
     });
 
     it("treats only a missing skill root as empty", async () => {
