@@ -906,10 +906,13 @@ isolates HOME and the XDG homes and uses the loopback model only.
      info. Every result carries `resultType`.
    - It validates each request (Server Validation). A missing or
      mismatched `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` is 400
-     HeaderMismatch (-32020), with `Mcp-Name` decoded from its Base64
-     sentinel form first.
-   - Missing `_meta` protocol version or client capabilities is 400 Invalid
-     params (-32602).
+     HeaderMismatch (-32020). `Mcp-Name` is decoded from its Base64 sentinel
+     form first, and a sentinel that is not canonical Base64 of UTF-8 is
+     refused the same way.
+   - Missing `_meta` protocol version, or client capabilities that are not
+     an object, is 400 Invalid params (-32602).
+   - Which methods carry `Mcp-Name` is an own-key lookup, so a method named
+     `toString` is an unknown method like any other.
    - An unsupported version is 400 UnsupportedProtocolVersion (-32022),
      with `supported` and the `requested` string.
    - An unimplemented method, `ping` and `initialize` included, is 404 with
@@ -941,13 +944,22 @@ Observations:
   `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method` matching the body, and
   the call also carried `Mcp-Name: hooknostic_echo`. In `_meta` they carried
   the protocol version, client info (`opencode` 2.4.6) and client
-  capabilities, so every request passed the validating peer's checks. No
-  session header was sent.
-- **Hooked calls work in every run.** Each drive's tool call returned
-  `hooknostic-remote-output` with no recorded errors. The capture plugin's
-  `execute.before`/`execute.after` saw `hooknostic_echo`. In
-  `project-remote` the compiled hooks traced `tool.before` and `tool.after`
-  for it, and the declared header arrived expanded (`remote-expanded`).
+  capabilities, an object, so every request passed the validating peer's
+  checks. The `remote` and `project-remote` drives were run again against
+  the peer with its last three checks added (own-key method lookup, object
+  capabilities, strict Base64) and went the same way. No session header was
+  sent.
+- **Tool calls, by drive.** Every call reached the model with its peer's
+  marker and no recorded errors.
+
+  | Drive | Marker the model received | Capture plugin | Compiled hooks |
+  | --- | --- | --- | --- |
+  | `remote` | `hooknostic-remote-output` | `execute.before`/`execute.after` saw `hooknostic_echo` | none: this drive installs the capture plugin alone |
+  | `project-remote` | `hooknostic-remote-output` | the same | traced `tool.before` and `tool.after` for the call |
+  | `project-oauth` | `hooknostic-oauth-output` | the same | traced `tool.before` and `tool.after` for the call |
+
+  In the two project drives the declared header arrived expanded
+  (`remote-expanded`).
 - The legacy SSE server again got `server/discover` and `initialize` POSTs,
   answered both 405, and received no fallback GET.
 
