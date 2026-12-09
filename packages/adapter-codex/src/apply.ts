@@ -56,10 +56,12 @@ export function applyCodex(
     hookSpecificOutput["additionalContext"] = context.join("\n");
     hasHookSpecific = true;
   }
-  // Only SessionStart: the stop family accepts systemMessage and discards it
-  // (.capture/codex-output). On SessionStart it renders in the TUI and never
-  // reaches the model (.capture/codex-session-start).
-  if (result.event === "session.start") {
+  // SessionStart and Stop: their systemMessage renders in the TUI and never
+  // reaches the model (.capture/codex-session-start; .capture/codex-stop-notice,
+  // from 0.171.0, before which Stop accepted and discarded it,
+  // .capture/codex-output). SubagentStop's renders nowhere, so agent.stop has
+  // no notice channel.
+  if (result.event === "session.start" || result.event === "turn.stop") {
     const notices = result.effects
       .filter((e) => e.effect.kind === "notify")
       .map((e) => (e.effect as { message: string }).message);

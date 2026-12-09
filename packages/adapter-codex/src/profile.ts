@@ -590,6 +590,16 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block " +
             "requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run.",
         },
+        {
+          version: "0.171.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-stop-notice",
+          what:
+            "Stop systemMessage over the loopback model: rendered in the interactive TUI after the turn's reply ('↳ Hook · <message>'), " +
+            "reached no later model request, and codex exec, plain or --json, showed it nowhere. A spawned subagent's SubagentStop ran " +
+            "(under --dangerously-bypass-hook-trust) but its systemMessage rendered on neither surface. The same on 0.175.0.",
+        },
         // scheduled-playback: at most one rolling live-probe record, rewritten
         // in place by scripts/record-playback-validation.mjs (harness-watch
         // workflow). Git history is the audit trail; see ADR-0009 and
@@ -629,6 +639,18 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           "PreModelRequest output is diagnostic: additionalContext, a decision block, continue:false, a systemMessage or exit 2 changed " +
           "neither the request nor the model's context (0.171.0 and 0.175.0, .capture/codex-model-request). session.start.context.add " +
           "and prompt.before.context.add are Codex's model-context channels.",
+      },
+      "turn.stop.notify": {
+        level: "approximate",
+        rationale:
+          "A Stop systemMessage renders in the interactive TUI under the turn's reply ('↳ Hook · <message>') and reaches no model " +
+          "request, but codex exec, plain or --json, shows it nowhere (0.171.0 and 0.175.0, .capture/codex-stop-notice).",
+      },
+      "agent.stop.notify": {
+        level: "unsupported",
+        rationale:
+          "A SubagentStop systemMessage rendered in neither the interactive TUI nor codex exec on 0.171.0 and 0.175.0, though the hook " +
+          "ran and a Stop systemMessage rendered in the same TUI session (.capture/codex-stop-notice).",
       },
     },
   },

@@ -9,6 +9,11 @@ path for it — the string appears only in serde field tables. This settles it.
 
 **Captured against codex-cli 0.148.0 on Windows, 2026-08-29.**
 
+Only `codex exec` was driven here. From 0.171.0 the interactive TUI renders a
+`Stop` `systemMessage` while `codex exec` still shows it nowhere, and
+`SubagentStop`'s renders on neither surface (`.capture/codex-stop-notice`). The
+0.148.0 results below are unchanged.
+
 ## How to reproduce
 
 `.codex/hooks.json` needs an absolute path, so it is generated from the tracked

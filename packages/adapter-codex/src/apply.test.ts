@@ -186,6 +186,33 @@ describe("applyCodex", () => {
     });
   });
 
+  it("encodes a turn-stop notice as systemMessage beside a stop prevention, and none for a subagent stop", async () => {
+    // Stop's systemMessage renders in the TUI from 0.171.0; SubagentStop's
+    // renders nowhere (.capture/codex-stop-notice).
+    const turn = await applyCodex(
+      result({
+        event: "turn.stop",
+        effects: [
+          { hookId: "n", effect: { kind: "notify", message: "checks passed" } },
+          { hookId: "p", effect: { kind: "preventStop", reason: "run the tests" } },
+        ],
+        terminatedBy: "p",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(turn).toEqual({
+      exitCode: 0,
+      body: { systemMessage: "checks passed", decision: "block", reason: "run the tests" },
+    });
+    const agent = await applyCodex(
+      result({ event: "agent.stop", effects: [{ hookId: "n", effect: { kind: "notify", message: "checks passed" } }] }),
+      {},
+      INVOCATION,
+    );
+    expect(agent).toEqual({ exitCode: 0 });
+  });
+
   it("encodes a compaction block as continue:false with its stop reason", async () => {
     // The pre-compact wire has no decision field (.capture/codex-model-request).
     const native = await applyCodex(
@@ -212,9 +239,9 @@ describe("applyCodex", () => {
     expect(native).toEqual({ exitCode: 0 });
   });
 
-  it("emits no systemMessage on the stop family, which discards it", async () => {
+  it("emits no systemMessage on SubagentStop, which renders it nowhere", async () => {
     const native = await applyCodex(
-      result({ event: "turn.stop", effects: [{ hookId: "a", effect: { kind: "notify", message: "x" } }] }),
+      result({ event: "agent.stop", effects: [{ hookId: "a", effect: { kind: "notify", message: "x" } }] }),
       {},
       INVOCATION,
     );

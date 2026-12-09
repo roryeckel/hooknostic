@@ -7916,7 +7916,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
     hookSpecificOutput["additionalContext"] = context.join("\n");
     hasHookSpecific = true;
   }
-  if (result.event === "session.start") {
+  if (result.event === "session.start" || result.event === "turn.stop") {
     const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
     if (notices.length > 0) body["systemMessage"] = notices.join("\n");
   }

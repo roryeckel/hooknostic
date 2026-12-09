@@ -3975,7 +3975,13 @@ scenarioDrive(
   async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-notify-${adapter!.id}-`));
     tempDirs.push(dir);
-    const build = await buildPlaybackArtifact(adapter!, dir);
+    // Codex rates turn.stop.notify from 0.171.0 only, so its artifact is built
+    // for the build under test: there the Stop hook emits a systemMessage.
+    const build = await buildPlaybackArtifact(
+      adapter!,
+      dir,
+      adapter!.id === "codex" && playbackVersion !== undefined ? { version: playbackVersion } : {},
+    );
     if (adapter!.id === "opencode") {
       // OpenCode's notify channel is a promptAsync post into the session
       // (captured: .capture/opencode-client) -- only a session that outlives
@@ -4035,6 +4041,8 @@ scenarioDrive(
       return;
     }
     let driveStdout = "";
+    let driveStderr = "";
+    let stopRequests: readonly unknown[] = [];
     await runInstalledHarness(build, "rewrite", {
       effects: ["notify"],
       // Claude renders systemMessage as a system notice in the stream
@@ -4043,6 +4051,10 @@ scenarioDrive(
       extraArgs: adapter!.id === "claude" ? ["--output-format", "stream-json", "--verbose"] : [],
       capture: (raw) => {
         driveStdout = raw.stdout;
+        driveStderr = raw.stderr;
+      },
+      verify: async ({ server }) => {
+        stopRequests = server.requests;
       },
     });
 
@@ -4059,17 +4071,23 @@ scenarioDrive(
         `notify marker missing from claude stream output: ${JSON.stringify(driveStdout.slice(0, 2000))}`,
       ).toContain("hooknostic-notify-marker");
     }
-    // Inverted watch (ADR-0010 §4): Codex accepts the systemMessage on the
-    // wire and discards it (captured: .capture/codex-output, variant D --
-    // validated, logged "Stop Completed", rendered nowhere). If the marker
-    // ever appears in output, the profile's explicit "unsupported" has
-    // drifted and the adapter decision must be revisited with fresh
-    // evidence, not silently updated.
+    // Codex: before 0.171.0 the systemMessage is accepted on the wire and
+    // discarded (captured: .capture/codex-output, variant D -- validated,
+    // logged "Stop Completed", rendered nowhere), and the cell is unsupported;
+    // from 0.171.0 it renders in the interactive TUI only and the cell is
+    // approximate (.capture/codex-stop-notice). Either way codex exec shows
+    // it nowhere and no model request carries it. If the marker ever appears
+    // here, the rating has drifted and must be revisited with fresh evidence,
+    // not silently updated. The TUI half is the capture probe's (ADR-0036).
     if (adapter!.id === "codex") {
       expect(
-        driveStdout,
-        `turn.stop.notify was rated unsupported but the marker rendered: ${JSON.stringify(driveStdout.slice(0, 2000))}`,
+        driveStdout + driveStderr,
+        `codex exec showed the turn.stop notice: ${JSON.stringify((driveStdout + driveStderr).slice(0, 2000))}`,
       ).not.toContain("hooknostic-notify-marker");
+      expect(
+        requestContents(stopRequests).filter((text) => text.includes("hooknostic-notify-marker")),
+        "the turn.stop notice reached a model request",
+      ).toEqual([]);
     }
   },
   () => cellLevel("turn.stop.notify") === undefined,

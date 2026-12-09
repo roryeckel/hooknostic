@@ -48,15 +48,18 @@ function exampleIR() {
 describe("Codex model requests and stop notices (from 0.171.0)", () => {
   const MODEL_REQUEST_TARGET = { ...TARGET, version: CODEX_MODEL_REQUEST_RANGE };
 
-  it("rates PreModelRequest as observe-only", () => {
+  it("rates PreModelRequest as observe-only and Stop's notice as TUI-only", () => {
     const resolved = codexAdapter().capabilities(MODEL_REQUEST_TARGET);
     expect(resolved.diagnostics).toEqual([]);
     expect(resolved.matrix?.["model.request.before.observe"]?.level).toBe("exact");
     expect(resolved.matrix?.["model.request.before.context.add"]?.level).toBe("unsupported");
     expect(resolved.fields?.["model.request.before.correlation.turnId"]?.level).toBe("exact");
+    expect(resolved.matrix?.["turn.stop.notify"]?.level).toBe("approximate");
+    expect(resolved.matrix?.["agent.stop.notify"]?.level).toBe("unsupported");
     // The legacy profile keeps 0.148.0's reading for the builds it holds.
     const legacy = codexAdapter().capabilities({ ...TARGET, version: codexHarness.referenceVersion });
     expect(legacy.matrix?.["model.request.before.observe"]).toBeUndefined();
+    expect(legacy.matrix?.["turn.stop.notify"]?.level).toBe("unsupported");
   });
 
   it("registers a model.request.before hook on PreModelRequest with no matcher or failure policy", () => {
