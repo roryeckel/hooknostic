@@ -185,6 +185,20 @@ describe("Claude native tool matchers", () => {
     expect(hooks.SessionStart[0]).not.toHaveProperty("matcher");
   });
 
+  it("keeps an author's exact Bash selection, so a Monitor command's Bash-named copy still meets its deny", () => {
+    // .capture/claude-hook-surface (2.1.337): under `Bash` (or the two-name list)
+    // Claude hands the hook a Bash-named copy of a Monitor command, whose deny
+    // holds and whose rewrite Claude ignores. Widening to `Bash|Monitor` would
+    // hand it Monitor's own input instead, which an exact `nativeName: "Bash"`
+    // no longer matches: the deny would stop applying. The rewrite gap is in the
+    // input.replace rationale; naming Monitor too closes it.
+    const matcher = (nativeName: string | string[]) =>
+      hooksFor({ id: "a", match: { nativeName }, async run() {} }).PreToolUse[0].matcher;
+    expect(matcher("Bash")).toBe("Bash");
+    expect(matcher(["Bash", "PowerShell"])).toBe("Bash|PowerShell");
+    expect(matcher(["Bash", "Monitor"])).toBe("Bash|Monitor");
+  });
+
   it("anchors a selection that needs a pattern or a non-word name", () => {
     const hooks = hooksFor(
       { id: "a", match: { kind: "mcp" }, async run() {} },
@@ -273,6 +287,15 @@ describe("claudeAdapter capability data", () => {
           support: "approximate",
         }),
       );
+    });
+
+    it("says in the build's own diagnostic that a Bash-only selection cannot rewrite Monitor commands", () => {
+      // Review finding: an exact Bash selection's Monitor rewrites are dropped by
+      // Claude without a word. The build is where an author can learn it.
+      const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
+      const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
+      expect(reported?.rationale).toContain("selecting Bash by nativeName without Monitor");
+      expect(reported?.rationale).toContain("name Monitor too");
     });
 
     it("builds once the target accepts approximate, and still says so", () => {

@@ -210,6 +210,19 @@ hook("session.start", {
 `ctx.plugin.root` is the package's root on every target (ADR-0020), and is present
 only when the build projects a `components.root` package.
 
+## Select shell tools by kind, not by name
+
+`match: { kind: "shell" }` follows each adapter's classification, including shell
+tools a harness adds later. A `nativeName` selection takes the names literally, and
+a harness can run shell commands through a tool you did not name. On Claude Code,
+the `Monitor` tool runs a shell command as a background watch. A hook that names
+`Bash` without `Monitor` still meets those commands, because Claude's own `Bash`
+matcher hands it a Bash-named copy, but Claude ignores that copy's rewrite while
+honouring a deny. To rewrite Monitor commands, select `kind: "shell"` or name
+`Monitor` too: either way the hook receives Monitor's own input, where both apply
+([capture](../.capture/claude-hook-surface/README.md)). A handwritten native
+`Bash` matcher in your own Claude settings has the same gap.
+
 ## Decide what happens when a tool view is absent
 
 `tool.shell` and `tool.file` are normalized from each harness's captured argument
