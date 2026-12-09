@@ -373,11 +373,15 @@ merely slow to start; raise it on a host where starting Node is slow
 `timeoutMs` still gets that same allowance on top, and a harness that caps an event's
 timeout takes the smaller of the two.
 
-One cap is not yours to raise from a package. Claude Code gives all `SessionEnd`
-hooks 1.5 seconds in total; a hook's `timeout` in a settings file raises that, up to
-60 seconds, but a plugin's does not. So a `session.end` hook delivered as a Claude
-package (`delivery: "package"`) is cancelled after about that long whatever its
-`timeoutMs`, and Claude Code reports `SessionEnd hook [...] failed: Hook cancelled`.
+One cap is not yours to raise from a package. Claude Code's `SessionEnd` hooks
+share a default budget of 1.5 seconds. A hook's `timeout` in a settings file raises
+that budget for the session, up to 60 seconds; a plugin's own `timeout` does not.
+So a `session.end` hook delivered as a Claude package (`delivery: "package"`) runs
+under the default budget whatever its `timeoutMs`. In the captures, such a hook
+doing 3 seconds of work was cancelled with its last heartbeat 2.3 to 2.6 seconds
+after its process started (when the budget starts counting is not established, so
+that is no measured 1.5-second cutoff), and Claude Code reported
+`SessionEnd hook [...] failed: Hook cancelled`.
 A hook that records the event and returns finishes far inside it: tens of
 milliseconds after its process starts
 ([capture](../.capture/claude-hook-outputs/README.md)). For slower work at session
