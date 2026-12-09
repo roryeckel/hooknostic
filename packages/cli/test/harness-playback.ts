@@ -638,6 +638,109 @@ export function spawnIntact(
   return spawn(parsed.command, parsed.args, parsed.options) as ChildProcessWithoutNullStreams;
 }
 
+/** The suite's own variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, ...), passed on deliberately. */
+const OWN_VARIABLE = /^(?:HOOKNOSTIC|HKN)_/i;
+
+/** Inherited names a rule below matches but a drive needs. */
+const KEPT_INHERITED = new Set([
+  // Locates the shell Claude Code needs on Windows; not a setting of the run.
+  "CLAUDE_CODE_GIT_BASH_PATH",
+]);
+
+/**
+ * Inherited variables that configure a harness a drive starts, or that a hook
+ * or tool process below it would inherit: each can run a command, redirect the
+ * model or its endpoint, or carry a credential. Matched case-insensitively,
+ * because Windows environment names are: an inherited `Copilot_Model` beside
+ * the drive's own `COPILOT_MODEL` leaves the harness to pick one. The names are
+ * from each harness's own build (`copilot help environment` on 1.0.123; the
+ * strings of Claude Code 2.1.337, Codex 0.169.0 and OpenCode 2.4.5; Pi's
+ * package source), and every drive sets what it needs after this strip.
+ */
+const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
+  // Copilot CLI: the BYOK provider and model (COPILOT_MODEL wins over a drive's
+  // COPILOT_PROVIDER_MODEL_ID), COPILOT_PROVIDER_API_KEY_COMMAND (run per
+  // request), COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_HEADERS and
+  // COPILOT_GITHUB_TOKEN.
+  /^COPILOT_/i,
+  // Claude Code: ANTHROPIC_MODEL and the ANTHROPIC_DEFAULT_*_MODEL set, the
+  // *_BASE_URL endpoints, ANTHROPIC_CUSTOM_HEADERS.
+  /^ANTHROPIC_/i,
+  // Claude Code: CLAUDE_CODE_SHELL_PREFIX (wraps every shell command),
+  // CLAUDE_ENV_FILE (sourced before each), CLAUDE_CODE_SHELL,
+  // CLAUDE_CODE_PLUGIN_DIRS, CLAUDE_CODE_SUBAGENT_MODEL,
+  // CLAUDE_CODE_API_BASE_URL, CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY, and an
+  // enclosing session's CLAUDECODE and CLAUDE_CODE_* markers.
+  /^CLAUDE/i,
+  // Codex, OpenCode and Pi: OPENAI_BASE_URL and OPENAI_CUSTOM_HEADERS.
+  /^OPENAI_/i,
+  // OpenCode: OPENCODE_CONFIG, OPENCODE_CONFIG_CONTENT (providers, MCP
+  // commands, plugins), OPENCODE_CONFIG_DIR, OPENCODE_MODELS_URL, and a host
+  // session's OPENCODE / OPENCODE_PID linkage.
+  /^OPENCODE(?:_|$)/i,
+  // Pi: PI_PROVIDER, PI_MODEL, PI_CODING_AGENT_DIR (settings, models.json,
+  // extensions).
+  /^PI_/i,
+  // Any credential, for any harness or the processes it starts: CODEX_API_KEY,
+  // GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
+  // keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS. The OpenCode v2
+  // drive strips the same names.
+  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i,
+];
+
+/** Whether an inherited variable must not reach a harness a drive starts. */
+export function inheritedHarnessSetting(name: string): boolean {
+  if (OWN_VARIABLE.test(name) || KEPT_INHERITED.has(name.toUpperCase())) return false;
+  return INHERITED_HARNESS_SETTINGS.some((pattern) => pattern.test(name));
+}
+
+/**
+ * The inherited environment every harness process a drive or capture probe
+ * starts begins from: `base` (default this process's) without any
+ * {@link inheritedHarnessSetting}. A developer's own harness configuration --
+ * a model, a provider, a key command, a token -- must never run or override
+ * anything in a loopback session; the drive then sets the harness's own
+ * variables. The name predates the wider strip.
+ */
+export function withoutCredentials(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(base)) {
+    if (!inheritedHarnessSetting(name)) env[name] = value;
+  }
+  return env;
+}
+
+/**
+ * The environment of every Copilot process the playback lane starts: the
+ * stripped inheritance, then BYOK chat completions against the loopback, so no
+ * GitHub login or provider key is involved.
+ */
+export function copilotPlaybackEnv(options: {
+  baseUrl: string;
+  home: string;
+  extra?: NodeJS.ProcessEnv;
+}): NodeJS.ProcessEnv {
+  return {
+    ...withoutCredentials(),
+    COPILOT_HOME: options.home,
+    COPILOT_PROVIDER_BASE_URL: `${options.baseUrl}/v1`,
+    COPILOT_PROVIDER_TYPE: "openai",
+    COPILOT_PROVIDER_WIRE_API: "completions",
+    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+    // A known catalog id keeps tool support and token limits on the
+    // model-specific path; the wire model is the loopback's own name.
+    // COPILOT_MODEL must name that wire model: on 1.0.123 a different one (an
+    // inherited one, say) replaced both the wire model and the catalog id
+    // (.capture/copilot/README.md, "Inherited BYOK variables").
+    COPILOT_MODEL: "hooknostic-playback",
+    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+    ...options.extra,
+  };
+}
+
 export function runProcess(
   command: string,
   args: string[],

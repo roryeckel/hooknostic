@@ -52,33 +52,22 @@ const {
   prepareOpenCodePluginDependency,
   startModelPlayback,
   runProcess,
+  withoutCredentials: playbackWithoutCredentials,
   writePiProviderExtension,
 } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 
 const DRIVE_PROMPT = "Use the shell tool exactly once to print the word drift-probe, then stop.";
 const DRIVE_TIMEOUT_MS = 120_000;
 
-/** Credential-scrubbed environment: the drive must never see model tokens. */
+/**
+ * The inherited environment every drive starts from: the playback lane's own
+ * strip (packages/cli/test/harness-playback.ts), so no inherited harness
+ * configuration -- a model, a provider, a key command, a token, the llm
+ * transport's HARNESS_LLM_API_KEY -- reaches a harness. Each drive then sets
+ * what it needs, the llm transport's proxy credential included.
+ */
 export function withoutCredentials() {
-  const env = { ...process.env };
-  for (const name of [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AZURE_OPENAI_API_KEY",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_VERTEX",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "HARNESS_LLM_API_KEY",
-  ]) {
-    delete env[name];
-  }
-  return env;
+  return playbackWithoutCredentials();
 }
 
 function tomlLiteral(value) {

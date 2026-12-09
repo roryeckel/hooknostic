@@ -373,12 +373,22 @@ node --experimental-strip-types .capture/copilot/surface-probe.mjs promote
 
 Three driver facts, each found by a run that went wrong first:
 
-- **Inherited BYOK variables.** An account's own `COPILOT_MODEL` wins over
-  `COPILOT_PROVIDER_MODEL_ID` and `COPILOT_PROVIDER_WIRE_MODEL`, and
+- **Inherited BYOK variables.** A `COPILOT_MODEL` other than the wire model
+  replaces both `COPILOT_PROVIDER_WIRE_MODEL` and `COPILOT_PROVIDER_MODEL_ID`:
+  the request names it and the tool set is the unknown id's, with or without
+  a key command. One equal to the wire model, as the playback lane sets, leaves
+  `COPILOT_PROVIDER_MODEL_ID` in effect (`gpt-5.4` got the GPT-5 tool set).
   `COPILOT_PROVIDER_API_KEY_COMMAND` is run per request beside an explicit
-  `COPILOT_PROVIDER_API_KEY`. The probe drops every inherited `COPILOT_*`
-  variable before setting its own; the first discovery runs, which did not,
-  all reported the account's model id and one tool set.
+  `COPILOT_PROVIDER_API_KEY`. The first discovery runs inherited an account's
+  `COPILOT_MODEL` and all reported its model id and one tool set; every drive
+  and probe now starts from `withoutCredentials()` in
+  `packages/cli/test/harness-playback.ts`, which drops every inherited
+  `COPILOT_*` variable, case-insensitively, before setting its own. The
+  exceptions are deliberate: `probe.mjs`, `interactive-skill-probe.mjs`,
+  `interactive-compact-probe.mjs`, `transport-probe.mjs`,
+  `project-transport-probe.mjs` and `interactive-approval-probe.mjs` without
+  `--loopback` take their model from the environment's provider, which is
+  their only route to one, so they still inherit it.
 - **Shared caches.** The binary writes its search-index runtime and experiment
   cache under `%LOCALAPPDATA%\copilot` whatever `COPILOT_HOME` says, so the
   probe points `LOCALAPPDATA` at a scratch directory.

@@ -55,7 +55,7 @@ const PROBE_LOCALAPPDATA = join(tmpdir(), "hkn-copilot-surface-localappdata");
 mkdirSync(PROBE_LOCALAPPDATA, { recursive: true });
 
 export function copilotVersion() {
-  const env = { ...process.env, COPILOT_AUTO_UPDATE: "false" };
+  const env = { ...withoutCredentials(), COPILOT_AUTO_UPDATE: "false" };
   return execFileSync(BIN, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
 }
 
@@ -64,12 +64,12 @@ export const OUT_ROOT = join(HERE, "captured", "surface", BUILD.match(/\d+\.\d+\
 
 /** BYOK environment for the loopback model; `modelId` picks Copilot's per-model agent configuration. */
 export function copilotEnv(baseUrl, home, { modelId = "gpt-5.4", wire = "completions", extra = {} } = {}) {
-  // An account's own BYOK configuration (COPILOT_MODEL, which wins over
-  // COPILOT_PROVIDER_MODEL_ID; COPILOT_PROVIDER_API_KEY_COMMAND, which Copilot
-  // runs per request) must not reach a probe: drop every inherited COPILOT_*.
-  const inherited = Object.fromEntries(Object.entries(withoutCredentials()).filter(([name]) => !/^COPILOT_/i.test(name)));
+  // An account's own BYOK configuration (a COPILOT_MODEL that replaces the wire
+  // model and catalog id; COPILOT_PROVIDER_API_KEY_COMMAND, which Copilot runs
+  // per request) must not reach a probe: withoutCredentials() drops every
+  // inherited COPILOT_* variable, case-insensitively.
   return {
-    ...inherited,
+    ...withoutCredentials(),
     // The binary keeps search-index and experiment caches under
     // %LOCALAPPDATA%\copilot whatever COPILOT_HOME says; a probe must not write
     // the account's own copy.

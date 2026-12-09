@@ -12,7 +12,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Terminal } from "@xterm/headless";
 import type { IPty, spawn as ptySpawn } from "node-pty";
 import semver from "semver";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { codexAgentPluginProjector } from "@hooknostic/adapter-codex";
@@ -37,6 +37,7 @@ import {
   buildPlaybackArtifact,
   codexFailedHooks,
   codexHookTimeouts,
+  copilotPlaybackEnv,
   expectOpenCodeShellDialect,
   freePort,
   hookProcessRecorderEnv,
@@ -55,6 +56,7 @@ import {
   scriptedTool,
   startModelPlayback,
   traceEvents,
+  withoutCredentials,
   writePiProviderExtension,
 } from "./harness-playback.js";
 
@@ -560,27 +562,6 @@ describe("model playback cleanup", () => {
     expect(result).toBe(true);
   });
 });
-
-function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AZURE_OPENAI_API_KEY",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_VERTEX",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-  ]) {
-    delete env[name];
-  }
-  return env;
-}
 
 function tomlLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
@@ -1097,24 +1078,14 @@ async function runCopilotPlayback(
       {
         cwd: options.harnessCwd ?? build.artifactDir,
         timeoutMs: 120_000,
-        env: {
-          ...withoutCredentials(),
-          COPILOT_HOME: home,
-          // BYOK: OpenAI-compatible chat completions against the loopback.
-          COPILOT_PROVIDER_BASE_URL: `${server.baseUrl}/v1`,
-          COPILOT_PROVIDER_TYPE: "openai",
-          COPILOT_PROVIDER_WIRE_API: "completions",
-          COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-          COPILOT_MODEL: "hooknostic-playback",
-          // A known catalog id keeps tool support and token limits on the
-          // model-specific path; the wire model is the loopback's own name.
-          COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-          COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-          COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-          COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-          HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
-          ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
-        },
+        env: copilotPlaybackEnv({
+          baseUrl: server.baseUrl,
+          home,
+          extra: {
+            HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
+            ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
+          },
+        }),
       },
     );
     expect(
@@ -1675,6 +1646,86 @@ function withoutClaudeSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
   return result;
 }
+
+describe("harness process environment", () => {
+  // A developer's own harness configuration, as a shell might hold it. Each
+  // can run a command, redirect the model or carry a credential.
+  const inherited = {
+    COPILOT_PROVIDER_API_KEY_COMMAND: "node -e \"require('fs').writeFileSync('key-command-ran','x')\"",
+    COPILOT_PROVIDERS_CONFIG: "inherited-providers.json",
+    COPILOT_MODEL: "inherited-model",
+    CLAUDE_CODE_SHELL_PREFIX: "inherited-prefix",
+    ANTHROPIC_MODEL: "inherited-model",
+    OPENAI_BASE_URL: "https://inherited.invalid/v1",
+    OPENCODE_CONFIG_CONTENT: "{}",
+    PI_PROVIDER: "inherited",
+    CODEX_API_KEY: "inherited-key",
+    GH_TOKEN: "inherited-token",
+  };
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["copilot", () => copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home" })],
+    ["claude", () => claudePlaybackEnv({ baseUrl: "http://127.0.0.1:9" })],
+  ] as const)(
+    "passes no inherited harness command, model or credential setting to a spawned %s",
+    async (_harness, build) => {
+      for (const [name, value] of Object.entries(inherited)) vi.stubEnv(name, value);
+      vi.stubEnv("HKN_ENV_PROBE_KEPT", "kept");
+      try {
+        // The environment the spawned process receives, not the object built for it.
+        const child = await runProcess(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], {
+          cwd: process.cwd(),
+          env: build(),
+        });
+        const received = JSON.parse(child.stdout) as Record<string, string>;
+        const upper = new Map(Object.entries(received).map(([name, value]) => [name.toUpperCase(), value]));
+        for (const [name, value] of Object.entries(inherited)) {
+          // A drive may set the same name itself, but never to the inherited value.
+          expect(upper.get(name), name).not.toBe(value);
+        }
+        expect(upper.has("COPILOT_PROVIDER_API_KEY_COMMAND")).toBe(false);
+        expect(upper.has("CLAUDE_CODE_SHELL_PREFIX")).toBe(false);
+        expect(upper.get("HKN_ENV_PROBE_KEPT")).toBe("kept");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("strips Copilot's lane settings case-insensitively and keeps the drive's own", async () => {
+    vi.stubEnv("COPILOT_PROVIDER_API_KEY_COMMAND", inherited.COPILOT_PROVIDER_API_KEY_COMMAND);
+    try {
+      const env = copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home" });
+      expect(env["COPILOT_PROVIDER_BASE_URL"]).toBe("http://127.0.0.1:9/v1");
+      expect(env["COPILOT_MODEL"]).toBe("hooknostic-playback");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // Windows names are case-insensitive, so an inherited spelling that differs
+    // from the drive's must go too.
+    expect(
+      withoutCredentials({
+        PATH: "/bin",
+        copilot_provider_api_key_command: "run-me",
+        Copilot_Model: "inherited-model",
+        Claude_Code_Shell_Prefix: "inherited-prefix",
+        Gh_Token: "inherited-token",
+        CLAUDE_CODE_GIT_BASH_PATH: "C:\\bash.exe",
+        CODEX_HOME: "codex-home",
+        HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+      }),
+    ).toEqual({
+      PATH: "/bin",
+      CLAUDE_CODE_GIT_BASH_PATH: "C:\\bash.exe",
+      CODEX_HOME: "codex-home",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+    });
+  });
+});
 
 describe("Claude PTY environment", () => {
   it("drops an enclosing Claude session's variables and keeps the rest", () => {

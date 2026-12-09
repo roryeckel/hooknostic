@@ -90,6 +90,8 @@ export function hookFile(variant, hookPath, nonce) {
 
 export function copilotEnv(baseUrl, home, extra = {}) {
   return {
+    // No inherited COPILOT_* (case-insensitive), key, token or other harness
+    // setting: the loopback variables below are the whole configuration.
     ...withoutCredentials(),
     COPILOT_HOME: home,
     COPILOT_AUTO_UPDATE: "false",
@@ -108,7 +110,7 @@ export function copilotEnv(baseUrl, home, extra = {}) {
 }
 
 export function copilotVersion() {
-  const env = { ...process.env, COPILOT_AUTO_UPDATE: "false" };
+  const env = { ...withoutCredentials(), COPILOT_AUTO_UPDATE: "false" };
   return execFileSync(BIN, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
 }
 

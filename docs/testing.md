@@ -195,9 +195,17 @@ Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The his
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see
 [OpenCode families](opencode-families.md) for its independently verified
-capabilities and limits. The test removes common model credential
-variables from the spawned process and supplies only a dummy credential where
-the harness requires a non-empty value. Model requests are served on
+capabilities and limits. Every harness process the lane, `drive-capture-session.mjs`
+and the loopback capture probes start begins from `withoutCredentials()` in
+`packages/cli/test/harness-playback.ts`. That drops, case-insensitively, any
+inherited variable that could run a command, redirect the model or its
+endpoint, or carry a credential: every `COPILOT_*`, `ANTHROPIC_*`, `CLAUDE*`,
+`OPENAI_*`, `OPENCODE*` and `PI_*` name, and any name containing `API_KEY`,
+`TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `ACCESS_KEY`, except the suite's
+own `HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`. A developer's
+`COPILOT_PROVIDER_API_KEY_COMMAND` or `COPILOT_MODEL`, for one, never reaches
+Copilot. The drive then sets each harness's own variables, with a dummy
+credential where a non-empty one is required. Model requests are served on
 `127.0.0.1` and never forwarded.
 
 OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise
