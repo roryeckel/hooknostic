@@ -41,7 +41,9 @@ if (BIN === undefined) {
   console.error("usage: copilot-pty.mjs --bin <copilot.exe>");
   process.exit(2);
 }
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8" }).trim().split(/\s+/).find((word) => /^\d+\.\d+\.\d+/.test(word)) ?? "unknown";
+// "GitHub Copilot CLI 1.0.123." ends the version with a full stop, and a
+// directory name ending in "." needs an extended path to remove on Windows.
+const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
 const OUT = join(REPO, ".capture/interrupt/captured/copilot", VERSION);
 const COLS = 160;
 const ROWS = 50;
@@ -229,6 +231,7 @@ async function runProcess(label, extraArgs, cases) {
       case: record.case,
       ...(record.error ? { error: record.error } : {}),
       held: proxy.held.find((entry) => entry.case === record.case) ?? null,
+      keyAt: record.keyAt ?? null,
       hooks: all
         .slice(record.hooksFrom, records[index + 1]?.hooksFrom ?? all.length)
         .map(({ t, event, received, replied }) => ({ t, event, received, replied })),
@@ -245,6 +248,7 @@ const heldThenKey = (key) => async ({ term, proxy, record, view }) => {
   await until(() => proxy.held.some((entry) => entry.case === record.case), 60_000, `held request ${record.case}`);
   await sleep(2_000);
   record.viewports.push(view());
+  record.keyAt = Date.now();
   term.write(key);
 };
 const waitStop = async ({ hooks }) => until(() => hooks().some((entry) => entry.event === "agentStop"), 60_000, "agentStop");
@@ -261,6 +265,7 @@ const a = await runProcess("A", ["--allow-all-tools"], [
       await until(() => hooks().some((entry) => entry.event === "preToolUse"), 60_000, "preToolUse");
       await sleep(4_000);
       record.viewports.push(view());
+      record.keyAt = Date.now();
       term.write("\u0003");
     },
   },
@@ -275,6 +280,7 @@ const b = await runProcess("B", [], [
       await until(() => hooks().some((entry) => entry.event === "preToolUse"), 60_000, "preToolUse");
       await sleep(4_000);
       record.viewports.push(view());
+      record.keyAt = Date.now();
       term.write("\u001b");
     },
   },

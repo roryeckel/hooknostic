@@ -10,6 +10,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "3bf0ef6c-9eed-4dc3-880f-3c4e00650ecb",
             "permission_mode": "auto",
             "hook_event_name": "UserPromptSubmit",
@@ -20,6 +23,9 @@
         {
           "event": "Stop",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "3bf0ef6c-9eed-4dc3-880f-3c4e00650ecb",
             "permission_mode": "auto",
             "effort": {
@@ -47,6 +53,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "35ea0c71-76eb-40b4-8af4-489e3ece4dcd",
             "permission_mode": "auto",
             "hook_event_name": "UserPromptSubmit",
@@ -57,6 +66,9 @@
         {
           "event": "Interrupt",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "35ea0c71-76eb-40b4-8af4-489e3ece4dcd",
             "permission_mode": "auto",
             "effort": {
@@ -73,7 +85,8 @@
         }
       ],
       "heldRequest": {
-        "heldMs": 2161
+        "holdMs": 2161,
+        "keyToCloseMs": null
       },
       "noticeOnScreen": false,
       "noticeInRequests": false,
@@ -89,6 +102,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "99bd123e-68ea-4a53-bbae-2e8d53aa9b3f",
             "permission_mode": "auto",
             "hook_event_name": "UserPromptSubmit",
@@ -99,6 +115,9 @@
         {
           "event": "Interrupt",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "99bd123e-68ea-4a53-bbae-2e8d53aa9b3f",
             "permission_mode": "auto",
             "effort": {
@@ -115,7 +134,8 @@
         }
       ],
       "heldRequest": {
-        "heldMs": 2037
+        "holdMs": 2037,
+        "keyToCloseMs": null
       },
       "noticeOnScreen": false,
       "noticeInRequests": false,
@@ -131,6 +151,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "791c8da2-38f5-4065-8173-1ac1aec37648",
             "permission_mode": "auto",
             "hook_event_name": "UserPromptSubmit",
@@ -141,6 +164,9 @@
         {
           "event": "PreToolUse",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "791c8da2-38f5-4065-8173-1ac1aec37648",
             "permission_mode": "auto",
             "effort": {
@@ -159,6 +185,9 @@
         {
           "event": "Interrupt",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "791c8da2-38f5-4065-8173-1ac1aec37648",
             "permission_mode": "auto",
             "effort": {
@@ -187,6 +216,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "45acf7c6-dcc1-4f30-bb75-0fb40967ae47",
             "permission_mode": "auto",
             "hook_event_name": "UserPromptSubmit",
@@ -197,6 +229,9 @@
         {
           "event": "Stop",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "45acf7c6-dcc1-4f30-bb75-0fb40967ae47",
             "permission_mode": "auto",
             "effort": {
@@ -213,6 +248,9 @@
         {
           "event": "SessionEnd",
           "payload": {
+            "session_id": "c05751ee-06a0-4acd-a7d9-f78d3273c758",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-A\\c05751ee-06a0-4acd-a7d9-f78d3273c758.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\A",
             "prompt_id": "45acf7c6-dcc1-4f30-bb75-0fb40967ae47",
             "hook_event_name": "SessionEnd",
             "reason": "prompt_input_exit"
@@ -238,6 +276,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "6455c6b4-0cc6-4f36-a470-0a554c2dc305",
             "permission_mode": "default",
             "hook_event_name": "UserPromptSubmit",
@@ -248,6 +289,9 @@
         {
           "event": "Stop",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "6455c6b4-0cc6-4f36-a470-0a554c2dc305",
             "permission_mode": "default",
             "effort": {
@@ -275,6 +319,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
             "permission_mode": "default",
             "hook_event_name": "UserPromptSubmit",
@@ -285,6 +332,9 @@
         {
           "event": "PreToolUse",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
             "permission_mode": "default",
             "effort": {
@@ -303,6 +353,9 @@
         {
           "event": "PermissionRequest",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
             "permission_mode": "default",
             "effort": {
@@ -333,6 +386,9 @@
         {
           "event": "Interrupt",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
             "permission_mode": "default",
             "effort": {
@@ -362,6 +418,9 @@
         {
           "event": "UserPromptSubmit",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
             "permission_mode": "default",
             "hook_event_name": "UserPromptSubmit",
@@ -372,6 +431,9 @@
         {
           "event": "PreToolUse",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
             "permission_mode": "default",
             "effort": {
@@ -390,6 +452,9 @@
         {
           "event": "PermissionRequest",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
             "permission_mode": "default",
             "effort": {
@@ -429,6 +494,9 @@
         {
           "event": "Interrupt",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
             "permission_mode": "default",
             "effort": {
@@ -445,6 +513,9 @@
         {
           "event": "SessionEnd",
           "payload": {
+            "session_id": "966219bc-24ce-4ed0-bd12-c3d18fbee80a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B-config\\projects\\C--Users-user-AppData-Local-Temp-hkn-interrupt-claude-QUzUm9-B\\966219bc-24ce-4ed0-bd12-c3d18fbee80a.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-claude-QUzUm9\\B",
             "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
             "hook_event_name": "SessionEnd",
             "reason": "prompt_input_exit"

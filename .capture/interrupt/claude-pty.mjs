@@ -229,6 +229,7 @@ async function runProcess(root, label, extraArgs, cases) {
       case: record.case,
       ...(record.error ? { error: record.error } : {}),
       held: proxy.held.find((entry) => entry.case === record.case) ?? null,
+      keyAt: record.keyAt ?? null,
       hooks: hooks.map(({ t, event, received, replied }) => ({ t, event, received, replied })),
       noticeOnScreen: compact(shown).includes(NOTICE),
       noticeInRequests: JSON.stringify(requests).includes(NOTICE),

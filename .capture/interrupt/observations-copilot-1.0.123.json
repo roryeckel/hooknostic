@@ -10,7 +10,9 @@
         {
           "event": "sessionStart",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799670496,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "source": "new",
             "initialPrompt": "Reply with the single word ready."
           },
@@ -19,7 +21,9 @@
         {
           "event": "userPromptSubmitted",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799670563,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "prompt": "Reply with the single word ready."
           },
           "replied": null
@@ -27,7 +31,10 @@
         {
           "event": "agentStop",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799670999,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
+            "transcriptPath": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\copilot-home\\session-state\\c5b379bb-738d-4380-b0cf-9359802ef1a9\\events.jsonl",
             "stopReason": "end_turn",
             "stop_hook_active": false
           },
@@ -35,8 +42,8 @@
         }
       ],
       "screen": [
-        "<path> [⎇ master%]                                        Run on: This computer ctrl+e change environment",
-        "<path> [⎇ master%]                                                           Session: credits unavailable"
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project [⎇ master%]                                        Run on: This computer ctrl+e change environment",
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project [⎇ master%]                                                           Session: credits unavailable"
       ]
     },
     {
@@ -46,17 +53,20 @@
         {
           "event": "userPromptSubmitted",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799678621,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "prompt": "HKN-HOLD-pending-ctrlc Reply with the single word ready."
           },
           "replied": null
         }
       ],
       "heldRequest": {
-        "heldMs": 2039
+        "holdMs": 2039,
+        "keyToCloseMs": null
       },
       "screen": [
-        "<path> [⎇ master%]                                                           Session: credits unavailable",
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project [⎇ master%]                                                           Session: credits unavailable",
         "○ Working ctrl+c interrupt                                                                                                                 hooknostic-playback",
         "● Operation cancelled by user"
       ]
@@ -68,7 +78,9 @@
         {
           "event": "userPromptSubmitted",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799688123,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "prompt": "HKN-TOOL-tool-ctrlc Use the shell tool once to wait."
           },
           "replied": null
@@ -76,7 +88,9 @@
         {
           "event": "preToolUse",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799688368,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "toolCallId": "call_playback",
             "toolName": "powershell",
             "toolArgs": {
@@ -90,7 +104,9 @@
           "event": "permissionRequest",
           "payload": {
             "hookName": "permissionRequest",
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799688875,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "toolName": "powershell",
             "toolInput": {
               "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
@@ -102,7 +118,7 @@
       ],
       "screen": [
         "● Operation cancelled by user",
-        "<path> [⎇ master%]                                                           Session: credits unavailable",
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project [⎇ master%]                                                           Session: credits unavailable",
         "○ Working · 139 B ctrl+c interrupt                                                                                                         hooknostic-playback",
         "- Wait · cancelled"
       ]
@@ -114,7 +130,9 @@
         {
           "event": "userPromptSubmitted",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799699742,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "prompt": "Reply with the single word ready."
           },
           "replied": null
@@ -122,7 +140,10 @@
         {
           "event": "agentStop",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799700073,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
+            "transcriptPath": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\copilot-home\\session-state\\c5b379bb-738d-4380-b0cf-9359802ef1a9\\events.jsonl",
             "stopReason": "end_turn",
             "stop_hook_active": false
           },
@@ -131,7 +152,9 @@
         {
           "event": "sessionEnd",
           "payload": {
+            "sessionId": "c5b379bb-738d-4380-b0cf-9359802ef1a9",
             "timestamp": 1796799708091,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project",
             "reason": "user_exit"
           },
           "replied": null
@@ -140,7 +163,7 @@
       "screen": [
         "● Operation cancelled by user",
         "- Wait · cancelled",
-        "<path> [⎇ master%]                                                           Session: credits unavailable"
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-A-qsNA3w\\project [⎇ master%]                                                           Session: credits unavailable"
       ],
       "modelToldOnNextTurn": []
     },
@@ -151,7 +174,9 @@
         {
           "event": "sessionStart",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799727634,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "source": "new",
             "initialPrompt": "Reply with the single word ready."
           },
@@ -160,7 +185,9 @@
         {
           "event": "userPromptSubmitted",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799727691,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "prompt": "Reply with the single word ready."
           },
           "replied": null
@@ -168,7 +195,10 @@
         {
           "event": "agentStop",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799727888,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
+            "transcriptPath": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\copilot-home\\session-state\\c1d52f34-3e76-432b-8174-f761be7406b3\\events.jsonl",
             "stopReason": "end_turn",
             "stop_hook_active": false
           },
@@ -176,8 +206,8 @@
         }
       ],
       "screen": [
-        "<path> [⎇ master%]                                        Run on: This computer ctrl+e change environment",
-        "<path> [⎇ master%]                                                           Session: credits unavailable"
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project [⎇ master%]                                        Run on: This computer ctrl+e change environment",
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project [⎇ master%]                                                           Session: credits unavailable"
       ]
     },
     {
@@ -187,7 +217,9 @@
         {
           "event": "userPromptSubmitted",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799735218,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "prompt": "HKN-TOOL-approval-esc Use the shell tool once to wait."
           },
           "replied": null
@@ -195,7 +227,9 @@
         {
           "event": "preToolUse",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799735382,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "toolCallId": "call_playback",
             "toolName": "powershell",
             "toolArgs": {
@@ -209,7 +243,9 @@
           "event": "permissionRequest",
           "payload": {
             "hookName": "permissionRequest",
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799735681,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "toolName": "powershell",
             "toolInput": {
               "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
@@ -221,7 +257,9 @@
         {
           "event": "Notification",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799735824,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "message": "Run command: node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
             "title": "Permission needed",
             "hook_event_name": "Notification",
@@ -232,19 +270,21 @@
         {
           "event": "sessionEnd",
           "payload": {
+            "sessionId": "c1d52f34-3e76-432b-8174-f761be7406b3",
             "timestamp": 1796799747190,
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project",
             "reason": "user_exit"
           },
           "replied": null
         }
       ],
       "screen": [
-        "<path> [⎇ master%]                                                           Session: credits unavailable",
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project [⎇ master%]                                                           Session: credits unavailable",
         "│ ↑/↓ to navigate · enter to select · esc to cancel                                                                                                            │",
         "✗ Shell Wait Operation aborted by user",
         "└ - Confirmation cancelled for shell command (node)",
         "● Operation cancelled by user",
-        "<path> [⎇ master%]                                                           Session: credits unavailable"
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-copilot-B-zvPWIZ\\project [⎇ master%]                                                           Session: credits unavailable"
       ]
     }
   ]

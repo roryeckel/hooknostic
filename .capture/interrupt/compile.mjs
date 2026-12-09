@@ -1,22 +1,37 @@
 #!/usr/bin/env node
 // Reduce captured/<harness>/<version>/summary.json to observations-<harness>-<version>.json:
-// per case, the hooks that ran with their payloads (cwd, transcript and session
-// paths dropped), how long the held model request stayed open after the key,
-// whether the interrupt hook's notice was seen, the interrupt lines on screen,
-// and what the next request told the model.
+// per case, the hooks that ran with their full payloads (paths kept, with the
+// account name redacted to `user`, as in fixtures/), the held model request's
+// timings, whether the interrupt hook's notice was seen, the interrupt lines on
+// screen, and what the next request told the model.
 //
 //   node .capture/interrupt/compile.mjs
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const CAPTURED = join(HERE, "captured");
-const PATHS = /[A-Z]:\\[^\s"']*|~\\[^\s"']*/g;
-const redact = (text) => String(text).replace(PATHS, "<path>");
-const DROP = new Set(["cwd", "transcript_path", "transcriptPath", "session_id", "sessionId", "agent_transcript_path"]);
-const payload = (received) =>
-  Object.fromEntries(Object.entries(received ?? {}).filter(([key]) => !DROP.has(key)).map(([key, value]) => [key, typeof value === "string" ? redact(value) : value]));
+/** The account segment of a Windows home path, raw or JSON-escaped. */
+const ACCOUNT = /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))[^\\/"'\s]+/g;
+/**
+ * The account name in any other spelling, such as Claude's project slug
+ * (`C--Users-<name>-AppData-...`). Every capture here ran as this account.
+ */
+const name = userInfo().username;
+const NAME = name.length >= 3 ? new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+const redact = (text) => {
+  const pathRedacted = String(text).replace(ACCOUNT, "$1user");
+  return NAME ? pathRedacted.replace(NAME, "user") : pathRedacted;
+};
+const redactDeep = (value) => {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map(redactDeep);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, redactDeep(member)]));
+  return value;
+};
+const payload = (received) => redactDeep(received ?? {});
 const screenLines = (viewports) =>
   [...new Set((viewports ?? []).flatMap((text) => text.split("\n")))]
     .map((line) => line.trim())
@@ -37,9 +52,14 @@ function interruptionNotes(messages) {
 }
 
 function compileCase(entry, harness) {
+  // holdMs: from the proxy holding the request to the harness closing it, which
+  // includes the drive's own wait before the key. keyToCloseMs: from the key to
+  // the close, only where the drive recorded when it sent the key.
+  const closed = entry.held?.clientClosedAt ?? null;
   const held = entry.held
     ? {
-        heldMs: entry.held.clientClosedAt ? entry.held.clientClosedAt - entry.held.heldAt : null,
+        holdMs: closed === null ? null : closed - entry.held.heldAt,
+        keyToCloseMs: closed !== null && typeof entry.keyAt === "number" ? closed - entry.keyAt : null,
       }
     : null;
   return {
@@ -62,7 +82,8 @@ for (const harness of readdirSync(CAPTURED)) {
     if (!existsSync(path)) continue;
     const summary = JSON.parse(readFileSync(path, "utf8"));
     const cases = summary.cases ?? summary.processes.flatMap((p) => p.cases.map((c) => ({ ...c, process: p.process })));
-    const clean = version.replace(/\.$/, "");
+    // A captured directory named before copilot-pty.mjs normalized its version.
+    const clean = version.replace(/[^0-9.]+$|\.+$/g, "");
     const out = { harness, version: clean, notice: summary.notice ?? null, cases: cases.map((entry) => compileCase(entry, harness)) };
     writeFileSync(join(HERE, `observations-${harness}-${clean}.json`), JSON.stringify(out, null, 2) + "\n");
     console.log(`${harness} ${clean}: ${out.cases.length} cases`);
