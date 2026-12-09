@@ -1087,9 +1087,12 @@ the background instead of being killed. What does `execute.after`, and so
 
 **Method.** `drive.mjs shell-background` (`run --standalone`, generated
 project wiring) scripts two shell calls: one whose command writes
-`timeout-finished.txt` after 4 s, given `timeout: 1000`, and one whose command
-writes `background-finished.txt` after 2 s, given `background: true`, both
-arguments the advertised shell schema lists (on 2.0.17 too). Windows 11,
+`timeout-finished.txt` after 12 s, given `timeout: 1000`, and one whose
+command writes `background-finished.txt` after 3 s, given `background: true`,
+both arguments the advertised shell schema lists (on 2.0.17 too). The
+captures below ran with 4 s and 2 s; the playback drive now spaces the two
+results about 8 s apart (constructed timing), so each starts an execution of
+its own instead of possibly being steered into the other's. Windows 11,
 2.0.17, 2.3.0, 2.3.1 and 2.4.6, isolated state, loopback model.
 
 **Observed.**
@@ -1115,7 +1118,14 @@ output reaches no tool hook; `tool.after.observe`, `turn.stop.observe` and the
 `shell-background/inbox-<version>.json` (2.0.17's run was not promoted).
 The playback test "reports a backgrounded shell command's launch notice"
 asserts the table for the build under test, with the 2.3.1 and 2.3.0
-thresholds read from their validation records. Not probed: a backgrounded
+thresholds read from their validation records. It reads the portable
+`tool.after` output from the generated hooks' trace (now recorded), requires
+it to equal the content the model got and to name the launched shell id, and
+follows each result from its inbox item, by that shell id, to the execution
+it started and that execution's `turn.stop`, which must carry no turn id,
+while the prompt's own execution stops with the prompt's id. A decoder
+reporting `result.output` instead, and a shim keeping the prompt's id
+pending past its execution, each failed it on 2.4.6. Not probed: a backgrounded
 command that fails, and the TUI.
 
 ## Compaction on 2.4.6 (2026-12-08)
