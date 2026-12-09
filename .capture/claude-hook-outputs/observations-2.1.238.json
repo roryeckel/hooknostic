@@ -54,6 +54,27 @@
         },
         "exit": 0
       },
+      "bash-no-interrupted": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-3a7335b3",
+            "stderr": ""
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
       "bash-original": {
         "tool": "Bash",
         "emitted": null,
@@ -143,7 +164,7 @@
         "emitted": {
           "hookEventName": "PostToolUse",
           "updatedToolOutput": {
-            "stdout": "HKN-REPLACED-278e8a80"
+            "stdout": "HKN-REPLACED-6df94a4c"
           }
         },
         "modelSaw": {
@@ -151,6 +172,10 @@
           "original": true,
           "toolResult": "hkn-original-output",
           "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
         },
         "exit": 0
       },

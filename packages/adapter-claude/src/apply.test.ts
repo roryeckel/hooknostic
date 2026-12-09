@@ -408,6 +408,32 @@ describe("applyClaude", () => {
       );
     });
 
+    it("refuses a Bash object Claude ignores and passes one it takes", async () => {
+      // Bash's output schema (2.1.238 and 2.1.337) requires stdout and stderr
+      // strings and an interrupted boolean; every shape below that lacks them
+      // left the original in front of the model (.capture/claude-hook-outputs).
+      const bash = loadFixture("claude", "2.1", "post-tool-bash.input.json");
+      for (const ignored of [
+        { stdout: "x" },
+        { stdout: "x", stderr: "" },
+        { text: "x" },
+        { stdout: "x", stderr: "", interrupted: false, isImage: "no" },
+      ]) {
+        const native = await replace(ignored, bash);
+        expect(native.body, JSON.stringify(ignored)).toBeUndefined();
+        expect(native.stderr).toMatch(/stdout and stderr strings and an interrupted boolean/);
+      }
+      for (const taken of [
+        { stdout: "x", stderr: "", interrupted: false },
+        { stdout: "x", stderr: "", interrupted: true, isImage: false, noOutputExpected: false },
+      ]) {
+        const native = await replace(taken, bash);
+        expect(
+          (native.body as { hookSpecificOutput: Record<string, unknown> }).hookSpecificOutput["updatedToolOutput"],
+        ).toEqual(taken);
+      }
+    });
+
     it("passes an object through for a built-in tool: it is the author's native shape", async () => {
       const shaped = { stdout: "x", stderr: "", interrupted: false, isImage: false };
       const native = await replace(shaped, loadFixture("claude", "2.1", "post-tool-bash.input.json"));

@@ -7960,6 +7960,9 @@ var STRING_SHAPES = {
     return response["type"] === "text" && isPlainObject4(file) && typeof file["content"] === "string" ? { ...response, file: { ...file, content: text } } : void 0;
   }
 };
+function isBashResult(value) {
+  return typeof value["stdout"] === "string" && typeof value["stderr"] === "string" && typeof value["interrupted"] === "boolean" && (value["isImage"] === void 0 || typeof value["isImage"] === "boolean");
+}
 function encodeClaudeToolOutput(nativeEvent, value) {
   const payload = isPlainObject4(nativeEvent) ? nativeEvent : {};
   const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
@@ -7967,7 +7970,14 @@ function encodeClaudeToolOutput(nativeEvent, value) {
     if (typeof value === "string" || isTextBlocks(value)) return { output: value };
     return { output: JSON.stringify(value) ?? "" };
   }
-  if (isPlainObject4(value)) return { output: value };
+  if (isPlainObject4(value)) {
+    if (tool === "Bash" && !isBashResult(value)) {
+      return {
+        undeliverable: "Claude Code takes a Bash replacement object only with stdout and stderr strings and an interrupted boolean (isImage optional), which this one is not; it was not sent, so the original output reaches the model"
+      };
+    }
+    return { output: value };
+  }
   const response = payload["tool_response"];
   const shaped = typeof value === "string" && isPlainObject4(response) && Object.hasOwn(STRING_SHAPES, tool) ? STRING_SHAPES[tool](response, value) : void 0;
   if (shaped !== void 0) return { output: shaped };

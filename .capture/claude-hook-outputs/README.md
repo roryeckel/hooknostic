@@ -83,6 +83,7 @@ Added 2026-12-09 (`bash-shape-no-isimage`, `bash-shape-block`,
 | Bash | `{stdout, stderr: "", interrupted: false}`, no `isImage` | replacement |
 | Bash | the four-field replacement **and** top-level `decision: "block"` with a `reason` | the replacement as the tool result, and the reason in the same request, after the hook's command line |
 | MCP tool | a string replacement **and** `decision: "block"` with a `reason` | the same: replacement and reason together |
+| Bash | `{stdout, stderr: ""}`, no `interrupted` (`bash-no-interrupted`, added later that day) | **original** |
 | MCP tool | `[{type: "text"}]`, a text block without `text` | 2.1.337: the block as given, no text; **2.1.238: the call failed**, and the model read `undefined is not an object (evaluating 'r.text.length')` as an error result |
 
 No rejection was reported anywhere: not on stderr, not in the stream-json
@@ -103,7 +104,12 @@ is the server's content-block array.
     of other blocks is encoded too: 2.1.238 failed the call on a text block
     without its text);
   - for a built-in tool an object passes through as the author's native shape,
-    which Claude checks;
+    which Claude checks, except a Bash object Claude is known to ignore (from
+    2026-12-09): both builds' Bash output schema (read from the binaries:
+    `stdout` and `stderr` required strings, `interrupted` a required boolean,
+    `isImage` an optional boolean, every other field optional) explains every
+    Bash row above, so an object without those is refused before it applies,
+    and cannot displace an earlier replacement Claude would take;
   - a string lands where a captured shape says: for Bash an allowlisted
     result, `{stdout: <string>, stderr: "", interrupted: <the original's>,
     isImage: false}` (from 2026-12-09; it first spread the original response,

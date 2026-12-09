@@ -66,6 +66,24 @@ const STRING_SHAPES: Readonly<Record<string, (response: Record<string, unknown>,
   },
 };
 
+/**
+ * A Bash result object Claude Code takes. Bash's output schema on 2.1.238 and
+ * 2.1.337 requires `stdout` and `stderr` as strings and `interrupted` as a
+ * boolean, with `isImage` an optional boolean and every other field optional.
+ * An object without them is ignored and the model reads the original:
+ * `{stdout}` alone, `{stdout, stderr}` and a foreign `{text}` all did on both
+ * builds (.capture/claude-hook-outputs). The other optional fields' types are
+ * not checked here.
+ */
+function isBashResult(value: Record<string, unknown>): boolean {
+  return (
+    typeof value["stdout"] === "string" &&
+    typeof value["stderr"] === "string" &&
+    typeof value["interrupted"] === "boolean" &&
+    (value["isImage"] === undefined || typeof value["isImage"] === "boolean")
+  );
+}
+
 export function encodeClaudeToolOutput(nativeEvent: unknown, value: unknown): ClaudeOutputEncoding {
   const payload = isPlainObject(nativeEvent) ? nativeEvent : {};
   const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
@@ -74,8 +92,18 @@ export function encodeClaudeToolOutput(nativeEvent: unknown, value: unknown): Cl
     // The text other adapters send for a non-string (Copilot, OpenCode).
     return { output: JSON.stringify(value) ?? "" };
   }
-  // The author's own native shape; Claude decides whether it matches.
-  if (isPlainObject(value)) return { output: value };
+  // The author's own native shape; Claude decides whether it matches, except
+  // where a capture shows which objects it ignores.
+  if (isPlainObject(value)) {
+    if (tool === "Bash" && !isBashResult(value)) {
+      return {
+        undeliverable:
+          "Claude Code takes a Bash replacement object only with stdout and stderr strings and an interrupted " +
+          "boolean (isImage optional), which this one is not; it was not sent, so the original output reaches the model",
+      };
+    }
+    return { output: value };
+  }
   const response = payload["tool_response"];
   const shaped =
     typeof value === "string" && isPlainObject(response) && Object.hasOwn(STRING_SHAPES, tool)

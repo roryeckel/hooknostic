@@ -74,6 +74,8 @@ const CASES = {
     answer: (n) => ({ decision: "block", reason: reasonOf(n), ...post({ updatedToolOutput: { stdout: n, stderr: "", interrupted: false, isImage: false } }) }),
   },
   "mcp-string-block": { tool: "mcp", answer: (n) => ({ decision: "block", reason: reasonOf(n), ...post({ updatedToolOutput: n }) }) },
+  // 2026-12-09, later. The schema's last required field alone: stdout and stderr, no interrupted.
+  "bash-no-interrupted": { tool: "bash", answer: (n) => post({ updatedToolOutput: { stdout: n, stderr: "" } }) },
   // A text block without its text: does the build that sizes blocks by text.length take it?
   "mcp-block-no-text": { tool: "mcp", answer: () => post({ updatedToolOutput: [{ type: "text" }] }) },
 };

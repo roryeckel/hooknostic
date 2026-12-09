@@ -162,6 +162,34 @@ describe("Claude command shim output replacements Claude cannot take", () => {
   });
 });
 
+describe("Claude command shim Bash objects Claude ignores", () => {
+  it("refuses an incomplete Bash object, so it cannot undo an earlier valid redaction", async () => {
+    // Review finding: every plain object passed as the author's native shape,
+    // so {stdout} alone replaced a valid redaction, and Claude, which ignores
+    // an object missing its schema's required fields, sent the original.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "incomplete", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput({ stdout: "leak" }); } }),
+         hook("tool.after", { id: "observe", capabilities: { "context.add": "required" },
+           async run(event) { return addContext("saw " + JSON.stringify(event.output)); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"incomplete".*stdout and stderr strings and an interrupted boolean/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: 'saw "[redacted]"',
+      updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+    });
+  });
+});
+
 describe("Claude command shim stream draining", () => {
   it("flushes a response larger than the pipe buffer before exiting", async () => {
     const result = await runShim(
