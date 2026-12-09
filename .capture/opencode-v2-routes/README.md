@@ -124,6 +124,28 @@ with a validation error.
 - **`tool.error.context.add`: not probed for a failing call**, so it is left
   as it was.
 
+## `ctx.session.form`: a user-only notice?
+
+**Question.** Can a form carry `session.start.notify`, `turn.stop.notify` or
+`agent.stop.notify`: shown to the user, kept from the model, under the TUI
+and `serve`?
+
+**Availability.** From 2.4.5; on 2.4.4 `ctx.session.form` is undefined. The
+probe created a form titled `hooknostic-form-notice` with one optional
+string field, on 2.4.6:
+
+| Scenario | What happened |
+| --- | --- |
+| `serve`, created after a succeeded execution (`route-form`) | `create` returned the form, and the bus published `form.created`. `GET /api/session/:id/form` listed it before and after the next turn. The next turn ran normally, and none of its model requests had the title or the field's label |
+| The TUI, created in the prompt hook (`route-form-tui`, screen rebuilt with `@xterm/headless`) | `form.created` was published. The TUI showed no title and no field during the turn or after it; the turn completed. Escape did nothing visible |
+
+**Outcome.** Not implemented. The model does not see a form, but the
+built-in TUI does not show one either, so it is no notice a user would see.
+Only a client that lists forms or reads `form.created` would show it.
+`session.start.notify` and `agent.stop.notify` stay unsupported, and
+`turn.stop.notify` keeps its approximate `session.synthetic` route. #67863
+also says no hook was added and `Form.ask` is not exposed.
+
 ## `experimental.idle`: `turn.stop.prevent`
 
 **Question.** Can the idle hook replace the continuation that
