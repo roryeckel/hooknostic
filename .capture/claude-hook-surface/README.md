@@ -123,6 +123,10 @@ loopback served; the ones without tools are auxiliary (session titling).
 
 On 2.1.337, in each mode where it fired, an `allow` let the command run and a
 `deny` stopped it with the hook's message as the model-visible tool result.
+The `auto` row shows only that the loopback cannot carry auto mode's
+server-side check: the call was refused before any permission decision, so the
+run says nothing about what auto mode does with a call that would prompt when
+the check is available.
 The CHANGELOG puts the change at 2.1.268; the probe saw the two ends, not the
 boundary.
 

@@ -226,7 +226,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/claude-hook-surface",
-          what: "Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk, bypassPermissions or auto (the loopback cannot carry auto mode's server-side check, so it refused the call). Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id.",
+          what: "Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions. Under auto the Bash call never reached a permission decision: auto mode's server-side check cannot pass through the loopback, so Claude refused the call first. That run does not establish what auto mode does with a call that would prompt when the check is available. Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id.",
         },
         {
           version: "2.1.337",
@@ -367,7 +367,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "permission.request.observe": {
         level: "exact",
         rationale:
-          "Fires where Claude Code would ask for permission: interactive sessions in a prompting mode, and from 2.1.268 headless -p too (CHANGELOG). On 2.1.337 -p fired it with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions; 2.1.238 never fired it in -p. It did not fire in auto mode (2.1.283 interactive, 2.1.337 -p). A call nobody answers in -p is denied.",
+          "Fires where Claude Code would ask for permission: interactive sessions in a prompting mode, and from 2.1.268 headless -p too (CHANGELOG). On 2.1.337 -p fired it with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions; 2.1.238 never fired it in -p. It did not fire in the auto-mode runs captured: on 2.1.283 interactive the call was settled without a prompt, and on 2.1.337 -p the loopback, which cannot carry auto mode's server-side check, had the call refused before any permission decision; neither establishes every auto-mode prompt. A call nobody answers in -p is denied.",
       },
       "permission.request.block": { level: "exact" },
       // No context channel on PermissionRequest → context.add unsupported.
