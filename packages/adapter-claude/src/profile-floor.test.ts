@@ -77,7 +77,11 @@ describe("the Claude exec-form floor", () => {
       expect(text, range).toContain(`"${adapter.harness.recommendedRange}" or a narrower range`);
       expect(text, range).toContain("hooknostic doctor");
     }
-    // The pointer names a heading the getting-started guide has.
+    // The pointer is an absolute link (an installed CLI has no docs/ folder)
+    // and names a heading the getting-started guide has.
+    expect(remediation(">=2.1 <3")).toMatch(
+      /https:\/\/github\.com\/roryeckel\/hooknostic\/blob\/master\/docs\/getting-started\.md#/,
+    );
     const anchor = /docs\/getting-started\.md#([\w-]+)/.exec(remediation(">=2.1 <3") ?? "")?.[1];
     const guide = readFileSync(fileURLToPath(new URL("../../../docs/getting-started.md", import.meta.url)), "utf8");
     const headings = [...guide.matchAll(/^#{1,6} (.+)$/gm)].map((match) => slug(match[1]!.trim()));

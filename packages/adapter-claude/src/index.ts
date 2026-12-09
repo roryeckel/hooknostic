@@ -50,7 +50,9 @@ export function claudeRangeRemediation(requestedRange: string): string | undefin
     `generates, so hooks built for those builds never ran there. Set this target's version to ` +
     `"${claudeHarness.recommendedRange}" or a narrower range inside it, upgrade any older Claude Code, rebuild and ` +
     `redeploy the package (or rerun hooknostic sync for project delivery), and run hooknostic doctor to check each ` +
-    `installed build: docs/getting-started.md#claude-code-before-${CLAUDE_EXEC_FORM_FLOOR.replaceAll(".", "")}.`
+    // A link, because an installed CLI has no docs/ folder.
+    `installed build: https://github.com/roryeckel/hooknostic/blob/master/docs/getting-started.md` +
+    `#claude-code-before-${CLAUDE_EXEC_FORM_FLOOR.replaceAll(".", "")}.`
   );
 }
 export { claudeAgentPluginProjector, projectAgentPluginToClaude } from "./project-agent-plugin.js";
