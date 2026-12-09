@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
@@ -833,17 +833,32 @@ export function codexPlaybackEnv(
   return { ...withoutCredentials(), ...scratchHomeEnv(options.home), CODEX_HOME: options.codexHome, ...extra };
 }
 
-/** How many levels below a skill root Codex scans (MAX_SCAN_DEPTH). */
-const CODEX_SKILL_SCAN_DEPTH = 6;
+/**
+ * How Codex walks a user or repository skill root: discover_skills
+ * (codex-rs/ext/skills/src/loader/discovery.rs) passes MAX_SCAN_DEPTH (6),
+ * MAX_SKILLS_DIRS_PER_ROOT (2,000) and MAX_SKILLS_ENTRIES_PER_ROOT (20,000) to
+ * the file system's walk: walk_via_directory_reads in
+ * codex-rs/file-system/src/lib.rs at rust-v0.148.0, and the same algorithm as
+ * sync_walk in codex-rs/exec-server/src/local_file_system.rs at rust-v0.175.0.
+ */
+const CODEX_SKILL_WALK = { maxDepth: 6, maxDirectories: 2_000, maxEntries: 20_000 } as const;
+
+/** Rust's order for the names in a directory: by their UTF-8 bytes. */
+const byUtf8 = (left: string, right: string) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 
 /**
- * The SKILL.md documents Codex lists under a user or repository skill root,
- * as canonical paths. Like Codex's own walk (codex-rs/ext/skills/src/loader,
- * rust-v0.148.0 and rust-v0.175.0) it follows directory links, junctions
- * included, skips hidden directories below the root, leaves file links out,
- * and stops six levels down. A missing root holds none. Any other error is
- * thrown: a drive that disables the account's skills must not run on a
- * partial list.
+ * The SKILL.md documents Codex lists under a user or repository skill root, as
+ * canonical paths, found by Codex's own walk (CODEX_SKILL_WALK). It is
+ * breadth-first, each directory's entries in name order. A directory is
+ * queued, and only then marked visited by its canonical path, while its
+ * parent is shallower than the depth limit, so directories down to depth six
+ * are read. The shallowest path to a linked directory is the one that reads
+ * it, and one reached too deep to queue is not marked. Directory links,
+ * junctions included, are followed; file links are left out; hidden
+ * directories are listed but not read. Past a cap Codex stops listing, and so
+ * does this; its 4 MiB response cap is not modelled. A missing root holds
+ * none. Any other error is thrown, where Codex records it and goes on: a drive
+ * that disables the account's skills must not run on a partial list.
  */
 export function codexSkillDocuments(root: string): string[] {
   try {
@@ -853,27 +868,56 @@ export function codexSkillDocuments(root: string): string[] {
     throw new Error(`Cannot read the Codex skill root ${root}: ${String(error)}`, { cause: error });
   }
   const documents = new Set<string>();
-  const walked = new Set<string>();
-  const walk = (dir: string, depth: number): void => {
-    const canonical = realpathSync.native(dir);
-    if (walked.has(canonical)) return;
-    walked.add(canonical);
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      const directory = entry.isDirectory() || (entry.isSymbolicLink() && statSync(path).isDirectory());
-      if (directory) {
-        if (!entry.name.startsWith(".") && depth + 1 < CODEX_SKILL_SCAN_DEPTH) walk(path, depth + 1);
-      } else if (entry.isFile() && entry.name === "SKILL.md") {
-        documents.add(realpathSync.native(path));
+  try {
+    const visited = new Set([realpathSync.native(root)]);
+    const queue: [directory: string, depth: number][] = [[root, 0]];
+    let directories = 1;
+    let entries = 0;
+    walk: for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      const [directory, depth] = next;
+      for (const name of readdirSync(directory).sort(byUtf8)) {
+        if (entries === CODEX_SKILL_WALK.maxEntries) break walk;
+        entries += 1;
+        const path = join(directory, name);
+        const link = lstatSync(path).isSymbolicLink();
+        const stats = statSync(path);
+        if (link && !stats.isDirectory()) continue;
+        if (stats.isFile()) {
+          if (name === "SKILL.md") documents.add(realpathSync.native(path));
+          continue;
+        }
+        if (!stats.isDirectory() || depth >= CODEX_SKILL_WALK.maxDepth || name.startsWith(".")) continue;
+        const identity = realpathSync.native(path);
+        if (visited.has(identity)) continue;
+        visited.add(identity);
+        if (directories < CODEX_SKILL_WALK.maxDirectories) {
+          directories += 1;
+          queue.push([path, depth + 1]);
+        }
       }
     }
-  };
-  try {
-    walk(root, 0);
   } catch (error) {
     throw new Error(`Cannot list the Codex skills under ${root}: ${String(error)}`, { cause: error });
   }
   return [...documents].sort();
+}
+
+/**
+ * The repository skill roots Codex lists for a session in `cwd`: .agents/skills
+ * in every directory from the project root down to `cwd`
+ * (repo_agents_skill_roots and dirs_between_project_root_and_cwd,
+ * codex-rs/ext/skills/src/host_roots.rs, rust-v0.148.0 and rust-v0.175.0), and
+ * each one's .codex/skills, a project config layer's skills.
+ */
+function codexProjectSkillRoots(projectDir: string, cwd: string): string[] {
+  const below = relative(projectDir, cwd);
+  const steps = below === "" || below.startsWith("..") || isAbsolute(below) ? [] : below.split(/[\\/]/);
+  const directories = [projectDir, ...steps.map((_, index) => join(projectDir, ...steps.slice(0, index + 1)))];
+  if (steps.length === 0 && below !== "") directories.push(cwd);
+  return directories.flatMap((directory) => [
+    join(directory, ".agents", "skills"),
+    join(directory, ".codex", "skills"),
+  ]);
 }
 
 const ACCOUNT_SKILL_RULES_BEGIN = "# >>> hooknostic: the account's own skills, disabled for this drive";
@@ -889,30 +933,33 @@ const ACCOUNT_SKILL_RULES_END = "# <<< hooknostic: the account's own skills";
  * folder, so neither a scratch home nor CODEX_HOME moves it. The rules live in
  * the config, not on the command line, which a .cmd launcher caps. Codex
  * matches a rule to a skill's canonical path, so an account skill that
- * resolves into `projectDir` would disable the project's own; the drive
- * stops instead. On other platforms Codex follows HOME, which the drive's
+ * resolves to the same SKILL.md as a skill of the project, listed from
+ * `projectDir` for a session in `cwd` (codexProjectSkillRoots), would
+ * disable the project's own; the drive stops instead, wherever that document
+ * lies. On other platforms Codex follows HOME, which the drive's
  * scratch home moves, and this writes nothing
  * (.capture/harness-playback/README.md, "Account home").
  */
 export function writeCodexAccountSkillRules(options: {
   codexHome: string;
   projectDir: string;
+  /** The session's directory, in `projectDir`; `projectDir` itself by default. */
+  cwd?: string;
   profile?: string;
   platform?: NodeJS.Platform;
 }): string[] {
   if ((options.platform ?? process.platform) !== "win32") return [];
   const root = join(options.profile ?? userInfo().homedir, ".agents", "skills");
   const documents = codexSkillDocuments(root);
-  const project = realpathSync.native(options.projectDir);
-  const inProject = documents.filter((path) => {
-    const within = relative(project, path);
-    return within !== "" && !within.startsWith("..") && !isAbsolute(within);
-  });
-  if (inProject.length > 0) {
+  const project = new Set(
+    codexProjectSkillRoots(options.projectDir, options.cwd ?? options.projectDir).flatMap(codexSkillDocuments),
+  );
+  const shared = documents.filter((path) => project.has(path));
+  if (shared.length > 0) {
     throw new Error(
-      `An account skill under ${root} resolves into the project ${project}: ${inProject.join(", ")}. ` +
-        "Codex matches a skill rule to its canonical path, so disabling the account skill would disable " +
-        "the project's own. Remove that link from the account's skills, or run the lane from an account without it.",
+      `An account skill under ${root} and a project skill resolve to the same SKILL.md: ${shared.join(", ")}. ` +
+        "Codex matches a skill rule to its canonical path, so the rule disabling the account skill would disable " +
+        "the project's too. Remove that link from the account's skills, or run the lane from an account without it.",
     );
   }
   mkdirSync(options.codexHome, { recursive: true });

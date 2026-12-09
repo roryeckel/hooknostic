@@ -15,14 +15,19 @@
 // rules the lane writes into CODEX_HOME/config.toml (writeCodexAccountSkillRules)
 // plus 100 more that match nothing. Part two, in scratch directories only: a
 // project skill reached through a junction, disabled by a rule naming the path
-// it was found by, or its canonical one.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// it was found by, or its canonical one. Part three, in scratch directories
+// only: which skills Codex lists from a tree with skills at depth six and seven
+// below the root, a hidden directory, and two targets each linked from deep in
+// the tree and from the top, against what codexSkillDocuments predicts. A
+// project root is walked as a user root is: links followed, hidden
+// directories skipped.
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { runProcess, startModelPlayback, withoutCredentials, writeCodexAccountSkillRules } = await import(
+const { codexSkillDocuments, runProcess, startModelPlayback, withoutCredentials, writeCodexAccountSkillRules } = await import(
   "../../packages/cli/test/harness-playback.ts"
 );
 
@@ -41,7 +46,7 @@ const accountRoots = [...new Set([userInfo().homedir, homedir()])].flatMap((home
   [".agents", ".codex"].map((name) => join(home, name).replaceAll("\\", "/").toLowerCase()),
 );
 
-async function drive(name, { moved = {}, prepare = () => {} } = {}) {
+async function drive(name, { moved = {}, prepare = () => {}, check = () => "" } = {}) {
   const slug = name.replaceAll(/\W+/g, "-");
   const project = join(root, slug);
   const codexHome = join(root, `${slug}-codex-home`);
@@ -74,7 +79,8 @@ async function drive(name, { moved = {}, prepare = () => {} } = {}) {
     const mentions = accountRoots.reduce((count, path) => count + text.split(path).length - 1, 0);
     console.log(
       `${name.padEnd(34)} exit=${result.code} account skill-root mentions=${mentions} ` +
-        `project-probe=${text.includes("project-probe")} linked-probe=${text.includes("linked-probe")}`,
+        `project-probe=${text.includes("project-probe")} linked-probe=${text.includes("linked-probe")}` +
+        check(text, { project }),
     );
   } finally {
     await server.close();
@@ -90,7 +96,32 @@ const linked = ({ project }) => {
   skill(join(root, `${project.split(/[\\/]/).at(-1)}-outside`, "linked"), "linked-probe");
   symlinkSync(join(root, `${project.split(/[\\/]/).at(-1)}-outside`, "linked"), join(project, ".agents", "skills", "linked"), "junction");
 };
+const walkNames = ["walk-six", "walk-seven", "walk-hidden", "walk-target-5", "walk-nested-5", "walk-target-6", "walk-nested-6"];
+const walkTree = ({ project }) => {
+  const skills = join(project, ".agents", "skills");
+  skill(join(skills, "1", "2", "3", "4", "5", "walk-six"), "walk-six");
+  skill(join(skills, "1", "2", "3", "4", "5", "6", "walk-seven"), "walk-seven");
+  skill(join(skills, ".hidden", "walk-hidden"), "walk-hidden");
+  for (const depth of [5, 6]) {
+    const target = join(root, `walk-target-${depth}`);
+    skill(target, `walk-target-${depth}`);
+    skill(join(target, "nested"), `walk-nested-${depth}`);
+    const parent = join(skills, ...["a", "b", "c", "d", "e"].slice(0, depth - 1));
+    mkdirSync(parent, { recursive: true });
+    symlinkSync(target, join(parent, `deep-${depth}`), "junction");
+    symlinkSync(target, join(skills, `z-${depth}`), "junction");
+  }
+};
+const walkCheck = (text, { project }) => {
+  const predicted = codexSkillDocuments(join(project, ".agents", "skills"))
+    .map((path) => /^name: (.+)$/m.exec(readFileSync(path, "utf8"))?.[1])
+    .filter((name) => walkNames.includes(name))
+    .sort();
+  const listed = walkNames.filter((name) => text.includes(`${name} skill.`)).sort();
+  return `\n  listed by Codex: ${listed.join(", ")}\n  predicted:       ${predicted.join(", ")}\n  match=${listed.join() === predicted.join()}`;
+};
 try {
+  await drive("walk", { moved: homes, prepare: walkTree, check: walkCheck });
   await drive("account home");
   await drive("scratch home", { moved: homes });
   await drive("scratch home and config rules", {

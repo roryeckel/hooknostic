@@ -217,7 +217,8 @@ account home, so that a local run touches the developer's home no more than CI
 does. Codex drives also name their own `CODEX_HOME`. On Windows each `exec`
 writes a rule into that home's `config.toml` disabling each skill under the
 profile's `~/.agents/skills`, which Codex finds through the operating system
-whatever `HOME` says; it stops if one of them resolves into the project.
+whatever `HOME` says. It finds them by Codex's own walk, and stops if one of
+them is the same `SKILL.md` as a skill of the project.
 Copilot drives on Windows point `LOCALAPPDATA`, where Copilot keeps caches
 whatever `COPILOT_HOME` says, into the scratch home. OpenCode v1 drives, `serve`
 included, keep their XDG data, cache and state directories under the scratch

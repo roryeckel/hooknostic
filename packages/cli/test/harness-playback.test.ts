@@ -841,7 +841,11 @@ async function runCodexPlaybackDrive(
   // Outside the project, so Codex's own state never joins its working tree.
   const homes = await mkdtemp(join(tmpdir(), "hooknostic-codex-home-"));
   tempDirs.push(homes);
-  writeCodexAccountSkillRules({ codexHome: join(homes, "codex-home"), projectDir: build.artifactDir });
+  writeCodexAccountSkillRules({
+    codexHome: join(homes, "codex-home"),
+    projectDir: build.artifactDir,
+    cwd: options.harnessCwd ?? build.artifactDir,
+  });
   const result = await runProcess(
     "codex",
     [
@@ -1792,9 +1796,8 @@ describe("harness process environment", () => {
       await skill(join(skills, "one"), "one");
       await skill(join(skills, "group", "two"), "two");
       await writeFile(join(skills, "one", "notes.md"), "not a skill");
-      // Skipped as Codex skips them: a hidden directory, and anything past six levels.
+      // Skipped as Codex skips it: a hidden directory.
       await skill(join(skills, ".hidden", "three"), "three");
-      await skill(join(skills, "a", "b", "c", "d", "e", "deep"), "deep");
       // Followed as Codex follows it, and named by its canonical path.
       await skill(join(root, "elsewhere", "linked"), "linked");
       symlinkSync(join(root, "elsewhere", "linked"), join(skills, "linked"), "junction");
@@ -1835,6 +1838,112 @@ describe("harness process environment", () => {
       await expect(access(join(elsewhere, "config.toml"))).rejects.toMatchObject({ code: "ENOENT" });
     });
 
+    it("reads skill directories down to Codex's depth limit, and no further", async () => {
+      const root = home("depth");
+      const skills = join(root, "profile", ".agents", "skills");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      // Codex reads every directory down to depth six below the root: a
+      // SKILL.md in the sixth level is listed, one in the seventh is not.
+      await skill(join(skills, "1", "2", "3", "4", "5", "six"), "six");
+      await skill(join(skills, "1", "2", "3", "4", "5", "6", "seven"), "seven");
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "codex-home"),
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform,
+        }),
+      ).toEqual([realpathSync.native(join(skills, "1", "2", "3", "4", "5", "six", "SKILL.md"))]);
+    });
+
+    it("scans a linked directory from its shallowest alias, as Codex's breadth-first walk does", async () => {
+      const root = home("aliases");
+      const skills = join(root, "profile", ".agents", "skills");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      // Two targets, each linked from deep in the tree, at depth five and at
+      // depth six, and from the top. A walk that reaches a target first through
+      // its deep alias cannot read its nested skill there, and must not then
+      // skip the shallow alias, from which Codex reads it.
+      const expected: string[] = [];
+      for (const depth of [5, 6]) {
+        const target = join(root, `target-${depth}`);
+        await skill(target, `target-${depth}`);
+        await skill(join(target, "nested"), `nested-${depth}`);
+        const parent = join(skills, ...["a", "b", "c", "d", "e"].slice(0, depth - 1));
+        await mkdir(parent, { recursive: true });
+        symlinkSync(target, join(parent, `deep-${depth}`), "junction");
+        symlinkSync(target, join(skills, `z-${depth}`), "junction");
+        expected.push(
+          realpathSync.native(join(target, "SKILL.md")),
+          realpathSync.native(join(target, "nested", "SKILL.md")),
+        );
+      }
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "codex-home"),
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform,
+        }),
+      ).toEqual(expected.sort());
+    });
+
+    it("stops a drive when an account skill and a project skill resolve to the same document anywhere", async () => {
+      const root = home("shared-document");
+      const project = join(root, "project");
+      const account = join(root, "profile", ".agents", "skills");
+      await mkdir(account, { recursive: true });
+      // An account junction and a project junction to one SKILL.md outside the
+      // project: a rule for the account's would disable the project's.
+      await skill(join(root, "outside", "shared"), "shared");
+      await mkdir(join(project, ".agents", "skills"), { recursive: true });
+      symlinkSync(join(root, "outside", "shared"), join(project, ".agents", "skills", "shared"), "junction");
+      symlinkSync(join(root, "outside", "shared"), join(account, "shared-link"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-a"),
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
+
+      // A repository skill root between the project root and the working
+      // directory counts too, as Codex lists one from each of them.
+      const other = join(root, "other");
+      const otherAccount = join(other, "profile", ".agents", "skills");
+      const otherProject = join(other, "project");
+      await skill(join(other, "outside", "nested"), "nested");
+      await mkdir(join(otherProject, "sub", ".agents", "skills"), { recursive: true });
+      await mkdir(otherAccount, { recursive: true });
+      symlinkSync(
+        join(other, "outside", "nested"),
+        join(otherProject, "sub", ".agents", "skills", "nested"),
+        "junction",
+      );
+      symlinkSync(join(other, "outside", "nested"), join(otherAccount, "nested-link"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(other, "home-a"),
+          projectDir: otherProject,
+          cwd: join(otherProject, "sub"),
+          profile: join(other, "profile"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
+      // From the project root alone that skill is not listed, so its rule disables nothing there.
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(other, "home-b"),
+          projectDir: otherProject,
+          profile: join(other, "profile"),
+          platform,
+        }),
+      ).toEqual([realpathSync.native(join(other, "outside", "nested", "SKILL.md"))]);
+    });
+
     it("treats only a missing skill root as empty", async () => {
       const root = home("errors");
       const project = join(root, "project");
@@ -1861,7 +1970,7 @@ describe("harness process environment", () => {
       ).toThrow(/Cannot list the Codex skills under/);
     });
 
-    it("stops a drive whose account skill resolves into the project, and leaves a same-named one alone", async () => {
+    it("stops a drive whose account skill is a project skill, and leaves a same-named one alone", async () => {
       const root = home("ambiguous");
       const project = join(root, "project");
       await skill(join(project, ".agents", "skills", "shared"), "shared");
@@ -1877,7 +1986,7 @@ describe("harness process environment", () => {
           profile: join(root, "linked"),
           platform,
         }),
-      ).toThrow(/resolves into the project/);
+      ).toThrow(/resolve to the same SKILL\.md/);
       // A distinct account skill of the same name is disabled by its own path.
       const distinct = join(root, "distinct", ".agents", "skills");
       await skill(join(distinct, "shared"), "shared");

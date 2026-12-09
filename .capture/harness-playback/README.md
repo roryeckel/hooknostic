@@ -615,3 +615,70 @@ distinct account skill of the same name is disabled by its own path.
 - no refusal for links into the project;
 - directory links not followed;
 - hidden directories walked.
+
+### Third pass: Codex's walk, and overlaps with project skills (Windows, 2026-12-09)
+
+Review found two defects in the second pass's rules, and reproduced both.
+
+- **Depth and order.** The scan was depth-first and stopped a level short: it
+  read directories down to depth five, where Codex reads down to depth six. It
+  also marked a linked directory visited when it reached it, even where that
+  was too deep to read the directory's children. A shallower link to the same
+  directory was then skipped, along with the skills below it.
+- **Overlaps outside the project.** The refusal checked whether an account
+  skill's canonical document lay inside the project. When an account junction
+  and a project junction both lead to one `SKILL.md` outside the project, the
+  writer emitted a rule that disabled both.
+
+The scan is now a port of Codex's own walk, and the comment above
+`codexSkillDocuments` cites it:
+
+- `discover_skills` (`codex-rs/ext/skills/src/loader/discovery.rs`) passes
+  `MAX_SCAN_DEPTH` (6), `MAX_SKILLS_DIRS_PER_ROOT` (2,000) and
+  `MAX_SKILLS_ENTRIES_PER_ROOT` (20,000) to the file system's walk.
+- That walk is `walk_via_directory_reads` (`codex-rs/file-system/src/lib.rs`)
+  at rust-v0.148.0, and the same algorithm as `sync_walk`
+  (`codex-rs/exec-server/src/local_file_system.rs`) at rust-v0.175.0.
+
+The walk is breadth-first, with each directory's entries in name order. A
+directory is queued, and only then marked visited by its canonical path,
+while its parent is shallower than the depth limit. So directories down to
+depth six are read, and the shallowest link to a directory is the one that
+reads it. Codex's 4 MiB response cap is not modelled.
+
+The refusal now compares documents. It walks the project's skill roots the
+same way: `.agents/skills` in each directory from the project root down to
+the session's directory (`repo_agents_skill_roots` in
+`codex-rs/ext/skills/src/host_roots.rs`, both tags), and each one's
+`.codex/skills`. Any document that the account and the project share stops
+the drive, wherever it lies. An account skill under the project that is not
+one of its skills no longer does.
+
+Part three of [codex-account-skills.mjs](codex-account-skills.mjs) checks the
+port by effect, through a project root, which Codex walks as it walks a user
+root. The scratch tree holds:
+
+- skills at depth six and seven;
+- a skill in a hidden directory;
+- two targets, each linked at depth five or six and again from the top, each
+  with a nested skill.
+
+On 0.148.0 and 0.175.0, Codex listed exactly the skills `codexSkillDocuments`
+predicts: the depth-six skill and both targets with their nested skills, but
+not the depth-seven or hidden skills.
+
+**Tests.** One test for each defect failed against the second pass's code:
+
+- the depth-six skill;
+- the aliases, which fail on the old scan and on a depth-first scan with only
+  the depth fixed;
+- a shared document outside the project, together with a repository root
+  between the project root and the session's directory.
+
+**Mutants.** Each of these failed its own test, and each was restored:
+
+- the depth limit one level short;
+- a depth-first walk marked when read;
+- containment in place of the overlap check;
+- the session's directory ignored;
+- hidden directories read.
