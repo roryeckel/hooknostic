@@ -3868,6 +3868,38 @@ describe("hooknostic inspect", () => {
     expect(component.err()).toContain("HN203");
   });
 
+  it("prints a stated unsupported reason for a range spanning several profiles", async () => {
+    // Copilot's recommended range spans its legacy and current profiles, and
+    // both state why the notify capabilities are unsupported.
+    const registry = defaultAdapterRegistry();
+    const copilot = registry.copilot!;
+    const range = copilot.harness.recommendedRange;
+    const { profilesUsed } = copilot.capabilities({ id: "copilot", version: range, delivery: "project", output: "." });
+    expect(profilesUsed.length, range).toBeGreaterThan(1);
+    const explained = (Object.keys(profilesUsed[0]!.matrix) as (keyof (typeof profilesUsed)[0]["matrix"])[]).filter(
+      (id) =>
+        profilesUsed.every(
+          (profile) => profile.matrix[id]?.level === "unsupported" && profile.matrix[id]?.rationale !== undefined,
+        ),
+    );
+    expect(explained.length, "a capability every Copilot profile explains as unsupported").toBeGreaterThan(0);
+    for (const capability of explained) {
+      const json = captureIO();
+      expect(await runInspect({ target: "copilot", capability, json: true, registry, io: json.io }), json.err()).toBe(
+        0,
+      );
+      const [row] = JSON.parse(json.out()).capabilities as { level: string; rationale?: string }[];
+      expect(row?.level, capability).toBe("unsupported");
+      expect(
+        profilesUsed.map((profile) => profile.matrix[capability]?.rationale),
+        capability,
+      ).toContain(row?.rationale);
+      const text = captureIO();
+      expect(await runInspect({ target: "copilot", capability, registry, io: text.io }), text.err()).toBe(0);
+      expect(text.out(), capability).toContain(row!.rationale!);
+    }
+  });
+
   it("decides whether the MCP identity applies from the family adapter it prints", async () => {
     // A family selector that declares nothing resolves to an adapter whose
     // statement is bounded; inspect must judge the range by the one it prints,
