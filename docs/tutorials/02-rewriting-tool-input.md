@@ -126,9 +126,12 @@ claude: {
 },
 ```
 
-Without that line the Claude build still succeeds, because the rewrite is optional,
-and the report records `input.replace` as unavailable there: the guard blocks and
-the rewrite is skipped. Every optional capability that *didn't* resolve gets
+With that line the report carries an HN101 (`info`) for the rewrite on Claude,
+whose rationale says how it falls short: the auto-mode refusals above, and that a
+hook selecting `Bash` by name cannot rewrite Monitor commands. Without it the
+Claude build still succeeds, because the rewrite is optional, and the report
+records `input.replace` as unavailable there (HN102): the guard blocks and the
+rewrite is skipped. Every optional capability that *didn't* resolve gets
 recorded the same way, so "which targets are actually rewriting npm to pnpm?" is a
 question the report answers — you never have to guess what degraded where.
 

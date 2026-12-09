@@ -953,6 +953,24 @@ describe("hooknostic build end-to-end", () => {
       expect(target.status).toBe("success");
     }
     expect(report.targets.claude.capabilities.unsupported).toBe(0);
+    // The example accepts Claude's approximate rewrite for an optional
+    // capability. Enabled is not exact: the build says so, with the rationale
+    // that names the auto-mode refusals and the Bash-only Monitor gap (review
+    // finding: the report counted one approximate capability and had no
+    // diagnostic for it).
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN101",
+        severity: "info",
+        target: "claude",
+        capability: "tool.before.input.replace",
+        requested: "optional",
+        support: "approximate",
+        rationale: expect.stringMatching(
+          /including documented-exempt tools[\s\S]*selecting Bash by nativeName without Monitor/,
+        ),
+      }),
+    );
 
     // Self-contained per-target outputs (design §8.4).
     const claudeRuntime = join(dir, "dist/claude/runtime/hooknostic.mjs");

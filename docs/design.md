@@ -371,6 +371,11 @@ not return, so it is a compile error rather than a silent `false`.
 | `required` | Behavior depends on the capability. | Must meet the target's compatibility policy or the target fails. |
 | `optional` | Hook can operate without it; feature-detect at runtime. | Never blocks the build; recorded as info/metadata. |
 
+Under either declaration, a capability the target supports below `exact` but within the
+floor is reported as HN101 (`info`) with the adapter's rationale: nothing short of exact
+is silent (ADR-0022). An optional capability below the floor is HN102 instead, and is
+unavailable at runtime.
+
 ```ts
 if (ctx.capabilities.has("input.replace")) {
   return replaceInput(rewritten);
