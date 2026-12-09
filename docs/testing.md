@@ -53,6 +53,13 @@ Scenarios declare the driver that produces the harness session (loopback,
 pty-approval, mcp-stdio, compaction, subagent, opencode-serve); adding a
 capability cell without a scenario fails CI.
 
+Coverage is attribution, not evidence. A scenario can cover a cell that its
+drive never asserts, or that is declared inconclusive on the harness that rates
+it. `node --experimental-strip-types scripts/audit-capability-evidence.mjs
+[--markdown <path>] [--json <path>]` reports, for every rating, which drives
+decide it on its own lane and which validation records plausibly evidence it
+(ADR-0043, proposed). It is report-only, and CI writes it to the step summary.
+
 Some capability families cannot be decided by the scheduled free lanes today,
 and their tests record exactly why:
 

@@ -172,6 +172,18 @@ jobs:
           fi
           node scripts/check-version-literals.mjs
 
+      # ADR-0043 (proposed): which capability ratings name evidence, and which
+      # rest on none. Report-only until the ADR is accepted: the script exits 0
+      # whatever it finds, and the report goes to the step summary. Its inputs
+      # are platform-independent, so one runner suffices.
+      - name: Capability evidence audit (report-only)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          node --experimental-strip-types scripts/audit-capability-evidence.mjs \
+            --markdown "$RUNNER_TEMP/capability-evidence.md" --json "$RUNNER_TEMP/capability-evidence.json"
+          cat "$RUNNER_TEMP/capability-evidence.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Committed example artifacts are reproducible
         # bash explicitly: the matrix includes windows-latest, where an
         # unshelled `run:` executes under PowerShell and the POSIX `if [ ... ]`
