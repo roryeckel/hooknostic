@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+// From which Claude Code build do exec-form hook entries (`command` plus
+// `args`, the form this adapter generates) reach their process? Observed by
+// effect, over the loopback playback model, no model spend.
+//
+// One `claude -p` run per route (project `.claude/settings.json`, and plugin
+// `hooks/hooks.json` through --plugin-dir where the build has it). Each route
+// registers, on SessionStart, UserPromptSubmit and PreToolUse, two entries:
+//   exec   { command: "node", args: [<probe>, <event>, "exec"] }
+//   shell  { command: "node \"<probe>\" <event> shell" }     (the control)
+// The probe writes markers/<event>-<form>.json with the argv it received and
+// the keys of the stdin payload. A marker for the exec entry means the args
+// reached the process; the shell marker shows hooks ran at all. The scripted
+// model makes one Bash call so PreToolUse has a call to fire on.
+//
+//   node .capture/claude-exec-form/drive.mjs --bin <claude.exe|cli.js> [--out <dir>]
+//
+// Writes <out>/<version>/<route>/ (default .capture/claude-exec-form/captured, git-ignored).
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { register } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
+const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
+const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+
+const argv = process.argv.slice(2);
+const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
+if (BIN === undefined) {
+  console.error("usage: drive.mjs --bin <claude.exe|cli.js> [--out <dir>]");
+  process.exit(2);
+}
+// Builds before the native packages ship cli.js, which runs under Node.
+const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
+const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8" }).trim().split(" ")[0];
+const HELP = execFileSync(...invoke(["--help"]), { encoding: "utf8" });
+const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/claude-exec-form/captured")), VERSION);
+const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse"];
+
+const PROBE = `import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+const [event, form] = process.argv.slice(2);
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+let keys = [];
+try { keys = Object.keys(JSON.parse(raw)).sort(); } catch {}
+const dir = join(dirname(fileURLToPath(import.meta.url)), "markers");
+mkdirSync(dir, { recursive: true });
+writeFileSync(join(dir, event + "-" + form + ".json"), JSON.stringify({ event, form, argv: process.argv.slice(2), payloadKeys: keys }));
+`;
+
+function hooksFor(probe) {
+  const posix = probe.replaceAll("\\", "/");
+  return Object.fromEntries(
+    EVENTS.map((event) => [
+      event,
+      [
+        {
+          hooks: [
+            { type: "command", command: "node", args: [probe, event, "exec"], timeout: 30 },
+            { type: "command", command: `node "${posix}" ${event} shell`, timeout: 30 },
+          ],
+        },
+      ],
+    ]),
+  );
+}
+
+function environment(configDir, baseUrl) {
+  const env = {};
+  // A drive started from inside an agent session must not look like a child of it.
+  for (const [name, value] of Object.entries(withoutCredentials())) {
+    if ((!name.startsWith("CLAUDE") || name === "CLAUDE_CODE_GIT_BASH_PATH") && name !== "AI_AGENT") env[name] = value;
+  }
+  return {
+    ...env,
+    CLAUDE_CONFIG_DIR: configDir,
+    ANTHROPIC_API_KEY: "hkn-exec-form",
+    ANTHROPIC_BASE_URL: baseUrl,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+    DISABLE_AUTOUPDATER: "1",
+    DISABLE_TELEMETRY: "1",
+  };
+}
+
+async function probeRoute(route) {
+  const root = mkdtempSync(join(tmpdir(), `hkn-exec-form-${route}-`));
+  const project = join(root, "project");
+  const configDir = join(root, "config");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(project, "README.md"), "# exec-form probe\n");
+  writeFileSync(
+    join(configDir, ".claude.json"),
+    JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hkn-exec-form"], rejected: [] } }),
+  );
+  const probeDir = join(root, "probe");
+  mkdirSync(probeDir, { recursive: true });
+  const probe = join(probeDir, "probe.mjs");
+  writeFileSync(probe, PROBE, "utf8");
+  const hooks = hooksFor(probe);
+  const extra = [];
+  if (route === "plugin") {
+    const plugin = join(root, "plugin");
+    mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
+    mkdirSync(join(plugin, "hooks"), { recursive: true });
+    writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hkn-exec-form" }));
+    writeFileSync(join(plugin, "hooks", "hooks.json"), JSON.stringify({ hooks }, null, 2));
+    extra.push("--plugin-dir", plugin);
+  } else {
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ hooks }, null, 2));
+  }
+  const playback = await startModelPlayback("anthropic-messages", "rewrite", [
+    { kind: "tool", toolName: "Bash", arguments: { command: "node -e \"process.stdout.write('ok')\"", description: "exec-form probe" } },
+    { kind: "text", text: "done" },
+  ]);
+  let result;
+  let error;
+  try {
+    result = await runProcess(
+      ...invoke([
+        "-p",
+        "Use the Bash tool once, then stop.",
+        "--model",
+        "hooknostic-playback",
+        "--dangerously-skip-permissions",
+        "--max-turns",
+        "4",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        ...extra,
+      ]),
+      { cwd: project, env: environment(configDir, playback.baseUrl), timeoutMs: 120_000 },
+    );
+  } catch (caught) {
+    error = String(caught?.message ?? caught).slice(0, 2000);
+  } finally {
+    await playback.close();
+  }
+  const markersDir = join(probeDir, "markers");
+  const markers = existsSync(markersDir)
+    ? readdirSync(markersDir)
+        .sort()
+        .map((name) => JSON.parse(readFileSync(join(markersDir, name), "utf8")))
+    : [];
+  const ran = (event, form) => markers.some((marker) => marker.event === event && marker.form === form);
+  // Claude's stream-json reports hook failures as hook_response lines on some builds.
+  const hookErrors = `${result?.stdout ?? ""}`
+    .split(/\r?\n/)
+    .filter((line) => line.includes('"hook_response"') && /stderr":"[^"]/.test(line))
+    .map((line) => /"stderr":"((?:[^"\\]|\\.){0,160})/.exec(line)?.[1] ?? "")
+    .map((text) => text.replace(/[A-Z]:\\\\[^\s"]*/g, "<path>"));
+  const summary = {
+    version: VERSION,
+    route,
+    exit: result?.code ?? null,
+    ...(error ? { error } : {}),
+    exec: Object.fromEntries(EVENTS.map((event) => [event, ran(event, "exec")])),
+    shell: Object.fromEntries(EVENTS.map((event) => [event, ran(event, "shell")])),
+    execArgv: markers.find((marker) => marker.form === "exec")?.argv.slice(1) ?? null,
+    payloadKeys: markers.find((marker) => marker.event === "PreToolUse")?.payloadKeys ?? null,
+    agentRequests: playback.requests.filter((r) => Array.isArray(r?.tools) && r.tools.length > 0).length,
+    hookErrors: [...new Set(hookErrors)].slice(0, 4),
+  };
+  const dest = join(OUT, route);
+  mkdirSync(dest, { recursive: true });
+  writeFileSync(join(dest, "stdout.txt"), result?.stdout ?? "", "utf8");
+  writeFileSync(join(dest, "stderr.txt"), result?.stderr ?? "", "utf8");
+  writeFileSync(join(dest, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  const row = (form) =>
+    EVENTS.map((event) => `${event}=${summary[form][event] ? "ran" : "-"}`).join(" ");
+  console.log(`[claude ${VERSION} ${route}] exec: ${row("exec")} | shell: ${row("shell")}${error ? " ERROR" : ""}`);
+  return summary;
+}
+
+const routes = ["project", ...(HELP.includes("--plugin-dir") ? ["plugin"] : [])];
+const results = [];
+for (const route of routes) results.push(await probeRoute(route));
+mkdirSync(OUT, { recursive: true });
+writeFileSync(join(OUT, "results.json"), JSON.stringify({ version: VERSION, pluginDirFlag: HELP.includes("--plugin-dir"), results }, null, 2) + "\n");
+if (!HELP.includes("--plugin-dir")) console.log(`[claude ${VERSION}] no --plugin-dir flag`);
