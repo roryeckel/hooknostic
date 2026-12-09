@@ -84,6 +84,7 @@ import {
 } from "node:fs";
 import { constants, hostname, tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
+import { performance } from "node:perf_hooks";
 
 const LOCK = ".dist.lock";
 const BREAK = ".dist.lock.break";
@@ -98,6 +99,8 @@ export const WAIT_ENV = "HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS";
 const DEFAULT_WAIT_SECONDS = 5 * 60;
 /** Windows reports a file whose deletion is still pending, or one another process holds, this way. */
 const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
+/** How long a transient error on a lock or break record is retried before it stands. */
+const TRANSIENT_RETRY_MS = 1000;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -247,13 +250,41 @@ const isOwner = (value) =>
   (typeof value.scope === "string" || value.scope === null) &&
   typeof value.token === "string";
 
-/** The process a lock or break file names; undefined if there is no file, null if it is not one. */
-function readOwner(path) {
+const retryUntil = () => performance.now() + TRANSIENT_RETRY_MS;
+
+/**
+ * Run `operation`, retrying it with backoff while it fails transiently
+ * (another process has the file open), until `until`, a performance.now()
+ * time. Then the error stands. Any other error stands at once.
+ */
+function retryTransient(operation, until = retryUntil()) {
+  for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
+    try {
+      return operation();
+    } catch (error) {
+      const left = until - performance.now();
+      if (!TRANSIENT.has(error.code) || left <= 0) throw error;
+      sleep(Math.min(delay, left));
+    }
+  }
+}
+
+/** Remove a lock or break record if it is there; throws if it stays busy until `until`, or cannot be removed. */
+function unlink(path, until) {
+  retryTransient(() => rmSync(path, { force: true }), until);
+}
+
+/**
+ * The process a lock or break file names: undefined if there is no file,
+ * null if it is not a record. A file that stays busy until `until` throws:
+ * busy is not absent.
+ */
+function readOwner(path, until) {
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = retryTransient(() => readFileSync(path, "utf8"), until);
   } catch (error) {
-    if (error.code === "ENOENT" || TRANSIENT.has(error.code)) return undefined;
+    if (error.code === "ENOENT") return undefined;
     throw error;
   }
   try {
@@ -264,12 +295,29 @@ function readOwner(path) {
   }
 }
 
+/** A record that could not be read because it stayed busy: it proves nothing, either way. */
+const BUSY = Symbol("busy");
+/** As readOwner, but a record that stays busy reads as BUSY. */
+function peekOwner(path, until) {
+  try {
+    return readOwner(path, until);
+  } catch (error) {
+    if (TRANSIENT.has(error.code)) return BUSY;
+    throw error;
+  }
+}
+/** Whether `owner` is a record that names a process (not absent, unreadable or busy). */
+const named = (owner) => typeof owner === "object" && owner !== null;
+
 const ownerRecord = (token) =>
   JSON.stringify({ pid: process.pid, host: hostname(), scope: lockScope(), token, since: new Date().toISOString() });
 
 /** Why a contender gave up on `path` after `waitedMs`. */
 function gaveUp(path, owner, waitedMs, code) {
   const waited = `waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer`;
+  if (owner === BUSY) {
+    return `${path} stayed busy, held open by another process (${waited}); remove it if no build is running`;
+  }
   if (owner) {
     const blind = lockScope() === null ? `; this process ${identity.problem}, so it reclaims no lock` : "";
     return `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind} (${waited}); remove it if no build is running`;
@@ -309,25 +357,36 @@ function withBreak(packageDir, lock, observed, deadline, waitLimitMs, hooks, fn)
     //    token, or none, means the owner let the break go: perhaps without
     //    removing this lock, having come for another. Then taking the lock
     //    afresh may succeed.
-    // Whatever falls short of all three returns to taking the lock.
-    const owner = readOwner(path);
-    if (owner) hooks.checkingBreak?.(owner);
-    const dead = owner ? exited(owner) : false;
-    if (readOwner(lock)?.token !== observed) return;
-    if (dead) {
-      if (readOwner(path)?.token !== owner.token) return;
-      throw new Error(
-        `${path} was left by process ${owner.pid}, which exited while it reclaimed ${lock}; remove it if no build is running`,
-      );
+    // Whatever falls short of all three returns to taking the lock. A read
+    // that stays busy proves nothing either way: wait and look again.
+    const owner = peekOwner(path);
+    if (named(owner)) hooks.checkingBreak?.(owner);
+    const dead = named(owner) && exited(owner);
+    const current = peekOwner(lock);
+    if (current !== BUSY && current?.token !== observed) return;
+    if (dead && current !== BUSY) {
+      const again = peekOwner(path);
+      if (again !== BUSY) {
+        if (again?.token !== owner.token) return;
+        throw new Error(
+          `${path} was left by process ${owner.pid}, which exited while it reclaimed ${lock}; remove it if no build is running`,
+        );
+      }
     }
     if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
     sleep(10);
   }
+  let result;
   try {
-    return fn();
-  } finally {
-    rmSync(path, { force: true });
+    result = fn();
+  } catch (error) {
+    // The reclaim's own error is the one to report. A break that cannot be
+    // removed is this live process's, and counts as dead once it exits.
+    quietly(() => unlink(path));
+    throw error;
   }
+  unlink(path);
+  return result;
 }
 
 /**
@@ -338,10 +397,12 @@ function withBreak(packageDir, lock, observed, deadline, waitLimitMs, hooks, fn)
  */
 function sweepBreak(packageDir, hooks) {
   const path = join(packageDir, BREAK);
+  // A break that stays busy throws, rather than passing for absent: the
+  // caller then gives the lock up and fails.
   const owner = readOwner(path);
-  if (!owner || !exited(owner)) return;
+  if (!named(owner) || !exited(owner)) return;
   hooks.sweeping?.(owner);
-  rmSync(path, { force: true });
+  unlink(path);
 }
 
 /**
@@ -362,21 +423,23 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
   for (;;) {
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
-    const owner = readOwner(path);
-    if (owner && exited(owner)) {
+    // A lock that stays busy is judged like a live one: wait for it.
+    const owner = peekOwner(path);
+    if (named(owner) && exited(owner)) {
       hooks.abandoned?.(owner);
       // Read again under the break: the token says whether the lock is still
       // the dead owner's. A process that has exited cannot come back, so a
-      // matching token needs no second look at its PID.
+      // matching token needs no second look at its PID. A busy read matches
+      // nothing, so nothing is removed on it.
       withBreak(packageDir, path, owner.token, deadline, waitLimitMs, hooks, () => {
         hooks.reclaiming?.(owner);
-        if (readOwner(path)?.token !== owner.token) return;
-        rmSync(path);
+        if (peekOwner(path)?.token !== owner.token) return;
+        unlink(path);
         hooks.reclaimed?.(owner);
       });
       continue;
     }
-    if (owner) hooks.wait?.(owner);
+    if (named(owner)) hooks.wait?.(owner);
     if (Date.now() > deadline) throw new Error(gaveUp(path, owner, waitLimitMs, code));
     sleep(WAIT_STEP_MS);
   }
@@ -387,7 +450,7 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     // live on, and the lock would then count as live. The sweep's error is
     // the one to report.
     quietly(() => {
-      if (readOwner(path)?.token === token) rmSync(path);
+      if (readOwner(path)?.token === token) unlink(path);
     });
     throw error;
   }
@@ -396,17 +459,21 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     path,
     token,
     held: () => readOwner(path)?.token === token,
-    /** Remove the lock; throws if it is no longer this process's. */
+    /**
+     * Remove the lock. Throws if it is no longer this process's, or if it
+     * cannot be read or removed (busy past the retries, or another error);
+     * then the release can be tried again.
+     */
     release() {
       if (released) return;
-      released = true;
       // No one removes a live owner's lock, so it should still be ours.
       if (readOwner(path)?.token !== token) {
         throw new Error(
           `${path} was removed or replaced while this process held it, so another build may have written the same dist/; build again`,
         );
       }
-      rmSync(path);
+      unlink(path);
+      released = true;
     },
   };
 }

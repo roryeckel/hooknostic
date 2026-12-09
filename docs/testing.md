@@ -254,6 +254,15 @@ A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM.
 If, at that point, its lock is gone or belongs to another process, the
 bundle fails, since another build may have written the same `dist/`.
 
+Another process may briefly hold a lock or break file open; on Windows
+this is a sharing violation. Reads and removals of these files retry such
+an error for up to a second. A file that stays busy is never taken for a
+missing one:
+
+- while waiting for a lock, it counts as held;
+- on release, sweep or cleanup, it fails the bundle, which reports the
+  error.
+
 To take over a lock whose owner has exited, a bundle briefly holds a second
 file, `.dist.lock.break`. That way, two bundles that find the same dead lock
 cannot each remove the other's new one.

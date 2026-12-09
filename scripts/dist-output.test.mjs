@@ -46,6 +46,11 @@ vi.mock("node:fs", async (importOriginal) => {
     rmSync: faulty("rmSync"),
   };
 });
+/** A rule's answer for its first `count` matching calls: `code`, then nothing. */
+function firstCalls(count, code) {
+  let left = count;
+  return () => (left-- > 0 ? code : undefined);
+}
 
 import {
   acquireLock,
@@ -968,6 +973,95 @@ describe("damaged dist/", () => {
 });
 
 describe("filesystem faults", () => {
+  const lockOf = (root) => join(root, ".dist.lock");
+  const breakOf = (root) => join(root, ".dist.lock.break");
+  /** A rule failing `operation` on `path` as `answer` says, per call. */
+  const on = (operation, path, answer) => (op, p) => (op === operation && p === path ? answer() : undefined);
+  const either =
+    (...rules) =>
+    (op, p) =>
+      rules.map((rule) => rule(op, p)).find(Boolean);
+  /** The error `fn` throws; fails if it returns. */
+  function caught(fn) {
+    try {
+      fn();
+    } catch (error) {
+      return error;
+    }
+    throw new Error("expected a throw");
+  }
+
+  it("releases a lock through brief sharing violations on its read and its removal", () => {
+    const root = scratch();
+    const lock = acquireLock(root);
+    faults.rule = either(
+      on("readFileSync", lockOf(root), firstCalls(2, "EBUSY")),
+      on("rmSync", lockOf(root), firstCalls(2, "EBUSY")),
+    );
+    lock.release();
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("reports a release that fails, busy past its bound or otherwise, and lets it be tried again", () => {
+    const root = scratch();
+    const lock = acquireLock(root);
+    // Busy throughout: reported as busy, not as a lock someone replaced.
+    faults.rule = on("readFileSync", lockOf(root), () => "EBUSY");
+    expect(caught(() => lock.release())).toMatchObject({ code: "EBUSY", path: lockOf(root) });
+    faults.rule = on("rmSync", lockOf(root), () => "EIO");
+    expect(caught(() => lock.release())).toMatchObject({ code: "EIO", path: lockOf(root) });
+    expect(holderOf(root).token).toBe(lock.token);
+    faults.rule = undefined;
+    lock.release();
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("sweeps a dead break through a brief sharing violation on its read", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" }, { file: ".dist.lock.break" });
+    faults.rule = on("readFileSync", breakOf(root), firstCalls(2, "EBUSY"));
+    const lock = acquireLock(root, { waitLimitMs: 0 });
+    expect(readdirSync(root)).toEqual([".dist.lock"]);
+    lock.release();
+  });
+
+  it("rolls back through brief sharing violations when a sweep fails, and reports the sweep's error", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" }, { file: ".dist.lock.break" });
+    faults.rule = either(
+      on("readFileSync", lockOf(root), firstCalls(2, "EBUSY")),
+      on("rmSync", lockOf(root), firstCalls(2, "EBUSY")),
+    );
+    const failing = () => {
+      throw Object.assign(new Error("injected: the sweep failed"), { code: "EIO" });
+    };
+    expect(caught(() => acquireLock(root, { waitLimitMs: 0, hooks: { sweeping: failing } }))).toMatchObject({
+      message: "injected: the sweep failed",
+    });
+    expect(readdirSync(root)).toEqual([".dist.lock.break"]);
+  });
+
+  it("removes its break through a brief sharing violation after a reclaim", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    faults.rule = on("rmSync", breakOf(root), firstCalls(2, "EBUSY"));
+    const lock = acquireLock(root, { waitLimitMs: 0 });
+    expect(readdirSync(root)).toEqual([".dist.lock"]);
+    lock.release();
+  });
+
+  it("reports a failed reclaim's own error when its break cannot be removed either", () => {
+    const logged = stderr();
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    faults.rule = either(
+      on("rmSync", lockOf(root), () => "EIO"),
+      on("rmSync", breakOf(root), () => "EIO"),
+    );
+    expect(caught(() => acquireLock(root, { waitLimitMs: 0 }))).toMatchObject({ code: "EIO", path: lockOf(root) });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining(breakOf(root)));
+  });
+
   const strays = (root) => readdirSync(root).filter((name) => name.endsWith(".tmp"));
 
   it("keeps a lock and a break it created when their temporary files cannot be removed", () => {
