@@ -113,6 +113,10 @@ states the split. When the lane verifies a build of 1.0.111 or later
 (`HOOKNOSTIC_PLAYBACK_VERSION`), one more drive builds the artifact for that
 build and requires `prompt.before` context to arrive through native
 `additionalContext`, as a system reminder; the reference build predates it.
+Every Copilot run also checks the Claude-settings exclusion (ADR-0033): in a
+project whose `.claude/settings.json` holds the entry the Claude project
+integration generates, a hand-written sibling must not run and the scripted
+shell call must not be denied, while the sibling alone must run.
 
 The loopback suite never switches to a paid model. Every declared driver
 limitation is written to the harness-watch workflow summary as an

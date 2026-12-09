@@ -214,6 +214,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: "Interactive preToolUse approval over the loopback model (interactive-approval-probe.mjs --loopback): permissionDecision ask surfaced the Hook permission request dialog; Yes was recorded approved, ran the command and the agent continued; No was denied-interactively-by-user, the command did not run and the agent made one more request with the denial; Esc recorded an abort (user_initiated) and a cancelled permission, the command did not run, and no further model request followed.",
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: 'Claude Code project hooks on Windows over the loopback model (claude-settings-probe.mjs): as on 1.0.101, shell-string entries in .claude/settings.json and settings.local.json ran, the generated command+args form did not, and exec beside command, a non-numeric timeoutSec or the generated guarded entry dropped the whole hooks field, siblings included; without the guard a PreToolUse entry failed a shell call closed ("repo settings" hook errored), with it the call ran.',
+  },
 ];
 
 /**

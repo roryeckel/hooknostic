@@ -48,6 +48,7 @@ docker run --rm ... bash /capture/linux-capture.sh
 docker run --rm ... bash /capture/workspace-probe.sh
 node .capture/copilot/installed-plugin-probe.mjs          # in the Linux container
 docker run --rm ... bash /capture/claude-settings-probe.sh
+node --experimental-strip-types .capture/copilot/claude-settings-probe.mjs [case...]   # any OS, loopback model
 node .capture/copilot/claude-tolerance-probe.mjs [claude-binary]
 docker run --rm ... bash /capture/foreign-components-probe.sh
 node .capture/copilot/probe.mjs mcp-permission
@@ -100,6 +101,10 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 - `claude-settings-probe.sh` — whether Copilot runs Claude Code's
   `.claude/settings*.json` hooks, in which entry forms, and which keys make it
   drop them (Linux container, no model needed).
+- `claude-settings-probe.mjs` — the same question on any OS against the
+  loopback model, plus the entry the Claude project integration generates
+  and a `PreToolUse` pair (guarded, unguarded) observed by effect on a
+  scripted shell call.
 - `foreign-components-probe.sh` — which of Claude's project skills and MCP
   servers Copilot loads beside its own, which file wins, and which fences it
   honours (Linux container, no model needed).
@@ -346,6 +351,7 @@ project that also targets Claude Code, **Copilot denied every shell call**.
 | Does Hooknostic's Claude entry run there? | No. Copilot runs `command` as a shell command and ignores `args`, so `{command:"node", args:[<dispatcher>]}` ran a bare `node` that read the payload as a script and exited 1. On `preToolUse` that failed closed: an allowed `echo` was refused with `Denied by preToolUse hook from "repo settings" (hook errored)`. The PascalCase tool name `Bash` matched the entry's `Bash\|PowerShell` matcher. | The entry must not reach Copilot at all. Copilot runs Hooknostic's own Copilot target from `.github/hooks`. |
 | Can a settings file opt out? | One entry with `exec` beside `command`, or a non-numeric `timeoutSec`, made Copilot drop the file's whole `hooks` field: neither that entry, a valid sibling, nor a second event ran, and nothing failed closed. No Copilot setting turns off reading Claude's settings; `disableAllHooks` would also turn off Hooknostic's Copilot hooks. | |
 | Does Claude tolerate the key? | `claude-tolerance-probe.mjs` on 2.1.238 and 2.1.306: an entry carrying either key still ran, and the same file's `env` value reached it, so the settings file was not rejected. | The Claude project integration writes `timeoutSec: "hooknostic: Claude Code only; …"` on every entry. A hand-written hook in the same `.claude/settings.json` therefore no longer runs under Copilot either. |
+| Does it still hold on 1.0.123? | Changelog 1.0.115 changed how `.claude/settings.json` hooks load. `claude-settings-probe.mjs`, a cross-platform port of the shell probe (Windows, loopback model, isolated home), repeated every case and added two. Shell-string entries in `settings.json` and `settings.local.json` ran; the generated `command`+`args` form did not run as written; `exec` beside `command`, a non-numeric `timeoutSec`, and the entry the Claude project integration generates (its real code path) each dropped the file's whole `hooks` field, a sibling on another event included. By effect on a scripted shell call: with the generated entry the call ran; with the same entry minus `timeoutSec`, Copilot denied it, `Denied by preToolUse hook from "repo settings" (hook errored)`. | The guard is still load-bearing. A Copilot playback test now builds the entry through the Claude integration and asserts both halves (a control sibling runs, and beside the guarded entry nothing runs and the shell call is not denied), so a harness-watch build that changes either fails. |
 
 ## Re-probe on 1.0.123
 

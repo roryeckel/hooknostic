@@ -27,10 +27,11 @@ import { CLAUDE_PROJECT_SKILL_TEXT } from "./skill-text.js";
  * every shell call in a project with Claude hooks was refused. Copilot
  * validates a settings file's inline hooks strictly and drops the whole
  * `hooks` field for one entry it rejects, and it rejects a non-numeric
- * `timeoutSec` (1.0.101), while Claude Code ignores the key and still runs the
- * entry with the rest of the file applied (2.1.238 and 2.1.306). Captured in
- * `.capture/copilot/README.md`. Copilot runs Hooknostic's own Copilot target
- * from `.github/hooks` instead.
+ * `timeoutSec` (1.0.101, again on 1.0.123), while Claude Code ignores the key
+ * and still runs the entry with the rest of the file applied (2.1.238 and
+ * 2.1.306). Captured in `.capture/copilot/README.md`; the Copilot playback lane
+ * checks it on every build it runs. Copilot runs Hooknostic's own Copilot
+ * target from `.github/hooks` instead.
  */
 export const COPILOT_EXCLUSION = "hooknostic: Claude Code only; GitHub Copilot CLI must not run this entry";
 

@@ -14,7 +14,7 @@ import type { IPty, spawn as ptySpawn } from "node-pty";
 import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
+import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { codexAgentPluginProjector } from "@hooknostic/adapter-codex";
 import { copilotPromptContextChannel } from "@hooknostic/adapter-copilot";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
@@ -3516,6 +3516,77 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
       `prompt.before context did not arrive as a system reminder: ${JSON.stringify(carrying.slice(0, 3), null, 2)}`,
     ).toBe(true);
   });
+
+  // Copilot also runs a repository's .claude/settings.json hooks, as shell
+  // strings that ignore `args`, so Hooknostic's Claude entry would fail closed
+  // on every shell call there. The non-numeric timeoutSec the Claude project
+  // integration writes makes Copilot drop the file's whole hooks field
+  // (.capture/copilot/README.md, ADR-0033). Both halves are pinned here, on the
+  // build under test, so a newer build that changes either fails harness-watch.
+  it.skipIf(adapter?.id !== "copilot")(
+    "keeps Hooknostic's Claude project entry from running while Copilot still reads .claude/settings.json",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-claude-settings-"));
+      tempDirs.push(dir);
+      const build = await buildPlaybackArtifact(adapter!, join(dir, "artifact"));
+      // The entry exactly as the Claude project integration writes it.
+      const manifest = {
+        path: "hooks/hooks.json",
+        contents: JSON.stringify({
+          hooks: {
+            PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: "node", timeout: 10 }] }],
+          },
+        }),
+      };
+      const generated = claudeAdapter().projectIntegration!(
+        [manifest],
+        ".hooknostic/artifacts/claude",
+        "hooknostic.config.ts",
+      ).entries.find((entry) => entry.key.join(".") === "hooks.PreToolUse")!.value;
+      // A hand-written hook in the same file, as a project's own would be.
+      const sibling = { hooks: [{ type: "command", command: "node claude-sibling.mjs" }] };
+      const run = async (name: string, hooks: Record<string, unknown>) => {
+        const project = join(dir, name);
+        await mkdir(join(project, ".claude"), { recursive: true });
+        await writeFile(
+          join(project, "claude-sibling.mjs"),
+          'import { writeFileSync } from "node:fs";\nwriteFileSync("claude-sibling-ran.txt", "ran");\n',
+        );
+        await writeFile(join(project, ".claude/settings.json"), JSON.stringify({ hooks }, null, 2));
+        execSync("git init -q", { cwd: project });
+        let contents: string[] = [];
+        await runInstalledHarness(build, "rewrite", {
+          harnessCwd: project,
+          verify: async ({ server }) => {
+            contents = requestContents(server.requests);
+          },
+        });
+        return {
+          siblingRan: await access(join(project, "claude-sibling-ran.txt")).then(
+            () => true,
+            () => false,
+          ),
+          denied: contents.filter((text) => text.includes('preToolUse hook from "repo settings"')),
+        };
+      };
+
+      const control = await run("control", { SessionStart: [sibling] });
+      expect(
+        control.siblingRan,
+        "Copilot ran no .claude/settings.json hook: the exclusion guard may no longer be needed (ADR-0033)",
+      ).toBe(true);
+      const guarded = await run("guarded", { PreToolUse: [generated], SessionStart: [sibling] });
+      expect(guarded.denied, "Copilot ran Hooknostic's Claude entry and failed the shell call closed").toEqual([]);
+      expect(
+        guarded.siblingRan,
+        "Copilot kept the settings file's hooks beside the guarded entry: the guard no longer drops them",
+      ).toBe(false);
+      // One shell call per run, and both completed: the guarded one too.
+      const completed = (await traceEvents(build.tracePath)).filter((event) => event === "tool.after");
+      expect(completed.length, "a scripted shell call did not complete").toBeGreaterThanOrEqual(2);
+    },
+    240_000,
+  );
 
   it.skipIf(adapter?.id !== "pi")(
     "replaces a codemode-nested MCP tool's output, structured content included",
