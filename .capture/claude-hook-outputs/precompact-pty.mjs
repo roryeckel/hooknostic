@@ -38,6 +38,7 @@ const VARIANTS = {
   "json-context": { answer: (n) => ({ hookSpecificOutput: { hookEventName: "PreCompact", additionalContext: `HKN-PRECOMPACT-${n}` } }) },
   "stdout-decision-block": { answer: (n) => ({ $stdout: JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` }) }) },
   "stdout-decision-block-spaced": { answer: (n) => ({ $stdout: `  \n${JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })}` }) },
+  "stdout-and-stderr": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}`, $stderr: `HKN-PRECOMPACT-STDERR-${n}` }) },
   "encoded-decision-block": { answer: async (n) => ({ $stdout: await encodedContext(JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })) }) },
   "custom-only": { answer: () => null, custom: (n) => `HKN-CUSTOM-${n}` },
   "custom-and-stdout": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }), custom: (n) => `HKN-CUSTOM-${n}` },
@@ -168,7 +169,7 @@ for (const variant of variants) {
   }
   const compactRequests = compactFrom < 0 ? [] : server.requests.slice(compactFrom);
   const pre = readLabel(r.captured, "PreCompact");
-  const needles = { hook: `HKN-PRECOMPACT-${nonce}`, custom: `HKN-CUSTOM-${nonce}` };
+  const needles = { hook: `HKN-PRECOMPACT-${nonce}`, custom: `HKN-CUSTOM-${nonce}`, stderr: `HKN-PRECOMPACT-STDERR-${nonce}` };
   const observation = {
     surface: "interactive pty",
     emitted: answer,

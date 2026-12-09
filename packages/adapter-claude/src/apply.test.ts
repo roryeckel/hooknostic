@@ -309,6 +309,46 @@ describe("applyClaude", () => {
     },
   );
 
+  it("fits PreCompact context under Claude's 10,000-character stdout cut, and says which hooks lost text", async () => {
+    // Review finding: the portable context budget (16,000) exceeds Claude's
+    // per-hook stdout cap at PreCompact, and the line breaks joining hooks and
+    // any plain-text prefix count too. Claude cuts silently for the author
+    // (from 2.1.314; earlier builds could fail the compaction on large output).
+    const native = await applyClaude(
+      result({
+        event: "context.compact.before",
+        effects: [
+          { hookId: "first", effect: { kind: "addContext", context: "a".repeat(6_000) } },
+          { hookId: "second", effect: { kind: "addContext", context: "b".repeat(3_999) } },
+          { hookId: "third", effect: { kind: "addContext", context: "c".repeat(500) } },
+        ],
+      }),
+      {},
+      INVOCATION,
+    );
+    // 6,000 + 1 + 3,999 = 10,000 exactly: "second" fits whole, "third" is cut.
+    expect(native.stdout).toHaveLength(10_000);
+    expect(native.stdout).toBe(`${"a".repeat(6_000)}\n${"b".repeat(3_999)}`);
+    expect(native.stderr).toMatch(/^hooknostic HN103 \[third\]: .*10000 characters/);
+    expect(native.stderr).not.toContain("[first]");
+    expect(native.stderr).not.toContain("[second]");
+  });
+
+  it("counts the plain-text prefix against the cut", async () => {
+    const context = `{${"x".repeat(9_990)}}`;
+    const native = await applyClaude(
+      result({
+        event: "context.compact.before",
+        effects: [{ hookId: "json", effect: { kind: "addContext", context } }],
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native.stdout).toHaveLength(10_000);
+    expect(native.stdout!.startsWith(PRECOMPACT_PLAIN_PREFIX)).toBe(true);
+    expect(native.stderr).toMatch(/^hooknostic HN103 \[json\]:/);
+  });
+
   it("lets a PreCompact block win over its context", async () => {
     const native = await applyClaude(
       result({

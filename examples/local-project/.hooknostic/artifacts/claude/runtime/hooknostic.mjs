@@ -7978,8 +7978,26 @@ var NATIVE_EVENT = {
   "turn.stop": "Stop"
 };
 var PRECOMPACT_PLAIN_PREFIX = "Compaction instructions from hooks:\n";
-function precompactInstructions(text) {
-  return /^\s*[{[]/.test(text) ? `${PRECOMPACT_PLAIN_PREFIX}${text}` : text;
+var PRECOMPACT_STDOUT_LIMIT = 1e4;
+function precompactInstructions(contributions) {
+  const joined = contributions.map((contribution) => contribution.context).join("\n");
+  const prefix = /^\s*[{[]/.test(joined) ? PRECOMPACT_PLAIN_PREFIX : "";
+  const full = `${prefix}${joined}`;
+  if (full.length <= PRECOMPACT_STDOUT_LIMIT) return { stdout: full };
+  const lastKept = full.charCodeAt(PRECOMPACT_STDOUT_LIMIT - 1);
+  const cut = lastKept >= 55296 && lastKept <= 56319 ? PRECOMPACT_STDOUT_LIMIT - 1 : PRECOMPACT_STDOUT_LIMIT;
+  const cutShort = [];
+  let start = prefix.length;
+  for (const { hookId, context } of contributions) {
+    if (start + context.length > cut) cutShort.push(hookId);
+    start += context.length + 1;
+  }
+  return {
+    stdout: full.slice(0, cut),
+    stderr: cutShort.map(
+      (hookId) => `hooknostic HN103 [${hookId}]: PreCompact context truncated: Claude Code takes at most ${PRECOMPACT_STDOUT_LIMIT} characters of compaction instructions from one hook, counting every hook's context, the line breaks between them and any plain-text prefix (${full.length} in all).`
+    ).join("\n")
+  };
 }
 function applyClaude(result, nativeEvent, _invocation) {
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
@@ -7987,7 +8005,10 @@ function applyClaude(result, nativeEvent, _invocation) {
   const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
   const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
   if (result.event === "context.compact.before" && terminal?.kind !== "block" && context.length > 0) {
-    return Promise.resolve({ exitCode: 0, stdout: precompactInstructions(context.join("\n")) });
+    const contributions = result.effects.flatMap(
+      (e) => e.effect.kind === "addContext" ? [{ hookId: e.hookId, context: e.effect.context }] : []
+    );
+    return Promise.resolve({ exitCode: 0, ...precompactInstructions(contributions) });
   }
   const body = {};
   const hookSpecificOutput = {

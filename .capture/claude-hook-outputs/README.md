@@ -160,6 +160,7 @@ loopback served show where it went.
 | stdout that parses as JSON (`{"note": …}`) | used verbatim as instructions (headless) | not run |
 | stdout `{"decision":"block","reason":…}`, bare or after whitespace (2026-12-09) | **compaction blocked**: "Compaction blocked by PreCompact hook", no compaction request, no PostCompact (headless) | **blocked**: no compaction request, no PostCompact |
 | the adapter's encoding of that text as context, prefixed `Compaction instructions from hooks:` (2026-12-09) | compacted; the text under `Additional Instructions:`; PostCompact (headless) | same |
+| stdout text, and other text on stderr, exit 0 (2026-12-09) | the stdout in the compaction request, none of the stderr (headless) | same |
 | 12,058 characters of stdout | first 10,000 kept, then `[PreCompact hook [<command>] output cut: 12058 characters is over the 10000-character limit]`; the tail absent (headless) | not observed |
 
 Headless `/compact` on 2.1.238 answered "Not enough messages to compact."
@@ -182,7 +183,14 @@ command line into the compaction request (the record replaces it with
   non-whitespace character is `{` or `[` with a plain-text line, so its stdout
   never parses as a hook object; the encoded variant above is that output.
 - The generated command answers once per event, so every portable hook's
-  context shares one 10,000-character budget.
+  context shares one 10,000-character budget, below the portable 16,000.
+  From 2026-12-09 the adapter cuts the joined stdout to 10,000 itself,
+  counting the line breaks between hooks and any plain-text prefix, and
+  writes one HN103 line to stderr per hook whose context did not fit; stderr
+  stays out of the compaction request (the row above). The rating stays
+  `exact`, with the clip reported rather than left to Claude's marker, which
+  older builds lacked: before 2.1.314 large output could fail the compaction
+  (CHANGELOG).
 
 ## 3. SessionEnd budget for a package-delivered hook
 

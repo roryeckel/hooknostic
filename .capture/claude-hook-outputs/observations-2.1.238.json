@@ -772,6 +772,50 @@
           "custom": []
         }
       },
+      "stdout-and-stderr": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "HKN-PRECOMPACT-a16edf7f",
+          "$stderr": "HKN-PRECOMPACT-STDERR-a16edf7f"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": [],
+          "stderr": []
+        }
+      },
       "stdout-decision-block": {
         "surface": "interactive pty",
         "emitted": {

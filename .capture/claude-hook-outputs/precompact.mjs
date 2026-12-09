@@ -54,6 +54,9 @@ const VARIANTS = {
   // the runner trim before it decides the text is JSON?
   "stdout-decision-block": { answer: (n) => ({ $stdout: JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` }) }) },
   "stdout-decision-block-spaced": { answer: (n) => ({ $stdout: `  \n${JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })}` }) },
+  // Stderr beside stdout on exit 0: instructions too, or not? (The shim
+  // reports handler errors there.)
+  "stdout-and-stderr": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}`, $stderr: `HKN-PRECOMPACT-STDERR-${n}` }) },
   // The same text as hooknostic context: what the adapter's apply step emits for it.
   "encoded-decision-block": { answer: async (n) => ({ $stdout: await encodedContext(JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })) }) },
   // Control: the user's own /compact instructions, and nothing from the hook.
@@ -114,7 +117,7 @@ for (const variant of variants) {
   const compact = first.sessionId === undefined ? undefined : await run(r, [custom === undefined ? "/compact" : `/compact ${custom}`, "--resume", first.sessionId]);
   const pre = readLabel(r.captured, "PreCompact");
   const post = readLabel(r.captured, "PostCompact");
-  const needles = { hook: `HKN-PRECOMPACT-${nonce}`, head: `HKN-PRECOMPACT-HEAD-${nonce}`, tail: `HKN-PRECOMPACT-TAIL-${nonce}`, custom: `HKN-CUSTOM-${nonce}` };
+  const needles = { hook: `HKN-PRECOMPACT-${nonce}`, head: `HKN-PRECOMPACT-HEAD-${nonce}`, tail: `HKN-PRECOMPACT-TAIL-${nonce}`, custom: `HKN-CUSTOM-${nonce}`, stderr: `HKN-PRECOMPACT-STDERR-${nonce}` };
   const found = Object.fromEntries(Object.entries(needles).map(([key, needle]) => [key, where(compact?.requests ?? [], needle)]));
   const observation = {
     emitted: answer === null ? null : answer.$stdout !== undefined ? { stdout: `${answer.$stdout.slice(0, 60)}… (${answer.$stdout.length} chars)` } : answer,

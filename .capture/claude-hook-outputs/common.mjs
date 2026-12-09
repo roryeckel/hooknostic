@@ -80,7 +80,8 @@ export function probeEnv(baseUrl, configDir, extra = {}) {
  * - "$fromResponse" {path, value}: hookSpecificOutput.updatedToolOutput, the
  *   received tool_response with the value at `path` replaced (a shape-correct
  *   replacement for a built-in tool);
- * - "$stdout": plain text printed as the hook's stdout instead of JSON.
+ * - "$stdout": plain text printed as the hook's stdout instead of JSON;
+ * - "$stderr": plain text printed to stderr (beside "$stdout", or alone).
  */
 export const HOOK = `import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -112,8 +113,9 @@ if (answer !== null && answer["$fromResponse"] !== undefined) {
   answer = { ...rest, hookSpecificOutput: { ...(rest.hookSpecificOutput ?? {}), updatedToolOutput: output } };
 }
 appendFileSync(join(captured, label + ".jsonl"), JSON.stringify({ received, emitted: answer }) + "\\n", "utf8");
+if (answer !== null && typeof answer["$stderr"] === "string") process.stderr.write(answer["$stderr"]);
 if (answer !== null && typeof answer["$stdout"] === "string") process.stdout.write(answer["$stdout"]);
-else if (answer !== null) process.stdout.write(JSON.stringify(answer));
+else if (answer !== null && typeof answer["$stderr"] !== "string") process.stdout.write(JSON.stringify(answer));
 `;
 
 /**

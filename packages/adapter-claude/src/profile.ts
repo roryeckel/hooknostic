@@ -374,6 +374,20 @@ const claudeProfile: CapabilityProfile = {
         what: "The same PostToolUse probe on the reference build: the same results, except that a text block without its text failed the call and the model read 'undefined is not an object (evaluating r.text.length)' as an error result.",
       },
       {
+        version: "2.1.337",
+        date: "2026-12-09",
+        method: "live-probe",
+        artifact: ".capture/claude-hook-outputs",
+        what: "Headless manual /compact: a PreCompact hook that printed text on stdout and other text on stderr and exited 0 put the stdout in the compaction request and none of the stderr.",
+      },
+      {
+        version: "2.1.238",
+        date: "2026-12-09",
+        method: "live-probe",
+        artifact: ".capture/claude-hook-outputs",
+        what: "The same PreCompact stdout-and-stderr probe in an interactive pty: the stdout reached the compaction request, the stderr did not.",
+      },
+      {
         version: CLAUDE_UPDATED_TOOL_OUTPUT_SINCE,
         date: "2026-12-09",
         method: "doc-derived",
@@ -496,7 +510,7 @@ const claudeProfile: CapabilityProfile = {
     "context.compact.before.context.add": {
       level: "exact",
       rationale:
-        "Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user's own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook's context joins into the one generated command's stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337).",
+        "Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user's own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook's context joins into the one generated command's stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337), and whose excess could fail the compaction before it. The adapter cuts it there first, below the portable context budget, counting the line breaks between hooks and any prefix, and reports each hook that lost text as HN103 on stderr, which never reached the compaction request on either build.",
     },
 
     "context.compact.after.observe": { level: "exact" },
