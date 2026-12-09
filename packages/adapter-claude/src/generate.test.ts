@@ -444,6 +444,16 @@ describe("claudeAdapter capability data", () => {
     expect(matrix?.["tool.after.output.replace"]?.level).toBe("approximate");
   });
 
+  it("states the plugin SessionEnd budget a package-delivered hook runs under", () => {
+    // .capture/claude-hook-outputs (session-end): a plugin's timeout does not
+    // raise Claude's SessionEnd budget, so the 60 s cap the generator applies
+    // holds for project delivery only.
+    const cell = claudeAdapter().capabilities(TARGET).matrix?.["session.end.observe"];
+    expect(cell?.level).toBe("exact");
+    expect(cell?.rationale).toContain("a plugin's does not (package delivery)");
+    expect(cell?.rationale).toContain("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS");
+  });
+
   it("reports HN203 outside validated ranges", () => {
     const resolved = claudeAdapter().capabilities({ ...TARGET, version: ">=99" });
     expect(resolved.diagnostics[0]?.code).toBe("HN203");

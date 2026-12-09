@@ -324,6 +324,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-outputs",
           what: "The same /compact probe on the reference build in an interactive pty, with the same placement of plain stdout and no trace of additionalContext. Headless -p /compact answered 'Not enough messages to compact.' after four exchanges, so the cap was not observed here.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A session.end hook built by the CLI, package-delivered with --plugin-dir (generated timeout 20 s), ended headless and by /exit in a pty: doing no work it finished 31 to 40 ms after its process started; 1 s of work finished; 3 s of work was cancelled, its last heartbeat 2.34 s after start, with SessionEnd hook ... failed: Hook cancelled. With CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=8000, and as a project-delivered settings-file hook, 3 s of work finished.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same SessionEnd budget probe on the reference build: no work finished 35 to 213 ms after start, 1 s of work finished, 3 s was cancelled (last heartbeat 2.45 to 2.57 s), and the variable and project delivery each let it finish.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -377,7 +391,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           "systemMessage on SessionStart is user-only: it reached no model request on any source, and the interactive TUI shows it for startup, clear, compact and resume. Headless -p streams it only for source compact, so a startup or resume notice is lost to a -p or SDK consumer. The TUI redraws earlier notices when a session is resumed (.capture/claude-output).",
       },
 
-      "session.end.observe": { level: "exact" },
+      "session.end.observe": {
+        level: "exact",
+        rationale:
+          "The event is observed exactly, within Claude Code's SessionEnd time budget: 1.5 s shared by every SessionEnd hook, which a settings-file hook's timeout raises up to 60 s (project delivery) and a plugin's does not (package delivery), unless the user sets CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS. A package-delivered generated hook doing no work finished 31 to 213 ms after its process started; one doing 3 s of work was cancelled about 2.3 to 2.6 s after it started, its timeout of 20 s notwithstanding, and Claude Code reported Hook cancelled (2.1.238 and 2.1.337, headless and on /exit).",
+      },
 
       "prompt.before.observe": { level: "exact" },
       "prompt.before.block": { level: "exact" },

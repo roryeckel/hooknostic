@@ -683,6 +683,469 @@
           "custom": []
         }
       }
+    },
+    "session-end": {
+      "package-exit-0": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 0,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 168,
+            "runEnteredAfterMs": 131
+          },
+          {
+            "wallMs": 224,
+            "runEnteredAfterMs": 191
+          },
+          {
+            "wallMs": 197,
+            "runEnteredAfterMs": 149
+          },
+          {
+            "wallMs": 182,
+            "runEnteredAfterMs": 147
+          },
+          {
+            "wallMs": 208,
+            "runEnteredAfterMs": 176
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 3686,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 36,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 35,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 2779,
+            "finishedAfterClaudeExitMs": -2744,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 1663,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 63,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 63,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1308,
+            "finishedAfterClaudeExitMs": -1245,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 1400,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 52,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 52,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1201,
+            "finishedAfterClaudeExitMs": -1149,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-exit-1000": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 1000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 40
+          },
+          {
+            "wallMs": 79,
+            "runEnteredAfterMs": 47
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 73,
+            "runEnteredAfterMs": 39
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 40
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 2407,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 45,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 1046,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 2169,
+            "finishedAfterClaudeExitMs": -1123,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-exit-3000": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 108,
+            "runEnteredAfterMs": 71
+          },
+          {
+            "wallMs": 165,
+            "runEnteredAfterMs": 130
+          },
+          {
+            "wallMs": 82,
+            "runEnteredAfterMs": 49
+          },
+          {
+            "wallMs": 178,
+            "runEnteredAfterMs": 114
+          },
+          {
+            "wallMs": 98,
+            "runEnteredAfterMs": 62
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4359,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 47,
+            "hookFinished": false,
+            "finishedAfterProcessStartMs": null,
+            "lastAliveAfterProcessStartMs": 2453,
+            "claudeExitedAfterProcessStartMs": 4093,
+            "finishedAfterClaudeExitMs": null,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-exit-3000-env": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {
+          "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS": "8000"
+        },
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 67,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 69,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 72,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 71,
+            "runEnteredAfterMs": 36
+          },
+          {
+            "wallMs": 82,
+            "runEnteredAfterMs": 40
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4354,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 34,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 3037,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 4195,
+            "finishedAfterClaudeExitMs": -1158,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-headless-0": {
+        "delivery": "package",
+        "surface": "headless -p",
+        "hookSleepMs": 0,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 79,
+            "runEnteredAfterMs": 44
+          },
+          {
+            "wallMs": 76,
+            "runEnteredAfterMs": 41
+          },
+          {
+            "wallMs": 76,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 84,
+            "runEnteredAfterMs": 51
+          },
+          {
+            "wallMs": 87,
+            "runEnteredAfterMs": 56
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 1896,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 68,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 69,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 188,
+            "finishedAfterClaudeExitMs": -119,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 13086,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 213,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 213,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 411,
+            "finishedAfterClaudeExitMs": -198,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 12133,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 146,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 146,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 289,
+            "finishedAfterClaudeExitMs": -143,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          }
+        ]
+      },
+      "package-headless-3000": {
+        "delivery": "package",
+        "surface": "headless -p",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 85,
+            "runEnteredAfterMs": 52
+          },
+          {
+            "wallMs": 91,
+            "runEnteredAfterMs": 57
+          },
+          {
+            "wallMs": 75,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 81,
+            "runEnteredAfterMs": 40
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 39
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4122,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 63,
+            "hookFinished": false,
+            "finishedAfterProcessStartMs": null,
+            "lastAliveAfterProcessStartMs": 2567,
+            "claudeExitedAfterProcessStartMs": 2694,
+            "finishedAfterClaudeExitMs": null,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\nSessionEnd hook [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] failed: Hook cancelled\n"
+          }
+        ]
+      },
+      "project-exit-3000": {
+        "delivery": "project",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PROJECT_DIR}/.hooknostic/artifacts/claude/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20,
+                "timeoutSec": "hooknostic: Claude Code only; GitHub Copilot CLI must not run this entry"
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 67,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 75,
+            "runEnteredAfterMs": 36
+          },
+          {
+            "wallMs": 71,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 66,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 70,
+            "runEnteredAfterMs": 35
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4322,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 37,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 3038,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 4155,
+            "finishedAfterClaudeExitMs": -1117,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      }
     }
   }
 }

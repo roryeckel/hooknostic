@@ -372,3 +372,14 @@ merely slow to start; raise it on a host where starting Node is slow
 ([ADR-0039](decisions/0039-process-allowance.md)). A hook that declares a small
 `timeoutMs` still gets that same allowance on top, and a harness that caps an event's
 timeout takes the smaller of the two.
+
+One cap is not yours to raise from a package. Claude Code gives all `SessionEnd`
+hooks 1.5 seconds in total; a hook's `timeout` in a settings file raises that, up to
+60 seconds, but a plugin's does not. So a `session.end` hook delivered as a Claude
+package (`delivery: "package"`) is cancelled after about that long whatever its
+`timeoutMs`, and Claude Code reports `SessionEnd hook [...] failed: Hook cancelled`.
+A hook that records the event and returns finishes far inside it: tens of
+milliseconds after its process starts
+([capture](../.capture/claude-hook-outputs/README.md)). For slower work at session
+end, deliver the project way, whose settings-file hook carries the generated
+timeout, or have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (milliseconds).

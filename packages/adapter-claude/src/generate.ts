@@ -24,9 +24,19 @@ import { classifyClaudeTool, CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolma
 /**
  * Native events whose timeout the harness caps regardless of what we ask for.
  *
- * Claude: "SessionEnd hooks of any type share a 1.5-second budget. If your
- * settings set a longer per-hook timeout, Claude Code raises the budget to
- * match, up to 60 seconds." (hooks guide, Limitations.)
+ * Claude's SessionEnd hooks share a 1.5-second budget. The highest per-hook
+ * `timeout` in a settings file raises it, up to 60 seconds: that is the cap
+ * below, and it holds for project delivery, whose hooks are settings-file
+ * hooks. "Timeouts set on plugin-provided hooks don't raise the budget"
+ * (hooks reference, SessionEnd), so a package-delivered SessionEnd hook keeps
+ * 1.5 s whatever `timeout` this emits, unless the user sets
+ * CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS. Captured on 2.1.238 and 2.1.337
+ * (.capture/claude-hook-outputs, session-end.mjs): with `timeout: 20` a plugin
+ * hook doing 3 s of work was cancelled about 2.4 s after its process started,
+ * and the same hook from a project's settings finished. The cap is not
+ * lowered for package delivery: it is soft (the variable lifts it), and the
+ * refusal `assertNativeTimeoutFits` would give fails every default-budget
+ * session.end hook; the session.end.observe rationale states the limit.
  */
 export const CLAUDE_NATIVE_TIMEOUT_CEILING_SECONDS: Record<string, number | undefined> = {
   SessionEnd: 60,

@@ -891,6 +891,469 @@
           "custom": []
         }
       }
+    },
+    "session-end": {
+      "package-exit-0": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 0,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 73,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 68,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 67,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 68,
+            "runEnteredAfterMs": 32
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 37
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 1225,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 33,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 32,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1111,
+            "finishedAfterClaudeExitMs": -1079,
+            "screenTail": ""
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 1297,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 32,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 31,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1118,
+            "finishedAfterClaudeExitMs": -1087,
+            "screenTail": ""
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 1232,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 32,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 31,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1089,
+            "finishedAfterClaudeExitMs": -1058,
+            "screenTail": ""
+          }
+        ]
+      },
+      "package-exit-1000": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 1000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 66,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 64,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 73,
+            "runEnteredAfterMs": 40
+          },
+          {
+            "wallMs": 66,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 70,
+            "runEnteredAfterMs": 34
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 2189,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 31,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 1031,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 2087,
+            "finishedAfterClaudeExitMs": -1056,
+            "screenTail": ""
+          }
+        ]
+      },
+      "package-exit-3000": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 72,
+            "runEnteredAfterMs": 36
+          },
+          {
+            "wallMs": 73,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 97,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 37
+          },
+          {
+            "wallMs": 68,
+            "runEnteredAfterMs": 33
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 3587,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 34,
+            "hookFinished": false,
+            "finishedAfterProcessStartMs": null,
+            "lastAliveAfterProcessStartMs": 2348,
+            "claudeExitedAfterProcessStartMs": 3482,
+            "finishedAfterClaudeExitMs": null,
+            "screenTail": "SessionEnd hook [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] failed: Hook cancelled"
+          }
+        ]
+      },
+      "package-exit-3000-env": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {
+          "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS": "8000"
+        },
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 222,
+            "runEnteredAfterMs": 187
+          },
+          {
+            "wallMs": 219,
+            "runEnteredAfterMs": 188
+          },
+          {
+            "wallMs": 152,
+            "runEnteredAfterMs": 103
+          },
+          {
+            "wallMs": 168,
+            "runEnteredAfterMs": 132
+          },
+          {
+            "wallMs": 222,
+            "runEnteredAfterMs": 190
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 12206,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 235,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 3237,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 6119,
+            "finishedAfterClaudeExitMs": -2882,
+            "screenTail": ""
+          }
+        ]
+      },
+      "package-headless-0": {
+        "delivery": "package",
+        "surface": "headless -p",
+        "hookSleepMs": 0,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 72,
+            "runEnteredAfterMs": 37
+          },
+          {
+            "wallMs": 66,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 64,
+            "runEnteredAfterMs": 32
+          },
+          {
+            "wallMs": 63,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 65,
+            "runEnteredAfterMs": 35
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 803,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 34,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 34,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 89,
+            "finishedAfterClaudeExitMs": -55,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 750,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 36,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 36,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 95,
+            "finishedAfterClaudeExitMs": -59,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 823,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 39,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 40,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 111,
+            "finishedAfterClaudeExitMs": -71,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          }
+        ]
+      },
+      "package-headless-3000": {
+        "delivery": "package",
+        "surface": "headless -p",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 64,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 64,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 60,
+            "runEnteredAfterMs": 32
+          },
+          {
+            "wallMs": 90,
+            "runEnteredAfterMs": 51
+          },
+          {
+            "wallMs": 77,
+            "runEnteredAfterMs": 35
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 3094,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 34,
+            "hookFinished": false,
+            "finishedAfterProcessStartMs": null,
+            "lastAliveAfterProcessStartMs": 2342,
+            "claudeExitedAfterProcessStartMs": 2454,
+            "finishedAfterClaudeExitMs": null,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\nSessionEnd hook [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] failed: Hook cancelled\n"
+          }
+        ]
+      },
+      "project-exit-3000": {
+        "delivery": "project",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PROJECT_DIR}/.hooknostic/artifacts/claude/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20,
+                "timeoutSec": "hooknostic: Claude Code only; GitHub Copilot CLI must not run this entry"
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 181,
+            "runEnteredAfterMs": 146
+          },
+          {
+            "wallMs": 216,
+            "runEnteredAfterMs": 178
+          },
+          {
+            "wallMs": 251,
+            "runEnteredAfterMs": 218
+          },
+          {
+            "wallMs": 277,
+            "runEnteredAfterMs": 244
+          },
+          {
+            "wallMs": 192,
+            "runEnteredAfterMs": 158
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 16386,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 112,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 3122,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 12662,
+            "finishedAfterClaudeExitMs": -9540,
+            "screenTail": ""
+          }
+        ]
+      }
     }
   }
 }

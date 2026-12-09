@@ -1,4 +1,4 @@
-# Claude Code hook outputs: tool output replacement and PreCompact instructions
+# Claude Code hook outputs: tool output, PreCompact instructions, SessionEnd budget
 
 Evidence class: **live-probe** for behaviour (which value reached the next
 model request, or what the harness did, observed by effect) and **captured**
@@ -33,8 +33,12 @@ $env:HKN_PROBE_SCRATCH = "<scratch>\runs"   # default: the OS temp directory
 node --experimental-strip-types .capture/claude-hook-outputs/tool-output.mjs
 node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs
 node --experimental-strip-types .capture/claude-hook-outputs/precompact-pty.mjs
+node --experimental-strip-types .capture/claude-hook-outputs/session-end.mjs
 node --experimental-strip-types .capture/claude-hook-outputs/promote.mjs [--fixtures]
 ```
+
+`pty.mjs` holds the interactive plumbing `session-end.mjs` uses (the walk
+`precompact-pty.mjs` carries inline).
 
 ## 1. `updatedToolOutput`
 
@@ -141,6 +145,60 @@ command line into the compaction request (the record replaces it with
   with exit 2 and the reason on stderr.
 - The generated command answers once per event, so every portable hook's
   context shares one 10,000-character budget.
+
+## 3. SessionEnd budget for a package-delivered hook
+
+Run on **2026-12-09**.
+
+**Question.** The hooks reference (SessionEnd): "SessionEnd hooks have a
+default timeout of 1.5 seconds", applying "when you exit, run `/clear`, or
+switch sessions with interactive `/resume`". A per-hook `timeout` in a settings
+file raises the budget, up to 60 seconds; "Timeouts set on plugin-provided
+hooks don't raise the budget"; `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`
+overrides it. The generator caps SessionEnd at 60 s for every delivery. Does a
+package-delivered generated hook (Node start-up plus the runtime) finish inside
+the budget, and what happens when it does not?
+
+**Method.** `session-end.mjs` builds a one-hook plugin with the CLI (the SDK
+linked from this workspace): `hooknostic build` for a package loaded with
+`--plugin-dir`, `hooknostic sync` for a project. Its `session.end` hook
+(`timeoutMs: 15000`, so the generated `timeout` is 20 s) records when its
+process started and when `run()` began, beats every 100 ms while it sleeps
+`HKN_SESSIONEND_SLEEP_MS`, then records that it finished. Each session ends
+headless (one `-p` prompt) or by `/exit` in the TUI; the probe then waits the
+sleep plus 4 s before reading the records. A baseline runs the generated
+runtime directly on `fixtures/claude/2.1/session-end.input.json`.
+
+**Observations.** Times are from the hook process's own start.
+
+| Variant | 2.1.337 | 2.1.238 |
+| --- | --- | --- |
+| package, no work, headless (3 runs) | finished at 34 to 40 ms | finished at 69 to 213 ms |
+| package, no work, `/exit` (3 runs) | finished at 31 to 32 ms | finished at 35 to 63 ms |
+| package, 1 s of work, `/exit` | finished at 1,031 ms | finished at 1,046 ms |
+| package, 3 s, headless | **cancelled**: last beat 2,342 ms | **cancelled**: last beat 2,567 ms |
+| package, 3 s, `/exit` | **cancelled**: last beat 2,348 ms | **cancelled**: last beat 2,453 ms |
+| package, 3 s, `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=8000` | finished at 3,237 ms | finished at 3,037 ms |
+| project (settings file), 3 s, `/exit` | finished at 3,122 ms | finished at 3,038 ms |
+
+A cancelled hook never finished, even after Claude Code had exited: it was
+killed, not abandoned. Claude Code reported `SessionEnd hook [node
+${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] failed: Hook cancelled` (stderr
+headless; on screen on 2.1.337). Outside Claude Code the runtime took 60 to
+277 ms from spawn to exit, start-up included. The cut came later than 1.5 s
+after the hook's start; how Claude Code counts the budget is not established.
+The default `-p` session end was cut the same way, though the reference names
+only exit, `/clear` and `/resume`.
+
+**Consequences.**
+
+- The 60 s cap holds for project delivery only. For package delivery the
+  generated `timeout` does not reach Claude Code's budget; the generator comment
+  says so, and the cap is kept (lowering it to 1.5 s would refuse every
+  default-budget `session.end` hook, though the variable can lift the limit).
+- `session.end.observe` stays **`exact`**: the event arrives and a hook that
+  records it finishes within tens of milliseconds. Its rationale states the
+  budget, and `docs/writing-hooks-safely.md` gives the two ways to more time.
 
 ## Not established
 
