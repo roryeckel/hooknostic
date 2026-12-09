@@ -267,23 +267,33 @@ const isOwner = (value) =>
   (typeof value.scope === "string" || value.scope === null) &&
   typeof value.token === "string";
 
-const retryUntil = () => performance.now() + TRANSIENT_RETRY_MS;
+/**
+ * The real clock: monotonic milliseconds (no change to the wall clock moves
+ * them), and a blocking sleep. An acquisition can be given another, as tests
+ * do; every deadline and retry bound of that acquisition reads it.
+ */
+const REAL_TIME = { now: () => performance.now(), sleep };
+
+/** A bound on retrying a busy file: the time `at`, on `time`'s clock. */
+const boundAt = (time, at) => ({ time, at });
+const realRetryBound = () => boundAt(REAL_TIME, REAL_TIME.now() + TRANSIENT_RETRY_MS);
 
 /**
  * Run `operation`, retrying it with backoff while it fails transiently
- * (another process has the file open), until `until`, a performance.now()
- * time. Then the error stands. Any other error stands at once.
+ * (another process has the file open), until `until`, a bound. Then the
+ * error stands. Any other error stands at once.
  */
-function retryTransient(operation, until = retryUntil()) {
+function retryTransient(operation, until = realRetryBound()) {
+  const { time, at } = until;
   for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
     try {
       return operation();
     } catch (error) {
-      const left = until - performance.now();
+      const left = at - time.now();
       if (!transient(error.code) || left <= 0) throw error;
-      sleep(Math.min(delay, left));
+      time.sleep(Math.min(delay, left));
       // A try after the bound would act past it: a removal after a deadline.
-      if (performance.now() >= until) throw error;
+      if (time.now() >= at) throw error;
     }
   }
 }
@@ -340,23 +350,25 @@ const ownerRecord = (token) =>
   JSON.stringify({ pid: process.pid, host: hostname(), scope: lockScope(), token, since: new Date().toISOString() });
 
 /**
- * One acquisition's clock: a single deadline on performance.now(), which no
- * change to the wall clock moves, and the backoff between attempts. Every
- * path that tries again without having made progress checks it.
+ * One acquisition's clock: a single deadline on `time` (the real, monotonic
+ * clock unless the caller gives another), and the backoff between attempts.
+ * Every path that tries again checks it.
  */
-function waiting(waitLimitMs, retryMs) {
-  const deadline = performance.now() + waitLimitMs;
+function waiting(waitLimitMs, retryMs, time) {
+  const deadline = time.now() + waitLimitMs;
   let delay = 10;
   return {
     waitLimitMs,
-    expired: () => performance.now() >= deadline,
+    expired: () => time.now() >= deadline,
     /** How long a read may retry a busy file: its usual bound, but never past the deadline. */
-    readUntil: () => Math.min(deadline, performance.now() + retryMs),
+    readUntil: () => boundAt(time, Math.min(deadline, time.now() + retryMs)),
     /** How long cleanup may retry a busy file: its usual bound, whatever the deadline. */
-    cleanupUntil: () => performance.now() + retryMs,
+    cleanupUntil: () => boundAt(time, time.now() + retryMs),
+    /** No retry: a last look, once the deadline has passed. */
+    once: () => boundAt(time, time.now()),
     /** Sleep before the next attempt, backing off, and never past the deadline. */
     pause() {
-      sleep(Math.max(0, Math.min(delay, deadline - performance.now())));
+      time.sleep(Math.max(0, Math.min(delay, deadline - time.now())));
       delay = Math.min(delay * 2, WAIT_STEP_MS);
     },
   };
@@ -493,12 +505,24 @@ function sweepBreak(packageDir, hooks, until) {
  * and `hooks.sweeping(owner)` let tests interleave contenders and inject
  * failures. `transientRetryMs` bounds each retry of a busy file (a second;
  * tests shorten it): within the deadline while acquiring, on its own for
- * cleanup and release.
+ * cleanup and release. `now` (monotonic milliseconds) and `sleep(ms)` are the
+ * clock that the deadline, every retry and the release read: the real one
+ * unless given another, as tests do to keep deadlines off wall time.
  */
 export function acquireLock(
   packageDir,
-  { waitLimitMs = defaultWaitLimitMs(), transientRetryMs = TRANSIENT_RETRY_MS, hooks = {} } = {},
+  {
+    waitLimitMs = defaultWaitLimitMs(),
+    transientRetryMs = TRANSIENT_RETRY_MS,
+    now = REAL_TIME.now,
+    sleep: sleepFor = REAL_TIME.sleep,
+    hooks = {},
+  } = {},
 ) {
+  if (typeof now !== "function" || typeof sleepFor !== "function") {
+    throw new Error("now and sleep must be functions: a monotonic clock in milliseconds, and a sleep");
+  }
+  const time = { now, sleep: sleepFor };
   // Zero is allowed here: a single attempt.
   if (!(Number.isFinite(waitLimitMs) && waitLimitMs >= 0 && waitLimitMs <= MAX_WAIT_MS)) {
     throw new Error(
@@ -513,7 +537,7 @@ export function acquireLock(
   const path = join(packageDir, LOCK);
   const token = randomBytes(12).toString("hex");
   const content = ownerRecord(token);
-  const clock = waiting(waitLimitMs, transientRetryMs);
+  const clock = waiting(waitLimitMs, transientRetryMs, time);
   // What the last attempt saw, for the error should the deadline pass.
   let last;
   for (;;) {
@@ -522,7 +546,7 @@ export function acquireLock(
     if (last && clock.expired()) {
       // After a reclaim or a change, say what is there now.
       const moved = last.outcome === "reclaimed" || last.outcome === "changed";
-      const seen = moved ? peekOwner(path, performance.now()) : last.owner;
+      const seen = moved ? peekOwner(path, clock.once()) : last.owner;
       throw gaveUp(path, seen, waitLimitMs, last.code, moved ? undefined : last.failure);
     }
     const { state, code, error: linkError } = tryCreate(path, content);
@@ -582,7 +606,7 @@ export function acquireLock(
     throw error;
   }
   let released = false;
-  const retryFor = () => performance.now() + transientRetryMs;
+  const retryFor = () => boundAt(time, time.now() + transientRetryMs);
   return {
     path,
     token,

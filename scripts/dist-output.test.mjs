@@ -13,7 +13,6 @@ import {
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
@@ -85,6 +84,25 @@ afterEach(async () => {
 });
 /** Silence, and record, what dist-output.mjs reports on stderr. */
 const stderr = () => vi.spyOn(console, "error").mockImplementation(() => {});
+/**
+ * A clock for deadline tests, passed as acquireLock's `now` and `sleep`: its
+ * time moves only when the code under test sleeps or a test advances it, so
+ * no deadline depends on how fast this machine runs.
+ */
+function fakeTime() {
+  let at = 0;
+  const time = {
+    now: () => at,
+    sleep: (ms) => {
+      at += Math.max(0, ms);
+    },
+    advance: (ms) => {
+      at += ms;
+    },
+  };
+  time.options = { now: time.now, sleep: time.sleep };
+  return time;
+}
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "hooknostic-dist-output-"));
   dirs.push(dir);
@@ -148,9 +166,13 @@ const mixed = (root) => `${join(root, "dist")} mixes two builds: a publish by pr
 const PRELUDE = `
 import { existsSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
 const lib = await import(${JSON.stringify(new URL("./dist-output.mjs", import.meta.url).href)});
 const say = (line) => writeSync(1, line + "\\n");
+// A clock that moves only when the code sleeps, so a handshake's pause never runs a deadline down.
+const fakeTime = () => {
+  let at = 0;
+  return { now: () => at, sleep: (ms) => { at += Math.max(0, ms); } };
+};
 const pause = (name) => {
   say(name);
   const go = join(process.env.HANDSHAKE, name);
@@ -306,7 +328,7 @@ describe("the build lock", () => {
     const root = scratch();
     expect(() => process.kill(UNUSED_PID, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
     plant(root, { pid: UNUSED_PID, token: "exited" });
-    const lock = acquireLock(root, { waitLimitMs: 5000 });
+    const lock = acquireLock(root, { waitLimitMs: 5000, ...fakeTime().options });
     expect(holderOf(root).token).toBe(lock.token);
     lock.release();
   });
@@ -322,7 +344,9 @@ describe("the build lock", () => {
   ])("counts a lock held by %s as live: waits, then fails closed naming it", (_name, holder, ageMs) => {
     const root = scratch();
     plant(root, holder, { ageMs });
-    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toBe(live(lockOf(root), holder, 0.3));
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300, ...fakeTime().options }))).toBe(
+      live(lockOf(root), holder, 0.3),
+    );
     expect(holderOf(root).token).toBe(holder.token);
   });
 
@@ -334,7 +358,7 @@ describe("the build lock", () => {
   ])("counts a lock it cannot read (%s) as live: waits, then fails closed and leaves it", (_name, content) => {
     const root = scratch();
     writeFileSync(lockOf(root), content);
-    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toBe(
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300, ...fakeTime().options }))).toBe(
       `${lockOf(root)} cannot be read as a build lock (waited 0.3 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
     );
     expect(readFileSync(lockOf(root), "utf8")).toBe(content);
@@ -355,7 +379,7 @@ describe("the build lock", () => {
   it(`waits as long as ${WAIT_ENV} says, up to a day`, () => {
     const root = scratch();
     plant(root, { pid: process.pid, token: "live" });
-    expect(withWaitEnv("0.2", () => thrown(() => acquireLock(root)))).toBe(
+    expect(withWaitEnv("0.2", () => thrown(() => acquireLock(root, fakeTime().options)))).toBe(
       live(lockOf(root), { pid: process.pid }, 0.2),
     );
     // A day is allowed; with the lock free, nothing waits.
@@ -395,7 +419,7 @@ describe("the build lock", () => {
     const contender = start(
       `try {
         const lock = lib.acquireLock(${JSON.stringify(root)}, {
-          waitLimitMs: 1000,
+          waitLimitMs: 1000, ...fakeTime(),
           hooks: { abandoned: () => pause("judged") },
         });
         say("acquired");
@@ -409,7 +433,7 @@ describe("the build lock", () => {
     // The contender has judged the lock dead and stopped before reclaiming
     // it; this process reclaims it first and takes it.
     await contender.said("judged");
-    const lock = acquireLock(root, { waitLimitMs: 5000 });
+    const lock = acquireLock(root, { waitLimitMs: 5000, ...fakeTime().options });
     try {
       contender.go("judged");
       const { code, stdout } = await contender.ended();
@@ -431,7 +455,7 @@ describe("the build lock", () => {
     );
     expect(readdirSync(root).sort()).toEqual([".dist.lock", ".dist.lock.break"]);
     rmSync(brk);
-    acquireLock(root, { waitLimitMs: 5000 }).release();
+    acquireLock(root, { waitLimitMs: 5000, ...fakeTime().options }).release();
     expect(readdirSync(root)).toEqual([]);
   });
 
@@ -451,7 +475,7 @@ describe("the build lock", () => {
     // Its PID names no process here, as a PID from another machine need not.
     const held = holderOf(root);
     writeFileSync(lockOf(root), JSON.stringify({ ...held, pid: UNUSED_PID }));
-    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toContain(
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300, ...fakeTime().options }))).toContain(
       `${lockOf(root)} is held by process ${UNUSED_PID} on ${hostname()}`,
     );
     expect(holderOf(root).token).toBe(held.token);
@@ -495,7 +519,7 @@ describe("the build lock", () => {
       `say("scope " + lib.lockScope());
       for (const root of ${JSON.stringify([dead, unscoped])}) {
         try {
-          lib.acquireLock(root, { waitLimitMs: 300 });
+          lib.acquireLock(root, { waitLimitMs: 300, ...fakeTime() });
           say("acquired");
         } catch (error) {
           say(error.message);
@@ -514,7 +538,7 @@ describe("the build lock", () => {
     }
     expect(readFileSync(identityFile, "utf8")).toBe("not a machine identity\n");
     // Nor does a process with a scope reclaim a lock without one.
-    expect(thrown(() => acquireLock(unscoped, { waitLimitMs: 300 }))).toBe(
+    expect(thrown(() => acquireLock(unscoped, { waitLimitMs: 300, ...fakeTime().options }))).toBe(
       live(lockOf(unscoped), { pid: UNUSED_PID }, 0.3),
     );
     expect(holderOf(dead).token).toBe("dead");
@@ -532,7 +556,7 @@ describe("the build lock", () => {
     const contender = start(
       `try {
         const lock = lib.acquireLock(${JSON.stringify(root)}, {
-          waitLimitMs: 1000,
+          waitLimitMs: 1000, ...fakeTime(),
           hooks: { abandoned: () => pause("judged") },
         });
         say("acquired");
@@ -565,7 +589,7 @@ describe("the build lock", () => {
     start(
       `try {
         const lock = lib.acquireLock(${JSON.stringify(root)}, {
-          waitLimitMs: 5000,
+          waitLimitMs: 5000, ...fakeTime(),
           hooks: { checkingBreak: () => pause("checking") },
         });
         say("acquired");
@@ -679,7 +703,7 @@ describe("the build lock", () => {
     await owner.said("failed: EBUSY");
     // The failed process lives on, so a lock it kept would count as live.
     expect(readdirSync(root)).toEqual([".dist.lock.break"]);
-    const lock = acquireLock(root, { waitLimitMs: 300 });
+    const lock = acquireLock(root, { waitLimitMs: 300, ...fakeTime().options });
     expect(readdirSync(root)).toEqual([".dist.lock"]);
     lock.release();
     owner.go("checked");
@@ -719,9 +743,9 @@ describe("the build lock", () => {
       looks += 1;
       if (looks > 100) throw new Error("spun past its wait limit");
     };
-    expect(thrown(() => acquireLock(root, { waitLimitMs: 300, hooks: { checkingBreak: look } }))).toBe(
-      live(join(root, ".dist.lock.break"), { pid: process.pid }, 0.3),
-    );
+    expect(
+      thrown(() => acquireLock(root, { waitLimitMs: 300, ...fakeTime().options, hooks: { checkingBreak: look } })),
+    ).toBe(live(join(root, ".dist.lock.break"), { pid: process.pid }, 0.3));
     expect(looks).toBeLessThan(15);
     expect(readdirSync(root).sort()).toEqual([".dist.lock", ".dist.lock.break"]);
   });
@@ -856,7 +880,9 @@ describe("buildDist", () => {
     // A day old, as a suspended process, a stalled heartbeat or a clock jump would leave it.
     const dayAgo = new Date(Date.now() - 24 * 60 * 60_000);
     utimesSync(join(root, ".dist.lock"), dayAgo, dayAgo);
-    await expect(buildDist(root, generation(2), { waitLimitMs: 500 })).rejects.toThrow(`held by process ${pid}`);
+    await expect(buildDist(root, generation(2), { waitLimitMs: 500, ...fakeTime().options })).rejects.toThrow(
+      `held by process ${pid}`,
+    );
     publisher.go("publishing");
     await publisher.exitsWith(0);
     expect(distProblems(root)).toEqual([]);
@@ -880,7 +906,7 @@ describe("buildDist", () => {
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
     // A later build that must reclaim a dead lock is not wedged by it.
     plant(root, { pid: UNUSED_PID, token: "dead again" });
-    await buildDist(root, generation(2), { waitLimitMs: 5000 });
+    await buildDist(root, generation(2), { waitLimitMs: 5000, ...fakeTime().options });
     expect(loadValue(root)).toBe("2");
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
   });
@@ -951,7 +977,10 @@ describe("buildDist", () => {
       reused = error.code !== "ESRCH";
     }
     if (reused) skip("the killed builder's PID was reused at once");
-    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), { waitLimitMs: 5000 });
+    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), {
+      waitLimitMs: 5000,
+      ...fakeTime().options,
+    });
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist"]);
     expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("export {};");
   });
@@ -1014,7 +1043,9 @@ describe("damaged dist/", () => {
       torn,
     ]);
     plant(sdk, { pid: process.pid, token: "building" });
-    expect(() => checkBuiltPackages(repo, { waitLimitMs: 300 })).toThrow(`held by process ${process.pid}`);
+    expect(() => checkBuiltPackages(repo, { waitLimitMs: 300, ...fakeTime().options })).toThrow(
+      `held by process ${process.pid}`,
+    );
   });
 });
 
@@ -1039,7 +1070,7 @@ describe("filesystem faults", () => {
 
   it("releases a lock through brief sharing violations on its read and its removal", () => {
     const root = scratch();
-    const lock = acquireLock(root);
+    const lock = acquireLock(root, fakeTime().options);
     faults.rule = either(
       on("readFileSync", lockOf(root), firstCalls(2, "EBUSY")),
       on("rmSync", lockOf(root), firstCalls(2, "EBUSY")),
@@ -1050,7 +1081,7 @@ describe("filesystem faults", () => {
 
   it("reports a release that fails, busy past its bound or otherwise, and lets it be tried again", () => {
     const root = scratch();
-    const lock = acquireLock(root);
+    const lock = acquireLock(root, fakeTime().options);
     // Busy throughout: reported as busy, not as a lock someone replaced.
     faults.rule = on("readFileSync", lockOf(root), () => "EBUSY");
     expect(caught(() => lock.release())).toMatchObject({ code: "EBUSY", path: lockOf(root) });
@@ -1066,7 +1097,7 @@ describe("filesystem faults", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead" }, { file: ".dist.lock.break" });
     faults.rule = on("readFileSync", breakOf(root), firstCalls(2, "EBUSY"));
-    const lock = acquireLock(root, { waitLimitMs: 0 });
+    const lock = acquireLock(root, { waitLimitMs: 0, ...fakeTime().options });
     expect(readdirSync(root)).toEqual([".dist.lock"]);
     lock.release();
   });
@@ -1081,7 +1112,9 @@ describe("filesystem faults", () => {
     const failing = () => {
       throw Object.assign(new Error("injected: the sweep failed"), { code: "EIO" });
     };
-    expect(caught(() => acquireLock(root, { waitLimitMs: 0, hooks: { sweeping: failing } }))).toMatchObject({
+    expect(
+      caught(() => acquireLock(root, { waitLimitMs: 0, ...fakeTime().options, hooks: { sweeping: failing } })),
+    ).toMatchObject({
       message: "injected: the sweep failed",
     });
     expect(readdirSync(root)).toEqual([".dist.lock.break"]);
@@ -1091,7 +1124,7 @@ describe("filesystem faults", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead" });
     faults.rule = on("rmSync", breakOf(root), firstCalls(2, "EBUSY"));
-    const lock = acquireLock(root, { waitLimitMs: 5000 });
+    const lock = acquireLock(root, { waitLimitMs: 5000, ...fakeTime().options });
     expect(readdirSync(root)).toEqual([".dist.lock"]);
     lock.release();
   });
@@ -1104,7 +1137,10 @@ describe("filesystem faults", () => {
       on("rmSync", lockOf(root), () => "EIO"),
       on("rmSync", breakOf(root), () => "EIO"),
     );
-    expect(caught(() => acquireLock(root, { waitLimitMs: 5000 }))).toMatchObject({ code: "EIO", path: lockOf(root) });
+    expect(caught(() => acquireLock(root, { waitLimitMs: 5000, ...fakeTime().options }))).toMatchObject({
+      code: "EIO",
+      path: lockOf(root),
+    });
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(breakOf(root)));
   });
 
@@ -1116,19 +1152,32 @@ describe("filesystem faults", () => {
     expect(judged("darwin")).toEqual(["EBUSY"]);
   });
 
+  it("measures its deadline on the clock it is given, not on wall time", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    const time = fakeTime();
+    // The machine stalls for 50 ms of wall time just before the reclaim; the
+    // given clock has not moved, so the 30 ms limit has not passed.
+    const stall = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    const lock = acquireLock(root, { waitLimitMs: 30, ...time.options, hooks: { abandoned: stall } });
+    expect(holderOf(root).token).toBe(lock.token);
+    lock.release();
+    expect(time.now()).toBe(0);
+  });
+
   it("keeps the real code and path when a lock cannot be read, retrying EACCES only where it may be contention", () => {
     const root = scratch();
     plant(root, { pid: process.pid, token: "live" });
     // POSIX: permission denied, at once. Windows: retried as a possible
     // sharing violation until the wait limit, then reported as what it is.
     faults.rule = on("readFileSync", lockOf(root), () => "EACCES");
-    const denied = caught(() => acquireLock(root, { waitLimitMs: 100 }));
+    const denied = caught(() => acquireLock(root, { waitLimitMs: 100, ...fakeTime().options }));
     expect(denied).toMatchObject({ code: "EACCES", path: lockOf(root) });
     expect(denied.message).toContain("EACCES");
     expect(denied.message).not.toContain("another process");
     // A file that stays busy times out with its code and path too.
     faults.rule = on("readFileSync", lockOf(root), () => "EBUSY");
-    const busy = caught(() => acquireLock(root, { waitLimitMs: 100 }));
+    const busy = caught(() => acquireLock(root, { waitLimitMs: 100, ...fakeTime().options }));
     expect(busy).toMatchObject({ code: "EBUSY", path: lockOf(root) });
     expect(busy.message).toContain(`${lockOf(root)} could not be read: EBUSY`);
     faults.rule = undefined;
@@ -1143,16 +1192,16 @@ describe("filesystem faults", () => {
       on("rmSync", lockOf(root), () => "EBUSY"),
       on("rmSync", breakOf(root), firstCalls(2, "EBUSY")),
     );
-    const started = performance.now();
-    const error = caught(() => acquireLock(root, { waitLimitMs: 30 }));
-    const took = performance.now() - started;
+    const time = fakeTime();
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30, ...time.options }));
     faults.rule = undefined;
     expect(error).toMatchObject({ code: "EBUSY", path: lockOf(root) });
     expect(error.message).toContain(
       `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: EBUSY on ${lockOf(root)}`,
     );
-    // Well inside the second a busy removal is otherwise retried for.
-    expect(took).toBeLessThan(500);
+    // Well inside the second a busy removal is otherwise retried for: the
+    // limit, plus the break's brief retries.
+    expect(time.now()).toBeLessThan(100);
     // The break went on its own bound; the dead lock stays for a later reclaim.
     expect(readdirSync(root)).toEqual([".dist.lock"]);
   });
@@ -1161,14 +1210,15 @@ describe("filesystem faults", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead 0" });
     let reclaims = 0;
+    const time = fakeTime();
     // Another dead lock turns up at once after each reclaim, and the limit passes meanwhile.
     const another = () => {
       reclaims += 1;
       if (reclaims > 25) throw new Error("reclaimed past its wait limit");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 35);
+      time.advance(35);
       plant(root, { pid: UNUSED_PID, token: `dead ${reclaims}` });
     };
-    const error = caught(() => acquireLock(root, { waitLimitMs: 30, hooks: { reclaimed: another } }));
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30, ...time.options, hooks: { reclaimed: another } }));
     expect(reclaims).toBe(1);
     expect(error.message).toBe(
       `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed in time (waited 0.03 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
@@ -1187,22 +1237,25 @@ describe("filesystem faults", () => {
       attempts += 1;
       if (attempts > 5) throw new Error("spun past its wait limit");
     };
-    const started = performance.now();
-    const error = caught(() => acquireLock(root, { waitLimitMs: 30, hooks: { reclaiming: counted } }));
+    const time = fakeTime();
+    const error = caught(() => acquireLock(root, { waitLimitMs: 30, ...time.options, hooks: { reclaiming: counted } }));
     expect(error.message).toBe(
       `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: EBUSY on ${lockOf(root)} (waited 0.03 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
     );
     expect(attempts).toBe(1);
-    expect(performance.now() - started).toBeLessThan(1000);
+    // The reclaim's busy read retried up to the deadline, not for its own second.
+    expect(time.now()).toBeLessThan(1000);
     expect(holderOf(root).token).toBe("dead");
   });
 
-  /** The deadline checkpoints, each reached through the hook just before it. */
+  /**
+   * The deadline checkpoints, each reached through the hook (or fault) just
+   * before it, on a fake clock: the deadline is exactly WAIT, and time moves
+   * only when the acquisition sleeps or a hook moves it.
+   */
   const WAIT = 100;
-  const sleepUntil = (at) => {
-    const left = at - performance.now();
-    if (left > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, left);
-  };
+  /** Move `time` on to `at`, if it is not there yet. */
+  const moveTo = (time, at) => time.advance(Math.max(0, at - time.now()));
   /** The lock and break files left, by token: what an acquisition changed. */
   const records = (root) =>
     Object.fromEntries(
@@ -1250,12 +1303,12 @@ describe("filesystem faults", () => {
       setup: deadLock,
       // The first removal fails just before the deadline; a retry would
       // succeed, after it.
-      fault: (root, start) => {
+      fault: (root, time) => {
         let first = true;
         return (op, p) => {
           if (op !== "rmSync" || p !== join(root, ".dist.lock") || !first) return undefined;
           first = false;
-          sleepUntil(start + WAIT - 2);
+          moveTo(time, WAIT - 2);
           return "EBUSY";
         };
       },
@@ -1292,24 +1345,24 @@ describe("filesystem faults", () => {
     // removing its own break is cleanup, which may run late.
     let past = false;
     const changes = [];
+    const time = fakeTime();
     const hooks = {};
     if (row.hook) {
       hooks[row.hook] = (argument) => {
         if (fired || (row.where && argument !== row.where)) return;
         fired = true;
         row.change?.(root);
-        sleepUntil(start + WAIT + 5);
+        moveTo(time, WAIT + 5);
         past = true;
       };
     }
-    const start = performance.now();
-    const fault = row.fault?.(root, start);
+    const fault = row.fault?.(root, time);
     faults.rule = (operation, path, args) => {
       if (past && operation === "linkSync") changes.push(`create ${args[1]}`);
       if (past && operation === "rmSync" && path === join(root, ".dist.lock")) changes.push(`remove ${path}`);
       return fault?.(operation, path, args);
     };
-    const error = caught(() => acquireLock(root, { waitLimitMs: WAIT, hooks }));
+    const error = caught(() => acquireLock(root, { waitLimitMs: WAIT, ...time.options, hooks }));
     faults.rule = undefined;
     expect(fired).toBe(true);
     expect(error.message).toMatch(
@@ -1374,7 +1427,9 @@ describe("filesystem faults", () => {
         return row.code;
       };
       const hooks = row.armedBy ? { [row.armedBy]: () => (armed = true) } : {};
-      const error = caught(() => acquireLock(root, { waitLimitMs: 30, transientRetryMs: 20, hooks }));
+      const error = caught(() =>
+        acquireLock(root, { waitLimitMs: 30, transientRetryMs: 20, ...fakeTime().options, hooks }),
+      );
       faults.rule = undefined;
       expect(faulted).toBeDefined();
       expect({ code: error.code, path: error.path }).toEqual({ code: row.code, path: faulted });
@@ -1388,13 +1443,13 @@ describe("filesystem faults", () => {
     faults.rule = (operation, path) => (operation === "rmSync" && path.endsWith(".tmp") ? "EBUSY" : undefined);
     // A plain acquisition: the link made the lock this process's.
     const root = scratch();
-    const lock = acquireLock(root, { waitLimitMs: 0 });
+    const lock = acquireLock(root, { waitLimitMs: 0, ...fakeTime().options });
     expect(lock.held()).toBe(true);
     expect(strays(root)).toHaveLength(1);
     // A reclaim: the break, too, was this process's once linked, and goes as usual.
     const reclaimed = scratch();
     plant(reclaimed, { pid: UNUSED_PID, token: "dead" });
-    const second = acquireLock(reclaimed, { waitLimitMs: 5000 });
+    const second = acquireLock(reclaimed, { waitLimitMs: 5000, ...fakeTime().options });
     expect(second.held()).toBe(true);
     expect(readdirSync(reclaimed).filter((name) => !name.endsWith(".tmp"))).toEqual([".dist.lock"]);
     // One per attempt: the lock found taken, the break, the lock.
