@@ -233,11 +233,26 @@ The check has limits:
 Separate checkouts are independent.
 
 The lock is `.dist.lock`, next to the package's `dist/`. It records the
-owner's process ID and where that ID applies: this machine, this OS and, on
-Linux, this PID namespace. A bundle releases its lock when it ends,
-including on Ctrl+C and SIGTERM. If, at that point, its lock is gone or
-belongs to another process, the bundle fails, since another build may have
-written the same `dist/`.
+owner's process ID and a scope, which says where that ID names one process.
+A hostname can't do this: two machines sharing a checkout can have the same
+name, and WSL reports the Windows computer name as its own. The scope
+therefore holds:
+
+- the hostname and OS, for people reading the lock;
+- a random machine token, kept in `hooknostic-dist-lock-machine` in the
+  system temporary directory and created once, whole. Each machine has its
+  own temporary directory, and so do WSL and Windows;
+- on Linux, the boot ID and PID namespace, which tell boots and containers
+  apart.
+
+A process that can't read or create the token (or, on Linux, read `/proc`)
+has no scope and reclaims no lock automatically. Its errors say so. Deleting
+the token file is harmless when no bundle is running, but a lock written
+under the old token then counts as another machine's.
+
+A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM.
+If, at that point, its lock is gone or belongs to another process, the
+bundle fails, since another build may have written the same `dist/`.
 
 To take over a lock whose owner has exited, a bundle briefly holds a second
 file, `.dist.lock.break`. That way, two bundles that find the same dead lock
@@ -245,9 +260,9 @@ cannot each remove the other's new one.
 
 **Reclaimed automatically:**
 
-- **A dead lock.** A `.dist.lock` whose owner is known to have exited: same
-  machine, OS and PID namespace, and no process now has its ID. A bundle
-  killed outright leaves one, and the next bundle takes it over.
+- **A dead lock.** A `.dist.lock` whose owner is known to have exited: its
+  scope matches this process's exactly, and no process now has its ID. A
+  bundle killed outright leaves one, and the next bundle takes it over.
 - **A dead break.** A `.dist.lock.break` whose owner has exited, while no
   dead lock remains. The bundle that next takes the lock removes it before
   doing any work.
@@ -257,8 +272,9 @@ cannot each remove the other's new one.
 **Waited for, then fails closed:**
 
 - a lock or break owned by a process that is still running;
-- a lock or break owned by a process on another machine, OS or container
-  (WSL shares the Windows computer name, so it counts as another OS);
+- a lock or break whose scope differs from this process's, or that has no
+  scope: another machine, even one with the same hostname; WSL and Windows;
+  another container or boot; or a process that couldn't establish its scope;
 - a lock or break that cannot be read, including a lock written by an
   earlier version of this protocol.
 

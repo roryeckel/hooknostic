@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -22,7 +23,7 @@ import {
   buildDist,
   distProblems,
   exportProblems,
-  LOCK_SCOPE,
+  lockScope,
   publish,
   WAIT_ENV,
   withLock,
@@ -55,7 +56,7 @@ const write = (path, text) => {
 /** Write a lock (or `file`) as another process in `holder.scope` would have, last modified `ageMs` ago. */
 function plant(root, holder, { ageMs = 0, file = ".dist.lock" } = {}) {
   const path = join(root, file);
-  writeFileSync(path, JSON.stringify({ host: hostname(), scope: LOCK_SCOPE, since: "earlier", ...holder }));
+  writeFileSync(path, JSON.stringify({ host: hostname(), scope: lockScope(), since: "earlier", ...holder }));
   if (ageMs) {
     const at = new Date(Date.now() - ageMs);
     utimesSync(path, at, at);
@@ -115,10 +116,13 @@ const pause = (name) => {
 };
 `;
 
-/** Run `body` in a child Node process that steps through `pause`/`go` handshakes in `handshake`. */
-function start(body, handshake) {
+/**
+ * Run `body` in a child Node process that steps through `pause`/`go`
+ * handshakes in `handshake`, with `env` added to this process's environment.
+ */
+function start(body, handshake, env = {}) {
   const proc = spawn(process.execPath, ["--input-type=module", "-e", PRELUDE + body], {
-    env: { ...process.env, HANDSHAKE: handshake },
+    env: { ...process.env, ...env, HANDSHAKE: handshake },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -247,8 +251,9 @@ describe("the build lock", () => {
   it("is created whole, names its owner and scope, and leaves nothing after release", () => {
     const root = scratch();
     const lock = acquireLock(root);
-    expect(holderOf(root)).toMatchObject({ pid: process.pid, host: hostname(), scope: LOCK_SCOPE, token: lock.token });
-    expect(LOCK_SCOPE.startsWith(`${hostname()} ${process.platform}`)).toBe(true);
+    expect(holderOf(root)).toMatchObject({ pid: process.pid, host: hostname(), scope: lockScope(), token: lock.token });
+    expect(lockScope().startsWith(`${hostname()} ${process.platform} machine:`)).toBe(true);
+    expect(lockScope()).toMatch(/ machine:[0-9a-f]{32}( |$)/);
     expect(readdirSync(root)).toEqual([".dist.lock"]);
     expect(lock.held()).toBe(true);
     lock.release();
@@ -352,6 +357,96 @@ describe("the build lock", () => {
     rmSync(brk);
     acquireLock(root, { waitLimitMs: 0 }).release();
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("never reclaims a lock from another machine that shares this hostname and OS", async () => {
+    const root = scratch();
+    // Another machine, as a second host sharing this checkout would be: its
+    // own temporary directory, so its own machine identity.
+    const elsewhere = scratch();
+    const owner = start(
+      `const lock = lib.acquireLock(${JSON.stringify(root)});
+      pause("holding");
+      lock.release();`,
+      scratch(),
+      { TEMP: elsewhere, TMP: elsewhere, TMPDIR: elsewhere },
+    );
+    await owner.said("holding");
+    // Its PID names no process here, as a PID from another machine need not.
+    const held = holderOf(root);
+    writeFileSync(lockOf(root), JSON.stringify({ ...held, pid: UNUSED_PID }));
+    expect(thrown(() => acquireLock(root, { waitLimitMs: 300 }))).toContain(
+      `${lockOf(root)} is held by process ${UNUSED_PID} on ${hostname()}`,
+    );
+    expect(holderOf(root).token).toBe(held.token);
+    owner.go("holding");
+    await owner.exitsWith(0);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("gives the processes of one temporary directory one machine identity, even when they create it together", async () => {
+    const machine = scratch();
+    const handshake = scratch();
+    const onMachine = { TEMP: machine, TMP: machine, TMPDIR: machine };
+    const scopeOf = async (child) => (await child.exitsWith(0)).stdout.match(/^scope (.*)$/m)[1];
+    const racers = [1, 2, 3, 4].map(() => start(`pause("go"); say("scope " + lib.lockScope());`, handshake, onMachine));
+    for (const racer of racers) await racer.said("go");
+    // Released together, they race to create the identity.
+    racers[0].go("go");
+    const scopes = await Promise.all(racers.map(scopeOf));
+    expect(new Set(scopes).size).toBe(1);
+    const token = readFileSync(join(machine, "hooknostic-dist-lock-machine"), "utf8");
+    expect(token).toMatch(/^[0-9a-f]{32}\n$/);
+    expect(scopes[0]).toContain(` machine:${token.trim()}`);
+    expect(readdirSync(machine).filter((name) => name.startsWith("hooknostic-dist-lock-machine"))).toEqual([
+      "hooknostic-dist-lock-machine",
+    ]);
+    const other = scratch();
+    const elsewhere = start(`say("scope " + lib.lockScope());`, scratch(), { TEMP: other, TMP: other, TMPDIR: other });
+    expect(await scopeOf(elsewhere)).not.toBe(scopes[0]);
+  });
+
+  it("reclaims nothing, and says why, when it cannot establish its machine identity", async () => {
+    const machine = scratch();
+    const identityFile = join(machine, "hooknostic-dist-lock-machine");
+    writeFileSync(identityFile, "not a machine identity\n");
+    const dead = scratch();
+    plant(dead, { pid: UNUSED_PID, token: "dead" });
+    // A lock written by a process with no scope.
+    const unscoped = scratch();
+    plant(unscoped, { pid: UNUSED_PID, scope: null, token: "unscoped" });
+    const blind = start(
+      `say("scope " + lib.lockScope());
+      for (const root of ${JSON.stringify([dead, unscoped])}) {
+        try {
+          lib.acquireLock(root, { waitLimitMs: 300 });
+          say("acquired");
+        } catch (error) {
+          say(error.message);
+        }
+      }`,
+      scratch(),
+      { TEMP: machine, TMP: machine, TMPDIR: machine },
+    );
+    const { stdout } = await blind.exitsWith(0);
+    expect(stdout).toContain("scope null");
+    expect(stdout).not.toContain("acquired");
+    for (const root of [dead, unscoped]) {
+      expect(stdout).toContain(
+        `${lockOf(root)} is held by process ${UNUSED_PID} on ${hostname()} since earlier, which may still be running; this process cannot read or create ${identityFile}, so it reclaims no lock (waited 0.3 s;`,
+      );
+    }
+    expect(readFileSync(identityFile, "utf8")).toBe("not a machine identity\n");
+    // Nor does a process with a scope reclaim a lock without one.
+    expect(thrown(() => acquireLock(unscoped, { waitLimitMs: 300 }))).toBe(
+      live(lockOf(unscoped), { pid: UNUSED_PID }, 0.3),
+    );
+    expect(holderOf(dead).token).toBe("dead");
+  });
+
+  it.runIf(process.platform === "linux")("names this boot and PID namespace in the scope on Linux", () => {
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    expect(lockScope().endsWith(` boot:${boot} ${readlinkSync("/proc/self/ns/pid")}`)).toBe(true);
   });
 
   it("fails a release that finds another holder's lock, and leaves that lock", () => {

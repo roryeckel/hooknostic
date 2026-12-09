@@ -29,17 +29,23 @@
  * Every file this keeps sits beside dist/ (inside it, npm would ship it).
  *
  * The build lock, <package>/.dist.lock, holds JSON naming its owner: pid,
- * host, scope and a random token. The scope says where that PID names one
- * process: host, OS and, on Linux, PID namespace. (WSL reports the Windows
- * computer name as its hostname, and a container can share its host's, yet
- * neither sees the other's processes.) The lock is written to a temporary
- * file and hard-linked into place, so no process ever reads it empty or half
- * written, and the link fails if a lock exists.
+ * host, scope and a random token. The lock is written to a temporary file and
+ * hard-linked into place, so no process ever reads it empty or half written,
+ * and the link fails if a lock exists.
  *
- * A lock is reclaimed only from an owner known to have exited: one in this
- * scope whose PID no process has (ESRCH). Everything else counts as live: a
- * running PID, even one a new process has reused; another host, OS or
- * container; a file that does not parse. Age counts for nothing, so a
+ * The scope says where that PID names one process. A hostname cannot: two
+ * machines sharing a checkout can have the same one, and WSL reports the
+ * Windows computer name as its own. So the scope holds a random machine token
+ * that each machine keeps in its system temporary directory (WSL and Windows
+ * have separate ones), and on Linux the boot ID and PID namespace, which tell
+ * containers and boots apart. A process that cannot establish its scope has
+ * none (null), and reclaims nothing.
+ *
+ * A lock is reclaimed only from an owner known to have exited: one whose
+ * scope is exactly this process's, and whose PID no process has (ESRCH).
+ * Everything else counts as live: a running PID, even one a new process has
+ * reused; another machine, OS, container or boot; no scope; a file that does
+ * not parse. Age counts for nothing, so a
  * suspended or slow owner keeps its lock. A contender waits for a live lock
  * up to five minutes (HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS), then fails, naming
  * the file to remove if no build is running. A reused PID therefore costs a
@@ -76,7 +82,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { constants, hostname } from "node:os";
+import { constants, hostname, tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
 const LOCK = ".dist.lock";
@@ -97,19 +103,64 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const tempName = (path) => `${path}.${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
 
-/** Where a PID names one process: this host, OS and, on Linux, PID namespace. */
-function scopeOf() {
-  let namespace = "";
+/** The file in the system temporary directory that holds this machine's identity. */
+const MACHINE_FILE = "hooknostic-dist-lock-machine";
+
+/**
+ * This machine's identity: a random token kept in the system temporary
+ * directory, created once and whole, by the same link as the lock. Two
+ * machines have two temporary directories, and so do WSL and Windows on one
+ * computer. Null if it can be neither read nor created.
+ */
+function machineToken() {
+  const path = join(tmpdir(), MACHINE_FILE);
+  try {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      let text;
+      try {
+        text = readFileSync(path, "utf8");
+      } catch (error) {
+        if (error.code !== "ENOENT" && !TRANSIENT.has(error.code)) return null;
+      }
+      if (text !== undefined) return /^[0-9a-f]{32}\n$/.test(text) ? text.trim() : null;
+      // Absent: create it, or read back the one another process created first.
+      if (tryCreate(path, `${randomBytes(16).toString("hex")}\n`).state === "busy") sleep(10);
+    }
+  } catch {
+    // the temporary directory cannot be written
+  }
+  return null;
+}
+
+/**
+ * Where a PID names one process: this machine (its token), and on Linux this
+ * boot and PID namespace, which tell containers apart. The hostname and OS
+ * come first for whoever reads the lock. Without all of it, the scope is null.
+ */
+function establishScope() {
+  const machine = machineToken();
+  if (!machine) return { scope: null, problem: `cannot read or create ${join(tmpdir(), MACHINE_FILE)}` };
+  const parts = [hostname(), process.platform, `machine:${machine}`];
   if (process.platform === "linux") {
     try {
-      namespace = ` ${readlinkSync("/proc/self/ns/pid")}`;
+      const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      parts.push(`boot:${boot}`, readlinkSync("/proc/self/ns/pid"));
     } catch {
-      // no /proc: the host and OS have to do
+      return { scope: null, problem: "cannot read this boot's ID and PID namespace from /proc" };
     }
   }
-  return `${hostname()} ${process.platform}${namespace}`;
+  return { scope: parts.join(" "), problem: undefined };
 }
-export const LOCK_SCOPE = scopeOf();
+
+let identity;
+/**
+ * This process's lock scope, established once; null if it cannot be, and
+ * then this process reclaims no lock automatically.
+ */
+export function lockScope() {
+  identity ??= establishScope();
+  return identity.scope;
+}
 
 /** Whether no process has `pid` here. Only ESRCH says so; EPERM means another user's process. */
 function pidGone(pid) {
@@ -121,8 +172,15 @@ function pidGone(pid) {
   }
 }
 
-/** Whether the process that wrote `owner` is known to have exited. Anything else may still be running. */
-const exited = (owner) => owner.scope === LOCK_SCOPE && pidGone(owner.pid);
+/**
+ * Whether the process that wrote `owner` is known to have exited: its scope
+ * is exactly this process's, and no process has its PID. Anything else may
+ * still be running.
+ */
+function exited(owner) {
+  const scope = lockScope();
+  return scope !== null && owner.scope === scope && pidGone(owner.pid);
+}
 
 /** How long a contender waits for a live lock: HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS, or five minutes. */
 function defaultWaitLimitMs() {
@@ -162,7 +220,7 @@ const isOwner = (value) =>
   Number.isInteger(value.pid) &&
   value.pid > 0 &&
   typeof value.host === "string" &&
-  typeof value.scope === "string" &&
+  (typeof value.scope === "string" || value.scope === null) &&
   typeof value.token === "string";
 
 /** The process a lock or break file names; undefined if there is no file, null if it is not one. */
@@ -183,13 +241,14 @@ function readOwner(path) {
 }
 
 const ownerRecord = (token) =>
-  JSON.stringify({ pid: process.pid, host: hostname(), scope: LOCK_SCOPE, token, since: new Date().toISOString() });
+  JSON.stringify({ pid: process.pid, host: hostname(), scope: lockScope(), token, since: new Date().toISOString() });
 
 /** Why a contender gave up on `path` after `waitedMs`. */
 function gaveUp(path, owner, waitedMs, code) {
   const waited = `waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer`;
   if (owner) {
-    return `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running (${waited}); remove it if no build is running`;
+    const blind = lockScope() === null ? `; this process ${identity.problem}, so it reclaims no lock` : "";
+    return `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind} (${waited}); remove it if no build is running`;
   }
   if (owner === null) return `${path} cannot be read as a build lock (${waited}); remove it if no build is running`;
   return `cannot create ${path}${code ? ` (${code})` : ""} (${waited}); remove it if no build is running`;
