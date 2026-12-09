@@ -1078,10 +1078,11 @@ stays `exact` under ADR-0027 (the native event carries the value), and its
 rationale now says that for an inner call the value is the program's id: from
 2.3.1 it matches the outer `execute`'s `tool.before` and no inner call's. The
 `tool.*.correlation.toolCallId` rationales say inner calls shared the program's
-id up to 2.3.0. Whether this should be re-rated, or the shim should map the
-prompt to the inner call, is left to the owner: the evaluation names the
-inner tool in `action`, but nothing in it tells two concurrent inner calls of
-the same tool apart. `promote-audits.mjs codemode <version>=<root> ...`
+id up to 2.3.0. The rating stays `exact`, and the rationale says the id joins
+to the outer `execute` call, not to a unique inner call, and that the inner
+call must not be inferred from the evaluation's `action`: it names the inner
+tool, but nothing in it tells two concurrent inner calls of the same tool
+apart. `promote-audits.mjs codemode <version>=<root> ...`
 promoted each run as `codemode/codemode-<version>.json`,
 `permission-ask-codemode` and `tool-mcp-inner-own-id-before` (both 2.3.1).
 The playback test "keeps a Code Mode prompt on the program's call id" asserts
@@ -1154,5 +1155,8 @@ own (`session.execution.started`, `session.compaction.started`, `…ended`,
 generation, the summary request carried the generated
 `context.compact.before` marker, and `context.compact.before` and
 `context.compact.after` dispatched once each, so the `exact` ratings stand
-for manual compaction. Automatic compaction was not driven: the free lane
-cannot fill a context deterministically (`docs/testing.md`).
+for manual compaction, and the rationales say they rest on that route.
+Automatic compaction was not driven: the free lane cannot fill a context
+deterministically (`docs/testing.md`). It is recorded as inconclusive, in the
+rationales and in the `context-compact` scenario's OpenCode reason
+(`packages/testkit/src/scenarios.ts`), which the scheduled lanes report.

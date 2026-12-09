@@ -27,7 +27,11 @@ V2 currently verifies prompt observation/blocking, shell observation/blocking
 and rewriting, model-visible tool output replacement, ordinary/title/generation/
 compaction context injection, compaction lifecycle, ask-only permission denial,
 successful/failed/interrupted execution completion, skills, local stdio MCP
-and remote Streamable HTTP. Context
+and remote Streamable HTTP. Compaction is verified for compaction requested
+through the API (manual), last on 2.4.6, where it runs as an execution of its
+own; automatic compaction, which upstream runs in the background by default
+from 2.3.1, was not driven, so the `context.compact.*` ratings rest on the
+manual route and the automatic one is inconclusive. Context
 coverage and output conversion are explicitly approximate; inspect shows the
 details. The first server-created session can precede plugin setup; session-start
 observation is approximate for this reason. Permission evaluation lacks tool
@@ -302,8 +306,10 @@ In both cases the child's completion is reported as `agent.stop`, whose
 calls emit both the outer `execute` and an inner native tool hook. From
 2.3.1 each inner call has a `correlation.toolCallId` of its own (up to 2.3.0
 all shared the outer call's), but a permission prompt an inner call raises
-still carries the outer `execute` call's id, so it matches that call's
-`tool.before` and no inner one's. Both remain
+still carries the outer `execute` call's id, so it joins to that call's
+`tool.before` and no inner one's. Do not infer the inner call from the
+prompt's `action` (the inner tool's name): nothing tells two concurrent calls
+of one tool apart. Both remain
 `kind: "other"` because reliable MCP identity normalization is not implemented;
 hooks matching `kind: "mcp"` do not cover those calls. Raw inputs and names
 remain available. Native and injected skill calls and a local MCP call have

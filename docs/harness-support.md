@@ -1033,7 +1033,7 @@ Projection validation records:
 | `tool.after.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
 | `tool.error.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
 | `tool.error.error.message` | exact | — |
-| `permission.request.correlation.toolCallId` | exact | the evaluation's source.id. For a call inside a Code Mode program that is the program's id (the outer execute call's), not the inner call's: from 2.3.1 it matches the outer execute's tool.before.correlation.toolCallId and no inner call's; up to 2.3.0 every inner call carried that id too. |
+| `permission.request.correlation.toolCallId` | exact | the evaluation's source.id. For a call inside a Code Mode program that is the program's id: it joins to the outer execute call's tool.before.correlation.toolCallId, not to a unique inner call. From 2.3.1 it matches no inner call's id; up to 2.3.0 every inner call carried that id too, so it matched them all. The evaluation's action names the inner tool, but which inner call asked must not be inferred from it: nothing in the evaluation tells two concurrent calls of one tool apart. |
 | `agent.stop.agent.id` | exact | the child's session id, which its execution completion carries. |
 | `agent.stop.correlation.agentId` | exact | the child's session id, as agent.id. |
 | `agent.stop.agent.type` | emulated | the agent named by the child's session.created, remembered from the event subscription, or found by session.get when the plugin never saw it (see agent.stop.observe); the completion does not carry it. |
