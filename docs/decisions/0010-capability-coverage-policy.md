@@ -1,7 +1,7 @@
 # ADR-0010: Capability coverage policy and the scenario registry
 
 Date: 2026-08-31
-Status: Accepted
+Status: Accepted; amended — 2026-12-08
 
 ## Context
 
@@ -65,8 +65,7 @@ would notice.
    - Codex interactive permission/approval: the profile has captured evidence,
      but the suite has no captured Codex interactive driver. The Claude pty
      driver is not cross-harness evidence, so these scenarios are reported
-     inconclusive until a Codex-specific driver exists. (Approval left this
-     list on 2026-12-08; see below.)
+     inconclusive until a Codex-specific driver exists.
 
    Codex `tool.after.output.replace` was re-rated `unsupported` on 2026-09-02
    (captured live on 0.151.0: the hook engine strictly rejects
@@ -76,15 +75,6 @@ would notice.
    router's exact `{namespace, name}` lookup, itself a correction of the
    earlier #31354 reading: the flattened-name form was ours to fix, not an
    upstream limitation) and the replacement must never reach the model.
-
-   Codex `tool.before.requestApproval` was re-rated `unsupported` on
-   2026-12-08 (live-probed on 0.148.0 and 0.174.0, exec and TUI,
-   `.capture/codex-hook-ask`: the engine rejects `permissionDecision: "ask"`,
-   shows no prompt, and runs the call). Its scenario moved from the
-   inconclusive pty lane to a loopback inverted watch. Because the generated
-   artifact no longer emits `ask`, the drive installs a raw native hook that
-   sends the adapter's `ask` wire beside it, and requires Codex to keep
-   rejecting it.
 
 ## Consequences
 
@@ -100,3 +90,26 @@ would notice.
 - The `unsupported` inverted-watch keeps "we checked, and it does not work"
   honest: when a harness starts honouring a documented-discard channel, the
   watch fails and the adapter decision is revisited with fresh evidence.
+
+## Amendment — 2026-12-08: Codex approval and raw-hook watches
+
+- **Codex approval leaves decision 6's list of free-lane limits.** Codex
+  `tool.before.requestApproval` was re-rated `unsupported`: live-probed on
+  0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI, the
+  hook engine rejects `permissionDecision: "ask"`, shows no prompt, and runs
+  the call (`.capture/codex-hook-ask`). Its scenario moved from the
+  inconclusive pty lane to a loopback inverted watch. Codex interactive
+  *permission* stays on the list.
+- **A watch must send the wire it watches.** A generated artifact gates an
+  unsupported effect off (HN401), so a watch that rides on it never sends the
+  native field and cannot notice a harness starting to honour it. The Codex
+  approval watch, and from the same date the `tool.after.output.replace`
+  watch decision 6 describes, install a raw native hook beside the artifact
+  that sends the adapter's own wire (`ask`, `updatedMCPToolOutput`). Each
+  requires Codex to report that hook `Failed` while the artifact's own hook
+  `Completed`, and the documented inertness to hold.
+- **The approval watch is headless.** It runs `codex exec` under
+  `approval_policy = "on-request"`, a policy under which Codex can ask, and
+  asserts the override took. A change that honoured `ask` only in the
+  interactive TUI would leave it green; that surface is covered by rerunning
+  the manual `.capture/codex-hook-ask` drive.
