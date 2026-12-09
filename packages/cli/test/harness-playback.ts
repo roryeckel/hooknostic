@@ -352,6 +352,7 @@ function playbackPluginSource(
           shellCwd: event.tool?.shell?.cwd,
           toolInput: event.tool?.input,
           lastMessage: event.lastMessage,
+          output: event.output,
           turnId: event.correlation.turnId,
           toolCallId: event.correlation.toolCallId,
           sessionId: event.session.id,

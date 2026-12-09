@@ -36,9 +36,12 @@ export async function startToolModel(project, mcpOnly = false, remote = false, a
   ] : audit === "shell-background" ? [
     // README, "Shell timeouts and background commands": a command that
     // outlives its 1 s timeout, and one started in the background. Each
-    // writes its marker when it finishes.
-    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),4000)"`, timeout: 1000 }],
-    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('background-finished.txt','finished'),2000)"`, background: true }],
+    // writes its marker when it finishes. Constructed timing: the first
+    // finishes 12 s after it starts and the second 3 s after, so their
+    // results arrive several seconds apart and each starts its own execution
+    // rather than one being steered into the other's.
+    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),12000)"`, timeout: 1000 }],
+    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('background-finished.txt','finished'),3000)"`, background: true }],
   ] : audit === "codemode" ? [
     // README, "Code Mode call ids and permission prompts": two inner calls
     // in one program, started together.

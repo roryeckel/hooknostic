@@ -1672,18 +1672,29 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       captured.find(
         (row: any) => row.hook === "execute.after" && row.event.id === id && row.event.status === "completed",
       );
-    const text = (id: string) => JSON.stringify(after(id)?.event.result.content ?? null);
     const marker = (name: string) => readFile(join(root, "project", name), "utf8").catch(() => null);
-    const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
+    type Row = { event: string; toolKind?: string; nativeId?: string; turnId?: unknown; output?: unknown };
+    const trace: Row[] = (await readFile(join(root, "trace.jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    for (const id of ["call_probe_1", "call_probe_2"])
-      expect(trace, id).toContainEqual(
-        expect.objectContaining({ event: "tool.after", toolKind: "shell", nativeId: id }),
-      );
+    // The portable tool.after output, which must be exactly the content the
+    // model was given, as JSON text for the checks below.
+    const reported = (id: string) => {
+      const rows = trace.filter((row) => row.event === "tool.after" && row.nativeId === id);
+      expect(rows, id).toHaveLength(1);
+      expect(rows[0]!.toolKind, id).toBe("shell");
+      expect(rows[0]!.output, id).toEqual(after(id)?.event.result.content);
+      return JSON.stringify(rows[0]!.output);
+    };
+    const shellId = (id: string) => {
+      const shell = /shell ID: (sh_[A-Za-z0-9]+)/.exec(reported(id))?.[1];
+      expect(shell, id).toEqual(expect.any(String));
+      return shell!;
+    };
     // The background argument: a launch notice at once, on every build probed.
-    expect(text("call_probe_2")).toContain("Command moved to the background");
+    expect(reported("call_probe_2")).toContain("Command moved to the background");
+    const launched = [shellId("call_probe_2")];
     // Outliving the timeout killed the command up to 2.3.0 and moves it to
     // the background from 2.3.1.
     const moved = semver.gte(
@@ -1691,15 +1702,22 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       validationRecord("fixtures/opencode/2.0/tool-shell-timeout-background-after.input.json").version,
     );
     if (moved) {
-      expect(text("call_probe_1")).toContain("was moved to the background");
+      expect(reported("call_probe_1")).toContain("was moved to the background");
       expect(after("call_probe_1").event.result.output.exitCode).toBeNull();
+      launched.push(shellId("call_probe_1"));
     } else {
-      expect(text("call_probe_1")).toMatch(/timed out|exceeded timeout/i);
+      expect(reported("call_probe_1")).toMatch(/timed out|exceeded timeout/i);
       expect(await marker("timeout-finished.txt")).toBeNull();
     }
+    // The prompt started the first execution, whose stop carries its id.
+    const prompts = trace.filter((row) => row.event === "prompt.before");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.turnId).toEqual(expect.any(String));
+    const stops = trace.filter((row) => row.event === "turn.stop");
+    expect(stops[0]?.turnId).toBe(prompts[0]!.turnId);
     // From the first build seen waiting for them (2.0.17's run exited first),
-    // each background command finished, and its result reached the session
-    // as a message no tool hook saw.
+    // each background command finished, and its result, a message no tool
+    // hook saw, started an execution of its own, whose stop carries no turn id.
     const waited = semver.gte(
       version,
       validationRecord("fixtures/opencode/2.0/tool-shell-timeout-after.input.json").version,
@@ -1707,14 +1725,32 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     if (waited) {
       expect(await marker("background-finished.txt")).toBe("finished");
       if (moved) expect(await marker("timeout-finished.txt")).toBe("finished");
-      const results = captured.filter(
-        (row: any) =>
-          row.hook === "event" &&
-          row.event.type === "session.inbox.enqueued" &&
-          row.event.data?.item?.type === "synthetic" &&
-          /^<(shell|background-result kind="shell")/.test(row.event.data.item.payload?.text ?? ""),
-      );
-      expect(results).toHaveLength(moved ? 2 : 1);
+      const events = captured.filter((row: any) => row.hook === "event");
+      const terminal = /^session\.execution\.(succeeded|failed|interrupted)$/;
+      const followOns = launched.map((shell) => {
+        const delivered = events.findIndex(
+          (row: any) =>
+            row.event.type === "session.inbox.enqueued" &&
+            row.event.data?.item?.type === "synthetic" &&
+            new RegExp(`^<(?:shell|background-result kind="shell") id="${shell}"`).test(
+              row.event.data.item.payload?.text ?? "",
+            ),
+        );
+        expect(delivered, shell).toBeGreaterThan(-1);
+        const later = events.slice(delivered + 1);
+        // A new execution, not one the result was steered into.
+        expect(later.find((row: any) => /^session\.execution\./.test(row.event.type))?.event.type, shell).toBe(
+          "session.execution.started",
+        );
+        const end = later.find((row: any) => terminal.test(row.event.type));
+        expect(end?.event.type, shell).toBe("session.execution.succeeded");
+        const stop = stops.filter((row) => row.nativeId === end.event.id);
+        expect(stop, shell).toHaveLength(1);
+        expect(stop[0]!.turnId, shell).toBeUndefined();
+        return end.event.id as string;
+      });
+      expect(new Set(followOns).size).toBe(launched.length);
+      expect(stops).toHaveLength(1 + launched.length);
     }
   }, 70000);
   // README, "Code Mode call ids and permission prompts". One program calls the
