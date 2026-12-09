@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted, 2026-11-13.
+Accepted, 2026-11-13. Amended 2026-12-08: under `onHookError: "block"`, a failure
+past the native deadline blocks where the harness offers a switch (see below).
 
 ## Context
 
@@ -105,3 +106,52 @@ declaration shrink the margin that protects it.
   would carry a second copy of the same policy, divergent from the product, and
   the fail-open would remain for consumers. The capture supplies the number, so
   the number belongs in the model.
+
+## Amendment — 2026-12-08: the native half of `onHookError: "block"`
+
+The allowance made a native timeout rarer; it could not make one safe. A guard
+whose process fails still failed open, under either policy, because the failure
+happens where only the harness sees it. Claude Code (2.1.295) and Codex
+(0.173.0) now offer a per-handler `onFailure: "block"`, which turns a hook that
+cannot start, exits with an unexpected code, times out, or prints invalid output
+into the event's block (`.capture/hook-on-failure`).
+
+1. **`onHookError: "block"` now also asks the harness to block on a failed hook
+   process**, by emitting `onFailure: "block"` on the Claude Code and Codex
+   entries. The default, `"continue"`, emits nothing, so default artifacts are
+   byte-identical.
+2. **Only on the events where the dispatcher already blocks a failing
+   handler**: the native events whose `<event>.block` capability the target
+   rates. That means PreToolUse, UserPromptSubmit and PermissionRequest on both,
+   and PreCompact on Claude Code. The guarantee stays one guarantee, whichever
+   side of the process boundary fails. A test holds each adapter's event set to
+   its profile.
+3. **Never on other events**, because there the switch means something
+   `onHookError` never claimed, and on Codex three of those are hazards:
+   - a SessionEnd handler set to `block` is dropped with a warning;
+   - a Stop hook that keeps failing under `block` keeps the turn going without
+     end;
+   - a SessionStart failure under `block` ends the turn.
+4. **No version gate.** Builds before the feature ignore the key and still run
+   the entry with the rest of the file applied (Claude Code 2.1.238 and
+   2.1.294, plugin and project settings; Codex 0.148.0 and 0.172.0). Emitting it
+   costs those builds nothing, and they keep failing open on a native failure,
+   as before.
+5. **Internal errors still fail open.** The command shims exit 0 on their own
+   caught errors, with an empty or valid reply, so the switch cannot turn a
+   Hooknostic defect it reports into a block. Only what the shim cannot catch
+   (the bundle failing to load, the process dying, a reply cut short) counts as
+   a failure, and that is the case this amendment exists for.
+
+Consequences: a consumer who chose `"block"` gets a gate that holds when the
+gate's own process breaks. They also get the cost of that. A missing Node, a
+stale project integration (its bootstrap refuses missing or edited owned files)
+or a process allowance too small for the host now block the guarded actions
+instead of letting them through. `processAllowanceMs` remains the remedy for the
+last. On codex-cli 0.173.0 and later the entry's trust hash includes
+`onFailure` (its `discovery.rs` test
+`failure_policy_is_preserved_in_discovery_and_trust_hashes`). Switching the
+policy, or rebuilding a `"block"` project with this release, therefore marks the
+three entries as modified until they are trusted again. A playback drive breaks one entry's runtime path and requires the block
+from the build the profiles' live-probe record names. A default build, as the
+control, must fail open.

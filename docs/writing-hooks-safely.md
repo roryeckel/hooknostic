@@ -330,3 +330,47 @@ merely slow to start; raise it on a host where starting Node is slow
 ([ADR-0039](decisions/0039-process-allowance.md)). A hook that declares a small
 `timeoutMs` still gets that same allowance on top, and a harness that caps an event's
 timeout takes the smaller of the two.
+
+## Fail closed when the hook process itself fails
+
+`runtime.onHookError: "block"` turns a handler that throws or times out into a block
+wherever the target can block that event. The dispatcher can only do that while its
+process runs. When the process itself fails, only the harness sees it. That happens
+when Node cannot start it, the bundle cannot load, the harness kills it at the native
+deadline, it crashes, or its reply on stdout is not valid JSON.
+
+Claude Code 2.1.295 and later, and Codex 0.173.0 and later, let a hook entry say what
+happens then. Under `onHookError: "block"` the generated entries ask them to block, on
+the same events where a failing handler blocks:
+
+- PreToolUse blocks the call.
+- UserPromptSubmit blocks the prompt.
+- PermissionRequest denies the request.
+- PreCompact blocks the compaction (Claude Code only).
+
+The model is told why, in the harness's own words: Claude Code says
+`failed; blocking because onFailure is "block"`, and Codex says
+`This hook is configured to block continuation on failure`. Earlier builds ignore the
+request and keep failing open. The default, `onHookError: "continue"`, emits nothing
+([capture](../.capture/hook-on-failure/README.md),
+[ADR-0039](decisions/0039-process-allowance.md)).
+
+What that changes once you choose `"block"`:
+
+- **A broken installation blocks.** A missing Node, a runtime path that no longer
+  resolves, or a project integration whose generated files are missing or edited all
+  block the guarded actions, until a rebuild or `hooknostic sync` puts them back.
+- **A slow start blocks.** A process still starting when the native deadline passes
+  blocks the call instead of letting it through. On a slow or busy host, raise
+  `processAllowanceMs` rather than live with the blocks.
+- **What the shims cannot catch blocks these events too.** That covers the process
+  endings listed under "Keep imported modules free of side effects", such as
+  `process.abort()` or a reply cut short. It also covers a child process writing to the
+  inherited stdout ("Keep stdout for the harness").
+- **Codex asks for trust again.** From codex-cli 0.173.0 an entry's trust hash includes
+  its `onFailure`, so switching `onHookError` to or from `"block"` marks the three
+  entries that carry it as modified. Approve them again, or Codex does not run them
+  ([installing artifacts](installing-artifacts.md#codex-cli)).
+- **Other events stay fail-open.** A Stop, session or PostToolUse entry gets no switch.
+  On Codex, a Stop hook that keeps failing under `"block"` keeps the turn going without
+  end, and a SessionEnd handler that asks for it is dropped.

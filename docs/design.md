@@ -915,13 +915,33 @@ Fail-open by default; security-sensitive users may opt into `onHookError: "block
 for events where the adapter can reliably block. The runtime provides an `AbortSignal`
 and translates the timeout to native hook timeout settings where possible.
 
+`onHookError: "block"` also covers a failure of the hook *process*, where a harness has
+a switch for it. Such a failure is one the dispatcher never sees: the process cannot
+start, crashes, passes its native deadline, or prints an invalid reply. The Claude Code
+and Codex generators then emit `onFailure: "block"`, only on the native events whose
+`<event>.block` capability the target rates:
+
+- PreToolUse, UserPromptSubmit and PermissionRequest;
+- PreCompact as well on Claude Code.
+
+A failed process then blocks what a failing handler blocks. Claude Code honours this
+from 2.1.295 and Codex from 0.173.0. Older builds ignore the key and keep failing open,
+so it is emitted whatever the target range. The default emits nothing. Other events
+never get the switch: on Codex it would drop a SessionEnd handler, make a failing Stop
+hook loop, and end the turn on SessionStart (ADR-0039, 2026-12-08 amendment;
+`.capture/hook-on-failure`).
+
 Shims also fail open on their own internal errors: a defect in Hooknostic, such as a
 rewrite the host object will not take, must not become a block. A deliberate block is
 the one exception. The OpenCode shims, where a block is a throw, tell the two apart by
 throwing blocks as a dedicated class. Every shim asks its block and decode-error class
 checks through the runtime's `isInstance`, which answers false where `instanceof` would
 throw, as it does on a revoked proxy.
-`onHookError: "block"` governs hook failures only, not internal errors.
+`onHookError: "block"` governs hook failures only, not internal errors. A command shim
+that catches its own internal error still exits 0 with an empty or valid reply, so the
+native switch above cannot turn it into a block. An error the shim cannot catch, such
+as a bundle that fails to load or a process that dies, is a process failure, and blocks
+where the switch is emitted.
 
 Every shim reports what it fails open over, as
 `hooknostic internal [<native hook>]: <message>`, with the stack on the following lines

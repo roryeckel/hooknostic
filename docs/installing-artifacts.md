@@ -446,6 +446,11 @@ mechanisms; Hooknostic never writes trust state. In practice that means:
 
 Because the trusted hash covers the hook command, re-granting is only needed
 when the command itself changes — not on every rebuild of the bundled runtime.
+It covers the rest of the entry too, such as its timeout, and from codex-cli
+0.173.0 its `onFailure`. Changing `runtime.onHookError` to or from `"block"`
+therefore marks the PreToolUse, UserPromptSubmit and PermissionRequest entries
+as modified, and they need trust again
+([writing hooks safely](writing-hooks-safely.md#fail-closed-when-the-hook-process-itself-fails)).
 
 Three things measured on codex-cli 0.151.0 that the obvious reading gets wrong,
 each of which can leave a correctly built and correctly wired artifact silently
