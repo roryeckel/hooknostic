@@ -1,11 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { codexAccountSkillArgs, runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
+import { codexSkillDocuments, runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "hooknostic-drift-env-"));
@@ -31,6 +31,9 @@ const inherited = {
   XDG_DATA_HOME: join(account, ".local", "share"),
   XDG_CACHE_HOME: join(account, ".cache"),
   XDG_STATE_HOME: join(account, ".local", "state"),
+  // Windows' per-user application data, and a Codex state directory, ahead of CODEX_HOME.
+  LOCALAPPDATA: join(account, "AppData", "Local"),
+  Codex_Sqlite_Home: join(account, ".codex-sqlite"),
 };
 
 beforeAll(() => {
@@ -76,9 +79,34 @@ async function driveOpencode() {
   const call = join(root, "drive-opencode.mjs");
   writeFileSync(
     call,
-    'const { driveOpencode } = await import(process.argv[2]); await driveOpencode(process.argv[3], "hooknostic-drift");\n',
+    'const { driveOpencode } = await import(process.argv[2]); const result = await driveOpencode(process.argv[3], "hooknostic-drift"); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
   );
   return recordDrive("opencode", [], {}, scratch, [call, pathToFileURL(driver).href, scratch]);
+}
+
+/**
+ * Calls the driver's Codex drive alone, with `accountProfile` as the profile
+ * whose ~/.agents skills it disables.
+ */
+async function driveCodexWithProfile(accountProfile) {
+  const scratch = join(root, "codex-profile-scratch");
+  mkdirSync(scratch, { recursive: true });
+  const call = join(root, "drive-codex.mjs");
+  writeFileSync(
+    call,
+    "const { driveCodex } = await import(process.argv[2]); " +
+      'const result = await driveCodex(process.argv[3], { baseUrl: "http://127.0.0.1:9/v1", name: "hooknostic-drift" }, "Reply.", { accountProfile: process.argv[4] }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
+  );
+  return recordDrive("codex", ["profile"], {}, scratch, [call, pathToFileURL(driver).href, scratch, accountProfile]);
+}
+
+/** The `[[skills.config]]` rules in a Codex drive's CODEX_HOME/config.toml, by path. */
+function skillRules(env) {
+  const config = join(env.get("CODEX_HOME"), "config.toml");
+  if (!existsSync(config)) return [];
+  return [
+    ...readFileSync(config, "utf8").matchAll(/\[\[skills\.config\]\]\npath = ("(?:[^"\\]|\\.)*")\nenabled = false/g),
+  ].map((match) => JSON.parse(match[1]));
 }
 
 async function recordDrive(harness, args, extra, scratch, argv) {
@@ -157,17 +185,18 @@ function expectScratchHome(env) {
 it("gives the Codex drive its own CODEX_HOME and home, never the inherited ones", async () => {
   const { env, argv } = await drive("codex", []);
   // On Windows Codex finds the profile's ~/.agents skills whatever HOME says;
-  // the drive disables each one (empty elsewhere, or with none there).
-  const rules = codexAccountSkillArgs();
-  expect(argv.filter((arg, index) => arg.startsWith("skills.config=") && argv[index - 1] === "-c")).toEqual(
-    rules.slice(1),
+  // the drive's config disables each one (none elsewhere, or with none there).
+  expect(skillRules(env).sort()).toEqual(
+    process.platform === "win32" ? codexSkillDocuments(join(userInfo().homedir, ".agents", "skills")) : [],
   );
+  expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
   expectScratchHome(env);
   const codexHome = env.get("CODEX_HOME");
   expect(codexHome).toBeTypeOf("string");
   expect(codexHome.startsWith(account)).toBe(false);
   expect(existsSync(codexHome)).toBe(true);
   expect(env.has("OPENCHAMBER_RUNTIME")).toBe(false);
+  expect(env.has("CODEX_SQLITE_HOME")).toBe(false);
 }, 120_000);
 
 it("gives the OpenCode drive its own home and XDG directories, and none of the host's OPENCODE or OPENCHAMBER settings", async () => {
@@ -185,6 +214,26 @@ it("gives the OpenCode drive its own home and XDG directories, and none of the h
 
 it("gives the Copilot drive a scratch home beside its COPILOT_HOME", async () => {
   const { scratch, env } = await drive("copilot", []);
-  expectScratchHome(env);
+  const home = expectScratchHome(env);
   expect(env.get("COPILOT_HOME")?.startsWith(scratch)).toBe(true);
+  if (process.platform === "win32") {
+    // Copilot keeps caches there whatever COPILOT_HOME says.
+    expect(env.get("LOCALAPPDATA")?.startsWith(home)).toBe(true);
+    expect(existsSync(env.get("LOCALAPPDATA"))).toBe(true);
+  }
+}, 120_000);
+
+it("keeps the account's skills off a Codex drive's command line, however many there are", async () => {
+  // A simulated profile with 100 skills. As command-line rules they ran past
+  // what a Windows .cmd launcher accepts ("The command line is too long"), so
+  // the stand-in never started.
+  const profile = join(root, "many-skills");
+  for (let index = 0; index < 100; index += 1) {
+    const dir = join(profile, ".agents", "skills", `skill-${String(index).padStart(3, "0")}-${"x".repeat(40)}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: skill-${index}\n---\n`);
+  }
+  const { env, argv } = await driveCodexWithProfile(profile);
+  expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
+  expect(skillRules(env)).toHaveLength(process.platform === "win32" ? 100 : 0);
 }, 120_000);

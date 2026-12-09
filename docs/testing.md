@@ -200,7 +200,8 @@ and the loopback capture probes start begins from `withoutCredentials()` in
 `packages/cli/test/harness-playback.ts`. That drops, case-insensitively, any
 inherited variable that could run a command, redirect the model or its
 endpoint, or carry a credential: every `COPILOT_*`, `ANTHROPIC_*`, `CLAUDE*`,
-`OPENAI_*`, `OPENCODE*`, `OPENCHAMBER_*` and `PI_*` name, and any name
+`OPENAI_*`, `OPENCODE*`, `OPENCHAMBER_*` and `PI_*` name, Codex's
+`CODEX_SQLITE_HOME` (its state databases, ahead of `CODEX_HOME`), and any name
 containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or
 `ACCESS_KEY`, and the drift workflow's `HARNESS_LLM_PROXY_KEY`, except the
 suite's own `HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`;
@@ -213,12 +214,17 @@ provider, and every Claude drive names a scratch `CLAUDE_CONFIG_DIR`, because
 without one Claude reads the account's `~/.claude`, settings and hooks
 included. Every Codex, Copilot and OpenCode v1 drive also gets a scratch
 account home, so that a local run touches the developer's home no more than CI
-does. Codex drives also name their own `CODEX_HOME`. On Windows they disable
-each skill under the profile's `~/.agents/skills`, which Codex finds through
-the operating system whatever `HOME` says. OpenCode v1 drives keep their XDG
-data, cache and state directories under the scratch home. The lane test
-"reads and writes nothing in the account's home" pins this
-(`.capture/harness-playback/README.md`, "Account home"). The same strip covers the package drives' installs and the lane's
+does. Codex drives also name their own `CODEX_HOME`. On Windows each `exec`
+writes a rule into that home's `config.toml` disabling each skill under the
+profile's `~/.agents/skills`, which Codex finds through the operating system
+whatever `HOME` says; it stops if one of them resolves into the project.
+Copilot drives on Windows point `LOCALAPPDATA`, where Copilot keeps caches
+whatever `COPILOT_HOME` says, into the scratch home. OpenCode v1 drives, `serve`
+included, keep their XDG data, cache and state directories under the scratch
+home. The lane tests "reads and writes nothing in the account's home" pin this
+by simulating such an account, application data and an inherited
+`CODEX_SQLITE_HOME` included, which Windows CI's scratch profile would
+otherwise hide (`.capture/harness-playback/README.md`, "Account home"). The same strip covers the package drives' installs and the lane's
 `--version` checks. The lane's version pin runs an adapter's own `detect()`,
 which `hooknostic doctor` shares and which inherits the test process's
 environment, so the pin hides the same settings from that process while it

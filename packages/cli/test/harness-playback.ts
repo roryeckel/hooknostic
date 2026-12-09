@@ -1,12 +1,12 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
 import { userInfo } from "node:os";
-import { basename, dirname, join, normalize, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
@@ -687,6 +687,10 @@ const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   // Pi: PI_PROVIDER, PI_MODEL, PI_CODING_AGENT_DIR (settings, models.json,
   // extensions).
   /^PI_/i,
+  // Codex: where it keeps its state databases, ahead of CODEX_HOME when no
+  // config setting names one (sqlite_home, codex-rs/config/src/config_toml.rs,
+  // rust-v0.148.0 and rust-v0.175.0). An inherited one is the account's.
+  /^CODEX_SQLITE_HOME$/i,
   // Any credential, for any harness or the processes it starts: CODEX_API_KEY,
   // GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
   // keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS.
@@ -748,7 +752,7 @@ export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise
  * this makes a local run match them. It does not move a home a harness
  * resolves through the operating system rather than the environment: Codex on
  * Windows finds the profile directory itself, so its drives also name a
- * CODEX_HOME and disable the profile's skills (codexAccountSkillArgs;
+ * CODEX_HOME and disable the profile's skills (writeCodexAccountSkillRules;
  * .capture/harness-playback/README.md, "Account home").
  */
 export function scratchHomeEnv(home: string): NodeJS.ProcessEnv {
@@ -762,10 +766,24 @@ export function scratchHomeEnv(home: string): NodeJS.ProcessEnv {
 }
 
 /**
+ * Copilot's Windows cache directory, under a scratch account home `home`:
+ * 1.0.123 writes its search-index runtime and experiment cache under
+ * %LOCALAPPDATA%\copilot whatever COPILOT_HOME says (.capture/copilot/README.md,
+ * "Shared caches"). Elsewhere the scratch home already holds its caches.
+ */
+export function copilotCacheEnv(home: string): NodeJS.ProcessEnv {
+  if (process.platform !== "win32") return {};
+  const localAppData = join(home, "AppData", "Local");
+  mkdirSync(localAppData, { recursive: true });
+  return { LOCALAPPDATA: localAppData };
+}
+
+/**
  * The environment of every Copilot process the playback lane starts: the
- * stripped inheritance, a scratch account home beside the drive's COPILOT_HOME,
- * then BYOK chat completions against the loopback, so no GitHub login or
- * provider key is involved.
+ * stripped inheritance, a scratch account home beside the drive's COPILOT_HOME
+ * with Copilot's Windows caches in it (copilotCacheEnv), then BYOK chat
+ * completions against the loopback, so no GitHub login or provider key is
+ * involved.
  */
 export function copilotPlaybackEnv(options: {
   baseUrl: string;
@@ -776,6 +794,7 @@ export function copilotPlaybackEnv(options: {
   return {
     ...withoutCredentials(),
     ...scratchHomeEnv(options.accountHome),
+    ...copilotCacheEnv(options.accountHome),
     COPILOT_HOME: options.home,
     COPILOT_PROVIDER_BASE_URL: `${options.baseUrl}/v1`,
     COPILOT_PROVIDER_TYPE: "openai",
@@ -802,8 +821,9 @@ export function copilotPlaybackEnv(options: {
  * ~/.codex (its config.toml, MCP servers included, AGENTS.md, skills and plugin
  * cache) whatever HOME and USERPROFILE say. The scratch home keeps the
  * processes Codex starts, such as an MCP server or a hook, out of the account
- * home too. Neither moves ~/.agents/skills on Windows; an `exec` also passes
- * codexAccountSkillArgs (.capture/harness-playback/README.md, "Account home").
+ * home too. Neither moves ~/.agents/skills on Windows; every `exec` also
+ * writes writeCodexAccountSkillRules (.capture/harness-playback/README.md,
+ * "Account home").
  */
 export function codexPlaybackEnv(
   options: { codexHome: string; home: string },
@@ -813,31 +833,114 @@ export function codexPlaybackEnv(
   return { ...withoutCredentials(), ...scratchHomeEnv(options.home), CODEX_HOME: options.codexHome, ...extra };
 }
 
+/** How many levels below a skill root Codex scans (MAX_SCAN_DEPTH). */
+const CODEX_SKILL_SCAN_DEPTH = 6;
+
 /**
- * Session flags for a Codex `exec` that keep the account's own skills out of
- * it on Windows: a `skills.config` rule disabling each SKILL.md under the
- * profile's ~/.agents/skills. Codex lists that root from dirs::home_dir()
- * (codex-rs/ext/skills/src/host_roots.rs, rust-v0.148.0), which on Windows asks
- * the operating system for the profile folder, so neither a scratch home nor
- * CODEX_HOME moves it. Rules by path leave a project's skills listed. On other
- * platforms Codex follows HOME, which the drive's scratch home moves, so this
- * returns none (.capture/harness-playback/README.md, "Account home").
+ * The SKILL.md documents Codex lists under a user or repository skill root,
+ * as canonical paths. Like Codex's own walk (codex-rs/ext/skills/src/loader,
+ * rust-v0.148.0 and rust-v0.175.0) it follows directory links, junctions
+ * included, skips hidden directories below the root, leaves file links out,
+ * and stops six levels down. A missing root holds none. Any other error is
+ * thrown: a drive that disables the account's skills must not run on a
+ * partial list.
  */
-export function codexAccountSkillArgs(profile = userInfo().homedir): string[] {
-  if (process.platform !== "win32") return [];
-  const root = join(profile, ".agents", "skills");
-  let documents: string[];
+export function codexSkillDocuments(root: string): string[] {
   try {
-    documents = (readdirSync(root, { recursive: true }) as string[])
-      .filter((path) => basename(path) === "SKILL.md")
-      .map((path) => join(root, path));
-  } catch {
-    return [];
+    statSync(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`Cannot read the Codex skill root ${root}: ${String(error)}`, { cause: error });
   }
-  if (documents.length === 0) return [];
+  const documents = new Set<string>();
+  const walked = new Set<string>();
+  const walk = (dir: string, depth: number): void => {
+    const canonical = realpathSync.native(dir);
+    if (walked.has(canonical)) return;
+    walked.add(canonical);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      const directory = entry.isDirectory() || (entry.isSymbolicLink() && statSync(path).isDirectory());
+      if (directory) {
+        if (!entry.name.startsWith(".") && depth + 1 < CODEX_SKILL_SCAN_DEPTH) walk(path, depth + 1);
+      } else if (entry.isFile() && entry.name === "SKILL.md") {
+        documents.add(realpathSync.native(path));
+      }
+    }
+  };
+  try {
+    walk(root, 0);
+  } catch (error) {
+    throw new Error(`Cannot list the Codex skills under ${root}: ${String(error)}`, { cause: error });
+  }
+  return [...documents].sort();
+}
+
+const ACCOUNT_SKILL_RULES_BEGIN = "# >>> hooknostic: the account's own skills, disabled for this drive";
+const ACCOUNT_SKILL_RULES_END = "# <<< hooknostic: the account's own skills";
+
+/**
+ * Keeps the account's own skills out of a Codex drive on Windows: writes a
+ * `[[skills.config]]` rule disabling each SKILL.md Codex would list under the
+ * profile's ~/.agents/skills into the drive's CODEX_HOME/config.toml, replacing
+ * any it wrote there before, and returns their paths. Codex lists that root
+ * from dirs::home_dir() (codex-rs/ext/skills/src/host_roots.rs,
+ * rust-v0.148.0), which on Windows asks the operating system for the profile
+ * folder, so neither a scratch home nor CODEX_HOME moves it. The rules live in
+ * the config, not on the command line, which a .cmd launcher caps. Codex
+ * matches a rule to a skill's canonical path, so an account skill that
+ * resolves into `projectDir` would disable the project's own; the drive
+ * stops instead. On other platforms Codex follows HOME, which the drive's
+ * scratch home moves, and this writes nothing
+ * (.capture/harness-playback/README.md, "Account home").
+ */
+export function writeCodexAccountSkillRules(options: {
+  codexHome: string;
+  projectDir: string;
+  profile?: string;
+  platform?: NodeJS.Platform;
+}): string[] {
+  if ((options.platform ?? process.platform) !== "win32") return [];
+  const root = join(options.profile ?? userInfo().homedir, ".agents", "skills");
+  const documents = codexSkillDocuments(root);
+  const project = realpathSync.native(options.projectDir);
+  const inProject = documents.filter((path) => {
+    const within = relative(project, path);
+    return within !== "" && !within.startsWith("..") && !isAbsolute(within);
+  });
+  if (inProject.length > 0) {
+    throw new Error(
+      `An account skill under ${root} resolves into the project ${project}: ${inProject.join(", ")}. ` +
+        "Codex matches a skill rule to its canonical path, so disabling the account skill would disable " +
+        "the project's own. Remove that link from the account's skills, or run the lane from an account without it.",
+    );
+  }
+  mkdirSync(options.codexHome, { recursive: true });
+  const config = join(options.codexHome, "config.toml");
+  let existing = "";
+  try {
+    existing = readFileSync(config, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const begin = existing.indexOf(ACCOUNT_SKILL_RULES_BEGIN);
+  const end = existing.indexOf(ACCOUNT_SKILL_RULES_END);
+  if (begin !== -1 && end > begin) {
+    existing = existing.slice(0, begin) + existing.slice(end + ACCOUNT_SKILL_RULES_END.length).replace(/^\r?\n/, "");
+  }
   // JSON string syntax is a TOML basic string.
-  const rules = documents.map((path) => `{path=${JSON.stringify(path)},enabled=false}`);
-  return ["-c", `skills.config=[${rules.join(",")}]`];
+  const block =
+    documents.length === 0
+      ? ""
+      : [
+          ACCOUNT_SKILL_RULES_BEGIN,
+          ...documents.map((path) => `[[skills.config]]\npath = ${JSON.stringify(path)}\nenabled = false`),
+          ACCOUNT_SKILL_RULES_END,
+          "",
+        ].join("\n");
+  const separator = existing === "" || existing.endsWith("\n") ? "" : "\n";
+  writeFileSync(config, existing + separator + block);
+  return documents;
 }
 
 /**

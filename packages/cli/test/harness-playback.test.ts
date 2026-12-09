@@ -1,5 +1,5 @@
 import { execSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -35,7 +35,6 @@ import { requirePackageSupport } from "../../../scripts/verify-marketplaces.mjs"
 import { defaultAdapterRegistry } from "../src/registry.js";
 import {
   buildPlaybackArtifact,
-  codexAccountSkillArgs,
   codexFailedHooks,
   codexHookTimeouts,
   codexPlaybackEnv,
@@ -44,7 +43,6 @@ import {
   freePort,
   hookProcessRecorderEnv,
   hookProcessReport,
-  openCodePlaybackConfigHome,
   openCodeShellDialectExpectation,
   openCodeV1PlaybackEnv,
   openCodeV2PlaybackEnv,
@@ -63,6 +61,7 @@ import {
   traceEvents,
   withInheritedHarnessSettingsHidden,
   withoutCredentials,
+  writeCodexAccountSkillRules,
   writePiProviderExtension,
 } from "./harness-playback.js";
 
@@ -842,6 +841,7 @@ async function runCodexPlaybackDrive(
   // Outside the project, so Codex's own state never joins its working tree.
   const homes = await mkdtemp(join(tmpdir(), "hooknostic-codex-home-"));
   tempDirs.push(homes);
+  writeCodexAccountSkillRules({ codexHome: join(homes, "codex-home"), projectDir: build.artifactDir });
   const result = await runProcess(
     "codex",
     [
@@ -875,7 +875,6 @@ async function runCodexPlaybackDrive(
       "model_providers.hooknostic_playback.stream_max_retries=0",
       "-c",
       `projects={${tomlLiteral(build.artifactDir)}={trust_level=${tomlLiteral("trusted")}}}`,
-      ...codexAccountSkillArgs(),
       ...(options.modelCatalog ? ["-c", `model_catalog_json=${tomlLiteral(options.modelCatalog)}`] : []),
       ...(options.mcpServerPath
         ? [
@@ -1284,18 +1283,18 @@ async function runOpenCodeServePlayback(
   // host launched us), and verify identity via the session API below.
   const port = await freePort();
   const servePassword = "hooknostic-playback-serve";
-  const serveEnv: Record<string, string | undefined> = {
-    ...withoutCredentials(),
-    ...playbackQuiet.opencodeV1Env,
-    PWD: build.artifactDir,
-    XDG_CONFIG_HOME: openCodePlaybackConfigHome(build.artifactDir),
+  // The `opencode run` drive's scratch home and directories, outside the
+  // project, which OpenCode snapshots into its data directory.
+  const home = await mkdtemp(join(tmpdir(), "hooknostic-opencode-home-"));
+  tempDirs.push(home);
+  const serveEnv: Record<string, string | undefined> = openCodeV1PlaybackEnv(build.artifactDir, home, {
     // Same env contract as the `opencode run` drive: the generated plugin
     // traces to this file and gates its effects on this list.
     HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
     ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
     OPENCODE_SERVER_PASSWORD: servePassword,
     OPENCODE_SERVER_USERNAME: "hooknostic",
-  };
+  });
   delete serveEnv["OPENCODE"];
   delete serveEnv["OPENCODE_PID"];
   delete serveEnv["OPENCODE_BINARY"];
@@ -1686,6 +1685,8 @@ describe("harness process environment", () => {
     // An OpenChamber agent host's own settings, which an OpenCode run under it
     // would otherwise inherit.
     Openchamber_Runtime: "inherited-runtime",
+    // Where Codex keeps its state databases, ahead of CODEX_HOME.
+    Codex_Sqlite_Home: "inherited-sqlite-home",
   };
   // Scratch directories the builders under test create; the account home the
   // drive must replace comes from this process's HOME and USERPROFILE.
@@ -1701,7 +1702,13 @@ describe("harness process environment", () => {
     [
       "copilot",
       () => copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home", accountHome: home("copilot") }),
-      { COPILOT_MODEL: "hooknostic-playback", HOME: home("copilot"), USERPROFILE: home("copilot") },
+      {
+        COPILOT_MODEL: "hooknostic-playback",
+        HOME: home("copilot"),
+        USERPROFILE: home("copilot"),
+        // Copilot's Windows caches, which COPILOT_HOME does not move.
+        ...(process.platform === "win32" ? { LOCALAPPDATA: join(home("copilot"), "AppData", "Local") } : {}),
+      },
     ],
     [
       "claude",
@@ -1753,6 +1760,7 @@ describe("harness process environment", () => {
         expect(upper.has("OPENCODE_CONFIG_CONTENT")).toBe(false);
         expect(upper.has("HARNESS_LLM_PROXY_KEY")).toBe(false);
         expect(upper.has("OPENCHAMBER_RUNTIME")).toBe(false);
+        expect(upper.has("CODEX_SQLITE_HOME")).toBe(false);
         expect(upper.get("HKN_ENV_PROBE_KEPT")).toBe("kept");
         for (const [name, value] of Object.entries(own)) expect(upper.get(name), name).toBe(value);
       } finally {
@@ -1761,27 +1769,124 @@ describe("harness process environment", () => {
     },
   );
 
-  it("disables every skill under the profile's ~/.agents/skills for a Codex exec on Windows", async () => {
-    const profile = home("profile");
-    const documents = [join("one", "SKILL.md"), join("group", "two", "SKILL.md")];
-    for (const document of documents) {
-      await mkdir(dirname(join(profile, ".agents", "skills", document)), { recursive: true });
-      await writeFile(join(profile, ".agents", "skills", document), "---\nname: account\n---\n");
-    }
-    await writeFile(join(profile, ".agents", "skills", "one", "notes.md"), "not a skill");
-    const args = codexAccountSkillArgs(profile);
-    if (process.platform !== "win32") {
-      // Codex follows HOME there, which the drive's scratch home moves.
-      expect(args).toEqual([]);
-      return;
-    }
-    expect(args).toHaveLength(2);
-    expect(args[0]).toBe("-c");
-    for (const document of documents) {
-      expect(args[1]).toContain(`{path=${JSON.stringify(join(profile, ".agents", "skills", document))},enabled=false}`);
-    }
-    expect(args[1]).not.toContain("notes.md");
-    expect(codexAccountSkillArgs(home("no-profile"))).toEqual([]);
+  describe("the account's Codex skills", () => {
+    // Forced to "win32" so they run everywhere: only there does Codex read the
+    // profile's ~/.agents/skills whatever HOME says.
+    const platform = "win32" as const;
+    const skill = async (dir: string, name: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}.\n---\n`);
+    };
+    const rulesIn = async (codexHome: string) => {
+      const config = await readFile(join(codexHome, "config.toml"), "utf8");
+      return [...config.matchAll(/\[\[skills\.config\]\]\npath = ("(?:[^"\\]|\\.)*")\nenabled = false/g)].map(
+        (match) => JSON.parse(match[1]!) as string,
+      );
+    };
+
+    it("writes a rule disabling each skill Codex would list into the drive's CODEX_HOME", async () => {
+      const root = home("listed");
+      const skills = join(root, "profile", ".agents", "skills");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      await skill(join(skills, "one"), "one");
+      await skill(join(skills, "group", "two"), "two");
+      await writeFile(join(skills, "one", "notes.md"), "not a skill");
+      // Skipped as Codex skips them: a hidden directory, and anything past six levels.
+      await skill(join(skills, ".hidden", "three"), "three");
+      await skill(join(skills, "a", "b", "c", "d", "e", "deep"), "deep");
+      // Followed as Codex follows it, and named by its canonical path.
+      await skill(join(root, "elsewhere", "linked"), "linked");
+      symlinkSync(join(root, "elsewhere", "linked"), join(skills, "linked"), "junction");
+      const codexHome = join(root, "codex-home");
+      await mkdir(codexHome, { recursive: true });
+      await writeFile(join(codexHome, "config.toml"), '[windows]\nsandbox = "unelevated"\n');
+
+      const written = writeCodexAccountSkillRules({
+        codexHome,
+        projectDir: project,
+        profile: join(root, "profile"),
+        platform,
+      });
+      const expected = [
+        join(skills, "one", "SKILL.md"),
+        join(skills, "group", "two", "SKILL.md"),
+        join(root, "elsewhere", "linked", "SKILL.md"),
+      ]
+        .map((path) => realpathSync.native(path))
+        .sort();
+      expect(written).toEqual(expected);
+      expect((await rulesIn(codexHome)).sort()).toEqual(expected);
+      // The caller's own settings stay, and a second write replaces the first.
+      writeCodexAccountSkillRules({ codexHome, projectDir: project, profile: join(root, "profile"), platform });
+      const config = await readFile(join(codexHome, "config.toml"), "utf8");
+      expect(config.startsWith('[windows]\nsandbox = "unelevated"\n')).toBe(true);
+      expect((await rulesIn(codexHome)).sort()).toEqual(expected);
+      // None off Windows, where the scratch home moves the root.
+      const elsewhere = join(root, "codex-home-linux");
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: elsewhere,
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform: "linux",
+        }),
+      ).toEqual([]);
+      await expect(access(join(elsewhere, "config.toml"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("treats only a missing skill root as empty", async () => {
+      const root = home("errors");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-a"),
+          projectDir: project,
+          profile: join(root, "none"),
+          platform,
+        }),
+      ).toEqual([]);
+      // A root that cannot be listed, here a file where the directory belongs,
+      // stops the drive rather than letting it run with the skills enabled.
+      await mkdir(join(root, "broken", ".agents"), { recursive: true });
+      await writeFile(join(root, "broken", ".agents", "skills"), "not a directory");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-b"),
+          projectDir: project,
+          profile: join(root, "broken"),
+          platform,
+        }),
+      ).toThrow(/Cannot list the Codex skills under/);
+    });
+
+    it("stops a drive whose account skill resolves into the project, and leaves a same-named one alone", async () => {
+      const root = home("ambiguous");
+      const project = join(root, "project");
+      await skill(join(project, ".agents", "skills", "shared"), "shared");
+      // An account junction to the project's own skill: a rule for it would
+      // disable the project skill too.
+      const linked = join(root, "linked", ".agents", "skills");
+      await mkdir(linked, { recursive: true });
+      symlinkSync(join(project, ".agents", "skills", "shared"), join(linked, "shared"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-a"),
+          projectDir: project,
+          profile: join(root, "linked"),
+          platform,
+        }),
+      ).toThrow(/resolves into the project/);
+      // A distinct account skill of the same name is disabled by its own path.
+      const distinct = join(root, "distinct", ".agents", "skills");
+      await skill(join(distinct, "shared"), "shared");
+      const codexHome = join(root, "home-b");
+      expect(
+        writeCodexAccountSkillRules({ codexHome, projectDir: project, profile: join(root, "distinct"), platform }),
+      ).toEqual([realpathSync.native(join(distinct, "shared", "SKILL.md"))]);
+      expect(await rulesIn(codexHome)).toEqual([realpathSync.native(join(distinct, "shared", "SKILL.md"))]);
+    });
   });
 
   it("hides inherited harness settings from a probe that inherits this process's environment", async () => {
@@ -2256,15 +2361,19 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
   // A local run starts from the developer's account: its home holds each
   // harness's user skills, instructions and settings, and its data and cache
-  // directories. Windows CI's lane wrapper gives the lane a scratch profile
-  // (scripts/without-network.ps1) and a Linux runner's home starts empty, so
-  // only a local run can show a drive reading or writing the account home.
-  // This one simulates such an account: a home holding marker skills and
-  // instruction files where each harness looks, with no CODEX_HOME or XDG
-  // directory of its own. No marker may reach the model, no request may name a
-  // harness directory in it or in the real profile, and the home must be left
-  // as it was.
-  it("reads and writes nothing in the account's home", async () => {
+  // directories. Windows CI's lane wrapper gives the lane a scratch profile and
+  // application-data directories (scripts/without-network.ps1), and a Linux
+  // runner's home starts empty, so only a local run can show a drive reading
+  // or writing the account's. These simulate such an account: a home holding
+  // marker skills and instruction files where each harness looks, Windows'
+  // per-user application data inside it, and a Codex state directory the
+  // account named (CODEX_SQLITE_HOME), with no CODEX_HOME or XDG directory of
+  // its own. No marker may reach the model, no request may name a harness
+  // directory in it or in the real profile, and the home must be left as it
+  // was.
+  async function expectAccountHomeUntouched(
+    drive: (build: Awaited<ReturnType<typeof buildPlaybackArtifact>>) => Promise<readonly unknown[]>,
+  ): Promise<void> {
     const account = await mkdtemp(join(tmpdir(), "hooknostic-account-home-"));
     tempDirs.push(account);
     const marker = `hooknostic-account-home-${Math.random().toString(36).slice(2, 10)}`;
@@ -2287,6 +2396,13 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       await mkdir(dirname(join(account, path)), { recursive: true });
       await writeFile(join(account, path), contents);
     }
+    // Where Copilot keeps caches whatever COPILOT_HOME says
+    // (.capture/copilot/README.md, "Shared caches"), and where Codex keeps its
+    // state databases ahead of CODEX_HOME.
+    const localAppData = join(account, "AppData", "Local");
+    const sqliteHome = join(account, ".codex-sqlite");
+    await mkdir(localAppData, { recursive: true });
+    await mkdir(sqliteHome, { recursive: true });
     const listing = async () => ((await readdir(account, { recursive: true })) as string[]).map(normalize).sort();
     const before = await listing();
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-account-${adapter!.id}-`));
@@ -2301,16 +2417,14 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       vi.stubEnv("HOMEDRIVE", account.slice(0, 2));
       vi.stubEnv("HOMEPATH", account.slice(2));
     }
+    vi.stubEnv("LOCALAPPDATA", localAppData);
+    vi.stubEnv("CODEX_SQLITE_HOME", sqliteHome);
     for (const name of ["CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
       vi.stubEnv(name, undefined);
     }
     let requests: readonly unknown[] = [];
     try {
-      await runInstalledHarness(build, "rewrite", {
-        verify: async ({ server }) => {
-          requests = server.requests;
-        },
-      });
+      requests = await drive(build);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -2330,7 +2444,36 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       "a request names a harness directory in the account home or the operating system's profile",
     ).toEqual([]);
     expect(await listing(), "the drive wrote into the account home").toEqual(before);
+  }
+
+  it("reads and writes nothing in the account's home", async () => {
+    await expectAccountHomeUntouched(async (build) => {
+      let requests: readonly unknown[] = [];
+      await runInstalledHarness(build, "rewrite", {
+        verify: async ({ server }) => {
+          requests = server.requests;
+        },
+      });
+      return requests;
+    });
   });
+
+  // OpenCode's serve drive builds its own environment, so it is a boundary of
+  // its own.
+  it.skipIf(adapter?.id !== "opencode")(
+    "reads and writes nothing in the account's home through opencode serve",
+    async () => {
+      await expectAccountHomeUntouched(async (build) => {
+        let requests: readonly unknown[] = [];
+        await runOpenCodeServePlayback(build, "rewrite", {
+          verify: async ({ server }) => {
+            requests = server.requests;
+          },
+        });
+        return requests;
+      });
+    },
+  );
 
   it("uses exactly the captured reference harness version", async () => {
     // detect() is doctor's, and inherits this process's environment.
@@ -2852,6 +2995,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       const server = await startModelPlayback("openai-responses", "rewrite");
       try {
         await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
+        writeCodexAccountSkillRules({ codexHome, projectDir });
         const result = await runProcess(
           "codex",
           [
@@ -2883,7 +3027,6 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
             "model_providers.hooknostic_playback.stream_max_retries=0",
             "-c",
             `projects={${tomlLiteral(projectDir)}={trust_level=${tomlLiteral("trusted")}}}`,
-            ...codexAccountSkillArgs(),
           ],
           {
             cwd: projectDir,
@@ -3145,6 +3288,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       const server = await startModelPlayback("openai-responses", scenario);
       try {
         await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
+        writeCodexAccountSkillRules({ codexHome, projectDir });
         const result = await runProcess(
           "codex",
           [
@@ -3177,7 +3321,6 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
             "model_providers.hooknostic_playback.stream_max_retries=0",
             "-c",
             `projects={${tomlLiteral(projectDir)}={trust_level=${tomlLiteral("trusted")}}}`,
-            ...codexAccountSkillArgs(),
           ],
           {
             cwd: projectDir,

@@ -48,8 +48,8 @@ const hookUrl = new URL("ts-resolve-hook.mjs", import.meta.url).href;
 register(hookUrl);
 
 const {
-  codexAccountSkillArgs,
   codexPlaybackEnv,
+  copilotCacheEnv,
   openCodeV1HomeEnv,
   prepareClaudeConfigDir,
   prepareOpenCodePluginDependency,
@@ -57,6 +57,7 @@ const {
   runProcess,
   scratchHomeEnv,
   withoutCredentials: playbackWithoutCredentials,
+  writeCodexAccountSkillRules,
   writePiProviderExtension,
 } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 
@@ -357,15 +358,22 @@ async function drivePi(scratch, model, toolName) {
 /**
  * `codexHome` names a scratch CODEX_HOME the caller prepared (a capture's own
  * config.toml); without one the drive makes its own. An inherited CODEX_HOME,
- * which may be the developer's, is never used.
+ * which may be the developer's, is never used. `accountProfile` names the
+ * profile whose ~/.agents skills the drive disables (writeCodexAccountSkillRules):
+ * the operating system's by default, a simulated one in a test.
  */
-export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexHome } = {}) {
+export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexHome, accountProfile } = {}) {
   const q = tomlLiteral;
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
   // playback lane (harness-playback.test.ts:296).
   await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
   const home = driveHome("codex");
+  const codexHomeDir = codexHome ?? join(home, "codex-home");
+  // Its own CODEX_HOME and home: without CODEX_HOME, Codex reads the account's
+  // ~/.codex whatever HOME says. On Windows neither moves the profile's
+  // ~/.agents skills, so the drive's config disables each one.
+  writeCodexAccountSkillRules({ codexHome: codexHomeDir, projectDir: scratch, profile: accountProfile });
   return runProcess(
     "codex",
     [
@@ -400,17 +408,13 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
       "model_providers.hooknostic_drift.stream_max_retries=0",
       "-c",
       `projects={${q(scratch)}={trust_level=${q("trusted")}}}`,
-      ...codexAccountSkillArgs(),
     ],
     {
       cwd: scratch,
       input: prompt,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      // Its own CODEX_HOME and home: without CODEX_HOME, Codex reads the
-      // account's ~/.codex whatever HOME says. On Windows neither moves the
-      // profile's ~/.agents skills; codexAccountSkillArgs() keeps those out.
       env: codexPlaybackEnv(
-        { codexHome: codexHome ?? join(home, "codex-home"), home: join(home, "home") },
+        { codexHome: codexHomeDir, home: join(home, "home") },
         model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
       ),
     },
@@ -438,12 +442,15 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
   const args = ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
+  // A scratch home, with Copilot's Windows caches in it (copilotCacheEnv).
+  const home = driveHome("copilot");
   return runProcess("copilot", args, {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
     env: {
       ...withoutCredentials(),
-      ...scratchHomeEnv(driveHome("copilot")),
+      ...scratchHomeEnv(home),
+      ...copilotCacheEnv(home),
       COPILOT_HOME: join(scratch, ".copilot-home"),
       // BYOK: no GitHub login; chat completions against the loopback or proxy.
       COPILOT_PROVIDER_BASE_URL: `${model.baseUrl.replace(/\/$/, "")}/v1`,

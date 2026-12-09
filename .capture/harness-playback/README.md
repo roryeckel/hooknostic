@@ -483,7 +483,8 @@ The correction:
 
 - Every Codex process that the lane or the drift driver starts gets its own
   CODEX_HOME and a scratch home outside the project (`codexPlaybackEnv`). Every
-  `exec` also passes the rules above (`codexAccountSkillArgs`).
+  `exec` also passes the rules above, on its command line at first and in
+  its `config.toml` since the second pass below.
 - OpenCode v1 drives get a scratch home with XDG data, cache and state
   directories under it, outside the project, because OpenCode snapshots the
   project into its data directory. Config stays in the project, where the
@@ -523,3 +524,94 @@ restored.
 
 Not established: Linux and macOS were not run locally. There Codex's home
 follows HOME, and a runner's home starts empty.
+
+### Second pass: application data, Codex state, `serve`, and the skill rules (Windows, 2026-12-09)
+
+Review found three more ways a local drive reached account state, all of
+which Windows CI's scratch profile and application-data directories hide. The
+account-home test now simulates them: `LOCALAPPDATA` inside the simulated
+home, and an inherited `CODEX_SQLITE_HOME` naming a directory there. It also
+runs OpenCode v1's `serve` drive, which builds its own environment, as a test
+of its own. Against the drives as they were, each failed by effect:
+
+| Harness | Build | Drive | Observed |
+| --- | --- | --- | --- |
+| Codex | 0.148.0 | `exec` | Wrote its state databases (`goals_1`, `logs_2`, `memories_1` and their journals) into the inherited `CODEX_SQLITE_HOME` |
+| Copilot | 1.0.123 | `-p` | Wrote 303 entries under `LOCALAPPDATA\copilot` |
+| OpenCode v1 | 1.18.18 | `serve` | Sent the home's marker skill and `AGENTS.md` instructions to the model; its `run` test passed |
+
+Sources for the first two:
+
+- **Codex:** `CODEX_SQLITE_HOME` comes ahead of `CODEX_HOME` when no
+  `sqlite_home` setting names one (`codex-rs/config/src/config_toml.rs`, and
+  `SQLITE_HOME_ENV` in `codex-rs/state/src/lib.rs`, at rust-v0.148.0 and
+  rust-v0.175.0).
+- **Copilot:** it keeps its search-index runtime and experiment cache under
+  `%LOCALAPPDATA%\copilot` whatever `COPILOT_HOME` says
+  ([../copilot/README.md](../copilot/README.md), "Shared caches").
+
+The corrections:
+
+- The strip drops `CODEX_SQLITE_HOME`.
+- Copilot drives on Windows point `LOCALAPPDATA` into their scratch home
+  (`copilotCacheEnv`).
+- The `serve` drive uses `openCodeV1PlaybackEnv` with a scratch home outside
+  the project.
+
+With them, all four tests pass: Codex 0.148.0, Copilot 1.0.123, and OpenCode
+v1 1.18.18 under both `run` and `serve`. Claude Code 2.1.340 and pi 1.3.0 pass
+the extended test unchanged.
+
+The account-skill rules also changed in three ways.
+
+**Where the rules live.** One command-line argument carried every rule. With
+100 simulated skills, the Windows `.cmd` launcher refused the command ("The
+command line is too long"), so the drive never started. Codex reads
+`skills.config` rules from the user layer, which is `CODEX_HOME/config.toml`,
+as well as from session flags (`skill_config_rules_from_stack`,
+`codex-rs/config/src/skills_config.rs`). Each `exec` now writes them there
+(`writeCodexAccountSkillRules`), after any plugin install, replacing a block
+it wrote before. [codex-account-skills.mjs](codex-account-skills.mjs) captures
+the effect on 0.148.0 and 0.175.0, with the account holding two skills. With
+the rules in the config, plus 100 more that match nothing, no request
+mentioned an account skill root; without them, 2 did on 0.148.0 and 1 on
+0.175.0. The project skill was listed in every run.
+
+**Which skills, and errors.** The rules cover exactly the `SKILL.md` documents
+Codex lists, each by its canonical path. User and repository roots follow
+directory links, junctions included, skip hidden directories below the root,
+leave file links out of the walk, and scan six levels deep (`MAX_SCAN_DEPTH`
+and `DirectorySymlinkPolicy` in `codex-rs/ext/skills/src/loader`, the same at
+both tags). A missing root means no skills. Any other error stops the drive,
+naming the root, where it previously meant "no skills" and let the account's
+skills through.
+
+**Links into the project.** The same probe drove a project skill reached
+through a junction to a directory outside the project, on both builds:
+
+| Rule | The linked skill |
+| --- | --- |
+| None | Listed |
+| By the path it was found by | Not listed |
+| By its canonical path | Not listed |
+
+Codex resolves a rule to the skill's canonical document. So a rule disabling
+an account skill that resolves into the project would disable the project's
+own skill. The drive refuses that case with a message naming both, and a
+distinct account skill of the same name is disabled by its own path.
+
+**Tests:**
+
+- Unit tests cover the writer: the walk, the error policy, the refusal, and
+  replacement of an earlier block.
+- The drift driver's Codex drive is driven with 100 simulated account skills
+  through the stand-in `.cmd` launcher.
+
+**Mutants:** each of these failed its test, and each was restored:
+
+- rules back on the command line, which failed with "The command line is too
+  long.";
+- any listing error read as no skills;
+- no refusal for links into the project;
+- directory links not followed;
+- hidden directories walked.
