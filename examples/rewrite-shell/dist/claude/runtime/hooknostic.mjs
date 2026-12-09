@@ -8059,6 +8059,11 @@ function applyClaude(result, nativeEvent, _invocation) {
       break;
     }
     case "blockContinuation": {
+      if (hookSpecificOutput["updatedToolOutput"] !== void 0) {
+        body["decision"] = "block";
+        body["reason"] = terminal.reason;
+        break;
+      }
       return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
     }
     default:

@@ -419,6 +419,37 @@ describe("applyClaude", () => {
       expect(JSON.stringify(native.body)).not.toContain("secret");
     });
 
+    it("keeps a replacement when a later hook blocks the continuation: both in one JSON answer", async () => {
+      // Review finding: blockContinuation answered with exit 2 and no body, so
+      // a redaction a later hook stopped on sent the model the original result
+      // while the handlers in between saw the replacement. One JSON answer with
+      // updatedToolOutput and a top-level decision "block" put both in front of
+      // the model on 2.1.238 and 2.1.337 (.capture/claude-hook-outputs).
+      const native = await applyClaude(
+        result({
+          event: "tool.after",
+          effects: [
+            { hookId: "redact", effect: { kind: "replaceOutput", output: "[redacted]" } },
+            { hookId: "stop", effect: { kind: "blockContinuation", reason: "secrets in output" } },
+          ],
+          terminatedBy: "stop",
+        }),
+        loadFixture("claude", "2.1", "post-tool-bash.input.json"),
+        INVOCATION,
+      );
+      expect(native).toEqual({
+        exitCode: 0,
+        body: {
+          decision: "block",
+          reason: "secrets in output",
+          hookSpecificOutput: {
+            hookEventName: "PostToolUse",
+            updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+          },
+        },
+      });
+    });
+
     it("drops an image flag when a string replaces Bash output", async () => {
       const bash = {
         tool_name: "Bash",

@@ -458,7 +458,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.after.blockContinuation": {
         level: "approximate",
         rationale:
-          "PostToolUse cannot block (the tool already ran, exit 2 is not honored); the reason is surfaced to the model via stderr, which usually but not deterministically stops continuation.",
+          "PostToolUse cannot block (the tool already ran, exit 2 is not honored); the reason is surfaced to the model via stderr, which usually but not deterministically stops continuation. When an output replacement is also recorded, the reason goes instead as a top-level decision block beside updatedToolOutput, one JSON answer that carried both to the model on 2.1.238 and 2.1.337, so the replacement is not discarded.",
       },
       "tool.after.context.add": { level: "exact" },
 

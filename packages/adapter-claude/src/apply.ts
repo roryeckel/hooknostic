@@ -154,6 +154,16 @@ export function applyClaude(
     case "blockContinuation": {
       // Approximate on Claude: the tool already ran and exit 2 is not
       // honored as a hard block on PostToolUse, but stderr reaches the model.
+      // Exit 2 carries no body, though, so with a replacement recorded it
+      // would send the model the original result the handlers after it never
+      // saw. Then the answer is JSON: a top-level decision "block" with the
+      // reason beside updatedToolOutput, which put both in front of the model
+      // on 2.1.238 and 2.1.337 (.capture/claude-hook-outputs).
+      if (hookSpecificOutput["updatedToolOutput"] !== undefined) {
+        body["decision"] = "block";
+        body["reason"] = terminal.reason;
+        break;
+      }
       return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
     }
     default:

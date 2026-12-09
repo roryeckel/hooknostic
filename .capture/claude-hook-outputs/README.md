@@ -111,6 +111,11 @@ is the server's content-block array.
   - a string for any other built-in tool, or a non-string non-object, is not
     sent; the shim writes one line to stderr saying the original reaches the
     model, instead of the replacement vanishing silently.
+- A replacement survives a later `blockContinuation` (from 2026-12-09):
+  that effect's exit 2 carries no body, so it would have sent the model the
+  original result. With a replacement recorded, the adapter answers in JSON
+  instead, top-level `decision: "block"` and `reason` beside
+  `updatedToolOutput`, the answer the `*-block` cases above saw deliver both.
 - No profile split: JSON-encoding objects for MCP tools sidesteps the one
   version difference.
 - Fixtures `post-tool-mcp` and `post-tool-read` (captured 2.1.337), and
