@@ -52,6 +52,9 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
     },
     session: {
       ...(typeof payload.session_id === "string" ? { id: payload.session_id } : {}),
+      // As reported. From 0.166.0 a tool event's `cwd` is the call's working
+      // directory, not the session's (.capture/codex-tool-cwd); the payload
+      // carries no second field to tell them apart. Open decision, not a guess.
       cwd: payload.cwd,
     },
     correlation: {

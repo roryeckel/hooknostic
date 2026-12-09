@@ -23,6 +23,8 @@ const CASES = [
   "pre-tool-view-image",
   "pre-tool-code-mode",
   "post-tool-code-mode",
+  "pre-tool-workdir",
+  "post-tool-workdir",
   "permission-request",
   "subagent-start",
   "subagent-stop",
@@ -94,6 +96,22 @@ describe("shell argument normalization", () => {
   it("never replaces the verbatim input", () => {
     const input = { cmd: "echo four", workdir: "C:/proj", login: false };
     expect(classifyCodexTool("exec_command", input).input).toBe(input);
+  });
+
+  it("passes a tool event's cwd through as reported, without deriving a shell cwd from it", () => {
+    // From 0.166.0 a tool event's `cwd` names the call's working directory,
+    // not the session's (.capture/codex-tool-cwd). Whether that belongs in
+    // `session.cwd` or a tool-scoped field is an open normalization decision;
+    // until it is made, the decoder must neither guess the session directory
+    // nor promote the envelope into `tool.shell`, whose cwd comes from a key.
+    const input = loadFixture<{ cwd: string }>("codex", "0.148", "pre-tool-workdir.input.json");
+    const decoded = decodeCodex(input, INVOCATION);
+    expect(input.cwd).toMatch(/\\project\\sub$/);
+    expect(decoded.session.cwd).toBe(input.cwd);
+    expect((decoded as { tool: { shell?: object } }).tool.shell).toEqual({
+      command: "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+      commandKey: "command",
+    });
   });
 });
 

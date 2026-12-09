@@ -247,6 +247,33 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             'The same "ask" probe on 0.174.0, exec and TUI: identical outcome -- no prompt, the call ran, the hook run failed with ' +
             '"PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
         },
+        {
+          version: "0.165.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd",
+          what:
+            "An exec_command call with workdir set to a project subdirectory ran there, while its PreToolUse and PostToolUse " +
+            "payloads reported cwd as the session's directory, as on 0.148.0; tool_input carried no workdir.",
+        },
+        {
+          version: "0.166.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd",
+          what:
+            "The same call's PreToolUse and PostToolUse cwd named the call's workdir, not the session's directory (SessionStart, " +
+            "UserPromptSubmit and Stop still did); no key was added, so session.cwd on a tool event is the call's directory from here.",
+        },
+        {
+          version: "0.174.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what:
+            "pre-tool-workdir and post-tool-workdir: tool-event cwd is the call's workdir (...\\project\\sub) while the session's events " +
+            "report ...\\project; a PermissionRequest for such a call also reported the workdir (.capture/codex-tool-cwd).",
+        },
       ],
       notes: ["https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)"],
     },
