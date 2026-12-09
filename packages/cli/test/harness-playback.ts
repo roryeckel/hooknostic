@@ -351,7 +351,11 @@ function playbackPluginSource(
           correlationAgentId: event.correlation.agentId,
           parentAgentId: event.correlation.parentAgentId,
           instance: playbackInstance,
-          nativeId: event.raw?.event?.id,${label === undefined ? "" : `\n          label: ${JSON.stringify(label)},`}
+          nativeId: event.raw?.event?.id,
+          // Codex's PreModelRequest names the request it precedes: sampling
+          // or foreground_compaction (fixtures/codex/0.171). Raw, so a drive
+          // can count each kind's dispatches.
+          requestKind: event.event === "model.request.before" ? event.raw?.kind : undefined,${label === undefined ? "" : `\n          label: ${JSON.stringify(label)},`}
         }) + "\\n");${extraEffects}
       },
     })`;

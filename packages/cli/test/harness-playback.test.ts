@@ -4561,10 +4561,16 @@ it.skipIf(
   const trace = (await readFile(build.tracePath, "utf8"))
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { event: string; turnId?: string });
+    .map((line) => JSON.parse(line) as { event: string; turnId?: string; requestKind?: string });
   const dispatched = trace.filter((entry) => entry.event === "model.request.before");
-  // Two agent turns and the compaction between them: three requests, three dispatches.
+  // Two agent turns and the compaction between them: three requests, three
+  // dispatches, the compaction's counted on its own so a doubled sampling
+  // dispatch cannot stand in for a missing compaction one.
   expect(requests.length - agentRequests(requests).length, "compaction requests sent").toBe(1);
+  expect(
+    dispatched.map((entry) => entry.requestKind),
+    "model.request.before dispatches by request kind, in order",
+  ).toEqual(["sampling", "foreground_compaction", "sampling"]);
   expect(dispatched.length, `model.request.before dispatches for ${requests.length} requests`).toBe(requests.length);
   expect(trace.findIndex((entry) => entry.event === "model.request.before")).toBeLessThan(
     trace.findIndex((entry) => entry.event === "tool.before"),
