@@ -122,8 +122,13 @@ is the server's content-block array.
   original result. With a replacement recorded, the adapter answers in JSON
   instead, top-level `decision: "block"` and `reason` beside
   `updatedToolOutput`, the answer the `*-block` cases above saw deliver both.
-- No profile split: JSON-encoding objects for MCP tools sidesteps the one
-  version difference.
+- JSON-encoding objects for MCP tools sidesteps the one difference between
+  the two captured builds. The profile does split, at 2.1.121 (from
+  2026-12-09): that release made `updatedToolOutput` replace every tool's
+  output, MCP tools' only before it (CHANGELOG), so the cell is rated from
+  there and absent below. A target range reaching below 2.1.121, such as the
+  recommended `>=2.1 <3`, resolves to the least capable and gets no output
+  replacement; `>=2.1.121 <3` gets it. Nothing older than 2.1.238 was run.
 - Fixtures `post-tool-mcp` and `post-tool-read` (captured 2.1.337), and
   constructed expected outputs `post-tool-replace-{bash,read,mcp}`.
 

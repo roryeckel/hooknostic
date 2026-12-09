@@ -36,7 +36,7 @@ export { COPILOT_EXCLUSION } from "./project.js";
 export { applyClaude } from "./apply.js";
 export { ClaudeDecodeError, decodeClaude } from "./decode.js";
 export { CLAUDE_NATIVE_EVENT, generateClaudeArtifacts } from "./generate.js";
-export { claudeCapabilityProfiles } from "./profile.js";
+export { CLAUDE_UPDATED_TOOL_OUTPUT_SINCE, claudeCapabilityProfiles } from "./profile.js";
 export { claudeAgentPluginProjector, projectAgentPluginToClaude } from "./project-agent-plugin.js";
 export { runClaudeCommandShim } from "./shim.js";
 export type { ClaudeShimOptions } from "./shim.js";

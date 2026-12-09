@@ -18,7 +18,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 
 | Harness | Recommended target range | Validated ranges | Reference build | Fixtures |
 | --- | --- | --- | --- | --- |
-| Claude Code (`claude`) | `>=2.1 <3` | `>=2.0 <3` | 2.1.238 | `fixtures/claude/2.1` |
+| Claude Code (`claude`) | `>=2.1 <3` | `>=2.0 <2.1.121`, `>=2.1.121 <3` | 2.1.238 | `fixtures/claude/2.1` |
 | Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <1` | 0.148.0 | `fixtures/codex/0.148` |
 | GitHub Copilot CLI (`copilot`) | `>=1.0.101 <2` | `>=1.0.101 <2` | 1.0.101 | `fixtures/copilot/1.0` |
 | OpenCode (`opencode`) | `>=1.18 <2` | `>=1.10 <2` | 1.18.18 | `fixtures/opencode/1.18` |
@@ -80,6 +80,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same PreCompact decision probe in an interactive pty: the hook-object stdout, spaced or not, blocked the compaction; the adapter's prefixed encoding compacted, PostCompact fired and the text reached the compaction request. |
 | 2.1.337 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | PostToolUse over the loopback model: a Bash replacement without isImage reached the model; one JSON answer carrying updatedToolOutput and a top-level decision block with a reason put the replacement in the tool result and the reason in the same request, for Bash and the MCP fixture tool; a text block without its text reached the model as given. |
 | 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same PostToolUse probe on the reference build: the same results, except that a text block without its text failed the call and the model read 'undefined is not an object (evaluating r.text.length)' as an error result. |
+| 2.1.121 | 2026-12-09 | doc-derived | `.capture/claude-hook-outputs` | CHANGELOG 2.1.121: PostToolUse hooks can replace tool output for all tools via hookSpecificOutput.updatedToolOutput, previously MCP-only. tool.after.output.replace is rated from this version, and the profile below it lacks the cell. Not run: the captures used 2.1.238 and 2.1.337. |
 
 #### Optional event fields
 
@@ -1144,7 +1145,6 @@ Projection validation records:
 | 2.0.17 | 2026-10-11 | live-probe | `.capture/skill-invocation` | metadata opencode/autoinvoke:false withheld project discovery, true restored it, and @skill with a scripted skill tool call retained explicit body loading over loopback. A forced skill call could still load the hidden body. Separate ordinary-discovery probes loaded .claude/skills, .opencode/skills and .opencode/skill. |
 | 2.0.20 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Repeated project metadata and installed-package registered-skill probes: autoinvoke:false hid discovery while forced skill calls and explicit references plus loading retained body access; native allow restored installed-package discovery. |
 | 2.0.17 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Installed a relocated local npm package and registered package-qualified skills through ctx.skill.transform: autoinvoke:false withheld discovery while @plugin/skill plus a scripted skill call retained body loading over loopback; true restored discovery. |
-| 2.0.20 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Repeated project metadata and installed-package registered-skill probes: autoinvoke:false hid discovery while forced skill calls and explicit references plus loading retained body access; native allow restored installed-package discovery. |
 
 ### pi
 
