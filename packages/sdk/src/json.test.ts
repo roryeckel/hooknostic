@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { copyJsonValue, findNonJsonPath } from "./json.js";
+import { copyJsonValue, findNonJsonPath, isJsonValue } from "./json.js";
 
 describe("copyJsonValue", () => {
   it("keeps every value the JSON-value check accepts as it is", () => {
@@ -50,28 +50,84 @@ describe("copyJsonValue", () => {
     expect(copy.list).toEqual(["a", "b"]);
   });
 
-  it("reads each property once, through its descriptor: no Proxy get trap and no getter runs", () => {
-    const descriptorReads: Record<string, number> = {};
-    let gets = 0;
+  it("observes each trap of an object at most once: its keys, its prototype, each own descriptor", () => {
+    // Everything about an object is derived from these observations, so a
+    // Proxy that answers differently on a second look never gets one. No get
+    // trap runs at all, and toJSON is never looked up on the object itself:
+    // an own toJSON would be among its keys.
+    const calls: string[] = [];
     const source = new Proxy(
       { command: "dir", list: ["x"] },
       {
-        get(target, key, receiver) {
-          gets += 1;
-          return Reflect.get(target, key, receiver) as unknown;
+        ownKeys(target) {
+          calls.push("ownKeys");
+          return Reflect.ownKeys(target);
+        },
+        getPrototypeOf(target) {
+          calls.push("getPrototypeOf");
+          return Reflect.getPrototypeOf(target);
         },
         getOwnPropertyDescriptor(target, key) {
-          if (typeof key === "string") descriptorReads[key] = (descriptorReads[key] ?? 0) + 1;
+          calls.push(`getOwnPropertyDescriptor ${String(key)}`);
           return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+        get(target, key, receiver) {
+          calls.push(`get ${String(key)}`);
+          return Reflect.get(target, key, receiver) as unknown;
         },
       },
     );
     expect(copyJsonValue(source, { freeze: true })).toEqual({ command: "dir", list: ["x"] });
-    // Each own property's descriptor once; "toJSON" is only looked up, as a
-    // descriptor too, to refuse an object JSON.stringify would not walk.
-    expect(descriptorReads).toEqual({ toJSON: 1, command: 1, list: 1 });
-    expect(gets).toBe(0);
+    expect(calls.sort()).toEqual([
+      "getOwnPropertyDescriptor command",
+      "getOwnPropertyDescriptor list",
+      "getPrototypeOf",
+      "ownKeys",
+    ]);
   });
+
+  it("never copies what its own check would refuse, whatever a Proxy answers on a second look", () => {
+    // It lists toJSON among its keys, hides it from the first lookup, and shows
+    // it as an enumerable data property on the next. A copy that kept it would
+    // be refused by findNonJsonPath at $.
+    const flipping = () => {
+      let lookups = 0;
+      return new Proxy({ command: "dir" } as Record<string, unknown>, {
+        ownKeys: () => ["toJSON", "command"],
+        getOwnPropertyDescriptor(target, key) {
+          if (key !== "toJSON") return Reflect.getOwnPropertyDescriptor(target, key);
+          lookups += 1;
+          return lookups === 1 ? undefined : { value: null, writable: true, enumerable: true, configurable: true };
+        },
+      });
+    };
+    expect(() => copyJsonValue(flipping(), { freeze: true })).toThrow("not a JSON value at $:");
+    expect(findNonJsonPath(flipping())).toBe("$");
+    expect(findNonJsonPath({ nested: flipping() })).toBe("$.nested");
+  });
+
+  it.each(["ownKeys", "getPrototypeOf", "getOwnPropertyDescriptor"])(
+    "reports a path, and never throws, when a %s trap throws a revoked Proxy",
+    (trap) => {
+      // Asking a revoked Proxy anything throws, even `instanceof`: the walk
+      // must not inspect what a trap threw.
+      const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+      revoke();
+      const hostile = () =>
+        new Proxy(
+          { command: "dir" },
+          {
+            [trap]: () => {
+              throw revoked;
+            },
+          },
+        );
+      expect(findNonJsonPath(hostile())).toBe("$");
+      expect(findNonJsonPath({ list: [1, hostile()] })).toBe("$.list[1]");
+      expect(isJsonValue(hostile())).toBe(false);
+      expect(() => copyJsonValue(hostile(), { freeze: true })).toThrow("not a JSON value at $:");
+    },
+  );
 
   it("copies what a Proxy's descriptors hold, never what its get trap returns", () => {
     const source = new Proxy(
@@ -102,6 +158,16 @@ describe("copyJsonValue", () => {
     ["Infinity", () => [Infinity], "$[0]"],
     ["a class instance", () => ({ a: new Date(0) }), "$.a"],
     ["a toJSON method", () => ({ a: { toJSON: () => 1 } }), "$.a"],
+    // Refused by the key alone, as the check always did, whatever it holds.
+    ["a toJSON data property", () => ({ a: { toJSON: null, b: 1 } }), "$.a"],
+    [
+      "a Proxy whose prototype chain comes back to itself",
+      () => {
+        const looping: object = new Proxy({}, { getPrototypeOf: () => looping });
+        return { a: looping };
+      },
+      "$.a",
+    ],
     ["a symbol key", () => ({ a: { [Symbol("hidden")]: "x", b: 1 } }), "$.a"],
     [
       "a non-enumerable key",
