@@ -4,11 +4,17 @@ import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { rangeCoversVersion } from "@hooknostic/core";
 import type { HookResult } from "@hooknostic/sdk";
 import { describeAdapterContract, loadFixtureFrom } from "@hooknostic/testkit";
 
 import { copilotHarness } from "./harness.js";
-import { COPILOT_LEGACY_RANGE, COPILOT_PROMPT_CONTEXT_RANGE, copilotAdapter } from "./index.js";
+import {
+  COPILOT_LEGACY_RANGE,
+  COPILOT_PROMPT_CONTEXT_RANGE,
+  copilotAdapter,
+  copilotCapabilityProfiles,
+} from "./index.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
@@ -37,21 +43,30 @@ describe("Copilot public runtime", () => {
       effects: [{ hookId: "context", effect: { kind: "addContext", context: "ctx" } }],
       errors: [],
     };
+    // Capability resolution admits an explicit prerelease of a build the
+    // current profile holds, so the encoding must follow it there too.
+    const current = copilotCapabilityProfiles.find((profile) => profile.range === COPILOT_PROMPT_CONTEXT_RANGE)!;
+    const prerelease = current.source.validatedOn
+      .map((record) => `${record.version}-beta.1`)
+      .find((version) => rangeCoversVersion(COPILOT_PROMPT_CONTEXT_RANGE, version));
+    expect(prerelease, "a current-profile build to take a prerelease of").toBeDefined();
     for (const [range, channel, level] of [
       [COPILOT_PROMPT_CONTEXT_RANGE, "additionalContext", "exact"],
+      [prerelease!, "additionalContext", "exact"],
       [COPILOT_LEGACY_RANGE, "modifiedPrompt", "emulated"],
       [copilotHarness.recommendedRange, "modifiedPrompt", "emulated"],
     ] as const) {
+      const resolved = adapter.capabilities({ id: "copilot", version: range, delivery: "package", output: "dist" });
+      expect(resolved.matrix?.["prompt.before.context.add"]?.level, range).toBe(level);
+      // The levels a build hands the shim entry for this target.
       const entry = adapter.shimEntry!({
         entryImportPath: "./hooks.ts",
-        capabilities: {},
+        capabilities: Object.fromEntries(Object.entries(resolved.matrix ?? {}).map(([id, cell]) => [id, cell.level])),
         minimumCapabilityLevel: "exact",
         policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
         targetRange: range,
       });
       expect(entry, range).toContain(`promptContext: "${channel}"`);
-      const resolved = adapter.capabilities({ id: "copilot", version: range, delivery: "package", output: "dist" });
-      expect(resolved.matrix?.["prompt.before.context.add"]?.level, range).toBe(level);
       const native = await adapter.runtime.apply(
         context,
         { prompt: "deploy" },

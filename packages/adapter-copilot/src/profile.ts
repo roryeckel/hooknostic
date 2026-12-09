@@ -24,7 +24,8 @@ export const COPILOT_LEGACY_RANGE = ">=1.0.101 <1.0.111";
 export const COPILOT_RANGE = ">=1.0.111 <2";
 /**
  * Where userPromptSubmitted additionalContext is the prompt.before context
- * channel. The generated shim lowers to it only for a target range within it.
+ * channel: the range of the profile that rates prompt.before.context.add
+ * exact. The encoding follows that resolved rating, not this range.
  */
 export const COPILOT_PROMPT_CONTEXT_RANGE = COPILOT_RANGE;
 

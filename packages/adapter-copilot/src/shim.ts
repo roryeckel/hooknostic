@@ -33,7 +33,8 @@ export interface CopilotShimOptions {
   pluginRoot?: string;
   /**
    * The prompt.before context channel the target's builds honour, settled at
-   * build time from the target range (the shim carries no semver library).
+   * build time from the prompt.before.context.add rating resolved for the
+   * target (the shim carries no semver library).
    */
   promptContext?: CopilotPromptContextChannel;
 }

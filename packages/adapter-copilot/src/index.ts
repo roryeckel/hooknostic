@@ -12,7 +12,7 @@ import type {
   ShellDialectSupport,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, rangeWithin, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
@@ -21,7 +21,7 @@ import { decodeCopilot } from "./decode.js";
 import { copilotHookRuntimePath, copilotHooksPath, generateCopilotArtifacts } from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotHookEntryProblem } from "./hook-entries.js";
-import { COPILOT_PROMPT_CONTEXT_RANGE, copilotCapabilityProfiles } from "./profile.js";
+import { copilotCapabilityProfiles } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { copilotAgentPluginProjector } from "./project-agent-plugin.js";
 import { copilotSkillPolicy } from "./skill-policy.js";
@@ -115,12 +115,23 @@ export function copilotShimEntrySource(options: {
 }
 
 /**
- * The prompt.before context channel for a target range (or one build): native
- * `additionalContext` only when every build the range admits is one whose
- * evidence shows it reaching the model, else the `modifiedPrompt` emulation.
+ * The prompt.before context channel a resolved `prompt.before.context.add`
+ * rating describes. The rating is the one source: `exact` is the native
+ * `additionalContext` lowering of the profile from 1.0.111, and every other
+ * level (the legacy profile's `emulated`, or the least capable rating of a
+ * range that reaches back before 1.0.111) is the `modifiedPrompt` emulation.
+ * The build hands the shim its resolved levels, and `hooknostic dispatch`
+ * resolves the target's range the same way, so neither can encode a channel
+ * the rating does not claim (a prerelease target included).
  */
-export function copilotPromptContextChannel(range: string): CopilotPromptContextChannel {
-  return rangeWithin(range, COPILOT_PROMPT_CONTEXT_RANGE) ? "additionalContext" : "modifiedPrompt";
+function copilotPromptContextChannel(level: SupportLevel | undefined): CopilotPromptContextChannel {
+  return level === "exact" ? "additionalContext" : "modifiedPrompt";
+}
+
+/** The channel for a target range, through the capability resolution a build uses. */
+function promptContextChannelFor(range: string): CopilotPromptContextChannel {
+  const resolved = resolveCapabilityMatrix("copilot", copilotCapabilityProfiles, range);
+  return copilotPromptContextChannel(resolved.matrix?.["prompt.before.context.add"]?.level);
 }
 
 export function copilotAdapter(): HarnessAdapter {
@@ -170,10 +181,10 @@ export function copilotAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      const { targetRange, ...entry } = options;
+      // The channel follows the rating the build resolved for this target.
       return copilotShimEntrySource({
-        ...entry,
-        ...(targetRange === undefined ? {} : { promptContext: copilotPromptContextChannel(targetRange) }),
+        ...options,
+        promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
       });
     },
 
@@ -269,7 +280,7 @@ export function copilotAdapter(): HarnessAdapter {
           invocation,
           invocation.targetRange === undefined
             ? {}
-            : { promptContext: copilotPromptContextChannel(invocation.targetRange) },
+            : { promptContext: promptContextChannelFor(invocation.targetRange) },
         ),
     },
   };
