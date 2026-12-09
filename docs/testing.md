@@ -184,6 +184,15 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
+Each package's bundle builds into a staging directory beside its `dist/`
+and moves the result in file by file, holding the package's `.dist.lock`
+(`scripts/dist-output.mjs`). A second bundle in the same checkout waits for
+the first. A suite reading `dist/` meanwhile sees each file whole, and a
+bundle that fails or is killed leaves `dist/` as it was. Before any test
+runs, the suite waits for a bundle still publishing, then refuses a `dist/`
+whose JavaScript is empty or holds NUL bytes. Separate checkouts are
+independent.
+
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see
