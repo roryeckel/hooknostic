@@ -1932,6 +1932,65 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const events = await traceEvents(join(root, "trace.jsonl"));
     expect(events.filter((event) => event === "tool.before")).toHaveLength(4);
   }, 120000);
+  // prompt.before.context.add rests on session instruction entries, which the
+  // build this record names was the first to have (2.1.4 had none).
+  const promptContextCapture = opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((record) => record.artifact === "fixtures/opencode/2.0/instructions/updated-2.2.0.json");
+  it("puts each prompt's context where that turn's first request reads it", async () => {
+    expect(promptContextCapture).toBeDefined();
+    const level = adapter.capabilities({ id: "opencode", version, delivery: "project", output: "." }).matrix?.[
+      "prompt.before.context.add"
+    ]?.level;
+    if (semver.lt(version, promptContextCapture!.version)) {
+      expect(level).toBeUndefined();
+      return;
+    }
+    expect(level).toBe("approximate");
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "prompt-context"], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: { ...process.env, HKN_TARGET_VERSION: version },
+      timeoutMs: 90000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const capture = JSON.parse(await readFile(join(root, "prompt-context.json"), "utf8"));
+    expect(capture.errors).toEqual([]);
+    type Message = { role: string; content: unknown };
+    const marker = "hooknostic-context [prompt.before]";
+    const keyOf = (messageID: string) =>
+      `hooknostic-prompt-${messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`)}`;
+    const text = (message: Message) =>
+      typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+    const [first, second, third] = (
+      capture.turns as { requestsFrom: number; requestsTo: number; messageID: string }[]
+    ).map((turn) => ({
+      key: keyOf(turn.messageID),
+      messages: (
+        capture.requests.slice(turn.requestsFrom, turn.requestsTo) as { tools?: unknown[]; messages: Message[] }[]
+      ).find((request) => request.tools?.length)!.messages,
+    }));
+    const inSystem = (turn: typeof first, key: string) =>
+      text(turn!.messages.find((message) => message.role === "system")!).includes(
+        `<context key="${key}">\n${marker}\n</context>`,
+      );
+    // Announced just before the turn's own prompt, escaped.
+    const announced = (turn: typeof first) => {
+      const update = text(turn!.messages.at(-2)!);
+      return (
+        turn!.messages.at(-2)!.role === "user" &&
+        update.includes("<system-update>") &&
+        update.includes(`&lt;context key="${turn!.key}"&gt;\n${marker}\n&lt;/context&gt;`)
+      );
+    };
+    expect(inSystem(first, first!.key), "the first prompt's context in the system message").toBe(true);
+    expect(announced(second), "the second prompt's context announced before it").toBe(true);
+    expect(inSystem(second, first!.key), "the first context kept").toBe(true);
+    // After the compaction both earlier entries are in the system message.
+    expect(inSystem(third, first!.key) && inSystem(third, second!.key), "entries after compaction").toBe(true);
+    expect(announced(third), "the third prompt's context announced before it").toBe(true);
+  }, 120000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {

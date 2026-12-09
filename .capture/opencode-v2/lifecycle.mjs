@@ -86,6 +86,11 @@ export async function driveLifecycle({ executable, root, project, env, model, re
       await writeFile(join(root, "decline.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
+    if (env.HKN_PROBE_EFFECT === "prompt-context") {
+      const audit = await (await import("./prompt-context-audit.mjs")).auditPromptContext({ api, wait, records, model, project });
+      await writeFile(join(root, "prompt-context.json"), JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
     if (env.HKN_PROBE_EFFECT === "approval") {
       const outcomes = await (await import("./approval-audit.mjs")).auditApproval({ api, wait, records, model, project });
       await writeFile(join(root, "approval.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));

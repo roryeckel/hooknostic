@@ -299,6 +299,18 @@ replies and the playback hook's reason are constructed. Windows paths are
 redacted as above. Procedure and limits: `.capture/opencode-v2`, "Approval
 from a tool.before hook", and `.capture/opencode-v2-routes`.
 
+## Prompt context as an instruction entry (2.2.0 and 2.4.6)
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| instructions/updated-2.2.0.json, instructions/updated-2.4.6.json | captured | Windows, `drive.mjs prompt-context`, isolated state: the `session.instructions.updated` bus event the second prompt's context entry raised. Its `delta` names the entry `api/hooknostic-prompt-<message id with capitals as . and lower case>`, and `text` is the rendered `<context key=...>` block. Promoted with `promote-audits.mjs prompt-context` |
+| instructions/prompt-context-2.2.0.json, instructions/prompt-context-2.4.6.json | extracted from captured requests | The same drives: for each turn (two prompts, a compaction, a third prompt), the prompt's message id and, for every message of that turn's first agent request, its role and its `<context>` and `<system-update>` fragments. The rest of each request, including the system prompt with its local paths, is left out |
+
+The playback hook's context text and the loopback model's replies are
+constructed. Windows paths are redacted as above. Procedure and limits:
+`.capture/opencode-v2`, "Prompt context as an instruction entry", and
+`.capture/opencode-v2-routes`.
+
 ## 2.4.6 harness-watch drift
 
 | Case | Provenance | Observation |

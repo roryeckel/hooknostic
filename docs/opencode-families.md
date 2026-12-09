@@ -92,6 +92,25 @@ the API get it in `metadata.reason`.
 No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 [Capture](../.capture/opencode-v2-routes/README.md).
 
+From OpenCode 2.2.0, a `prompt.before` hook can return `addContext`
+(approximate). The target's range must start at 2.2.0 or later; 2.1.4 and
+earlier have no way to do it. The shim puts the context as one of the
+session's instruction entries, one per prompt, before the prompt is admitted,
+so the turn's first model request has it. Where it appears:
+
+- **The session's first prompt:** in the system message, as
+  `<context key="hooknostic-prompt-…">`.
+- **A later prompt:** just before that prompt, as a user-role
+  `<system-update>` around the same tag. `<`, `>` and `&` in your context are
+  written as HTML entities there.
+- **Later turns:** every entry stays in force for the rest of the session.
+  After a compaction OpenCode puts every entry into the system message, so
+  contexts accumulate instead of passing with the transcript.
+
+If OpenCode refuses the entry, the prompt goes ahead without the context, and
+the refusal is reported as an internal error. Validated on 2.2.0 and 2.4.6.
+[Capture](../.capture/opencode-v2-routes/README.md).
+
 V2 reports a subagent's start as `agent.start` and its finish as `agent.stop`
 (validated on 2.0.17, 2.2.6 and 2.3.0). Both are reported under the parent:
 their `session.id` and `correlation.parentAgentId` are the parent, `agent.id`

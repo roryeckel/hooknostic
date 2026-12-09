@@ -252,6 +252,92 @@ export async function auditRoutes({ api, wait, records, model, project, effect, 
     });
   }
 
+  if (effect === "route-instructions-more") {
+    // Where a put lands after the session's first request, what an update to a
+    // key announces, how markup in a value is rendered, and whether a put at
+    // session.created races a prompt sent at once.
+    const special = 'hooknostic-instr-E <tag attr="1"> & done';
+    const turns = async (id, plans, nonces) => {
+      const out = [];
+      for (const [index, plan] of plans.entries()) {
+        await setControl(plan.control ?? {});
+        model.setMode(plan.mode ?? "text");
+        const t = await turn(id, { text: `Turn ${index + 1}.` });
+        out.push({ ...t, requests: requestsSince(t.requestsFrom, nonces) });
+      }
+      await setControl({});
+      return out;
+    };
+    await scenario("later-put", async () => {
+      const id = await create(allow);
+      const key = "hooknostic-later";
+      return {
+        sessionID: id,
+        turns: await turns(id, [{}, { control: { instructions: { put: "prompt", key, value: special } } }, {}], ["hooknostic-instr-E", key]),
+      };
+    });
+    await scenario("update", async () => {
+      const id = await create(allow);
+      const key = "hooknostic-update";
+      return {
+        sessionID: id,
+        turns: await turns(id, [
+          { control: { instructions: { put: "prompt", key, value: "hooknostic-instr-F1" } } },
+          { control: { instructions: { put: "prompt", key, value: "hooknostic-instr-F2" } } },
+          {},
+        ], ["hooknostic-instr-F1", "hooknostic-instr-F2"]),
+      };
+    });
+    await scenario("after-tool-then-turn", async () => {
+      const id = await create(allow);
+      return {
+        sessionID: id,
+        turns: await turns(id, [
+          { mode: "tool", control: { instructions: { put: "execute.after", key: "hooknostic-after-2", value: "hooknostic-instr-G" } } },
+          {},
+        ], ["hooknostic-instr-G"]),
+      };
+    });
+    await scenario("later-put-compaction", async () => {
+      // An entry first announced as a system update (put after the session's
+      // first request): does compaction keep it, and where?
+      const id = await create(allow);
+      const key = "hooknostic-later-compact";
+      const before = await turns(id, [{}, { control: { instructions: { put: "prompt", key, value: "hooknostic-instr-J" } } }], ["hooknostic-instr-J"]);
+      model.setMode("summary");
+      const from = (await records()).length;
+      const requestsFrom = model.requests.length;
+      await api(`/session/${id}/compact`, {});
+      await wait(async () => (await records()).slice(from).some((row) => row.hook === "event" && ["session.compaction.ended", "session.compaction.failed"].includes(row.event.type) && row.event.data?.sessionID === id));
+      await delay(1500);
+      const compaction = requestsSince(requestsFrom, ["hooknostic-instr-J"]);
+      const after = await turns(id, [{}], ["hooknostic-instr-J"]);
+      return { sessionID: id, turns: [...before, ...after], compaction };
+    });
+    await scenario("created-race", async () => {
+      model.setMode("text");
+      await setControl({ instructions: { put: "created", key: "hooknostic-race", value: "hooknostic-instr-H" } });
+      const id = await create(allow);
+      const first = await turn(id, { text: "Say anything at once." });
+      await setControl({});
+      return { sessionID: id, first: { ...first, requests: requestsSince(first.requestsFrom, ["hooknostic-instr-H"]) } };
+    });
+  }
+
+  if (effect === "route-instructions-keys") {
+    // Which keys a put accepts: one session per key, put at the prompt hook.
+    for (const key of ["hooknostic-plain", "hooknostic_under", "hooknostic-Upper", "hooknostic.dot", "hooknostic:colon", "hooknostic-prompt-msg_2595f73b4001ovifhToplveqYp"]) {
+      await scenario(`key ${key}`, async () => {
+        model.setMode("text");
+        await setControl({ instructions: { put: "prompt", key, value: `hooknostic-instr-key ${key}` } });
+        const id = await create(allow);
+        const first = await turn(id, { text: "Say anything." });
+        await setControl({});
+        return { sessionID: id, first: { ...first, requests: requestsSince(first.requestsFrom, [`hooknostic-instr-key ${key}`]) } };
+      });
+    }
+  }
+
   if (effect === "route-form") {
     await scenario("form-after-turn", async () => {
       model.setMode("text");

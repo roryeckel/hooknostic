@@ -7857,6 +7857,11 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
 }
 var APPROVAL_ACTION = "hooknostic-approval";
 var APPROVAL_METADATA = { hooknostic: "approval" };
+var PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
+function promptContextKey(messageID) {
+  const key = PROMPT_CONTEXT_KEY + messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
+  return /^[a-z0-9][a-z0-9._-]*$/.test(key) && !/[^A-Za-z0-9_]/.test(messageID) ? key : void 0;
+}
 var HooknosticBlock = class extends Error {
 };
 var isBlock = (error2) => isInstance(error2, HooknosticBlock);
@@ -8095,6 +8100,17 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       );
     if (application.approval !== void 0 && hook2 === "execute.before")
       await approve(native, application.approval.reason);
+    if (hook2 === "prompt" && application.system) {
+      const put = ctx.session.instructions?.entry?.put;
+      const { sessionID, messageID } = native;
+      const key = typeof messageID === "string" ? promptContextKey(messageID) : void 0;
+      if (typeof put === "function" && typeof sessionID === "string" && key !== void 0)
+        await put.call(ctx.session.instructions?.entry, {
+          sessionID,
+          key,
+          value: application.system.map((part) => part.text).join("\n\n")
+        });
+    }
     if (application.content !== void 0 && native.result && typeof native.result === "object")
       native.result.content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

@@ -102,6 +102,7 @@ if (
   effect.startsWith("decline") ||
   effect === "codemode-ask" ||
   effect === "approval" ||
+  effect === "prompt-context" ||
   effect === "stop" ||
   effect === "project-components" ||
   effect === "project-components-host-disabled" ||
@@ -264,7 +265,7 @@ if (effect === "components" || effect === "tools" || effect.startsWith("mcp-") |
       .replace('case "tools/call":', 'case "tools/call":\n      appendFileSync(process.env.HKN_MCP_CALLS, JSON.stringify(request) + "\\n");'));
   }
 }
-const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "approval" || route || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode || shellBackground
+const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "approval" || effect === "prompt-context" || route || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode || shellBackground
   ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : codemode ? "codemode" : shellBackground ? "shell-background" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
   : await startModelPlayback(effect === "provider-anthropic" ? "anthropic-messages" : effect === "provider-responses" ? "openai-responses" : "openai-chat", effect === "fail" ? "fail" : "rewrite", effect === "lifecycle" || effect.startsWith("provider-") ? [
       { kind: "tool", disposition: "rewrite" },
@@ -425,7 +426,7 @@ if (effect === "notifications") {
   if (model.requests.length) throw new Error("Notification probe made a model request");
   process.exit(0);
 }
-if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "approval" || (route && !routeRun) || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
+if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "approval" || effect === "prompt-context" || (route && !routeRun) || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
   const { driveLifecycle } = await import("./lifecycle.mjs");
   try {
     await diagnostics.run("native-lifecycle", () => driveLifecycle({ executable, root, project, env, model, remote }));

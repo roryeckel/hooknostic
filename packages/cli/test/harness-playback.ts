@@ -132,14 +132,19 @@ export function observedEvents(adapter: HarnessAdapter): HookEventName[] {
 }
 
 /**
- * Events whose `context.add` cell resolves at the adapter's referenceVersion.
- * The single source of truth for both the IR declarations and the generated
- * plugin source: `addContext` on an event outside this set is an HN401
- * unsupported-effect error at runtime (fail-open, unasserted), so both views
- * must limit the effect to this set.
+ * Events whose `context.add` cell resolves for the build's target: the
+ * adapter's referenceVersion, or the override's version. The single source of
+ * truth for both the IR declarations and the generated plugin source:
+ * `addContext` on an event outside this set is an HN401 unsupported-effect
+ * error at runtime (fail-open, unasserted), so both views must limit the
+ * effect to this set. It follows the same target as the capabilities the shim
+ * receives, so a cell claimed only above referenceVersion is driven too.
  */
-export function contextAddEvents(adapter: HarnessAdapter): ReadonlySet<HookEventName> {
-  const target = targetFor(adapter, ".");
+export function contextAddEvents(
+  adapter: HarnessAdapter,
+  override: PlaybackTargetOverride = {},
+): ReadonlySet<HookEventName> {
+  const target = targetFor(adapter, ".", override);
   const matrix = adapter.capabilities(target).matrix ?? {};
   return new Set(
     HOOK_EVENT_NAMES.filter((event) => matrix[`${event}.context.add` as keyof typeof matrix] !== undefined),
@@ -414,7 +419,7 @@ export async function buildPlaybackArtifact(
   }
 
   const events = observedEvents(adapter);
-  const contextAdd = contextAddEvents(adapter);
+  const contextAdd = contextAddEvents(adapter, override);
   const target = targetFor(adapter, artifactDir, override);
   const resolution = adapter.capabilities(target);
   const fields = (

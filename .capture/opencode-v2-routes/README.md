@@ -76,6 +76,54 @@ The generated shim is checked end to end by `../opencode-v2/drive.mjs
 approval` (README, "Approval from a tool.before hook") and its fixtures in
 `fixtures/opencode/2.0/approval/`. The profile splits at 2.0.29.
 
+## `ctx.session.instructions.entry`: context cells
+
+**Question.** Can instruction entries carry `session.start.context.add` or
+`prompt.before.context.add`, and perhaps `tool.after.context.add` and
+`tool.error.context.add`? For each nonce in the recorded requests: where does
+it first appear, under which role, how long does it last, and does it survive
+compaction?
+
+**Availability.** `put`, `list` and `remove` exist from 2.2.0. On 2.1.4
+`ctx.session.instructions` is undefined. The probe (`drive.mjs
+route-instructions` and `route-instructions-more`) found the same behaviour
+on 2.2.0 and 2.4.6:
+
+| Put or change | Where the model read it |
+| --- | --- |
+| Before the session's first model request (at `session.created`, or in the first prompt hook) | In the system message, as `<context key="k">value</context>`, from the first request on. A put at `session.created` followed at once by a prompt still made the first request (2.4.6, one run) |
+| In a later prompt hook | A user-role `<system-update>` just before that prompt, around `&lt;context key="k"&gt;…&lt;/context&gt;`. `<`, `>` and `&` in the value become entities; quotes do not. The system message does not change |
+| In `execute.after` | The same `<system-update>`, after the tool result, at the next step |
+| A new value for an existing key | `The context under "k" changed and supersedes the previous value:` and the new value. The system message keeps the old one |
+| `remove` | `The context under "k" no longer applies. Disregard it.` The system message keeps the block |
+| Compaction | The compaction request had the entries. Afterwards every entry, including one only announced before, was in the system message |
+
+Every announcement stays in the history that later requests carry. A key must
+match `^[a-z0-9][a-z0-9._-]*$`; a key with capitals or a colon is rejected
+with a validation error.
+
+**Outcome.**
+
+- **`prompt.before.context.add`: implemented** (approximate) for ranges from
+  2.2.0. The prompt hook puts one entry per prompt before the prompt is
+  admitted, so the turn's first request has it. The key is
+  `hooknostic-prompt-` and the message id, with each capital written as `.`
+  and its lower case (message ids carry capitals). The rendering differs
+  between the first prompt and later ones. Values are escaped in an
+  announcement. Entries accumulate and come back in the system message after
+  a compaction. `../opencode-v2/drive.mjs prompt-context` checks this end to
+  end, with fixtures in `fixtures/opencode/2.0/instructions/`.
+- **`session.start.context.add`: not implemented.** `session.start` comes
+  from the event subscription, so a put races the first request. The race was
+  not lost in the probe, but nothing orders the two. A server's first session
+  can precede lazy plugin setup and so reports no `session.start` at all.
+- **`tool.after.context.add`: not implemented.** A put per call would leave
+  every call's context in force for the rest of the session. One key per
+  session would tell the model that each value supersedes the last. Neither
+  matches context added beside one tool result.
+- **`tool.error.context.add`: not probed for a failing call**, so it is left
+  as it was.
+
 ## `experimental.idle`: `turn.stop.prevent`
 
 **Question.** Can the idle hook replace the continuation that

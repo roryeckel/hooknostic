@@ -22,7 +22,7 @@ import { opencodeHarness } from "../harness.js";
 import { opencodeAdapter } from "../index.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
-import { setupOpenCodeV2 } from "./shim.js";
+import { promptContextKey, setupOpenCodeV2 } from "./shim.js";
 import { classifyOpenCodeV2Tool } from "./toolmap.js";
 
 const target = { id: "modern", version: opencodeV2Harness.recommendedRange, delivery: "project" as const, output: "." };
@@ -1384,6 +1384,120 @@ describe("v2 captured boundary", () => {
       const { callbacks, cleanup } = await approving([asking], { assert: async () => {}, level: "unsupported" });
       await cleanup();
       expect(callbacks["permission:evaluate"]).toBeUndefined();
+    });
+  });
+
+  describe("prompt context as an instruction entry (prompt.before.context.add)", () => {
+    type Callback = (event: Record<string, unknown>) => Promise<void>;
+    // Two prompts' worth of what 2.2.0 and 2.4.6 rendered (drive.mjs
+    // prompt-context): each turn's message id, and the fragments its first
+    // agent request carried; plus the entry event the second prompt raised.
+    type Turn = { messageID: string; firstAgentRequest: { role: string; fragments: string[] }[] };
+    const rendered = (version: string) =>
+      JSON.parse(readFileSync(fixtures + `instructions/prompt-context-${version}.json`, "utf8")) as { turns: Turn[] };
+    const updated = (version: string) =>
+      JSON.parse(readFileSync(fixtures + `instructions/updated-${version}.json`, "utf8")).event as {
+        data: { delta: Record<string, string> };
+      };
+    const adding = (text: string) =>
+      hook("prompt.before", {
+        id: `context-${text}`,
+        capabilities: { "prompt.before.context.add": "required" },
+        run: () => addContext(text),
+      });
+    async function prompting(
+      hooks: Parameters<typeof definePlugin>[0]["hooks"],
+      options: { put?: (input: unknown) => unknown; level?: "approximate" | "unsupported" } = {},
+    ) {
+      const callbacks: Record<string, Callback> = {};
+      const register = (domain: string) => async (name: string, fn: Callback) => {
+        callbacks[`${domain}:${name}`] = fn;
+        return { dispose: async () => {} };
+      };
+      const cleanup = await setupOpenCodeV2(
+        definePlugin({ name: "prompt-context", hooks }),
+        {
+          capabilities: {
+            "prompt.before.observe": "exact",
+            "prompt.before.context.add": options.level ?? "approximate",
+          },
+        },
+        {
+          location: { directory: "." },
+          session: {
+            hook: register("session"),
+            ...(options.put ? { instructions: { entry: { put: options.put } } } : {}),
+          },
+          tool: { hook: register("tool") },
+          event: { async *subscribe() {} },
+        },
+      );
+      return { callbacks, cleanup };
+    }
+
+    it("names each prompt's entry with a key the host accepted for it", () => {
+      for (const version of ["2.2.0", "2.4.6"]) {
+        const { turns } = rendered(version);
+        // The second prompt's entry, by the key the host itself reported.
+        expect(Object.keys(updated(version).data.delta)).toContain(`api/${promptContextKey(turns[1]!.messageID)}`);
+        // And every turn's context sat under its prompt's key in that turn.
+        for (const turn of turns) {
+          const fragments = turn.firstAgentRequest.flatMap((message) => message.fragments).join("\n");
+          expect(fragments, version).toContain(`key="${promptContextKey(turn.messageID)}"`);
+        }
+      }
+      // Only what the host's key pattern can carry, one to one.
+      expect(promptContextKey("msg:odd")).toBeUndefined();
+      expect(promptContextKey("msg_aB")).not.toBe(promptContextKey("msg_ab"));
+    });
+
+    it("puts the prompt's context before the prompt goes on, joined across hooks", async () => {
+      const order: string[] = [];
+      const put = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push("put");
+      });
+      const { callbacks, cleanup } = await prompting([adding("first"), adding("second")], { put });
+      const messageID = rendered("2.4.6").turns[1]!.messageID;
+      await callbacks["session:prompt"]!({ sessionID: "ses_p", messageID, prompt: "hello", delivery: "steer" });
+      order.push("admitted");
+      await cleanup();
+      expect(put.mock.calls).toEqual([
+        [{ sessionID: "ses_p", key: promptContextKey(messageID), value: "first\n\nsecond" }],
+      ]);
+      expect(order).toEqual(["put", "admitted"]);
+    });
+
+    it("lets the prompt through when the host refuses the entry, and reports it", async () => {
+      const reports = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const put = vi.fn(async () => Promise.reject(new Error("Expected a string matching the RegExp")));
+        const { callbacks, cleanup } = await prompting([adding("ctx")], { put });
+        await expect(
+          callbacks["session:prompt"]!({ sessionID: "ses_p", messageID: "msg_a", prompt: "hello" }),
+        ).resolves.toBeUndefined();
+        await cleanup();
+        expect(put).toHaveBeenCalledOnce();
+        expect(reports.mock.calls.map((call) => String(call[0]))).toContainEqual(
+          expect.stringMatching(/^hooknostic internal \[prompt\]: .*Expected a string matching/),
+        );
+      } finally {
+        reports.mockRestore();
+      }
+    });
+
+    it("puts nothing on a build without entries, and reports nothing", async () => {
+      const reports = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const { callbacks, cleanup } = await prompting([adding("ctx")]);
+        await expect(
+          callbacks["session:prompt"]!({ sessionID: "ses_p", messageID: "msg_a", prompt: "hello" }),
+        ).resolves.toBeUndefined();
+        await cleanup();
+        expect(reports).not.toHaveBeenCalled();
+      } finally {
+        reports.mockRestore();
+      }
     });
   });
 

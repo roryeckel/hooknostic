@@ -1205,6 +1205,43 @@ Checked on 2.0.17 (not claimed), 2.0.29 and 2.4.6. On this machine, 2.4.6
 first hit the known first-prompt stall over `serve` once, then passed with
 `HKN_API_TIMEOUT_MS=120000`.
 
+## Prompt context as an instruction entry
+
+`drive.mjs prompt-context` checks `prompt.before.context.add` (2.2.0 and
+later) end to end through the generated shim, with the artifact built for
+`HKN_TARGET_VERSION`. The playback hook adds
+`hooknostic-context [prompt.before]` to every prompt
+(`prompt-context-audit.mjs`). One `serve` session takes two prompts, a
+compaction (summary mode) and a third prompt. Each turn records its prompt's
+message id, the span of its model requests, and its
+`session.instructions.updated` events.
+
+On 2.2.0 and 2.4.6:
+
+- The first turn's first agent request had the context in the system message
+  under its prompt's key.
+- The second turn's had it in a user-role `<system-update>` just before the
+  prompt, escaped, with the first entry still in the system message.
+- After the compaction, the third turn's system message held both earlier
+  entries, and its own context was announced before its prompt.
+
+Each put raised `session.instructions.updated`, with `api/<key>` in `delta`
+and the rendered text. An earlier attempt keyed by the raw message id was
+refused (the key pattern rejects capitals), and the shim reported it and let
+the prompt through. That is why the key writes each capital as `.` and its
+lower case.
+
+`promote-audits.mjs prompt-context <root> <version>` promoted each build's
+second-prompt event, and an extraction of each turn's fragments, to
+`fixtures/opencode/2.0/instructions/`. `opencode-v2-playback.test.ts` runs
+the drive on builds from the 2.2.0 record onward. Checked on 2.1.4 (not
+claimed), 2.2.0 and 2.4.6.
+
+`harness-playback.ts`'s `contextAddEvents` now follows the build's version
+override, as the shim's capabilities already did. Before, it resolved at the
+reference build, so a context cell claimed only above that build was never
+driven.
+
 ## 2.4.6 harness-watch drift
 
 The harness-watch dry run 48231874915 (Linux, free playback transport) passed

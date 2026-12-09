@@ -1,0 +1,84 @@
+{
+  "sessionID": "ses_da69f535bffeI3KQBu2uV1oZ7p",
+  "turns": [
+    {
+      "text": "First prompt.",
+      "messageID": "msg_25960ad32001Obv950kVrzXkI7",
+      "firstAgentRequest": [
+        {
+          "at": 0,
+          "role": "system",
+          "fragments": [
+            "<context key=\"hooknostic-prompt-msg_25960ad32001.obv950k.vrz.xk.i7\">\nhooknostic-context [prompt.before]\n</context>"
+          ]
+        },
+        {
+          "at": 1,
+          "role": "user",
+          "fragments": []
+        }
+      ]
+    },
+    {
+      "text": "Second prompt.",
+      "messageID": "msg_25960af61001PbX9Sg7oqzTFyp",
+      "firstAgentRequest": [
+        {
+          "at": 0,
+          "role": "system",
+          "fragments": [
+            "<context key=\"hooknostic-prompt-msg_25960ad32001.obv950k.vrz.xk.i7\">\nhooknostic-context [prompt.before]\n</context>"
+          ]
+        },
+        {
+          "at": 1,
+          "role": "user",
+          "fragments": []
+        },
+        {
+          "at": 2,
+          "role": "assistant",
+          "fragments": []
+        },
+        {
+          "at": 3,
+          "role": "user",
+          "fragments": [
+            "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_25960af61001.pb.x9.sg7oqz.t.fyp\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+          ]
+        },
+        {
+          "at": 4,
+          "role": "user",
+          "fragments": []
+        }
+      ]
+    },
+    {
+      "text": "After compaction.",
+      "messageID": "msg_25960b047001Gv2XPuWbq4zHrL",
+      "firstAgentRequest": [
+        {
+          "at": 0,
+          "role": "system",
+          "fragments": [
+            "<context key=\"hooknostic-prompt-msg_25960ad32001.obv950k.vrz.xk.i7\">\nhooknostic-context [prompt.before]\n</context>",
+            "<context key=\"hooknostic-prompt-msg_25960af61001.pb.x9.sg7oqz.t.fyp\">\nhooknostic-context [prompt.before]\n</context>"
+          ]
+        },
+        {
+          "at": 1,
+          "role": "user",
+          "fragments": [
+            "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_25960b047001.gv2.x.pu.wbq4z.hr.l\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+          ]
+        },
+        {
+          "at": 2,
+          "role": "user",
+          "fragments": []
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,15 @@ export interface OpenCodeV2Context {
     synthetic?(input: { sessionID: string; text: string; resume: boolean }): unknown;
     /** The session's stored record, with `parentID` and `agent` for a child (probed on 2.0.17, 2.2.6 and 2.3.0). */
     get?(input: { sessionID: string }): unknown;
+    /**
+     * The session's instruction entries (2.2.0 and later; absent on 2.1.4). An
+     * entry put before the session's first model request is rendered in the
+     * system message; a later one is announced to the model as a user-role
+     * system update at the next step (.capture/opencode-v2-routes).
+     */
+    instructions?: {
+      entry?: { put?(input: { sessionID: string; key: string; value: string }): unknown };
+    };
   };
   tool: { hook(name: string, callback: Callback): Promise<Registration> };
   permission?: {
@@ -57,6 +66,18 @@ export interface OpenCodeV2Assertion {
 export const APPROVAL_ACTION = "hooknostic-approval";
 /** Marks the shim's own approval request in the permission evaluation. */
 const APPROVAL_METADATA = { hooknostic: "approval" } as const;
+/** A prompt's context entry is this, then the prompt's message id (promptContextKey). */
+export const PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
+/**
+ * The entry key for a prompt's context. The host accepts only
+ * `^[a-z0-9][a-z0-9._-]*$` (probed on 2.4.6) and message ids carry capitals,
+ * so each capital becomes `.` and its lower case: one to one over the ids'
+ * `[A-Za-z0-9_]`, where `.` never occurs. Anything else has no key.
+ */
+export function promptContextKey(messageID: string): string | undefined {
+  const key = PROMPT_CONTEXT_KEY + messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
+  return /^[a-z0-9][a-z0-9._-]*$/.test(key) && !/[^A-Za-z0-9_]/.test(messageID) ? key : undefined;
+}
 
 /**
  * A deliberate block, the one throw the shim means. OpenCode 2.x treats every
@@ -482,6 +503,21 @@ export async function setupOpenCodeV2(
       );
     if (application.approval !== undefined && hook === "execute.before")
       await approve(native, application.approval.reason);
+    // A prompt has no system array: its context is put as an instruction entry
+    // of its own, keyed by the prompt's message id, before the prompt is
+    // admitted. A put that fails is the shim's error, reported by the guard;
+    // the prompt goes ahead without the context.
+    if (hook === "prompt" && application.system) {
+      const put = ctx.session.instructions?.entry?.put;
+      const { sessionID, messageID } = native;
+      const key = typeof messageID === "string" ? promptContextKey(messageID) : undefined;
+      if (typeof put === "function" && typeof sessionID === "string" && key !== undefined)
+        await put.call(ctx.session.instructions?.entry, {
+          sessionID,
+          key,
+          value: application.system.map((part) => part.text).join("\n\n"),
+        });
+    }
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

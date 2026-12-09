@@ -240,6 +240,35 @@ if (process.argv[2] === "approval") {
   await write(`approval/asked-${version}.json`, asked);
   process.exit(0);
 }
+// `promote-audits.mjs prompt-context <prompt-context-root> <version>`: from one
+// `drive.mjs prompt-context` run, the session.instructions.updated event the
+// second prompt's context entry raised (its key and rendered text), and, per
+// turn, where the context fragments sat in that turn's first agent request.
+// The extraction keeps each message's role and its <context> and
+// <system-update> fragments, not the system prompt, which holds local paths.
+if (process.argv[2] === "prompt-context") {
+  const root = process.argv[3];
+  const version = process.argv[4];
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("give the build's version");
+  const capture = JSON.parse(redact(await readFile(join(root, "prompt-context.json"), "utf8")));
+  const second = capture.turns[1];
+  const updated = second?.instructionEvents.find(event => Object.keys(event.data?.delta ?? {}).some(key => key.startsWith("api/hooknostic-prompt-")));
+  if (updated === undefined) throw new Error("the second prompt's entry raised no session.instructions.updated");
+  const fragments = text => [...text.matchAll(/<context key=[^]*?<\/context>|<system-update>[^]*?<\/system-update>/g)].map(match => match[0]);
+  const turns = capture.turns.map(turn => ({
+    text: turn.text,
+    messageID: turn.messageID,
+    firstAgentRequest: capture.requests.slice(turn.requestsFrom, turn.requestsTo).find(request => request.tools?.length)?.messages.map((message, at) => ({
+      at,
+      role: message.role,
+      fragments: fragments(typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")),
+    })),
+  }));
+  await mkdir(new URL("instructions/", destination), { recursive: true });
+  await write(`instructions/updated-${version}.json`, { hook: "event", event: updated });
+  await write(`instructions/prompt-context-${version}.json`, { sessionID: capture.sessionID, turns });
+  process.exit(0);
+}
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two
 // `subagent` drives, the first on a build that runs the child in the
 // foreground (the reference build), the second on one that runs it in the
