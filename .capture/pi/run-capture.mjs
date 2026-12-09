@@ -90,9 +90,13 @@ const args = [
   prompts[probe],
 ];
 
+// Windows resolves `pi` from this directory before PATH, so a test that
+// supplies its own `pi` names a directory without one.
+const cwd = process.env.HKN_CAPTURE_CWD ?? repoRoot;
+
 console.log(`[run-capture] probe=${probe}`);
 try {
-  const result = await runProcess("pi", args, { cwd: repoRoot, env, timeoutMs: 120_000 });
+  const result = await runProcess("pi", args, { cwd, env, timeoutMs: 120_000 });
   console.log(result.stdout);
   if (result.stderr) console.error(result.stderr);
   console.log(`[run-capture] exit=${result.code ?? "unknown"}`);

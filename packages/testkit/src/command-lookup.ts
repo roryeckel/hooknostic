@@ -1,0 +1,46 @@
+import { vi } from "vitest";
+
+/** Every extension a stand-in may have, whatever the host's PATHEXT leaves out. */
+const WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
+
+/**
+ * The variables that decide where a bare command name resolves, set so that
+ * it resolves in `dir` alone: PATH is `dir` and nothing after it, so a name
+ * `dir` lacks is not found rather than found on the host. On Windows, PATHEXT
+ * lists `.CMD` and `.BAT`, so a script stand-in is found whatever the host's
+ * says, and `NoDefaultCurrentDirectoryInExePath` keeps cmd.exe from trying
+ * the current directory first. `which`, and so cross-spawn, still tries the
+ * current directory first on Windows: a caller that resolves through it also
+ * needs a working directory without the name.
+ */
+export function commandLookupIn(dir: string): Record<string, string> {
+  return process.platform === "win32"
+    ? { PATH: dir, PATHEXT: WINDOWS_PATHEXT, NoDefaultCurrentDirectoryInExePath: "1" }
+    : { PATH: dir };
+}
+
+/**
+ * `env`, for a child process, with {@link commandLookupIn}'s variables. On
+ * Windows, where names are case-insensitive, every spelling `env` has is
+ * dropped first: a second spelling is a second variable, and which one a
+ * lookup reads depends on the code doing it.
+ */
+export function withCommandLookupIn(dir: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const lookup = commandLookupIn(dir);
+  const replaced = new Set(
+    Object.keys(lookup).map((name) => (process.platform === "win32" ? name.toUpperCase() : name)),
+  );
+  const kept = Object.entries(env).filter(
+    ([name]) => !replaced.has(process.platform === "win32" ? name.toUpperCase() : name),
+  );
+  return { ...Object.fromEntries(kept), ...lookup };
+}
+
+/**
+ * {@link commandLookupIn} for this process, and every child that inherits
+ * its environment, until `vi.unstubAllEnvs()`. Windows matches the names
+ * case-insensitively, so each replaces the host's spelling.
+ */
+export function stubCommandLookupIn(dir: string): void {
+  for (const [name, value] of Object.entries(commandLookupIn(dir))) vi.stubEnv(name, value);
+}

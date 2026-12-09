@@ -1,10 +1,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { describeAdapterContract, loadFixtureFrom } from "@hooknostic/testkit";
+import { describeAdapterContract, loadFixtureFrom, stubCommandLookupIn } from "@hooknostic/testkit";
 
 import { copilotHarness } from "./harness.js";
 import { copilotAdapter } from "./index.js";
@@ -46,7 +46,10 @@ describe("Copilot detection", () => {
           mode: 0o755,
         });
       }
-      vi.stubEnv("PATH", `${dir}${delimiter}${process.env["PATH"] ?? ""}`);
+      // Its stand-in alone: prepended to the host's PATH, a lookup that skips
+      // it (a PATHEXT without .CMD, a copilot in the working directory) runs
+      // the installed Copilot instead.
+      stubCommandLookupIn(dir);
       const detection = await copilotAdapter().detect!();
       expect(detection).toMatchObject({ installed: true, version: "1.0.101" });
     } finally {
