@@ -503,9 +503,14 @@ Consequences:
   are rated `exact` from 1.0.106 (`COPILOT_TOOL_CALL_ID_RANGE`), in a profile
   split there. `permission.request` stays unrated.
 - A target range reaching back before 1.0.106 resolves both fields absent.
-  The decoder reads the id only where the target's range rates it: the shim
-  settles this at build time and `hooknostic dispatch` per call. So no
-  target receives a field its build calls absent.
+  The adapter's decoder reads the id only where the target's range rates it:
+  the generated shim settles this at build time, and `runtime.decode` from the
+  invocation's `targetRange` (with none, it never reads it). So no target
+  receives a field its build calls absent. `hooknostic dispatch` decodes no
+  native payload: it takes a portable event, refuses a supplied
+  `correlation.toolCallId` where the target's resolved matrix leaves it
+  unrated (ADR-0027), and passes `targetRange` to `runtime.apply`. A test
+  cannot hand such a target the field either.
 - Fixtures `tool-after-rg` and `tool-after-pascal-rg` (1.0.123, the same
   session as `tool-before-rg`) and `tool-before-view` and `tool-after-view`
   (1.0.110, the first call of `call-ids`) pin the payloads. The playback lane

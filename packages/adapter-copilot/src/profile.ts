@@ -506,8 +506,9 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
  * spanning both resolves to the legacy (emulated) prompt context, and the
  * generated shim lowers to match. The legacy builds split again at 1.0.106,
  * the first whose tool events carry the model's tool call id: a range reaching
- * back before it resolves the field absent, and the decoder, in the shim and
- * in dispatch, then does not set it. The scheduled-playback record rolls on the
+ * back before it resolves the field absent. There the decoder (in the shim, or
+ * runtime.decode given that target range) does not set it, and `hooknostic
+ * dispatch` refuses it in a portable event. The scheduled-playback record rolls on the
  * current profile, which holds the builds harness-watch verifies.
  */
 export const copilotCapabilityProfiles: CapabilityProfile[] = [
