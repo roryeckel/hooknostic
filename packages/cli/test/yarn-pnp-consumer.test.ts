@@ -5,6 +5,8 @@ import { basename, join, resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { claudeHarness } from "@hooknostic/adapter-claude";
+
 import { runProcess } from "./harness-playback.js";
 import { report } from "./report.js";
 
@@ -57,7 +59,7 @@ export default defineConfig({
     optionalUnavailable: "info",
   },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "project", output: "./dist/claude" },
+    claude: { version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "project", output: "./dist/claude" },
   },
 });
 `;

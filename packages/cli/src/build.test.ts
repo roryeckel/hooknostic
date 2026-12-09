@@ -289,6 +289,61 @@ describe("MCP command descriptions", () => {
 });
 
 describe("hooknostic build end-to-end", () => {
+  it("refuses a Claude target range that reaches below the exec-form floor", async () => {
+    // ">=2.1 <3" was the recommended range until the floor moved: builds below
+    // 2.1.139 never run the generated exec-form entries (.capture/claude-exec-form),
+    // so a range reaching them fails the build instead of shipping dead hooks.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-claude-floor-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "floor", hooks: [hook("session.start", { id: "s", async run() {} })] });`,
+    );
+    const config = join(dir, "hooknostic.config.ts");
+    const write = (version: string) =>
+      writeFile(
+        config,
+        `export default {
+          entry: "./hooks.ts",
+          targets: { claude: { version: ${JSON.stringify(version)}, delivery: "package", output: "./dist/claude" } }
+        };`,
+      );
+    const build = async () => {
+      const capture = captureIO();
+      const code = await runBuild({
+        config,
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: capture.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      });
+      return {
+        code,
+        report: JSON.parse(capture.out()) as { diagnostics: { code: string; severity: string; message: string }[] },
+      };
+    };
+
+    await write(">=2.1 <3");
+    const below = await build();
+    expect(below.code).toBe(2);
+    expect(below.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN203",
+        severity: "error",
+        message: expect.stringContaining(
+          `is not fully covered by the adapter's validated capability data (${claudeHarness.recommendedRange})`,
+        ),
+      }),
+    );
+    expect(existsSync(join(dir, "dist/claude"))).toBe(false);
+
+    await write(claudeHarness.recommendedRange);
+    const at = await build();
+    expect(at.code, JSON.stringify(at.report.diagnostics)).toBe(0);
+    expect(existsSync(join(dir, "dist/claude/hooks/hooks.json"))).toBe(true);
+  });
+
   it("rejects an invalid materialization destination before invoking its provider", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-materialize-destination-"));
     cleanupDirs.push(dir);

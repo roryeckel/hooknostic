@@ -8,10 +8,19 @@ import type { CapabilityProfile } from "@hooknostic/core";
  */
 export const claudeCapabilityProfiles: CapabilityProfile[] = [
   {
-    range: ">=2.0 <3",
+    // From the first build that runs this adapter's exec-form entries: the
+    // 2.1.139 record below. Below it no hook runs, so no capability holds.
+    range: ">=2.1.139 <3",
     source: {
       date: "2026-08-29",
       validatedOn: [
+        {
+          version: "2.1.139",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-exec-form",
+          what: 'Exec-form entries ({command: "node", args: [...]}, the form this adapter generates) ran on SessionStart, UserPromptSubmit and PreToolUse from project .claude/settings.json and from plugin hooks/hooks.json, with their args. On 2.1.138, 2.1.100 and 2.0.0 the same entries never ran: the args were dropped and node read the hook payload as a script ([stdin]:1 syntax error, a non-blocking hook failure), while a shell-form entry beside them ran. 2.1.200 and 2.1.238 ran them. The CHANGELOG adds the args field in 2.1.139.',
+        },
         {
           version: "2.1.306",
           date: "2026-10-21",

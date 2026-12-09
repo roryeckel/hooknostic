@@ -18,7 +18,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 
 | Harness | Recommended target range | Validated ranges | Reference build | Fixtures |
 | --- | --- | --- | --- | --- |
-| Claude Code (`claude`) | `>=2.1 <3` | `>=2.0 <3` | 2.1.238 | `fixtures/claude/2.1` |
+| Claude Code (`claude`) | `>=2.1.139 <3` | `>=2.1.139 <3` | 2.1.238 | `fixtures/claude/2.1` |
 | Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <1` | 0.148.0 | `fixtures/codex/0.148` |
 | GitHub Copilot CLI (`copilot`) | `>=1.0.101 <2` | `>=1.0.101 <2` | 1.0.101 | `fixtures/copilot/1.0` |
 | OpenCode (`opencode`) | `>=1.18 <2` | `>=1.10 <2` | 1.18.18 | `fixtures/opencode/1.18` |
@@ -31,6 +31,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 
 | Version | Date | Method | Evidence | Established |
 | --- | --- | --- | --- | --- |
+| 2.1.139 | 2026-12-09 | live-probe | `.capture/claude-exec-form` | Exec-form entries ({command: "node", args: [...]}, the form this adapter generates) ran on SessionStart, UserPromptSubmit and PreToolUse from project .claude/settings.json and from plugin hooks/hooks.json, with their args. On 2.1.138, 2.1.100 and 2.0.0 the same entries never ran: the args were dropped and node read the hook payload as a script ([stdin]:1 syntax error, a non-blocking hook failure), while a shell-form entry beside them ran. 2.1.200 and 2.1.238 ran them. The CHANGELOG adds the args field in 2.1.139. |
 | 2.1.306 | 2026-10-21 | live-probe | `.capture/harness-playback/claude-tool-search-306.json` | Windows loopback playback initially advertises ToolSearch without the fixture MCP schema. Searching by the scripted tool's suffix exposes its full name and schema in the next model request; the projected-plugin and fixture MCP calls then execute. Processed model-request evidence only, not a hook-payload shape change. |
 | 2.1.238 | 2026-10-21 | live-probe | `.capture/copilot/README.md` | A root .mcp.json shared with GitHub Copilot CLI: an entry with cwd ran in the project with the key ignored, disabledMcpjsonServers in .claude/settings.json kept the named server from starting, and .github/copilot/settings.json was ignored (claude-mcp-fence-probe.mjs). |
 | 2.1.306 | 2026-10-21 | live-probe | `.capture/copilot/README.md` | The same shared root .mcp.json behavior on the current build: cwd accepted and ignored, disabledMcpjsonServers honoured, Copilot's settings file ignored (claude-mcp-fence-probe.mjs). |
@@ -93,12 +94,12 @@ Fields not listed are never produced; declaring one reports `HN108`.
 
 #### Project delivery
 
-Support resolves by harness version, and the recommended range `>=2.1 <3`
+Support resolves by harness version, and the recommended range `>=2.1.139 <3`
 spans 2 profiles. A build targeting one of the ranges below gets that
 table; a range spanning more than one resolves to the least capable level for
 each component.
 
-##### `>=2.1 <3 <2.1.238`
+##### `>=2.1.139 <3 <2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -142,7 +143,7 @@ Project delivery validation records:
 | 2.1.238 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Isolated project discovery withheld disable-model-invocation:true, false restored visibility, and explicit /skill invocation retained the gated body over loopback. |
 | 2.1.295 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Repeated project and local-marketplace installed-package discovery, native allow, explicit invocation and forced Skill calls: the gate hid ordinary discovery, kept explicit bodies, and rejected forced loading while the ungated control succeeded. |
 
-##### `>=2.1 <3 >=2.1.238`
+##### `>=2.1.139 <3 >=2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -195,12 +196,12 @@ Evidence: `.capture/shell-dialects`.
 
 #### Agent Plugin projection
 
-Support resolves by harness version, and the recommended range `>=2.1 <3`
+Support resolves by harness version, and the recommended range `>=2.1.139 <3`
 spans 2 profiles. A build targeting one of the ranges below gets that
 table; a range spanning more than one resolves to the least capable level for
 each component.
 
-##### `>=2.1 <3 <2.1.238`
+##### `>=2.1.139 <3 <2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -250,7 +251,7 @@ Projection validation records:
 | 2.1.238 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Installed a synthetic package through an isolated local marketplace: true withheld ordinary discovery, false restored it, and explicit /plugin:skill delivered the gated body over loopback. |
 | 2.1.295 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Repeated project and local-marketplace installed-package discovery, native allow, explicit invocation and forced Skill calls: the gate hid ordinary discovery, kept explicit bodies, and rejected forced loading while the ungated control succeeded. |
 
-##### `>=2.1 <3 >=2.1.238`
+##### `>=2.1.139 <3 >=2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
