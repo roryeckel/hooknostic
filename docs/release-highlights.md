@@ -1,84 +1,94 @@
-# Harness evidence refreshed for current builds
+# Codex approval is reported unsupported
 
-0.14.2 is a maintenance release. Decoding, effects, capabilities and
-generated-artifact shapes are unchanged, and a project synced with 0.14.1 keeps
-working as it did. The release refreshes the recorded evidence for the newest
-harness builds, makes OpenCode v2 playback follow two 2.4.x harness changes, and
-brings the toolchain and release checks up to date.
+This release corrects a Codex capability claim and records Codex hook behaviour
+through 0.175.0. **One change can fail a build that passed before:** a hook that
+declares `tool.before.requestApproval` as `required` now fails on a Codex target
+with HN201. Every other Codex rating, the decoders and the generated artifact
+shapes are unchanged.
 
 ## What is included
 
-- **OpenCode v2 playback follows 2.4.x.** On 2.4.0, a background child's result
-  reaches the parent as a user-role `<background-result kind="subagent" ...>`
-  message instead of `<subagent ...>`, and each remote MCP server receives a
-  `server/discover` POST before `initialize`. The playback lane now derives the
-  expected wrapper from the build's validation record, asserts the discovery
-  POST, and still requires exactly one failed `initialize` on the legacy SSE
-  endpoint with no fallback GET. New records and fixtures cover 2.4.0 and 2.4.1
-  ([capture record](../.capture/opencode-v2/README.md)). No decoder, shim or
-  capability cell changed.
-- **Validation records refreshed.** Scheduled model-free playback recorded
-  Claude Code 2.1.330, Codex 0.171.0, GitHub Copilot CLI 1.0.114, OpenCode
-  1.19.6 and Pi 1.6.0. The drift lane's new OpenCode payload variants — the
-  shell `execute.before` and `execute.after` shapes and the context callback's
-  messages and tools — are now committed fixtures ([harness support](harness-support.md));
-  which build changed each field is not established. The variants are preserved
-  raw, and no normalized view reads them. Recommended ranges, reference builds
-  and support levels are unchanged.
-- **Toolchain updates.** pnpm 12.23.0, Vitest 5.1.1 and typescript-eslint
-  8.73.0. The three minimatch catalog overrides were removed because every
-  lint-tooling consumer now declares a patched 11.x line itself, and the catalog
-  stays at `^11.0.9`, so GHSA-g3hv-75wg-m249 remains covered
-  ([dependency notes](dependencies.md)).
-- **Release checks.** The CI sidecar probe now records every request that
-  reaches its stub and fails with exit 3 unless each case arrives as a single
-  chat-completions request with exactly one leading system message and no
-  `reasoning_effort`. It also pins the thinking request shape that Claude Code
-  2.1.330 uses, so a proxy or model-shim regression surfaces in the required
-  Ubuntu lane instead of a paid drift run
-  ([harness-watch](harness-watch.md)).
-- **Repository housekeeping.** A new `dependency-upgrades` skill documents the
-  Renovate and harness-watch workflow, and the Windows PowerShell streaming test
-  now writes until it reaches 20,000 lines rather than stopping at a 10-second
-  cap, so a slow runner cannot fail it on line count.
+- **Codex cannot ask for approval from a hook.** Codex's hook engine rejects
+  `permissionDecision: "ask"`: the hook run is marked failed, no approval
+  prompt appears, and the tool call runs as if the hook had not answered. The
+  adapter rated the capability exact from the wire schema, which lists `ask`.
+  Observed by effect on Codex 0.148.0, 0.174.0 and 0.175.0, in `codex exec` and
+  the interactive TUI ([capture record](../.capture/codex-hook-ask/README.md)).
+  `tool.before.requestApproval` is now `unsupported` on Codex, so `check` and
+  `build` report it, and at runtime the effect is refused (HN401) rather than
+  sent.
+- **Codex tool events report the call's working directory.** From Codex
+  0.166.0, a PreToolUse, PostToolUse or PermissionRequest for a call with its
+  own `workdir` reports that directory as `cwd`, which reaches hooks as
+  `session.cwd`; the session's other events keep the session's directory.
+  Codex 0.175.0 adds `workspace_cwd`, `parent_tool_use_id` and
+  `tool_target_is_remote` only on an `apply_patch` it intercepts from a shell
+  command. Decoding is unchanged and the new fields stay in `event.raw`; see
+  [concepts](concepts.md) and the
+  [capture record](../.capture/codex-tool-cwd/README.md).
+- **Inverted watches that can fail.** The scheduled Codex lane now sends the
+  adapter's own `ask` and `updatedMCPToolOutput` wire through raw native hooks
+  and requires Codex to keep rejecting both. The earlier output-replacement
+  watch never sent the field, so it could not have noticed a change
+  ([testing](testing.md)).
+- **Captured fixtures.** Codex's PermissionRequest fixture is now a live
+  capture (it was schema-derived), and new fixtures cover the per-call `cwd`
+  and the 0.175.0 intercepted patch.
 
-## Upgrading from 0.14.1
+## Upgrading from 0.14.2
 
-- **Upgrade the SDK and the CLI together.** Keep `@hooknostic/sdk`,
-  `@hooknostic/agent-plugin` and the `hooknostic` CLI on the same release; the
-  CLI warns HN110 when it and the project's SDK differ. To upgrade:
+- **Upgrade the SDK and the CLI together**, to the same release; the CLI warns
+  HN110 when they differ.
+- **A Codex hook that requires approval no longer builds.** If a `tool.before`
+  hook declares `requestApproval: "required"` and Codex is a target, `check`
+  and `build` fail with HN201. Choose what the hook should do on Codex:
 
-  ```sh
-  npm install --save-dev @hooknostic/sdk@0.14.2 hooknostic@0.14.2
-  ```
+  - Declare approval `optional` and feature-detect it. Declare `block` too
+    wherever the call must not proceed unreviewed, and use it explicitly when
+    approval is unavailable:
 
-  With pnpm, run `pnpm add -D @hooknostic/sdk@0.14.2 hooknostic@0.14.2`,
-  adding `--allow-build=esbuild` if the project has not
-  [allowed esbuild's install script](getting-started.md#1-install-the-authoring-and-cli-packages)
-  yet.
+    ```ts
+    hook("tool.before", {
+      id: "review-migrations",
+      match: { kind: "shell" },
+      capabilities: { requestApproval: "optional", block: "required" },
+      run(event, ctx) {
+        if (!event.tool.shell?.command.includes("migrate")) return;
+        return ctx.capabilities.has("requestApproval")
+          ? requestApproval("Database migration needs review")
+          : block("Database migration needs review, and this harness cannot ask");
+      },
+    });
+    ```
 
-- **Rebuild or re-sync.** Generated artifacts carry the release version, so
-  their bytes change with the upgrade even though their shape does not. A
-  project already synced with 0.14.1 needs no re-sync; the new version is
-  recorded on the next build or sync.
+  - Or exclude Codex from that hook.
+
+  An optional `requestApproval` that is returned without that check is refused
+  at runtime on Codex (HN401) and handled by `onHookError`; with the default
+  `continue`, the call runs, which is what Codex already did with `ask`.
+- **Rebuild or re-sync.** Generated Codex artifacts carry the corrected
+  capability map, so their bytes change. Until a project rebuilds, its Codex
+  artifact keeps sending `ask`, which Codex rejects before running the call.
+- **Re-approve Codex plugin hooks after updating.** From Codex 0.164.0, plugin
+  hook approval is bound to the plugin's file contents; an update that changes
+  the bundle needs the hooks approved again before they run
+  ([installation](installing-artifacts.md#agent-plugins-layout)).
 
 ## Limits
 
-- **Validation evidence, not new capability.** The refreshed records are
-  model-free playback and loopback captures. They confirm the current builds
-  against existing behavior; they do not widen a recommended range, raise a
-  support level, or establish a new capability.
-- **OpenCode 2.4.x discovery is asserted, not implemented.** Playback answers
-  `server/discover` with an empty result, as the captured harness interaction
-  did. How a real 2026-07-28 MCP server answers discovery, and what OpenCode
-  does with a non-empty answer, was not probed.
-- **The new raw shapes stay raw.** The added shell and context fields captured
-  from the 2.4.1 watch run are committed as fixtures only; no normalized view
-  or effect consumes them. Consumers that read `event.raw` see them unchanged.
-- **Thinking routing is recorded, not re-probed on the paid lane.** The sidecar
-  probe pins Claude Code 2.1.330's adaptive-thinking request shape. The paid
-  drift lane has not been rerun, and a Claude Code release that switched to
-  enabled thinking would pass the pre-drive probe before failing on the drive.
+- **The approval watch is headless.** It runs `codex exec` under
+  `approval_policy = "on-request"`. A Codex change that honoured `ask` only in
+  the interactive TUI would not fail it; the manual capture drive covers that
+  surface.
+- **Which directory `session.cwd` names on Codex tool events is an open
+  decision.** Hooks that need the session's directory should not take it from
+  a Codex tool event on 0.166.0 or later.
+- **Some notes are source-read.** The Codex plugin re-approval rule, the
+  `additionalContext` size limit (about 2,500 tokens before Codex substitutes a
+  preview and a file path) and the 0.174.0 `SessionEnd` fix for child threads
+  were read from upstream source, not reproduced here.
+- **Captures ran on Windows.** macOS and Linux were not re-captured for these
+  changes.
 
 Start with the [README](../README.md); the [release runbook](releases.md)
 describes preparation, draft creation, and publication.
