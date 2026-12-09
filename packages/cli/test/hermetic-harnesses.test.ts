@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -132,6 +132,31 @@ describe("harness stand-ins", () => {
       expect(doctor.status, doctor.stderr).toBe(2);
       expect((await bin.probes()).sort()).toEqual(every());
       expect(await readFile(marker, "utf8").catch(() => "")).toBe("");
+    },
+    DOCTOR_TIMEOUT_MS,
+  );
+
+  it(
+    "are refused in a temp directory whose name holds the PATH delimiter",
+    async () => {
+      // With TMPDIR (TEMP on Windows) at <root>/host<delimiter>tmp, a PATH of
+      // the stand-ins' directory would search <root>/host first, where this
+      // machine's harnesses stand.
+      const root = await scratch("hooknostic-hermetic-delimiter-");
+      const before = join(root, "host");
+      const temp = `${before}${delimiter}tmp`;
+      await mkdir(before);
+      await mkdir(temp);
+      const marker = join(root, "ran.log");
+      await installedHarnesses(before, marker, ".cmd");
+      for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
+
+      const outcome = await harnessesDoctorRan(defaultAdapterRegistry).then(
+        () => "doctor ran",
+        (error: unknown) => String(error),
+      );
+      expect(await readFile(marker, "utf8").catch(() => "")).toBe("");
+      expect(outcome).toContain("PATH delimiter");
     },
     DOCTOR_TIMEOUT_MS,
   );

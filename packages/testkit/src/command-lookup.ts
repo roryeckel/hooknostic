@@ -1,3 +1,5 @@
+import { delimiter } from "node:path";
+
 import { vi } from "vitest";
 
 /** Every extension a stand-in may have, whatever the host's PATHEXT leaves out. */
@@ -12,8 +14,19 @@ const WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
  * the current directory first. `which`, and so cross-spawn, still tries the
  * current directory first on Windows: a caller that resolves through it also
  * needs a working directory without the name.
+ *
+ * @throws if `dir` holds the PATH delimiter: as PATH it would be two or more
+ * entries, the first of them a directory the host controls, which a temp
+ * directory such as `/x/host:tmp` would make happen without anyone noticing.
  */
 export function commandLookupIn(dir: string): Record<string, string> {
+  if (dir.includes(delimiter)) {
+    throw new Error(
+      `commandLookupIn: ${JSON.stringify(dir)} holds the PATH delimiter ${JSON.stringify(delimiter)}, so as PATH ` +
+        `it would also search ${JSON.stringify(dir.split(delimiter)[0])}; put stand-ins under a directory without it ` +
+        `(TMPDIR, or TEMP on Windows)`,
+    );
+  }
   return process.platform === "win32"
     ? { PATH: dir, PATHEXT: WINDOWS_PATHEXT, NoDefaultCurrentDirectoryInExePath: "1" }
     : { PATH: dir };

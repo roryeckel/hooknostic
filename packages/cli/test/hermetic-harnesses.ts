@@ -85,12 +85,13 @@ export async function harnessStandIns(dir: string): Promise<HarnessStandIns> {
  */
 export async function sandboxHarnesses(): Promise<HarnessStandIns> {
   const standIns = await harnessStandIns(await mkdtemp(join(tmpdir(), "hooknostic-harness-sandbox-")));
-  stubCommandLookupIn(standIns.dir);
   onTestFinished(async () => {
     vi.unstubAllEnvs();
     const probes = await standIns.probes();
     await rm(standIns.dir, { recursive: true, force: true });
     expect(probes, "harness binaries this test ran").toEqual([]);
   });
+  // Refuses a directory that would not be the whole PATH, failing the test.
+  stubCommandLookupIn(standIns.dir);
   return standIns;
 }

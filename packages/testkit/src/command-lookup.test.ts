@@ -79,6 +79,38 @@ describe("withCommandLookupIn", () => {
   });
 });
 
+describe("a directory whose name holds the PATH delimiter", () => {
+  it("is refused, so no lookup reaches the directory its name begins with", async () => {
+    // As PATH, <root>/host<delimiter>tmp is two entries: <root>/host, then tmp.
+    const before = join(root, "host");
+    const named = `${before}${delimiter}tmp`;
+    await mkdir(before);
+    await mkdir(named);
+    await command(named, PROBE, "1.0.0");
+    const marker = join(root, "sentinel-ran");
+    if (windows) await writeFile(join(before, `${PROBE}.cmd`), `@>>${batchWord(marker)} echo ran\r\n@echo 9.9.9\r\n`);
+    else
+      await writeFile(join(before, PROBE), `#!/bin/sh\necho ran >> ${shellWord(marker)}\necho 9.9.9\n`, {
+        mode: 0o755,
+      });
+
+    const refused: string[] = [];
+    try {
+      childRuns(PROBE, withCommandLookupIn(named, host));
+    } catch (error) {
+      refused.push(String(error));
+    }
+    try {
+      stubCommandLookupIn(named);
+      await detectCommandVersion(PROBE);
+    } catch (error) {
+      refused.push(String(error));
+    }
+    expect(existsSync(marker), "the sentinel ran").toBe(false);
+    expect(refused).toEqual([expect.stringContaining("PATH delimiter"), expect.stringContaining("PATH delimiter")]);
+  });
+});
+
 describe("words for a stand-in's script", () => {
   // What a temp directory or a Node install path could hold.
   const awkward = `it's $HOME "q" \`x\` \\n %PATH% !x!`;
