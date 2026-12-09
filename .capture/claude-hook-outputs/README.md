@@ -84,6 +84,8 @@ Added 2026-12-09 (`bash-shape-no-isimage`, `bash-shape-block`,
 | Bash | the four-field replacement **and** top-level `decision: "block"` with a `reason` | the replacement as the tool result, and the reason in the same request, after the hook's command line |
 | MCP tool | a string replacement **and** `decision: "block"` with a `reason` | the same: replacement and reason together |
 | Bash | `{stdout, stderr: ""}`, no `interrupted` (`bash-no-interrupted`, added later that day) | **original** |
+| Bash | `{stdout, stderr: "", interrupted: false, noOutputExpected: "no"}` (`bash-bad-optional`, later still) | **original**: a wrong-typed optional field fails the whole object |
+| Bash | `{stdout, stderr: "", interrupted: false, hknUnknownField: 1}` (`bash-unknown-field`) | replacement: a field the schema does not name is stripped |
 | MCP tool | `[{type: "text"}]`, a text block without `text` | 2.1.337: the block as given, no text; **2.1.238: the call failed**, and the model read `undefined is not an object (evaluating 'r.text.length')` as an error result |
 
 No rejection was reported anywhere: not on stderr, not in the stream-json
@@ -109,7 +111,13 @@ is the server's content-block array.
     `stdout` and `stderr` required strings, `interrupted` a required boolean,
     `isImage` an optional boolean, every other field optional) explains every
     Bash row above, so an object without those is refused before it applies,
-    and cannot displace an earlier replacement Claude would take;
+    and cannot displace an earlier replacement Claude would take. An optional
+    field of the wrong type fails the whole object too (`bash-bad-optional`),
+    and the two builds name different optional fields, so the adapter passes
+    only fields it checks against both: the three required ones and the
+    optional booleans `isImage` and `noOutputExpected`. Any other field is
+    refused, though these builds strip one they do not name
+    (`bash-unknown-field`): a later build may name it with a type it fails;
   - a string lands where a captured shape says: for Bash an allowlisted
     result, `{stdout: <string>, stderr: "", interrupted: <the original's>,
     isImage: false}` (from 2026-12-09; it first spread the original response,

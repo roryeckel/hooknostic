@@ -7960,8 +7960,17 @@ var STRING_SHAPES = {
     return response["type"] === "text" && isPlainObject4(file) && typeof file["content"] === "string" ? { ...response, file: { ...file, content: text } } : void 0;
   }
 };
+var BASH_RESULT_FIELDS = {
+  stdout: { type: "string", required: true },
+  stderr: { type: "string", required: true },
+  interrupted: { type: "boolean", required: true },
+  isImage: { type: "boolean", required: false },
+  noOutputExpected: { type: "boolean", required: false }
+};
 function isBashResult(value) {
-  return typeof value["stdout"] === "string" && typeof value["stderr"] === "string" && typeof value["interrupted"] === "boolean" && (value["isImage"] === void 0 || typeof value["isImage"] === "boolean");
+  return Object.entries(BASH_RESULT_FIELDS).every(
+    ([field, { type, required: required2 }]) => value[field] === void 0 ? !required2 : typeof value[field] === type
+  ) && Object.keys(value).every((field) => Object.hasOwn(BASH_RESULT_FIELDS, field));
 }
 function encodeClaudeToolOutput(nativeEvent, value) {
   const payload = isPlainObject4(nativeEvent) ? nativeEvent : {};
@@ -7973,7 +7982,7 @@ function encodeClaudeToolOutput(nativeEvent, value) {
   if (isPlainObject4(value)) {
     if (tool === "Bash" && !isBashResult(value)) {
       return {
-        undeliverable: "Claude Code takes a Bash replacement object only with stdout and stderr strings and an interrupted boolean (isImage optional), which this one is not; it was not sent, so the original output reaches the model"
+        undeliverable: "Claude Code takes a Bash replacement object only with stdout and stderr strings and an interrupted boolean, and the adapter passes only those and the optional isImage and noOutputExpected booleans, each checked against both captured builds' schemas; this one is not that, so it was not sent and the original output reaches the model"
       };
     }
     return { output: value };

@@ -418,6 +418,12 @@ describe("applyClaude", () => {
         { stdout: "x", stderr: "" },
         { text: "x" },
         { stdout: "x", stderr: "", interrupted: false, isImage: "no" },
+        // Ignored by both builds: a wrong-typed optional field fails the whole object.
+        { stdout: "x", stderr: "", interrupted: false, noOutputExpected: "no" },
+        // Taken by both builds, which strip it, but not a field the adapter can
+        // check against every build's schema, so refused.
+        { stdout: "x", stderr: "", interrupted: false, persistedOutputPath: "C:\\original.txt" },
+        { stdout: "x", stderr: "", interrupted: false, hknUnknownField: 1 },
       ]) {
         const native = await replace(ignored, bash);
         expect(native.body, JSON.stringify(ignored)).toBeUndefined();

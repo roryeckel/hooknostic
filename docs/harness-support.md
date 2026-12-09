@@ -87,6 +87,8 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same: a Bash replacement {stdout, stderr} without interrupted, and {stdout} alone, left the original output in front of the model. |
 | 2.1.337 | 2026-12-09 | schema-derived | `.capture/claude-hook-outputs` | The binary's Bash output schema: stdout and stderr required strings, interrupted a required boolean, isImage an optional boolean, every other field optional. |
 | 2.1.238 | 2026-12-09 | schema-derived | `.capture/claude-hook-outputs` | The same Bash output schema in the reference build's binary: stdout, stderr and interrupted required, isImage and the rest optional. |
+| 2.1.337 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | A Bash replacement {stdout, stderr, interrupted} with noOutputExpected 'no' left the original in front of the model, as a wrong-typed optional field fails the whole object; with an extra field the schema does not name it reached the model, that field stripped. |
+| 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same: a wrong-typed noOutputExpected left the original in front of the model, and a field the schema does not name was stripped and the replacement taken. |
 
 #### Optional event fields
 

@@ -422,6 +422,20 @@ const claudeProfile: CapabilityProfile = {
         artifact: ".capture/claude-hook-outputs",
         what: "The same Bash output schema in the reference build's binary: stdout, stderr and interrupted required, isImage and the rest optional.",
       },
+      {
+        version: "2.1.337",
+        date: "2026-12-09",
+        method: "live-probe",
+        artifact: ".capture/claude-hook-outputs",
+        what: "A Bash replacement {stdout, stderr, interrupted} with noOutputExpected 'no' left the original in front of the model, as a wrong-typed optional field fails the whole object; with an extra field the schema does not name it reached the model, that field stripped.",
+      },
+      {
+        version: "2.1.238",
+        date: "2026-12-09",
+        method: "live-probe",
+        artifact: ".capture/claude-hook-outputs",
+        what: "The same: a wrong-typed noOutputExpected left the original in front of the model, and a field the schema does not name was stripped and the replacement taken.",
+      },
     ],
     notes: [
       "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -509,7 +523,7 @@ const claudeProfile: CapabilityProfile = {
     "tool.after.output.replace": {
       level: "approximate",
       rationale:
-        "hookSpecificOutput.updatedToolOutput, for every tool from 2.1.121 (CHANGELOG; MCP tools only before it, so the profile below lacks this cell), which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or text blocks carrying their text; the adapter JSON-encodes any other value (2.1.238 failed the call on a text block without its text). For a built-in tool an object passes through as the author's native shape, except a Bash object without stdout and stderr strings and an interrupted boolean (its schema's required fields), which Claude ignores and the adapter refuses; a string lands only where the tool's shape is captured: for Bash an allowlisted result (the string as stdout, stderr empty, the original's interrupted flag, isImage false), so no other field of the original, such as structuredContent or a persisted output path, rides along; for a text Read the file content. A value the adapter cannot shape, such as a string for any other built-in tool, is refused before it applies (HN401 under onHookError), so later handlers and the answer keep the last replacement that can be sent. With none, the original output reaches the model, and onHookError block cannot make a redaction fail closed: tool.after has no portable block.",
+        "hookSpecificOutput.updatedToolOutput, for every tool from 2.1.121 (CHANGELOG; MCP tools only before it, so the profile below lacks this cell), which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or text blocks carrying their text; the adapter JSON-encodes any other value (2.1.238 failed the call on a text block without its text). For a built-in tool an object passes through as the author's native shape, except for Bash, where the adapter passes only fields it checks against both captured builds' schemas (stdout and stderr strings, an interrupted boolean, optional isImage and noOutputExpected booleans) and refuses any other object: Claude ignores one missing a required field or carrying a wrong-typed optional one; a string lands only where the tool's shape is captured: for Bash an allowlisted result (the string as stdout, stderr empty, the original's interrupted flag, isImage false), so no other field of the original, such as structuredContent or a persisted output path, rides along; for a text Read the file content. A value the adapter cannot shape, such as a string for any other built-in tool, is refused before it applies (HN401 under onHookError), so later handlers and the answer keep the last replacement that can be sent. With none, the original output reaches the model, and onHookError block cannot make a redaction fail closed: tool.after has no portable block.",
     },
     "tool.after.blockContinuation": {
       level: "approximate",

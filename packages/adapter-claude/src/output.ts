@@ -67,20 +67,37 @@ const STRING_SHAPES: Readonly<Record<string, (response: Record<string, unknown>,
 };
 
 /**
- * A Bash result object Claude Code takes. Bash's output schema on 2.1.238 and
- * 2.1.337 requires `stdout` and `stderr` as strings and `interrupted` as a
- * boolean, with `isImage` an optional boolean and every other field optional.
- * An object without them is ignored and the model reads the original:
- * `{stdout}` alone, `{stdout, stderr}` and a foreign `{text}` all did on both
- * builds (.capture/claude-hook-outputs). The other optional fields' types are
- * not checked here.
+ * The Bash result fields the adapter passes through, each with the type both
+ * builds' Bash output schemas give it (read from the 2.1.238 and 2.1.337
+ * binaries): `stdout` and `stderr` required strings, `interrupted` a required
+ * boolean, `isImage` and `noOutputExpected` optional booleans.
+ */
+const BASH_RESULT_FIELDS: Readonly<Record<string, { type: "string" | "boolean"; required: boolean }>> = {
+  stdout: { type: "string", required: true },
+  stderr: { type: "string", required: true },
+  interrupted: { type: "boolean", required: true },
+  isImage: { type: "boolean", required: false },
+  noOutputExpected: { type: "boolean", required: false },
+};
+
+/**
+ * A Bash result object the adapter can vouch for. Claude Code ignores an
+ * object that fails the schema and the model reads the original: `{stdout}`
+ * alone, `{stdout, stderr}`, a foreign `{text}` and an otherwise valid result
+ * with `noOutputExpected: "no"` all did on both builds
+ * (.capture/claude-hook-outputs). Any field outside BASH_RESULT_FIELDS is
+ * refused too. The two builds strip a field their schema does not name
+ * (captured), but they name different optional fields (2.1.337 has some
+ * 2.1.238 lacks) and the builds between and after are unread, so a field the
+ * adapter cannot check against every build is one it cannot promise Claude
+ * takes; several, such as `persistedOutputPath`, would also point at the
+ * original result.
  */
 function isBashResult(value: Record<string, unknown>): boolean {
   return (
-    typeof value["stdout"] === "string" &&
-    typeof value["stderr"] === "string" &&
-    typeof value["interrupted"] === "boolean" &&
-    (value["isImage"] === undefined || typeof value["isImage"] === "boolean")
+    Object.entries(BASH_RESULT_FIELDS).every(([field, { type, required }]) =>
+      value[field] === undefined ? !required : typeof value[field] === type,
+    ) && Object.keys(value).every((field) => Object.hasOwn(BASH_RESULT_FIELDS, field))
   );
 }
 
@@ -99,7 +116,9 @@ export function encodeClaudeToolOutput(nativeEvent: unknown, value: unknown): Cl
       return {
         undeliverable:
           "Claude Code takes a Bash replacement object only with stdout and stderr strings and an interrupted " +
-          "boolean (isImage optional), which this one is not; it was not sent, so the original output reaches the model",
+          "boolean, and the adapter passes only those and the optional isImage and noOutputExpected booleans, " +
+          "each checked against both captured builds' schemas; this one is not that, so it was not sent and the " +
+          "original output reaches the model",
       };
     }
     return { output: value };

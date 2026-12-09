@@ -4,6 +4,29 @@
   "platform": "win32",
   "probes": {
     "tool-output": {
+      "bash-bad-optional": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-09666637",
+            "stderr": "",
+            "interrupted": false,
+            "noOutputExpected": "no"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
       "bash-foreign-object": {
         "tool": "Bash",
         "emitted": {
@@ -190,6 +213,29 @@
           "original": true,
           "toolResult": "hkn-original-output",
           "isError": false
+        },
+        "exit": 0
+      },
+      "bash-unknown-field": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-c9749392",
+            "stderr": "",
+            "interrupted": false,
+            "hknUnknownField": 1
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-c9749392",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
         },
         "exit": 0
       },

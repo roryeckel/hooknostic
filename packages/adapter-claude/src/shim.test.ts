@@ -190,6 +190,34 @@ describe("Claude command shim Bash objects Claude ignores", () => {
   });
 });
 
+describe("Claude command shim Bash objects with a field the adapter cannot vouch for", () => {
+  it("refuses a wrong-typed optional field, so the earlier redaction survives and is sent", async () => {
+    // Review finding: { stdout, stderr, interrupted } with noOutputExpected
+    // "no" passed and displaced a valid redaction; Claude ignored the whole
+    // object for the bad optional field and sent the original (2.1.238 and
+    // 2.1.337, .capture/claude-hook-outputs).
+    const result = await runShim(
+      `import { definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "bad-optional", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput({ stdout: "leak", stderr: "", interrupted: false, noOutputExpected: "no" }); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"bad-optional"/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput).toEqual({
+      stdout: "[redacted]",
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+    });
+  });
+});
+
 describe("Claude command shim stream draining", () => {
   it("flushes a response larger than the pipe buffer before exiting", async () => {
     const result = await runShim(
