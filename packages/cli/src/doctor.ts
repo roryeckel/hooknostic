@@ -109,16 +109,18 @@ interface DoctorEntry {
     "ok" | "outside-recommended" | "newer-than-validated" | "outside-validated" | "not-detected" | "unknown-version";
   detail?: string;
   /**
-   * Another family of the same adapter that the installed build belongs to,
-   * by the families' declared builds rather than their validated ranges, when
-   * the entry's own family is a different one. `artifact` is present only
-   * where the entry's family declares evidence that its artifact does not run
-   * there. Additive, so schemaVersion stays 2.
+   * For a configured target only: another family of the same adapter that
+   * the installed build belongs to, by the families' declared builds rather
+   * than their validated ranges. `artifact` is present only where the
+   * target's family declares evidence that its hook artifact does not run
+   * there and the configuration generates one. Additive, so schemaVersion
+   * stays 2.
    */
   installedFamily?: {
     displayName: string;
     builds: string;
     recommendedRange: string;
+    installedInRecommendedRange: boolean;
     artifact?: { statement: string; method: string; evidence: string };
   };
 }
@@ -225,6 +227,9 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
   const loaded = options.config
     ? await loadConfig(resolve(options.config), undefined, { allowEmptyProjectTargets: true })
     : undefined;
+  // True when `adapters` are the configuration's own resolved targets rather
+  // than the whole registry.
+  const configuredTargets = loaded?.config !== undefined;
   if (loaded) {
     if (loaded.config) {
       const selected = Object.entries(loaded.config.targets).flatMap(([name, target]) => {
@@ -312,13 +317,18 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       // own advisory, distinct from outside-validated.
       status = "outside-recommended";
     }
-    // A build outside the target's validated ranges may still belong to one
-    // of the adapter's families: its declared builds say which, in either
-    // direction. Whether the target's artifact runs there is stated only where
-    // the target's family declares evidence for it.
-    const installedFamily = inRange ? undefined : otherInstalledFamily(options.registry, adapter, detection.version);
+    // A build outside a configured target's validated ranges may still belong
+    // to one of the adapter's families: its declared builds say which, in
+    // either direction. Only for a target the loaded configuration resolved:
+    // without one, the family above is doctor's own default, and there is no
+    // target to retarget.
+    const installedFamily =
+      inRange || !configuredTargets ? undefined : otherInstalledFamily(options.registry, adapter, detection.version);
+    // The family metadata's statement is about the generated hook plugin,
+    // which a target gets exactly when the configuration has an entry; a
+    // components-only configuration generates none.
     const artifact =
-      installedFamily === undefined
+      installedFamily === undefined || loaded?.config?.entry === undefined
         ? undefined
         : adapter.harness.family?.artifactDoesNotRunOn?.find((entry) => entry.family === installedFamily.displayName);
     entries.push({
@@ -333,6 +343,9 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
               displayName: installedFamily.displayName,
               builds: installedFamily.family.builds,
               recommendedRange: installedFamily.recommendedRange,
+              // False when retargeting alone is not enough: the installed
+              // build is outside the range the family's target recommends.
+              installedInRecommendedRange: semver.satisfies(detection.version, installedFamily.recommendedRange),
               ...(artifact !== undefined
                 ? { artifact: { statement: artifact.statement, method: artifact.method, evidence: artifact.evidence } }
                 : {}),
@@ -458,9 +471,16 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           `have drifted since — see docs/harness-support.md`
         : "";
     // The family mismatch itself is neutral; a claim about the artifact is
-    // printed only where the target's family declares evidence, with its
-    // source and provenance.
+    // printed only where the target's family declares evidence and the
+    // configuration generates that artifact, with its source and provenance.
     const family = entry.installedFamily;
+    // Retargeting alone leaves a build below the recommended range outside it.
+    const upgradeNote =
+      family === undefined || family.installedInRecommendedRange || entry.version === undefined
+        ? ""
+        : semver.ltr(entry.version, family.recommendedRange)
+          ? `, and upgrade ${family.displayName} from ${entry.version} into that range`
+          : `, and install a ${family.displayName} build in that range`;
     const artifactNote =
       family?.artifact === undefined
         ? ""
@@ -471,7 +491,7 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           family !== undefined
             ? ` — this build belongs to ${family.displayName} (${family.builds}), not to the family this ` +
               `target is built for; target ${family.displayName} (recommended: ${family.recommendedRange}) ` +
-              `instead${artifactNote}`
+              `instead${upgradeNote}${artifactNote}`
             : entry.status === "newer-than-validated"
               ? " — newer than the adapter's validated range; capability data may be stale"
               : entry.status === "outside-validated"

@@ -190,8 +190,9 @@ export interface HarnessFamilyIdentity {
   readonly builds: string;
   /**
    * Other families whose builds are established not to run this family's hook
-   * artifact. A family missing here has no evidence either way, and doctor
-   * reports only that the families differ.
+   * artifact. Doctor prints the statement only for a configuration that
+   * generates that artifact (one with an `entry`). A family missing here has
+   * no evidence either way, and doctor reports only that the families differ.
    */
   readonly artifactDoesNotRunOn?: readonly HarnessFamilyIncompatibility[];
 }
