@@ -256,8 +256,15 @@ bundle fails, since another build may have written the same `dist/`.
 
 Another process may briefly hold a lock or break file open; on Windows
 this is a sharing violation. Reads and removals of these files retry such
-an error for up to a second. A file that stays busy is never taken for a
-missing one:
+an error for up to a second. Which errors count:
+
+- **Windows:** `EBUSY`, `EPERM` and `EACCES` may each be a sharing
+  violation, so all three are retried.
+- **Linux and macOS:** only `EBUSY` is retried. There `EPERM` and `EACCES`
+  mean permission is denied, so they fail at once.
+
+An error that ends a wait names the code and the file. A file that stays
+busy is never taken for a missing one:
 
 - while waiting for a lock, it counts as held;
 - on release, sweep or cleanup, it fails the bundle, which reports the

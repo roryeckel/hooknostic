@@ -60,6 +60,7 @@ import {
   exportProblems,
   lockScope,
   publish,
+  transient,
   WAIT_ENV,
   withLock,
 } from "./dist-output.mjs";
@@ -1072,6 +1073,33 @@ describe("filesystem faults", () => {
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(breakOf(root)));
   });
 
+  it("counts EPERM and EACCES as possible sharing violations on Windows only, and EBUSY everywhere", () => {
+    const codes = ["EBUSY", "EPERM", "EACCES", "ENOENT", "EIO"];
+    const judged = (platform) => codes.filter((code) => transient(code, platform));
+    expect(judged("win32")).toEqual(["EBUSY", "EPERM", "EACCES"]);
+    expect(judged("linux")).toEqual(["EBUSY"]);
+    expect(judged("darwin")).toEqual(["EBUSY"]);
+  });
+
+  it("keeps the real code and path when a lock cannot be read, retrying EACCES only where it may be contention", () => {
+    const root = scratch();
+    plant(root, { pid: process.pid, token: "live" });
+    // POSIX: permission denied, at once. Windows: retried as a possible
+    // sharing violation until the wait limit, then reported as what it is.
+    faults.rule = on("readFileSync", lockOf(root), () => "EACCES");
+    const denied = caught(() => acquireLock(root, { waitLimitMs: 100 }));
+    expect(denied).toMatchObject({ code: "EACCES", path: lockOf(root) });
+    expect(denied.message).toContain("EACCES");
+    expect(denied.message).not.toContain("another process");
+    // A file that stays busy times out with its code and path too.
+    faults.rule = on("readFileSync", lockOf(root), () => "EBUSY");
+    const busy = caught(() => acquireLock(root, { waitLimitMs: 100 }));
+    expect(busy).toMatchObject({ code: "EBUSY", path: lockOf(root) });
+    expect(busy.message).toContain(`${lockOf(root)} could not be read: EBUSY`);
+    faults.rule = undefined;
+    expect(holderOf(root).token).toBe("live");
+  });
+
   it("gives up at its wait limit while a reclaim keeps finding the dead lock busy", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead" });
@@ -1086,7 +1114,7 @@ describe("filesystem faults", () => {
     const started = performance.now();
     const error = caught(() => acquireLock(root, { waitLimitMs: 1, hooks: { reclaiming: counted } }));
     expect(error.message).toBe(
-      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: a record stayed busy (waited 0.001 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
+      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: EBUSY on ${lockOf(root)} (waited 0.001 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
     );
     expect(attempts).toBe(1);
     expect(performance.now() - started).toBeLessThan(1000);

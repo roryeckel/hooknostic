@@ -97,8 +97,16 @@ const WAIT_STEP_MS = 100;
 /** Seconds to wait for a lock held by a live process, or one that cannot be judged. */
 export const WAIT_ENV = "HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS";
 const DEFAULT_WAIT_SECONDS = 5 * 60;
-/** Windows reports a file whose deletion is still pending, or one another process holds, this way. */
-const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
+/**
+ * Whether `code` may be a sharing violation, which passes: another process
+ * has the file open, or its deletion is still pending. Windows reports that
+ * as EBUSY, EPERM or EACCES. On POSIX, EPERM and EACCES mean permission is
+ * denied, which waiting does not change, so there only EBUSY is retried.
+ * Exported for tests.
+ */
+export function transient(code, platform = process.platform) {
+  return code === "EBUSY" || (platform === "win32" && (code === "EPERM" || code === "EACCES"));
+}
 /** How long a transient error on a lock or break record is retried before it stands. */
 const TRANSIENT_RETRY_MS = 1000;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -123,7 +131,7 @@ function machineToken() {
       try {
         text = readFileSync(path, "utf8");
       } catch (error) {
-        if (error.code !== "ENOENT" && !TRANSIENT.has(error.code)) return null;
+        if (error.code !== "ENOENT" && !transient(error.code)) return null;
       }
       if (text !== undefined) return /^[0-9a-f]{32}\n$/.test(text) ? text.trim() : null;
       // Absent: create it, or read back the one another process created first.
@@ -219,7 +227,7 @@ function tryCreate(path, content) {
   } catch (error) {
     if (error.code === "EEXIST") result = { state: "exists" };
     // ENOENT: another build's leftover sweep took the temporary file.
-    else if (TRANSIENT.has(error.code) || error.code === "ENOENT") result = { state: "busy", code: error.code };
+    else if (transient(error.code) || error.code === "ENOENT") result = { state: "busy", code: error.code };
     else {
       discard(temp);
       throw new Error(`cannot create ${path} by hard link (${error.code}); the file system must support hard links`);
@@ -263,7 +271,7 @@ function retryTransient(operation, until = retryUntil()) {
       return operation();
     } catch (error) {
       const left = until - performance.now();
-      if (!TRANSIENT.has(error.code) || left <= 0) throw error;
+      if (!transient(error.code) || left <= 0) throw error;
       sleep(Math.min(delay, left));
     }
   }
@@ -295,19 +303,27 @@ function readOwner(path, until) {
   }
 }
 
-/** A record that could not be read because it stayed busy: it proves nothing, either way. */
-const BUSY = Symbol("busy");
-/** As readOwner, but a record that stays busy reads as BUSY. */
+/**
+ * A record that could not be read because it stayed busy: it proves
+ * nothing, either way. Keeps the error, for whoever reports it.
+ */
+class Busy {
+  constructor(error) {
+    this.error = error;
+  }
+}
+const isBusy = (owner) => owner instanceof Busy;
+/** As readOwner, but a record that stays busy reads as a Busy. */
 function peekOwner(path, until) {
   try {
     return readOwner(path, until);
   } catch (error) {
-    if (TRANSIENT.has(error.code)) return BUSY;
+    if (transient(error.code)) return new Busy(error);
     throw error;
   }
 }
 /** Whether `owner` is a record that names a process (not absent, unreadable or busy). */
-const named = (owner) => typeof owner === "object" && owner !== null;
+const named = (owner) => typeof owner === "object" && owner !== null && !isBusy(owner);
 
 const ownerRecord = (token) =>
   JSON.stringify({ pid: process.pid, host: hostname(), scope: lockScope(), token, since: new Date().toISOString() });
@@ -334,24 +350,24 @@ function waiting(waitLimitMs) {
 }
 
 /**
- * Why a contender gave up on `path` after `waitedMs`. `unreclaimed`: its
- * owner had exited, but a record stayed busy whenever the contender tried
- * to reclaim it.
+ * The error a contender gives up with on `path` after `waitedMs`, having
+ * last seen `owner` there. `failure` is the filesystem error that stopped it,
+ * if one did: a read that stayed busy, or a reclaim of an exited owner's lock
+ * that did. Its code and path stay on the error, and it is the cause.
  */
-function gaveUp(path, owner, waitedMs, code, unreclaimed = false) {
-  const waited = `waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer`;
-  if (owner === BUSY) {
-    return `${path} stayed busy, held open by another process (${waited}); remove it if no build is running`;
-  }
-  if (owner && unreclaimed) {
-    return `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed: a record stayed busy (${waited}); remove it if no build is running`;
-  }
-  if (owner) {
+function gaveUp(path, owner, waitedMs, code, failure = isBusy(owner) ? owner.error : undefined) {
+  const tail = `(waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer); remove it if no build is running`;
+  let message;
+  if (isBusy(owner)) message = `${path} could not be read: ${failure.code} ${tail}`;
+  else if (owner && failure) {
+    message = `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed: ${failure.code} on ${failure.path} ${tail}`;
+  } else if (owner) {
     const blind = lockScope() === null ? `; this process ${identity.problem}, so it reclaims no lock` : "";
-    return `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind} (${waited}); remove it if no build is running`;
-  }
-  if (owner === null) return `${path} cannot be read as a build lock (${waited}); remove it if no build is running`;
-  return `cannot create ${path}${code ? ` (${code})` : ""} (${waited}); remove it if no build is running`;
+    message = `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind} ${tail}`;
+  } else if (owner === null) message = `${path} cannot be read as a build lock ${tail}`;
+  else message = `cannot create ${path}${code ? ` (${code})` : ""} ${tail}`;
+  if (!failure) return new Error(message);
+  return Object.assign(new Error(message, { cause: failure }), { code: failure.code, path: failure.path });
 }
 
 /**
@@ -392,17 +408,17 @@ function withBreak(packageDir, lock, observed, clock, hooks, fn) {
     if (named(owner)) hooks.checkingBreak?.(owner);
     const dead = named(owner) && exited(owner);
     const current = peekOwner(lock, clock.readUntil());
-    if (current !== BUSY && current?.token !== observed) return "changed";
-    if (dead && current !== BUSY) {
+    if (!isBusy(current) && current?.token !== observed) return "changed";
+    if (dead && !isBusy(current)) {
       const again = peekOwner(path, clock.readUntil());
-      if (again !== BUSY) {
+      if (!isBusy(again)) {
         if (again?.token !== owner.token) return "changed";
         throw new Error(
           `${path} was left by process ${owner.pid}, which exited while it reclaimed ${lock}; remove it if no build is running`,
         );
       }
     }
-    if (clock.expired()) throw new Error(gaveUp(path, owner, clock.waitLimitMs, code));
+    if (clock.expired()) throw gaveUp(path, owner, clock.waitLimitMs, code);
     clock.pause();
   }
   let result;
@@ -455,6 +471,7 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     // A lock that stays busy is judged like a live one: wait for it.
     const owner = peekOwner(path, clock.readUntil());
     let outcome;
+    let failure;
     if (named(owner) && exited(owner)) {
       hooks.abandoned?.(owner);
       // Read again under the break: the token says whether the lock is still
@@ -464,7 +481,10 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
       outcome = withBreak(packageDir, path, owner.token, clock, hooks, () => {
         hooks.reclaiming?.(owner);
         const current = peekOwner(path, clock.readUntil());
-        if (current === BUSY) return "busy";
+        if (isBusy(current)) {
+          failure = current.error;
+          return "busy";
+        }
         if (current?.token !== owner.token) return "changed";
         unlink(path);
         hooks.reclaimed?.(owner);
@@ -477,7 +497,7 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
     if (clock.expired()) {
       // After a change, say what is there now.
       const seen = outcome === "changed" ? peekOwner(path, performance.now()) : owner;
-      throw new Error(gaveUp(path, seen, waitLimitMs, code, outcome === "busy"));
+      throw gaveUp(path, seen, waitLimitMs, code, failure);
     }
     clock.pause();
   }
@@ -649,7 +669,8 @@ function declaredEntries(packageDir) {
  * Rename over `to`. On Windows a rename cannot replace a file while any
  * process has it open (a test importing it, a virus scanner), and fails with
  * EPERM, EBUSY or EACCES; it is retried for about a minute, which a reader
- * that opens the file now and then always leaves room for.
+ * that opens the file now and then always leaves room for. On POSIX only
+ * EBUSY is retried: there EPERM and EACCES mean permission is denied.
  */
 function renameOver(from, to) {
   for (let attempt = 0; ; attempt += 1) {
@@ -657,7 +678,7 @@ function renameOver(from, to) {
       renameSync(from, to);
       return;
     } catch (error) {
-      if (!["EPERM", "EBUSY", "EACCES"].includes(error.code) || attempt >= 240) throw error;
+      if (!transient(error.code) || attempt >= 240) throw error;
       sleep(Math.min(20 + attempt * 20, 250));
     }
   }
