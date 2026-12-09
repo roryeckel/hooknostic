@@ -7777,7 +7777,15 @@ function guardCommandShim(describe2, options = {}) {
     reported.add(key);
     return true;
   };
-  const keyOf = (error2) => isInstance(error2, HookSourceExitError) ? exitKey(error2.code) : error2;
+  const exitKeyOf = (error2) => {
+    if (!isInstance(error2, HookSourceExitError)) return void 0;
+    try {
+      return exitKey(error2.code);
+    } catch {
+      return void 0;
+    }
+  };
+  const keyOf = (error2) => exitKeyOf(error2) ?? error2;
   const report = async (error2) => {
     if (!firstTime(keyOf(error2))) return;
     const text = line(error2);
@@ -7820,7 +7828,8 @@ function guardCommandShim(describe2, options = {}) {
   };
   const escaped = /* @__PURE__ */ new Set();
   process.on("uncaughtException", (error2, origin) => {
-    if (isInstance(error2, HookSourceExitError)) escaped.add(exitKey(error2.code));
+    const key = exitKeyOf(error2);
+    if (key !== void 0) escaped.add(key);
     if (origin !== "unhandledRejection" || !process.listeners("unhandledRejection").includes(onRejection))
       void report(error2);
   });

@@ -129,6 +129,63 @@ describe("guardCommandShim", () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
+  // Hook code can intercept an exit error and redefine its code. Sabotage is
+  // not defended against, but reading the code must neither throw out of a
+  // listener nor make a report reject: the error is reported as itself.
+  const unreadableExit = (code: number): HookSourceExitError => {
+    const error = new HookSourceExitError(code);
+    Object.defineProperty(error, "code", {
+      get() {
+        throw new Error("code refused");
+      },
+    });
+    return error;
+  };
+
+  it("reports an exit error whose code cannot be read as itself, and never rejects", async () => {
+    const guard = guardCommandShim(describeError);
+    const error = unreadableExit(3);
+
+    await expect(guard.report(error)).resolves.toBeUndefined();
+    await expect(guard.report(error)).resolves.toBeUndefined();
+    // Keyed by the error, not by its exit code: another such error is reported too.
+    await expect(guard.report(unreadableExit(3))).resolves.toBeUndefined();
+
+    expect(written).toEqual([
+      "hooknostic internal [Test]: the hook source called process.exit(3)\n",
+      "hooknostic internal [Test]: the hook source called process.exit(3)\n",
+    ]);
+  });
+
+  it("reports an uncaught exit error whose code cannot be read, and does not throw", async () => {
+    guardCommandShim(describeError);
+
+    expect(() => emitUncaught(unreadableExit(3), "uncaughtException")).not.toThrow();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(written).toEqual(["hooknostic internal [Test]: the hook source called process.exit(3)\n"]);
+  });
+
+  it("lets writeHandlerErrors report a formatting failure whose exit code cannot be read", async () => {
+    const guard = guardCommandShim(describeError);
+    const unprintable = {
+      toString(): string {
+        throw unreadableExit(3);
+      },
+    };
+
+    await expect(
+      writeHandlerErrors(guard, {
+        schemaVersion: 1,
+        event: "tool.before",
+        effects: [],
+        errors: [{ hookId: unprintable as unknown as string, kind: "error", message: "boom" }],
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(written).toEqual(["hooknostic internal [Test]: the hook source called process.exit(3)\n"]);
+  });
+
   it("reports the same error again in a new scope", async () => {
     const guard = guardCommandShim(describeError);
     // One error object, as a module-scope singleton rejected by every event would be.

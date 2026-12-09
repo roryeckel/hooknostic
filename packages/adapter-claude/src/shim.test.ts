@@ -448,6 +448,34 @@ describe("Claude command shim with a hook source that owns the process", () => {
     );
   });
 
+  // Hook code that intercepts its own exit error, makes the code unreadable and
+  // rethrows it from a timer while the hook still runs. Sabotage is not
+  // defended against, but the guard's listener must not throw over it: Node
+  // would exit 7 before the hooks decide.
+  it("still blocks when an intercepted exit error with an unreadable code is rethrown", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+      export default definePlugin({ name: "hostile", hooks: [hook("prompt.before", {
+        id: "hostile", capabilities: { "prompt.before.block": "required" },
+        async run() {
+          let intercepted;
+          try { process.exit(3); } catch (error) { intercepted = error; }
+          Object.defineProperty(intercepted, "code", { get() { throw new Error("code refused"); } });
+          setTimeout(() => { throw intercepted; });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return block("blocked on purpose");
+        }
+      })] });`,
+      FIXTURE,
+      CAPS,
+    );
+    expect(result.code, result.stderr).toBe(2);
+    expect(result.stderr).toContain("blocked on purpose");
+    expect(result.stderr).toMatch(
+      /^hooknostic internal \[UserPromptSubmit\]: the hook source called process\.exit\(3\)\n/m,
+    );
+  });
+
   it("does not block when the hook source's exit listener sets 2 under a never-settling top-level await", async () => {
     const result = await runShim(
       source({ top: `process.on("exit", () => { process.exitCode = 2; });\nawait new Promise(() => {});` }),

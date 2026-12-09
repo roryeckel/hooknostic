@@ -8,6 +8,25 @@ import type { HookEvent, HookResult, PluginSpec } from "@hooknostic/sdk";
 import { formatHandlerErrors } from "./dispatch.js";
 import { debugEnabled, isInstance } from "./report.js";
 
+/*
+ * The command-shim guard (guardCommandShim and the helpers around it): the
+ * threat model.
+ *
+ * A command shim runs the hook source in its own process, as trusted code.
+ * The guard defends against:
+ *
+ * - a reporting, tracing or formatting failure changing a decision already
+ *   recorded: once the hooks have decided, the exit code and the reply stand;
+ * - a hook's ordinary throw or rejection deciding the call: it is a handler
+ *   error under `onHookError`.
+ *
+ * It does not defend against hook code that deliberately replaces
+ * process-level handlers or built-ins, or plants hostile objects in the
+ * shim's own control flow (an intercepted error rethrown with a sabotaged
+ * property, say): such code can end the process or write the reply itself.
+ * Where the guard notices, it fails open with a report.
+ */
+
 /** What a command shim is given: the plugin, or a loader it calls once stdout is claimed. */
 export type CommandPluginSource = PluginSpec | (() => Promise<{ default: PluginSpec }>);
 
@@ -257,9 +276,21 @@ export function guardCommandShim(
     reported.add(key);
     return true;
   };
+  // The key of a HookSourceExitError's exit code, or undefined for any other
+  // error and for one whose code cannot be read: hook code can redefine it on
+  // an exit error it intercepted, and these run in listeners that must not throw.
+  const exitKeyOf = (error: unknown): string | undefined => {
+    if (!isInstance(error, HookSourceExitError)) return undefined;
+    try {
+      return exitKey(error.code);
+    } catch {
+      return undefined;
+    }
+  };
   // Each exit is a new HookSourceExitError, so one code is one report: a
   // hook source that exits from a loop it keeps alive must not flood stderr.
-  const keyOf = (error: unknown): unknown => (isInstance(error, HookSourceExitError) ? exitKey(error.code) : error);
+  // One whose code cannot be read is reported as itself.
+  const keyOf = (error: unknown): unknown => exitKeyOf(error) ?? error;
   const report = async (error: unknown): Promise<void> => {
     if (!firstTime(keyOf(error))) return;
     const text = line(error);
@@ -327,7 +358,8 @@ export function guardCommandShim(
   // the guard's. Another throw would only come round again, so the stub leaves.
   const escaped = new Set<string>();
   process.on("uncaughtException", (error, origin) => {
-    if (isInstance(error, HookSourceExitError)) escaped.add(exitKey(error.code));
+    const key = exitKeyOf(error);
+    if (key !== undefined) escaped.add(key);
     // Under --unhandled-rejections=strict a rejection is raised here first,
     // then emitted as one; report it there, once. If the hook source removed
     // that listener, this is the only sight of it.
