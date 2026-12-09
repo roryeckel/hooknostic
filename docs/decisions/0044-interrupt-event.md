@@ -1,6 +1,6 @@
 # Decision 0044 — A portable `turn.interrupt` event
 
-**Status:** Proposed — 2026-12-09, revised the same day after independent review. Not
+**Status:** Proposed — 2026-12-09, revised twice the same day after independent review. Not
 accepted, and nothing in it is implemented.
 **Builds on:** ADR-0001 (capabilities are separate from events), ADR-0016 (the
 precedent for a new portable event, and design §6.1's two-harness rule), ADR-0010
@@ -51,7 +51,7 @@ reference), **changelog**.
 | Codex | `Interrupt`; first in rust-v0.150.0 (source: `hooks/src/events/interrupt.rs` is absent at rust-v0.149.0), live on 0.175.0 only | a top-level task is aborted as interrupted, before `TurnAborted` (source). Captured for Esc and Ctrl+C on a pending request and Esc during a tool; not for a UserPromptSubmit `continue: false` (captured). Its own test runs it for a **manual compaction task** (`Op::Compact`, no prompt) that a PreCompact hook stopped | `turn_id`, `model`, `permission_mode`, session, transcript, cwd; no cause, and nothing that tells a compaction task from a prompt turn (captured, source) | a `systemMessage`, shown in the TUI as a hook line, never to the model (captured in the TUI only); anything else fails the run (source); 1 s default and 3 s maximum timeout (source) | no (captured) |
 | OpenCode v2 | `session.execution.interrupted` (bus) | an execution ends interrupted, a user's permission decline included (captured, 2.0.17 to 2.4.6, [PR #337](https://github.com/roryeckel/hooknostic/pull/337)) | `sessionID`, `reason`: `user`, or `shutdown` for a decline before 2.4.5 | observe, asynchronously | the adapter dispatches `turn.stop` for it |
 | OpenCode v1 | no interrupt event | see "OpenCode v1" below | — | — | `session.idle` twice (captured, 1.18.25) |
-| pi | `agent_settled { aborted }`; `agent_before_settle { outcome }` | a run settles after in-flight cancellation: captured on 1.3.0 for an RPC `abort` mid-request. An RPC `abort_retry` during the backoff after a 503 settled with `aborted: false` and the message's `stopReason: "error"` (`.capture/pi/feature-evidence/1.3.0`). TUI Escape not captured. 0.84.4 has no `aborted` field (`.capture/pi`) | `aborted` (types 1.3.0 to 1.8.0); `outcome: "aborted"` (types, not captured) | observe; `agent_before_settle` may append entries and ask for one more request (types, not captured) | the adapter dispatches `turn.stop` |
+| pi | `agent_settled { aborted }`; `agent_before_settle { outcome }` | a run settles after in-flight cancellation. Captured on 1.3.0 and 1.8.0 with `aborted: true`: Esc in the TUI and an RPC `abort`, each while a model request was pending, and an RPC `abort` during a tool (`fix/pi-no-prevent-after-abort`, commit `7cc96914`, `.capture/pi/README.md` there). An RPC `abort_retry` during the backoff after a 503 settled with `aborted: false` and the message's `stopReason: "error"` (there, and `.capture/pi/feature-evidence/1.3.0`). 0.84.4 has no `aborted` field | `aborted` (types 1.3.0 to 1.8.0); `outcome: "aborted"` (types, not captured) | observe; `agent_before_settle` may append entries and ask for one more request (types, not captured) | the adapter dispatches `turn.stop` |
 | Copilot CLI | none | — (docs; captured on 1.0.123: no hook ran for Ctrl+C on a pending request or a running tool, or Esc on an approval prompt) | `sessionEnd.reason: "abort"` is session-level | — | `agentStop` did not fire (captured) |
 
 Both Claude Code and Codex tell the model about the interrupt on the next turn, in their
@@ -97,39 +97,68 @@ agent would have gone on: a person (Esc, Ctrl+C, an interrupt request), a declin
 permission, a hook that stops the turn (Claude's PermissionRequest `interrupt: true`),
 or the harness.
 
-Not interrupted turns, by this definition:
+Excluded, by this definition:
 
 - **Standalone maintenance** started without a prompt, such as a manual `/compact`. Its
   interruption is out of scope.
-- **A cancelled retry backoff.** The turn has already failed when the backoff begins; a
-  person cancelling the retry ends a failed turn, not an interrupted one. pi agrees: its
-  `abort_retry` settles with `aborted: false` and `stopReason: "error"`. Failed turns
-  stay on `turn.stop` (open decision 6).
+- **A cancellation during a retry backoff.** A failed request attempt does not end the
+  turn, and the automatic retry after it is part of the turn. Cancelling while the
+  harness waits to retry is nevertheless excluded, explicitly: what it stops is the wait
+  after a failed attempt, and the one harness with evidence reports it as a failure. pi's
+  `abort_retry` settles with `aborted: false` and `stopReason: "error"`. Such a turn
+  stays with failed turns, on `turn.stop` (open decision 6). Claude Code and Codex were
+  not probed in a backoff.
 - **A subagent's turn**, which no harness reports to its parent's interrupt hook.
 - **Exit**, which is `session.end`'s.
 
 What each harness then does against the definition:
 
+- **Claude Code** defines its hook on the main conversation's turn. Its `exact` rating
+  is pending two probes, an interrupted `/compact` and Esc during a retry backoff. Neither
+  was run, and the rating stays a proposal until they are.
 - **Codex's hook also fires for an interrupted standalone compaction** (its own test),
   and its payload has nothing that tells that task from a prompt turn. A stateless shim
   cannot join `turn_id` to an earlier UserPromptSubmit (ADR-0002). So Codex is rated
   `approximate` unless a capture demonstrates a filter.
-- **Claude Code** is defined on the main conversation's turn; whether it fires for an
-  interrupted `/compact` was not probed, and its rating depends on that probe.
-- **pi's flag** matches the definition for an RPC abort; the TUI's Escape is the
-  everyday case and is not captured.
+- **pi's flag** matches the definition in every case captured on 1.3.0 and 1.8.0: Esc
+  in the TUI, and an RPC `abort` during a request and during a tool, all settled with
+  `aborted: true`; the RPC `abort_retry` in a backoff settled with `aborted: false`.
+  Nothing captured contradicts `exact`. What keeps it pending is the same two gaps as
+  Claude's: Esc in the TUI during a retry backoff (only the RPC `abort_retry` was
+  captured, and whether the key reports an interrupt there is unknown), and an
+  interrupted manual compaction.
+- **A prompt steered into a running turn** joins it on every harness that allows one,
+  and no harness reports an interrupt per prompt. OpenCode v2 records this: a prompt
+  admitted while an execution runs changes nothing about it (the v2 profile's
+  `turn.stop.correlation.turnId` rationale). It was not captured on the others. The
+  promises below are stated per turn as each target observes it, so this is not a
+  rating difference.
 
 ### What the event promises
 
-- **A classification, not a delivery order.** `turn.interrupt` says that this turn
-  ended interrupted, at most once per turn. It promises no order against the harness's
-  own abort record (Codex runs its hook synchronously, before it emits `TurnAborted`;
-  OpenCode and pi report asynchronously, after) or against the next turn's
-  `prompt.before`.
-- **The turn it ended.** Where `turn.interrupt.correlation.turnId` is rated, it equals
-  the interrupted turn's `prompt.before` turn id: Claude's `prompt_id` and Codex's
-  `turn_id` matched the turn's UserPromptSubmit value in every captured case (eight of
-  eight).
+- **A classification, not a delivery order.** `turn.interrupt` says that a turn ended
+  interrupted. It promises no order against the harness's own abort record (Codex runs
+  its hook synchronously, before it emits `TurnAborted`; OpenCode and pi report
+  asynchronously, after) or against the next turn's `prompt.before`.
+- **At most once per turn, as the target observes turns.** On Claude Code and Codex the
+  unit is the hook's own turn; on OpenCode v2, where the adapter observes executions, it
+  is the execution; on pi, the run. A prompt admitted while one runs gets no event of
+  its own, so "once per prompt" is not promised on any target.
+- **The turn it ended, only where the match is established.** Where
+  `turn.interrupt.correlation.turnId` is rated, it is the `prompt.before` turn id of the
+  prompt that started the interrupted turn. That is established for Claude's `prompt_id`
+  and Codex's `turn_id` on a turn one prompt started: each matched the turn's
+  UserPromptSubmit value in all eight captured cases. It is not promised:
+  - for Codex's interrupted standalone compaction, whose `turn_id` has no
+    `prompt.before` to match;
+  - for a turn with a prompt steered into it, on any harness (not captured);
+  - on OpenCode v2 beyond what `turn.stop` gets. The id is the same emulated
+    enrichment, so it is missing where that field's rationale says so, and wrong in the
+    case it records: after a plugin reload that adds the first subscribing hook, a
+    prompt steered into an execution the old instance never tracked can lend its id to
+    a later execution (`packages/adapter-opencode/src/v2/profile.ts`,
+    `turn.stop.correlation.turnId`);
+  - on pi, where it is absent.
 - **No cause.** A missing cause does not lower `turn.interrupt.observe`: under ADR-0027
   a field is rated on its own, so `turn.interrupt.reason` absent on Codex is an HN108
   for a hook that declares it, not a weaker observation.
@@ -140,8 +169,9 @@ What each harness then does against the definition:
    payload is the base envelope plus optional fields registered under ADR-0027:
    - `turn.interrupt.reason`, the vendor's own reason string where one is reported
      (Claude's `reason`, OpenCode v2's `reason`), as `session.end.reason` is today;
-   - `turn.interrupt.correlation.turnId` (Codex `turn_id` and Claude `prompt_id`, exact;
-     OpenCode v2 as for `turn.stop`, emulated; pi absent).
+   - `turn.interrupt.correlation.turnId`: Codex `turn_id` and Claude `prompt_id`,
+     exact, with the join promised only where it is established (above); OpenCode v2
+     emulated, with `turn.stop`'s limits; pi absent.
 
    No normalized "who" field: only one harness states it (open decision 4).
 2. **Capabilities: `turn.interrupt.observe` only**, with no `block`, `prevent` or
@@ -152,11 +182,11 @@ What each harness then does against the definition:
 
    | Target | `turn.interrupt.observe` | Evidence and notes |
    | --- | --- | --- |
-   | Claude Code | `exact` from 2.1.337 (live); 2.1.335 and 2.1.336 by changelog, to be probed before the split moves down | subject to the `/compact` probe above |
+   | Claude Code | `exact` from 2.1.337 (live), **pending** the `/compact` and backoff probes above; 2.1.335 and 2.1.336 by changelog, to be probed before the split moves down | if a probe shows the hook firing outside the definition, the cell drops to `approximate` |
    | Codex | `approximate` from 0.175.0 (live); 0.150.0 by source, to be probed | also fires for an interrupted standalone compaction, indistinguishable in the payload. The native cap is 3 s, so the default 5 s handler budget cannot build (below) |
-   | OpenCode v2 | `approximate` | asynchronous; top-level sessions only, as on Claude and Codex; `shutdown` may also be a server shutting down |
+   | OpenCode v2 | `approximate` | `shutdown` named a user's permission decline before 2.4.5 and may also be a server shutting down, which is exit and outside the definition. Top-level sessions only, as on Claude and Codex. Asynchronous, which the event allows |
    | OpenCode v1 | not rated | a separate decision, after the probe above |
-   | pi | `unsupported` below the first build with `aborted` (0.84.4 has none); `approximate` from 1.3.0, where an RPC abort is captured; `exact` only after a TUI Escape capture | |
+   | pi | `unsupported` below 1.3.0, the first build probed with `aborted` (0.84.4 has none); `exact` from 1.3.0 (live on 1.3.0 and 1.8.0), **pending** the TUI backoff and compaction probes above | TUI Esc and RPC aborts captured. As for Claude Code, a probe showing the flag outside the definition drops the cell to `approximate` |
    | Copilot | `unsupported` | no hook sees an interrupt |
 
 3. **`turn.stop` is unchanged by this record.** It keeps its current dispatch on every
@@ -164,12 +194,16 @@ What each harness then does against the definition:
    open decision 2.
 4. **Main turn only.** An interrupted subagent dispatches nothing new.
 
-**Codex's timeout cap.** Codex caps an Interrupt handler at 3 s. Under ADR-0039 a cap
-shrinks the process allowance, never the handler budgets, and a handler budget that
-alone exceeds the cap is refused at build (`assertNativeTimeoutFits`). So a
-`turn.interrupt` hook built for Codex with the default 5 s budget fails to build, as a
-`session.end` hook does today; it must declare `timeoutMs` of 3000 or less, and 2000 or
-less to keep a second for the process to start.
+**Codex's timeout cap.** Codex caps an Interrupt handler at 3 s. Under ADR-0039 the cap
+bounds one dispatcher process, so it applies to the **sum** of the budgets of every hook
+that reaches `Interrupt`: each hook's `timeoutMs`, or `runtime.timeoutMs` for a hook
+that sets none. Whatever the sum leaves of the 3 s is the start-up allowance; a sum over
+3000 ms is refused at build (`assertNativeTimeoutFits`). So one `turn.interrupt` hook
+with the default 5 s budget cannot build for Codex, as a `session.end` hook cannot
+today. The fix is to lower the hooks' `timeoutMs`, or `runtime.timeoutMs` (which lowers
+every hook that sets none), until the sum fits with room to start. ADR-0039 measured 1.5
+to 2.0 s of start-up on a contended host, so a sum near 1000 ms keeps that margin, and a
+sum of 3000 ms leaves none.
 
 **No `notify`.** The capture shows Codex rendering an Interrupt `systemMessage` in its
 TUI only; `codex exec` and other non-interactive surfaces were not captured, and no
@@ -189,8 +223,11 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
 - scenarios: the Claude pty lane can drive the Claude scenario. Codex has no
   interactive playback driver yet (ADR-0010's recorded limit);
   `.capture/interrupt/codex-pty.mjs` is a start;
-- the docs that list events, the regenerated `docs/harness-support.md`, and the example
-  artifacts if an example uses the event (ADR-0006).
+- the docs that list events, and the regenerated `docs/harness-support.md`;
+- the committed example artifacts, rebuilt from the repo root in the same change
+  whenever the implementation changes their generated bytes (ADR-0006). A new decoder or
+  runtime change does that through the bundled runtime even though no example uses the
+  event.
 
 ## Open decisions for the owner
 
@@ -212,12 +249,19 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
      `turn.interrupt` hook mirroring a `turn.stop` cleanup runs that cleanup twice
      during the window. Not recommended.
 
-   Migrating is not free under any option. A `turn.interrupt` hook is unavailable on
-   Copilot and on older Claude Code, Codex and pi builds (HN202), and on OpenCode and
-   Codex its observation is `approximate`, below the default `compatibility.minimum`
-   of `emulated` (HN201 for the implicit observe capability). So adding the hook to a
-   config with those targets breaks its build unless the consumer excludes those
-   targets (`targets: { exclude: [...] }`) and opts into approximate observation.
+   Migrating is not free under any option. Adding a `turn.interrupt` hook to a config
+   can fail its build two ways, and each has its own fix:
+   - **HN202, the event is unavailable**: on Copilot, and on Claude Code, Codex and pi
+     builds below their floors. The fix is to exclude that target from the hook
+     (`targets: { exclude: [...] }`) or drop it from the build.
+   - **HN201, observation below the minimum**: on each target the hook keeps where
+     `turn.interrupt.observe` is `approximate` in the table above (Codex and OpenCode v2,
+     and Claude Code or pi too if a pending probe drops their cell), below the default
+     `compatibility.minimum` of `emulated`.
+     The fix is to opt into approximate fidelity there,
+     `targets.<id>.compatibility: { minimum: "approximate" }`, or to downgrade the
+     failure with `onBelowMinimum: "warn"`. Both are set per target, not per hook, so
+     they lower the floor for every hook on that target.
 3. **Hook- and harness-caused interrupts.** Proposed in scope, because only Claude Code
    distinguishes them, and a consumer can read `reason` there. The alternative, "a person
    stopped it", could be rated `exact` only on Claude Code.
@@ -256,8 +300,8 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
 - `turn.stop` keeps its meaning on every adapter until open decision 2 is taken.
 - Hooks cannot act on an interrupt. That is a property of every harness today, not a
   choice made here.
-- Hooknostic starts generating Claude and Codex `Interrupt` entries. A hook built for
-  Codex must fit its 3 s cap.
+- Hooknostic starts generating Claude and Codex `Interrupt` entries. The hooks reaching
+  Codex's `Interrupt` must fit its 3 s cap together, with room left to start.
 
 ## Source notes
 
@@ -278,8 +322,12 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
   `packages/adapter-opencode/src/v2/shim.ts` for the post guard.
 - pi: `dist/core/extensions/types.d.ts` in `@earendil-works/pi-coding-agent` 1.3.0 to
   1.8.0; `.capture/pi/feature-evidence/1.3.0/completion-win32.json` (cases `aborted`
-  and `retry-aborted`); `packages/adapter-pi/src/apply.ts`.
+  and `retry-aborted`); on the `fix/pi-no-prevent-after-abort` branch, commit
+  `7cc96914`, `.capture/pi/README.md` "Prevention after an incomplete run" and
+  `probe-abort-prevent.mjs` (cases `tui-esc`, `rpc-abort`, `rpc-abort-tool`,
+  `rpc-retry-abort` on 0.84.4, 1.3.0 and 1.8.0); `packages/adapter-pi/src/apply.ts`.
 - Copilot CLI: the hooks reference (fetched 2026-12-09); `.capture/interrupt`.
 - Process: `CONTRIBUTING.md` asks for an issue before a change to the portable
-  vocabulary. None has been opened for this record; whether to open one is the
-  owner's call.
+  vocabulary. The owner directed this proposal, and for a docs-only Proposed record
+  its pull request is where the evidence and scope are discussed, so no separate issue
+  precedes it. Implementing it is a later change, under the usual process.

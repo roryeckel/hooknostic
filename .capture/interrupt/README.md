@@ -19,7 +19,7 @@ their evidence is listed below with its class.
 HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs
 node .capture/interrupt/codex-pty.mjs --bin <codex.exe>
 node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe>
-node .capture/interrupt/compile.mjs
+node .capture/interrupt/compile.mjs [--account <name> ...]
 ```
 
 `lib.mjs` puts a proxy in front of the playback model. An agent-turn request
@@ -41,6 +41,16 @@ closing it (it includes the drive's own 2 s wait before the key), and
 `keyToCloseMs`, from the key to the close, where the drive recorded when it
 sent the key. The Codex drive did; the Claude and Copilot drives did not in
 the runs recorded here, and record it from now on.
+
+Redaction does not depend on the machine running `compile.mjs`. The account
+names come from the capture itself: every Windows home path in it
+(`X:\Users\<name>\...`, raw or JSON-escaped), plus any `--account` given. Only
+two shapes are rewritten: that path segment, and the project slug Claude Code
+derives from a path (`X--Users-<name>-...`, every character but letters and
+digits made `-`). Text elsewhere that contains the same letters is left as it
+is. Reducing a copy of the raw captures with the account renamed (a name with
+a `.` in it, so its slug differs from its path segment) gave byte-identical
+observations.
 
 ## Observed
 
