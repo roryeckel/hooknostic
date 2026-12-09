@@ -89,5 +89,6 @@ on the terms of point 3. Only 0.148.0 was probed below 0.171.0.
 `agent.stop.notify` stays `unsupported`, now on evidence.
 
 The lanes split the cell as they do `session.start.notify`. The `stop-notify` drive
-asserts that `codex exec` does not show the notice and that no model request carries
-it. The shown half is held by the probe.
+asserts that the generated `Stop` hook answers with the notice, that `codex exec` does
+not show it, and that neither that turn's requests nor a resumed turn's carry it. The
+shown half is held by the probe.

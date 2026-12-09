@@ -1620,24 +1620,15 @@ interface HookProcessRecord {
   writeErrors?: string[];
 }
 
-/**
- * One block per hook process from a recorder log, in start order: native event,
- * exit code, wall time from process start, and its stdout and stderr. A process
- * with no exit record is called out, because that is a hook killed or aborted
- * before Node could run its exit handlers.
- */
-export async function hookProcessReport(logPath: string): Promise<string> {
+/** A recorder log's records, by hook process. Throws when the log directory is unreadable. */
+async function readHookProcessRecords(logPath: string): Promise<Map<number, HookProcessRecord[]>> {
   // The recorder writes `<logPath>.<pid>.jsonl`, one file per hook process.
   let contents = "";
-  try {
-    const prefix = `${basename(logPath)}.`;
-    for (const name of await readdir(dirname(logPath))) {
-      if (name.startsWith(prefix) && name.endsWith(".jsonl")) {
-        contents += await readFile(join(dirname(logPath), name), "utf8");
-      }
+  const prefix = `${basename(logPath)}.`;
+  for (const name of await readdir(dirname(logPath))) {
+    if (name.startsWith(prefix) && name.endsWith(".jsonl")) {
+      contents += await readFile(join(dirname(logPath), name), "utf8");
     }
-  } catch (error) {
-    return `hook processes: recorder logs unreadable at ${logPath} (${error instanceof Error ? error.message : String(error)})`;
   }
   const byPid = new Map<number, HookProcessRecord[]>();
   for (const line of contents.split("\n").filter(Boolean)) {
@@ -1648,6 +1639,36 @@ export async function hookProcessReport(logPath: string): Promise<string> {
       continue;
     }
     byPid.set(parsed.pid, [...(byPid.get(parsed.pid) ?? []), parsed]);
+  }
+  return byPid;
+}
+
+/**
+ * What each hook process that exited wrote to its real stdout, the harness's
+ * wire, with the native event it read from stdin; in no particular order. A
+ * process with no exit record is left out (hookProcessReport names those).
+ */
+export async function hookProcessOutputs(
+  logPath: string,
+): Promise<{ nativeEvent: string | undefined; stdout: string }[]> {
+  return [...(await readHookProcessRecords(logPath)).values()].flatMap((records) => {
+    const exit = records.find((record) => record.phase === "exit");
+    return exit === undefined ? [] : [{ nativeEvent: exit.nativeEvent, stdout: exit.stdout ?? "" }];
+  });
+}
+
+/**
+ * One block per hook process from a recorder log, in start order: native event,
+ * exit code, wall time from process start, and its stdout and stderr. A process
+ * with no exit record is called out, because that is a hook killed or aborted
+ * before Node could run its exit handlers.
+ */
+export async function hookProcessReport(logPath: string): Promise<string> {
+  let byPid: Map<number, HookProcessRecord[]>;
+  try {
+    byPid = await readHookProcessRecords(logPath);
+  } catch (error) {
+    return `hook processes: recorder logs unreadable at ${logPath} (${error instanceof Error ? error.message : String(error)})`;
   }
   const blocks = [...byPid.entries()]
     .map(([pid, records]) => {

@@ -38,6 +38,7 @@ import {
   codexHookTimeouts,
   expectOpenCodeShellDialect,
   freePort,
+  hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
   openCodePlaybackConfigHome,
@@ -836,6 +837,111 @@ async function runCodexPlayback(
   }
 }
 
+/**
+ * The `codex exec` options of a playback drive. They precede any subcommand:
+ * `resume` rejects --color after it.
+ */
+function codexPlaybackOptions(
+  build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
+  server: Awaited<ReturnType<typeof startModelPlayback>>,
+  options: DriveOptions,
+): string[] {
+  return [
+    "--dangerously-bypass-hook-trust",
+    "--color",
+    "never",
+    ...playbackQuiet.codexArgs,
+    "-c",
+    'model="hooknostic-playback"',
+    "-c",
+    'model_provider="hooknostic_playback"',
+    "-c",
+    'approval_policy="never"',
+    "-c",
+    // Playback exercises hooks, not Codex's host sandbox. A sandboxed
+    // spawn failure makes the block scenario pass vacuously.
+    'sandbox_mode="danger-full-access"',
+    "-c",
+    'model_providers.hooknostic_playback.name="Hooknostic Playback"',
+    "-c",
+    `model_providers.hooknostic_playback.base_url=${tomlLiteral(`${server.baseUrl}/v1`)}`,
+    "-c",
+    'model_providers.hooknostic_playback.wire_api="responses"',
+    "-c",
+    "model_providers.hooknostic_playback.requires_openai_auth=false",
+    "-c",
+    "model_providers.hooknostic_playback.request_max_retries=0",
+    "-c",
+    "model_providers.hooknostic_playback.stream_max_retries=0",
+    "-c",
+    `projects={${tomlLiteral(build.artifactDir)}={trust_level=${tomlLiteral("trusted")}}}`,
+    ...(options.modelCatalog ? ["-c", `model_catalog_json=${tomlLiteral(options.modelCatalog)}`] : []),
+    ...(options.mcpServerPath
+      ? [
+          // MCP tool calls trip an approval gate under approval_policy
+          // "never" (verified on codex 0.151.0: the gate is bypassed by
+          // the approvals-and-sandbox bypass, not by a feature flag).
+          "--dangerously-bypass-approvals-and-sandbox",
+          "-c",
+          `mcp_servers.hooknostic_fixture.command=${tomlLiteral("node")}`,
+          "-c",
+          `mcp_servers.hooknostic_fixture.args=[${tomlLiteral(options.mcpServerPath)}]`,
+        ]
+      : []),
+    // Last, so a drive's own `-c` overrides the defaults above.
+    ...(options.extraArgs ?? []),
+  ];
+}
+
+function codexPlaybackEnv(
+  build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
+  hookLog: string,
+  options: DriveOptions,
+): NodeJS.ProcessEnv {
+  return {
+    ...withoutCredentials(),
+    ...hookProcessRecorderEnv(hookLog),
+    HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
+    ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
+  };
+}
+
+/**
+ * One more turn of a finished Codex playback session, through `codex exec
+ * resume`, against a fresh playback server that answers with text. Returns
+ * every request that turn sent. Its hook processes record to
+ * `hook-processes-resume.jsonl`, apart from the first run's.
+ */
+async function resumeCodexPlayback(
+  build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
+  sessionId: string,
+  prompt: string,
+  options: DriveOptions = {},
+): Promise<{ requests: unknown[]; stdout: string; stderr: string }> {
+  const server = await startModelPlayback("openai-responses", "rewrite", [{ kind: "text", text: "playback resumed" }]);
+  const hookLog = join(build.artifactDir, "hook-processes-resume.jsonl");
+  try {
+    const result = await runProcess(
+      "codex",
+      ["exec", ...codexPlaybackOptions(build, server, options), "resume", sessionId, "-"],
+      {
+        cwd: build.artifactDir,
+        input: prompt,
+        timeoutMs: 90_000,
+        env: codexPlaybackEnv(build, hookLog, options),
+      },
+    );
+    expect(
+      result.code,
+      `codex exec resume exit ${result.code}: ${result.stdout}\n${result.stderr}\n${await hookProcessReport(hookLog)}`,
+    ).toBe(0);
+    expect(server.errors).toEqual([]);
+    return { requests: [...server.requests], stdout: result.stdout, stderr: result.stderr };
+  } finally {
+    await server.close();
+  }
+}
+
 async function runCodexPlaybackDrive(
   build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
   scenario: PlaybackScenario,
@@ -849,67 +955,12 @@ async function runCodexPlaybackDrive(
     env: process.env,
     timeoutMs: 30_000,
   });
-  const result = await runProcess(
-    "codex",
-    [
-      "exec",
-      "-",
-      "--dangerously-bypass-hook-trust",
-      "--color",
-      "never",
-      ...playbackQuiet.codexArgs,
-      "-c",
-      'model="hooknostic-playback"',
-      "-c",
-      'model_provider="hooknostic_playback"',
-      "-c",
-      'approval_policy="never"',
-      "-c",
-      // Playback exercises hooks, not Codex's host sandbox. A sandboxed
-      // spawn failure makes the block scenario pass vacuously.
-      'sandbox_mode="danger-full-access"',
-      "-c",
-      'model_providers.hooknostic_playback.name="Hooknostic Playback"',
-      "-c",
-      `model_providers.hooknostic_playback.base_url=${tomlLiteral(`${server.baseUrl}/v1`)}`,
-      "-c",
-      'model_providers.hooknostic_playback.wire_api="responses"',
-      "-c",
-      "model_providers.hooknostic_playback.requires_openai_auth=false",
-      "-c",
-      "model_providers.hooknostic_playback.request_max_retries=0",
-      "-c",
-      "model_providers.hooknostic_playback.stream_max_retries=0",
-      "-c",
-      `projects={${tomlLiteral(build.artifactDir)}={trust_level=${tomlLiteral("trusted")}}}`,
-      ...(options.modelCatalog ? ["-c", `model_catalog_json=${tomlLiteral(options.modelCatalog)}`] : []),
-      ...(options.mcpServerPath
-        ? [
-            // MCP tool calls trip an approval gate under approval_policy
-            // "never" (verified on codex 0.151.0: the gate is bypassed by
-            // the approvals-and-sandbox bypass, not by a feature flag).
-            "--dangerously-bypass-approvals-and-sandbox",
-            "-c",
-            `mcp_servers.hooknostic_fixture.command=${tomlLiteral("node")}`,
-            "-c",
-            `mcp_servers.hooknostic_fixture.args=[${tomlLiteral(options.mcpServerPath)}]`,
-          ]
-        : []),
-      // Last, so a drive's own `-c` overrides the defaults above.
-      ...(options.extraArgs ?? []),
-    ],
-    {
-      cwd: options.harnessCwd ?? build.artifactDir,
-      input: options.prompt ?? playbackPrompt(scenario),
-      timeoutMs: 90_000,
-      env: {
-        ...withoutCredentials(),
-        ...hookProcessRecorderEnv(hookLog),
-        HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
-        ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
-      },
-    },
-  );
+  const result = await runProcess("codex", ["exec", "-", ...codexPlaybackOptions(build, server, options)], {
+    cwd: options.harnessCwd ?? build.artifactDir,
+    input: options.prompt ?? playbackPrompt(scenario),
+    timeoutMs: 90_000,
+    env: codexPlaybackEnv(build, hookLog, options),
+  });
   // `hook:` status lines go to stderr; read both streams.
   output.text = `${result.stdout}\n${result.stderr}`;
   expect(
@@ -4074,11 +4125,27 @@ scenarioDrive(
     // model request carries it, not even the next turn's (live-probed on
     // 0.148.0, 0.171.0 and 0.175.0: .capture/codex-stop-notice, ADR-0036).
     // codex exec cannot show the user the notice, so this drive asserts the
-    // rest: codex exec showed it nowhere and no model request carried it. If
-    // the marker ever appears here, the rating has drifted and must be
-    // revisited with fresh evidence, not silently updated. The TUI half is
-    // the capture probe's.
+    // rest: the generated Stop hook answered with it, codex exec showed it
+    // nowhere, and neither this turn's requests nor a resumed turn's carried
+    // it. If the marker ever appears in codex exec's output or a request, the
+    // rating has drifted and must be revisited with fresh evidence, not
+    // silently updated. The TUI half is the capture probe's.
     if (adapter!.id === "codex") {
+      const stopReplies = (await hookProcessOutputs(join(build.artifactDir, "hook-processes.jsonl")))
+        .filter((output) => output.nativeEvent === "Stop")
+        .map((output) => output.stdout);
+      expect(
+        stopReplies.some((reply) => {
+          try {
+            return String((JSON.parse(reply) as { systemMessage?: unknown }).systemMessage).includes(
+              "hooknostic-notify-marker",
+            );
+          } catch {
+            return false;
+          }
+        }),
+        `no Stop hook answered with the notice as its systemMessage: ${JSON.stringify(stopReplies)}`,
+      ).toBe(true);
       expect(
         driveStdout + driveStderr,
         `codex exec showed the turn.stop notice: ${JSON.stringify((driveStdout + driveStderr).slice(0, 2000))}`,
@@ -4087,6 +4154,29 @@ scenarioDrive(
         requestContents(stopRequests).filter((text) => text.includes("hooknostic-notify-marker")),
         "the turn.stop notice reached a model request",
       ).toEqual([]);
+
+      const sessionId = (await readFile(build.tracePath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { event: string; sessionId?: string })
+        .find((entry) => entry.event === "turn.stop")?.sessionId;
+      expect(sessionId, "the turn.stop trace entry has no session id to resume").toEqual(expect.any(String));
+      const resumed = await resumeCodexPlayback(build, sessionId!, "hooknostic-resumed-turn", {
+        effects: ["notify"],
+      });
+      const resumedContents = requestContents(resumed.requests);
+      // Without the first turn's history the next check proves nothing.
+      expect(
+        resumedContents.some((text) => text.includes(playbackPrompt("rewrite"))),
+        "the resumed turn's requests do not carry the first turn's prompt",
+      ).toBe(true);
+      expect(
+        resumedContents.filter((text) => text.includes("hooknostic-notify-marker")),
+        "the first turn's turn.stop notice reached the resumed turn's model request",
+      ).toEqual([]);
+      expect(resumed.stdout + resumed.stderr, "codex exec resume showed a turn.stop notice").not.toContain(
+        "hooknostic-notify-marker",
+      );
     }
   },
   () => cellLevel("turn.stop.notify") === undefined,

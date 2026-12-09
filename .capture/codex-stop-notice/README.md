@@ -73,8 +73,10 @@ This probe did not test `SubagentStart`, and nothing here changes the
 - `agent.stop.notify` stays `unsupported`, now on this evidence: the hook runs
   and its notice renders nowhere.
 - The playback lane's Codex `stop-notify` drive asserts the rest of the cell:
-  `codex exec` does not show the notice and no model request carries it. The
-  TUI half is this probe's.
+  the generated `Stop` hook answers with the notice as its `systemMessage`,
+  `codex exec` does not show it, and neither that turn's requests nor those of
+  a turn resumed with `codex exec resume` carry it. The TUI half is this
+  probe's.
 
 ## Files
 
