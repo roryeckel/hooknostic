@@ -336,6 +336,7 @@ function playbackPluginSource(
           shellDialect: event.tool?.shell?.dialect,
           lastMessage: event.lastMessage,
           turnId: event.correlation.turnId,
+          toolCallId: event.correlation.toolCallId,
           sessionId: event.session.id,
           agentId: event.agent?.id,
           agentType: event.agent?.type,
@@ -1483,6 +1484,12 @@ export interface TurnAction {
   text?: string;
   /** Extra nested `exec_command` arguments beside `cmd`; only for `kind: "code"`. */
   codeArgs?: Record<string, unknown>;
+  /**
+   * The id the model gives the call (`tool_call_id`, `call_id` or a tool_use
+   * id, as the wire names it), for a drive that tells calls apart; each wire's
+   * fixed playback id by default.
+   */
+  callId?: string;
 }
 
 /**
@@ -1531,7 +1538,7 @@ function anthropicTurn(
       {
         type: "content_block_start",
         index: 0,
-        content_block: { type: "tool_use", id: `toolu_playback_${turn}`, name: tool.name, input: {} },
+        content_block: { type: "tool_use", id: action.callId ?? `toolu_playback_${turn}`, name: tool.name, input: {} },
       },
       {
         type: "content_block_delta",
@@ -1588,7 +1595,7 @@ function responsesTurn(
     const input = scriptedCodeModeSource(action.disposition ?? "rewrite", action.marker, action.codeArgs);
     const item = {
       id: "ctc_playback",
-      call_id: "call_playback",
+      call_id: action.callId ?? "call_playback",
       type: "custom_tool_call",
       name: "exec",
       input,
@@ -1614,7 +1621,7 @@ function responsesTurn(
     }
     const item = {
       id: `ctc_playback_${turn}`,
-      call_id: `call_playback_${turn}`,
+      call_id: action.callId ?? `call_playback_${turn}`,
       type: "custom_tool_call",
       name,
       input: action.freeformInput,
@@ -1636,7 +1643,7 @@ function responsesTurn(
     );
     const item = {
       id: "fc_playback",
-      call_id: "call_playback",
+      call_id: action.callId ?? "call_playback",
       type: "function_call",
       name: tool.name,
       ...(tool.namespace !== undefined ? { namespace: tool.namespace } : {}),
@@ -1725,7 +1732,7 @@ function chatTurn(response: ServerResponse, request: Record<string, unknown>, tu
               tool_calls: [
                 {
                   index: 0,
-                  id: "call_playback",
+                  id: action.callId ?? "call_playback",
                   type: "function",
                   function: { name: tool.name, arguments: "" },
                 },

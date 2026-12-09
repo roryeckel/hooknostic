@@ -37,6 +37,11 @@ export interface CopilotShimOptions {
    * target (the shim carries no semver library).
    */
   promptContext?: CopilotPromptContextChannel;
+  /**
+   * Whether the build's target range rates the tool call id, so the decoder
+   * reads it (settled at build time; the shim bundles no semver library).
+   */
+  toolCallIds?: boolean;
 }
 
 async function readStdin(): Promise<string> {
@@ -85,7 +90,9 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
       targetId: "copilot",
       ...(options.harnessVersion !== undefined ? { harnessVersion: options.harnessVersion } : {}),
     };
-    const event = decodeCopilot(nativeEvent, invocation, process.argv[2]);
+    const event = decodeCopilot(nativeEvent, invocation, process.argv[2], {
+      toolCallIds: options.toolCallIds === true,
+    });
     trace?.(describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "copilot",

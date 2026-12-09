@@ -44,6 +44,8 @@ path, and every other path shape stay as captured, because the shape is evidence
 | notification-shell-completed, notification-agent-idle | **captured** 1.0.101 (2026-10-21) in a Debian container and **declined**: `notification_type` `shell_completed` (a background shell finished while the agent was busy) and `agent_idle` (a background subagent). Linux paths carry no account name |
 | tool-before-apply-patch, tool-before-pascal-apply-patch, permission-request-apply-patch | **captured** 1.0.123 (2026-12-08), Windows, `surface-probe.mjs tools` case `patch-multi`: model id `gpt-5.4` on the Responses wire against a loopback model, which scripted the call, so the patch text is ours while the payloads are native. They pin `apply_patch` as `file.edit` with the bare patch string as input and no file view, its PascalCase name `Edit` carrying the same string, and `permissionRequest` reporting the first file as `edit` with `{file_path, diff}` |
 | permission-request-create | **captured** 1.0.123 (2026-12-08), Windows, case `create-claude` (`claude-sonnet-4.5`, completions, scripted `create`): `permissionRequest` names a create `edit` with `{file_path, diff}`, so it classifies as `file.edit` with no file view |
+| tool-after-rg, tool-after-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg`, the same session as tool-before-rg: `postToolUse` carries `toolCallId` and `PostToolUse` `tool_use_id`, the same id as that call's `preToolUse`, beside `toolResult` / `tool_result` |
+| tool-before-view, tool-after-view | **captured** 1.0.110 (2026-12-09), Windows, `surface-probe.mjs tools` case `call-ids`: the first of two `view` calls in one turn, its `preToolUse` and `postToolUse` both carrying `toolCallId: "call_hkn_first"`, the id the model gave it |
 | tool-before-rg, tool-before-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg` (`gpt-5.4`, completions, scripted call): `rg` replaces `grep` under GPT-5 ids with the same `{pattern, paths, output_mode}` input; PascalCase name `Grep`; `file.read`, no file view |
 
 `tool.shell.dialect` is not in any payload. The decoder derives it from the
@@ -54,8 +56,10 @@ runtime tools, so its shape entry carries no dialect.
 The `permissionRequest` payload is the one camelCase shape with `toolInput`
 instead of `toolArgs`, and it omits the shell `description` sibling.
 
-The 1.0.123 tool payloads carry `toolCallId` (camelCase) or `tool_use_id`
-(PascalCase), which 1.0.101's did not. The decoder does not read either, so
-their canonicals have no `correlation.toolCallId`. Rating that field would
-split the profile at 1.0.123, the build these captures prove; it is left for
-a change of its own.
+From 1.0.106 the tool payloads carry `toolCallId` (camelCase) or
+`tool_use_id` (PascalCase); 1.0.101's do not (`.capture/copilot/README.md`,
+"Tool call ids"). The decoder reads either into `correlation.toolCallId` on
+tool.before and tool.after where the target's range rates the field, which
+the profiles from 1.0.106 do. Canonical generation decodes without a target
+range, so these canonicals carry no `correlation.toolCallId`; `decode.test.ts`
+pins it for ranges from 1.0.106 and its absence before.

@@ -8086,6 +8086,10 @@ function inputAt(payload, canonical) {
   if (payload.tool_input !== void 0) return payload.tool_input;
   return void 0;
 }
+function withToolCallId(base, payload, options) {
+  const toolCallId = options.toolCallIds === true ? stringAt(payload, "toolCallId", "tool_use_id") : void 0;
+  return toolCallId === void 0 ? base : { ...base, correlation: { ...base.correlation, toolCallId } };
+}
 function toolAt(payload, canonical, nativeName) {
   const nativeTool = stringAt(payload, "toolName", "tool_name");
   if (nativeTool === void 0) {
@@ -8093,7 +8097,7 @@ function toolAt(payload, canonical, nativeName) {
   }
   return classifyCopilotTool(nativeTool, inputAt(payload, canonical));
 }
-function decodeCopilot(nativeEvent, invocation, nativeEventName) {
+function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CopilotDecodeError("native event is not an object");
   }
@@ -8142,10 +8146,19 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName) {
     case "prompt.before":
       return { ...base, event: "prompt.before", prompt: stringAt(payload, "prompt") ?? "" };
     case "tool.before":
-      return { ...base, event: "tool.before", tool: toolAt(payload, canonical, nativeName) };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.before",
+        tool: toolAt(payload, canonical, nativeName)
+      };
     case "tool.after": {
       const output = payload.toolResult ?? payload.tool_result;
-      return { ...base, event: "tool.after", tool: toolAt(payload, canonical, nativeName), output };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.after",
+        tool: toolAt(payload, canonical, nativeName),
+        output
+      };
     }
     case "tool.error": {
       const error2 = payload.error;
@@ -8221,7 +8234,9 @@ async function runCopilotCommandShim(source, options) {
       targetId: "copilot",
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
-    const event = decodeCopilot(nativeEvent, invocation, process.argv[2]);
+    const event = decodeCopilot(nativeEvent, invocation, process.argv[2], {
+      toolCallIds: options.toolCallIds === true
+    });
     trace?.(describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "copilot",

@@ -446,8 +446,7 @@ applied, by effect on the project files.
 
 Every 1.0.123 tool event except `permissionRequest` now carries the tool call's
 id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones.
-1.0.101 carried none. The decoder does not read it yet (see the open questions
-in `fixtures/copilot/1.0/README.md`).
+1.0.101 carried none. See "Tool call ids" below for the build that added it.
 
 Consequences:
 
@@ -464,6 +463,48 @@ Consequences:
 - On `permission.request` every file write is `edit` with `file_path`, so
   the `edit` entry (`path`) gives no view there, and a create classifies as
   `file.edit` because that is the name the event states.
+
+### Tool call ids (`tools call-ids`)
+
+Which builds' tool events carry the tool call's id, and is it the same id
+before and after one call? The `call-ids` case scripts two `view` calls in
+one turn over the loopback model (completions, `gpt-5.4`), the model giving
+them the ids `call_hkn_first` and `call_hkn_second`. camelCase and PascalCase
+tees run on every tool event. Each build ran from its native executable
+(`COPILOT_BINARY`), and the probe sets `COPILOT_AUTO_UPDATE=false` and a
+scratch `LOCALAPPDATA`.
+
+| Build | `preToolUse` / `postToolUse` | `PreToolUse` / `PostToolUse` |
+| --- | --- | --- |
+| 1.0.101, 1.0.105 | no id | no id |
+| 1.0.106, 1.0.108, 1.0.110, 1.0.123 | `toolCallId`: each call's own, the same on its pre and post event | `tool_use_id`: the same |
+
+On every build that carries it, the id is the one the model gave the call,
+passed through, so how unique it is depends on the model provider. The reads drew no `permissionRequest`. On 1.0.123
+`permissionRequest` carries no id for a write either (`tools` above). The
+first build was bisected among npm releases: 1.0.105 sent none and 1.0.106 did
+(1.0.108 and 1.0.110 too).
+
+Without those settings, a run can test a different build than the one named.
+The npm launcher, and also the native executable when auto-update is on,
+starts the newest build cached under the account's
+`%LOCALAPPDATA%\copilot\pkg`. Here, every older launcher's `--version`
+reported 1.0.123 from the account's environment, and its own version under a
+scratch `LOCALAPPDATA`.
+
+Consequences:
+
+- `tool.before.correlation.toolCallId` and `tool.after.correlation.toolCallId`
+  are rated `exact` from 1.0.106 (`COPILOT_TOOL_CALL_ID_RANGE`), in a profile
+  split there. `permission.request` stays unrated.
+- A target range reaching back before 1.0.106 resolves both fields absent.
+  The decoder reads the id only where the target's range rates it: the shim
+  settles this at build time and `hooknostic dispatch` per call. So no
+  target receives a field its build calls absent.
+- Fixtures `tool-after-rg` and `tool-after-pascal-rg` (1.0.123, the same
+  session as `tool-before-rg`) and `tool-before-view` and `tool-after-view`
+  (1.0.110, the first call of `call-ids`) pin the payloads. The playback lane
+  repeats this two-call drive on any build whose profile rates the field.
 
 ### Hook progress lines (`progress`, `surface-probe-pty.mjs progress`)
 

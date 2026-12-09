@@ -34,6 +34,7 @@ async function runShim(
   // For a hook source that keeps the process alive on purpose: kill it here and
   // resolve with what it wrote, rather than reject at the deadline.
   killAfterMs?: number,
+  entry: Partial<Parameters<typeof copilotShimEntrySource>[0]> = {},
 ): Promise<{ stdout: string; stderr: string; code: number | null; elapsedMs: number; killed: boolean }> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-shim-"));
   cleanup.push(dir);
@@ -46,6 +47,7 @@ async function runShim(
       capabilities,
       minimumCapabilityLevel: "emulated",
       policy: { onHookError: "continue", timeoutMs, contextCharLimit: 4_000_000, notifyCharLimit: 4_000 },
+      ...entry,
     }),
     resolveDir: dir,
     alias: ALIAS,
@@ -115,6 +117,21 @@ describe("Copilot command shim", () => {
     expect(JSON.parse(result.stdout)).toEqual({
       modifiedArgs: { command: "echo echo camel-lifecycle", description: "Echo camel-lifecycle" },
     });
+  });
+
+  it("hands a hook the model's tool call id only from a shim built to read it", async () => {
+    const source = `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "id", hooks: [hook("tool.before", {
+         id: "id", capabilities: { "tool.before.block": "required" },
+         async run(event) { return block("id:" + (event.correlation.toolCallId ?? "none")); }
+       })] });`;
+    const levels = { "tool.before.observe": "exact", "tool.before.block": "exact" } as const;
+    const input = await fixture("tool-before-rg.input.json");
+    const reason = (result: { stdout: string }) =>
+      (JSON.parse(result.stdout) as { permissionDecisionReason: string }).permissionDecisionReason;
+    const built = await runShim(source, input, levels, ["preToolUse"], 5_000, {}, undefined, { toolCallIds: true });
+    expect(reason(built)).toBe("id:call_playback");
+    expect(reason(await runShim(source, input, levels))).toBe("id:none");
   });
 
   it("decodes a PascalCase payload without a hint", async () => {

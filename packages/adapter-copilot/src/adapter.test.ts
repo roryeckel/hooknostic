@@ -12,6 +12,7 @@ import { copilotHarness } from "./harness.js";
 import {
   COPILOT_LEGACY_RANGE,
   COPILOT_PROMPT_CONTEXT_RANGE,
+  COPILOT_TOOL_CALL_ID_RANGE,
   copilotAdapter,
   copilotCapabilityProfiles,
 } from "./index.js";
@@ -19,6 +20,49 @@ import {
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
   version: copilotHarness.recommendedRange,
+});
+
+describe("Copilot tool call ids", () => {
+  const FIELDS = ["tool.before.correlation.toolCallId", "tool.after.correlation.toolCallId"] as const;
+  const fieldsAt = (version: string) =>
+    copilotAdapter().capabilities({ id: "copilot", version, delivery: "package", output: "dist" }).fields ?? {};
+
+  // Rated exact on every build that carries the id, and on no range that
+  // reaches a build without it: the recommended range resolves least capable.
+  it("rates the tool call id exact only where every build of the range carries it", () => {
+    const records = copilotCapabilityProfiles.flatMap((profile) =>
+      profile.source.validatedOn.map((record) => record.version),
+    );
+    const carrying = records.filter((version) => rangeCoversVersion(COPILOT_TOOL_CALL_ID_RANGE, version));
+    const without = records.filter((version) => !rangeCoversVersion(COPILOT_TOOL_CALL_ID_RANGE, version));
+    expect(carrying.length, "a recorded build that carries the id").toBeGreaterThan(0);
+    expect(without, "the reference build is one without it").toContain(copilotHarness.referenceVersion);
+    for (const version of [...carrying, COPILOT_TOOL_CALL_ID_RANGE]) {
+      for (const id of FIELDS) expect(fieldsAt(version)[id]?.level, `${id} at ${version}`).toBe("exact");
+    }
+    for (const version of [...without, copilotHarness.recommendedRange]) {
+      for (const id of FIELDS) expect(fieldsAt(version)[id], `${id} at ${version}`).toBeUndefined();
+    }
+    // No permissionRequest payload carried an id.
+    expect(fieldsAt(COPILOT_TOOL_CALL_ID_RANGE)["permission.request.correlation.toolCallId"]).toBeUndefined();
+    for (const id of FIELDS) {
+      expect(fieldsAt(COPILOT_TOOL_CALL_ID_RANGE)[id]?.rationale, id).toMatch(/model's[\s\S]*provider/);
+    }
+  });
+
+  it("builds a shim that reads the id only for a range every build of which carries it", () => {
+    const entry = (targetRange: string) =>
+      copilotAdapter().shimEntry!({
+        entryImportPath: "./hooks.ts",
+        capabilities: {},
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        targetRange,
+      });
+    expect(entry(COPILOT_TOOL_CALL_ID_RANGE)).toContain("toolCallIds: true");
+    expect(entry(copilotHarness.recommendedRange)).not.toContain("toolCallIds");
+    expect(entry(copilotHarness.referenceVersion)).not.toContain("toolCallIds");
+  });
 });
 
 describe("Copilot stop prevention", () => {

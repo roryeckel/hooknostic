@@ -4023,6 +4023,42 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     }
   });
 
+  // From 1.0.106 Copilot's preToolUse and postToolUse carry the model's tool
+  // call id, and the profiles holding those builds rate
+  // tool.before/tool.after.correlation.toolCallId exact; the shim built for
+  // such a build reads it. Two calls in one turn, the model giving each its own
+  // id: each call's tool.before and tool.after must carry that call's id. Gated
+  // on the profile rating for the build under test; the reference build
+  // predates it, so this runs when the lane verifies a newer build, against an
+  // artifact built for that build.
+  it.skipIf(
+    adapter?.id !== "copilot" ||
+      playbackVersion === undefined ||
+      !copilotCapabilityProfiles.some(
+        (profile) =>
+          profile.fields?.["tool.before.correlation.toolCallId"]?.level === "exact" &&
+          rangeCoversVersion(profile.range, playbackVersion),
+      ),
+  )("carries each tool call's own id on its tool.before and tool.after", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-tool-call-id-"));
+    tempDirs.push(dir);
+    const build = await buildPlaybackArtifact(adapter!, dir, { version: playbackVersion! });
+    await runInstalledHarness(build, "rewrite", {
+      script: [
+        { kind: "tool", disposition: "rewrite", callId: "call_hkn_first" },
+        { kind: "tool", disposition: "rewrite", callId: "call_hkn_second" },
+        { kind: "text" },
+      ],
+    });
+    const trace = (await readFile(build.tracePath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event: string; toolCallId?: string });
+    const ids = (event: string) => trace.filter((entry) => entry.event === event).map((entry) => entry.toolCallId);
+    expect(ids("tool.before")).toEqual(["call_hkn_first", "call_hkn_second"]);
+    expect(ids("tool.after")).toEqual(["call_hkn_first", "call_hkn_second"]);
+  });
+
   // From 1.0.111 Copilot delivers userPromptSubmitted additionalContext from
   // every hook, and the profile holding those builds rates
   // prompt.before.context.add exact, lowered to it. 1.0.110 delivered only the

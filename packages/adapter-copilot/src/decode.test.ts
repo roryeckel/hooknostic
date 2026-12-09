@@ -7,6 +7,7 @@ import { loadFixture, loadFixtureFrom } from "@hooknostic/testkit";
 
 import { CopilotDecodeError, decodeCopilot } from "./decode.js";
 import { copilotHarness } from "./harness.js";
+import { copilotAdapter } from "./index.js";
 import { copilotCapabilityProfiles } from "./profile.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../../fixtures/copilot/1.0");
@@ -116,6 +117,49 @@ describe("decodeCopilot", () => {
       const event = decodeCopilot(input, INVOCATION, hintFor(stem));
       expect(event.correlation, stem).not.toHaveProperty("turnId");
       expect(event.correlation, stem).not.toHaveProperty("toolCallId");
+    }
+  });
+
+  // From 1.0.106 preToolUse and postToolUse carry the model's tool call id,
+  // toolCallId or, in the PascalCase format, tool_use_id; 1.0.105 and earlier
+  // do not, and permissionRequest never did (.capture/copilot, "Tool call
+  // ids"). The decoder reads it where the target's range rates it, as the
+  // shim does, so a target reaching back before 1.0.106 never sees it.
+  it("reads the model's tool call id on tool events where the target's builds all carry it", async () => {
+    const adapter = copilotAdapter();
+    const decode = (stem: string, targetRange?: string) => {
+      const input = loadFixtureFrom(resolve(FIXTURES, `${stem}.input.json`));
+      const before = JSON.stringify(input);
+      return adapter.runtime
+        .decode(input, { targetId: "copilot", ...(targetRange !== undefined ? { targetRange } : {}) }, hintFor(stem))
+        .then((event) => {
+          // Additive: the raw payload is untouched.
+          expect(JSON.stringify(event.raw), stem).toBe(before);
+          return event;
+        });
+    };
+    const carried: Record<string, string> = {
+      "tool-before-rg": "call_playback",
+      "tool-after-rg": "call_playback",
+      "tool-before-pascal-rg": "call_playback",
+      "tool-after-pascal-rg": "call_playback",
+      "tool-before-view": "call_hkn_first",
+      "tool-after-view": "call_hkn_first",
+    };
+    for (const [stem, id] of Object.entries(carried)) {
+      for (const range of ["1.0.106", "1.0.110", "1.0.123", ">=1.0.106 <2"]) {
+        expect((await decode(stem, range)).correlation.toolCallId, `${stem} for ${range}`).toBe(id);
+      }
+      for (const range of ["1.0.105", copilotHarness.referenceVersion, copilotHarness.recommendedRange, undefined]) {
+        expect((await decode(stem, range)).correlation, `${stem} for ${range ?? "no range"}`).not.toHaveProperty(
+          "toolCallId",
+        );
+      }
+    }
+    // Not on a permission request, whose payload has no id, nor from a
+    // 1.0.101 payload, which has none either.
+    for (const stem of ["permission-request-apply-patch", "tool-before", "tool-after"]) {
+      expect((await decode(stem, "1.0.123")).correlation, stem).not.toHaveProperty("toolCallId");
     }
   });
 

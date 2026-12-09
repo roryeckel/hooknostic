@@ -505,6 +505,16 @@ async function tools(argv) {
         { kind: "text", text: "done" },
       ],
     },
+    // Two calls in one turn, each with its own model call id: whether each
+    // tool event carries its own call's id, the same before and after.
+    "call-ids": {
+      wire: "completions",
+      script: ({ project }) => [
+        { kind: "tool", toolName: "view", arguments: { path: join(project, "seed.txt") }, callId: "call_hkn_first" },
+        { kind: "tool", toolName: "view", arguments: { path: join(project, "README.md") }, callId: "call_hkn_second" },
+        { kind: "text", text: "done" },
+      ],
+    },
   };
   const summary = {};
   for (const [name, spec] of Object.entries(cases)) {
@@ -992,10 +1002,11 @@ function redact(value) {
 
 /**
  * Reviewed captures -> fixtures/copilot/1.0 input and enrichment files: the
- * hint, and the build the captures came from (OUT_ROOT is that build's), which
- * canonical generation and the decode test decode them as. Writes only the
- * stems listed here and never removes a fixture; canonical files come from the
- * adapter's generate-canonical test afterwards.
+ * hint, and the build the captures came from (OUT_ROOT is that build's, unless
+ * a spec names its own `build`), which canonical generation and the decode
+ * test decode them as. Writes only the stems listed here and never removes a
+ * fixture; canonical files come from the adapter's generate-canonical test
+ * afterwards.
  */
 const PROMOTIONS = {
   "tool-before-apply-patch": { from: "tools/patch-multi", label: "camel-preToolUse", hint: "preToolUse" },
@@ -1004,6 +1015,11 @@ const PROMOTIONS = {
   "permission-request-create": { from: "tools/create-claude", label: "camel-permissionRequest", hint: "permissionRequest" },
   "tool-before-rg": { from: "tools/rg", label: "camel-preToolUse", hint: "preToolUse" },
   "tool-before-pascal-rg": { from: "tools/rg", label: "pascal-PreToolUse" },
+  "tool-after-rg": { from: "tools/rg", label: "camel-postToolUse", hint: "postToolUse" },
+  "tool-after-pascal-rg": { from: "tools/rg", label: "pascal-PostToolUse" },
+  // The first of two calls in one turn on 1.0.110, each with its own call id.
+  "tool-before-view": { build: "1.0.110", from: "tools/call-ids", label: "camel-preToolUse", hint: "preToolUse" },
+  "tool-after-view": { build: "1.0.110", from: "tools/call-ids", label: "camel-postToolUse", hint: "postToolUse" },
 };
 
 function promote(argv) {
@@ -1011,11 +1027,12 @@ function promote(argv) {
   const only = argv.filter((arg) => !arg.startsWith("--"));
   for (const [stem, spec] of Object.entries(PROMOTIONS)) {
     if (only.length > 0 && !only.includes(stem)) continue;
-    const captured = JSON.parse(readFileSync(join(OUT_ROOT, spec.from, "captured.json"), "utf8"));
+    const root = spec.build === undefined ? OUT_ROOT : join(HERE, "captured", "surface", spec.build);
+    const captured = JSON.parse(readFileSync(join(root, spec.from, "captured.json"), "utf8"));
     const record = captured[spec.label]?.[spec.index ?? 0];
     if (record === undefined) throw new Error(`${spec.from} has no ${spec.label}[${spec.index ?? 0}]`);
     writeFileSync(join(fixtures, `${stem}.input.json`), `${JSON.stringify(redact(record.input), null, 2)}\n`);
-    const enrichment = { ...(spec.hint === undefined ? {} : { nativeEvent: spec.hint }), harnessVersion: basename(OUT_ROOT) };
+    const enrichment = { ...(spec.hint === undefined ? {} : { nativeEvent: spec.hint }), harnessVersion: basename(root) };
     writeFileSync(join(fixtures, `${stem}.enrichment.json`), `${JSON.stringify(enrichment, null, 2)}\n`);
     console.log(`wrote ${stem} from ${spec.from}/${spec.label}`);
   }
