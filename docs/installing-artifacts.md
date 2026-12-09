@@ -722,15 +722,21 @@ Install from a marketplace whose `.agents/plugins/marketplace.json` points at th
 output, then `codex plugin add`. Remember that this is a **user-level** install:
 the plugin's skills and servers are then offered in every session on the machine.
 
-**Every rebuilt plugin needs its hooks approved again.** From Codex 0.164.0 a
-plugin's hook approval is bound to a hash of the plugin's *contents*, not only
-its hook declarations, and Codex checks the contents before each hook runs. The
-bundled `hooknostic/hooknostic.mjs` is part of those contents, so an update that
-installs a rebuilt bundle changes the hash even when `hooks.json` is identical,
-and Codex does not run those hooks until they are approved again. This differs
-from the [repo-level route](#codex-cli), whose trust covers only the hook
-command. (Source-derived, not live-probed here: openai/codex#54619, first in
-`rust-v0.164.0`, which records `trusted_content_hash` beside `trusted_hash`.)
+**A plugin whose files change needs its hooks approved again.** From Codex
+0.164.0 a plugin's hook approval is bound to a hash of the plugin's *contents*,
+not only its hook declarations, and Codex checks the contents before each hook
+runs. The hash covers every file's relative path, size and bytes (Python
+bytecode, `.venv` and `.egg-info` excepted), not timestamps. The bundled
+`hooknostic/hooknostic.mjs` is part of those contents, so an update that
+installs a changed bundle changes the hash even when `hooks.json` is identical,
+and Codex does not run those hooks until they are approved again. A rebuild
+that reproduces the installed files byte for byte keeps the hash; one made by
+a different Hooknostic version does not, because the bundle embeds the release
+version. This differs from the [repo-level route](#codex-cli), whose trust
+covers only the hook command. (Source-derived, not live-probed here:
+openai/codex#54619, first in `rust-v0.164.0`, which records
+`trusted_content_hash` beside `trusted_hash`;
+`codex-rs/hooks/src/engine/plugin_fingerprint.rs`.)
 
 OpenCode v1 needs no install step. Its package projection is an npm package, named
 from a project's `opencode.json` `plugin` array — a local directory path is
