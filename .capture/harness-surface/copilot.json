@@ -1,0 +1,514 @@
+{
+  "lane": "copilot",
+  "sources": [
+    {
+      "files": [
+        "copilot -> copilot.tgz -> schemas/api.schema.json"
+      ],
+      "note": "the binary's bundled package (Node SEA asset)",
+      "package": "@github/copilot-linux-x64@1.0.122",
+      "provenance": "schema-derived"
+    },
+    {
+      "files": [
+        "copilot -> copilot.tgz -> copilot-sdk/types.d.ts"
+      ],
+      "note": "SDK callback hook types, not the command-hook wire shape",
+      "package": "@github/copilot-linux-x64@1.0.122",
+      "provenance": "type-derived"
+    }
+  ],
+  "surface": {
+    "common": {
+      "BaseHookInput": {
+        "fields": {
+          "agentId": {
+            "optional": true,
+            "type": "string"
+          },
+          "agentType": {
+            "optional": true,
+            "type": "string"
+          },
+          "parentAgentId": {
+            "optional": true,
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "Date"
+          },
+          "traceparent": {
+            "optional": true,
+            "type": "string"
+          },
+          "tracestate": {
+            "optional": true,
+            "type": "string"
+          },
+          "workingDirectory": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "hookTypes": [
+      "agentStop",
+      "errorOccurred",
+      "notification",
+      "permissionRequest",
+      "postToolUse",
+      "postToolUseFailure",
+      "preCompact",
+      "preMcpToolCall",
+      "preToolUse",
+      "sessionEnd",
+      "sessionStart",
+      "subagentStart",
+      "subagentStop",
+      "userPromptSubmitted",
+      "userPromptTransformed"
+    ],
+    "referencedTypes": {
+      "ToolResultObject": {
+        "fields": {
+          "binaryResultsForLlm": {
+            "optional": true,
+            "type": "ToolBinaryResult[]"
+          },
+          "error": {
+            "optional": true,
+            "type": "string"
+          },
+          "resultType": {
+            "type": "\"denied\" | \"failure\" | \"rejected\" | \"success\" | \"timeout\""
+          },
+          "sessionLog": {
+            "optional": true,
+            "type": "string"
+          },
+          "skipLargeOutputProcessing": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "textResultForLlm": {
+            "type": "string"
+          },
+          "toolReferences": {
+            "optional": true,
+            "type": "string[]"
+          },
+          "toolTelemetry": {
+            "optional": true,
+            "type": "ToolTelemetry"
+          }
+        }
+      }
+    },
+    "sdkHooks": {
+      "onAgentStop": {
+        "input": {
+          "fields": {
+            "stopHookActive": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "transcriptPath": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "decision": {
+              "optional": true,
+              "type": "\"block\""
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "onErrorOccurred": {
+        "input": {
+          "fields": {
+            "error": {
+              "type": "string"
+            },
+            "errorContext": {
+              "type": "\"model_call\" | \"system\" | \"tool_execution\" | \"user_input\""
+            },
+            "recoverable": {
+              "type": "boolean"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "errorHandling": {
+              "optional": true,
+              "type": "\"abort\" | \"retry\" | \"skip\""
+            },
+            "retryCount": {
+              "optional": true,
+              "type": "number"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "userNotification": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "onPostToolUse": {
+        "input": {
+          "fields": {
+            "toolArgs": {
+              "type": "unknown"
+            },
+            "toolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "toolResult": {
+              "type": "ToolResultObject"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "modifiedResult": {
+              "optional": true,
+              "type": "ToolResultObject"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "onPostToolUseFailure": {
+        "input": {
+          "fields": {
+            "error": {
+              "type": "string"
+            },
+            "toolArgs": {
+              "type": "unknown"
+            },
+            "toolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "onPreMcpToolCall": {
+        "input": {
+          "fields": {
+            "_meta": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            },
+            "arguments": {
+              "type": "unknown"
+            },
+            "serverName": {
+              "type": "string"
+            },
+            "toolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "metaToUse": {
+              "optional": true,
+              "type": "Record<string, unknown> | null"
+            }
+          }
+        }
+      },
+      "onPreToolUse": {
+        "input": {
+          "fields": {
+            "toolArgs": {
+              "type": "unknown"
+            },
+            "toolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "modifiedArgs": {
+              "optional": true,
+              "type": "unknown"
+            },
+            "permissionDecision": {
+              "optional": true,
+              "type": "\"allow\" | \"ask\" | \"deny\""
+            },
+            "permissionDecisionReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "onSessionEnd": {
+        "input": {
+          "fields": {
+            "error": {
+              "optional": true,
+              "type": "string"
+            },
+            "finalMessage": {
+              "optional": true,
+              "type": "string"
+            },
+            "reason": {
+              "type": "\"abort\" | \"complete\" | \"error\" | \"timeout\" | \"user_exit\""
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "cleanupActions": {
+              "optional": true,
+              "type": "string[]"
+            },
+            "sessionSummary": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "onSessionStart": {
+        "input": {
+          "fields": {
+            "initialPrompt": {
+              "optional": true,
+              "type": "string"
+            },
+            "source": {
+              "type": "\"new\" | \"resume\" | \"startup\""
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "modifiedConfig": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            }
+          }
+        }
+      },
+      "onSubagentStart": {
+        "input": {
+          "fields": {
+            "agentDescription": {
+              "optional": true,
+              "type": "string"
+            },
+            "agentDisplayName": {
+              "optional": true,
+              "type": "string"
+            },
+            "agentName": {
+              "type": "string"
+            },
+            "transcriptPath": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "onSubagentStop": {
+        "input": {
+          "fields": {
+            "agentDescription": {
+              "optional": true,
+              "type": "string"
+            },
+            "agentDisplayName": {
+              "optional": true,
+              "type": "string"
+            },
+            "agentName": {
+              "type": "string"
+            },
+            "agentType": {
+              "type": "string"
+            },
+            "response": {
+              "type": "string"
+            },
+            "stopReason": {
+              "type": "\"end_turn\""
+            },
+            "transcriptPath": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "anyOf": [
+            {
+              "fields": {
+                "decision": {
+                  "optional": true,
+                  "type": "\"allow\""
+                },
+                "modifiedResponse": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "reason": {
+                  "optional": true,
+                  "type": "undefined"
+                }
+              }
+            },
+            {
+              "fields": {
+                "decision": {
+                  "type": "\"block\""
+                },
+                "modifiedResponse": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "onUserPromptSubmitted": {
+        "input": {
+          "fields": {
+            "prompt": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "decision": {
+              "optional": true,
+              "type": "\"block\""
+            },
+            "modifiedPrompt": {
+              "optional": true,
+              "type": "string"
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "onUserPromptTransformed": {
+        "input": {
+          "fields": {
+            "prompt": {
+              "type": "string"
+            },
+            "transformedPrompt": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "modifiedTransformedPrompt": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0.122"
+}

@@ -1,0 +1,913 @@
+{
+  "lane": "codex",
+  "sources": [
+    {
+      "files": [
+        "vendor/x86_64-unknown-linux-musl/bin/codex"
+      ],
+      "note": "draft-07 *.command.input/output schemas embedded in the binary",
+      "package": "@openai/codex@0.174.0-linux-x64",
+      "provenance": "schema-derived"
+    },
+    {
+      "files": [
+        "codex-rs/hooks/schema/generated/*.schema.json"
+      ],
+      "note": "the release tag's generated schemas; only differences from the binary are recorded",
+      "package": "https://github.com/openai/codex.git#rust-v0.174.0",
+      "provenance": "schema-derived"
+    }
+  ],
+  "surface": {
+    "events": {
+      "interrupt": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"Interrupt\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "permission-request": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "agent_type": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PermissionRequest\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "hookSpecificOutput": {
+              "optional": true,
+              "type": {
+                "closed": true,
+                "fields": {
+                  "decision": {
+                    "optional": true,
+                    "type": {
+                      "closed": true,
+                      "fields": {
+                        "behavior": {
+                          "type": "\"allow\" | \"deny\""
+                        },
+                        "interrupt": {
+                          "optional": true,
+                          "type": "boolean"
+                        },
+                        "message": {
+                          "optional": true,
+                          "type": "string"
+                        },
+                        "updatedInput": {
+                          "optional": true,
+                          "type": "unknown"
+                        },
+                        "updatedPermissions": {
+                          "optional": true,
+                          "type": "unknown"
+                        }
+                      }
+                    }
+                  },
+                  "hookEventName": {
+                    "type": "\"PermissionRequest\""
+                  }
+                }
+              }
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "post-compact": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "agent_type": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PostCompact\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "trigger": {
+              "type": "\"auto\" | \"manual\""
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "post-tool-use": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "agent_type": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PostToolUse\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_response": {
+              "type": "unknown"
+            },
+            "tool_use_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "decision": {
+              "optional": true,
+              "type": "\"block\""
+            },
+            "hookSpecificOutput": {
+              "optional": true,
+              "type": {
+                "closed": true,
+                "fields": {
+                  "additionalContext": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "hookEventName": {
+                    "type": "\"PostToolUse\""
+                  },
+                  "updatedMCPToolOutput": {
+                    "optional": true,
+                    "type": "unknown"
+                  }
+                }
+              }
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "pre-compact": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "agent_type": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PreCompact\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "trigger": {
+              "type": "\"auto\" | \"manual\""
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "pre-tool-use": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "agent_type": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PreToolUse\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_use_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "decision": {
+              "optional": true,
+              "type": "\"approve\" | \"block\""
+            },
+            "hookSpecificOutput": {
+              "optional": true,
+              "type": {
+                "closed": true,
+                "fields": {
+                  "additionalContext": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "hookEventName": {
+                    "type": "\"PreToolUse\""
+                  },
+                  "permissionDecision": {
+                    "optional": true,
+                    "type": "\"allow\" | \"ask\" | \"deny\""
+                  },
+                  "permissionDecisionReason": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "updatedInput": {
+                    "optional": true,
+                    "type": "unknown"
+                  }
+                }
+              }
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "session-end": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"SessionEnd\""
+            },
+            "reason": {
+              "type": "\"other\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            }
+          }
+        },
+        "output": null
+      },
+      "session-start": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"SessionStart\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "source": {
+              "type": "\"clear\" | \"compact\" | \"fork\" | \"resume\" | \"startup\""
+            },
+            "transcript_path": {
+              "type": "null | string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "hookSpecificOutput": {
+              "optional": true,
+              "type": {
+                "closed": true,
+                "fields": {
+                  "additionalContext": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "hookEventName": {
+                    "type": "\"SessionStart\""
+                  }
+                }
+              }
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "stop": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"Stop\""
+            },
+            "last_assistant_message": {
+              "type": "null | string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "stop_hook_active": {
+              "type": "boolean"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "decision": {
+              "optional": true,
+              "type": "\"block\""
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "subagent-start": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "type": "string"
+            },
+            "agent_type": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"SubagentStart\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "hookSpecificOutput": {
+              "optional": true,
+              "type": {
+                "closed": true,
+                "fields": {
+                  "additionalContext": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "hookEventName": {
+                    "type": "\"SubagentStart\""
+                  }
+                }
+              }
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "subagent-stop": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "type": "string"
+            },
+            "agent_transcript_path": {
+              "type": "null | string"
+            },
+            "agent_type": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"SubagentStop\""
+            },
+            "last_assistant_message": {
+              "type": "null | string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "stop_hook_active": {
+              "type": "boolean"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "decision": {
+              "optional": true,
+              "type": "\"block\""
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "user-prompt-submit": {
+        "input": {
+          "closed": true,
+          "fields": {
+            "agent_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "agent_type": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"UserPromptSubmit\""
+            },
+            "model": {
+              "type": "string"
+            },
+            "permission_mode": {
+              "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "transcript_path": {
+              "type": "null | string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "closed": true,
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "decision": {
+              "optional": true,
+              "type": "\"block\""
+            },
+            "hookSpecificOutput": {
+              "optional": true,
+              "type": {
+                "closed": true,
+                "fields": {
+                  "additionalContext": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "hookEventName": {
+                    "type": "\"UserPromptSubmit\""
+                  }
+                }
+              }
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "stopReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOutput": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "systemMessage": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "sourceDiffers": [],
+    "sourceOnly": {
+      "model-request": {
+        "input": {
+          "anyOf": [
+            {
+              "fields": {
+                "error": {
+                  "type": "null | string"
+                },
+                "hook_event_name": {
+                  "type": "\"PostModelRequest\""
+                },
+                "response_id": {
+                  "type": "null | string"
+                },
+                "status": {
+                  "type": "\"cancelled\" | \"completed\" | \"failed\""
+                },
+                "token_usage": {
+                  "type": {
+                    "anyOf": [
+                      "null",
+                      {
+                        "fields": {
+                          "cache_write_input_tokens": {
+                            "optional": true,
+                            "type": "integer"
+                          },
+                          "cached_input_tokens": {
+                            "type": "integer"
+                          },
+                          "input_tokens": {
+                            "type": "integer"
+                          },
+                          "output_tokens": {
+                            "type": "integer"
+                          },
+                          "reasoning_output_tokens": {
+                            "type": "integer"
+                          },
+                          "total_tokens": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "fields": {
+                "hook_event_name": {
+                  "type": "\"PreModelRequest\""
+                }
+              }
+            }
+          ]
+        },
+        "output": null
+      }
+    }
+  },
+  "version": "0.174.0"
+}

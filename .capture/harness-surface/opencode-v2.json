@@ -1,0 +1,1571 @@
+{
+  "lane": "opencode-v2",
+  "sources": [
+    {
+      "files": [
+        "dist/promise/*.d.ts"
+      ],
+      "note": "with @opencode/client@2.4.5 for event types",
+      "package": "@opencode/plugin@2.4.5",
+      "provenance": "type-derived"
+    }
+  ],
+  "surface": {
+    "context": {
+      "agent": [
+        "get",
+        "list",
+        "reload",
+        "transform"
+      ],
+      "aisdk": [
+        "hook"
+      ],
+      "app": [
+        "channel",
+        "name",
+        "version"
+      ],
+      "command": [
+        "list",
+        "reload",
+        "transform"
+      ],
+      "credential": [
+        "activate"
+      ],
+      "event": [
+        "subscribe"
+      ],
+      "experimental": [
+        "artifact",
+        "automation",
+        "generate",
+        "push",
+        "terminal"
+      ],
+      "generate": [
+        "text"
+      ],
+      "integration": [
+        "command",
+        "connect",
+        "connection",
+        "get",
+        "list",
+        "oauth",
+        "reload",
+        "transform"
+      ],
+      "location": [
+        "directory",
+        "project",
+        "workspaceID"
+      ],
+      "mcp": [
+        "list",
+        "reload",
+        "transform"
+      ],
+      "model": [
+        "default",
+        "list",
+        "reload",
+        "transform"
+      ],
+      "options": "Readonly<Record<string, any>>",
+      "permission": [
+        "assert",
+        "get",
+        "hook",
+        "list",
+        "reply"
+      ],
+      "plugin": [
+        "list"
+      ],
+      "provider": [
+        "get",
+        "list",
+        "reload",
+        "transform"
+      ],
+      "reference": [
+        "list",
+        "reload",
+        "transform"
+      ],
+      "rpc": "RpcDomain",
+      "session": [
+        "command",
+        "compact",
+        "context",
+        "create",
+        "form",
+        "generate",
+        "get",
+        "hook",
+        "instructions",
+        "interrupt",
+        "list",
+        "move",
+        "prompt",
+        "remove",
+        "switchAgent",
+        "switchModel",
+        "synthetic",
+        "update",
+        "wait"
+      ],
+      "shell": [
+        "hook"
+      ],
+      "skill": [
+        "list",
+        "reload",
+        "transform"
+      ],
+      "storage": [
+        "get",
+        "remove",
+        "scan",
+        "set"
+      ],
+      "tool": [
+        "hook",
+        "list",
+        "reload",
+        "transform"
+      ],
+      "vcs": [
+        "base",
+        "branch",
+        "diff",
+        "get",
+        "reload",
+        "status",
+        "transform"
+      ],
+      "websearch": [
+        "providers",
+        "query",
+        "reload",
+        "transform"
+      ],
+      "worktree": [
+        "create",
+        "list",
+        "refresh",
+        "reload",
+        "remove",
+        "transform"
+      ]
+    },
+    "events": [
+      "`rpc.${string}`",
+      "agent.updated",
+      "artifact.updated",
+      "command.updated",
+      "config.updated",
+      "credential.switched",
+      "credential.updated",
+      "experimental.job.updated",
+      "experimental.mcp.event",
+      "experimental.push.updated",
+      "filesystem.changed",
+      "form.cancelled",
+      "form.created",
+      "form.replied",
+      "installation.update-available",
+      "installation.updated",
+      "integration.updated",
+      "location.shutdown",
+      "mcp.resources.changed",
+      "mcp.status.changed",
+      "model.updated",
+      "models-dev.refreshed",
+      "permission.asked",
+      "permission.replied",
+      "persistent-pty.added",
+      "persistent-pty.removed",
+      "persistent-pty.updated",
+      "plugin.updated",
+      "project.updated",
+      "provider.updated",
+      "pty.created",
+      "pty.deleted",
+      "pty.exited",
+      "pty.updated",
+      "reference.updated",
+      "session.agent.selected",
+      "session.archived",
+      "session.compaction.delta",
+      "session.compaction.ended",
+      "session.compaction.failed",
+      "session.compaction.started",
+      "session.created",
+      "session.deleted",
+      "session.execution.failed",
+      "session.execution.interrupted",
+      "session.execution.started",
+      "session.execution.succeeded",
+      "session.forked",
+      "session.idle",
+      "session.inbox.cancelled",
+      "session.inbox.delivered",
+      "session.inbox.delivery.changed",
+      "session.inbox.enqueued",
+      "session.instructions.updated",
+      "session.metadata.updated",
+      "session.model.selected",
+      "session.moved",
+      "session.permissions",
+      "session.reasoning.delta",
+      "session.reasoning.ended",
+      "session.reasoning.started",
+      "session.renamed",
+      "session.retry.scheduled",
+      "session.revert.cleared",
+      "session.revert.committed",
+      "session.revert.staged",
+      "session.shell.ended",
+      "session.shell.started",
+      "session.skill.activated",
+      "session.status",
+      "session.step.ended",
+      "session.step.failed",
+      "session.step.first-token",
+      "session.step.started",
+      "session.step.streamed",
+      "session.synthetic",
+      "session.text.delta",
+      "session.text.ended",
+      "session.text.started",
+      "session.tool.called",
+      "session.tool.durable",
+      "session.tool.failed",
+      "session.tool.input.delta",
+      "session.tool.input.ended",
+      "session.tool.input.started",
+      "session.tool.progress",
+      "session.tool.success",
+      "session.unarchived",
+      "session.usage.updated",
+      "session.viewed",
+      "shell.created",
+      "shell.deleted",
+      "shell.exited",
+      "skill.updated",
+      "tui.command.execute",
+      "tui.prompt.append",
+      "tui.session.select",
+      "tui.toast.show",
+      "vcs.branch.updated",
+      "websearch.updated",
+      "worktree.resolved",
+      "worktree.updated"
+    ],
+    "hooks": {
+      "aisdk.language": {
+        "fields": {
+          "language": {
+            "optional": true,
+            "type": "LanguageModelV3"
+          },
+          "model": {
+            "readonly": true,
+            "type": "Info"
+          },
+          "options": {
+            "readonly": true,
+            "type": "Record<string, any>"
+          },
+          "sdk": {
+            "readonly": true,
+            "type": "any"
+          }
+        }
+      },
+      "aisdk.sdk": {
+        "fields": {
+          "model": {
+            "readonly": true,
+            "type": "Info"
+          },
+          "options": {
+            "readonly": true,
+            "type": "Record<string, any>"
+          },
+          "package": {
+            "readonly": true,
+            "type": "string"
+          },
+          "sdk": {
+            "optional": true,
+            "type": "any"
+          }
+        }
+      },
+      "permission.evaluate": {
+        "fields": {
+          "action": {
+            "readonly": true,
+            "type": "string"
+          },
+          "agent": {
+            "optional": true,
+            "readonly": true,
+            "type": "string"
+          },
+          "effect": {
+            "type": "\"allow\" | \"ask\" | \"deny\""
+          },
+          "message": {
+            "optional": true,
+            "type": "string"
+          },
+          "metadata": {
+            "optional": true,
+            "readonly": true,
+            "type": "Record<string, unknown>"
+          },
+          "resources": {
+            "readonly": true,
+            "type": "string[]"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "source": {
+            "optional": true,
+            "readonly": true,
+            "type": {
+              "fields": {
+                "id": {
+                  "readonly": true,
+                  "type": "string"
+                },
+                "messageID": {
+                  "readonly": true,
+                  "type": "string"
+                },
+                "type": {
+                  "readonly": true,
+                  "type": "\"tool\""
+                }
+              }
+            }
+          }
+        }
+      },
+      "push.send": {
+        "fields": {
+          "attention": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": "string"
+          },
+          "data": {
+            "type": "Data"
+          },
+          "directory": {
+            "readonly": true,
+            "type": "string"
+          },
+          "id": {
+            "readonly": true,
+            "type": "string"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "skip": {
+            "type": "boolean"
+          },
+          "time": {
+            "readonly": true,
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "readonly": true,
+            "type": "\"form\" | \"permission\" | \"plugin\" | \"turn\""
+          }
+        }
+      },
+      "session.compaction": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "messages": {
+            "type": {
+              "array": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"assistant\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"user\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"system\""
+                      },
+                      "tools": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"tool\""
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "options": {
+            "type": "SessionRequestOptions"
+          },
+          "result": {
+            "optional": true,
+            "type": "SessionCompactionResult"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "system": {
+            "type": {
+              "array": {
+                "fields": {
+                  "cache": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "CacheHint"
+                  },
+                  "metadata": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "object"
+                  },
+                  "text": {
+                    "readonly": true,
+                    "type": "string"
+                  },
+                  "type": {
+                    "readonly": true,
+                    "type": "\"text\""
+                  }
+                }
+              }
+            }
+          },
+          "tools": {
+            "type": "Record<string, …>"
+          }
+        }
+      },
+      "session.context": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "messages": {
+            "type": {
+              "array": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"assistant\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"user\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"system\""
+                      },
+                      "tools": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"tool\""
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "options": {
+            "type": "SessionRequestOptions"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "system": {
+            "type": {
+              "array": {
+                "fields": {
+                  "cache": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "CacheHint"
+                  },
+                  "metadata": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "object"
+                  },
+                  "text": {
+                    "readonly": true,
+                    "type": "string"
+                  },
+                  "type": {
+                    "readonly": true,
+                    "type": "\"text\""
+                  }
+                }
+              }
+            }
+          },
+          "tools": {
+            "type": "Record<string, …>"
+          }
+        }
+      },
+      "session.experimental.idle": {
+        "fields": {
+          "background": {
+            "readonly": true,
+            "type": {
+              "array": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "agent": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "childSessionID": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "description": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "readonly": true,
+                        "type": "\"subagent\""
+                      },
+                      "sessionID": {
+                        "readonly": true,
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "command": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "readonly": true,
+                        "type": "\"shell\""
+                      },
+                      "sessionID": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "shellID": {
+                        "readonly": true,
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "jobID": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "readonly": true,
+                        "type": "\"codemode\""
+                      },
+                      "sessionID": {
+                        "readonly": true,
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "kind": {
+                        "readonly": true,
+                        "type": "\"image\""
+                      },
+                      "model": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "path": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "sessionID": {
+                        "readonly": true,
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "kind": {
+                        "readonly": true,
+                        "type": "\"video\""
+                      },
+                      "path": {
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "sessionID": {
+                        "readonly": true,
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.experimental.model.resolve": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.experimental.ws.handshake": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "headers": {
+            "type": "Record<string, string>"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "session.experimental.ws.receive": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "frame": {
+            "type": "string"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.experimental.ws.send": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "frame": {
+            "type": "string"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.fork": {
+        "fields": {
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.generate": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "messages": {
+            "type": {
+              "array": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"assistant\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"user\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"system\""
+                      },
+                      "tools": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"tool\""
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "options": {
+            "type": "SessionRequestOptions"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "system": {
+            "type": {
+              "array": {
+                "fields": {
+                  "cache": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "CacheHint"
+                  },
+                  "metadata": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "object"
+                  },
+                  "text": {
+                    "readonly": true,
+                    "type": "string"
+                  },
+                  "type": {
+                    "readonly": true,
+                    "type": "\"text\""
+                  }
+                }
+              }
+            }
+          },
+          "tools": {
+            "type": "Record<string, …>"
+          }
+        }
+      },
+      "session.http.request": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "request": {
+            "type": "Request"
+          },
+          "response": {
+            "optional": true,
+            "type": "Response"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.http.response": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "request": {
+            "readonly": true,
+            "type": "Request"
+          },
+          "response": {
+            "type": "Response"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.model.request": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "baseURL": {
+            "optional": true,
+            "type": "string"
+          },
+          "headers": {
+            "type": "Record<string, string>"
+          },
+          "kind": {
+            "readonly": true,
+            "type": "\"compaction\" | \"generate\" | \"primary\" | \"title\""
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.prompt": {
+        "fields": {
+          "delivery": {
+            "type": "\"queue\" | \"steer\""
+          },
+          "messageID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "metadata": {
+            "optional": true,
+            "type": "Record<string, unknown>"
+          },
+          "prompt": {
+            "type": {
+              "fields": {
+                "agents": {
+                  "optional": true,
+                  "readonly": true,
+                  "type": "object[]"
+                },
+                "files": {
+                  "optional": true,
+                  "readonly": true,
+                  "type": "object[]"
+                },
+                "skills": {
+                  "optional": true,
+                  "readonly": true,
+                  "type": "object[]"
+                },
+                "text": {
+                  "readonly": true,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.retry": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "attempt": {
+            "readonly": true,
+            "type": "number"
+          },
+          "decision": {
+            "type": {
+              "anyOf": [
+                {
+                  "fields": {
+                    "delay": {
+                      "type": "number"
+                    },
+                    "retry": {
+                      "type": "true"
+                    }
+                  }
+                },
+                {
+                  "fields": {
+                    "retry": {
+                      "type": "false"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "error": {
+            "readonly": true,
+            "type": "Error"
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.title": {
+        "fields": {
+          "messages": {
+            "type": {
+              "array": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"assistant\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "providerMetadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"user\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"system\""
+                      },
+                      "tools": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "readonly": true,
+                        "type": "object[]"
+                      },
+                      "id": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "role": {
+                        "readonly": true,
+                        "type": "\"tool\""
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "model": {
+            "readonly": true,
+            "type": "Ref"
+          },
+          "options": {
+            "type": "SessionRequestOptions"
+          },
+          "result": {
+            "optional": true,
+            "type": "string"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "system": {
+            "type": {
+              "array": {
+                "fields": {
+                  "cache": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "CacheHint"
+                  },
+                  "metadata": {
+                    "optional": true,
+                    "readonly": true,
+                    "type": "object"
+                  },
+                  "text": {
+                    "readonly": true,
+                    "type": "string"
+                  },
+                  "type": {
+                    "readonly": true,
+                    "type": "\"text\""
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "shell.create.before": {
+        "fields": {
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "env": {
+            "type": "Record<string, string | undefined>"
+          },
+          "shell": {
+            "type": "string"
+          },
+          "timeout": {
+            "type": "number"
+          }
+        }
+      },
+      "tool.execute.after": {
+        "anyOf": [
+          {
+            "fields": {
+              "agent": {
+                "readonly": true,
+                "type": "string"
+              },
+              "codemode": {
+                "readonly": true,
+                "type": "boolean"
+              },
+              "error": {
+                "type": "Error"
+              },
+              "id": {
+                "readonly": true,
+                "type": "string"
+              },
+              "info": {
+                "optional": true,
+                "readonly": true,
+                "type": "Info<ValueSchema<any>, …, ValueSchema<any>, …>"
+              },
+              "input": {
+                "readonly": true,
+                "type": "unknown"
+              },
+              "messageID": {
+                "readonly": true,
+                "type": "string"
+              },
+              "sessionID": {
+                "readonly": true,
+                "type": "string"
+              },
+              "status": {
+                "readonly": true,
+                "type": "\"error\""
+              },
+              "tool": {
+                "readonly": true,
+                "type": "string"
+              }
+            }
+          },
+          {
+            "fields": {
+              "agent": {
+                "readonly": true,
+                "type": "string"
+              },
+              "codemode": {
+                "readonly": true,
+                "type": "boolean"
+              },
+              "id": {
+                "readonly": true,
+                "type": "string"
+              },
+              "info": {
+                "optional": true,
+                "readonly": true,
+                "type": "Info<ValueSchema<any>, …, ValueSchema<any>, …>"
+              },
+              "input": {
+                "readonly": true,
+                "type": "unknown"
+              },
+              "messageID": {
+                "readonly": true,
+                "type": "string"
+              },
+              "result": {
+                "type": "Result<…>"
+              },
+              "sessionID": {
+                "readonly": true,
+                "type": "string"
+              },
+              "status": {
+                "readonly": true,
+                "type": "\"completed\""
+              },
+              "tool": {
+                "readonly": true,
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "tool.execute.before": {
+        "fields": {
+          "agent": {
+            "readonly": true,
+            "type": "string"
+          },
+          "codemode": {
+            "readonly": true,
+            "type": "boolean"
+          },
+          "id": {
+            "readonly": true,
+            "type": "string"
+          },
+          "info": {
+            "optional": true,
+            "readonly": true,
+            "type": "Info<ValueSchema<any>, …, ValueSchema<any>, …>"
+          },
+          "input": {
+            "type": "unknown"
+          },
+          "messageID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "version": "2.4.5"
+}

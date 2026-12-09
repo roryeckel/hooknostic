@@ -403,6 +403,110 @@ it.each([
   expect(JSON.parse(result.stdout)).toMatchObject({ exitCode: code, verdict });
 });
 
+it.each([
+  ["0", "unchanged"],
+  ["4", "changed"],
+  ["6", "extraction-failure"],
+  ["1", "extraction-failure"],
+])("maps the surface extractor's exit %s to %s without failing the step", (exit, verdict) => {
+  const result = runWatchStep(
+    "Extract and compare the hook surface",
+    { "matrix.harness": "codex", "matrix.latest": "0.175.0" },
+    `node() { echo "node $*" >&2; return ${exit}; }`,
+  );
+  expect(result.stderr).toContain(
+    "node scripts/harness-surface.mjs codex --version 0.175.0 --out surface-codex.json --compare .capture/harness-surface/codex.json",
+  );
+  expect(JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: exit,
+    verdict,
+  });
+});
+
+it("reads a surface verdict only from a successful download", () => {
+  for (const outcome of ["failure", "skipped", "", "success"]) {
+    const result = runWatchStep(
+      "Resolve the surface verdict",
+      { "steps.artifact.outcome": outcome, "matrix.harness": "codex" },
+      `printf '{"verdict":"changed"}' > surface-verdict-codex.json
+      jq() { echo ARTIFACT_READ >&2; echo changed; }
+      trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+    );
+    if (outcome === "success") {
+      expect(result.stderr).toContain("ARTIFACT_READ");
+      expect(result.stdout).toContain("verdict=changed");
+    } else {
+      expect(result.stderr).not.toContain("ARTIFACT_READ");
+      expect(result.stdout).toContain("verdict=none");
+    }
+  }
+});
+
+// The issue writer's real body, with gh recording what it was asked to do.
+// jq is not on every developer's PATH, so a stand-in evaluates the two
+// filters this convention has used: exact title, or gh's fuzzy first hit.
+// Any other filter exits 3, so a changed filter cannot pass unnoticed.
+const JQ_STAND_IN = `jq() { node -e '
+  let s = "";
+  process.stdin.on("data", (d) => (s += d)).on("end", () => {
+    const [title, filter] = process.argv.slice(1);
+    const issues = JSON.parse(s);
+    const exact = "map(select(.title == $t)) | .[0].number // \\"\\"";
+    const fuzzy = ".[0].number // \\"\\"";
+    const hit = filter === exact ? issues.find((i) => i.title === title) : filter === fuzzy ? issues[0] : process.exit(3);
+    console.log(hit ? hit.number : "");
+  });' "$4" "$5"; }`;
+function runSurfaceIssue({ verdict = "changed", issues = "[]" } = {}) {
+  return runWatchStep(
+    "File or comment on the deduped surface issue",
+    {
+      "matrix.harness": "codex",
+      "matrix.latest": "0.175.0",
+      "github.server_url": "https://github.com",
+      "github.repository": "owner/project",
+      "github.run_id": "123",
+      "steps.verdict.outputs.verdict": verdict,
+    },
+    `printf 'DIFF-MARKER\\n' > surface-diff-codex.md
+    ${JQ_STAND_IN}
+    gh() {
+      if [[ "$1 $2" == "issue list" ]]; then printf '%s' '${issues}'; return; fi
+      local title="" body=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in --title) title="$2"; shift ;; --body-file) body="$2"; shift ;; issue|comment|create) echo "GH $1" ;; [0-9]*) echo "NUMBER $1" ;; esac
+        shift
+      done
+      echo "TITLE $title"
+      cat "$body"
+    }`,
+  ).stdout;
+}
+
+it("comments on the surface issue whose title matches exactly", () => {
+  const out = runSurfaceIssue({ issues: '[{"number":7,"title":"harness-watch: codex 0.175.0 hook surface changed"}]' });
+  expect(out).toContain("GH comment");
+  expect(out).toContain("NUMBER 7");
+  expect(out).toContain("Seen again on this run: https://github.com/owner/project/actions/runs/123");
+  expect(out).toContain("DIFF-MARKER");
+  expect(out).not.toContain("GH create");
+});
+
+it("files a new surface issue when only a fuzzy match exists", () => {
+  const out = runSurfaceIssue({
+    issues: '[{"number":8,"title":"harness-watch: codex 0.175.0 hook surface changed again"}]',
+  });
+  expect(out).toContain("GH create");
+  expect(out).toContain("TITLE harness-watch: codex 0.175.0 hook surface changed");
+  expect(out).toContain("differs from the committed snapshot `.capture/harness-surface/codex.json`");
+  expect(out).toContain("`.agents/skills/harness-capture/SKILL.md`");
+  expect(out).toContain("DIFF-MARKER");
+  const failure = runSurfaceIssue({ verdict: "extraction-failure" });
+  expect(failure).toContain("TITLE harness-watch: codex 0.175.0 hook surface extraction failed");
+  expect(failure).toContain("could not be extracted");
+});
+
 it("does not suppress validation because a closed PR names the same version", () => {
   const result = runWatchStep(
     "Idempotency — skip if the open PR already names this version",

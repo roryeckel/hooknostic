@@ -1,0 +1,2390 @@
+{
+  "lane": "claude",
+  "sources": [
+    {
+      "files": [
+        "sdk.d.ts"
+      ],
+      "note": "claudeCodeVersion 2.1.337",
+      "package": "@anthropic-ai/claude-agent-sdk@0.3.337",
+      "provenance": "type-derived"
+    },
+    {
+      "files": [
+        "sdk-tools.d.ts"
+      ],
+      "package": "@anthropic-ai/claude-code@2.1.337",
+      "provenance": "type-derived"
+    }
+  ],
+  "surface": {
+    "builtinTools": [
+      "Agent",
+      "Artifact",
+      "AskUserQuestion",
+      "Bash",
+      "ClaudeDesign",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "Edit",
+      "EndConversation",
+      "EnterPlanMode",
+      "EnterWorktree",
+      "ExitPlanMode",
+      "ExitWorktree",
+      "Glob",
+      "Grep",
+      "LSP",
+      "ListAgents",
+      "ListMcpResourcesTool",
+      "Monitor",
+      "NotebookEdit",
+      "OfferChromeSetup",
+      "PowerShell",
+      "Projects",
+      "PushNotification",
+      "Read",
+      "ReadMcpResourceDirTool",
+      "ReadMcpResourceTool",
+      "ReadNotifications",
+      "RemoteTrigger",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "SendFeedback",
+      "SendMessage",
+      "SendUserFile",
+      "SendUserMessage",
+      "SetGoal",
+      "ShareOnboardingGuide",
+      "ShowOnboardingRolePicker",
+      "Skill",
+      "SubagentHandback",
+      "TaskCreate",
+      "TaskGet",
+      "TaskList",
+      "TaskStop",
+      "TaskUpdate",
+      "TodoWrite",
+      "ToolSearch",
+      "WaitForMcpServers",
+      "WebFetch",
+      "WebSearch",
+      "Workflow",
+      "Write",
+      "propose_skills"
+    ],
+    "common": {
+      "AsyncHookJSONOutput": {
+        "fields": {
+          "async": {
+            "type": "true"
+          },
+          "asyncTimeout": {
+            "optional": true,
+            "type": "number"
+          }
+        }
+      },
+      "BaseHookInput": {
+        "fields": {
+          "agent_id": {
+            "optional": true,
+            "type": "string"
+          },
+          "agent_type": {
+            "optional": true,
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "effort": {
+            "optional": true,
+            "type": {
+              "fields": {
+                "level": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "permission_mode": {
+            "optional": true,
+            "type": "string"
+          },
+          "prompt_id": {
+            "optional": true,
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "transcript_path": {
+            "type": "string"
+          }
+        }
+      },
+      "HookCallbackMatcher": {
+        "fields": {
+          "hooks": {
+            "type": "HookCallback[]"
+          },
+          "matcher": {
+            "optional": true,
+            "type": "string"
+          },
+          "onFailure": {
+            "optional": true,
+            "type": "\"block\" | \"continue\""
+          },
+          "timeout": {
+            "optional": true,
+            "type": "number"
+          }
+        }
+      },
+      "SyncHookJSONOutput": {
+        "fields": {
+          "continue": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "decision": {
+            "optional": true,
+            "type": "\"approve\" | \"block\""
+          },
+          "hookSpecificOutput": {
+            "optional": true,
+            "type": "CwdChangedHookSpecificOutput | ElicitationHookSpecificOutput | ElicitationResultHookSpecificOutput | FileChangedHookSpecificOutput | MessageDisplayHookSpecificOutput | NotificationHookSpecificOutput | PermissionDeniedHookSpecificOutput | PermissionRequestHookSpecificOutput | PostModelSwitchHookSpecificOutput | PostToolBatchHookSpecificOutput | PostToolUseFailureHookSpecificOutput | PostToolUseHookSpecificOutput | PreModelSwitchHookSpecificOutput | PreSkillShellCommandHookSpecificOutput | PreToolUseHookSpecificOutput | SessionStartHookSpecificOutput | SetupHookSpecificOutput | StopHookSpecificOutput | SubagentStartHookSpecificOutput | SubagentStopHookSpecificOutput | UserPromptExpansionHookSpecificOutput | UserPromptSubmitHookSpecificOutput | WorktreeCreateHookSpecificOutput"
+          },
+          "reason": {
+            "optional": true,
+            "type": "string"
+          },
+          "stopReason": {
+            "optional": true,
+            "type": "string"
+          },
+          "suppressOutput": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "systemMessage": {
+            "optional": true,
+            "type": "string"
+          },
+          "terminalSequence": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "events": {
+      "ConfigChange": {
+        "input": {
+          "fields": {
+            "file_path": {
+              "optional": true,
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"ConfigChange\""
+            },
+            "source": {
+              "type": "\"local_settings\" | \"policy_settings\" | \"project_settings\" | \"skills\" | \"user_settings\""
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "CwdChanged": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"CwdChanged\""
+            },
+            "new_cwd": {
+              "type": "string"
+            },
+            "old_cwd": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "hookEventName": {
+              "type": "\"CwdChanged\""
+            },
+            "watchPaths": {
+              "optional": true,
+              "type": "string[]"
+            }
+          }
+        }
+      },
+      "DirectoryAdded": {
+        "input": {
+          "fields": {
+            "directory": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"DirectoryAdded\""
+            },
+            "source": {
+              "type": "\"register_repo_root\" | \"slash_command\""
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "Elicitation": {
+        "input": {
+          "fields": {
+            "elicitation_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"Elicitation\""
+            },
+            "mcp_server_name": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "mode": {
+              "optional": true,
+              "type": "\"form\" | \"url\""
+            },
+            "requested_schema": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            },
+            "url": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "action": {
+              "optional": true,
+              "type": "\"accept\" | \"cancel\" | \"decline\""
+            },
+            "content": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            },
+            "hookEventName": {
+              "type": "\"Elicitation\""
+            }
+          }
+        }
+      },
+      "ElicitationResult": {
+        "input": {
+          "fields": {
+            "action": {
+              "type": "\"accept\" | \"cancel\" | \"decline\""
+            },
+            "content": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            },
+            "elicitation_id": {
+              "optional": true,
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"ElicitationResult\""
+            },
+            "mcp_server_name": {
+              "type": "string"
+            },
+            "mode": {
+              "optional": true,
+              "type": "\"form\" | \"url\""
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "action": {
+              "optional": true,
+              "type": "\"accept\" | \"cancel\" | \"decline\""
+            },
+            "content": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            },
+            "hookEventName": {
+              "type": "\"ElicitationResult\""
+            }
+          }
+        }
+      },
+      "FileChanged": {
+        "input": {
+          "fields": {
+            "event": {
+              "type": "\"add\" | \"change\" | \"unlink\""
+            },
+            "file_path": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"FileChanged\""
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "hookEventName": {
+              "type": "\"FileChanged\""
+            },
+            "watchPaths": {
+              "optional": true,
+              "type": "string[]"
+            }
+          }
+        }
+      },
+      "InstructionsLoaded": {
+        "input": {
+          "fields": {
+            "file_path": {
+              "type": "string"
+            },
+            "globs": {
+              "optional": true,
+              "type": "string[]"
+            },
+            "hook_event_name": {
+              "type": "\"InstructionsLoaded\""
+            },
+            "load_reason": {
+              "type": "\"compact\" | \"include\" | \"nested_traversal\" | \"path_glob_match\" | \"session_start\""
+            },
+            "memory_type": {
+              "type": "\"Local\" | \"Managed\" | \"Project\" | \"User\""
+            },
+            "parent_file_path": {
+              "optional": true,
+              "type": "string"
+            },
+            "trigger_file_path": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "Interrupt": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"Interrupt\""
+            },
+            "reason": {
+              "type": "\"other\" | \"permission_denied\" | \"rewind\" | \"stop\""
+            },
+            "source": {
+              "type": "\"session\" | \"system\" | \"user\""
+            },
+            "via": {
+              "optional": true,
+              "type": "\"client\" | \"terminal\""
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "MessageDisplay": {
+        "input": {
+          "fields": {
+            "delta": {
+              "type": "string"
+            },
+            "final": {
+              "type": "boolean"
+            },
+            "hook_event_name": {
+              "type": "\"MessageDisplay\""
+            },
+            "index": {
+              "type": "number"
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "displayContent": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"MessageDisplay\""
+            }
+          }
+        }
+      },
+      "Notification": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"Notification\""
+            },
+            "message": {
+              "type": "string"
+            },
+            "notification_type": {
+              "type": "string"
+            },
+            "title": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"Notification\""
+            }
+          }
+        }
+      },
+      "PermissionDenied": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"PermissionDenied\""
+            },
+            "mcp_server": {
+              "optional": true,
+              "type": "McpServerProvenance"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_use_id": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "hookEventName": {
+              "type": "\"PermissionDenied\""
+            },
+            "retry": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "PermissionRequest": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"PermissionRequest\""
+            },
+            "mcp_server": {
+              "optional": true,
+              "type": "McpServerProvenance"
+            },
+            "permission_suggestions": {
+              "optional": true,
+              "type": {
+                "array": {
+                  "anyOf": [
+                    {
+                      "fields": {
+                        "behavior": {
+                          "type": "\"allow\" | \"ask\" | \"deny\""
+                        },
+                        "destination": {
+                          "type": "\"cliArg\" | \"localSettings\" | \"projectSettings\" | \"session\" | \"userSettings\""
+                        },
+                        "rules": {
+                          "type": "PermissionRuleValue[]"
+                        },
+                        "type": {
+                          "type": "\"addRules\""
+                        }
+                      }
+                    },
+                    {
+                      "fields": {
+                        "behavior": {
+                          "type": "\"allow\" | \"ask\" | \"deny\""
+                        },
+                        "destination": {
+                          "type": "\"cliArg\" | \"localSettings\" | \"projectSettings\" | \"session\" | \"userSettings\""
+                        },
+                        "rules": {
+                          "type": "PermissionRuleValue[]"
+                        },
+                        "type": {
+                          "type": "\"removeRules\""
+                        }
+                      }
+                    },
+                    {
+                      "fields": {
+                        "behavior": {
+                          "type": "\"allow\" | \"ask\" | \"deny\""
+                        },
+                        "destination": {
+                          "type": "\"cliArg\" | \"localSettings\" | \"projectSettings\" | \"session\" | \"userSettings\""
+                        },
+                        "rules": {
+                          "type": "PermissionRuleValue[]"
+                        },
+                        "type": {
+                          "type": "\"replaceRules\""
+                        }
+                      }
+                    },
+                    {
+                      "fields": {
+                        "destination": {
+                          "type": "\"cliArg\" | \"localSettings\" | \"projectSettings\" | \"session\" | \"userSettings\""
+                        },
+                        "directories": {
+                          "type": "string[]"
+                        },
+                        "type": {
+                          "type": "\"addDirectories\""
+                        }
+                      }
+                    },
+                    {
+                      "fields": {
+                        "destination": {
+                          "type": "\"cliArg\" | \"localSettings\" | \"projectSettings\" | \"session\" | \"userSettings\""
+                        },
+                        "directories": {
+                          "type": "string[]"
+                        },
+                        "type": {
+                          "type": "\"removeDirectories\""
+                        }
+                      }
+                    },
+                    {
+                      "fields": {
+                        "destination": {
+                          "type": "\"cliArg\" | \"localSettings\" | \"projectSettings\" | \"session\" | \"userSettings\""
+                        },
+                        "mode": {
+                          "type": "\"acceptEdits\" | \"auto\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+                        },
+                        "type": {
+                          "type": "\"setMode\""
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "decision": {
+              "type": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "behavior": {
+                        "type": "\"allow\""
+                      },
+                      "updatedInput": {
+                        "optional": true,
+                        "type": "Record<string, unknown>"
+                      },
+                      "updatedPermissions": {
+                        "optional": true,
+                        "type": "object[]"
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "behavior": {
+                        "type": "\"deny\""
+                      },
+                      "interrupt": {
+                        "optional": true,
+                        "type": "boolean"
+                      },
+                      "message": {
+                        "optional": true,
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "hookEventName": {
+              "type": "\"PermissionRequest\""
+            }
+          }
+        }
+      },
+      "PostCompact": {
+        "input": {
+          "fields": {
+            "compact_summary": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PostCompact\""
+            },
+            "trigger": {
+              "type": "\"auto\" | \"manual\""
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "PostModelSwitch": {
+        "input": {
+          "fields": {
+            "cache_ttl": {
+              "type": "\"1h\" | \"5m\""
+            },
+            "context_tokens": {
+              "type": "number"
+            },
+            "estimated_cache_write_usd": {
+              "type": "number"
+            },
+            "from_model": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PostModelSwitch\""
+            },
+            "pricing": {
+              "type": "\"catalog\" | \"configured\" | \"default\""
+            },
+            "prompt_cache_warm": {
+              "type": "boolean"
+            },
+            "requested_model": {
+              "type": "null | string"
+            },
+            "source": {
+              "type": "\"auto\" | \"command\" | \"picker\" | \"resume\" | \"sdk\""
+            },
+            "to_model": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"PostModelSwitch\""
+            }
+          }
+        }
+      },
+      "PostToolBatch": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"PostToolBatch\""
+            },
+            "tool_calls": {
+              "type": "PostToolBatchToolCall[]"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"PostToolBatch\""
+            }
+          }
+        }
+      },
+      "PostToolUse": {
+        "input": {
+          "fields": {
+            "duration_ms": {
+              "optional": true,
+              "type": "number"
+            },
+            "hook_event_name": {
+              "type": "\"PostToolUse\""
+            },
+            "mcp_server": {
+              "optional": true,
+              "type": "McpServerProvenance"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_response": {
+              "type": "unknown"
+            },
+            "tool_use_id": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "classifierContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"PostToolUse\""
+            },
+            "updatedMCPToolOutput": {
+              "optional": true,
+              "type": "unknown"
+            },
+            "updatedToolOutput": {
+              "optional": true,
+              "type": "unknown"
+            }
+          }
+        }
+      },
+      "PostToolUseFailure": {
+        "input": {
+          "fields": {
+            "duration_ms": {
+              "optional": true,
+              "type": "number"
+            },
+            "error": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PostToolUseFailure\""
+            },
+            "is_interrupt": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "mcp_server": {
+              "optional": true,
+              "type": "McpServerProvenance"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_use_id": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"PostToolUseFailure\""
+            }
+          }
+        }
+      },
+      "PreCompact": {
+        "input": {
+          "fields": {
+            "custom_instructions": {
+              "type": "null | string"
+            },
+            "hook_event_name": {
+              "type": "\"PreCompact\""
+            },
+            "trigger": {
+              "type": "\"auto\" | \"manual\""
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "PreModelSwitch": {
+        "input": {
+          "fields": {
+            "cache_ttl": {
+              "type": "\"1h\" | \"5m\""
+            },
+            "context_tokens": {
+              "type": "number"
+            },
+            "estimated_cache_write_usd": {
+              "type": "number"
+            },
+            "from_model": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PreModelSwitch\""
+            },
+            "pricing": {
+              "type": "\"catalog\" | \"configured\" | \"default\""
+            },
+            "prompt_cache_warm": {
+              "type": "boolean"
+            },
+            "requested_model": {
+              "type": "null | string"
+            },
+            "source": {
+              "type": "\"command\" | \"picker\" | \"sdk\""
+            },
+            "to_model": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "hookEventName": {
+              "type": "\"PreModelSwitch\""
+            },
+            "permissionDecision": {
+              "optional": true,
+              "type": "\"allow\" | \"ask\" | \"deny\""
+            },
+            "permissionDecisionReason": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PreSkillShellCommand": {
+        "input": {
+          "fields": {
+            "command_name": {
+              "type": "string"
+            },
+            "command_source": {
+              "optional": true,
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"PreSkillShellCommand\""
+            },
+            "invoked_by": {
+              "type": "\"claude\" | \"other\" | \"user\""
+            },
+            "tool_input": {
+              "type": {
+                "fields": {
+                  "command": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_use_id": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "hookEventName": {
+              "type": "\"PreSkillShellCommand\""
+            },
+            "permissionDecision": {
+              "optional": true,
+              "type": "\"allow\" | \"ask\" | \"defer\" | \"deny\""
+            },
+            "permissionDecisionReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "updatedInput": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            }
+          }
+        }
+      },
+      "PreToolUse": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"PreToolUse\""
+            },
+            "mcp_server": {
+              "optional": true,
+              "type": "McpServerProvenance"
+            },
+            "tool_input": {
+              "type": "unknown"
+            },
+            "tool_name": {
+              "type": "string"
+            },
+            "tool_use_id": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"PreToolUse\""
+            },
+            "permissionDecision": {
+              "optional": true,
+              "type": "\"allow\" | \"ask\" | \"defer\" | \"deny\""
+            },
+            "permissionDecisionReason": {
+              "optional": true,
+              "type": "string"
+            },
+            "updatedInput": {
+              "optional": true,
+              "type": "Record<string, unknown>"
+            }
+          }
+        }
+      },
+      "SessionEnd": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"SessionEnd\""
+            },
+            "reason": {
+              "type": "\"clear\" | \"logout\" | \"other\" | \"prompt_input_exit\" | \"resume\""
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "SessionStart": {
+        "input": {
+          "fields": {
+            "context_tokens": {
+              "optional": true,
+              "type": "number"
+            },
+            "estimated_cache_write_usd": {
+              "optional": true,
+              "type": "number"
+            },
+            "hook_event_name": {
+              "type": "\"SessionStart\""
+            },
+            "model": {
+              "optional": true,
+              "type": "string"
+            },
+            "prompt_cache_likely_expired": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "seconds_since_last_response": {
+              "optional": true,
+              "type": "number"
+            },
+            "session_title": {
+              "optional": true,
+              "type": "string"
+            },
+            "source": {
+              "type": "\"clear\" | \"compact\" | \"fork\" | \"resume\" | \"startup\""
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"SessionStart\""
+            },
+            "initialUserMessage": {
+              "optional": true,
+              "type": "string"
+            },
+            "reloadSkills": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "sessionTitle": {
+              "optional": true,
+              "type": "string"
+            },
+            "watchPaths": {
+              "optional": true,
+              "type": "string[]"
+            }
+          }
+        }
+      },
+      "Setup": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"Setup\""
+            },
+            "trigger": {
+              "type": "\"init\" | \"maintenance\""
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"Setup\""
+            }
+          }
+        }
+      },
+      "Stop": {
+        "input": {
+          "fields": {
+            "background_tasks": {
+              "optional": true,
+              "type": "BackgroundTaskSummary[]"
+            },
+            "hook_event_name": {
+              "type": "\"Stop\""
+            },
+            "last_assistant_message": {
+              "optional": true,
+              "type": "string"
+            },
+            "session_crons": {
+              "optional": true,
+              "type": "SessionCronSummary[]"
+            },
+            "stop_hook_active": {
+              "type": "boolean"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"Stop\""
+            }
+          }
+        }
+      },
+      "StopFailure": {
+        "input": {
+          "fields": {
+            "error": {
+              "type": "\"account_on_hold\" | \"authentication_failed\" | \"billing_error\" | \"cloud_credential_error\" | \"invalid_request\" | \"max_output_tokens\" | \"model_not_found\" | \"oauth_org_not_allowed\" | \"overloaded\" | \"rate_limit\" | \"server_error\" | \"unknown\" | \"verification_required\""
+            },
+            "error_details": {
+              "optional": true,
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"StopFailure\""
+            },
+            "last_assistant_message": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "SubagentStart": {
+        "input": {
+          "fields": {
+            "agent_id": {
+              "type": "string"
+            },
+            "agent_type": {
+              "type": "string"
+            },
+            "hook_event_name": {
+              "type": "\"SubagentStart\""
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"SubagentStart\""
+            }
+          }
+        }
+      },
+      "SubagentStop": {
+        "input": {
+          "fields": {
+            "agent_id": {
+              "type": "string"
+            },
+            "agent_transcript_path": {
+              "type": "string"
+            },
+            "agent_type": {
+              "type": "string"
+            },
+            "background_tasks": {
+              "optional": true,
+              "type": "BackgroundTaskSummary[]"
+            },
+            "hook_event_name": {
+              "type": "\"SubagentStop\""
+            },
+            "last_assistant_message": {
+              "optional": true,
+              "type": "string"
+            },
+            "session_crons": {
+              "optional": true,
+              "type": "SessionCronSummary[]"
+            },
+            "stop_hook_active": {
+              "type": "boolean"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"SubagentStop\""
+            }
+          }
+        }
+      },
+      "TaskCompleted": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"TaskCompleted\""
+            },
+            "task_description": {
+              "optional": true,
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "task_subject": {
+              "type": "string"
+            },
+            "team_name": {
+              "optional": true,
+              "type": "string"
+            },
+            "teammate_name": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "TaskCreated": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"TaskCreated\""
+            },
+            "task_description": {
+              "optional": true,
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "task_subject": {
+              "type": "string"
+            },
+            "team_name": {
+              "optional": true,
+              "type": "string"
+            },
+            "teammate_name": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "TeammateIdle": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"TeammateIdle\""
+            },
+            "team_name": {
+              "type": "string"
+            },
+            "teammate_name": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": null
+      },
+      "UserPromptExpansion": {
+        "input": {
+          "fields": {
+            "command_args": {
+              "type": "string"
+            },
+            "command_name": {
+              "type": "string"
+            },
+            "command_source": {
+              "optional": true,
+              "type": "string"
+            },
+            "expansion_type": {
+              "type": "\"mcp_prompt\" | \"slash_command\""
+            },
+            "hook_event_name": {
+              "type": "\"UserPromptExpansion\""
+            },
+            "prompt": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"UserPromptExpansion\""
+            },
+            "suppressOriginalPrompt": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "UserPromptSubmit": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"UserPromptSubmit\""
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "session_title": {
+              "optional": true,
+              "type": "string"
+            },
+            "source": {
+              "optional": true,
+              "type": "\"loop_wakeup\" | \"poll_event\" | \"schedule_wakeup\" | \"sdk\" | \"system\" | \"user\""
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "additionalContext": {
+              "optional": true,
+              "type": "string"
+            },
+            "hookEventName": {
+              "type": "\"UserPromptSubmit\""
+            },
+            "sessionTitle": {
+              "optional": true,
+              "type": "string"
+            },
+            "suppressOriginalPrompt": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "WorktreeCreate": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"WorktreeCreate\""
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": {
+          "fields": {
+            "hookEventName": {
+              "type": "\"WorktreeCreate\""
+            },
+            "worktreePath": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "WorktreeRemove": {
+        "input": {
+          "fields": {
+            "hook_event_name": {
+              "type": "\"WorktreeRemove\""
+            },
+            "worktree_path": {
+              "type": "string"
+            }
+          }
+        },
+        "specificOutput": null
+      }
+    },
+    "hookEvents": [
+      "ConfigChange",
+      "CwdChanged",
+      "DirectoryAdded",
+      "Elicitation",
+      "ElicitationResult",
+      "FileChanged",
+      "InstructionsLoaded",
+      "Interrupt",
+      "MessageDisplay",
+      "Notification",
+      "PermissionDenied",
+      "PermissionRequest",
+      "PostCompact",
+      "PostModelSwitch",
+      "PostToolBatch",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "PreCompact",
+      "PreModelSwitch",
+      "PreSkillShellCommand",
+      "PreToolUse",
+      "SessionEnd",
+      "SessionStart",
+      "Setup",
+      "Stop",
+      "StopFailure",
+      "SubagentStart",
+      "SubagentStop",
+      "TaskCompleted",
+      "TaskCreated",
+      "TeammateIdle",
+      "UserPromptExpansion",
+      "UserPromptSubmit",
+      "WorktreeCreate",
+      "WorktreeRemove"
+    ],
+    "referencedTypes": {
+      "BackgroundTaskSummary": {
+        "fields": {
+          "agent_type": {
+            "optional": true,
+            "type": "string"
+          },
+          "command": {
+            "optional": true,
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "optional": true,
+            "type": "string"
+          },
+          "server": {
+            "optional": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tool": {
+            "optional": true,
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "McpServerProvenance": {
+        "fields": {
+          "built_in": {
+            "optional": true,
+            "type": "true"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "PermissionRuleValue": {
+        "fields": {
+          "ruleContent": {
+            "optional": true,
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          }
+        }
+      },
+      "PostToolBatchToolCall": {
+        "fields": {
+          "tool_input": {
+            "type": "unknown"
+          },
+          "tool_name": {
+            "type": "string"
+          },
+          "tool_response": {
+            "optional": true,
+            "type": "unknown"
+          },
+          "tool_use_id": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionCronSummary": {
+        "fields": {
+          "id": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "recurring": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "toolInputs": {
+      "AgentInput": {
+        "fields": {
+          "description": {
+            "type": "string"
+          },
+          "effort": {
+            "optional": true,
+            "type": "\"high\" | \"low\" | \"max\" | \"medium\" | \"xhigh\""
+          },
+          "isolation": {
+            "optional": true,
+            "type": "\"remote\" | \"worktree\""
+          },
+          "mode": {
+            "optional": true,
+            "type": "\"acceptEdits\" | \"auto\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+          },
+          "model": {
+            "optional": true,
+            "type": "\"fable\" | \"haiku\" | \"opus\" | \"sonnet\""
+          },
+          "name": {
+            "optional": true,
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "run_in_background": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "subagent_type": {
+            "optional": true,
+            "type": "string"
+          },
+          "team_name": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "ArtifactInput": {
+        "fields": {
+          "action": {
+            "optional": true,
+            "type": "\"delete_asset\" | \"list\" | \"list_assets\" | \"list_types\" | \"pin\" | \"publish\" | \"read\" | \"read_asset\" | \"status\" | \"unpin\" | \"unwatch\" | \"upload_asset\" | \"watch\""
+          },
+          "after": {
+            "optional": true,
+            "type": "string"
+          },
+          "asset_id": {
+            "optional": true,
+            "type": "string"
+          },
+          "capabilities": {
+            "optional": true,
+            "type": "{ [key: string]: unknown }"
+          },
+          "contract": {
+            "optional": true,
+            "type": "string"
+          },
+          "description": {
+            "optional": true,
+            "type": "string"
+          },
+          "favicon": {
+            "optional": true,
+            "type": "string"
+          },
+          "file_path": {
+            "optional": true,
+            "type": "string"
+          },
+          "file_paths": {
+            "optional": true,
+            "type": "[string, ...string[]]"
+          },
+          "force": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "icon": {
+            "optional": true,
+            "type": "string"
+          },
+          "label": {
+            "optional": true,
+            "type": "string"
+          },
+          "limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "out_dir": {
+            "optional": true,
+            "type": "string"
+          },
+          "page_token": {
+            "optional": true,
+            "type": "string"
+          },
+          "pin": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "prompt": {
+            "optional": true,
+            "type": "string"
+          },
+          "scope": {
+            "optional": true,
+            "type": "\"all\" | \"mine\" | \"shared\""
+          },
+          "title": {
+            "optional": true,
+            "type": "string"
+          },
+          "url": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "AskUserQuestionInput": {
+        "fields": {
+          "annotations": {
+            "optional": true,
+            "type": "{ [key: string]: object }"
+          },
+          "answers": {
+            "optional": true,
+            "type": "{ [key: string]: string }"
+          },
+          "metadata": {
+            "optional": true,
+            "type": {
+              "fields": {
+                "source": {
+                  "optional": true,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "questions": {
+            "type": "[{ question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }, { question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }, { question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }, { question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }] | [{ question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }, { question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }, { question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }] | [{ question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }, { question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }] | [{ question: string; header: string; options: [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }] | [{ label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }, { label: string; description: string; preview?: string | undefined; }]; multiSelect: boolean; }]"
+          }
+        }
+      },
+      "BashInput": {
+        "fields": {
+          "command": {
+            "type": "string"
+          },
+          "dangerouslyDisableSandbox": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "description": {
+            "optional": true,
+            "type": "string"
+          },
+          "run_in_background": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "timeout": {
+            "optional": true,
+            "type": "number"
+          }
+        }
+      },
+      "ClaudeDesignInput": {
+        "fields": {
+          "arguments": {
+            "type": "{ [key: string]: unknown }"
+          },
+          "operation": {
+            "type": "string"
+          }
+        }
+      },
+      "CronCreateInput": {
+        "fields": {
+          "cron": {
+            "type": "string"
+          },
+          "durable": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "recurring": {
+            "optional": true,
+            "type": "boolean"
+          }
+        }
+      },
+      "CronDeleteInput": {
+        "fields": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "CronListInput": {
+        "fields": {}
+      },
+      "EnterPlanModeInput": {
+        "fields": {}
+      },
+      "EnterWorktreeInput": {
+        "fields": {
+          "name": {
+            "optional": true,
+            "type": "string"
+          },
+          "path": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "ExitPlanModeInput": {
+        "fields": {
+          "allowedPrompts": {
+            "optional": true,
+            "type": {
+              "array": {
+                "fields": {
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "\"Bash\""
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ExitWorktreeInput": {
+        "fields": {
+          "action": {
+            "type": "\"keep\" | \"remove\""
+          },
+          "discard_changes": {
+            "optional": true,
+            "type": "boolean"
+          }
+        }
+      },
+      "FileEditInput": {
+        "fields": {
+          "file_path": {
+            "type": "string"
+          },
+          "new_string": {
+            "type": "string"
+          },
+          "old_string": {
+            "type": "string"
+          },
+          "replace_all": {
+            "optional": true,
+            "type": "boolean"
+          }
+        }
+      },
+      "FileReadInput": {
+        "fields": {
+          "allow_large": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "file_path": {
+            "type": "string"
+          },
+          "limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "offset": {
+            "optional": true,
+            "type": "number"
+          },
+          "pages": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "FileWriteInput": {
+        "fields": {
+          "content": {
+            "type": "string"
+          },
+          "file_path": {
+            "type": "string"
+          }
+        }
+      },
+      "GlobInput": {
+        "fields": {
+          "path": {
+            "optional": true,
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        }
+      },
+      "GrepInput": {
+        "fields": {
+          "-A": {
+            "optional": true,
+            "type": "number"
+          },
+          "-B": {
+            "optional": true,
+            "type": "number"
+          },
+          "-C": {
+            "optional": true,
+            "type": "number"
+          },
+          "-i": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "-n": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "-o": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "context": {
+            "optional": true,
+            "type": "number"
+          },
+          "glob": {
+            "optional": true,
+            "type": "string"
+          },
+          "head_limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "multiline": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "offset": {
+            "optional": true,
+            "type": "number"
+          },
+          "output_mode": {
+            "optional": true,
+            "type": "\"content\" | \"count\" | \"files_with_matches\""
+          },
+          "path": {
+            "optional": true,
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "type": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "ListMcpResourcesInput": {
+        "fields": {
+          "server": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "McpInput": "{ [key: string]: unknown }",
+      "MonitorInput": {
+        "fields": {
+          "command": {
+            "optional": true,
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "number"
+          },
+          "ws": {
+            "optional": true,
+            "type": {
+              "fields": {
+                "protocols": {
+                  "optional": true,
+                  "type": "string[]"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "NotebookEditInput": {
+        "fields": {
+          "cell_id": {
+            "optional": true,
+            "type": "string"
+          },
+          "cell_type": {
+            "optional": true,
+            "type": "\"code\" | \"markdown\""
+          },
+          "edit_mode": {
+            "optional": true,
+            "type": "\"delete\" | \"insert\" | \"replace\""
+          },
+          "new_source": {
+            "type": "string"
+          },
+          "notebook_path": {
+            "type": "string"
+          }
+        }
+      },
+      "OfferChromeSetupInput": {
+        "fields": {
+          "reason": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "ProjectsInput": {
+        "fields": {
+          "content": {
+            "optional": true,
+            "type": "string"
+          },
+          "local_path": {
+            "optional": true,
+            "type": "string"
+          },
+          "method": {
+            "type": "\"project_delete\" | \"project_info\" | \"project_memory_list\" | \"project_memory_read\" | \"project_read\" | \"project_search\" | \"project_write\""
+          },
+          "n": {
+            "optional": true,
+            "type": "number"
+          },
+          "path": {
+            "optional": true,
+            "type": "string"
+          },
+          "present_to_user": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "query": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "ProposeGoalInput": {
+        "fields": {
+          "ask_user": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "condition": {
+            "type": "string"
+          }
+        }
+      },
+      "ProposeSkillsInput": {
+        "fields": {
+          "proposals": {
+            "type": "[{ name: string; kind: \"new\" | \"improvement\"; target?: string | undefined; description: string; evidence?: Array<string> | undefined; edits?: [{ old_string: string; new_string: string; }, ...{ old_string: string; new_string: string; }[]] | undefined; skillMd?: string | undefined; }, { name: string; kind: \"new\" | \"improvement\"; target?: string | undefined; description: string; evidence?: Array<string> | undefined; edits?: [{ old_string: string; new_string: string; }, ...{ old_string: string; new_string: string; }[]] | undefined; skillMd?: string | undefined; }, { name: string; kind: \"new\" | \"improvement\"; target?: string | undefined; description: string; evidence?: Array<string> | undefined; edits?: [{ old_string: string; new_string: string; }, ...{ old_string: string; new_string: string; }[]] | undefined; skillMd?: string | undefined; }] | [{ name: string; kind: \"new\" | \"improvement\"; target?: string | undefined; description: string; evidence?: Array<string> | undefined; edits?: [{ old_string: string; new_string: string; }, ...{ old_string: string; new_string: string; }[]] | undefined; skillMd?: string | undefined; }, { name: string; kind: \"new\" | \"improvement\"; target?: string | undefined; description: string; evidence?: Array<string> | undefined; edits?: [{ old_string: string; new_string: string; }, ...{ old_string: string; new_string: string; }[]] | undefined; skillMd?: string | undefined; }] | [{ name: string; kind: \"new\" | \"improvement\"; target?: string | undefined; description: string; evidence?: Array<string> | undefined; edits?: [{ old_string: string; new_string: string; }, ...{ old_string: string; new_string: string; }[]] | undefined; skillMd?: string | undefined; }]"
+          }
+        }
+      },
+      "PushNotificationInput": {
+        "fields": {
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "optional": true,
+            "type": "\"proactive\""
+          }
+        }
+      },
+      "ReadMcpResourceDirInput": {
+        "fields": {
+          "server": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          }
+        }
+      },
+      "ReadMcpResourceInput": {
+        "fields": {
+          "server": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          }
+        }
+      },
+      "ReadNotificationsInput": {
+        "fields": {}
+      },
+      "RefreshMcpToolsInput": {
+        "fields": {
+          "server": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "RemoteTriggerInput": {
+        "fields": {
+          "action": {
+            "type": "\"create\" | \"create_webhook_trigger\" | \"get\" | \"get_run_log\" | \"list\" | \"list_runs\" | \"run\" | \"update\""
+          },
+          "body": {
+            "optional": true,
+            "type": "{ [key: string]: unknown }"
+          },
+          "cursor": {
+            "optional": true,
+            "type": "string"
+          },
+          "session_id": {
+            "optional": true,
+            "type": "string"
+          },
+          "trigger_id": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "ReportFindingsInput": {
+        "fields": {
+          "findings": {
+            "type": {
+              "array": {
+                "fields": {
+                  "category": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "failure_scenario": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "optional": true,
+                    "type": "number"
+                  },
+                  "outcome": {
+                    "optional": true,
+                    "type": "\"fixed\" | \"no_change_needed\" | \"skipped\""
+                  },
+                  "severity": {
+                    "optional": true,
+                    "type": "\"important\" | \"nit\" | \"pre_existing\""
+                  },
+                  "short_summary": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "verdict": {
+                    "optional": true,
+                    "type": "\"CONFIRMED\" | \"PLAUSIBLE\""
+                  }
+                }
+              }
+            }
+          },
+          "level": {
+            "optional": true,
+            "type": "\"high\" | \"low\" | \"max\" | \"medium\" | \"xhigh\""
+          }
+        }
+      },
+      "ScheduleWakeupInput": {
+        "fields": {
+          "delaySeconds": {
+            "optional": true,
+            "type": "number"
+          },
+          "noop": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "prompt": {
+            "optional": true,
+            "type": "string"
+          },
+          "reason": {
+            "optional": true,
+            "type": "string"
+          },
+          "stop": {
+            "optional": true,
+            "type": "boolean"
+          }
+        }
+      },
+      "SendFeedbackInput": {
+        "fields": {
+          "area": {
+            "optional": true,
+            "type": "string"
+          },
+          "details": {
+            "type": "string"
+          },
+          "failure_mode": {
+            "optional": true,
+            "type": "\"code_quality\" | \"context_and_memory\" | \"destructive_actions\" | \"dispute_or_decline\" | \"excessive_questions\" | \"instruction_following\" | \"model_regression\" | \"other\" | \"over_correction\" | \"overconfidence_and_hallucination\" | \"overeager\" | \"repetition_and_looping\" | \"stopping_short\" | \"subagent_overspawn\" | \"tone_or_preachiness\" | \"unwanted_scope\""
+          },
+          "task_category": {
+            "optional": true,
+            "type": "\"code_edit\" | \"debug\" | \"explain\" | \"other\" | \"plan\" | \"review\" | \"search\" | \"shell\""
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "\"bug\" | \"idea\" | \"missing_capability\""
+          }
+        }
+      },
+      "ShowOnboardingRolePickerInput": {
+        "fields": {}
+      },
+      "TaskCreateInput": {
+        "fields": {
+          "activeForm": {
+            "optional": true,
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "metadata": {
+            "optional": true,
+            "type": "{ [key: string]: unknown }"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskGetInput": {
+        "fields": {
+          "taskId": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskListInput": {
+        "fields": {}
+      },
+      "TaskStopInput": {
+        "fields": {
+          "shell_id": {
+            "optional": true,
+            "type": "string"
+          },
+          "task_id": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "TaskUpdateInput": {
+        "fields": {
+          "activeForm": {
+            "optional": true,
+            "type": "string"
+          },
+          "addBlockedBy": {
+            "optional": true,
+            "type": "string[]"
+          },
+          "addBlocks": {
+            "optional": true,
+            "type": "string[]"
+          },
+          "description": {
+            "optional": true,
+            "type": "string"
+          },
+          "metadata": {
+            "optional": true,
+            "type": "{ [key: string]: unknown }"
+          },
+          "owner": {
+            "optional": true,
+            "type": "string"
+          },
+          "status": {
+            "optional": true,
+            "type": "\"completed\" | \"deleted\" | \"in_progress\" | \"pending\""
+          },
+          "subject": {
+            "optional": true,
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        }
+      },
+      "TodoWriteInput": {
+        "fields": {
+          "todos": {
+            "type": {
+              "array": {
+                "fields": {
+                  "activeForm": {
+                    "type": "string"
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "\"completed\" | \"in_progress\" | \"pending\""
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "WebFetchInput": {
+        "fields": {
+          "offset": {
+            "optional": true,
+            "type": "number"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "WebSearchInput": {
+        "fields": {
+          "allowed_domains": {
+            "optional": true,
+            "type": "string[]"
+          },
+          "blocked_domains": {
+            "optional": true,
+            "type": "string[]"
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowInput": {
+        "fields": {
+          "args": {
+            "optional": true,
+            "type": "{ [key: string]: unknown }"
+          },
+          "description": {
+            "optional": true,
+            "type": "string"
+          },
+          "name": {
+            "optional": true,
+            "type": "string"
+          },
+          "resumeFromRunId": {
+            "optional": true,
+            "type": "string"
+          },
+          "script": {
+            "optional": true,
+            "type": "string"
+          },
+          "scriptPath": {
+            "optional": true,
+            "type": "string"
+          },
+          "title": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "unmappedHookTypes": []
+  },
+  "version": "2.1.337"
+}
