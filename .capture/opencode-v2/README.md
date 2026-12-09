@@ -1163,3 +1163,23 @@ Automatic compaction was not driven: the free lane cannot fill a context
 deterministically (`docs/testing.md`). It is recorded as inconclusive, in the
 rationales and in the `context-compact` scenario's OpenCode reason
 (`packages/testkit/src/scenarios.ts`), which the scheduled lanes report.
+
+## 2.4.6 harness-watch drift
+
+The harness-watch dry run 48231874915 (Linux, free playback transport) passed
+its lane and reported drift in the `context` callback only. Against the 2.4.1
+`context-watch-linux` snapshot the one difference is that the tools no longer
+include `generate_image` and `generate_video`. The report's other context lines
+(`messages` without `metadata`, the subagent tool without `background`,
+`read.offset` without `minimum`) compare against the 2.0.17 fixtures and were
+already true of 2.4.1. Which build dropped the two tools is not established:
+the local Windows captures on 2.0.17 to 2.4.6 never listed them, and 2.3.1
+listed `experimental_image_generate` instead, so the list depends on more than
+the build. No decoder reads the tool list. The shell tool's description still
+states `Commands run on Linux using bash.`, which `statedShellV2` reads as
+`bash` and the shim turns into the `posix` dialect (unit-tested on the
+promoted payload). `promote-audits.mjs watch-variants <events.jsonl>
+watch-linux-246` promoted the first snapshot (artifact SHA-256
+`e06d43e3309e4ff5181f3aa25bc4e1066b2d2b1aeeb5a9ee7d364f66ead1cd83`). The shell
+`execute.before` and `execute.after` matched committed shapes and were not
+promoted. No normalized view, effect or capability cell changed.

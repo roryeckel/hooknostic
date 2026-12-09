@@ -443,6 +443,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           what: "lifecycle drive: manual compaction through the API is queued as a compaction inbox item and runs as its own execution; the compaction callback ran before summary generation, the summary request carried its context.compact.before marker, and session.compaction.ended followed. tools drive: glob and grep ran ripgrep 16.0.0, which the executable embeds and writes to $XDG_CACHE_HOME/opencode/bin/ripgrep/<version>-<hash>/; the drive's pre-seed at bin/rg.exe, which this build never looks up, went unused, and no download was logged.",
         },
         {
+          version: "2.4.6",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/context-watch-linux-246.input.json",
+          what: "Linux isolated harness-watch dry run 48231874915: the lane passed and drift was reported in the context callback only. Against the 2.4.1 context-watch-linux snapshot its tools lack generate_image and generate_video, which no decoder reads; which build dropped them is not established. The shell tool still states its shell (Commands run on Linux using bash.), which the shim reads as the posix dialect. Raw forms are preserved; no capability changes.",
+        },
+        {
           version: "2.0.17",
           date: "2026-12-09",
           method: "live-probe",

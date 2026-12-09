@@ -285,3 +285,15 @@ commands".
 | tool-shell-timeout-after | captured | 2.3.0: `execute.after` for a command that outlived its 1 s timeout: killed, with a timeout notice as its content |
 | tool-shell-timeout-background-after | captured | 2.3.1: the same call moved to the background instead: a launch notice as its content, `result.output` with the `shellID` and a null `exitCode` |
 | shell-background/inbox-&lt;version&gt;.json | captured | Each build's synthetic `session.inbox.enqueued` item carrying a background command's result: `<shell …>` on 2.3.0 and 2.3.1, `<background-result kind="shell" …>` on 2.4.6 |
+
+## 2.4.6 harness-watch drift
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| context-watch-linux-246 | captured | 2.4.6, Linux, harness-watch dry run 48231874915, artifact `drift-verdict-opencode-v2`, `captured-opencode-v2/events.jsonl` (SHA-256 `e06d43e3309e4ff5181f3aa25bc4e1066b2d2b1aeeb5a9ee7d364f66ead1cd83`): the first `context` snapshot, the run's only new shape. Against context-watch-linux it lacks the `generate_image` and `generate_video` tools; nothing else differs. The shell tool still states `Commands run on Linux using bash.` Promoted with `promote-audits.mjs watch-variants` |
+
+The run's shell `execute.before` and `execute.after` matched committed shapes,
+so only the context variant was promoted. The container paths contain no
+capturing account. As elsewhere in this directory, the canonical
+`harness.version` is the adapter's reference build. Procedure and limits:
+`.capture/opencode-v2`, "2.4.6 harness-watch drift".

@@ -1309,6 +1309,17 @@ describe("v2 captured boundary", () => {
       expect(seen).toEqual([undefined, "posix", "cmd", undefined, "posix"]);
     });
 
+    it("reaches the session's shell calls from the context payload 2.4.6 delivered", async () => {
+      // context-watch-linux-246: the whole callback as a harness-watch run on
+      // 2.4.6 captured it, not a constructed sentence.
+      const captured = JSON.parse(readFileSync(fixtures + "context-watch-linux-246.input.json", "utf8")).event;
+      const { seen, callbacks, call, cleanup } = await listening(["tool.before"]);
+      await callbacks["context"]!(captured);
+      await call(captured.sessionID);
+      await cleanup();
+      expect(seen).toEqual(["posix"]);
+    });
+
     it("is replaced by every request, so an unmapped or missing statement leaves no dialect", async () => {
       const { seen, callbacks, call, cleanup } = await listening(["tool.before"]);
       await callbacks["context"]!(context("one", "pwsh"));
