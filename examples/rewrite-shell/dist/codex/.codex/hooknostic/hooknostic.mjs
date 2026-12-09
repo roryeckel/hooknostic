@@ -8114,6 +8114,17 @@ function decodeCodex(nativeEvent, invocation) {
       throw new CodexDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function validateCodexEffect(effect) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
+    return "Codex applies a rewrite only as a JSON object of tool arguments";
+  }
+  return void 0;
+}
 async function readStdin() {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -8155,6 +8166,7 @@ async function runCodexCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: codexShellCodec,
       fileCodec: codexFileCodec,
+      validateEffect: validateCodexEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     trace?.(describeHookResult(result));
