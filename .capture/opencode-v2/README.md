@@ -1041,7 +1041,10 @@ times out.
 Not probed: a decline through the TUI, a question cancellation or a crashed
 tool (which #68077 also covers), a sibling whose command was already running
 when the decline arrived (in every 2.4.5 and 2.4.6 run it was stopped before
-it wrote its first marker), and Linux and macOS.
+it wrote its first marker), and Linux and macOS. The playback test therefore
+asserts a stopped sibling only at the hooks (no `tool.after`, no
+`tool.error`), not by its marker, which on another OS could still appear if
+the host stops the tool without killing its process.
 
 ## Code Mode call ids and permission prompts (2026-12-08)
 
