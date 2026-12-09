@@ -1,17 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdapterRegistry } from "@hooknostic/core";
+import { stubCommandLookupIn } from "@hooknostic/testkit";
 
 import { runDoctor } from "../src/doctor.js";
 import { defaultAdapterRegistry } from "../src/registry.js";
-import { harnessStandIns, hermeticAdapterRegistry, withFirstOnPath } from "./hermetic-harnesses.js";
+import { HARNESS_BINARIES, harnessStandIns, hermeticAdapterRegistry } from "./hermetic-harnesses.js";
 
 const CLI_BIN = resolve(import.meta.dirname, "../bin/hooknostic.mjs");
+// Ten probes and two config loads, on a machine other suites keep busy.
+const DOCTOR_TIMEOUT_MS = 120_000;
 
 const dirs: string[] = [];
 afterAll(async () => {
@@ -26,6 +29,8 @@ async function scratch(prefix: string): Promise<string> {
   dirs.push(dir);
   return dir;
 }
+
+const every = () => Object.keys(defaultAdapterRegistry()).sort();
 
 /** A package config with one target per bundled adapter, at its recommended range. */
 async function everyTargetConfig(): Promise<string> {
@@ -44,60 +49,90 @@ async function everyTargetConfig(): Promise<string> {
 
 /**
  * The binaries doctor ran with `registry`, unconfigured and then with a target
- * per adapter, when the PATH holds nothing but stand-ins for the harnesses.
+ * per adapter, when stand-ins are all a harness lookup can find.
  */
 async function harnessesDoctorRan(registry: () => AdapterRegistry): Promise<string[][]> {
   const bin = await harnessStandIns(await scratch("hooknostic-hermetic-bin-"));
   const config = await everyTargetConfig();
   const ran: string[][] = [];
-  vi.stubEnv("PATH", bin.dir);
+  stubCommandLookupIn(bin.dir);
   for (const options of [{}, { config }]) {
-    const before = (await bin.invocations()).length;
+    const before = (await bin.probes()).length;
     await runDoctor({ ...options, json: true, registry: registry(), io: { stdout: () => {}, stderr: () => {} } });
-    ran.push(
-      (await bin.invocations())
-        .slice(before)
-        .map(({ name }) => name)
-        .sort(),
-    );
+    ran.push((await bin.probes()).slice(before).sort());
   }
   return ran;
 }
 
-describe("doctor in the default suite", () => {
-  it("reaches each bundled harness's stand-in through the real registry", async () => {
-    // The guard below is only as good as its stand-ins: each real detect()
-    // must find one, configured or not, or that test passes for nothing.
-    const every = Object.keys(defaultAdapterRegistry()).sort();
-    expect(await harnessesDoctorRan(defaultAdapterRegistry)).toEqual([every, every]);
-  });
+describe("harness stand-ins", () => {
+  it(
+    "are what each bundled adapter's detect reaches, configured or not",
+    async () => {
+      // Every sandboxed test relies on this: were a detect to miss its
+      // stand-in, a test that ran it would still record nothing.
+      expect(await harnessesDoctorRan(defaultAdapterRegistry)).toEqual([every(), every()]);
+    },
+    DOCTOR_TIMEOUT_MS,
+  );
 
-  it("launches no harness through the hermetic registry, configured or not", async () => {
-    expect(await harnessesDoctorRan(() => hermeticAdapterRegistry())).toEqual([[], []]);
-  });
+  it(
+    "are reached by no detect of the hermetic registry, configured or not",
+    async () => {
+      expect(await harnessesDoctorRan(() => hermeticAdapterRegistry())).toEqual([[], []]);
+    },
+    DOCTOR_TIMEOUT_MS,
+  );
 
-  it("leaves a spawned CLI's doctor to the stand-ins first on its PATH", async () => {
-    // The CLI builds its own registry, so evaluation-guard.test.ts's children
-    // rely on this: every harness they probe is a stand-in.
+  it(
+    "are all a spawned CLI's doctor reaches, whatever lookup the host sets up",
+    async () => {
+      // The CLI builds its own registry, so its doctor probes every harness
+      // when there is no config. The host here is the one that defeated a
+      // stand-in prepended to PATH: on Windows a PATHEXT without .CMD, an
+      // installed `.bat` later on PATH, one in the working directory, and a
+      // second spelling of PATH.
+      const bin = await harnessStandIns(await scratch("hooknostic-hermetic-bin-"));
+      const installed = await scratch("hooknostic-hermetic-installed-");
+      const cwd = await scratch("hooknostic-hermetic-cwd-");
+      const marker = join(installed, "ran.log");
+      for (const name of HARNESS_BINARIES) {
+        if (process.platform === "win32") {
+          const record = `@>>"${marker}" echo ${name}\r\n@echo ${name} 81.20.2\r\n`;
+          await writeFile(join(installed, `${name}.bat`), record);
+          await writeFile(join(cwd, `${name}.cmd`), record);
+        } else {
+          await writeFile(join(installed, name), `#!/bin/sh\necho ${name} >> "${marker}"\necho ${name} 81.20.2\n`, {
+            mode: 0o755,
+          });
+        }
+      }
+      const inherited = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^(path|pathext|nodefaultcurrentdirectoryinexepath)$/i.test(name),
+        ),
+      );
+      const host =
+        process.platform === "win32"
+          ? { ...inherited, Path: `${bin.dir}${delimiter}${installed}`, PATH: installed, PATHEXT: ".EXE;.BAT" }
+          : { ...inherited, PATH: `${bin.dir}${delimiter}${installed}` };
+      const doctor = spawnSync(process.execPath, [CLI_BIN, "doctor", "--json"], {
+        cwd,
+        encoding: "utf8",
+        env: bin.env(host),
+        timeout: DOCTOR_TIMEOUT_MS,
+      });
+      // Not one harness detected: doctor fails, as on a machine without them.
+      expect(doctor.status, doctor.stderr).toBe(2);
+      expect((await bin.probes()).sort()).toEqual(every());
+      expect(await readFile(marker, "utf8").catch(() => "")).toBe("");
+    },
+    DOCTOR_TIMEOUT_MS,
+  );
+
+  it("leave every bundled adapter but its detection, which answers as the test asks", async () => {
+    // Should the stub not take, a stand-in answers rather than a harness.
     const bin = await harnessStandIns(await scratch("hooknostic-hermetic-bin-"));
-    const cwd = await scratch("hooknostic-hermetic-cwd-");
-    const doctor = spawnSync(process.execPath, [CLI_BIN, "doctor", "--json"], {
-      cwd,
-      encoding: "utf8",
-      env: withFirstOnPath(process.env, bin.dir),
-      timeout: 60_000,
-    });
-    // Not one harness detected: doctor fails, as on a machine without them.
-    expect(doctor.status, doctor.stderr).toBe(2);
-    expect((await bin.invocations()).map(({ name }) => name).sort()).toEqual(
-      Object.keys(defaultAdapterRegistry()).sort(),
-    );
-  });
-
-  it("keeps every bundled adapter, answering detection as the test asks", async () => {
-    // Should the stub not take, a stand-in answers rather than a real harness.
-    const bin = await harnessStandIns(await scratch("hooknostic-hermetic-bin-"));
-    vi.stubEnv("PATH", bin.dir);
+    stubCommandLookupIn(bin.dir);
     const real = defaultAdapterRegistry();
     const hermetic = hermeticAdapterRegistry((adapter) => ({
       installed: true,
@@ -109,6 +144,6 @@ describe("doctor in the default suite", () => {
       expect({ id: adapter.id, harness: adapter.harness }).toEqual({ id: real[id]!.id, harness: real[id]!.harness });
       expect(await adapter.detect!()).toEqual({ installed: true, version: real[id]!.harness.referenceVersion });
     }
-    expect(await bin.invocations()).toEqual([]);
+    expect(await bin.probes()).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import { afterAll, expect, it } from "vitest";
 
 import { HOOKNOSTIC_VERSION } from "@hooknostic/core";
 
-import { hermeticAdapterRegistry } from "../test/hermetic-harnesses.js";
+import { hermeticAdapterRegistry, sandboxHarnesses } from "../test/hermetic-harnesses.js";
 import { runCli } from "./cli.js";
 import { runDoctor } from "./doctor.js";
 
@@ -74,6 +74,8 @@ it(
     timeout: 180_000,
   },
   async () => {
+    // Its doctor runs on the hermetic registry: any harness probe fails the test.
+    await sandboxHarnesses();
     const config = await skewedLocalProject();
     const synced = await cli(["sync", "--config", config]);
     expect(synced.code, synced.out + synced.err).toBe(0);

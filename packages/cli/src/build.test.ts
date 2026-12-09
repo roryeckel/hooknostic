@@ -8,7 +8,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { stop as stopEsbuild } from "esbuild";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 // The version stamped into build reports must track the release version, not
 // a hard-coded literal that breaks on every bump.
@@ -25,7 +25,7 @@ import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin 
 import { type DetectionResult, type HarnessAdapter, HOOKNOSTIC_VERSION, rangeCoversVersion } from "@hooknostic/core";
 import { makeFakeAdapter, syntheticSource, writeSyntheticPnpProject } from "@hooknostic/testkit";
 
-import { hermeticAdapterRegistry } from "../test/hermetic-harnesses.js";
+import { hermeticAdapterRegistry, sandboxHarnesses } from "../test/hermetic-harnesses.js";
 import { describeMcpCommands, runBuild } from "./build.js";
 import { runCheck } from "./check.js";
 import { runCli } from "./cli.js";
@@ -3448,6 +3448,11 @@ describe("an undeclared --target names itself whether or not the config has an e
 });
 
 describe("hooknostic doctor", () => {
+  // Fails a test that runs any harness binary, rather than running it.
+  beforeEach(async () => {
+    await sandboxHarnesses();
+  });
+
   /** Each harness detected at its reference build, without launching one. */
   const atReference = (adapter: HarnessAdapter): DetectionResult => ({
     installed: true,

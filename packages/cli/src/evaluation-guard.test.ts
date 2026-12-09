@@ -11,12 +11,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { buildProject, runProject } from "@hooknostic/core";
 
-import {
-  type HarnessStandIns,
-  harnessStandIns,
-  hermeticAdapterRegistry,
-  withFirstOnPath,
-} from "../test/hermetic-harnesses.js";
+import { harnessStandIns, hermeticAdapterRegistry, sandboxHarnesses } from "../test/hermetic-harnesses.js";
 import { runBuild } from "./build.js";
 import { runCheck } from "./check.js";
 import { runCli } from "./cli.js";
@@ -63,6 +58,8 @@ interface Run {
   entryPath: string;
   /** Staged-module directories the run left in its temp directory. */
   evalDirs: string[];
+  /** The harness binaries the run probed: stand-ins, whatever is installed. */
+  probes: string[];
 }
 
 interface RunOptions {
@@ -90,15 +87,6 @@ afterAll(async () => {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-let harnesses: Promise<HarnessStandIns> | undefined;
-/** Stand-ins for the bundled harnesses, made once for every run. */
-const standIns = () =>
-  (harnesses ??= (async () => {
-    const dir = await mkdtemp(join(tmpdir(), "hooknostic-evalguard-harnesses-"));
-    tempDirs.push(dir);
-    return harnessStandIns(dir);
-  })());
-
 // Each run's temp directory: the CLI stages each module it evaluates in a
 // hooknostic-eval-* directory there, which must never outlive it.
 let evalDirsLeft: string[] = [];
@@ -118,21 +106,22 @@ async function run(args: string[], fixture: Fixture, options: RunOptions = {}): 
   await writeFile(configPath, fixture.config ?? CONFIG_EXPORT);
   await writeFile(entryPath, fixture.entry ?? ENTRY_EXPORT);
   for (const [name, contents] of Object.entries(options.files ?? {})) await writeFile(join(dir, name), contents);
+  // The CLI's doctor probes the real registry's harnesses: only these
+  // stand-ins, outside its working directory, can answer.
+  const harnessDir = await mkdtemp(join(tmpdir(), "hooknostic-evalguard-harnesses-"));
+  tempDirs.push(harnessDir);
+  const harnesses = await harnessStandIns(harnessDir);
   const argv = options.node?.({ dir, configPath }) ?? [CLI_BIN, ...args, "--config", configPath];
   const child = spawn(process.execPath, argv, {
     cwd: dir,
     timeout: SPAWN_TIMEOUT_MS,
-    // Doctor detects the config's harnesses: stand-ins answer, not this machine's.
-    env: withFirstOnPath(
-      {
-        ...process.env,
-        HOOKNOSTIC_DEBUG: options.debug ? "1" : "",
-        TEMP: temp,
-        TMP: temp,
-        TMPDIR: temp,
-      },
-      (await standIns()).dir,
-    ),
+    env: harnesses.env({
+      ...process.env,
+      HOOKNOSTIC_DEBUG: options.debug ? "1" : "",
+      TEMP: temp,
+      TMP: temp,
+      TMPDIR: temp,
+    }),
   });
   child.stdin.end(options.input ?? "");
   let stdout = "";
@@ -162,7 +151,8 @@ async function run(args: string[], fixture: Fixture, options: RunOptions = {}): 
   const evalDirs = (await readdir(temp)).filter((name) => name.startsWith("hooknostic-eval-"));
   for (const name of evalDirs) evalDirsLeft.push(`${args[0]}: ${name}`);
   const lines = `${stdout}\n${stderr}`.split("\n").map((line) => line.trim());
-  return { status, signal, stdout, stderr, lines, configPath, entryPath, evalDirs };
+  const probes = await harnesses.probes();
+  return { status, signal, stdout, stderr, lines, configPath, entryPath, evalDirs, probes };
 }
 
 /** Runs `cases` a few at a time: each is a CLI process bundling with esbuild. */
@@ -362,9 +352,17 @@ describe("a handle user code leaks", () => {
           signal: result.signal,
           status: result.status,
           reported: /top-level throw/.test(result.stdout + result.stderr),
+          // Doctor detects harnesses even then; its stand-ins answered.
+          probed: result.probes.length > 0,
         })),
       ).toEqual(
-        cases.map(([args, subject]) => ({ id: `${args[0]} ${subject}`, signal: null, status: 2, reported: true })),
+        cases.map(([args, subject]) => ({
+          id: `${args[0]} ${subject}`,
+          signal: null,
+          status: 2,
+          reported: true,
+          probed: args[0] === "doctor",
+        })),
       );
     },
     SPAWNS_TIMEOUT_MS,
@@ -494,8 +492,17 @@ describe("the hook source's default export", () => {
           reported: result.lines.includes(
             `invalid plugin source: reading the default export threw: ${cases[index]!.message}`,
           ),
+          // Doctor detects the config's harness before the build; its stand-in answered.
+          probed: result.probes.length > 0,
         })),
-      ).toEqual(cases.map(({ command, shape }) => ({ id: `${command} ${shape}`, status: 2, reported: true })));
+      ).toEqual(
+        cases.map(({ command, shape }) => ({
+          id: `${command} ${shape}`,
+          status: 2,
+          reported: true,
+          probed: command === "doctor",
+        })),
+      );
     },
     SPAWNS_TIMEOUT_MS,
   );
@@ -565,6 +572,8 @@ describe("programmatic callers", () => {
   it(
     "own the process: every programmatic entry, runCli with or without an io, installs nothing",
     async () => {
+      // Its doctor runs on the hermetic registry: any harness probe fails the test.
+      await sandboxHarnesses();
       const dir = await mkdtemp(join(tmpdir(), "hooknostic-evalguard-"));
       tempDirs.push(dir);
       const configPath = join(dir, "hooknostic.config.ts");

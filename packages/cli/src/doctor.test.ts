@@ -11,8 +11,9 @@ import { opencodeAdapter, opencodeHarness, opencodeV2Harness } from "@hooknostic
 import { type HarnessAdapter, HOOKNOSTIC_VERSION, runProject } from "@hooknostic/core";
 import { makeFakeAdapter } from "@hooknostic/testkit";
 
-import { hermeticAdapterRegistry } from "../test/hermetic-harnesses.js";
+import { sandboxHarnesses } from "../test/hermetic-harnesses.js";
 import { doctorVersionLine, resolveOnPath, runDoctor } from "./doctor.js";
+import { defaultAdapterRegistry } from "./registry.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 
@@ -175,6 +176,9 @@ describe("doctor version comparison", () => {
   it.each(["toString", "__proto__"])(
     "reports adapter %s, inherited from Object.prototype, as unregistered (#195)",
     async (adapter) => {
+      // The real registry, whose detect no target here selects: should doctor
+      // probe one anyway, a stand-in runs and fails the test.
+      await sandboxHarnesses();
       const root = await mkdtemp(join(tmpdir(), "hooknostic-doctor-inherited-"));
       try {
         const configPath = join(root, "hooknostic.config.ts");
@@ -184,7 +188,7 @@ describe("doctor version comparison", () => {
           `export default { entry: "./hooks.ts", targets: { claude: { adapter: ${JSON.stringify(adapter)}, version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "package", output: "dist" } } };`,
         );
         const { io, out } = fakeIO();
-        expect(await runDoctor({ config: configPath, json: true, registry: hermeticAdapterRegistry(), io })).toBe(2);
+        expect(await runDoctor({ config: configPath, json: true, registry: defaultAdapterRegistry(), io })).toBe(2);
         const payload = JSON.parse(out.join(""));
         expect(payload.configurationErrors).toContain('no adapter is registered for target "claude".');
         // The diagnostic itself too, remediation included (#260).
@@ -199,7 +203,7 @@ describe("doctor version comparison", () => {
 
         // Printed as `check` prints it (#260).
         const human = fakeIO();
-        expect(await runDoctor({ config: configPath, registry: hermeticAdapterRegistry(), io: human.io })).toBe(2);
+        expect(await runDoctor({ config: configPath, registry: defaultAdapterRegistry(), io: human.io })).toBe(2);
         const err = human.err.join("\n");
         expect(err).toMatch(/^HN501 invalid configuration \[error\]$/m);
         expect(err).toContain('\n  no adapter is registered for target "claude".\n');
@@ -497,7 +501,9 @@ describe("doctor versions", () => {
   ])("does not report an SDK that only NODE_PATH reaches when the project %s", async (_, emptyFolder) => {
     // The build's esbuild never searches NODE_PATH, which pnpm's bin shims
     // set, so such an SDK is not the project's. Spawned, so the child's
-    // NODE_PATH is the test's alone.
+    // NODE_PATH is the test's alone. The CLI's doctor probes with the real
+    // registry: the child inherits a lookup that finds only stand-ins.
+    await sandboxHarnesses();
     const global = await realpath(await mkdtemp(join(tmpdir(), "hooknostic-doctor-node-path-")));
     const { root, configPath } = await projectWith(undefined);
     try {
