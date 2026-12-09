@@ -112,6 +112,41 @@ if (process.argv[2] === "alias") {
   }
   process.exit(0);
 }
+// `promote-audits.mjs codemode <version>=<root> ...`: `codemode-ask` drives
+// (README, "Code Mode call ids and permission prompts"), named by build and
+// given oldest first. Each becomes `codemode/codemode-<version>.json`: what
+// codemode-audit.mjs recorded, without its raw rows. The decode cases come
+// from the first build whose inner calls have ids of their own: the inner
+// MCP call's execute.before, and the permission evaluation it raised.
+if (process.argv[2] === "codemode") {
+  await mkdir(new URL("codemode/", destination), { recursive: true });
+  const cases = {};
+  for (const argument of process.argv.slice(3)) {
+    const [version, root] = [argument.slice(0, argument.indexOf("=")), argument.slice(argument.indexOf("=") + 1)];
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`${argument}: name each drive as <version>=<root>`);
+    const { records, pending, mcpCalls, requests, ...audit } = JSON.parse(redact(await readFile(join(root, "codemode.json"), "utf8")));
+    await write(`codemode/codemode-${version}.json`, {
+      ...audit,
+      pending: pending.map((p) => ({ id: p.id, action: p.action, resources: p.resources, source: p.source })),
+    });
+    const outer = records.find((r) => r.hook === "execute.before" && r.event.tool === "execute");
+    const inner = records.find((r) => r.hook === "execute.before" && r.event.tool === "hooknostic_hooknostic_echo");
+    const evaluation = records.find((r) => r.hook === "evaluate" && r.event.effect === "ask");
+    if (outer && inner && evaluation && inner.event.id !== outer.event.id && cases["permission-ask-codemode"] === undefined) {
+      if (evaluation.event.source?.id !== outer.event.id) throw new Error(`${root}: the prompt does not carry the program's id`);
+      cases["permission-ask-codemode"] = evaluation;
+      cases["tool-mcp-inner-own-id-before"] = inner;
+    }
+  }
+  for (const name of ["permission-ask-codemode", "tool-mcp-inner-own-id-before"]) {
+    const input = cases[name];
+    if (input === undefined) throw new Error(`no drive shows ${name}`);
+    const { raw, ...canonical } = decodeOpenCodeV2(input, { targetId: "opencode", harnessVersion: opencodeV2Harness.referenceVersion });
+    await write(`${name}.input.json`, input);
+    await write(`${name}.canonical.json`, canonical);
+  }
+  process.exit(0);
+}
 // `promote-audits.mjs decline <version>=<root> ...`: `decline` and
 // `decline-reply` drives (README, "Permission decline and siblings"), named
 // by build and given oldest first. Each becomes `decline/<effect>-<version>.json`:

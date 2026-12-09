@@ -1654,6 +1654,53 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     },
     110000,
   );
+  // README, "Code Mode call ids and permission prompts". One program calls the
+  // MCP fixture tool and a custom tool together; every permission asks and is
+  // answered once. Only the MCP call asks.
+  it("keeps a Code Mode prompt on the program's call id, whatever ids its inner calls carry", async () => {
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "codemode-ask"], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: process.env,
+      timeoutMs: 90000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const capture = JSON.parse(await readFile(join(root, "codemode.json"), "utf8"));
+    expect(capture.errors).toEqual([]);
+    expect(capture.terminals.map((terminal: { type: string }) => terminal.type)).toEqual([
+      "session.execution.succeeded",
+    ]);
+    type Row = { event: string; toolNativeName?: string; toolCallId?: string };
+    const trace: Row[] = capture.trace;
+    const id = (event: string, toolNativeName: string) =>
+      trace.filter((row) => row.event === event && row.toolNativeName === toolNativeName).map((row) => row.toolCallId);
+    const [program] = id("tool.before", "execute");
+    expect(program).toEqual(expect.any(String));
+    const inner = ["hooknostic_hooknostic_echo", "hooknostic_custom_echo"].map((name) => {
+      const [before] = id("tool.before", name);
+      expect(id("tool.after", name), name).toEqual([before]);
+      return before;
+    });
+    const ownIds = semver.gte(
+      version,
+      validationRecord("fixtures/opencode/2.0/permission-ask-codemode.input.json").version,
+    );
+    if (ownIds) {
+      expect(new Set([program, ...inner]).size).toBe(3);
+    } else {
+      expect(inner).toEqual([program, program]);
+    }
+    // The prompt the MCP call raised carries the program's id either way.
+    expect(capture.evaluations).toEqual([
+      expect.objectContaining({
+        action: "hooknostic_hooknostic_echo",
+        effect: "ask",
+        source: expect.objectContaining({ id: program }),
+      }),
+    ]);
+    expect(id("permission.request", "unknown")).toEqual([program]);
+  }, 100000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {

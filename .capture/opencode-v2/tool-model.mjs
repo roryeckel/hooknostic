@@ -33,6 +33,10 @@ export async function startToolModel(project, mcpOnly = false, remote = false, a
     // `cwd` instead of the advertised `workdir`: from 2.4.5 the repair renames
     // it. The relative witness file lands in whichever directory the command ran.
     ["shell", { command: `node -e "require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())"`, cwd: join(project, "working directory") }],
+  ] : audit === "codemode" ? [
+    // README, "Code Mode call ids and permission prompts": two inner calls
+    // in one program, started together.
+    ["execute", { code: "return await Promise.all([tools.hooknostic.hooknostic_echo({}), tools.hooknostic.custom_echo({})])" }],
   ] : audit === "patch" ? [
     // Offered instead of edit/write when the model id looks like a GPT model.
     ["patch", { patchText: "*** Begin Patch\n*** Add File: added.txt\n+hooknostic probe\n*** Update File: probe.txt\n@@\n-hooknostic-before-edit\n+hooknostic-after-edit\n*** End Patch" }],

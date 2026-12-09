@@ -353,6 +353,7 @@ function playbackPluginSource(
           toolInput: event.tool?.input,
           lastMessage: event.lastMessage,
           turnId: event.correlation.turnId,
+          toolCallId: event.correlation.toolCallId,
           sessionId: event.session.id,
           agentId: event.agent?.id,
           agentType: event.agent?.type,

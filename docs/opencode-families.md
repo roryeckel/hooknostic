@@ -289,7 +289,11 @@ child's result reaches the parent later as a user-role `<subagent>` message
 (`<background-result kind="subagent">` from 2.4.0) that no tool hook reports.
 In both cases the child's completion is reported as `agent.stop`, whose
 `lastMessage` carries the child's last text. Code Mode MCP
-calls emit both the outer `execute` and an inner native tool hook. Both remain
+calls emit both the outer `execute` and an inner native tool hook. From
+2.3.1 each inner call has a `correlation.toolCallId` of its own (up to 2.3.0
+all shared the outer call's), but a permission prompt an inner call raises
+still carries the outer `execute` call's id, so it matches that call's
+`tool.before` and no inner one's. Both remain
 `kind: "other"` because reliable MCP identity normalization is not implemented;
 hooks matching `kind: "mcp"` do not cover those calls. Raw inputs and names
 remain available. Native and injected skill calls and a local MCP call have

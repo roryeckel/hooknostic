@@ -89,6 +89,7 @@ if (
   effect.startsWith("provider-") ||
   effect.startsWith("sessions") ||
   effect.startsWith("decline") ||
+  effect === "codemode-ask" ||
   effect === "stop" ||
   effect === "project-components" ||
   effect === "project-components-host-disabled" ||
@@ -225,7 +226,10 @@ diagnostics.start("prepare-native-config");
 // The patch probe updates a file that must already exist.
 if (effect === "tools-patch") await writeFile(join(project, "probe.txt"), "hooknostic-before-edit\n");
 if (alias) await mkdir(join(project, "working directory"), { recursive: true });
-if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) {
+// README, "Code Mode call ids and permission prompts": the MCP fixture and the
+// custom tool beside it, as the mcp- drives have them, with the calls logged.
+const codemode = effect === "codemode-ask";
+if (effect === "components" || effect === "tools" || effect.startsWith("mcp-") || codemode) {
   await mkdir(join(project, "working directory"), { recursive: true });
   for (const dir of [".agents/skills/native", "injected"]) {
     await mkdir(join(project, dir), { recursive: true });
@@ -238,15 +242,15 @@ if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) 
     new URL("../../packages/cli/test/mcp-fixture-server.mjs", import.meta.url),
     join(project, "server.mjs"),
   );
-  if (effect.startsWith("mcp-")) {
+  if (effect.startsWith("mcp-") || codemode) {
     const server = await readFile(join(project, "server.mjs"), "utf8");
     await writeFile(join(project, "server.mjs"), server
       .replace('import { createInterface }', 'import { appendFileSync } from "node:fs";\nimport { createInterface }')
       .replace('case "tools/call":', 'case "tools/call":\n      appendFileSync(process.env.HKN_MCP_CALLS, JSON.stringify(request) + "\\n");'));
   }
 }
-const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias
-  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
+const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode
+  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : codemode ? "codemode" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
   : await startModelPlayback(effect === "provider-anthropic" ? "anthropic-messages" : effect === "provider-responses" ? "openai-responses" : "openai-chat", effect === "fail" ? "fail" : "rewrite", effect === "lifecycle" || effect.startsWith("provider-") ? [
       { kind: "tool", disposition: "rewrite" },
       { kind: "text", text: "## Objective\n- Exercise offline hooks.\n## Requirements\n- Use the loopback model.\n## Decisions\n- Keep the probe isolated.\n## Work State\n### Completed\n- Ran the shell probe.\n### Active\n- None.\n### Blocked\n- None.\n## Next Move\n1. Finish the probe.\n## Relevant Files\n- hooknostic-tool.txt\n## Important Context\n- hooknostic-valid-compaction-summary" },
@@ -381,7 +385,7 @@ if (effect === "notifications") {
   if (model.requests.length) throw new Error("Notification probe made a model request");
   process.exit(0);
 }
-if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
+if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
   const { driveLifecycle } = await import("./lifecycle.mjs");
   try {
     await diagnostics.run("native-lifecycle", () => driveLifecycle({ executable, root, project, env, model, remote }));

@@ -408,6 +408,20 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           what: "The decline drives repeated with the 2.4.5 results. The call a permission.request block denies completes execute.after with status error, a Tool.Error wrapping Permission.BlockedError carrying the hook's message, which tool.error reports; on 2.0.17 the same error's message read `Unable to execute command: …`.",
         },
         {
+          version: "2.3.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/codemode/codemode-2.3.0.json",
+          what: 'Windows loopback codemode-ask drive over serve, isolated state (.capture/opencode-v2, "Code Mode call ids and permission prompts"): one Code Mode program calling an MCP tool and a custom tool together, every permission asking, answered once through the API. The outer execute call and both inner calls carried one id at execute.before/after, and the MCP call\'s permission evaluation carried it as source.id. 2.0.17 the same.',
+        },
+        {
+          version: "2.3.1",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/permission-ask-codemode.input.json",
+          what: "The codemode-ask drive: each inner call now carries an id of its own at execute.before and execute.after (tool-mcp-inner-own-id-before), but the MCP call's permission evaluation still carries the outer execute call's id as source.id, so permission.request.correlation.toolCallId matches the outer call's tool.before and no inner call's. 2.3.0 still shared one id. 2.4.6 the same as 2.3.1.",
+        },
+        {
           version: "2.0.17",
           date: "2026-12-09",
           method: "live-probe",
@@ -426,11 +440,27 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18
     // capture in .capture/opencode-v2 (observe drive, event subscription).
     fields: {
-      "tool.before.correlation.toolCallId": { level: "exact" },
-      "tool.after.correlation.toolCallId": { level: "exact" },
-      "tool.error.correlation.toolCallId": { level: "exact" },
+      "tool.before.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the call id execute.before carries. Inside a Code Mode program each inner call carries its own id from 2.3.1; up to 2.3.0 every inner call carried the program's (the outer execute call's) id, so a program's calls shared one.",
+      },
+      "tool.after.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId.",
+      },
+      "tool.error.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId.",
+      },
       "tool.error.error.message": { level: "exact" },
-      "permission.request.correlation.toolCallId": { level: "exact" },
+      "permission.request.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the evaluation's source.id. For a call inside a Code Mode program that is the program's id (the outer execute call's), not the inner call's: from 2.3.1 it matches the outer execute's tool.before.correlation.toolCallId and no inner call's; up to 2.3.0 every inner call carried that id too.",
+      },
       "agent.stop.agent.id": {
         level: "exact",
         rationale: "the child's session id, which its execution completion carries.",
