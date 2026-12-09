@@ -358,6 +358,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/opencode/2.0/tool-before-watch-linux.input.json",
           what: "Linux isolated harness-watch playback capture (run 45213265898, #303), compared with the 2.0.17 fixtures; which build changed each field is not established. Shell execute.before adds top-level codemode and info; the advertised shell input keys (command, workdir) are unchanged, so tool.shell decodes as before. Shell execute.after's result.output drops exit, truncated and status and adds exitCode and wallTimeSeconds; result.metadata still carries status, truncated and exit, and tool.after reads result.content, which is unchanged. The context callback's messages drop metadata and its tools add generate_image and generate_video (tool-after-watch-linux, context-watch-linux). Raw forms are preserved; no capability changes.",
         },
+        {
+          version: "2.4.6",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: "MCP 2026-07-28 discovery re-probe, Windows loopback remote and project-remote drives. With server/discover answered by JSON-RPC error -32601 in a 200 response (a legacy server, as the remote fixtures model), OpenCode fell back to initialize, negotiated 2024-11-05 and listed and called the tool, as it did after the earlier empty result. With a valid DiscoverResult (HKN_REMOTE_MCP_ERA=modern) it sent no initialize, no notifications/initialized and no GET: tools/list and tools/call carried MCP-Protocol-Version 2026-07-28, Mcp-Method, Mcp-Name on the call, and _meta protocol version, client info and capabilities. Either way the call returned the peer's output and the compiled tool.before and tool.after hooks fired for it. The legacy SSE endpoint still failed with no fallback GET.",
+        },
       ],
     },
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18
