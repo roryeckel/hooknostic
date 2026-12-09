@@ -1,5 +1,5 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { copyPayload, dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
@@ -156,7 +156,10 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       if (!isMutablePlainRecord(existing) || !isPlainRecord(replacement)) {
         throw new Error("pi input replacement escaped dispatch validation");
       }
-      const replacementSnapshot = { ...replacement };
+      // A deep copy that keeps every value as the hook wrote it (-0, null
+      // prototypes): dispatch's copy is frozen all the way down, and pi may
+      // write into the live JavaScript arguments it runs.
+      const replacementSnapshot = copyPayload(replacement, { freeze: false }) as Record<string, unknown>;
       for (const key of Reflect.ownKeys(existing)) {
         delete existing[key as keyof typeof existing];
       }

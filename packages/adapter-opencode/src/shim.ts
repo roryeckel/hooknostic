@@ -1,5 +1,5 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { copyPayload, dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
@@ -239,14 +239,17 @@ export function createHooknosticHooks(
       ) {
         // Snapshot before clearing the live OpenCode args object so a
         // replacement cannot be erased while the original is updated in place.
-        const replacementSnapshot = { ...(replacement as Record<string, unknown>) };
+        // A deep copy that keeps every value as the hook wrote it (-0, null
+        // prototypes): dispatch's copy is frozen all the way down, and OpenCode
+        // may write into the live JavaScript arguments it runs.
+        const replacementSnapshot = copyPayload(replacement, { freeze: false }) as Record<string, unknown>;
         for (const key of Object.keys(existing as Record<string, unknown>)) {
           delete (existing as Record<string, unknown>)[key];
         }
         // Defining data properties avoids inherited setters (notably __proto__).
         Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
       } else {
-        output["args"] = replacement;
+        output["args"] = copyPayload(replacement, { freeze: false });
       }
     }
     if (application.mutations?.output !== undefined) {

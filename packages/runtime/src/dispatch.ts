@@ -26,6 +26,7 @@ import {
 } from "@hooknostic/sdk";
 import { effectSchema } from "@hooknostic/sdk/schemas";
 
+import { copyPayload } from "./payload.js";
 import { errorMessage } from "./report.js";
 
 /** Support levels for the executing target, as data (capability → level). */
@@ -60,7 +61,9 @@ export interface DispatchOptions {
    * Target-specific application check after portable validation and shell
    * lowering, before an effect changes the canonical event. A returned reason
    * is an HN401 failure governed by onHookError. updateShell reaches this
-   * check as its lowered replaceInput effect.
+   * check as its lowered replaceInput effect. A replacement payload arrives as
+   * dispatch's frozen copy of it (`copyPayload`), the same value later hooks see and the
+   * adapter emits, never the hook's own object.
    */
   validateEffect?: (effect: Effect, event: HookEvent) => string | undefined;
   /**
@@ -126,6 +129,36 @@ function truncateNotification(message: string, limit: number): string {
   const code = message.charCodeAt(limit - 1);
   const splitsPair = code >= 0xd800 && code <= 0xdbff; // high surrogate at the cut
   return message.slice(0, splitsPair ? limit - 1 : limit);
+}
+
+/**
+ * A replacement payload read exactly once, into a frozen structural copy
+ * (`copyPayload`) that keeps every value the SDK accepts as it is.
+ *
+ * The hook's own value is not used after this. A Proxy can answer differently
+ * on each read, and the hook keeps a reference it can edit after returning it,
+ * so reading it again (a later hook, the target's validator, the adapter's
+ * encoder) could each see a different payload. This one copy is what
+ * `validateEffect` judges, what later hooks see as `event.tool.input` or
+ * `event.output` (and the views derived from it), and what every adapter
+ * emits. Frozen, a later hook cannot edit it in place either: it changes a
+ * payload by returning a replacement of its own, which goes through the same
+ * checks. Throws when what the read returns is not a JSON value.
+ */
+function detachPayload(value: unknown): unknown {
+  return copyPayload(value, { freeze: true });
+}
+
+/** `effect` with its replacement payload, if it has one, read once (`detachPayload`). */
+function readOnce(effect: Effect): { effect: Effect } | { error: string } {
+  try {
+    if (effect.kind === "replaceInput") return { effect: { kind: "replaceInput", input: detachPayload(effect.input) } };
+    if (effect.kind === "replaceOutput")
+      return { effect: { kind: "replaceOutput", output: detachPayload(effect.output) } };
+    return { effect };
+  } catch (error) {
+    return { error: errorMessage(error) };
+  }
 }
 
 /**
@@ -236,8 +269,8 @@ export async function dispatch(
    * here regardless of the compile-time story. Returns true when the dispatch
    * ends here: a terminal effect, or a failure the error policy made terminal.
    */
-  const applyEffect = (hook: HookDefinition, capabilities: CapabilitySet, effect: Effect): boolean => {
-    const capability = capabilityForEffect(event.event, effect.kind);
+  const applyEffect = (hook: HookDefinition, capabilities: CapabilitySet, returned: Effect): boolean => {
+    const capability = capabilityForEffect(event.event, returned.kind);
     if (capability === undefined) {
       return failDispatch(
         hook.id,
@@ -245,7 +278,7 @@ export async function dispatch(
           hookId: hook.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `effect "${effect.kind}" is not defined for event "${event.event}".`,
+          message: `effect "${returned.kind}" is not defined for event "${event.event}".`,
         },
         capabilities,
       );
@@ -257,7 +290,7 @@ export async function dispatch(
           hookId: hook.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `hook "${hook.id}" returned "${effect.kind}" without declaring capability "${capability}".`,
+          message: `hook "${hook.id}" returned "${returned.kind}" without declaring capability "${capability}".`,
         },
         capabilities,
       );
@@ -274,6 +307,23 @@ export async function dispatch(
         capabilities,
       );
     }
+
+    // Read a replacement payload once, here (detachPayload): from now on only
+    // the frozen copy is validated, shown to later hooks, and recorded.
+    const read = readOnce(returned);
+    if ("error" in read) {
+      return failDispatch(
+        hook.id,
+        {
+          hookId: hook.id,
+          kind: "unsupported-effect",
+          code: "HN401",
+          message: `hook "${hook.id}" returned "${returned.kind}" with a payload that could not be read as a JSON value: ${read.error}`,
+        },
+        capabilities,
+      );
+    }
+    const effect = read.effect;
 
     // Lower a portable shell rewrite before the apply switch, so its failure
     // path shares the ladder's semantics above (record the error, then move on
@@ -299,6 +349,21 @@ export async function dispatch(
               `"${toolOf(event)?.nativeName ?? "<none>"}", whose argument shape this target has ` +
               `not captured; guard with event.tool.shell !== undefined, and use ` +
               `replaceInput for uncaptured shapes.`,
+          },
+          capabilities,
+        );
+      }
+      // The lowering is a replacement payload too: read it once, frozen.
+      try {
+        loweredShellInput = detachPayload(loweredShellInput);
+      } catch (error) {
+        return failDispatch(
+          hook.id,
+          {
+            hookId: hook.id,
+            kind: "unsupported-effect",
+            code: "HN401",
+            message: `hook "${hook.id}" returned "updateShell", and the input it lowers to could not be read as a JSON value: ${errorMessage(error)}`,
           },
           capabilities,
         );
