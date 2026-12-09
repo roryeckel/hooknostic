@@ -1,4 +1,4 @@
-# Claude Code hook outputs: tool output replacement
+# Claude Code hook outputs: tool output replacement and PreCompact instructions
 
 Evidence class: **live-probe** for behaviour (which value reached the next
 model request, or what the harness did, observed by effect) and **captured**
@@ -31,6 +31,8 @@ $env:HOOKNOSTIC_CLAUDE_BIN = "<scratch>\claude-2.1.337\node_modules\@anthropic-a
 $env:HKN_PROBE_OUT = "<scratch>\out"        # default: .capture/claude-hook-outputs/captured (git-ignored)
 $env:HKN_PROBE_SCRATCH = "<scratch>\runs"   # default: the OS temp directory
 node --experimental-strip-types .capture/claude-hook-outputs/tool-output.mjs
+node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs
+node --experimental-strip-types .capture/claude-hook-outputs/precompact-pty.mjs
 node --experimental-strip-types .capture/claude-hook-outputs/promote.mjs [--fixtures]
 ```
 
@@ -97,6 +99,49 @@ is the server's content-block array.
 - Fixtures `post-tool-mcp` and `post-tool-read` (captured 2.1.337), and
   constructed expected outputs `post-tool-replace-{bash,read,mcp}`.
 
+## 2. PreCompact stdout
+
+**Question.** The hooks reference (PreCompact output) says that when a
+PreCompact hook exits 0 and doesn't block, "Claude Code uses its stdout as
+instructions for the compaction summary", cut at 10,000 characters with a
+marker (CHANGELOG 2.1.314), and that it discards a PreCompact `systemMessage`.
+The adapter rated `context.compact.before.context.add` unsupported, for want
+of a channel. Does plain stdout reach the summary, and does the JSON
+`additionalContext` other events take?
+
+**Method.** `precompact.mjs` builds a session from four headless `-p`
+exchanges (resumed), then runs `-p "/compact"` (or `/compact <text>`) with
+`--resume`, the way `.capture/claude-output/session-start.mjs` compacts.
+`precompact-pty.mjs` does the same in the interactive TUI under node-pty, for
+builds whose headless `/compact` refuses a short session. The PreCompact hook
+answers per variant with a per-run nonce; the compaction requests the
+loopback served show where it went.
+
+**Observations.**
+
+| Variant | 2.1.337 (headless and pty) | 2.1.238 (pty) |
+| --- | --- | --- |
+| plain stdout | in the compaction request, under `Additional Instructions:` | same |
+| `hookSpecificOutput.additionalContext` | absent from every request | same |
+| user `/compact <text>` and plain stdout | both, the user's text first | same |
+| stdout that parses as JSON (`{"note": …}`) | used verbatim as instructions (headless) | not run |
+| 12,058 characters of stdout | first 10,000 kept, then `[PreCompact hook [<command>] output cut: 12058 characters is over the 10000-character limit]`; the tail absent (headless) | not observed |
+
+Headless `/compact` on 2.1.238 answered "Not enough messages to compact."
+after four exchanges in every variant, hence the pty companion. PostCompact
+fired after every compaction that ran. The cut marker carries the hook's full
+command line into the compaction request (the record replaces it with
+`<command>`).
+
+**Consequences.**
+
+- `context.compact.before.context.add` is rated **`exact`**: the adapter's
+  apply step emits the joined context as plain stdout (`NativeHookResult.stdout`,
+  written raw by the Claude shim) instead of a JSON body. A block still wins,
+  with exit 2 and the reason on stderr.
+- The generated command answers once per event, so every portable hook's
+  context shares one 10,000-character budget.
+
 ## Not established
 
 - Output shapes of other built-in tools (Write, Edit, Grep, Glob, WebFetch,
@@ -104,3 +149,7 @@ is the server's content-block array.
   captured.
 - Cowork cloud sessions, where the reference says the field is ignored for
   some tools.
+- Automatic compaction (`trigger: "auto"`): only a manual `/compact` was
+  driven. The reference's PreCompact output section does not distinguish
+  the triggers.
+- The 10,000-character cut on 2.1.238, whose headless `/compact` did not run.

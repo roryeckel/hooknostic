@@ -41,6 +41,16 @@ export function applyClaude(
     .filter((e) => e.effect.kind === "notify")
     .map((e) => (e.effect as { message: string }).message);
 
+  // PreCompact reads plain stdout, on exit 0 and no block, as instructions for
+  // the compaction summary: it lands under "Additional Instructions" after the
+  // user's own /compact text. A JSON body's additionalContext never reached the
+  // compaction request (2.1.238 and 2.1.337, .capture/claude-hook-outputs).
+  // Nothing else rides along: the hooks reference says Claude discards a
+  // PreCompact systemMessage, and notify is not offered on this event.
+  if (result.event === "context.compact.before" && terminal?.kind !== "block" && context.length > 0) {
+    return Promise.resolve({ exitCode: 0, stdout: context.join("\n") });
+  }
+
   // `systemMessage` is a TOP-LEVEL field, not part of hookSpecificOutput, so the
   // response has to be assembled as a body rather than as a lone
   // hookSpecificOutput. Verified on 2.1.250: it renders as

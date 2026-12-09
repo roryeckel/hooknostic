@@ -436,6 +436,14 @@ describe("claudeAdapter capability data", () => {
     expect(live?.what).toContain("exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit");
   });
 
+  it("rates the output channels captured in .capture/claude-hook-outputs", () => {
+    const matrix = claudeAdapter().capabilities(TARGET).matrix;
+    // Plain stdout reached the compaction request on 2.1.238 and 2.1.337.
+    expect(matrix?.["context.compact.before.context.add"]?.level).toBe("exact");
+    // Replacements reach the model only in the tool's own output shape.
+    expect(matrix?.["tool.after.output.replace"]?.level).toBe("approximate");
+  });
+
   it("reports HN203 outside validated ranges", () => {
     const resolved = claudeAdapter().capabilities({ ...TARGET, version: ">=99" });
     expect(resolved.diagnostics[0]?.code).toBe("HN203");

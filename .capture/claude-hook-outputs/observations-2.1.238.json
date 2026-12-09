@@ -269,6 +269,420 @@
         },
         "exit": 0
       }
+    },
+    "precompact": {
+      "custom-and-stdout": {
+        "emitted": {
+          "stdout": "HKN-PRECOMPACT-2680d252… (23 chars)"
+        },
+        "customInstructions": "HKN-CUSTOM-2680d252",
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-2680d252",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "custom-only": {
+        "emitted": null,
+        "customInstructions": "HKN-CUSTOM-0d66219e",
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-0d66219e",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "json-context": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreCompact",
+            "additionalContext": "HKN-PRECOMPACT-69502b5e"
+          }
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "stdout-long": {
+        "emitted": {
+          "stdout": "HKN-PRECOMPACT-HEAD-2afbd2d6 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (12058 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "stdout-text": {
+        "emitted": {
+          "stdout": "HKN-PRECOMPACT-0c1ebc7c… (23 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      }
+    },
+    "precompact-pty": {
+      "custom-and-stdout": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "HKN-PRECOMPACT-6c3d5f5e"
+        },
+        "customInstructions": "HKN-CUSTOM-6c3d5f5e",
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-6c3d5f5e",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ]
+        }
+      },
+      "custom-only": {
+        "surface": "interactive pty",
+        "emitted": null,
+        "customInstructions": "HKN-CUSTOM-db74ede5",
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-db74ede5",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [],
+          "custom": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ]
+        }
+      },
+      "json-context": {
+        "surface": "interactive pty",
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreCompact",
+            "additionalContext": "HKN-PRECOMPACT-c75c930b"
+          }
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": false
+          }
+        ],
+        "found": {
+          "hook": [],
+          "custom": []
+        }
+      },
+      "stdout-text": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "HKN-PRECOMPACT-6b92b366"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": []
+        }
+      }
     }
   }
 }

@@ -34,7 +34,30 @@ const short = (value, length = 300) => {
   return text !== undefined && text.length > length ? `${text.slice(0, length)}…` : value;
 };
 
-const PROBES = ["tool-output", "precompact", "session-end"];
+// Over the cap, Claude cuts a PreCompact hook's stdout and appends a marker
+// naming the hook's command. Where the compaction request carries one, record
+// how many characters of the stdout came before it and the marker itself, the
+// command line replaced (it is the probe's scratch path).
+const cutMarker = (path, nonce) => {
+  if (!existsSync(path) || nonce === undefined) return {};
+  const head = `HKN-PRECOMPACT-HEAD-${nonce}`;
+  const texts = [];
+  const walk = (value) => {
+    if (typeof value === "string") {
+      if (value.includes(head)) texts.push(value);
+    } else if (value !== null && typeof value === "object") for (const child of Object.values(value)) walk(child);
+  };
+  walk(json(path));
+  for (const text of texts) {
+    const start = text.indexOf(head);
+    const marker = /\n*\[PreCompact hook \[[^\n]*?\] (output cut: [^\]\n]*)\]/.exec(text.slice(start));
+    if (marker !== null)
+      return { cut: { charactersKept: marker.index, marker: `[PreCompact hook [<command>] ${marker[1]}]` } };
+  }
+  return {};
+};
+
+const PROBES = ["tool-output", "precompact", "precompact-pty", "session-end"];
 const versions = new Set(PROBES.flatMap((probe) => dirs(join(root, probe))));
 for (const version of [...versions].sort()) {
   const record = { harness: "claude", version, platform: process.platform, probes: {} };
@@ -51,11 +74,14 @@ for (const version of [...versions].sort()) {
     };
   }
 
-  for (const probe of ["precompact", "session-end"]) {
+  for (const probe of ["precompact", "precompact-pty", "session-end"]) {
     const base = join(root, probe, version);
     for (const name of dirs(base)) {
       const path = join(base, name, "summary.json");
-      if (existsSync(path)) (record.probes[probe] ??= {})[name] = json(path).observation;
+      if (!existsSync(path)) continue;
+      const summary = json(path);
+      const observation = { ...summary.observation, ...cutMarker(join(base, name, "compact-requests.json"), summary.nonce) };
+      (record.probes[probe] ??= {})[name] = observation;
     }
   }
 

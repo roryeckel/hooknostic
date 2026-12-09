@@ -195,6 +195,24 @@ describe("Claude command shim stream draining", () => {
   });
 });
 
+describe("Claude command shim PreCompact instructions", () => {
+  it("writes compaction context as plain stdout, not as a JSON body", async () => {
+    // .capture/claude-hook-outputs: plain stdout reached the compaction
+    // request; a JSON additionalContext never did, so a quoted string would not.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "compact", hooks: [hook("context.compact.before", {
+         id: "keep", capabilities: { "context.compact.before.context.add": "required" },
+         async run() { return addContext("Keep the failing test names."); }
+       })] });`,
+      "fixtures/claude/2.1/pre-compact.input.json",
+      { "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("Keep the failing test names.");
+  });
+});
+
 describe("Claude command shim output discipline", () => {
   const BLOCKING_LOGGER = `import { block, definePlugin, hook } from "@hooknostic/sdk";
     export default definePlugin({ name: "noisy", hooks: [hook("tool.before", {

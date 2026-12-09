@@ -273,6 +273,37 @@ describe("applyClaude", () => {
     });
   });
 
+  it("gives PreCompact its context as plain stdout, the channel that reaches the summary", async () => {
+    const native = await applyClaude(
+      result({
+        event: "context.compact.before",
+        effects: [
+          { hookId: "a", effect: { kind: "addContext", context: "Keep the failing test names." } },
+          { hookId: "b", effect: { kind: "addContext", context: "Drop the build logs." } },
+        ],
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native).toEqual({ exitCode: 0, stdout: "Keep the failing test names.\nDrop the build logs." });
+  });
+
+  it("lets a PreCompact block win over its context", async () => {
+    const native = await applyClaude(
+      result({
+        event: "context.compact.before",
+        effects: [
+          { hookId: "a", effect: { kind: "addContext", context: "Keep the failing test names." } },
+          { hookId: "g", effect: { kind: "block", reason: "not now" } },
+        ],
+        terminatedBy: "g",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native).toEqual({ exitCode: 2, stderr: "not now" });
+  });
+
   describe("tool.after output replacement (updatedToolOutput)", () => {
     // .capture/claude-hook-outputs: Claude gives the model a replacement only
     // in the tool's own output shape and silently keeps the original otherwise.

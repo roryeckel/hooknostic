@@ -99,6 +99,7 @@ export async function runClaudeCommandShim(source: CommandPluginSource, options:
     exitCode = native.exitCode ?? 0;
     guard.decide(exitCode);
     if (native.body !== undefined) await stdout.writeReply(JSON.stringify(native.body));
+    else if (native.stdout !== undefined) await stdout.writeReply(native.stdout);
     if (native.stderr !== undefined) await guard.write(native.stderr);
     // Handler failures go to stderr on the exit-0 path. Both harnesses capture
     // it, and it must not go in the JSON body: Codex's wire schemas are

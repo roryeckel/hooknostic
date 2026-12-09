@@ -272,6 +272,11 @@ export interface NativeHookResult {
   exitCode?: number;
   /** Text for stderr, e.g. native blocking-reason channels. */
   stderr?: string;
+  /**
+   * Plain text for stdout, for a native channel that reads stdout as text
+   * rather than as a JSON body (Claude's PreCompact). Never set beside `body`.
+   */
+  stdout?: string;
 }
 
 export interface RuntimeAdapter {
