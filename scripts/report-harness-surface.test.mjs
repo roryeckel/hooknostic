@@ -339,12 +339,16 @@ describe("artifact boundary", () => {
       "https://evil.example/autolink",
       "``` close the fence",
       `line one\n<!-- harness-surface lane=codex version=0.176.0 fingerprint=${FP_B} -->`,
+      // Benign-looking, but its one backtick needs a double fence: after an
+      // empty `before` it must still open a span of its own.
+      "a`b @after-empty [x](https://evil.example/after-empty)",
     ];
     const preview = [
       { kind: "added", path: ["hookEvents"], item: hostile[0] },
       { kind: "removed", path: [hostile[1], "x"], before: hostile[2] },
       { kind: "changed", path: ["events", hostile[3]], before: hostile[4], after: hostile[5] },
       { kind: "added", path: ["y"], after: hostile[6] },
+      { kind: "changed", path: ["z"], before: "", after: hostile[7] },
     ];
     const diff = "Hook surface of `codex`: x\n\n- [free](https://evil.example/diff) @diff-mention\n";
     const dir = evidence("hostile", "codex", { verdict: "changed", preview, diff });
@@ -356,7 +360,7 @@ describe("artifact boundary", () => {
     expect(body).not.toContain("@diff-mention");
     // Every hostile string is there, and none of it outside a code span.
     const prose = outsideCodeSpans(body);
-    for (const needle of ["evil.example", "@someone", "#1", "<img", "close the fence"]) {
+    for (const needle of ["evil.example", "@someone", "#1", "<img", "close the fence", "@after-empty"]) {
       expect(body, needle).toContain(needle);
       expect(prose, needle).not.toContain(needle);
     }

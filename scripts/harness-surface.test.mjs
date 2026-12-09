@@ -373,6 +373,30 @@ describe("surface comparison", () => {
     expect(formatDiff([], { lane: "pi", version: "2.0.0", baseline: "1.0.0" })).toContain("No change.");
   });
 
+  it("never renders an empty span, which CommonMark reads as an opening delimiter", () => {
+    // No CommonMark parser is in the workspace, so the exact text is pinned.
+    // Two adjacent backticks are one backtick string of length 2, not an
+    // empty span: an opener, closed by the next double-backtick fence on the
+    // same line, which leaves that fence's content outside code. The empty
+    // string is therefore shown as `""`, the way formatPath shows an empty key.
+    expect(code("")).toBe('`""`');
+    const lineOf = (entry) =>
+      formatDiff([entry], { lane: "codex", version: "2.0.0", baseline: "1.0.0" })
+        .split("\n")
+        .find((line) => line.startsWith("- "));
+    // An empty before, then an after whose single backtick needs a double fence:
+    // the first span closes on its own, so the second opens its own.
+    expect(lineOf({ kind: "changed", path: ["x"], before: "", after: "a`b @someone" })).toBe(
+      '- `x`: `""` → ``a`b @someone``',
+    );
+    expect(lineOf({ kind: "added", path: ["hookEvents"], item: "" })).toBe('- `hookEvents` gains `""`');
+    // CommonMark strips one space from each side only when the content is not
+    // all spaces, so all-space content is not padded (it would show wider).
+    expect(code(" ")).toBe("` `");
+    expect(code("  ")).toBe("`  `");
+    expect(code(" a")).toBe("`  a `");
+  });
+
   it("bounds the rendered diff and points at the complete entries", () => {
     const entries = Array.from({ length: 400 }, (_, i) => ({
       kind: "changed",

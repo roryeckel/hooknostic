@@ -254,9 +254,11 @@ diff of any size is reported.
 No Markdown from an artifact is posted. The reporter renders the findings
 itself from the checked preview, with the same module as the step summary.
 Every package-derived string, the failure reason included, goes into a code
-span that no input can close, with line breaks escaped. A link, mention,
-issue reference, HTML or a marker in package text is therefore inert. The
-prose around it is the reporter's own. Each body stays below GitHub's
+span that no input can close, with line breaks escaped. No span is ever
+empty: two adjacent backticks would open a span rather than close one, so
+an empty string is shown as `""`. Two spans always have the reporter's own
+text between them. A link, mention, issue reference, HTML or a marker in
+package text is therefore inert. The prose around it is the reporter's own. Each body stays below GitHub's
 65,536-character limit and points to the complete entries file in the
 artifact.
 

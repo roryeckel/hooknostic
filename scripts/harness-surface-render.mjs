@@ -41,12 +41,23 @@ const LINE_BREAKING = /[\u0000-\u001f\u007f\u2028\u2029]/g;
  * characters (a newline would end the list item) become `\u` escapes, and
  * the fence is one backtick longer than the longest backtick run inside, so
  * nothing in the text can close the span.
+ *
+ * The span is never empty. Two adjacent backticks are one backtick string to
+ * CommonMark, not an empty span: an opener, which the next double-backtick
+ * fence on the line would close, leaving that fence's content outside code.
+ * The empty string is shown as `""`, the way formatPath shows an empty key.
+ *
+ * Content that begins or ends with a backtick is padded with a space, so the
+ * fence stays a run of its own; so is content that begins or ends with a
+ * space, as CommonMark strips one from each side. All-space content is not
+ * padded: CommonMark keeps it whole.
  */
 export function code(text) {
   const safe = String(text).replace(LINE_BREAKING, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  if (safe === "") return '`""`';
   const longest = Math.max(0, ...(safe.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
-  const pad = safe.startsWith("`") || safe.endsWith("`") || safe.startsWith(" ") || safe.endsWith(" ") ? " " : "";
+  const pad = /^[` ]|[` ]$/.test(safe) && !/^ +$/.test(safe) ? " " : "";
   return `${fence}${pad}${safe}${pad}${fence}`;
 }
 
