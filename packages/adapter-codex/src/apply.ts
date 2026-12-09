@@ -30,7 +30,11 @@ export const CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
  * still means block, so it is sent with a default.
  */
 function nonEmptyReason(reason: string | undefined, fallback: string): string {
-  return reason !== undefined && reason.trim() !== "" ? reason : fallback;
+  // Codex trims with Rust's str::trim, which strips the Unicode White_Space
+  // property (char::is_whitespace). JavaScript's trim() is not that set: it
+  // keeps U+0085 NEXT LINE, so a "\u0085" reason passed it and Codex still
+  // dropped the block (.capture/codex-reply-acceptance).
+  return reason !== undefined && !/^\p{White_Space}*$/u.test(reason) ? reason : fallback;
 }
 
 /**

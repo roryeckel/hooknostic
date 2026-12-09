@@ -234,8 +234,12 @@ const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "clipped"
   ["tool.before", block("not here"), "deny"],
   ["tool.before", block(""), "deny"],
   ["tool.before", block("   "), "deny"],
+  // U+0085 NEXT LINE: whitespace to Rust's trim, not to JavaScript's.
+  ["tool.before", block("\u0085"), "deny"],
   ["tool.before", ctx(PAST_BUDGET), "clipped"],
   ["prompt.before", ctx(PAST_BUDGET), "clipped"],
+  ["prompt.before", block("\u0085"), "block"],
+  ["turn.stop", { kind: "preventStop", reason: "\u0085" }, "block"],
   ["tool.before", [ctx("why"), block("")], "deny"],
   ["tool.before", { kind: "replaceInput", input: { command: "ls" } }, "rewrite"],
   ["tool.before", { kind: "updateShell", command: "ls -a" }, "rewrite"],

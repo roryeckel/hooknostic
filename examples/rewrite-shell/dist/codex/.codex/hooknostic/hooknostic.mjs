@@ -7921,7 +7921,7 @@ var NATIVE_EVENT = {
 var CODEX_DEFAULT_BLOCK_REASON = "hooknostic: blocked by a hook";
 var CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
 function nonEmptyReason(reason, fallback) {
-  return reason !== void 0 && reason.trim() !== "" ? reason : fallback;
+  return reason !== void 0 && !new RegExp("^\\p{White_Space}*$", "u").test(reason) ? reason : fallback;
 }
 function applyCodex(result, _nativeEvent, _invocation) {
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);

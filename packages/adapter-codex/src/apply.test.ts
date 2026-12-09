@@ -208,7 +208,8 @@ describe("applyCodex", () => {
     const terminal = (event: HookResult["event"], effect: HookResult["effects"][number]["effect"]) =>
       applyCodex(result({ event, effects: [{ hookId: "h", effect }], terminatedBy: "h" }), {}, INVOCATION);
 
-    it.each(["", "   ", "\n\t"])("still denies tool.before (reason %j)", async (reason) => {
+    // U+0085 and U+3000 are whitespace to Rust's trim; U+0085 is not to JavaScript's.
+    it.each(["", "   ", "\n\t", "\u0085", " \u0085 ", "　"])("still denies tool.before (reason %j)", async (reason) => {
       const native = await terminal("tool.before", { kind: "block", reason });
       expect(native.body).toEqual({
         hookSpecificOutput: {
@@ -264,6 +265,12 @@ describe("applyCodex", () => {
           reason: CODEX_DEFAULT_CONTINUE_REASON,
         });
       }
+    });
+
+    it("keeps a reason Rust's trim leaves non-empty, such as U+FEFF", async () => {
+      // JavaScript's trim() strips U+FEFF; Rust's does not, so Codex accepts it.
+      const native = await terminal("tool.before", { kind: "block", reason: "﻿" });
+      expect(native.body).toMatchObject({ hookSpecificOutput: { permissionDecisionReason: "﻿" } });
     });
 
     it("keeps a reason that has text, untrimmed", async () => {
