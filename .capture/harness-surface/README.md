@@ -36,12 +36,16 @@ node scripts/harness-surface.mjs --matrix [<lane>] [--version <version>]
 
 With `--compare`, `--verdict-out` writes the small verdict file that
 `report-surface` reads: lane, version, exit code and verdict, and for a
-comparison the baseline, the entry count and the fingerprint (a SHA-256 of
-the canonical entries). An extraction failure writes the verdict with its
-reason, one line of at most 500 characters. `--entries-out` writes the
-complete diff as structured JSON, whatever its size, for inspection only.
-`--diff-out` writes a Markdown rendering of the diff. The rendering is bounded at
-40,000 characters, and package text appears in it only inside code spans.
+comparison the baseline, the entry count, the fingerprint (a SHA-256 of
+the canonical entries) and a preview. The preview is the first findings as
+plain data: at most 50 entries and 64 KiB, each value at most 300
+characters and each path segment at most 200. An extraction failure writes
+the verdict with its reason, one line of at most 500 characters.
+`--entries-out` writes the complete diff as structured JSON, whatever its
+size, for inspection only. `--diff-out` writes a Markdown rendering of the
+diff for the step summary. The rendering is bounded at 40,000 characters,
+and package text appears in it only inside code spans
+(`scripts/harness-surface-render.mjs`).
 `--matrix` prints the lanes to check (see "Which builds are checked").
 
 No harness code runs. Packages are fetched with `npm pack` or a checked
@@ -241,11 +245,20 @@ Every lane's verdict and action also go to the step summary. The reporter
 treats the downloaded artifacts as untrusted. It reads the fingerprint from
 the verdict file, which must be under 256 KiB. It checks the lane, version
 and verdict enum, the exit code against the verdict, the fingerprint's
-form, and the rendered diff's line grammar. A malformed verdict (JSON
-`null`, say) is that lane's invalid evidence, never a crash. The reporter
-never reads the complete `surface-entries-<lane>.json`, so a diff of any
-size is reported. It caps each body below GitHub's 65,536-character limit
-and points to that file in the artifact.
+form, and each preview entry's shape: a known kind, a path of bounded
+strings, and bounded string values, with no other field. A malformed
+verdict (JSON `null`, say) is that lane's invalid evidence, never a crash.
+The reporter never reads the complete `surface-entries-<lane>.json`, so a
+diff of any size is reported.
+
+No Markdown from an artifact is posted. The reporter renders the findings
+itself from the checked preview, with the same module as the step summary.
+Every package-derived string, the failure reason included, goes into a code
+span that no input can close, with line breaks escaped. A link, mention,
+issue reference, HTML or a marker in package text is therefore inert. The
+prose around it is the reporter's own. Each body stays below GitHub's
+65,536-character limit and points to the complete entries file in the
+artifact.
 
 ## Cost (measured 2026-12-08)
 

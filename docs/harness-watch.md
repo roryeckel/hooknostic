@@ -374,7 +374,8 @@ normalization, limits and measured cost are recorded in
    extractor, and a failed extraction is attempted once more a minute later.
    For 0, 4 and 6 the extractor writes `surface-verdict-<lane>.json` itself.
    This small file holds the verdict, its exit code and, for a change, the
-   baseline, the entry count and the findings' fingerprint. A verdict left by
+   baseline, the entry count, the findings' fingerprint and a bounded
+   plain-data preview of the first findings. A verdict left by
    an earlier attempt is removed before the next one. Any other exit, or no
    verdict file, gets a failure verdict from the step. No outcome fails the
    job. The extractor's output and the verdict, which hold package-derived
@@ -393,7 +394,10 @@ normalization, limits and measured cost are recorded in
    whatever the number of lanes in the run. No match means the leg uploaded
    nothing, which counts as a missing verdict. A failed download reports
    nothing and fails that leg. The reporter
-   treats every artifact value as untrusted and checks it. Per lane it keeps
+   treats every artifact value as untrusted and checks it. It posts no
+   Markdown from the artifact: it renders the checked preview itself, with
+   every package-derived string inside a code span, so links and mentions
+   in package text stay inert. Per lane it keeps
    one `harness-watch: <lane> hook surface changed` issue, which a newer build
    comments on only when its findings' fingerprint changes. It also keeps one
    `… hook surface extraction failing` incident, for an extraction that still

@@ -715,9 +715,10 @@ jobs:
           {
             echo "### Hook surface: $LANE"
             echo
-            if [ -f "$VERDICT_FILE" ]; then cat "$VERDICT_FILE"; else echo "No verdict was written: the extraction did not finish."; fi
-            echo
-            # The diff renders package-derived text inside code spans only.
+            # The verdict file carries package-derived text, so it is not
+            # copied into this Markdown; the diff renders such text only
+            # inside code spans (harness-surface-render.mjs).
+            if [ ! -f "$VERDICT_FILE" ]; then echo "No verdict was written: the extraction did not finish."; fi
             if [ -f "$DIFF_FILE" ]; then cat "$DIFF_FILE"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 

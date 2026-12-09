@@ -13,9 +13,15 @@
 // them processed third-party package bytes. Everything the reporter needs is
 // in the small verdict file (checkVerdict), which is size-limited and checked
 // whole: the lane and version against this leg's, the verdict against its
-// enum and its exit code, the fingerprint's form. The complete entries file
-// is never read, so a diff of any size is reported. Malformed evidence is
-// this lane's invalid verdict, never a crash.
+// enum and its exit code, the fingerprint's form, and each preview entry's
+// shape. The complete entries file is never read, so a diff of any size is
+// reported. Malformed evidence is this lane's invalid verdict, never a crash.
+//
+// No Markdown from the artifact is posted. The findings are rendered here,
+// from the validated plain-data preview, by harness-surface-render.mjs:
+// every package-derived string goes into a code span no input can close, so
+// it cannot carry a link, a mention, an issue reference, HTML or a marker
+// into a bot-authored issue. The prose around it is this script's own.
 //
 // Per lane, at most one open issue of each kind:
 //   - `harness-watch: <lane> hook surface changed` -- opened for the first
@@ -33,6 +39,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { harnessLanes } from "./harness-lanes.mjs";
+import { checkPreviewEntry, code, PREVIEW_ENTRIES, renderEntries, renderFailure } from "./harness-surface-render.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -43,7 +50,6 @@ const RUN_URL = /^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/;
 const WORKFLOW_AUTHOR = /^(?:app\/)?github-actions(?:\[bot\])?$/;
 /** Below GitHub's 65,536-character limit for an issue body or a comment. */
 export const MAX_BODY_CHARS = 60_000;
-const MAX_DIFF_FILE_BYTES = 1024 * 1024;
 /** A verdict is a few hundred bytes (verdictOf); anything this large is not one. */
 export const MAX_VERDICT_BYTES = 256 * 1024;
 /** As harness-surface.mjs's MAX_REASON_CHARS: a failure reason is one line this long at most. */
@@ -66,22 +72,6 @@ export function checkLane(lane, version) {
 
 /** Where this leg's artifact is read from (see the header). */
 export const laneEvidenceDir = (evidenceDir, lane) => join(evidenceDir, `surface-${lane}`);
-
-/**
- * The rendered diff's grammar (formatDiff): anything else is refused, so an
- * artifact cannot place free Markdown, a mention or a marker in an issue.
- */
-const DIFF_LINE = [
-  /^$/,
-  /^Hook surface of `+[^`]/,
-  /^Surface extraction failed for `+[^`]/,
-  /^\*\*(?:Added|Removed|Changed)\*\* \(\d+\)$/,
-  /^- `+[^`]/,
-  /^No change\.$/,
-  /^…and \d+ more; the complete list is `surface-entries-[a-z0-9-]+\.json` in the run's `surface-[a-z0-9-]+` artifact\.$/,
-];
-export const checkDiff = (text) =>
-  !text.includes("<!--") && text.split("\n").every((line) => DIFF_LINE.some((pattern) => pattern.test(line)));
 
 function readText(file, limit) {
   if (!existsSync(file)) return { status: "absent" };
@@ -111,6 +101,11 @@ export function checkVerdict(value, lane, version) {
     if (!FINGERPRINT.test(value.fingerprint ?? "")) return "the fingerprint is not a SHA-256";
     if (!VERSION.test(value.baseline ?? "")) return "the baseline is not a version";
     if (!Number.isInteger(value.entryCount) || value.entryCount < 1) return "the entry count is not a positive integer";
+    const { preview } = value;
+    if (!Array.isArray(preview) || preview.length > Math.min(PREVIEW_ENTRIES, value.entryCount)) {
+      return "the preview is not a bounded list";
+    }
+    if (!preview.every(checkPreviewEntry)) return "a preview entry is not plain bounded data";
   }
   if (
     value.reason !== undefined &&
@@ -123,7 +118,9 @@ export function checkVerdict(value, lane, version) {
 
 /**
  * One lane's evidence from its downloaded `surface-<lane>` artifact:
- * { verdict, fingerprint?, baseline?, entryCount?, diff?, reason? }.
+ * { verdict, fingerprint?, baseline?, entryCount?, preview?, failure?,
+ * reason? }. `reason` is always this script's own text; `failure` and the
+ * preview are the package-derived parts, and are only ever rendered as code.
  * `missing` means no verdict arrived (the leg did not finish); `invalid`
  * means one arrived and failed a check. Neither is ever read as unchanged.
  */
@@ -142,19 +139,13 @@ export function readEvidence(dir, lane, version) {
   }
   const problem = checkVerdict(value, lane, version);
   if (problem !== undefined) return { verdict: "invalid", reason: problem };
-  const diffFile = readText(join(base, `surface-diff-${lane}.md`), MAX_DIFF_FILE_BYTES);
-  const diff = diffFile.status === "read" ? diffFile.text : undefined;
-  if (diff !== undefined && !checkDiff(diff)) {
-    return { verdict: "invalid", reason: "the rendered diff failed its grammar check" };
-  }
-  if (value.verdict !== "changed") return { verdict: value.verdict, diff, reason: value.reason };
-  if (diff === undefined) return { verdict: "invalid", reason: "the rendered diff is missing" };
+  if (value.verdict !== "changed") return { verdict: value.verdict, failure: value.reason };
   return {
     verdict: "changed",
     fingerprint: value.fingerprint,
     baseline: value.baseline,
     entryCount: value.entryCount,
-    diff,
+    preview: value.preview,
   };
 }
 
@@ -252,7 +243,7 @@ const INCIDENT_MARKER = (lane) => new RegExp(`^<!-- harness-surface-incident lan
 /** File, comment on or close this lane's issues for one evidence record; returns what was done. */
 export function reportLane({ lane, version, evidence, api, runUrl }) {
   const actions = [];
-  const artifactNote = `…truncated here; the complete list is \`surface-entries-${lane}.json\` in the run's \`surface-${lane}\` artifact.`;
+  const artifactNote = `…truncated here; the complete list is ${code(`surface-entries-${lane}.json`)} in the run's ${code(`surface-${lane}`)} artifact.`;
   const extracted = evidence.verdict === "unchanged" || evidence.verdict === "changed";
   const incident = api.find(incidentTitle(lane));
   if (extracted && incident !== undefined) {
@@ -261,8 +252,10 @@ export function reportLane({ lane, version, evidence, api, runUrl }) {
   }
   if (!extracted) {
     const marker = incidentMarker(lane, version);
-    const reason = evidence.reason ?? "extraction failed after its retries";
-    const detail = evidence.diff ?? "";
+    // `reason` is this script's own wording; the extractor's message is package-derived and rendered as code.
+    const reason =
+      evidence.verdict === "extraction-failure" ? "the extraction failed after its retries" : evidence.reason;
+    const detail = evidence.failure === undefined ? "" : renderFailure({ lane, version, reason: evidence.failure });
     if (incident === undefined) {
       const head = [
         `The hook surface of \`${lane}\` could not be checked at \`${version}\`: ${reason}.`,
@@ -290,6 +283,12 @@ export function reportLane({ lane, version, evidence, api, runUrl }) {
   }
   if (evidence.verdict === "unchanged") return actions.length > 0 ? actions : ["none"];
   const marker = changeMarker(lane, version, evidence.fingerprint);
+  const findings = renderEntries(evidence.preview, {
+    lane,
+    version,
+    baseline: evidence.baseline,
+    total: evidence.entryCount,
+  });
   const existing = api.find(changeTitle(lane));
   if (existing === undefined) {
     const head = [
@@ -305,9 +304,9 @@ export function reportLane({ lane, version, evidence, api, runUrl }) {
       "",
       `Run: ${runUrl}`,
     ].join("\n");
-    actions.push(`opened #${api.create(changeTitle(lane), capBody(head, evidence.diff, marker, artifactNote))}`);
+    actions.push(`opened #${api.create(changeTitle(lane), capBody(head, findings, marker, artifactNote))}`);
   } else if (lastMarker(api.workflowTexts(existing), CHANGE_MARKER(lane))?.[2] !== evidence.fingerprint) {
-    api.comment(existing, capBody(`New findings at \`${version}\`: ${runUrl}`, evidence.diff, marker, artifactNote));
+    api.comment(existing, capBody(`New findings at \`${version}\`: ${runUrl}`, findings, marker, artifactNote));
     actions.push(`commented on #${existing}`);
   } else {
     actions.push(`#${existing} already has these findings`);

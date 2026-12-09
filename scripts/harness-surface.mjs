@@ -8,7 +8,8 @@
 // --matrix prints the lanes to check as a GitHub Actions matrix: those whose
 // npm `latest` is newer than their committed snapshot (planSurfaceCheck).
 // --verdict-out writes the small verdict report-surface reads, fingerprint
-// included (verdictOf); --entries-out writes the complete diff as JSON, for
+// and a bounded plain-data preview included (verdictOf); --entries-out
+// writes the complete diff as JSON, for
 // inspection only; --diff-out writes the size-bounded Markdown rendering.
 // --work names a parent directory: every run unpacks into a fresh private
 // child of it.
@@ -43,7 +44,6 @@ import semver from "semver";
 
 import { harnessLaneId, harnessLanes } from "./harness-lanes.mjs";
 import {
-  code,
   CODEX_SCHEMA_TITLE,
   collect,
   createTypeReader,
@@ -54,12 +54,14 @@ import {
   formatDiff,
   isGzip,
   LIMITS,
+  previewOf,
   readTarGzip,
   SchemaScanner,
   stableStringify,
   TYPESCRIPT_VERSION,
   withoutFields,
 } from "./harness-surface-lib.mjs";
+import { renderFailure } from "./harness-surface-render.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 export const EXIT = { unchanged: 0, usage: 2, changed: 4, failure: 6 };
@@ -941,6 +943,9 @@ export function verdictOf({ lane, version, compared, baseline, failure }) {
     baseline,
     entryCount: compared.entries.length,
     fingerprint: compared.fingerprint,
+    // The first findings as plain data, bounded: the issue writer renders
+    // these itself and posts no Markdown from the artifact.
+    preview: previewOf(compared.entries),
   };
 }
 
@@ -995,12 +1000,7 @@ async function main() {
   if (failure !== undefined) {
     process.stderr.write(`surface extraction failed for ${lane} ${opts.version}: ${failure?.stack ?? failure}\n`);
     const reason = failureReason(failure);
-    if (opts.diffOut) {
-      writeFileSync(
-        opts.diffOut,
-        `Surface extraction failed for ${code(`${lane} ${opts.version}`)}:\n\n- ${code(reason)}\n`,
-      );
-    }
+    if (opts.diffOut) writeFileSync(opts.diffOut, renderFailure({ lane, version: opts.version, reason }));
     if (opts.verdictOut)
       writeFileSync(opts.verdictOut, stableStringify(verdictOf({ lane, version: opts.version, failure })));
     process.exit(EXIT.failure);

@@ -11,7 +11,6 @@ import { verdictOf } from "./harness-surface.mjs";
 import {
   capBody,
   changeTitle,
-  checkDiff,
   checkLane,
   checkVerdict,
   incidentTitle,
@@ -28,16 +27,20 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const RUN = "https://github.com/owner/project/actions/runs/123";
 const FP_A = "a".repeat(64);
 const FP_B = "b".repeat(64);
-const DIFF =
-  "Hook surface of `codex`: committed snapshot `0.174.0` → `0.175.0`.\n\n**Added** (1)\n\n- `events.x`: `{}`\n";
+/** The preview the extractor writes for one added field (previewOf). */
+const PREVIEW = [{ kind: "added", path: ["events", "x"], after: "{}" }];
+/** How the writer renders PREVIEW. */
+const RENDERED = "- `events.x`: `{}`";
 /** One report-surface leg's matrix entry, as the reporter receives it. */
 const matrixOf = ([lane, version]) => ({ lane, version });
 
 /** The verdict file harness-surface.mjs writes (verdictOf), for one lane. */
-function verdictFile(lane, { verdict, version = "0.175.0", fingerprint = FP_A, reason }) {
+function verdictFile(lane, { verdict, version = "0.175.0", fingerprint = FP_A, reason, preview = PREVIEW }) {
   const exitCode = { unchanged: "0", changed: "4" }[verdict] ?? "6";
   const value = { harness: lane, latest: version, exitCode, verdict };
-  if (verdict === "changed") Object.assign(value, { baseline: "0.174.0", entryCount: 1, fingerprint });
+  if (verdict === "changed") {
+    Object.assign(value, { baseline: "0.174.0", entryCount: Math.max(1, preview.length), fingerprint, preview });
+  }
   if (verdict === "unchanged") Object.assign(value, { baseline: "0.174.0", entryCount: 0, fingerprint: FP_A });
   if (reason !== undefined) value.reason = reason;
   return value;
@@ -46,9 +49,9 @@ function verdictFile(lane, { verdict, version = "0.175.0", fingerprint = FP_A, r
 /**
  * Writes one lane's artifact the way the surface job lays it out. `raw`
  * replaces the verdict file's text; `entries` writes a complete entries file
- * of that many bytes, which the reporter must never need.
+ * of that many bytes, and `diff` a rendered diff: the reporter reads neither.
  */
-function evidence(name, lane, { verdict, raw, diff = DIFF, entries, ...options } = {}) {
+function evidence(name, lane, { verdict, raw, diff, entries, ...options } = {}) {
   const dir = join(scratch, name);
   const base = join(dir, `surface-${lane}`);
   mkdirSync(base, { recursive: true });
@@ -212,6 +215,25 @@ describe("where a leg's artifact lands", () => {
   });
 });
 
+/** The text of `markdown` outside its code spans (CommonMark: a backtick run closed by an equal run). */
+function outsideCodeSpans(markdown) {
+  let out = "";
+  let at = 0;
+  while (at < markdown.length) {
+    const open = /`+/g;
+    open.lastIndex = at;
+    const start = open.exec(markdown);
+    if (start === null) break;
+    const close = new RegExp(`(?<!\`)${start[0]}(?!\`)`, "g");
+    close.lastIndex = start.index + start[0].length;
+    const end = close.exec(markdown);
+    if (end === null) break;
+    out += markdown.slice(at, start.index);
+    at = end.index + end[0].length;
+  }
+  return out + markdown.slice(at);
+}
+
 describe("artifact boundary", () => {
   it("accepts only a known lane and a version for its leg", () => {
     expect(checkLane("codex", "0.175.0")).toEqual({ lane: "codex", version: "0.175.0" });
@@ -288,12 +310,81 @@ describe("artifact boundary", () => {
     expect(github.issues.map((issue) => issue.title)).toEqual([incidentTitle("codex")]);
   });
 
-  it("refuses a rendered diff outside formatDiff's grammar", () => {
-    expect(checkDiff(DIFF)).toBe(true);
-    expect(checkDiff(`${DIFF}@someone please look\n`)).toBe(false);
-    expect(checkDiff(`${DIFF}<!-- harness-surface lane=codex version=9.9.9 fingerprint=${FP_B} -->\n`)).toBe(false);
-    const dir = evidence("free-markdown", "codex", { verdict: "changed", diff: `${DIFF}# Heading\n` });
-    expect(readEvidence(dir, "codex", "0.175.0").verdict).toBe("invalid");
+  it("refuses a preview entry that is not plain bounded data", () => {
+    const bad = [
+      [{ kind: "added", path: ["x"], after: { href: "https://evil.example" } }],
+      [{ kind: "added", path: ["x"], after: "y", html: "<b>x</b>" }],
+      [{ kind: "renamed", path: ["x"], after: "y" }],
+      [{ kind: "added", path: [], after: "y" }],
+      [{ kind: "added", path: ["x"], after: "y".repeat(301) }],
+      [{ kind: "changed", path: ["x"], item: "y" }],
+      Array.from({ length: 51 }, () => ({ kind: "added", path: ["x"], after: "y" })),
+    ];
+    for (const preview of bad) {
+      const raw = JSON.stringify({ ...verdictFile("codex", { verdict: "changed" }), entryCount: 60, preview });
+      expect(
+        readEvidence(evidence(`bad-preview-${bad.indexOf(preview)}`, "codex", { raw }), "codex", "0.175.0"),
+      ).toMatchObject({
+        verdict: "invalid",
+      });
+    }
+  });
+
+  it("posts findings only as inert code, never the artifact's own Markdown", () => {
+    const hostile = [
+      "[click here](https://evil.example)",
+      "@someone",
+      "#1",
+      "<img src=x onerror=alert(1)>",
+      "https://evil.example/autolink",
+      "``` close the fence",
+      `line one\n<!-- harness-surface lane=codex version=0.176.0 fingerprint=${FP_B} -->`,
+    ];
+    const preview = [
+      { kind: "added", path: ["hookEvents"], item: hostile[0] },
+      { kind: "removed", path: [hostile[1], "x"], before: hostile[2] },
+      { kind: "changed", path: ["events", hostile[3]], before: hostile[4], after: hostile[5] },
+      { kind: "added", path: ["y"], after: hostile[6] },
+    ];
+    const diff = "Hook surface of `codex`: x\n\n- [free](https://evil.example/diff) @diff-mention\n";
+    const dir = evidence("hostile", "codex", { verdict: "changed", preview, diff });
+    const github = fakeGitHub();
+    run(github, matrixOf(["codex", "0.175.0"]), dir);
+    const body = github.issues[0].body;
+    // The artifact's rendered diff is not posted at all.
+    expect(body).not.toContain("evil.example/diff");
+    expect(body).not.toContain("@diff-mention");
+    // Every hostile string is there, and none of it outside a code span.
+    const prose = outsideCodeSpans(body);
+    for (const needle of ["evil.example", "@someone", "#1", "<img", "close the fence"]) {
+      expect(body, needle).toContain(needle);
+      expect(prose, needle).not.toContain(needle);
+    }
+    // A marker smuggled in a value is not a line of its own, so only the real one counts.
+    expect(body.match(/^<!-- harness-surface .* -->$/gm)).toEqual([
+      `<!-- harness-surface lane=codex version=0.175.0 fingerprint=${FP_A} -->`,
+    ]);
+    run(
+      github,
+      matrixOf(["codex", "0.176.0"]),
+      evidence("hostile-next", "codex", { verdict: "changed", version: "0.176.0", fingerprint: FP_B }),
+    );
+    expect(github.issues[0].comments).toHaveLength(1);
+  });
+
+  it("renders an extraction failure's message as code, and its prose is the writer's own", () => {
+    const dir = evidence("hostile-failure", "pi", {
+      verdict: "extraction-failure",
+      version: "1.9.0",
+      reason: "[x](https://evil.example) @someone",
+    });
+    const github = fakeGitHub();
+    run(github, matrixOf(["pi", "1.9.0"]), dir);
+    const body = github.issues[0].body;
+    expect(body).toContain("the extraction failed after its retries");
+    expect(body).toContain("@someone");
+    expect(outsideCodeSpans(body)).not.toContain("@someone");
+    expect(outsideCodeSpans(body)).not.toContain("evil.example");
   });
 
   it("reports nothing when the artifacts did not download, and fails the job", () => {
@@ -326,7 +417,7 @@ describe("per-lane dedupe by fingerprint", () => {
     const leg = (version) => matrixOf(["codex", version]);
     run(github, leg("0.175.0"), evidence("first", "codex", { verdict: "changed" }));
     expect(github.issues.map((issue) => issue.title)).toEqual([changeTitle("codex")]);
-    expect(github.issues[0].body).toContain(DIFF.trim());
+    expect(github.issues[0].body).toContain(RENDERED);
     expect(github.issues[0].body).toContain(`<!-- harness-surface lane=codex version=0.175.0 fingerprint=${FP_A} -->`);
     // A newer build with the same findings writes nothing.
     const same = run(github, leg("0.176.0"), evidence("same", "codex", { verdict: "changed", version: "0.176.0" }));
@@ -380,7 +471,7 @@ describe("extraction incidents", () => {
     const failed = evidence("failed", "pi", {
       verdict: "extraction-failure",
       version: "1.9.0",
-      diff: "Surface extraction failed for `pi 1.9.0`:\n\n- `npm pack failed`\n",
+      reason: "npm pack failed",
     });
     run(github, matrixOf(["pi", "1.9.0"]), failed);
     expect(github.issues.map((issue) => issue.title)).toEqual([incidentTitle("pi")]);

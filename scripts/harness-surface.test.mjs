@@ -3,6 +3,7 @@
 // rendering, which lanes are checked, the CLI's exit contract, and the
 // committed snapshots' shape. Archive handling is in
 // harness-surface-archive.test.mjs. Nothing here touches the network.
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,8 +40,17 @@ import {
   formatDiff,
   formatPath,
   MAX_DIFF_CHARS,
+  previewOf,
   stableStringify,
 } from "./harness-surface-lib.mjs";
+import {
+  checkPreviewEntry,
+  MAX_SEGMENT_CHARS,
+  MAX_SEGMENTS,
+  MAX_TEXT_CHARS,
+  PREVIEW_BYTES,
+  PREVIEW_ENTRIES,
+} from "./harness-surface-render.mjs";
 
 const SAMPLES = fileURLToPath(new URL("../.capture/harness-surface/samples/", import.meta.url));
 const SCRIPT = fileURLToPath(new URL("./harness-surface.mjs", import.meta.url));
@@ -376,6 +386,30 @@ describe("surface comparison", () => {
       /…and \d+ more; the complete list is `surface-entries-codex\.json` in the run's `surface-codex` artifact\./,
     );
     expect(text).not.toContain("full diff");
+  });
+
+  it("previews findings as bounded plain data the issue writer accepts", () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ kind: "added", path: ["events", `e${i}`], after: { x: i } }));
+    const preview = previewOf(many);
+    expect(preview).toHaveLength(PREVIEW_ENTRIES);
+    expect(preview[0]).toEqual({ kind: "added", path: ["events", "e0"], after: '{"x":0}' });
+    // Long values and segments are cut; huge entries stop at the byte budget.
+    const huge = Array.from({ length: 50 }, (_, i) => ({
+      kind: "changed",
+      path: Array.from({ length: 40 }, () => "s".repeat(500)),
+      before: "b".repeat(1000),
+      after: { big: "a".repeat(1000), i },
+    }));
+    const bounded = previewOf(huge);
+    expect(bounded.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(PREVIEW_BYTES);
+    expect(bounded[0].path).toHaveLength(MAX_SEGMENTS);
+    expect([...bounded[0].path[0]]).toHaveLength(MAX_SEGMENT_CHARS);
+    expect(bounded[0].before.endsWith("…")).toBe(true);
+    for (const entry of [...preview, ...bounded]) expect(checkPreviewEntry(entry), JSON.stringify(entry)).toBe(true);
+    const item = previewOf([{ kind: "removed", path: ["hookEvents"], item: "x".repeat(400) }])[0];
+    expect([...item.item]).toHaveLength(MAX_TEXT_CHARS);
+    expect(checkPreviewEntry(item)).toBe(true);
   });
 
   it("fingerprints findings, not the versions they were found at", () => {

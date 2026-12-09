@@ -23,6 +23,19 @@ import { createGunzip } from "node:zlib";
 
 import ts from "typescript";
 
+import {
+  MAX_DIFF_CHARS,
+  MAX_SEGMENT_CHARS,
+  MAX_SEGMENTS,
+  MAX_TEXT_CHARS,
+  PREVIEW_BYTES,
+  PREVIEW_ENTRIES,
+  renderEntries,
+  truncate,
+} from "./harness-surface-render.mjs";
+
+export { code, formatPath, MAX_DIFF_CHARS } from "./harness-surface-render.mjs";
+
 // ---------------------------------------------------------------------------
 // Canonical JSON
 // ---------------------------------------------------------------------------
@@ -932,93 +945,47 @@ export function diffSurface(before, after, path = []) {
   return sortKey(before) === sortKey(after) ? [] : [{ kind: "changed", path, before, after }];
 }
 
-/** `events.PreToolUse.input` / `hooks["tool.execute.before"]` */
-export function formatPath(path) {
-  return path
-    .map((key, index) =>
-      /^[A-Za-z_$][\w$]*$/.test(key) ? (index === 0 ? key : `.${key}`) : `[${JSON.stringify(key)}]`,
-    )
-    .join("");
-}
-
-/** C0 controls, DEL, and the two Unicode line separators: each would break a Markdown line. */
-// eslint-disable-next-line no-control-regex
-const LINE_BREAKING = /[\u0000-\u001f\u007f\u2028\u2029]/g;
-
-/**
- * Inline code for text that comes from a third-party package. Control
- * characters (a newline would end the list item) become `\u` escapes, and
- * the fence is one backtick longer than the longest backtick run inside, so
- * nothing in the text can close the span: inside it, Markdown, HTML,
- * mentions and issue references are inert.
- */
-export function code(text) {
-  const safe = String(text).replace(LINE_BREAKING, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-  const longest = Math.max(0, ...(safe.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(longest + 1);
-  const pad = safe.startsWith("`") || safe.endsWith("`") || safe.startsWith(" ") || safe.endsWith(" ") ? " " : "";
-  return `${fence}${pad}${safe}${pad}${fence}`;
-}
-
-const MAX_VALUE_TEXT = 300;
-/** The rendered diff's size budget, well under GitHub's 65,536-character issue body. */
-export const MAX_DIFF_CHARS = 40_000;
-
-function valueText(value) {
-  const text = typeof value === "string" ? value : JSON.stringify(canonicalize(value));
-  const points = [...text];
-  return points.length > MAX_VALUE_TEXT ? `${points.slice(0, MAX_VALUE_TEXT).join("")}…` : text;
-}
-
 /** A stable identity for a set of findings: the same diff from two builds has one fingerprint. */
 export const fingerprintOf = (entries) => createHash("sha256").update(stableStringify(entries)).digest("hex");
 
+const valueText = (value) =>
+  truncate(typeof value === "string" ? value : JSON.stringify(canonicalize(value)), MAX_TEXT_CHARS);
+
+/** One diff entry as a plain-data preview entry: values as bounded text, path segments bounded. */
+function previewEntry(entry) {
+  const preview = {
+    kind: entry.kind,
+    path: entry.path.slice(0, MAX_SEGMENTS).map((segment) => truncate(segment, MAX_SEGMENT_CHARS)),
+  };
+  if (entry.item !== undefined) preview.item = truncate(entry.item, MAX_TEXT_CHARS);
+  if (entry.before !== undefined) preview.before = valueText(entry.before);
+  if (entry.after !== undefined) preview.after = valueText(entry.after);
+  return preview;
+}
+
 /**
- * Markdown report of a diff, grouped as added / removed / changed, within
- * `maxChars`. Entries past the budget are counted and left to the complete
- * structured list, `surface-entries-<lane>.json`, in the same artifact.
+ * The first diff entries as preview entries (harness-surface-render.mjs),
+ * at most `limit` of them and, when `maxBytes` is given, at most that many
+ * bytes serialized. This is the only form in which findings reach the issue
+ * writer.
+ */
+export function previewOf(entries, limit = PREVIEW_ENTRIES, maxBytes = PREVIEW_BYTES) {
+  const out = [];
+  let bytes = 2;
+  for (const entry of entries.slice(0, limit)) {
+    const preview = previewEntry(entry);
+    bytes += Buffer.byteLength(JSON.stringify(preview)) + 1;
+    if (bytes > maxBytes) break;
+    out.push(preview);
+  }
+  return out;
+}
+
+/**
+ * Markdown report of a diff (the step summary's), within `maxChars`.
+ * Entries past the budget are counted and left to the complete structured
+ * list, `surface-entries-<lane>.json`, in the same artifact.
  */
 export function formatDiff(entries, { lane, version, baseline }, maxChars = MAX_DIFF_CHARS) {
-  const lines = [`Hook surface of ${code(lane)}: committed snapshot ${code(baseline)} → ${code(version)}.`, ""];
-  if (entries.length === 0) {
-    lines.push("No change.");
-    return `${lines.join("\n")}\n`;
-  }
-  const describeEntry = (entry) => {
-    const where = code(formatPath(entry.path));
-    if (entry.item !== undefined) return `- ${where} ${entry.kind === "added" ? "gains" : "loses"} ${code(entry.item)}`;
-    if (entry.kind === "added") return `- ${where}: ${code(valueText(entry.after))}`;
-    if (entry.kind === "removed") return `- ${where} (was ${code(valueText(entry.before))})`;
-    return `- ${where}: ${code(valueText(entry.before))} → ${code(valueText(entry.after))}`;
-  };
-  const tail = (left) =>
-    `…and ${left} more; the complete list is \`surface-entries-${lane}.json\` in the run's \`surface-${lane}\` artifact.`;
-  let length = lines.join("\n").length;
-  let shown = 0;
-  let full = false;
-  for (const [kind, title] of [
-    ["added", "Added"],
-    ["removed", "Removed"],
-    ["changed", "Changed"],
-  ]) {
-    const group = entries.filter((entry) => entry.kind === kind);
-    if (group.length === 0 || full) continue;
-    const heading = [`**${title}** (${group.length})`, ""];
-    length += heading.join("\n").length + 2;
-    lines.push(...heading);
-    for (const entry of group) {
-      const line = describeEntry(entry);
-      // Leave room for the closing count line.
-      if (length + line.length + 1 > maxChars - 200) {
-        full = true;
-        break;
-      }
-      lines.push(line);
-      length += line.length + 1;
-      shown += 1;
-    }
-    lines.push("");
-  }
-  if (shown < entries.length) lines.push(tail(entries.length - shown), "");
-  return `${lines.join("\n").trimEnd()}\n`;
+  return renderEntries(entries.map(previewEntry), { lane, version, baseline, total: entries.length }, maxChars);
 }

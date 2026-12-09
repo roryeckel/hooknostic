@@ -244,6 +244,9 @@ describe("harness-watch workflow structure", () => {
     // Package-derived output never reaches workflow-command processing unguarded.
     expect(extract).toContain('>> "surface-log-$LANE.txt" 2>&1');
     expect(extract).toContain('echo "::stop-commands::$STOP"');
+    // The verdict carries package-derived text: it is never copied into Markdown.
+    const publish = surface.slice(surface.indexOf("name: Publish the surface verdict"));
+    expect(publish.slice(0, publish.indexOf("- name:", 10))).not.toMatch(/cat "\$VERDICT_FILE"/);
     expect(surface).toContain("surface-entries-${{ matrix.harness }}.json");
     expect(surface).toContain("surface-log-${{ matrix.harness }}.txt");
     // A changed surface or a failed extraction must not hold a record PR or a merge.
