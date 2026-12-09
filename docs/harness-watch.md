@@ -201,10 +201,10 @@ read as text and never executed. Artifact reads and job re-runs use the job's
 permission; the PAT needs no additional permissions. It processes the detected
 lanes serially:
 
-1. Require this run's matching successful playback outcome. For non-patch
-   jumps or forced drift, require a matching `clean` drift artifact with exit
-   code 0. Missing, inconclusive, failed, or mismatched evidence holds the PR.
-   A supplied non-clean drift verdict also holds a patch update.
+1. Require this run's matching successful playback outcome and a matching
+   `clean` drift artifact with exit code 0, whatever the jump: drift runs for
+   every lane whose playback completed, patch jumps included. Missing,
+   inconclusive, failed, or mismatched evidence holds the PR.
 2. Find the matching open, non-draft, same-repository `harness-watch/<harness>`
    PR with the generated title and `master` base. Compare its complete diff:
    exactly the lane's profile and `docs/harness-support.md` may change. The
@@ -254,13 +254,18 @@ or resolve drift issues such as unsupported major releases automatically.
 
 ## The drift lane, in detail
 
-Gate (per harness): playback failure, a non-`patch` jump, or a `force_llm`
-dispatch. `drift` runs with `contents: read` only — it posts nothing and
+Gate (per harness): every lane whose playback completed, patch jumps
+included, and any rehearsal or `force_llm` dispatch; the free playback
+transport unless `force_llm`. A patch build can change a native payload as
+much as any other. Copilot added tool call ids to its tool events in 1.0.106, a
+patch release, and the earlier gate (a playback failure or a non-patch jump)
+never compared that build's payloads. A clean verdict is now part of every
+record PR's merge evidence (step 1 above). `drift` runs with `contents: read` only — it posts nothing and
 executes third-party harness code; `publish-verdict` owns every write. The
 job's steps:
 
-1. Gate on the verify outcome artifact (`pass==false || jump != 'patch' ||
-   inputs.force_llm == 'true'`).
+1. Gate on the verify outcome artifact: run when it exists (pass or failure),
+   or for a `dry_run` or `force_llm` dispatch.
 2. Bundle the workspace on the runner, install the pinned LiteLLM dependency
    before injecting its upstream key, then start the installed harness inside
    `node:<playback version>-bookworm` (from `.github/node/playback/.node-version`).

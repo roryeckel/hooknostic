@@ -48,6 +48,21 @@ describe("harness-watch workflow structure", () => {
     );
   });
 
+  // A patch build can change a native payload as much as any other: Copilot
+  // added tool call ids in 1.0.106, a patch release, and the watch, which ran
+  // drift only for a failed playback or a non-patch jump, never compared it.
+  // Free playback drift now runs for every lane whose playback completed; only
+  // a lane whose verify leg never finished is skipped, and only force_llm
+  // switches to the paid transport.
+  it("runs free playback drift on every completed playback, patch jumps included", () => {
+    const gate = jobSource("drift").split("- name: Gate on drift relevance")[1].split("- uses:")[0];
+    expect(gate).not.toContain("matrix.jump");
+    expect(gate).toMatch(/elif \[ "\$OUTCOME" != "none" \]; then\n(?:\s*#.*\n)*\s*RUN=true\n/);
+    expect(jobSource("drift")).toContain(
+      'if [ "${{ inputs.force_llm }}" = "true" ]; then TRANSPORT=llm; else TRANSPORT=playback; fi',
+    );
+  });
+
   it("detect has no self-referencing env on the detect step", () => {
     const detect = jobSource("detect");
     // The bug: an env block under the step setting COUNT from
@@ -364,7 +379,8 @@ describe("harness-watch workflow structure", () => {
     expect(merge).toContain("GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}");
     expect(merge).toContain("pattern: watch-outcome-*");
     expect(merge).toContain("pattern: drift-verdict-*");
-    expect(merge).toContain("WATCH_FORCE_DRIFT: ${{ inputs.force_llm }}");
+    // Every jump now needs clean drift evidence, so no force flag reaches it.
+    expect(merge).not.toContain("WATCH_FORCE_DRIFT");
     expect(merge).toContain("node scripts/merge-harness-watch.mjs watch-evidence");
   });
 

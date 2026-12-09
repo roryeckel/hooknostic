@@ -570,10 +570,12 @@ jobs:
 
   drift:
     needs: [detect, verify]
-    # Capture-compare on a real harness session. Gate (issue #1 §7): playback
-    # failure, a non-patch jump, or an explicit force_llm dispatch. Runs after
-    # a failed verify leg too — capture-compare is exactly the diagnostic a
-    # playback failure calls for.
+    # Capture-compare on a real harness session. Gate: every lane whose
+    # playback completed, patch jumps included, and any rehearsal or force_llm
+    # dispatch; the playback transport (free, loopback) unless force_llm. Runs
+    # after a failed verify leg too — capture-compare is exactly the diagnostic
+    # a playback failure calls for. A non-clean verdict holds the record PR
+    # (scripts/merge-harness-watch.mjs) and publish-verdict reports it.
     if: ${{ always() && needs.detect.result == 'success' && needs.detect.outputs.count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -600,6 +602,9 @@ jobs:
         run: |
           # No outcome artifact → verify leg never completed; drift would be
           # noise. Explicit rehearsals and force_llm always run the lane.
+          # Otherwise every completed playback runs it, whatever the jump: a
+          # patch build can change a native payload too (Copilot added tool
+          # call ids in 1.0.106), and only drift compares payloads.
           # A failed digest check can leave extracted files behind.
           OUTCOME=none
           if [ "${{ steps.artifact.outcome }}" = "success" ] && [ -f "watch-outcome-${{ matrix.harness }}.json" ]; then
@@ -609,10 +614,10 @@ jobs:
           if [ "${{ inputs.force_llm }}" = "true" ] || [ "${{ inputs.dry_run }}" = "true" ]; then
             RUN=true
           elif [ "$OUTCOME" != "none" ]; then
-            if [ "$OUTCOME" != "pass" ] || [ "${{ matrix.jump }}" != "patch" ]; then RUN=true; fi
+            RUN=true
           fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
-          echo "drift gate: run=$RUN (outcome=$OUTCOME, jump=${{ matrix.jump }}, force_llm=${{ inputs.force_llm }})"
+          echo "drift gate: run=$RUN (outcome=$OUTCOME, force_llm=${{ inputs.force_llm }})"
 
       - uses: actions/checkout@v7
         if: steps.gate.outputs.run == 'true'
@@ -899,8 +904,9 @@ jobs:
         shell: bash
         run: |
           if [ "${{ steps.verdict.outcome }}" != "success" ] || [ ! -f "drift-verdict-${{ matrix.harness }}.json" ]; then
-            # The drift leg gated itself off (patch jump + pass + no force_llm)
-            # or never ran; nothing to publish for this harness.
+            # The drift leg gated itself off (its verify leg never completed)
+            # or failed before writing a verdict; nothing to publish for this
+            # harness, and the merge coordinator holds its PR without one.
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -1042,7 +1048,6 @@ jobs:
       WATCH_JOB_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       WATCH_MATRIX: ${{ needs.detect.outputs.matrix }}
-      WATCH_FORCE_DRIFT: ${{ inputs.force_llm }}
     steps:
       - uses: actions/checkout@v7
         with:
