@@ -202,7 +202,8 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
       codex: "loopback playback cannot deterministically fill Codex's context window",
       copilot:
         "loopback playback cannot deterministically fill Copilot's context window; a manual interactive /compact probe captured preCompact",
-      opencode: "loopback playback cannot deterministically fill OpenCode's context window",
+      opencode:
+        "loopback playback cannot deterministically fill OpenCode's context window, so automatic compaction (background by default from v2 2.3.1, by upstream's notes) is not driven; v2's lifecycle drive covers only compaction requested through the API",
       pi: "loopback playback cannot deterministically fill pi's context window (the compaction cells are live-verified: .capture/pi compact-cancel/compact-run probes)",
     },
   },

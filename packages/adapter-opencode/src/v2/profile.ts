@@ -480,7 +480,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "permission.request.correlation.toolCallId": {
         level: "exact",
         rationale:
-          "the evaluation's source.id. For a call inside a Code Mode program that is the program's id (the outer execute call's), not the inner call's: from 2.3.1 it matches the outer execute's tool.before.correlation.toolCallId and no inner call's; up to 2.3.0 every inner call carried that id too.",
+          "the evaluation's source.id. For a call inside a Code Mode program that is the program's id: it joins to the outer execute call's tool.before.correlation.toolCallId, not to a unique inner call. From 2.3.1 it matches no inner call's id; up to 2.3.0 every inner call carried that id too, so it matched them all. The evaluation's action names the inner tool, but which inner call asked must not be inferred from it: nothing in the evaluation tells two concurrent calls of one tool apart.",
       },
       "agent.stop.agent.id": {
         level: "exact",
@@ -635,17 +635,17 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "context.compact.before.observe": {
         level: "exact",
         rationale:
-          "Via the captured compaction callback before summary generation. Manual compaction through the API, captured on 2.0.17 and again on 2.4.6, where the request is queued and runs as an execution of its own. Automatic compaction, which upstream's 2.3.1 release runs in the background by default (compaction.background), was not driven: the free lane cannot fill a context deterministically.",
+          "Exact on the manual route, the one verified: via the compaction callback before summary generation, for compaction requested through the API (captured on 2.0.17 and again on 2.4.6, where the request is queued and runs as an execution of its own). Automatic compaction, which upstream's 2.3.1 release runs in the background by default (compaction.background), was not driven and is inconclusive: the free lane cannot fill a context deterministically, and no live capture of it exists.",
       },
       "context.compact.before.context.add": {
         level: "exact",
         rationale:
-          "Added system text reaches the summary request and compaction completes successfully (manual compaction, 2.0.17 and 2.4.6; see context.compact.before.observe).",
+          "Exact on the manual route only: added system text reaches the summary request and compaction completes successfully (compaction requested through the API, 2.0.17 and 2.4.6). Automatic background compaction is inconclusive (see context.compact.before.observe).",
       },
       "context.compact.after.observe": {
         level: "emulated",
         rationale:
-          "Via session.compaction.ended on the event subscription after a successful summary, for sessions of the plugin's location; failures are excluded. Once while a reloaded plugin's old instance still runs, by the same rule as turn.stop.observe (unit-tested; not captured during a reload).",
+          "Via session.compaction.ended on the event subscription after a successful summary, for sessions of the plugin's location; failures are excluded. Verified for compaction requested through the API; automatic background compaction is inconclusive (see context.compact.before.observe). Once while a reloaded plugin's old instance still runs, by the same rule as turn.stop.observe (unit-tested; not captured during a reload).",
       },
       "permission.request.observe": {
         level: "approximate",
