@@ -404,7 +404,7 @@ export async function setupOpenCodeV2(
     }
     // Anything that would stop the write, a hook having put another input in
     // the slot included, is an internal error before anything is changed.
-    if (application.input !== undefined) writeRewrite(handedInput, native.input, application.input);
+    if (application.input !== undefined) writeRewrite(handedInput, () => native.input, application.input);
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

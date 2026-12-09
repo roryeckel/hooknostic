@@ -244,7 +244,7 @@ export function createHooknosticHooks(
       // reassigning output.args is ignored, and the original call runs).
       // Anything that would stop the write, a hook having put other args in
       // the slot included, is an internal error before anything is changed.
-      writeRewrite(handedArgs, output["args"], application.mutations.args);
+      writeRewrite(handedArgs, () => output["args"], application.mutations.args);
     }
     if (application.mutations?.output !== undefined) {
       output["output"] = application.mutations.output;

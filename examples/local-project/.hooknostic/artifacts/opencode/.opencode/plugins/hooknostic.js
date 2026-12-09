@@ -7877,13 +7877,14 @@ function validateOpenCodeRewrite(effect, input) {
   }
   return validateOpenCodeEffect(effect);
 }
-function writeRewrite(entry, current, replacement) {
+function writeRewrite(entry, readSlot, replacement) {
+  const snapshot = structuredClone(replacement);
+  const current = readSlot();
   if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
-  if (!isPlainRecord(entry) || !isPlainRecord(replacement))
+  if (!isPlainRecord(entry) || !isPlainRecord(snapshot))
     throw new Error("the rewritten tool input could not be written in place");
   if (!Object.isExtensible(entry) || Reflect.ownKeys(entry).some((key) => Object.getOwnPropertyDescriptor(entry, key)?.configurable !== true))
     throw new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
-  const snapshot = structuredClone(replacement);
   for (const key of Object.keys(entry)) delete entry[key];
   Object.defineProperties(entry, Object.getOwnPropertyDescriptors(snapshot));
 }
@@ -7963,7 +7964,7 @@ function createHooknosticHooks(plugin, options, pluginInput) {
     });
     const application = planOpenCodeApplication(result);
     if (application.mutations?.args !== void 0) {
-      writeRewrite(handedArgs, output["args"], application.mutations.args);
+      writeRewrite(handedArgs, () => output["args"], application.mutations.args);
     }
     if (application.mutations?.output !== void 0) {
       output["output"] = application.mutations.output;

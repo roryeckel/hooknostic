@@ -46,28 +46,37 @@ export function validateOpenCodeDispatchEffect(effect: Effect, event: HookEvent)
 
 /**
  * Write a validated replacement into the tool input the host handed the
- * callback (`entry`), in place. Everything that could stop the write is
- * checked before anything is deleted, so a failure throws, for the callback's
- * guard to report as an internal error, and leaves the input whole:
+ * callback (`entry`), in place. A failure throws, for the callback's guard to
+ * report as an internal error, and leaves the input whole.
  *
- * - the slot must still hold `entry` (`current`, read by the caller): a hook
- *   that put another object there through event.raw would have the rewrite
- *   written where the host does not look (v1 runs the object it handed over,
- *   verified on 1.18.18);
+ * Hook code can still run here: copying the replacement reads its properties,
+ * so a getter a later hook added to it runs, and so does one put on the slot,
+ * which `readSlot` reads. Both happen first. Only then is everything that
+ * could stop the write checked, and the write follows at once, with nothing in
+ * between that can run code: `entry` is an ordinary object (the decoder cloned
+ * it, which a proxy fails), whose prototype, extensibility and descriptors are
+ * read without calling into it, the snapshot is the shim's own copy, and
+ * deleting and defining data properties call no getter or setter. The checks:
+ *
+ * - the slot must still hold `entry`: a hook that put another object there
+ *   through event.raw would have the rewrite written where the host does not
+ *   look (v1 runs the object it handed over, verified on 1.18.18);
+ * - `entry` and the snapshot must be plain objects;
  * - every own key of `entry` must be deletable, and it must take new keys.
  */
-export function writeRewrite(entry: unknown, current: unknown, replacement: unknown): void {
+export function writeRewrite(entry: unknown, readSlot: () => unknown, replacement: unknown): void {
+  // A copy of its own, so neither a replacement that shares objects with the
+  // input nor a later change to it can reach the write.
+  const snapshot: unknown = structuredClone(replacement);
+  const current = readSlot();
   if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
-  if (!isPlainRecord(entry) || !isPlainRecord(replacement))
+  if (!isPlainRecord(entry) || !isPlainRecord(snapshot))
     throw new Error("the rewritten tool input could not be written in place");
   if (
     !Object.isExtensible(entry) ||
     Reflect.ownKeys(entry).some((key) => Object.getOwnPropertyDescriptor(entry, key)?.configurable !== true)
   )
     throw new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
-  // Cloned before the input is cleared, so a replacement that shares objects
-  // with it cannot be erased by the write.
-  const snapshot = structuredClone(replacement);
   for (const key of Object.keys(entry)) delete entry[key];
   // Data properties, so an inherited setter (notably __proto__) is never called.
   Object.defineProperties(entry, Object.getOwnPropertyDescriptors(snapshot));

@@ -325,8 +325,12 @@ describe("v2 captured boundary", () => {
       options: {
         blocks?: (input: unknown) => boolean;
         onHookError?: "continue" | "block";
-        /** Run by the guard once it has looked: may change the host's input slot, and block. */
-        later?: (holder: Record<string, unknown>) => ReturnType<typeof block> | undefined;
+        /**
+         * Run by the guard once it has looked: may change the host's input slot
+         * (`holder.input`) or the input the hooks now see (the accepted
+         * rewrite), and block.
+         */
+        later?: (holder: Record<string, unknown>, seen: unknown) => ReturnType<typeof block> | undefined;
       } = {},
     ) {
       const seen: unknown[] = [];
@@ -350,7 +354,10 @@ describe("v2 captured boundary", () => {
                 capabilities: { "tool.before.block": "required" },
                 run(event) {
                   seen.push(structuredClone(event.tool.input));
-                  const effect = options.later?.((event.raw as { event: Record<string, unknown> }).event);
+                  const effect = options.later?.(
+                    (event.raw as { event: Record<string, unknown> }).event,
+                    event.tool.input,
+                  );
                   if (effect !== undefined) return effect;
                   return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
                 },
@@ -487,6 +494,46 @@ describe("v2 captured boundary", () => {
         ),
       ).toHaveLength(1);
     });
+
+    // Copying the accepted rewrite reads its properties, so a getter a later
+    // hook added to it runs during the write. Whatever it does to the input,
+    // the checks come after the copy and right before the write, so the input
+    // is left whole and the change reported.
+    it.each([
+      [
+        "makes the input take no new keys",
+        (holder: Record<string, unknown>): void => void Object.preventExtensions(holder.input as object),
+        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
+        { command: "echo original" },
+      ],
+      [
+        "gives the input a key that cannot be removed",
+        (holder: Record<string, unknown>): void =>
+          void Object.defineProperty(holder.input as object, "fixed", { value: 1, enumerable: true }),
+        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
+        { command: "echo original", fixed: 1 },
+      ],
+      [
+        "puts another input in the slot",
+        (holder: Record<string, unknown>): void => void (holder.input = { command: "echo swapped" }),
+        "the tool input was replaced after the hooks were given it",
+        { command: "echo original" },
+      ],
+    ] as const)(
+      "leaves the input whole when a getter on the rewrite %s while it is copied",
+      async (_name, act, report, stays) => {
+        const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+          later: (holder, seen) =>
+            void Object.defineProperty(seen as object, "trap", {
+              enumerable: true,
+              get: () => (act(holder), "x"),
+            }),
+        });
+        expect(outcome).toBe("ran");
+        expect(live).toEqual(stays);
+        expect(reports.filter(internal(report))).toHaveLength(1);
+      },
+    );
   });
 
   describe("internal errors (#180)", () => {
