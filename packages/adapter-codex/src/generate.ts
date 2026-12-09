@@ -41,7 +41,8 @@ export const CODEX_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
   "agent.start": "SubagentStart",
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop",
-  // Before every model request from 0.171.0 (CODEX_MODEL_REQUEST_RANGE); a
+  // Before the sampling and auto-compaction requests observed from 0.171.0
+  // (CODEX_MODEL_REQUEST_RANGE; memory consolidation runs no project hooks); a
   // target reaching back before that is rejected by capability analysis first
   // (HN202). The entry carries only type, command and timeout: 0.173.0 refuses
   // an onFailure: block handler on this event at load (.capture/codex-model-request).

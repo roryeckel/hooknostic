@@ -4519,8 +4519,9 @@ async function codexCompactionDrive(dir: string): Promise<void> {
   expect(blockedRequests.length, "a request followed the blocked compaction").toBe(1);
 }
 
-// From 0.171.0 Codex runs PreModelRequest before every model request, the
-// auto-compaction request included (CODEX_MODEL_REQUEST_RANGE,
+// From 0.171.0 Codex runs PreModelRequest before the sampling and
+// auto-compaction requests driven here (memory consolidation runs no project
+// or plugin hooks; CODEX_MODEL_REQUEST_RANGE,
 // .capture/codex-model-request). The reference build predates it, so this runs
 // when the lane verifies such a build, against an artifact built for it. A
 // native PreModelRequest sibling answers with additionalContext: the inverted

@@ -1,8 +1,9 @@
 import type { CapabilityProfile } from "@hooknostic/core";
 
 /**
- * The builds whose PreModelRequest runs before every model request, the
- * auto-compaction request included: 0.171.0 is the first (0.170.0 sent that
+ * The builds whose PreModelRequest runs before the sampling and
+ * auto-compaction requests observed (a memory-consolidation agent's requests
+ * run no project or plugin hooks): 0.171.0 is the first (0.170.0 sent that
  * request with no hook around it; .capture/codex-model-request). The earlier
  * builds with the event (0.164.0 to 0.170.x) stay in the legacy profile, where
  * model.request.before is absent.

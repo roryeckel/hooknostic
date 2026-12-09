@@ -122,8 +122,9 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
         event: "turn.stop",
         ...(typeof payload.last_assistant_message === "string" ? { lastMessage: payload.last_assistant_message } : {}),
       };
-    // Before each model request attempt, sampling and compaction alike
-    // (`kind`); the payload's request_id, attempt_number and model stay in raw
+    // Before each observed sampling or auto-compaction request attempt
+    // (`kind`; memory-consolidation requests run no project or plugin hooks);
+    // the payload's request_id, attempt_number and model stay in raw
     // (fixtures/codex/0.171).
     case "PreModelRequest":
       return { ...base, event: "model.request.before" };
