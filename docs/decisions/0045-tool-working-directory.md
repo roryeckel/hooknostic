@@ -78,26 +78,46 @@ The decoder maps every payload's `cwd` to `session.cwd`
 | the same without a `workdir` | the turn's directory, which is where the call runs | source-read |
 | the same on a remote executor, 0.166.0 to 0.174.0 | the hook host's directory, not the call's, and nothing marks the call as remote | source-read: `exec_command.rs` `pre_tool_use_cwd` returns `None` when remote |
 | the same on a remote executor, 0.175.0 | the hook host's directory, with `tool_target_is_remote: true` when the call's target resolves to one remote environment | source-read: `hook_runtime.rs` `tool_target_is_remote`, which also drops the call's directory |
-| PreToolUse, PostToolUse for any other tool (MCP calls, a direct `apply_patch`) | the hook host's directory. The default `pre_tool_use_cwd` supplies none. | source-read (`tools/registry.rs`); not driven |
+| PreToolUse, PostToolUse for any other tool, MCP calls among them | the hook host's directory. The default `pre_tool_use_cwd` supplies none. | source-read (`tools/registry.rs`); not driven |
+| PreToolUse, PostToolUse for a direct `apply_patch`, 0.175.0 | the hook host's directory: the handler supplies no per-call directory before or after. A local one still carries `tool_target_is_remote: false`, and no `parent_tool_use_id`. | source-read (`handlers/apply_patch.rs`; `ApplyPatchToolOutput` keeps the default `post_tool_use_cwd`); not driven |
 | PermissionRequest for a local shell command (also `write_stdin` and network access) | the action's directory | source-read from 0.166.0 (`tools/approvals.rs`, `events/permission_request.rs`); first driven on 0.174.0 and 0.175.0 (captured) |
 | PermissionRequest for a remote one | the hook host's directory, unmarked: approvals carry no `tool_target_is_remote`, on 0.175.0 too | source-read (`approvals.rs` drops a remote action's directory) |
 | PermissionRequest for `apply_patch`, an MCP call or `request_permissions` | the hook host's directory: these carry no tool directory | source-read |
-| an intercepted `apply_patch`, 0.175.0: `Bash` PreToolUse, then `apply_patch` PreToolUse and PostToolUse | the call's `workdir` on all three. The two `apply_patch` events carry `tool_target_is_remote: false`. The patch's relative paths landed under it (live-probe). | captured; on a remote target the `apply_patch` events carry `true` and the host's directory (source-read) |
+| an intercepted `apply_patch`, 0.175.0: `Bash` PreToolUse, then `apply_patch` PreToolUse and PostToolUse | the call's `workdir` on all three. The two `apply_patch` events carry `parent_tool_use_id` and `tool_target_is_remote: false`. The patch's relative paths landed under it (live-probe). | captured. Upstream, the two `apply_patch` events report the patch's directory, `patch_cwd`: the shell call's directory joined with any `cd` before the heredoc. On a remote target they carry `true` and the host's directory (source-read). |
 | the same, 0.174.0 | `Bash` PreToolUse only, carrying the heredoc; no PostToolUse | captured |
 
-- **The locality marker, 0.175.0 only.** `tool_target_is_remote` is `true`
-  when a tool event's target resolves to one remote environment, and then
-  stdin's `cwd` is the host's. It is `false` only on a local intercepted patch.
-  It is absent on a local call of any other tool, and also whenever the
-  invocation does not name exactly one environment. For a shell call the tool
-  router dispatches, `registry.rs` selects one executor before PreToolUse
-  (`environments_for_input`, `single_executor`), so there an absent marker
-  means local. But `selected_executor` also accepts a handler called directly
-  with no selection (`ToolEnvironments::All`), which yields no marker whatever
-  the locality. Whether any such path delivers shell hooks, such as Code
-  Mode's nested calls, is not established (source-read, `rust-v0.175.0`
-  `core/src/hook_runtime.rs`, `tools/registry.rs`, `tools/context.rs`,
-  `tools/handlers/mod.rs`).
+- **The locality marker, 0.175.0 only.**
+  - `tool_target_is_remote` is `true` when a tool event's target resolves to
+    one remote environment, and then stdin's `cwd` is the host's.
+  - It is `false` on any local `apply_patch` event, because the marker
+    follows the tool name (`is_patch` in `hook_runtime.rs`). So a direct
+    `apply_patch` carries `false` beside the host's directory. Locality is not
+    interception: only `parent_tool_use_id` marks an intercepted patch.
+  - It is absent on a local call of any other tool, and whenever the
+    invocation names no single environment.
+- **Every route that fires a tool hook resolves the environment first
+  (0.175.0).**
+  - PreToolUse fires only from the registry's dispatch, the guardian's
+    recorded-call path and patch interception. PostToolUse fires only from
+    the registry's dispatch.
+  - The first two set the invocation's environments before the hook runs
+    (`environments_for_input`, which for `exec_command` selects one executor).
+    Interception names its environment.
+  - Code Mode's nested calls take the registry route: `code_mode/mod.rs`
+    `submit_nested_tool` calls `handle_tool_call_with_source`
+    (`tools/parallel.rs`), which reaches `router.dispatch_tool_call_with_state`
+    and the registry's `dispatch_any_with_state`. The 0.156.1 capture
+    (`.capture/codex-code-mode`) saw a nested `exec_command` fire PreToolUse
+    and PostToolUse.
+  - `selected_executor` accepts a handler called with no selection
+    (`ToolEnvironments::All`), but no such call fires a hook at the tag.
+  - So an unmarked `Bash` event is local. That a remote one carries `true` is
+    source-read only: no remote executor was driven. (Source-read at
+    `rust-v0.175.0`: `core/src/hook_runtime.rs`, `tools/registry.rs`,
+    `tools/router.rs`, `tools/parallel.rs`, `tools/code_mode/mod.rs`,
+    `guardian/recorded_tool_call.rs`, `tools/context.rs`,
+    `tools/handlers/mod.rs`. Every caller of the four hook entry points was
+    listed in the tag's `core/src`.)
 
 - **`workspace_cwd`:** 0.175.0 adds it on the intercepted patch's two
   `apply_patch` events only, beside `parent_tool_use_id` and
@@ -188,8 +208,9 @@ So `session.cwd` is already several things:
   the session started is not established;
 - on Claude Code, a current directory that a `cd` or a worktree moves
   (doc-derived);
-- on Codex from 0.166.0, the call's directory, but only for local shell calls
-  and their approvals. On other tool events it is the host's directory.
+- on Codex from 0.166.0, the call's directory for local shell calls and their
+  approvals, and on 0.175.0 for an intercepted patch's `apply_patch` events
+  (captured). On other tool events it is the host's directory.
 
 ADR-0026 decision 3 says a Codex patch's relative paths are "relative to the
 session's working directory". PR #336 amends that to "the `cwd` the payload
@@ -209,7 +230,8 @@ under `cwd`, but it leaves the base in a field named for the session.
   call, which Hooknostic does not parse (ADR-0026, "What the view does not
   cover").
 - **What is wrong today:** taking the base from `session.cwd` is wrong on Codex
-  calls other than local shell calls. Taking a policy root from it is wrong
+  calls other than local shell calls and intercepted patches. Taking a policy
+  root from it is wrong
   wherever it moves: on Codex from 0.166.0 when the model passes a `workdir`
   (captured), and on Claude Code after a `cd` (doc-derived). Whether a
   `workdir` outside the project is accepted is not established.
@@ -280,10 +302,10 @@ until then the field is absent.
 | Claude Code, tool events | candidate: the payload's `cwd`, once a capture shows calls run there | candidate: `CLAUDE_PROJECT_DIR`, documented as where the session started (doc-derived), once a capture of a moved session confirms it and environment enrichment is accepted |
 | Codex before 0.166.0 | absent: `workdir` is dropped | absent: `cwd` is the turn's directory, and nothing states the session's start |
 | Codex 0.166.0 to 0.174.0, `Bash` Pre/PostToolUse | candidate: `cwd`, once locality can be established; a remote call reports the host's directory unmarked | absent: the host's directory follows the turn, which a client can override |
-| Codex 0.175.0, `Bash` Pre/PostToolUse | absent when `tool_target_is_remote` is `true`. Without the marker, candidate: `cwd`, which is local for a router-dispatched call (source-read), once it is established that no other path delivers shell hooks unmarked | as above |
-| Codex from 0.166.0, `Bash` PermissionRequest | candidate: `cwd`, once approvals carry a locality marker or a capture establishes locality | as above |
-| Codex from 0.166.0, other tools and other approvals | absent: stdin carries the host's directory, not the call's | as above |
-| Codex 0.175.0, intercepted `apply_patch` | `cwd` when `tool_target_is_remote` is `false` (captured, live-probe); absent when `true` | absent: `workspace_cwd` is the host's directory, the current turn's |
+| Codex 0.175.0, `Bash` Pre/PostToolUse | absent when `tool_target_is_remote` is `true`. Without the marker, candidate: `cwd`. Every route that fires these events resolves one environment first, Code Mode's nested calls included, so the call is local (source-read). It is rated once a remote-executor capture confirms the `true` marker, which is source-read only. | as above |
+| Codex from 0.166.0, `Bash` PermissionRequest | candidate: `cwd`, once approvals carry a locality marker. A capture of a local approval, as on 0.174.0 and 0.175.0, verifies that run only. | as above |
+| Codex from 0.166.0, other tools (a direct `apply_patch` included) and other approvals | absent: stdin carries the host's directory, not the call's. A direct `apply_patch`'s `false` marker does not change that. | as above |
+| Codex 0.175.0, intercepted `apply_patch` | `cwd` when the event carries both `parent_tool_use_id` and `tool_target_is_remote: false` (captured, live-probe); absent if either is missing | absent: `workspace_cwd` is the host's directory, the current turn's |
 | Codex, events other than tool events | none (not tool-scoped) | as above |
 | Copilot | absent until a capture shows where a call runs | candidate: the payload's `cwd`, once evidence shows it means where the session started |
 | OpenCode 1.x | absent: whether `workdir` reaches the hook is not established | candidate: the plugin input's `directory`, plugin-scoped (captured at plugin load), once evidence shows it is the session's start |
@@ -341,11 +363,15 @@ Codex's profile would split at 0.166.0 and 0.175.0.
     - an intercepted patch, at `rust-v0.175.0`: its directory (`patch_cwd`)
       is computed before the hooks run and reused after a rewrite, and a
       rewrite naming another environment is refused (`handlers/apply_patch.rs`
-      `prepare_intercepted_patch`).
+      `prepare_intercepted_patch`). The rewritten patch cannot carry a
+      `workdir` of its own: `parse_patch` never yields one, and a patch's
+      `workdir` comes only from a `cd` before the heredoc
+      (`apply-patch/src/parser.rs`, `invocation.rs`). So it resolves against
+      `patch_cwd`.
 
     There the base is kept. On a path not read, such as the builds between
-    the two tags or a handler called directly, it is removed after a rewrite
-    until that path is read or captured.
+    the two tags, it is removed after a rewrite until that path is read or
+    captured.
 - **Path namespace.** Upstream renders Codex's value in the executing tool's
   path convention (source-read). A remote call's directory is not in the
   hook host's namespace, which is why upstream drops it for a remote target.
@@ -366,15 +392,18 @@ Adopt **(c)**, in steps.
    SDK's documentation. No value changes on any harness.
 2. Add `tool.cwd`, rated `exact`, only where both the directory and the
    call's locality are established:
-   - Codex 0.175.0's intercepted `apply_patch`, when the event carries
-     `tool_target_is_remote: false`;
+   - Codex 0.175.0's intercepted `apply_patch`, when the event carries both
+     `parent_tool_use_id` and `tool_target_is_remote: false`. Neither alone is
+     enough: a local direct `apply_patch` is marked `false` too, and reports
+     the host's directory;
    - OpenCode 2.x `shell` with an absolute `workdir`.
 
    Absent elsewhere, the candidates in the table included, until their
    evidence lands. The nearest is Codex 0.175.0's `Bash` tool events without
-   the marker, which needs only a source read or capture of the paths that
-   can deliver a shell hook. Amend ADR-0026 decision 3 to name `tool.cwd` as
-   the base.
+   the marker. Source at the tag shows every route that fires them resolves
+   one environment, so all that remains is a remote-executor capture
+   confirming the `true` marker. Amend ADR-0026 decision 3 to name `tool.cwd`
+   as the base.
 3. Add `session.root` only where evidence establishes that a value means
    where the session started. No mapping qualifies today. Claude Code's
    `CLAUDE_PROJECT_DIR` comes nearest: its meaning is documented, but not
@@ -414,17 +443,20 @@ is unproven on the Codex builds that motivated it.
 - **Evidence needed before ratings:**
   - Claude Code: `cwd` after a `cd` and in a worktree, `CLAUDE_PROJECT_DIR`
     beside it, and where a `Bash` call runs;
-  - Codex: the paths that deliver shell hooks on 0.175.0, Code Mode's nested
-    calls among them; a remote executor (a `true` marker, and the
-    directory); a locality signal for approvals; MCP calls and a direct
-    `apply_patch`; and a `workdir` outside the project;
+  - Codex: a remote executor on 0.175.0 (the `true` marker on a shell call,
+    and the directory); a locality signal for approvals, which no capture of
+    a local approval supplies; MCP calls and a direct `apply_patch`, driven
+    to confirm the source read; a `cd` before an intercepted heredoc; and a
+    `workdir` outside the project;
   - Copilot and Pi: whether their directory follows a `cd` or means where the
     session started, and where their calls run;
   - OpenCode: v2 in nested checkouts and with a relative `workdir`; whether
     v1's `workdir` reaches the hook; and whether either version's directory
     means where the session started.
 
-Codex 0.175.0's `parent_tool_use_id` is out of scope. It stays in `raw`.
+A correlation field for Codex 0.175.0's `parent_tool_use_id` is out of scope,
+and the value stays in `raw`. The adapter reads it only to recognize an
+intercepted patch.
 
 ## Consequences
 
