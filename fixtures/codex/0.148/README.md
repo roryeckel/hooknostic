@@ -27,6 +27,7 @@ Provenance:
 | pre-tool-apply-patch-add, -update-move, -delete, -multi, post-tool-apply-patch-add, pre-tool-view-image | **captured** 0.156.1 (2026-09-27) over the loopback playback model (`.capture/file-tools`): hook payloads native, patch text and paths scripted. `apply_patch` is a freeform tool and reaches hooks as `tool_name: "apply_patch"`, `tool_input: { command: <patch text> }` for every operation; `view_image` as `tool_input: { path }`. Filed here because the adapter's `>=0.148 <1` profile covers it. |
 | no `tool.shell.dialect` in any canonical | An observed absence, recorded as **live-probe** evidence in `.capture/shell-dialects` (0.156.1, Windows, macOS and Linux) rather than in these fixtures: byte-identical `Bash`/`command` payloads ran PowerShell and cmd on Windows, and bash, zsh, dash and PowerShell on Linux, by a per-call selector no hook input carries (ADR-0029). |
 | pre-tool-exec-command-rewrite.output | derived from the above: the `updateShell` lowering under `cmd`, per the same PreToolUse output wire schema as pre-tool-rewrite.output. |
+| pre-tool-ask.output | **constructed** from the PreToolUse output wire schema, which lists `ask`. It is wire-valid and **not honoured**: live-probed on 0.148.0 and 0.174.0 (`.capture/codex-hook-ask`), the hook engine rejects it ("PreToolUse hook returned unsupported permissionDecision:ask"), shows no prompt, and runs the call. `tool.before.requestApproval` is unsupported; the fixture pins the defensive encoding and is the body the playback inverted watch sends. |
 | pre-tool-code-mode, post-tool-code-mode | **captured** 0.156.1 on Windows (2026-09-27), `.capture/codex-code-mode`: the hook payloads for a nested `tools.exec_command` call inside a Code Mode `exec` (`tool_mode: "code_mode_only"`, loopback model). Filed here because the adapter's profile covers 0.156.1. The model's `custom_tool_call` was scripted, so it is constructed, but the hook payloads are verbatim. They have the direct `Bash` shape. `tool_use_id` is Codex's nested id (`exec-<uuid>`), not the model's `call_id`. The paths are a scratch temp project. That the outer `exec` dispatches no hook at all is an observed absence, so it is recorded as live-probe evidence, not in these fixtures. |
 
 Version-0.148.0 ground truth worth noting:
@@ -42,7 +43,10 @@ Version-0.148.0 ground truth worth noting:
   turn-scoped events; `transcript_path` is nullable.
 - PreToolUse output wire: `permissionDecision ∈ allow|deny|ask` (not
   "escalate"), `updatedInput`, `additionalContext`; top-level
-  `decision ∈ approve|block`.
+  `decision ∈ approve|block`. The engine rejects `ask` at runtime and fails
+  open (live-probed, `.capture/codex-hook-ask`), and its output parser rejects
+  `decision: approve` the same way (source-read only): the schema admitting a
+  value is not support.
   `updatedInput` verified honoured live on 0.151.0 (rewritten command reached
   the spawn -- see `.capture/codex-tools/README.md`, write-path verification).
 - PermissionRequest output: `hookSpecificOutput.decision.behavior ∈

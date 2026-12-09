@@ -9,7 +9,9 @@ const NOTIFY_ACCEPTED_AND_DISCARDED =
 
 /**
  * Codex CLI capability data. Where docs and the binary disagreed, the binary
- * won (e.g. `permissionDecision` uses "ask", not an escalate variant). Version
+ * won (e.g. `permissionDecision` uses "ask", not an escalate variant) -- and
+ * where the binary's schema and its behaviour disagreed, behaviour won: the
+ * schema accepts "ask", the engine rejects it (.capture/codex-hook-ask). Version
  * facts live in `source.validatedOn`, not prose.
  *
  * `plugin_hooks` was read as removed from the 0.148.0 binary. It is not gone on
@@ -225,6 +227,26 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/shell-dialects",
           what: "macOS runner shell interpreter recapture: the default and the /bin/bash selector ran bash and the /bin/zsh selector ran zsh, under identical PreToolUse input. When PreToolUse ran, the transcript file held the pending call's selector and a stated default of bash.",
         },
+        {
+          version: "0.148.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-hook-ask",
+          what:
+            'PreToolUse permissionDecision "ask" on Windows over the loopback model: the scripted shell call ran unprompted in ' +
+            "codex exec (approval never) and in the interactive TUI (approval on-request, where an escalation control drew " +
+            'Codex\'s own prompt); exec logged "hook: PreToolUse Failed" and the TUI "PreToolUse hook returned unsupported ' +
+            'permissionDecision:ask". A deny control blocked the same call. tool.before.requestApproval is unsupported.',
+        },
+        {
+          version: "0.174.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-hook-ask",
+          what:
+            'The same "ask" probe on 0.174.0, exec and TUI: identical outcome -- no prompt, the call ran, the hook run failed with ' +
+            '"PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
+        },
       ],
       notes: ["https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)"],
     },
@@ -292,9 +314,18 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           ".capture/codex-code-mode). The exec " +
           "script has no filesystem, process, or network API of its own (codex-rs source), so its side effects all pass through such calls.",
       },
+      // The wire schema lists "ask", but the output parser rejects it
+      // (upstream unsupported_permission_decision_fails_open). apply.ts keeps
+      // the encoding as defensive wire, as with updatedMCPToolOutput; the
+      // tool-before-approval playback drive is the inverted watch.
       "tool.before.requestApproval": {
-        level: "exact",
-        rationale: 'permissionDecision "ask" surfaces a native approval prompt.',
+        level: "unsupported",
+        rationale:
+          'the hook engine rejects permissionDecision "ask": the hook run is marked failed ("PreToolUse hook returned ' +
+          'unsupported permissionDecision:ask"), no approval prompt appears, and the tool call runs as if the hook had ' +
+          "not answered. Observed by effect on 0.148.0 and 0.174.0, in codex exec and the interactive TUI " +
+          "(.capture/codex-hook-ask), and pinned by upstream codex-rs unsupported_permission_decision_fails_open. Use " +
+          "block where a call must not run unreviewed.",
       },
       "tool.before.input.replace": {
         level: "exact",

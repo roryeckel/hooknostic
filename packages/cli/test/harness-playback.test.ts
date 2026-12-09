@@ -4348,14 +4348,96 @@ scenarioDrive(
   () => cellLevel("context.compact.before.observe") === undefined,
 );
 
-// --- tool-before-approval (pty-approval) ----------------------------------
-// Interactive-only: headless `-p` sessions decide without prompting. The
-// drive starts the interactive TUI under node-pty, walks the first-run
+// --- tool-before-approval (pty-approval; Codex: loopback inverted watch) ---
+// Interactive-only on Claude: headless `-p` sessions decide without prompting.
+// The drive starts the interactive TUI under node-pty, walks the first-run
 // dialogs, sends a prompt whose scripted tool call trips the approval
 // prompt, and lets the hook's requestApproval surface the native prompt.
+//
+// Codex rates the cell unsupported: its hook engine rejects
+// permissionDecision "ask" and the call runs unprompted (live-probed on
+// 0.148.0 and 0.174.0, exec and TUI, .capture/codex-hook-ask). The generated
+// artifact never emits `ask` there (the effect is gated, HN401), so the watch
+// cannot ride on it: a raw native hook beside the artifact answers the call
+// with the adapter's own `ask` wire (pre-tool-ask.output.json). The call must
+// still run and Codex must report that hook Failed. If upstream starts
+// honouring `ask`, this fails and the rating is revisited with a new capture.
+async function codexAskWatch(): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "hooknostic-askwatch-codex-"));
+  tempDirs.push(dir);
+  const build = await buildPlaybackArtifact(adapter!, dir);
+  const marker = "hooknostic-ask-watch.txt";
+  const answered = join(dir, "ask-watch-answered.jsonl");
+  const wire = JSON.parse(await readFile(join(adapterFixturesDir(adapter!), "pre-tool-ask.output.json"), "utf8")) as {
+    body: { hookSpecificOutput: { permissionDecision?: string } };
+  };
+  expect(wire.body.hookSpecificOutput.permissionDecision, "the watch must send the ask wire").toBe("ask");
+  const askHook = join(dir, "ask-watch-hook.mjs");
+  await writeFile(
+    askHook,
+    `import { appendFileSync } from "node:fs";
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+const input = raw ? JSON.parse(raw) : {};
+if (JSON.stringify(input.tool_input ?? {}).includes(${JSON.stringify(marker)})) {
+  appendFileSync(${JSON.stringify(answered)}, JSON.stringify({ tool: input.tool_name }) + "\\n");
+  process.stdout.write(${JSON.stringify(JSON.stringify(wire.body))});
+}
+`,
+    "utf8",
+  );
+  const hooksPath = join(dir, ".codex/hooks.json");
+  const hooksJson = JSON.parse(await readFile(hooksPath, "utf8")) as {
+    hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[]>;
+  };
+  // A generous timeout: a timed-out hook also reports Failed, and that must
+  // not stand in for the rejection this watch is about.
+  hooksJson.hooks["PreToolUse"] = [
+    ...(hooksJson.hooks["PreToolUse"] ?? []),
+    { hooks: [{ type: "command", command: `node "${askHook.replaceAll("\\", "/")}"`, timeout: 30 }] },
+  ];
+  await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2), "utf8");
+
+  let output = "";
+  await runInstalledHarness(build, "rewrite", {
+    // exec_command {cmd} is the shell tool both 0.148.0 and 0.174.0 advertise
+    // (.capture/codex-hook-ask discovery); the command trips neither the
+    // artifact's rewrite nor its block branch.
+    script: [
+      {
+        kind: "tool",
+        toolName: "exec_command",
+        arguments: { cmd: `node -e "require('node:fs').writeFileSync('${marker}','ran')"` },
+      },
+      { kind: "text" },
+    ],
+    capture: (raw) => {
+      output = `${raw.stdout}\n${raw.stderr}`;
+    },
+    verify: async () => {},
+  });
+  expect(await readFile(answered, "utf8").catch(() => ""), "the raw ask hook never answered the call").toContain(
+    "Bash",
+  );
+  // The artifact's own PreToolUse completes; only the ask hook may fail.
+  expect(
+    [...output.matchAll(/^hook: PreToolUse (\w+)\s*$/gm)].map((match) => match[1]).sort(),
+    `Codex no longer reports the ask hook Failed (upstream honouring permissionDecision "ask"?):\n${output}`,
+  ).toEqual(["Completed", "Failed"]);
+  expect(
+    await readFile(join(dir, marker), "utf8").catch(() => null),
+    `the asked-about call did not run unprompted (upstream honouring "ask"?):\n${output}`,
+  ).toBe("ran");
+}
+
 scenarioDrive(
   "tool-before-approval",
   async () => {
+    if (adapter!.id === "codex") {
+      await codexAskWatch();
+      return;
+    }
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-ptyapproval-claude-`));
     tempDirs.push(dir);
     const build = await buildPlaybackArtifact(adapter!, dir);
@@ -4439,7 +4521,12 @@ scenarioDrive(
       await server.close();
     }
   },
-  () => !ptyApprovable() || adapter?.id !== "claude" || cellLevel("tool.before.requestApproval") === undefined,
+  () => {
+    if (cellLevel("tool.before.requestApproval") === undefined) return true;
+    // Codex takes the loopback lane (`driverByHarness`), which needs no pty.
+    if (adapter?.id === "codex") return false;
+    return adapter?.id !== "claude" || !ptyApprovable();
+  },
 );
 
 // --- tool-after-block-continuation (loopback) ------------------------------

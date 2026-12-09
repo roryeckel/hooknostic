@@ -65,7 +65,8 @@ would notice.
    - Codex interactive permission/approval: the profile has captured evidence,
      but the suite has no captured Codex interactive driver. The Claude pty
      driver is not cross-harness evidence, so these scenarios are reported
-     inconclusive until a Codex-specific driver exists.
+     inconclusive until a Codex-specific driver exists. (Approval left this
+     list on 2026-12-08; see below.)
 
    Codex `tool.after.output.replace` was re-rated `unsupported` on 2026-09-02
    (captured live on 0.151.0: the hook engine strictly rejects
@@ -75,6 +76,15 @@ would notice.
    router's exact `{namespace, name}` lookup, itself a correction of the
    earlier #31354 reading: the flattened-name form was ours to fix, not an
    upstream limitation) and the replacement must never reach the model.
+
+   Codex `tool.before.requestApproval` was re-rated `unsupported` on
+   2026-12-08 (live-probed on 0.148.0 and 0.174.0, exec and TUI,
+   `.capture/codex-hook-ask`: the engine rejects `permissionDecision: "ask"`,
+   shows no prompt, and runs the call). Its scenario moved from the
+   inconclusive pty lane to a loopback inverted watch. Because the generated
+   artifact no longer emits `ask`, the drive installs a raw native hook that
+   sends the adapter's `ask` wire beside it, and requires Codex to keep
+   rejecting it.
 
 ## Consequences
 

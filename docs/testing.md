@@ -66,11 +66,10 @@ and their tests record exactly why:
   (shell results are capped ~30k chars, turn count is capped at 6 against a
   200k-token context). Decisive validation requires a separately captured
   live run.
-- **Codex interactive permission and approval** — the capability profile has
-  captured evidence, but this suite has no captured Codex interactive driver.
-  The Claude pty driver is never treated as evidence for Codex; these cells
-  remain explicitly inconclusive in scheduled playback until that driver is
-  added.
+- **Codex interactive permission** — this suite has no captured Codex
+  interactive driver. The Claude pty driver is never treated as evidence for
+  Codex; these cells remain explicitly inconclusive in scheduled playback
+  until that driver is added.
 
 Codex's `tool.after.output.replace` is rated `unsupported` (captured live on
 0.151.0: the hook engine strictly rejects `updatedMCPToolOutput` from a
@@ -81,6 +80,16 @@ scripted namespace-pair emission resolves the router's exact
 `{namespace, name}` lookup), the model must see the fixture's *original*
 output, and the replaced marker must surface nowhere. If upstream starts
 honouring the field, the watch fails and the rating is revisited.
+
+Codex's `tool.before.requestApproval` is rated `unsupported` too (live-probed
+on 0.148.0 and 0.174.0, in `codex exec` and the interactive TUI: the engine
+rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
+`.capture/codex-hook-ask`). The generated artifact no longer emits `ask`, so
+the `tool-before-approval` drive runs on Codex's loopback lane with a raw
+native PreToolUse hook beside the artifact that answers with the adapter's
+`ask` wire. Codex must report that hook `Failed`, the artifact's own hook
+`Completed`, and the call must run. If upstream starts honouring `ask`, the
+watch fails and the rating is revisited.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires

@@ -122,11 +122,12 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     title: "asking for approval surfaces the harness's native interactive prompt",
     covers: ["tool.before.requestApproval"],
     driver: "pty-approval",
-    // Codex has the capability, but this suite has no captured interactive
-    // driver for its approval UI. Do not let a skipped Claude-only pty test
-    // masquerade as scheduled Codex coverage.
+    // Live-probed on 0.148.0 and 0.174.0, exec and TUI (.capture/codex-hook-ask):
+    // Codex's hook engine rejects permissionDecision "ask" (the hook run
+    // fails, no prompt, the call runs), so the cell is unsupported. Its lane is
+    // an inverted watch over the native `ask` wire, which needs no terminal.
+    driverByHarness: { codex: "loopback" },
     inconclusiveByHarness: {
-      codex: "the scheduled playback suite has no captured Codex interactive approval driver",
       copilot:
         "the scheduled playback suite has no captured Copilot interactive approval driver; a manual pty probe captured the prompt and both user choices",
     },
