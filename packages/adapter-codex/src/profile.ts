@@ -344,6 +344,34 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "permission-request-workdir: the same PermissionRequest keys, with cwd the call's workdir rather than the session's " +
             "directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd.",
         },
+        {
+          version: "0.173.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: 'Native onFailure "block" over the loopback model, codex exec: a hook exiting 1 blocked the PreToolUse call and the UserPromptSubmit prompt (no model request); unset and "continue" let the call run. A SessionEnd handler set to block was dropped with a warning while the rest of the file ran. PermissionRequest did not fire in exec.',
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: 'The same onFailure probe with every failure mode: a timeout, exit 1, exit 2, invalid JSON and a missing executable each blocked the PreToolUse call ("hook: PreToolUse Blocked"; the model got "PreToolUse hook failed. This hook is configured to block continuation on failure."), and PermissionRequest rejected the call. Under block a failing PostToolUse withheld the result, a failing SessionStart ended the turn, and a Stop hook that always failed kept the turn going without end (373 model requests in 120 s).',
+        },
+        {
+          version: "0.148.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: 'A handler carrying onFailure "block" on a build without the feature: it still loaded and its deny applied, the file\'s other entries ran, and a failing hook failed open.',
+        },
+        {
+          version: "0.172.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: "The onFailure tolerance probe on the last build before the feature: as 0.148.0, the key was ignored and the entry ran.",
+        },
       ],
       notes: [
         "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
