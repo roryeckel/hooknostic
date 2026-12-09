@@ -165,7 +165,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | `userPromptTransformed` output | `{modifiedTransformedPrompt}` replaced what the model saw. `{additionalContext}` and a JSON block with exit 2 were ignored. | Declined: `modifiedPrompt` covers the context case on the event `prompt.before` already uses. |
 | `preCompact` | Interactive `/compact` produced `{trigger:"manual", transcriptPath, customInstructions:""}`. A `{decision:"block"}` answer and an exit 2 both left `session.compaction_complete` in the log, and `{additionalContext}` did not reach the model afterwards. Neither a `postCompact` entry nor `sessionStart` fired after compaction. | `context.compact.before.observe` and the `trigger` field exact; block, context and `context.compact.after` unsupported. |
 | `sessionStart` context | `{additionalContext}` was injected verbatim; the model quoted the token. | `session.start.context.add` exact. |
-| `agentStop` prevent | `{decision:"block",reason}` forced another turn. The harness stopped after eight consecutive blocks; later calls had `stop_hook_active:true`. | `turn.stop.prevent` exact. |
+| `agentStop` prevent | `{decision:"block",reason}` forced another turn. The harness stopped after eight consecutive blocks; later calls had `stop_hook_active:true`. A subagent's `agentStop` also decodes to `turn.stop`, and a block there is ignored ([Top-level and subagent `agentStop`](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `turn.stop.prevent` approximate. |
 | `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. 1.0.123 allowed forty in a row as well ([Subagent stop guard](#subagent-stop-guard-subagent-stop)). | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
 | User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. 1.0.123's progress lines show only from a shell-form entry ([Hook progress lines](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `*.notify` unsupported. |
 | User-facing notice at session start | `{systemMessage}` on `sessionStart` was shown nowhere and never reached the model. A `type:"prompt"` entry is an auto-submitted user turn, not a notice. See [Session-start notice](#session-start-notice). | No `session.start.notify` channel. |
@@ -523,6 +523,20 @@ on 1.0.123, carries the subagent's `agentId` as `sessionId`, with `agentType:
 `agentStop` did not keep the subagent going on either build: `subagentStop`
 followed at once, no turn was added, and the reason reached no request. The `agentStop` pair therefore runs no subagent,
 and the `subagentStop` pair registers no `agentStop` entry.
+
+**Top-level and subagent `agentStop` (`turn.stop.prevent`).** The decoder maps
+both `agentStop` calls to `turn.stop`; the subagent's carries
+`correlation.agentId` and `parentAgentId` (fixture `turn-stop-subagent`, 1.0.101),
+the top-level turn's neither. The `stop-prevent` playback drive
+(`copilotSubagentStopBlockWatch`) pins the difference on 1.0.101 and 1.0.123, on
+Windows and in a Debian container (2026-12-09). Two sessions run an explore
+subagent, each with a native `agentStop` hook; one never blocks, the other blocks
+only the subagent's `agentStop`. That block added no turn against the baseline,
+and its reason reached no model request. Blocking the top-level `agentStop`
+instead forced a turn that carried its reason. So `turn.stop.prevent` is
+`approximate`: a prevention holds on the top-level turn only. A handler should
+check `correlation.agentId`, and use `agent.stop.prevent` (`subagentStop`) to keep
+a subagent going.
 
 Consequence: the channel is user-only, but on 1.0.123 Copilot strips progress
 lines only from a shell-form entry. Hooknostic generates `exec` entries, where

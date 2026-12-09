@@ -15,6 +15,17 @@ const PLAYBACK = "packages/cli/test/harness-playback.test.ts";
 const PROGRESS_NOTICE =
   'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext), and on agentStop and subagentStop (decision block, on 1.0.101 too, Windows and Linux) (.capture/copilot/README.md).';
 
+/** The stop-prevent drive's subagent agentStop block, as it ran on each build. */
+function subagentStopBlock(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    version,
+    date: "2026-12-09",
+    method: "live-probe",
+    artifact: PLAYBACK,
+    what: "agentStop around an explore subagent over the loopback model, headless on Windows and in a Debian container: agentStop fired for the subagent (its payload carrying agentId, agentType and parentAgentId) and then for the top-level turn. A native hook answering decision block to the subagent's agentStop only added no turn against a baseline session that never blocked, and its reason reached no model request; blocking the top-level agentStop instead forced a turn carrying it.",
+  };
+}
+
 /** The stop-notify playback watch, as it ran on each build. */
 function stopNoticeWatch(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
   return {
@@ -182,6 +193,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     what: 'sessionStart output over the loopback model, headless and in the TUI, camelCase and PascalCase: systemMessage was dropped at parse (absent from hook.end, every output stream, the screen and every model request) for sources new, resume and a TUI /clear; additionalContext reached the model as its own user message; a type:"prompt" entry ran only in the TUI, as an auto-submitted user turn the model answered. The same held on 1.0.101.',
   },
   stopNoticeWatch("1.0.101"),
+  subagentStopBlock("1.0.101"),
 ];
 
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
@@ -215,6 +227,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     what: 'Hook progress lines over the loopback model, headless and in the TUI, camelCase and PascalCase, on sessionStart, preToolUse, subagentStop and agentStop: from a powershell-form entry each {"type":"progress"} line was shown (TUI timeline, -p stdout) and reached no model request or session log, and the final answer after it still applied; from an exec entry, LF or CRLF, the lines were shown nowhere, and sessionStart\'s final answer, the one that carried an observable marker (additionalContext; the others answered {}), was dropped while the same answer alone applied.',
   },
   stopNoticeWatch("1.0.123"),
+  subagentStopBlock("1.0.123"),
   {
     version: "1.0.123",
     date: "2026-12-08",
@@ -382,9 +395,14 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
 
     "turn.stop.observe": { level: "exact" },
     "turn.stop.prevent": {
-      level: "exact",
+      level: "approximate",
       rationale:
-        'decision "block" with a reason forces another turn; the harness stopped after eight consecutive blocks and set stop_hook_active.',
+        'On the top-level turn\'s agentStop, decision "block" with a reason forces another turn; the harness stopped after eight ' +
+        "consecutive blocks and set stop_hook_active. Copilot also fires agentStop when a subagent finishes, with the subagent's " +
+        "agentId, agentType and parentAgentId, and the decoder maps it to turn.stop with correlation.agentId and parentAgentId " +
+        "set. A block there is ignored: no turn is added and the reason reaches no model request (1.0.101 and 1.0.123, Windows " +
+        "and Linux, the stop-prevent playback drive). Check correlation.agentId before preventing, and use agent.stop.prevent " +
+        "to keep a subagent going.",
     },
     "turn.stop.notify": {
       level: "unsupported",

@@ -4122,6 +4122,80 @@ scenarioDrive(
   () => cellLevel("tool.after.context.add") === undefined,
 );
 
+/**
+ * A native Copilot agentStop hook: `node <hook> <log> <reason>` logs whether
+ * the payload is a subagent's (it carries agentId) and answers decision block
+ * with `reason` to a subagent's first agentStop only; an empty reason never
+ * blocks. Bounded: a continued subagent stops again with stop_hook_active.
+ */
+const COPILOT_SUBAGENT_STOP_BLOCK_HOOK = `import { appendFileSync } from "node:fs";
+const [log, reason] = process.argv.slice(2);
+let raw = "";
+for await (const chunk of process.stdin) raw += chunk;
+const payload = JSON.parse(raw);
+const subagent = typeof payload.agentId === "string";
+appendFileSync(log, JSON.stringify({ subagent, active: payload.stop_hook_active === true }) + "\\n");
+const answer = reason && subagent && payload.stop_hook_active !== true ? { decision: "block", reason } : {};
+process.stdout.write(JSON.stringify(answer) + "\\n");
+`;
+
+/**
+ * Why Copilot's turn.stop.prevent is approximate. Copilot fires agentStop for
+ * the top-level turn, where decision block forces another turn (the drive
+ * above), and also when a subagent finishes, with the subagent's agentId,
+ * agentType and parentAgentId; the decoder maps both to turn.stop, the
+ * subagent's with correlation.agentId set (fixture turn-stop-subagent). A block
+ * on the subagent's agentStop is ignored. Two sessions run an explore subagent
+ * through `task` with a native agentStop hook: one never blocks (the baseline),
+ * the other blocks only the subagent's agentStop. That block must add no turn
+ * and its reason must reach no request (.capture/copilot/README.md).
+ */
+async function copilotSubagentStopBlockWatch(build: Awaited<ReturnType<typeof buildPlaybackArtifact>>, dir: string) {
+  const hook = join(dir, "subagent-stop-block-hook.mjs");
+  await writeFile(hook, COPILOT_SUBAGENT_STOP_BLOCK_HOOK);
+  const reason = `hkn-subagent-stop-block-${Math.random().toString(36).slice(2, 10)}`;
+  const session = async (name: string, answer: string) => {
+    const project = join(dir, name);
+    const log = join(dir, `${name}.log`);
+    await mkdir(join(project, ".github", "hooks"), { recursive: true });
+    await writeFile(
+      join(project, ".github", "hooks", "stop-block.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: { agentStop: [{ type: "command", exec: process.execPath, args: [hook, log, answer], timeoutSec: 30 }] },
+      }),
+    );
+    execSync("git init -q", { cwd: project });
+    let requests: readonly unknown[] = [];
+    let turns = 0;
+    await runInstalledHarness(build, "rewrite", {
+      harnessCwd: project,
+      // As the agent-subagent drive: the parent runs an explore subagent.
+      script: [{ kind: "tool", toolName: "task" }, { kind: "text" }],
+      verify: async ({ server }) => {
+        requests = server.requests;
+        turns = server.turnCount;
+      },
+    });
+    const calls = (await readFile(log, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { subagent: boolean; active: boolean });
+    return { contents: requestContents(requests), turns, calls };
+  };
+  const baseline = await session("subagent-stop-baseline", "");
+  const blocked = await session("subagent-stop-blocked", reason);
+  expect(
+    blocked.calls.map((call) => call.subagent),
+    "agentStop did not fire for both the subagent and the top-level turn",
+  ).toEqual(expect.arrayContaining([true, false]));
+  expect(
+    blocked.contents.filter((text) => text.includes(reason)),
+    "a block on a subagent's agentStop reached the model: turn.stop.prevent may now be exact there",
+  ).toEqual([]);
+  expect(blocked.turns, "a block on a subagent's agentStop added a turn").toBe(baseline.turns);
+}
+
 scenarioDrive(
   "stop-prevent",
   async () => {
@@ -4185,6 +4259,9 @@ scenarioDrive(
     // event exists -- see DriveOptions.awaitTraceEvent -- so on that lane this
     // re-reads a trace that is already complete.)
     expect(await waitForTraceEvent(build.tracePath, "turn.stop")).toContain("turn.stop");
+    // Copilot also fires agentStop, decoded as turn.stop, when a subagent
+    // finishes, and ignores a block there: the cell is approximate.
+    if (adapter!.id === "copilot") await copilotSubagentStopBlockWatch(build, dir);
   },
   () => cellLevel("turn.stop.prevent") === undefined,
 );

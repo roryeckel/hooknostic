@@ -21,6 +21,26 @@ describeAdapterContract(copilotAdapter(), {
   version: copilotHarness.recommendedRange,
 });
 
+describe("Copilot stop prevention", () => {
+  // Copilot fires agentStop for a finished subagent too, and ignores a block
+  // there (the stop-prevent playback drive), so turn.stop.prevent cannot be
+  // exact: a hook is told to check correlation.agentId, which the decoder sets
+  // for exactly that case.
+  it("rates turn.stop.prevent approximate, naming the subagent agentStop a block cannot hold", async () => {
+    for (const profile of copilotCapabilityProfiles) {
+      const cell = profile.matrix["turn.stop.prevent"];
+      expect(cell?.level, profile.range).toBe("approximate");
+      expect(cell?.rationale, profile.range).toMatch(/subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/);
+    }
+    const input = loadFixtureFrom(
+      resolve(import.meta.dirname, "../../../fixtures/copilot/1.0/turn-stop-subagent.input.json"),
+    ) as { agentId: string };
+    const event = await copilotAdapter().runtime.decode(input, { targetId: "copilot" }, "agentStop");
+    expect(event.event).toBe("turn.stop");
+    expect(event.correlation.agentId).toBe(input.agentId);
+  });
+});
+
 describe("Copilot public runtime", () => {
   it("decodes a camelCase payload when the caller supplies the native event hint", async () => {
     const input = loadFixtureFrom(
