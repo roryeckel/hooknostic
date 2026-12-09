@@ -43,10 +43,16 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** Runs the driver against the stand-in, and returns what the harness received, names upper-cased. */
+/**
+ * Runs the driver against the stand-in, and returns what the harness received,
+ * names upper-cased. `extra` is the caller's own setting: it replaces any
+ * inherited spelling of the same name, as one variable does on Windows.
+ */
 async function drive(harness, args, extra = {}) {
   const scratch = join(root, `${harness}-${args.join("-") || "playback"}-scratch`);
   const record = join(root, `${harness}-${args.join("-") || "playback"}.json`);
+  const own = new Set(Object.keys(extra).map((name) => name.toUpperCase()));
+  const shell = Object.fromEntries(Object.entries(inherited).filter(([name]) => !own.has(name.toUpperCase())));
   const result = await runProcess(
     process.execPath,
     ["--experimental-strip-types", driver, harness, "--scratch", scratch, ...args],
@@ -55,7 +61,7 @@ async function drive(harness, args, extra = {}) {
       timeoutMs: 90_000,
       env: {
         ...process.env,
-        ...inherited,
+        ...shell,
         ...extra,
         PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
         HKN_ENV_RECORD: record,
@@ -90,10 +96,13 @@ it("keeps the drift proxy credential from a Codex drive that does not use the pr
 it("restores the drift proxy credential for the Codex llm drive's provider alone", async () => {
   const proxy = await startModelPlayback("openai-responses", "rewrite");
   try {
+    // The canonical name, as the drift workflow sets it: the driver reads
+    // exactly HARNESS_LLM_PROXY_KEY, and on POSIX a differently cased name is
+    // another variable. The stripping tests above keep the mixed-case spelling.
     const { env } = await drive("codex", ["--transport", "llm"], {
       HARNESS_LLM_MODEL: "hooknostic-drift-test",
       HARNESS_LLM_PROXY_URL: proxy.baseUrl,
-      Harness_Llm_Proxy_Key: "drift-proxy-key",
+      HARNESS_LLM_PROXY_KEY: "drift-proxy-key",
     });
     expect(env.get("HARNESS_LLM_PROXY_KEY")).toBe("drift-proxy-key");
   } finally {
