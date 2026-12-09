@@ -70,15 +70,18 @@ the retry got its own. From
 **Output is diagnostic.** On 0.164.0, 0.171.0 and 0.175.0, none of the
 `directives` answers changed anything: both requests were sent, no nonce
 reached a request or `codex exec`'s output, and exit 2 only logged
-`hook: PreModelRequest Failed`. A `PostModelRequest` block was ignored too.
+`hook: PreModelRequest Failed`. A `PostModelRequest` block was ignored too; it
+is the only `PostModelRequest` answer driven.
 
 **Handler keys.** `keys` ran on 0.164.0, 0.165.0, 0.166.0, 0.172.0, 0.173.0,
 0.174.0 and 0.175.0. `async: true` handlers ran on all of them. An
 `onFailure: "block"` handler ran on 0.164.0 to 0.172.0; from 0.173.0 Codex
 refuses it at load (`warning: onFailure:block requires a synchronous hook that supports
 blocking in <hooks.json>`) and skips only that handler. codex-rs applies the
-same refusal to `SessionEnd` and to any async command hook. Hooknostic's
-generated entries carry only `type`, `command` and `timeout`.
+same refusal to `PostModelRequest`, `SessionEnd` and any async command hook
+(`hooks/src/engine/discovery.rs:657-663` at rust-v0.173.0); `PostModelRequest`
+was not driven with it. Hooknostic's generated entries carry only `type`,
+`command` and `timeout`.
 
 **`PreCompact` `continue: false`.** On 0.148.0, 0.164.0, 0.165.0, 0.170.0,
 0.171.0 and 0.175.0 it skips the compaction: the compaction request is never

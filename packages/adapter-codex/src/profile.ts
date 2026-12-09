@@ -478,9 +478,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/codex-model-request",
           what:
             "PreModelRequest/PostModelRequest over the loopback model: one pair around each sampling attempt, a failed attempt and its " +
-            "retry each getting one; a matcher was ignored; Pre or Post answering block, continue:false, additionalContext or systemMessage, " +
-            "or exiting 2, changed no request. The auto-compaction request ran with no pair around it, as on 0.165.0, 0.166.0, 0.169.0 and " +
-            "0.170.0, and the payload had no kind, attempt_number, request_id or thread_id; so model.request.before stays absent here.",
+            "retry each getting one; a matcher was ignored; Pre answering block, continue:false, additionalContext or systemMessage, or " +
+            "exiting 2, changed no request, nor did Post answering block (the one Post directive driven). The auto-compaction request ran " +
+            "with no pair around it, as on 0.165.0, 0.166.0, 0.169.0 and 0.170.0, and the payload had no kind, attempt_number, " +
+            "request_id or thread_id; so model.request.before stays absent here.",
         },
       ],
       notes: CODEX_NOTES,
@@ -577,9 +578,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/codex-model-request",
           what:
             "The first build whose PreModelRequest also precedes the auto-compaction request (0.170.0 sent it unhooked) and whose " +
-            "payload carries kind, attempt_number, request_id and thread_id; as on 0.175.0, a matcher was ignored, Pre or Post answering " +
-            "block, continue:false, additionalContext or systemMessage, or exiting 2, changed neither the requests nor the context, and " +
-            "PreCompact {continue: false} skipped the compaction and interrupted the turn.",
+            "payload carries kind, attempt_number, request_id and thread_id; as on 0.175.0, a matcher was ignored, Pre answering block, " +
+            "continue:false, additionalContext or systemMessage, or exiting 2, changed neither the requests nor the context, nor did " +
+            "Post answering block (the one Post directive driven), and PreCompact {continue: false} skipped the compaction and " +
+            "interrupted the turn.",
         },
         {
           version: "0.175.0",
@@ -588,7 +590,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/codex-model-request",
           what:
             "The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block " +
-            "requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run.",
+            "requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run. " +
+            "PostModelRequest was not driven with onFailure: block; the same load check names it beside PreModelRequest and SessionEnd " +
+            "(codex-rs hooks/src/engine/discovery.rs:657-663 at rust-v0.173.0, source-read).",
         },
         {
           version: "0.171.0",
