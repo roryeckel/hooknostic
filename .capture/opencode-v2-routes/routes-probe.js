@@ -13,6 +13,10 @@ const control = () => {
     return {};
   }
 };
+// One counter for everything this plugin observes, so the order in which an
+// assertion resolved and its permission events arrived on the subscription can
+// be read off the records, whatever their timestamps.
+let seq = 0;
 const errorFacts = (error) => ({
   name: error?.name,
   tag: error?._tag,
@@ -45,14 +49,14 @@ export default {
         action: assert.action ?? "hooknostic-approval",
         resources: assert.resources ?? [String(event.input?.command ?? "")],
         ...(assert.source === false ? {} : { source: { type: "tool", messageID: event.messageID, id: event.id } }),
-        metadata: { hooknostic: "approval", ...(assert.metadata ?? {}) },
+        metadata: { hooknostic: "approval", request: `probe-${event.id}-${seq}`, ...(assert.metadata ?? {}) },
       };
-      record("route.assert.start", { callID: event.id, input });
+      record("route.assert.start", { callID: event.id, input, seq: ++seq });
       try {
         await ctx.permission.assert(input);
-        record("route.assert.resolved", { sessionID: event.sessionID, callID: event.id });
+        record("route.assert.resolved", { sessionID: event.sessionID, callID: event.id, request: input.metadata.request, seq: ++seq });
       } catch (error) {
-        record("route.assert.rejected", { sessionID: event.sessionID, callID: event.id, error: errorFacts(error) });
+        record("route.assert.rejected", { sessionID: event.sessionID, callID: event.id, request: input.metadata.request, seq: ++seq, error: errorFacts(error) });
         if (assert.rethrow !== false) throw error;
       }
     });
@@ -125,6 +129,8 @@ export default {
       try {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           const sessionID = event.data?.sessionID;
+          if (event.type === "permission.asked" || event.type === "permission.replied")
+            record("route.permission", { type: event.type, seq: ++seq, data: event.data });
           if (event.type === "session.created") await instructions("created", sessionID);
           if (event.type === "session.execution.succeeded") {
             await instructions("succeeded", sessionID);

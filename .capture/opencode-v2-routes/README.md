@@ -65,13 +65,33 @@ rules for the tool meaningful, and the dialog names the request. An evaluate
 hook turns only that request's `allow` into `ask`; a deny never reaches the
 hook. Any rejection is rethrown as it came. `assert` resolves without asking
 for an evaluation left at `allow` (the allow-rules row above), so a resolved
-`assert` is not taken as approval. Each request carries an id in its
-`metadata`, which 2.0.29 and 2.4.6 pass on to the evaluation. The call goes on
-only after the shim saw that evaluation asking: already `ask`, or `allow`
-changed to `ask` and read back as `ask`. Otherwise it is blocked: when the
-evaluation never reaches the hook, when the change does not hold, when the
-request cannot be built, or when an earlier hook's rewrite of the call cannot
-be applied. On a build without `assert`, the call is blocked too.
+`assert` is not taken as approval. Nor is an evaluation seen at `ask`: the
+host may evaluate a request more than once, and a later permission hook can
+turn `ask` back into `allow`, so an intermediate `ask` says nothing about what
+the host did.
+
+The host's own signal is `permission.asked`. Each request carries an id in its
+`metadata`, which 2.0.29 and 2.4.6 pass on to the evaluation and to that event.
+The route probe recorded, with one counter, when its assertion settled and
+when each permission event reached its subscription (`route-assert`,
+`route-assert-run`, 2.0.29 and 2.4.6):
+
+- Wherever the host asked (Allow once, Reject, Reject with a message, Always,
+  rules asking for every action, `run --auto`), `permission.asked`, with the
+  request's `metadata`, session and action, arrived before `assert` settled.
+- Where it did not ask (an allow rule, a deny rule), no `permission.asked`
+  came.
+- `permission.replied` came after `assert` settled, with no `metadata`.
+
+So the call goes on only after the shim heard `permission.asked` for that
+request id, session and action. It waits at most 2 s after `assert` resolves,
+in case the subscription runs late. Otherwise it is blocked: when the host did
+not ask, whatever an evaluation said on the way, when the request cannot be
+built, or when an earlier hook's rewrite of the call cannot be applied.
+On a build without `assert`, the call is blocked too. The request id is
+visible to other plugins. It only correlates, and the event is what proves the
+host asked; a co-loaded plugin that answers the permission API itself is
+beyond what the shim can check.
 
 The rating is approximate rather than exact because:
 

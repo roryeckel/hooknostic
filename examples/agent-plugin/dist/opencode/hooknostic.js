@@ -7860,6 +7860,7 @@ var APPROVAL_METADATA = { hooknostic: "approval" };
 var approvalRequests = 0;
 var approvalPrefix;
 var approvalRequestId = () => `${approvalPrefix ??= Math.random().toString(36).slice(2, 10)}-${(approvalRequests += 1).toString(36)}`;
+var APPROVAL_CONFIRM_MS = 2e3;
 var PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
 function promptContextKey(messageID) {
   const key = PROMPT_CONTEXT_KEY + messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
@@ -7998,6 +7999,16 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
     }
   };
   const approvals = /* @__PURE__ */ new Map();
+  const noteAsked = (event) => {
+    if (event.type !== "permission.asked" || approvals.size === 0) return;
+    const data = record2(event.data);
+    const metadata = record2(data.metadata);
+    if (data.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return;
+    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : void 0;
+    if (pending === void 0 || data.sessionID !== pending.sessionID) return;
+    pending.admitted = true;
+    pending.admit();
+  };
   const approve = async (native, reason) => {
     const because = reason === void 0 ? "" : `: ${reason}`;
     const request = approvalRequestId();
@@ -8023,19 +8034,22 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       reportInternalError(error2, "execute.before");
       throw new HooknosticBlock(`approval was requested, but it could not be asked for${because}`);
     }
-    approvals.set(request, { asked: false });
-    let asked = false;
+    let admit;
+    const heard = new Promise((resolve) => admit = () => resolve(true));
+    const pending = { sessionID: input.sessionID, admitted: false, admit };
+    approvals.set(request, pending);
+    let admitted = false;
     try {
       await assert2.call(ctx.permission, input);
+      admitted = pending.admitted || await withTimeout(heard, APPROVAL_CONFIRM_MS, controller.signal) === true;
     } catch (error2) {
       if (typeof error2 !== "object" || error2 === null) throw new HooknosticBlock(String(error2));
       hostAnswers.add(error2);
       throw error2;
     } finally {
-      asked = approvals.get(request)?.asked === true;
       approvals.delete(request);
     }
-    if (!asked) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
+    if (!admitted) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
   };
   const enqueue = (key, work) => {
     const next = (queues.get(key) ?? Promise.resolve()).then(() => controller.signal.aborted ? void 0 : work()).catch((error2) => {
@@ -8301,10 +8315,8 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
           guarded("evaluate", async (e) => {
             const metadata = record2(e.metadata);
             if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
-              const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : void 0;
-              if (!approves || pending === void 0) return;
-              if (e.effect === "allow") e.effect = "ask";
-              if (e.effect === "ask") pending.asked = true;
+              const waiting = typeof metadata.request === "string" && approvals.has(metadata.request);
+              if (approves && waiting && e.effect === "allow") e.effect = "ask";
               return;
             }
             if (events.has("permission.request")) await run("evaluate", e);
@@ -8312,14 +8324,18 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
         )
       );
     }
-    if (subscribes) {
-      group.live.add(peer);
-      joined = true;
+    if (subscribes || approves) {
+      if (subscribes) {
+        group.live.add(peer);
+        joined = true;
+      }
       task = (async () => {
         try {
           for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
             if (controller.signal.aborted) break;
             try {
+              noteAsked(event);
+              if (!subscribes) continue;
               const data = event.data !== null && typeof event.data === "object" ? event.data : {};
               const sessionID = typeof data.sessionID === "string" ? data.sessionID : "";
               const type = String(event.type);

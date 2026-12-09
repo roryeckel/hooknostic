@@ -98,12 +98,15 @@ the API get it in `metadata.reason`.
 - **Rules that already ask for the tool:** you are asked twice, first for the
   hook's request, then by the tool's own prompt.
 - **Remembering:** nothing is; every request asks again.
-- **When the shim cannot make OpenCode ask**, the call is blocked. OpenCode's
-  `assert` also resolves without asking for an evaluation left at allow, so
-  the call goes on only after the shim saw its own request's evaluation
-  asking. It is blocked if that evaluation never reaches the shim's hook, or
-  the change to ask does not hold. It is also blocked when an earlier hook's
-  rewrite of the call cannot be applied.
+- **When OpenCode did not ask**, the call is blocked. OpenCode's `assert`
+  also resolves without asking where the final evaluation is allow, for
+  example when another plugin's permission hook turned the shim's ask back
+  into allow. So the call goes on only after OpenCode published
+  `permission.asked` for that very request, matched by the request id the shim
+  puts in its metadata, with the same session and action. On 2.0.29 and 2.4.6
+  that event came before `assert` settled whenever OpenCode asked; the shim
+  waits at most 2 s more for it. The call is also blocked when an earlier
+  hook's rewrite of the call cannot be applied.
 
 No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 [Capture](../.capture/opencode-v2-routes/README.md).

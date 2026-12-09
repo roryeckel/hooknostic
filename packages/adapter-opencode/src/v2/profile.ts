@@ -207,7 +207,7 @@ const approvalCells: CapabilityProfile["matrix"] = {
   "tool.before.requestApproval": {
     level: "approximate",
     rationale:
-      "Not a human approval gate under opencode run --auto, which replies once to the request itself, with no one asked, as it does for any ask; under plain opencode run no one can be asked, so the request is rejected and the call does not run. Only an interactive client (the TUI, or one answering through the API) puts it to a person. Via ctx.permission.assert from execute.before, which 2.0.28 does not have. The shim asks under its own action, hooknostic-approval, with the tool's name as the resource and the reason in metadata, and its evaluate hook turns that request's allow into ask, so it asks even where the session's rules allow everything, as a hook's ask overrides an allow rule on Claude. assert also resolves, unasked, for an evaluation left at allow, so the call proceeds only after the shim saw that request's own evaluation (marked by a request id in its metadata) asking. When the shim cannot make it ask, because the evaluation never reaches its hook or the change does not hold, the call is blocked, as it is when an earlier hook's rewrite of the call cannot be applied. The TUI shows the host's own dialog under the pending call (Permission required, Call tool hooknostic-approval) with Allow once and Reject, and not the reason (observed on 2.4.6). Allowed, the call goes on to the tool's own permission rules, as any call does: it ran where they allowed it, and was asked about again where they ask for the tool. Rejected, it does not run, and the execution ends interrupted, as when the tool's own prompt is rejected. A rejection with a message ends only the call: the model reads the message as the tool's error. Where the session's rules deny the action (a deny rule for hooknostic-approval, or for every action), the call is denied without asking and the model reads Permission denied: hooknostic-approval. Where the rules already ask for the tool, the user is asked twice: the hook's request, then the tool's own. No answer is remembered, so every request asks. No permission.request hook sees it.",
+      "Not a human approval gate under opencode run --auto, which replies once to the request itself, with no one asked, as it does for any ask; under plain opencode run no one can be asked, so the request is rejected and the call does not run. Only an interactive client (the TUI, or one answering through the API) puts it to a person. Via ctx.permission.assert from execute.before, which 2.0.28 does not have. The shim asks under its own action, hooknostic-approval, with the tool's name as the resource and the reason in metadata, and its evaluate hook turns that request's allow into ask, so it asks even where the session's rules allow everything, as a hook's ask overrides an allow rule on Claude. assert also resolves, unasked, where the final evaluation is allow (a later permission hook can turn the shim's ask back), so neither its resolution nor any evaluation seen at ask is taken as approval: the call proceeds only after the host's own permission.asked for that request (matched by the request id in its metadata, the session and the action) reached the plugin, which on 2.0.29 and 2.4.6 happened before assert settled whenever the host asked, and never when it did not. The shim waits at most 2 s more for it, then blocks the call. The call is also blocked when an earlier hook's rewrite of the call cannot be applied. The TUI shows the host's own dialog under the pending call (Permission required, Call tool hooknostic-approval) with Allow once and Reject, and not the reason (observed on 2.4.6). Allowed, the call goes on to the tool's own permission rules, as any call does: it ran where they allowed it, and was asked about again where they ask for the tool. Rejected, it does not run, and the execution ends interrupted, as when the tool's own prompt is rejected. A rejection with a message ends only the call: the model reads the message as the tool's error. Where the session's rules deny the action (a deny rule for hooknostic-approval, or for every action), the call is denied without asking and the model reads Permission denied: hooknostic-approval. Where the rules already ask for the tool, the user is asked twice: the hook's request, then the tool's own. No answer is remembered, so every request asks. No permission.request hook sees it.",
   },
 };
 
@@ -503,6 +503,20 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/opencode-v2-routes",
           what: "Windows loopback route probe, isolated state: ctx.session.instructions is undefined on 2.1.4, and an entry put fails with a TypeError; 2.2.0 has it. So no prompt.before.context.add below 2.2.0.",
         },
+        {
+          version: "2.0.29",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2-routes",
+          what: "The route probe with one counter across its assertion and its event subscription (route-assert, route-assert-run): wherever the host asked (Allow once, Reject, Reject with a message, Always, rules asking for every action, run --auto), permission.asked, carrying the request's metadata, session and action, reached the subscription before assert settled; where it did not ask (an allow rule, a deny rule) no permission.asked came. permission.replied followed the settling, without metadata.",
+        },
+        {
+          version: "2.0.29",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/approval/asked-2.0.29.json",
+          what: "The approval drive recaptured with the shim confirming each request by its permission.asked (request id in metadata): Allow once ran the call once; Reject, Reject with a message and a deny rule as before; each asked event carried its own request id.",
+        },
       ],
     },
     fields: opencodeV2Fields,
@@ -740,6 +754,20 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           method: "captured",
           artifact: "fixtures/opencode/2.0/approval/evaluate-2.4.6.json",
           what: "The 2.0.29 approval drive repeated with the same results, except that the rejected execution ended interrupted with reason user.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2-routes",
+          what: "The 2.0.29 permission.asked ordering probe repeated with the same results.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/approval/asked-2.4.6.json",
+          what: "The 2.0.29 approval recapture repeated with the same results, the rejected execution ending interrupted with reason user.",
         },
         {
           version: "2.4.6",

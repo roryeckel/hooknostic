@@ -1,24 +1,25 @@
 {
   "hook": "event",
-  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-nd4Rhf\\project",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-4fEnST\\project",
   "event": {
-    "id": "evt_2594af88f002k55qncO1IUoDFV",
-    "created": 1796794415247,
+    "id": "evt_25aed3c20002oqSLQaq7C9gt8P",
+    "created": 1796821826592,
     "type": "permission.asked",
     "data": {
-      "id": "per_2594af88f001mIv0Waar5BPtBm",
-      "sessionID": "ses_da6b50a18ffeIKJo1IXDCfGE4l",
+      "id": "per_25aed3c200016NCVvCtGIqOK2I",
+      "sessionID": "ses_da5147e50ffeuFjOQ23KXqv1J0",
       "action": "hooknostic-approval",
       "resources": [
         "shell"
       ],
       "metadata": {
         "hooknostic": "approval",
+        "request": "ie8slh61-1",
         "reason": "approval requested by harness playback"
       },
       "source": {
         "type": "tool",
-        "messageID": "msg_2594af8470018inxluW8j9pmqF",
+        "messageID": "msg_25aed3a5d00125FnsNKUszhQpg",
         "id": "call_session_probe"
       }
     }

@@ -77,6 +77,12 @@ let approvalRequests = 0;
 let approvalPrefix: string | undefined;
 const approvalRequestId = (): string =>
   `${(approvalPrefix ??= Math.random().toString(36).slice(2, 10))}-${(approvalRequests += 1).toString(36)}`;
+/**
+ * How long, after assert resolves, the shim waits for the host's
+ * permission.asked if its subscription has not delivered it yet. In every
+ * capture it had arrived before assert settled; past this the call is blocked.
+ */
+export const APPROVAL_CONFIRM_MS = 2_000;
 /** A prompt's context entry is this, then the prompt's message id (promptContextKey). */
 export const PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
 /**
@@ -372,13 +378,31 @@ export async function setupOpenCodeV2(
   // A tool.before hook's requestApproval: the user decides through the host's
   // own permission prompt, which the evaluate hook below makes ask even where
   // the session's rules allow the request. `assert` resolving is not enough:
-  // it also resolves, unasked, for an evaluation left at allow (probed), so the
-  // call proceeds only once this request's own evaluation was seen asking.
-  // Any rejection is the host's answer and goes back as it came. Everything
-  // else fails closed, since failing open would run the call unapproved: no
-  // `assert` (before 2.0.29, where the capability is not claimed), an
-  // evaluation never seen or not made to ask, or an error building the request.
-  const approvals = new Map<string, { asked: boolean }>();
+  // it also resolves, unasked, for an evaluation left at allow (probed). Nor is
+  // any one evaluation: the host may evaluate more than once, and a later
+  // permission hook can turn ask back into allow. What counts is that the host
+  // made the request pending, which it says with permission.asked, carrying
+  // the request's metadata: on 2.0.29 and 2.4.6 that event reached the plugin's
+  // subscription before assert settled whenever the host asked, and never when
+  // it did not (.capture/opencode-v2-routes). So the call proceeds only once
+  // that event, for this request id, session and action, has been heard. Any
+  // rejection is the host's answer and goes back as it came. Everything else
+  // fails closed, since failing open would run the call unapproved: no
+  // `assert` (before 2.0.29, where the capability is not claimed), no
+  // permission.asked within APPROVAL_CONFIRM_MS of assert resolving, or an
+  // error building the request.
+  const approvals = new Map<string, { sessionID: string; admitted: boolean; admit: () => void }>();
+  /** The host's permission.asked for a request this instance is waiting on admits it; nothing else does. */
+  const noteAsked = (event: Record<string, unknown>) => {
+    if (event.type !== "permission.asked" || approvals.size === 0) return;
+    const data = record(event.data);
+    const metadata = record(data.metadata);
+    if (data.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return;
+    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : undefined;
+    if (pending === undefined || data.sessionID !== pending.sessionID) return;
+    pending.admitted = true;
+    pending.admit();
+  };
   const approve = async (native: Record<string, unknown>, reason: string | undefined) => {
     const because = reason === undefined ? "" : `: ${reason}`;
     const request = approvalRequestId();
@@ -404,19 +428,23 @@ export async function setupOpenCodeV2(
       reportInternalError(error, "execute.before");
       throw new HooknosticBlock(`approval was requested, but it could not be asked for${because}`);
     }
-    approvals.set(request, { asked: false });
-    let asked = false;
+    let admit!: () => void;
+    const heard = new Promise<true>((resolve) => (admit = () => resolve(true)));
+    const pending = { sessionID: input.sessionID, admitted: false, admit };
+    approvals.set(request, pending);
+    let admitted = false;
     try {
       await assert.call(ctx.permission, input);
+      // The event normally came first; a subscription running late gets a bounded wait.
+      admitted = pending.admitted || (await withTimeout(heard, APPROVAL_CONFIRM_MS, controller.signal)) === true;
     } catch (error) {
       if (typeof error !== "object" || error === null) throw new HooknosticBlock(String(error));
       hostAnswers.add(error);
       throw error;
     } finally {
-      asked = approvals.get(request)?.asked === true;
       approvals.delete(request);
     }
-    if (!asked) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
+    if (!admitted) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
   };
   // Off the subscription loop and serial per session: a turn.stop hook may run
   // for minutes, and awaiting it inline would hold every later event behind it.
@@ -781,11 +809,12 @@ export async function setupOpenCodeV2(
     // session's rules allow it, as a hook's ask overrides an allow rule on
     // Claude: only allow becomes ask. A deny rule never reaches this hook
     // (probed on 2.0.29 and 2.4.6), and every other evaluation is left alone.
-    // The request counts as asked only when its effect reads back as ask, so
-    // a write the host refuses (reported by the guard) leaves it unconfirmed
-    // and approve blocks the call. A hook that runs after this one and turns
-    // ask back into allow is not seen. It is no native permission request,
-    // so no permission.request hook sees it.
+    // Every evaluation of a pending request is made to ask, however many the
+    // host makes, and none of them decides anything here: a write the host
+    // refuses, a later hook turning ask back into allow, or a further
+    // evaluation left at allow all end with the host not asking, so no
+    // permission.asked comes and approve blocks the call. It is no native
+    // permission request, so no permission.request hook sees it.
     const approvalLevel = options.capabilities["tool.before.requestApproval"];
     const approves =
       approvalLevel !== undefined &&
@@ -805,10 +834,8 @@ export async function setupOpenCodeV2(
           guarded("evaluate", async (e) => {
             const metadata = record(e.metadata);
             if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
-              const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : undefined;
-              if (!approves || pending === undefined) return;
-              if (e.effect === "allow") e.effect = "ask";
-              if (e.effect === "ask") pending.asked = true;
+              const waiting = typeof metadata.request === "string" && approvals.has(metadata.request);
+              if (approves && waiting && e.effect === "allow") e.effect = "ask";
               return;
             }
             if (events.has("permission.request")) await run("evaluate", e);
@@ -816,7 +843,9 @@ export async function setupOpenCodeV2(
         ),
       );
     }
-    if (subscribes) {
+    // Approval alone also needs the subscription, for the host's
+    // permission.asked, but takes no part in the reload group's claims.
+    if (subscribes || approves) {
       // Before the task starts, though its first step runs synchronously
       // anyway: an older instance must already yield to this one for the
       // first event this subscription can hear. The other way round is not
@@ -825,8 +854,10 @@ export async function setupOpenCodeV2(
       // hears it. No such lag was seen in any capture (no event the old
       // instance heard after this setup was missing here); closing it would
       // need the host to say when each subscription started.
-      group.live.add(peer);
-      joined = true;
+      if (subscribes) {
+        group.live.add(peer);
+        joined = true;
+      }
       task = (async () => {
         try {
           for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
@@ -835,6 +866,8 @@ export async function setupOpenCodeV2(
             // Per event: one the shim cannot read must not end the subscription,
             // and with it every later session.start and turn.stop.
             try {
+              noteAsked(event);
+              if (!subscribes) continue;
               const data =
                 event.data !== null && typeof event.data === "object" ? (event.data as Record<string, unknown>) : {};
               const sessionID = typeof data.sessionID === "string" ? data.sessionID : "";
