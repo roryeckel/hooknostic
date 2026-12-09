@@ -929,3 +929,65 @@ Not probed: Linux and macOS, the TUI and the background service, a Code Mode
 script calling `tools.bash` or passing `cwd` (the upstream review says Code
 Mode calls take the same repair), and a call sending its whole input as a JSON
 string, where upstream says `cwd` is still dropped.
+
+## Permission decline and siblings (2026-12-08)
+
+**Question.** From 2.4.5 a declined permission ends the step as a user stop
+(anomalyco/opencode#68079), and a declined or crashed tool stops the step's
+parallel tools (#68077). What do the hooks see when a permission is refused,
+by the generated `permission.request` hook or by the user: which execution
+event ends the turn, does `turn.stop` dispatch, does stop prevention post, and
+do the stopped siblings report `tool.error`?
+
+**Method.** `drive.mjs decline` and `decline-reply` run `serve --stdio` with
+the generated playback hooks, stop prevention and notices on
+(`prevent-stop-once,notify`), through `decline-audit.mjs`. Two sessions each:
+`single`, where every permission asks and the model makes one shell call, and
+`siblings`, where a session rule asks only for a command naming
+`hooknostic-decline` and the model makes that call and an allowed one in the
+same step, which writes `sibling-started.txt` at once and
+`sibling-finished.txt` 5 s later. In `decline` the hook's
+`permission.request` block denies the ask (`permission-deny`); in
+`decline-reply` the drive rejects it through
+`POST /session/:id/permission/:id/reply` as a user would. The audit then
+waits for the prevention continuation and its notice (`decline`), or 8 s
+(`decline-reply`). Windows 11, 2.0.17, 2.4.4, 2.4.5 and 2.4.6, isolated
+state, loopback model.
+
+**Observed.**
+
+| | 2.0.17, 2.4.4 | 2.4.5, 2.4.6 |
+| --- | --- | --- |
+| Hook block | `execute.after` error (Tool.Error wrapping `Permission.BlockedError`; on 2.0.17 its message read `Unable to execute command: …`), `tool.error`; the model continues, the execution succeeds, prevention posts and its continuation runs, the next stop takes the notice; the sibling runs to the end and reports `tool.after` | the same, with the hook's message |
+| User reject | `session.execution.interrupted`, reason `shutdown`; `turn.stop` once, nothing posted; no `execute.after` for the declined call; the sibling runs to the end, reports `tool.after`, and the execution ends after it | reason `user`; `turn.stop` once, nothing posted; the sibling is interrupted (`session.tool.failed`: `Tool execution interrupted`) before its command wrote a marker, and neither call reaches `execute.after` |
+
+`evaluate` fired with `ask` for the declined call and `allow` for the
+sibling. No run executed the declined command.
+
+**Consequences.** No code change. A hook's block is a tool error, not a
+decline: it never ends the turn or stops siblings, and prevention still
+applies after it. A user's decline ends the turn as interrupted on every
+build, so the shim posts nothing, as before. What changed in 2.4.5 is the
+reason and the sibling: an interrupted sibling dispatches neither `tool.after`
+nor `tool.error`, so a hook pairing `tool.before` with an after-event sees
+none for it. The `permission.request.block`, `turn.stop.observe`,
+`turn.stop.prevent` and `tool.error.observe` rationales say so.
+`promote-audits.mjs decline <version>=<root> ...` promoted each run as
+`decline/<effect>-<version>.json` (reduced to the fields the claims read),
+`execution-interrupted-decline` (2.4.5) and `tool-shell-denied-after`
+(2.4.6). The playback test "a denied ask fails only its call, a declined one
+stops the execution" asserts the table for the build under test, with the
+2.4.5 threshold read from its validation record.
+
+The serve drives' API calls time out after 15 s. On this machine, under load
+from other concurrent harness runs, the first prompt, which sets the plugins
+up, sometimes took longer, and the deeper the project directory the longer
+(the server watches every ancestor). `HKN_API_TIMEOUT_MS` raises the bound for
+a local capture; the runs above used 60000 and the default OS-temp root.
+`lifecycle.mjs` now names the route and keeps the server's output when a call
+times out.
+
+Not probed: a decline through the TUI, a question cancellation or a crashed
+tool (which #68077 also covers), a sibling whose command was already running
+when the decline arrived (in every 2.4.5 and 2.4.6 run it was stopped before
+it wrote its first marker), and Linux and macOS.

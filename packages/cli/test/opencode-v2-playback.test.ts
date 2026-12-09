@@ -1574,6 +1574,86 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     },
     70000,
   );
+  // README, "Permission decline and siblings". `decline`: the generated hook's
+  // permission.request block denies the ask; `decline-reply`: the user rejects
+  // it through the API. Each alone, and beside a parallel call it allows that
+  // finishes 5 s later. Stop prevention and notices are on.
+  it.each(["decline", "decline-reply"])(
+    "%s: a denied ask fails only its call, a declined one stops the execution, and only success takes posts",
+    async (mode) => {
+      const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+      const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
+        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        env: process.env,
+        timeoutMs: 100000,
+      });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const capture = JSON.parse(await readFile(join(root, "decline.json"), "utf8"));
+      expect(capture.errors).toEqual([]);
+      type Outcome = {
+        scenario: string;
+        terminals: { type: string; data: { reason?: string } }[];
+        inbox: { type: string; data?: { item?: { type?: string; payload?: { text?: string } } } }[];
+        trace: { event: string; nativeId?: string }[];
+        files: Record<string, string | null>;
+      };
+      const outcomes: Outcome[] = capture.outcomes;
+      expect(outcomes.map((outcome) => outcome.scenario)).toEqual(["single", "siblings"]);
+      const posts = (outcome: Outcome) =>
+        outcome.inbox
+          .filter((event) => event.type === "session.inbox.enqueued" && event.data?.item?.type === "synthetic")
+          .map((event) => event.data?.item?.payload?.text);
+      const dispatched = (outcome: Outcome, event: string, nativeId?: string) =>
+        outcome.trace.filter((row) => row.event === event && (nativeId === undefined || row.nativeId === nativeId));
+      const [single, siblings] = outcomes as [Outcome, Outcome];
+      if (mode === "decline") {
+        // The deny is an ordinary tool error: the model continues, the
+        // execution succeeds, the stop is prevented once and the next one
+        // notified, and the parallel call runs to the end.
+        for (const outcome of outcomes) {
+          expect(
+            outcome.terminals.map((terminal) => terminal.type),
+            outcome.scenario,
+          ).toEqual(["session.execution.succeeded", "session.execution.succeeded"]);
+          expect(posts(outcome), outcome.scenario).toEqual([
+            "stop prevented once by harness playback",
+            "hooknostic-notify-marker",
+          ]);
+          expect(dispatched(outcome, "turn.stop"), outcome.scenario).toHaveLength(2);
+        }
+        expect(dispatched(single, "tool.error", "call_session_probe")).toHaveLength(1);
+        expect(dispatched(siblings, "tool.error", "call_decline")).toHaveLength(1);
+        expect(dispatched(siblings, "tool.after", "call_sibling")).toHaveLength(1);
+        expect(siblings.files["siblingFinished"]).toBe("finished");
+      } else {
+        // A decline ends the execution as interrupted, which takes no post.
+        // Neither the declined call nor, where the decline stops it, the
+        // parallel one reaches execute.after.
+        const userStop = semver.gte(
+          version,
+          validationRecord("fixtures/opencode/2.0/execution-interrupted-decline.input.json").version,
+        );
+        for (const outcome of outcomes) {
+          expect(outcome.terminals, outcome.scenario).toEqual([
+            expect.objectContaining({
+              type: "session.execution.interrupted",
+              data: expect.objectContaining({ reason: userStop ? "user" : "shutdown" }),
+            }),
+          ]);
+          expect(posts(outcome), outcome.scenario).toEqual([]);
+          expect(dispatched(outcome, "turn.stop"), outcome.scenario).toHaveLength(1);
+          expect(dispatched(outcome, "tool.error"), outcome.scenario).toEqual([]);
+        }
+        expect(dispatched(single, "tool.after")).toEqual([]);
+        expect(dispatched(siblings, "tool.after", "call_decline")).toEqual([]);
+        expect(dispatched(siblings, "tool.after", "call_sibling")).toHaveLength(userStop ? 0 : 1);
+        expect(siblings.files["siblingFinished"]).toBe(userStop ? null : "finished");
+      }
+      for (const outcome of outcomes) expect(outcome.files["executed"], outcome.scenario).toBeNull();
+    },
+    110000,
+  );
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {

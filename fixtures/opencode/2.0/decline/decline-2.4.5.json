@@ -1,0 +1,478 @@
+[
+  {
+    "scenario": "single",
+    "reply": false,
+    "sessionID": "ses_da769f948ffeYkMb3xhN7u3uSw",
+    "permissions": [
+      {
+        "action": "*",
+        "resource": "*",
+        "effect": "ask"
+      }
+    ],
+    "terminals": [
+      {
+        "id": "evt_2589609fd001XDyhpfIgEWuOS6",
+        "created": 1796782557693,
+        "type": "session.execution.succeeded",
+        "durable": {
+          "aggregateID": "ses_da769f948ffeYkMb3xhN7u3uSw",
+          "seq": 21,
+          "version": 1
+        },
+        "data": {
+          "sessionID": "ses_da769f948ffeYkMb3xhN7u3uSw"
+        }
+      },
+      {
+        "id": "evt_258960a21001plxcKCOjdChllt",
+        "created": 1796782557729,
+        "type": "session.execution.succeeded",
+        "durable": {
+          "aggregateID": "ses_da769f948ffeYkMb3xhN7u3uSw",
+          "seq": 31,
+          "version": 1
+        },
+        "data": {
+          "sessionID": "ses_da769f948ffeYkMb3xhN7u3uSw"
+        }
+      }
+    ],
+    "executionsStarted": 2,
+    "modelRequests": 4,
+    "evaluations": [
+      {
+        "sessionID": "ses_da769f948ffeYkMb3xhN7u3uSw",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\""
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg_2589608ed001I1Jn1zisFfdPw5",
+          "id": "call_session_probe"
+        },
+        "effect": "ask"
+      }
+    ],
+    "toolHooks": [
+      {
+        "hook": "execute.before",
+        "id": "call_session_probe",
+        "tool": "shell"
+      },
+      {
+        "hook": "execute.after",
+        "id": "call_session_probe",
+        "tool": "shell",
+        "status": "error",
+        "error": {
+          "_tag": "Tool.Error",
+          "message": "permission denied by harness playback",
+          "error": {
+            "_tag": "Permission.BlockedError",
+            "rules": [
+              {
+                "action": "*",
+                "resource": "*",
+                "effect": "allow"
+              },
+              {
+                "action": "*",
+                "resource": "*",
+                "effect": "ask"
+              }
+            ],
+            "permission": "shell",
+            "resources": [
+              "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\""
+            ],
+            "reason": "permission denied by harness playback"
+          }
+        }
+      }
+    ],
+    "trace": [
+      {
+        "event": "prompt.before",
+        "nativeEvent": "prompt",
+        "turnId": "msg_25896071d001rzXHbVIUjKosj3"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "title"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "tool.before",
+        "nativeEvent": "execute.before",
+        "toolNativeName": "shell",
+        "nativeId": "call_session_probe"
+      },
+      {
+        "event": "permission.request",
+        "nativeEvent": "evaluate",
+        "toolNativeName": "unknown"
+      },
+      {
+        "event": "tool.error",
+        "nativeEvent": "execute.after",
+        "toolNativeName": "shell",
+        "nativeId": "call_session_probe"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "turn.stop",
+        "nativeEvent": "event",
+        "nativeId": "evt_2589609fd001XDyhpfIgEWuOS6",
+        "turnId": "msg_25896071d001rzXHbVIUjKosj3"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "turn.stop",
+        "nativeEvent": "event",
+        "nativeId": "evt_258960a21001plxcKCOjdChllt"
+      }
+    ],
+    "files": {
+      "executed": null,
+      "siblingStarted": null,
+      "siblingFinished": null
+    },
+    "toolEvents": [
+      {
+        "type": "session.tool.input.started",
+        "id": "call_session_probe"
+      },
+      {
+        "type": "session.tool.input.ended",
+        "id": "call_session_probe"
+      },
+      {
+        "type": "session.tool.called",
+        "id": "call_session_probe"
+      },
+      {
+        "type": "session.tool.failed",
+        "id": "call_session_probe",
+        "error": {
+          "type": "permission.rejected",
+          "message": "permission denied by harness playback"
+        }
+      }
+    ],
+    "inbox": [
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "user",
+          "text": "Run the shell probe, then stop."
+        }
+      },
+      {
+        "type": "session.inbox.delivered"
+      },
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "synthetic",
+          "text": "stop prevented once by harness playback"
+        }
+      },
+      {
+        "type": "session.inbox.delivered"
+      },
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "synthetic",
+          "text": "hooknostic-notify-marker"
+        }
+      }
+    ]
+  },
+  {
+    "scenario": "siblings",
+    "reply": false,
+    "sessionID": "ses_da769f591ffe0bjnF9XvuQJ7xN",
+    "permissions": [
+      {
+        "action": "*",
+        "resource": "*",
+        "effect": "allow"
+      },
+      {
+        "action": "shell",
+        "resource": "*hooknostic-decline*",
+        "effect": "ask"
+      }
+    ],
+    "terminals": [
+      {
+        "id": "evt_258961ffe001haZsMvBtNrYsgr",
+        "created": 1796782563326,
+        "type": "session.execution.succeeded",
+        "durable": {
+          "aggregateID": "ses_da769f591ffe0bjnF9XvuQJ7xN",
+          "seq": 25,
+          "version": 1
+        },
+        "data": {
+          "sessionID": "ses_da769f591ffe0bjnF9XvuQJ7xN"
+        }
+      },
+      {
+        "id": "evt_25896202a001zEBj387KrYvDP3",
+        "created": 1796782563370,
+        "type": "session.execution.succeeded",
+        "durable": {
+          "aggregateID": "ses_da769f591ffe0bjnF9XvuQJ7xN",
+          "seq": 35,
+          "version": 1
+        },
+        "data": {
+          "sessionID": "ses_da769f591ffe0bjnF9XvuQJ7xN"
+        }
+      }
+    ],
+    "executionsStarted": 2,
+    "modelRequests": 4,
+    "evaluations": [
+      {
+        "sessionID": "ses_da769f591ffe0bjnF9XvuQJ7xN",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "node -e \"require('node:fs').appendFileSync('permission-executed.txt','hooknostic-decline\\n')\""
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg_258960a90001ScJNZ5pF3UKv7y",
+          "id": "call_decline"
+        },
+        "effect": "ask"
+      },
+      {
+        "sessionID": "ses_da769f591ffe0bjnF9XvuQJ7xN",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "node -e \"require('node:fs').writeFileSync('sibling-started.txt','started');setTimeout(()=>require('node:fs').writeFileSync('sibling-finished.txt','finished'),5000)\""
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg_258960a90001ScJNZ5pF3UKv7y",
+          "id": "call_sibling"
+        },
+        "effect": "allow"
+      }
+    ],
+    "toolHooks": [
+      {
+        "hook": "execute.before",
+        "id": "call_decline",
+        "tool": "shell"
+      },
+      {
+        "hook": "execute.before",
+        "id": "call_sibling",
+        "tool": "shell"
+      },
+      {
+        "hook": "execute.after",
+        "id": "call_decline",
+        "tool": "shell",
+        "status": "error",
+        "error": {
+          "_tag": "Tool.Error",
+          "message": "permission denied by harness playback",
+          "error": {
+            "_tag": "Permission.BlockedError",
+            "rules": [
+              {
+                "action": "*",
+                "resource": "*",
+                "effect": "allow"
+              },
+              {
+                "action": "*",
+                "resource": "*",
+                "effect": "allow"
+              },
+              {
+                "action": "shell",
+                "resource": "*hooknostic-decline*",
+                "effect": "ask"
+              }
+            ],
+            "permission": "shell",
+            "resources": [
+              "node -e \"require('node:fs').appendFileSync('permission-executed.txt','hooknostic-decline\\n')\""
+            ],
+            "reason": "permission denied by harness playback"
+          }
+        }
+      },
+      {
+        "hook": "execute.after",
+        "id": "call_sibling",
+        "tool": "shell",
+        "status": "completed"
+      }
+    ],
+    "trace": [
+      {
+        "event": "session.start",
+        "nativeEvent": "event",
+        "nativeId": "evt_258960a72001j5VPXkGrSJCcRH"
+      },
+      {
+        "event": "prompt.before",
+        "nativeEvent": "prompt",
+        "turnId": "msg_258960a790014IHfP4FXl3fniB"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "title"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "tool.before",
+        "nativeEvent": "execute.before",
+        "toolNativeName": "shell",
+        "nativeId": "call_decline"
+      },
+      {
+        "event": "tool.before",
+        "nativeEvent": "execute.before",
+        "toolNativeName": "shell",
+        "nativeId": "call_sibling"
+      },
+      {
+        "event": "permission.request",
+        "nativeEvent": "evaluate",
+        "toolNativeName": "unknown"
+      },
+      {
+        "event": "tool.error",
+        "nativeEvent": "execute.after",
+        "toolNativeName": "shell",
+        "nativeId": "call_decline"
+      },
+      {
+        "event": "tool.after",
+        "nativeEvent": "execute.after",
+        "toolNativeName": "shell",
+        "nativeId": "call_sibling"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "turn.stop",
+        "nativeEvent": "event",
+        "nativeId": "evt_258961ffe001haZsMvBtNrYsgr",
+        "turnId": "msg_258960a790014IHfP4FXl3fniB"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "turn.stop",
+        "nativeEvent": "event",
+        "nativeId": "evt_25896202a001zEBj387KrYvDP3"
+      }
+    ],
+    "files": {
+      "executed": null,
+      "siblingStarted": "started",
+      "siblingFinished": "finished"
+    },
+    "toolEvents": [
+      {
+        "type": "session.tool.input.started",
+        "id": "call_decline"
+      },
+      {
+        "type": "session.tool.input.started",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.input.ended",
+        "id": "call_decline"
+      },
+      {
+        "type": "session.tool.called",
+        "id": "call_decline"
+      },
+      {
+        "type": "session.tool.input.ended",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.called",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.failed",
+        "id": "call_decline",
+        "error": {
+          "type": "permission.rejected",
+          "message": "permission denied by harness playback"
+        }
+      },
+      {
+        "type": "session.tool.progress",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.success",
+        "id": "call_sibling"
+      }
+    ],
+    "inbox": [
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "user",
+          "text": "Run the shell probe, then stop."
+        }
+      },
+      {
+        "type": "session.inbox.delivered"
+      },
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "synthetic",
+          "text": "stop prevented once by harness playback"
+        }
+      },
+      {
+        "type": "session.inbox.delivered"
+      },
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "synthetic",
+          "text": "hooknostic-notify-marker"
+        }
+      }
+    ]
+  }
+]
