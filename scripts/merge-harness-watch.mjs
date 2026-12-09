@@ -64,7 +64,7 @@ export function assertValidationOnly({
 /**
  * A lane's evidence for merging its record PR: a matching passing playback, and
  * a matching clean drift verdict. Drift runs for every lane whose playback
- * completed, patch jumps included, so a missing, drifted or inconclusive
+ * step ran, patch jumps included, so a missing, drifted or inconclusive
  * verdict holds the PR whatever the jump.
  */
 export function assertEvidence(entry, outcome, drift) {
