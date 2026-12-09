@@ -5,7 +5,12 @@ range. New configurations recommend v2. An existing explicit v1 target keeps
 the v1 implementation even if your installed CLI is v2.
 
 Use `hooknostic inspect opencode --version <range>` to inspect a specific
-family. Supported ranges and exact capture baselines are generated in
+family. V2 has several profiles, split at the builds that added a plugin
+route. On a range that spans them, such as the recommended `>=2.0.17 <3`, a
+capability they rate differently prints as the least capable level, with a
+`by profile:` line (`byProfile` in `--json`) naming each profile's level. That
+line shows which range to target to get the capability. Supported ranges and
+exact capture baselines are generated in
 [Harness support](harness-support.md). V2's npm package is `@opencode/cli`;
 v1's is `opencode-ai`.
 
