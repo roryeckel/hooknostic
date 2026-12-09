@@ -845,7 +845,7 @@
         }
       }
     },
-    "sourceDiffers": [],
+    "sourceDiffers": {},
     "sourceOnly": {
       "model-request": {
         "input": {
@@ -908,6 +908,10 @@
         "output": null
       }
     }
+  },
+  "toolchain": {
+    "declarationPackages": {},
+    "typescript": null
   },
   "version": "0.174.0"
 }

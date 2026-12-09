@@ -2386,5 +2386,9 @@
     },
     "unmappedHookTypes": []
   },
+  "toolchain": {
+    "declarationPackages": {},
+    "typescript": "6.0.3"
+  },
   "version": "2.1.337"
 }

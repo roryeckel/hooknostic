@@ -510,5 +510,9 @@
       }
     }
   },
+  "toolchain": {
+    "declarationPackages": {},
+    "typescript": "6.0.3"
+  },
   "version": "1.0.122"
 }

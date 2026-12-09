@@ -15,6 +15,11 @@
 //   { anyOf: [descriptor, ...] }                                    a union with object members
 //   { array: descriptor }                                           an array of objects
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { createReadStream, readFileSync, statSync } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 
 import ts from "typescript";
 
@@ -98,104 +103,271 @@ export function withoutFields(desc, base) {
 }
 
 // ---------------------------------------------------------------------------
-// Tarballs and binaries
+// Bounded archive reading
 // ---------------------------------------------------------------------------
 
-function parseOctal(field) {
-  // GNU base-256 for sizes beyond the octal field (not seen in npm tarballs).
-  if (field[0] & 0x80) {
-    let value = 0n;
-    for (const byte of field.subarray(1)) value = (value << 8n) | BigInt(byte);
-    return Number(value);
-  }
-  const text = field.toString("latin1").replace(/\0.*$/s, "").trim();
+const MiB = 1024 * 1024;
+
+/**
+ * Size limits for everything the lane unpacks, about twice the largest seen
+ * on 2026-12-08 (README, "Limits"): Codex's linux-x64 tarball was 146 MiB
+ * and expanded to 391 MiB, its binary 279 MiB; Copilot's was 168 MiB, its
+ * binary 234 MiB, whose SEA asset (130 MiB) expanded to 353 MiB with a
+ * largest entry of 180 MiB. Exceeding one is an extraction failure.
+ */
+export const LIMITS = Object.freeze({
+  tarballBytes: 512 * MiB, // a .tgz on disk, or a gzip held in memory
+  expandedBytes: 1024 * MiB, // everything one gunzip may produce
+  entryBytes: 640 * MiB, // one tar entry
+  metaBytes: 1 * MiB, // one pax header or GNU long name
+  keptFileBytes: 64 * MiB, // one declaration or schema file written to disk
+  seaAssetBytes: 384 * MiB, // the Copilot SEA asset
+});
+
+export class ArchiveError extends Error {}
+
+const TAR_BLOCK = 512;
+const isZeroBlock = (block) => block.every((byte) => byte === 0);
+
+/** An octal numeric header field; anything else (base-256, stray characters) is malformed. */
+function octalField(header, start, length, what) {
+  if (header[start] & 0x80) throw new ArchiveError(`tar header: base-256 ${what} is not supported`);
+  const text = header
+    .subarray(start, start + length)
+    .toString("latin1")
+    .replace(/[\0 ]+$/, "")
+    .replace(/^ +/, "");
+  if (!/^[0-7]*$/.test(text)) throw new ArchiveError(`tar header: malformed ${what} ${JSON.stringify(text)}`);
   return text === "" ? 0 : Number.parseInt(text, 8);
+}
+
+function headerText(header, start, length) {
+  const raw = header.subarray(start, start + length);
+  const end = raw.indexOf(0);
+  return raw.subarray(0, end < 0 ? length : end).toString("utf8");
 }
 
 function paxPath(data) {
   const text = data.toString("utf8");
   let at = 0;
+  let path;
   while (at < text.length) {
     const space = text.indexOf(" ", at);
-    if (space < 0) break;
     const length = Number(text.slice(at, space));
-    if (!Number.isInteger(length) || length <= 0) break;
+    if (space < 0 || !Number.isInteger(length) || length <= space - at + 1 || at + length > text.length) {
+      throw new ArchiveError("tar pax header: malformed record");
+    }
     const record = text.slice(space + 1, at + length - 1);
-    if (record.startsWith("path=")) return record.slice(5);
+    if (record.startsWith("path=")) path = record.slice(5);
     at += length;
   }
-  return undefined;
-}
-
-/** Entries of an uncompressed tar archive (ustar, GNU long names, pax paths). */
-export function* tarEntries(buffer) {
-  let offset = 0;
-  let longName;
-  let pax;
-  while (offset + 512 <= buffer.length) {
-    const header = buffer.subarray(offset, offset + 512);
-    if (header.every((byte) => byte === 0)) break;
-    const text = (start, length) => {
-      const raw = header.subarray(start, start + length);
-      const end = raw.indexOf(0);
-      return raw.subarray(0, end < 0 ? length : end).toString("utf8");
-    };
-    const size = parseOctal(header.subarray(124, 136));
-    const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
-    let name = text(0, 100);
-    if (text(257, 6).startsWith("ustar")) {
-      const prefix = text(345, 155);
-      if (prefix !== "") name = `${prefix}/${name}`;
-    }
-    const start = offset + 512;
-    const data = buffer.subarray(start, start + size);
-    offset = start + Math.ceil(size / 512) * 512;
-    if (type === "L") {
-      longName = data.toString("utf8").replace(/\0.*$/s, "");
-      continue;
-    }
-    if (type === "x") {
-      pax = paxPath(data);
-      continue;
-    }
-    if (type === "g") continue;
-    yield { name: pax ?? longName ?? name, type, data };
-    pax = undefined;
-    longName = undefined;
-  }
+  return path;
 }
 
 /**
- * A Node single-executable-application asset. The SEA blob serializes its
- * asset map as (size_t key length, key bytes, size_t value length, value
- * bytes); requiring the 8 bytes before the key to hold the key's own length
- * rejects every other occurrence of the name, such as the loader's string
- * literal that asks for it.
+ * A push-driven tar reader that validates every header and never buffers
+ * an entry itself. `onEntry({name, type, size})` returns a consumer
+ * ({write(chunk), end()}) for the entry's data, or nothing to skip it. A bad
+ * checksum, a non-ustar magic, a malformed size, an entry over its limit,
+ * or input that ends inside a header or an entry throws ArchiveError.
  */
-export function findSeaAsset(buffer, key) {
-  const needle = Buffer.from(key, "utf8");
-  let at = buffer.indexOf(needle);
-  while (at >= 0) {
-    const valueAt = at + needle.length;
-    if (at >= 8 && valueAt + 8 <= buffer.length && buffer.readBigUInt64LE(at - 8) === BigInt(needle.length)) {
-      const size = buffer.readBigUInt64LE(valueAt);
-      const start = valueAt + 8;
-      if (size > 0n && BigInt(start) + size <= BigInt(buffer.length)) {
-        return buffer.subarray(start, start + Number(size));
+export class TarParser {
+  constructor({ onEntry, entryBytes = LIMITS.entryBytes, metaBytes = LIMITS.metaBytes } = {}) {
+    this.onEntry = onEntry;
+    this.entryBytes = entryBytes;
+    this.metaBytes = metaBytes;
+    this.header = Buffer.alloc(TAR_BLOCK);
+    this.headerFill = 0;
+    this.dataLeft = 0;
+    this.padLeft = 0;
+    this.sink = undefined;
+    this.longName = undefined;
+    this.pax = undefined;
+    this.ended = false;
+  }
+
+  push(chunk) {
+    let offset = 0;
+    while (offset < chunk.length && !this.ended) {
+      if (this.dataLeft > 0) {
+        const take = Math.min(this.dataLeft, chunk.length - offset);
+        this.sink?.write(chunk.subarray(offset, offset + take));
+        this.dataLeft -= take;
+        offset += take;
+        if (this.dataLeft === 0) this.finishEntry();
+      } else if (this.padLeft > 0) {
+        const take = Math.min(this.padLeft, chunk.length - offset);
+        this.padLeft -= take;
+        offset += take;
+      } else {
+        const take = Math.min(TAR_BLOCK - this.headerFill, chunk.length - offset);
+        chunk.copy(this.header, this.headerFill, offset, offset + take);
+        this.headerFill += take;
+        offset += take;
+        if (this.headerFill === TAR_BLOCK) {
+          this.headerFill = 0;
+          this.readHeader(this.header);
+        }
       }
     }
-    at = buffer.indexOf(needle, at + 1);
   }
-  return undefined;
+
+  /** Input is complete: it must not stop inside a header, an entry or its padding. */
+  end() {
+    if (this.headerFill !== 0 || this.dataLeft > 0 || this.padLeft > 0) {
+      throw new ArchiveError("tar archive is truncated");
+    }
+  }
+
+  readHeader(header) {
+    if (isZeroBlock(header)) {
+      this.ended = true;
+      return;
+    }
+    const stored = octalField(header, 148, 8, "checksum");
+    let sum = 0;
+    for (let i = 0; i < TAR_BLOCK; i += 1) sum += i >= 148 && i < 156 ? 0x20 : header[i];
+    if (sum !== stored) throw new ArchiveError("tar header: checksum mismatch");
+    if (!headerText(header, 257, 6).startsWith("ustar")) throw new ArchiveError("tar header: not a ustar header");
+    const size = octalField(header, 124, 12, "size");
+    const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
+    const meta = type === "L" || type === "x" || type === "g";
+    if (size > (meta ? this.metaBytes : this.entryBytes)) {
+      throw new ArchiveError(`tar entry of ${size} bytes exceeds the ${meta ? "metadata" : "entry"} limit`);
+    }
+    let name = headerText(header, 0, 100);
+    const prefix = headerText(header, 345, 155);
+    if (prefix !== "") name = `${prefix}/${name}`;
+    if (meta) {
+      const chunks = [];
+      this.sink = {
+        write: (data) => chunks.push(Buffer.from(data)),
+        end: () => this.readMeta(type, Buffer.concat(chunks)),
+      };
+    } else {
+      const entryName = this.pax ?? this.longName ?? name;
+      this.pax = undefined;
+      this.longName = undefined;
+      if (entryName === "" || entryName.includes("\0")) throw new ArchiveError("tar entry: empty or NUL name");
+      this.sink = this.onEntry?.({ name: entryName, type, size });
+    }
+    this.dataLeft = size;
+    this.padLeft = (TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK;
+    if (size === 0) this.finishEntry();
+  }
+
+  readMeta(type, data) {
+    if (type === "L") this.longName = data.toString("utf8").replace(/\0.*$/s, "");
+    else if (type === "x") this.pax = paxPath(data);
+  }
+
+  finishEntry() {
+    const sink = this.sink;
+    this.sink = undefined;
+    sink?.end?.();
+  }
 }
+
+/** A consumer that keeps an entry's bytes, up to `limit`. */
+export function collect(limit) {
+  const chunks = [];
+  let size = 0;
+  return {
+    write(chunk) {
+      size += chunk.length;
+      if (size > limit) throw new ArchiveError(`entry exceeds the ${limit}-byte limit for kept data`);
+      chunks.push(Buffer.from(chunk));
+    },
+    end() {},
+    get data() {
+      return Buffer.concat(chunks, size);
+    },
+  };
+}
+
+/** Every entry of an uncompressed tar held in memory (tests, small archives). */
+export function parseTar(buffer, limits = LIMITS) {
+  const entries = [];
+  const parser = new TarParser({
+    entryBytes: limits.entryBytes,
+    metaBytes: limits.metaBytes,
+    onEntry: (header) => {
+      const sink = collect(limits.entryBytes);
+      entries.push({ ...header, sink });
+      return sink;
+    },
+  });
+  parser.push(buffer);
+  parser.end();
+  return entries.map(({ sink, ...header }) => ({ ...header, data: sink.data }));
+}
+
+/**
+ * Stream a gzip'd tar (a file path or an in-memory gzip) through TarParser
+ * without holding the archive: the compressed size, the expanded size and
+ * each entry are limited, and a truncated stream fails.
+ */
+export async function readTarGzip(source, onEntry, limits = LIMITS) {
+  let input;
+  if (Buffer.isBuffer(source)) {
+    if (source.length > limits.tarballBytes) throw new ArchiveError("gzip exceeds the compressed-size limit");
+    input = Readable.from([source]);
+  } else {
+    if (statSync(source).size > limits.tarballBytes)
+      throw new ArchiveError("tarball exceeds the compressed-size limit");
+    input = createReadStream(source);
+  }
+  const parser = new TarParser({ onEntry, entryBytes: limits.entryBytes, metaBytes: limits.metaBytes });
+  let expanded = 0;
+  await pipeline(input, createGunzip(), async (stream) => {
+    for await (const chunk of stream) {
+      expanded += chunk.length;
+      if (expanded > limits.expandedBytes) throw new ArchiveError("archive exceeds the expanded-size limit");
+      parser.push(chunk);
+    }
+  });
+  parser.end();
+}
+
+/**
+ * The value of a Node single-executable-application asset. The SEA blob
+ * serializes its asset map as (size_t key length, key bytes, size_t value
+ * length, value bytes): requiring the 8 bytes before the key to hold the
+ * key's own length rejects other occurrences of the name, such as the
+ * loader's string literal. Every candidate is checked with `accept`, and
+ * exactly one may pass: none returns undefined, two or more throw.
+ */
+export function findSeaAsset(buffer, key, { accept = () => true, maxBytes = LIMITS.seaAssetBytes } = {}) {
+  const needle = Buffer.from(key, "utf8");
+  const found = [];
+  for (let at = buffer.indexOf(needle); at >= 0; at = buffer.indexOf(needle, at + 1)) {
+    const valueAt = at + needle.length;
+    if (at < 8 || valueAt + 8 > buffer.length || buffer.readBigUInt64LE(at - 8) !== BigInt(needle.length)) continue;
+    const size = buffer.readBigUInt64LE(valueAt);
+    const start = valueAt + 8;
+    if (size === 0n || size > BigInt(maxBytes) || BigInt(start) + size > BigInt(buffer.length)) continue;
+    const value = buffer.subarray(start, start + Number(size));
+    if (accept(value)) found.push(value);
+  }
+  if (found.length > 1) throw new ArchiveError(`${found.length} SEA assets named ${key} pass the check; expected one`);
+  return found[0];
+}
+
+export const isGzip = (bytes) => bytes.length >= 3 && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 0x08;
 
 const OPEN_BRACE = 0x7b;
 const CLOSE_BRACE = 0x7d;
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 const MAX_EMBEDDED_JSON = 1 << 20;
+const SCHEMA_KEY = Buffer.from('"$schema"');
+/** Whitespace tolerated between an object's `{` and its first key, `"$schema"`. */
+const SCHEMA_LOOKBACK = 64;
 
-/** End offset (exclusive) of the balanced JSON object starting at `start`, or -1. */
+/**
+ * End offset (exclusive) of the balanced JSON object starting at `start`:
+ * -1 when it runs past MAX_EMBEDDED_JSON, undefined when the buffer ends first.
+ */
 function balancedObjectEnd(buffer, start) {
   let depth = 0;
   let inString = false;
@@ -212,46 +384,91 @@ function balancedObjectEnd(buffer, start) {
       if (depth === 0) return i + 1;
     }
   }
-  return -1;
+  return limit === start + MAX_EMBEDDED_JSON ? -1 : undefined;
 }
 
 /** Codex's generated hook wire schemas are titled `<event>.command.input|output`. */
 export const CODEX_SCHEMA_TITLE = /^[a-z][a-z-]*\.command\.(?:input|output)$/;
 
 /**
- * JSON Schemas embedded verbatim in a binary, keyed by `title`. A candidate
- * is an object whose first key is `$schema`; it must parse, and its title
- * must match `titlePattern`. Two different schemas under one title throw.
+ * A streaming finder for JSON Schemas embedded verbatim in a binary, keyed
+ * by `title`, so a 280 MiB binary never has to be held. Its restrictions
+ * are deliberate and documented (README, "Codex"): a candidate is an object
+ * whose FIRST key is `$schema`, at most 1 MiB long; it must parse; and its
+ * title must match `titlePattern`. A schema serialized any other way is not
+ * found, and would show as a removal; the release-tag cross-check reports
+ * it under `sourceOnly`. Two different schemas under one title throw.
  */
-export function scanEmbeddedSchemas(buffer, titlePattern = CODEX_SCHEMA_TITLE) {
-  const needle = Buffer.from('"$schema"');
-  const found = new Map();
-  for (let at = buffer.indexOf(needle); at >= 0; at = buffer.indexOf(needle, at + needle.length)) {
-    const start = buffer.lastIndexOf(OPEN_BRACE, at);
-    if (
-      start < 0 ||
-      buffer
-        .subarray(start + 1, at)
-        .toString("latin1")
-        .trim() !== ""
-    )
-      continue;
-    const end = balancedObjectEnd(buffer, start);
-    if (end < 0) continue;
+export class SchemaScanner {
+  constructor(titlePattern = CODEX_SCHEMA_TITLE) {
+    this.titlePattern = titlePattern;
+    this.found = new Map();
+    this.buffer = Buffer.alloc(0);
+    this.base = 0; // absolute offset of this.buffer[0]
+    this.next = 0; // absolute offset to search from
+  }
+
+  write(chunk) {
+    this.buffer = this.buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.buffer, chunk]);
+    this.scan(false);
+    // Keep what a pending object or a key split across chunks still needs.
+    const keep = Math.max(
+      0,
+      Math.min(this.next - this.base - SCHEMA_LOOKBACK, this.buffer.length - SCHEMA_KEY.length - SCHEMA_LOOKBACK),
+    );
+    if (keep > 0) {
+      this.buffer = Buffer.from(this.buffer.subarray(keep));
+      this.base += keep;
+    }
+  }
+
+  end() {
+    this.scan(true);
+  }
+
+  scan(final) {
+    for (;;) {
+      const at = this.buffer.indexOf(SCHEMA_KEY, this.next - this.base);
+      if (at < 0) {
+        this.next = this.base + Math.max(0, this.buffer.length - SCHEMA_KEY.length + 1);
+        return;
+      }
+      const start = this.buffer.lastIndexOf(OPEN_BRACE, at);
+      const leading = start < 0 ? "x" : this.buffer.subarray(start + 1, at).toString("latin1");
+      if (start >= 0 && leading.trim() === "" && at - start <= SCHEMA_LOOKBACK) {
+        const end = balancedObjectEnd(this.buffer, start);
+        if (end === undefined && !final) {
+          this.next = this.base + at; // wait for the rest of this object
+          return;
+        }
+        if (end !== undefined && end > 0) this.record(this.buffer.subarray(start, end));
+      }
+      this.next = this.base + at + SCHEMA_KEY.length;
+    }
+  }
+
+  record(bytes) {
     let schema;
     try {
-      schema = JSON.parse(buffer.subarray(start, end).toString("utf8"));
+      schema = JSON.parse(bytes.toString("utf8"));
     } catch {
-      continue;
+      return;
     }
-    if (typeof schema?.title !== "string" || !titlePattern.test(schema.title)) continue;
-    const previous = found.get(schema.title);
+    if (typeof schema?.title !== "string" || !this.titlePattern.test(schema.title)) return;
+    const previous = this.found.get(schema.title);
     if (previous !== undefined && sortKey(previous) !== sortKey(schema)) {
-      throw new Error(`two different embedded schemas are titled ${schema.title}`);
+      throw new ArchiveError(`two different embedded schemas are titled ${schema.title}`);
     }
-    found.set(schema.title, schema);
+    this.found.set(schema.title, schema);
   }
-  return found;
+}
+
+/** Embedded schemas of an in-memory binary (see SchemaScanner). */
+export function scanEmbeddedSchemas(buffer, titlePattern = CODEX_SCHEMA_TITLE) {
+  const scanner = new SchemaScanner(titlePattern);
+  scanner.write(buffer);
+  scanner.end();
+  return scanner.found;
 }
 
 // ---------------------------------------------------------------------------
@@ -614,8 +831,44 @@ export function createTypeReader(rootFiles) {
     return compact(unionOf(meaningful.map((member) => describe(member))));
   };
 
-  return { program, checker, exportsOf, localType, describe, literalsOf, signatureOf, resultOf, typeText };
+  /**
+   * Name and version of every installed package whose declarations the
+   * checker loaded: the dependency versions a snapshot's type text rests on.
+   */
+  const declarationPackages = () => {
+    const out = {};
+    for (const file of program.getSourceFiles()) {
+      if (program.isSourceFileDefaultLibrary(file)) continue;
+      const path = file.fileName.replaceAll("\\", "/");
+      const at = path.lastIndexOf("/node_modules/");
+      if (at < 0) continue;
+      const parts = path.slice(at + "/node_modules/".length).split("/");
+      const name = parts[0].startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0];
+      try {
+        out[name] = JSON.parse(readFileSync(`${path.slice(0, at)}/node_modules/${name}/package.json`, "utf8")).version;
+      } catch {
+        out[name] = "unknown";
+      }
+    }
+    return out;
+  };
+
+  return {
+    program,
+    checker,
+    exportsOf,
+    localType,
+    describe,
+    literalsOf,
+    signatureOf,
+    resultOf,
+    typeText,
+    declarationPackages,
+  };
 }
+
+/** The checker that reads every declaration source; its version is part of a snapshot's provenance. */
+export const TYPESCRIPT_VERSION = ts.version;
 
 // ---------------------------------------------------------------------------
 // Surface diff
@@ -688,22 +941,45 @@ export function formatPath(path) {
     .join("");
 }
 
-/** Inline code that survives a backtick inside it (template literal types). */
+/** C0 controls, DEL, and the two Unicode line separators: each would break a Markdown line. */
+// eslint-disable-next-line no-control-regex
+const LINE_BREAKING = /[\u0000-\u001f\u007f\u2028\u2029]/g;
+
+/**
+ * Inline code for text that comes from a third-party package. Control
+ * characters (a newline would end the list item) become `\u` escapes, and
+ * the fence is one backtick longer than the longest backtick run inside, so
+ * nothing in the text can close the span: inside it, Markdown, HTML,
+ * mentions and issue references are inert.
+ */
 export function code(text) {
-  return text.includes("`") ? `\`\` ${text} \`\`` : `\`${text}\``;
+  const safe = String(text).replace(LINE_BREAKING, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const longest = Math.max(0, ...(safe.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = safe.startsWith("`") || safe.endsWith("`") || safe.startsWith(" ") || safe.endsWith(" ") ? " " : "";
+  return `${fence}${pad}${safe}${pad}${fence}`;
 }
 
 const MAX_VALUE_TEXT = 300;
-const MAX_ENTRIES = 150;
+/** The rendered diff's size budget, well under GitHub's 65,536-character issue body. */
+export const MAX_DIFF_CHARS = 40_000;
 
 function valueText(value) {
   const text = typeof value === "string" ? value : JSON.stringify(canonicalize(value));
-  return text.length > MAX_VALUE_TEXT ? `${text.slice(0, MAX_VALUE_TEXT)}…` : text;
+  const points = [...text];
+  return points.length > MAX_VALUE_TEXT ? `${points.slice(0, MAX_VALUE_TEXT).join("")}…` : text;
 }
 
-/** Markdown report of a diff, grouped as added / removed / changed. */
-export function formatDiff(entries, { lane, version, baseline }) {
-  const lines = [`Hook surface of \`${lane}\`: committed snapshot \`${baseline}\` → \`${version}\`.`, ""];
+/** A stable identity for a set of findings: the same diff from two builds has one fingerprint. */
+export const fingerprintOf = (entries) => createHash("sha256").update(stableStringify(entries)).digest("hex");
+
+/**
+ * Markdown report of a diff, grouped as added / removed / changed, within
+ * `maxChars`. Entries past the budget are counted and left to the complete
+ * structured list, `surface-entries-<lane>.json`, in the same artifact.
+ */
+export function formatDiff(entries, { lane, version, baseline }, maxChars = MAX_DIFF_CHARS) {
+  const lines = [`Hook surface of ${code(lane)}: committed snapshot ${code(baseline)} → ${code(version)}.`, ""];
   if (entries.length === 0) {
     lines.push("No change.");
     return `${lines.join("\n")}\n`;
@@ -715,23 +991,34 @@ export function formatDiff(entries, { lane, version, baseline }) {
     if (entry.kind === "removed") return `- ${where} (was ${code(valueText(entry.before))})`;
     return `- ${where}: ${code(valueText(entry.before))} → ${code(valueText(entry.after))}`;
   };
+  const tail = (left) =>
+    `…and ${left} more; the complete list is \`surface-entries-${lane}.json\` in the run's \`surface-${lane}\` artifact.`;
+  let length = lines.join("\n").length;
   let shown = 0;
+  let full = false;
   for (const [kind, title] of [
     ["added", "Added"],
     ["removed", "Removed"],
     ["changed", "Changed"],
   ]) {
     const group = entries.filter((entry) => entry.kind === kind);
-    if (group.length === 0) continue;
-    lines.push(`**${title}** (${group.length})`, "");
+    if (group.length === 0 || full) continue;
+    const heading = [`**${title}** (${group.length})`, ""];
+    length += heading.join("\n").length + 2;
+    lines.push(...heading);
     for (const entry of group) {
-      if (shown >= MAX_ENTRIES) break;
-      lines.push(describeEntry(entry));
+      const line = describeEntry(entry);
+      // Leave room for the closing count line.
+      if (length + line.length + 1 > maxChars - 200) {
+        full = true;
+        break;
+      }
+      lines.push(line);
+      length += line.length + 1;
       shown += 1;
     }
     lines.push("");
   }
-  if (shown < entries.length)
-    lines.push(`…and ${entries.length - shown} more; the run artifact has the full diff.`, "");
+  if (shown < entries.length) lines.push(tail(entries.length - shown), "");
   return `${lines.join("\n").trimEnd()}\n`;
 }

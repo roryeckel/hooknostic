@@ -1,8 +1,8 @@
 // Tests for the harness-watch surface lane: the extractors over the small
-// checked-in samples in .capture/harness-surface/samples, the byte scanners
-// over constructed tarballs and binaries, the diff, the CLI's exit contract,
-// and the committed snapshots' shape. Nothing here touches the network.
-import { Buffer } from "node:buffer";
+// checked-in samples in .capture/harness-surface/samples, the diff and its
+// rendering, which lanes are checked, the CLI's exit contract, and the
+// committed snapshots' shape. Archive handling is in
+// harness-surface-archive.test.mjs. Nothing here touches the network.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { harnessLanes } from "./harness-lanes.mjs";
 import {
+  committedVersion,
   compareSnapshots,
   EXIT,
   extractClaude,
@@ -22,8 +23,10 @@ import {
   extractOpencodeV1,
   extractOpencodeV2,
   extractPi,
+  findClaudeSdk,
   npm,
   parseArgs,
+  planSurfaceCheck,
   snapshotPath,
   surfaceLanes,
 } from "./harness-surface.mjs";
@@ -32,12 +35,11 @@ import {
   createTypeReader,
   describeJsonSchema,
   diffSurface,
-  findSeaAsset,
+  fingerprintOf,
   formatDiff,
   formatPath,
-  scanEmbeddedSchemas,
+  MAX_DIFF_CHARS,
   stableStringify,
-  tarEntries,
 } from "./harness-surface-lib.mjs";
 
 const SAMPLES = fileURLToPath(new URL("../.capture/harness-surface/samples/", import.meta.url));
@@ -56,52 +58,6 @@ function editedClaude(name, edit) {
   copyFileSync(claudeInputs.toolTypes, join(dir, "sdk-tools.d.ts"));
   writeFileSync(join(dir, "sdk.d.ts"), edit(readFileSync(claudeInputs.sdkTypes, "utf8")));
   return { sdkTypes: join(dir, "sdk.d.ts"), toolTypes: join(dir, "sdk-tools.d.ts") };
-}
-
-// ---------------------------------------------------------------------------
-// Tar and SEA fixtures built in memory
-// ---------------------------------------------------------------------------
-
-function tarHeader(name, size, type, prefix = "") {
-  const header = Buffer.alloc(512);
-  header.write(name, 0, 100, "utf8");
-  header.write("0000644\0", 100);
-  header.write(`${size.toString(8).padStart(11, "0")}\0`, 124);
-  header.write(type, 156);
-  header.write("ustar\0", 257);
-  header.write("00", 263);
-  if (prefix !== "") header.write(prefix, 345, 155);
-  return header;
-}
-
-function tar(entries) {
-  const parts = [];
-  for (const { name, data, type = "0", prefix } of entries) {
-    const bytes = Buffer.from(data);
-    parts.push(tarHeader(name, bytes.length, type, prefix), bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512));
-  }
-  parts.push(Buffer.alloc(1024));
-  return Buffer.concat(parts);
-}
-
-const u64 = (value) => {
-  const buffer = Buffer.alloc(8);
-  buffer.writeBigUInt64LE(BigInt(value));
-  return buffer;
-};
-
-/** A SEA-like blob: a loader that names the asset, then the asset map entry. */
-function seaBlob(key, value) {
-  const keyBytes = Buffer.from(key);
-  return Buffer.concat([
-    Buffer.from([0x20, 0xda, 0x43, 0x01]),
-    Buffer.from(`...sea.getRawAsset("${key}")...`),
-    u64(keyBytes.length),
-    keyBytes,
-    u64(value.length),
-    value,
-    Buffer.from("trailing"),
-  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -159,12 +115,47 @@ describe("extractors over the checked-in samples", () => {
     const specific = surface.events["pre-tool-use"].output.fields.hookSpecificOutput.type.anyOf[1];
     expect(specific.fields.permissionDecision).toEqual({ type: '"allow" | "ask" | "deny"', optional: true });
     expect(Object.keys(surface.sourceOnly)).toEqual(["model-request"]);
-    expect(surface.sourceDiffers).toEqual([]);
-    const changed = new Map(source);
-    changed.set("pre-tool-use.command.input", { ...schema("pre-tool-use.command.input"), required: [] });
-    expect(extractCodex({ schemas: binary, sourceSchemas: changed }).sourceDiffers).toEqual([
-      "pre-tool-use.command.input",
-    ]);
+    expect(surface.sourceDiffers).toEqual({});
+  });
+
+  it("codex: compares the tag's schemas by descriptor and keeps a differing one's descriptor", () => {
+    const input = schema("pre-tool-use.command.input");
+    const binary = new Map([["pre-tool-use.command.input", input]]);
+    const tag = (edited) => new Map([["pre-tool-use.command.input", edited]]);
+    const surfaceWith = (edited) => ({
+      lane: "codex",
+      version: "2.0.0",
+      surface: extractCodex({ schemas: binary, sourceSchemas: tag(edited) }),
+    });
+    const same = surfaceWith(input);
+    // Prose is not surface: a description-only edit at the tag changes nothing.
+    const prose = surfaceWith({
+      ...input,
+      description: "edited",
+      properties: { ...input.properties, cwd: { type: "string", description: "x" } },
+    });
+    expect(compareSnapshots(same, prose).code).toBe(EXIT.unchanged);
+    // A differing schema is kept as the tag's descriptor, under its title.
+    const optionalCwd = surfaceWith({ ...input, required: input.required.filter((name) => name !== "cwd") });
+    expect(Object.keys(optionalCwd.surface.sourceDiffers)).toEqual(["pre-tool-use.command.input"]);
+    expect(optionalCwd.surface.sourceDiffers["pre-tool-use.command.input"].fields.cwd).toEqual({
+      type: "string",
+      optional: true,
+    });
+    // So a field added to an already-differing schema is a change.
+    const added = surfaceWith({
+      ...input,
+      required: input.required.filter((name) => name !== "cwd"),
+      properties: { ...input.properties, review_only: { type: "boolean" } },
+    });
+    const result = compareSnapshots(optionalCwd, added);
+    expect(result.code).toBe(EXIT.changed);
+    expect(result.entries).toContainEqual(
+      expect.objectContaining({
+        kind: "added",
+        path: ["sourceDiffers", "pre-tool-use.command.input", "fields", "review_only"],
+      }),
+    );
   });
 
   it("copilot: the HookType enum and the SDK handlers' input and output", () => {
@@ -235,6 +226,25 @@ describe("extractors over the checked-in samples", () => {
     const inputs = editedClaude("no-events", (text) => text.replace(/export declare const HOOK_EVENTS[^;]*;/, ""));
     expect(() => extractClaude(inputs)).toThrow(/HOOK_EVENTS/);
     expect(() => extractCodex({ schemas: new Map() })).toThrow(/command\.input/);
+  });
+
+  it("names the installed packages whose declarations a reader loaded", () => {
+    const root = join(scratch, "declarations");
+    mkdirSync(join(root, "node_modules", "@scope", "dep"), { recursive: true });
+    writeFileSync(
+      join(root, "node_modules", "@scope", "dep", "package.json"),
+      '{"name":"@scope/dep","version":"1.2.3","types":"index.d.ts"}',
+    );
+    writeFileSync(join(root, "node_modules", "@scope", "dep", "index.d.ts"), "export type Dep = { a: string };\n");
+    writeFileSync(
+      join(root, "main.d.ts"),
+      'import type { Dep } from "@scope/dep";\nexport type Main = { dep: Dep };\n',
+    );
+    const readers = [];
+    extractClaude(claudeInputs, { onReader: (reader) => readers.push(reader) });
+    expect(readers).toHaveLength(1);
+    expect(readers[0].declarationPackages()).toEqual({});
+    expect(createTypeReader([join(root, "main.d.ts")]).declarationPackages()).toEqual({ "@scope/dep": "1.2.3" });
   });
 
   it("ends a recursive type at its own name instead of recursing forever", () => {
@@ -344,69 +354,112 @@ describe("surface comparison", () => {
     expect(diffSurface(plain, { anyOf: ["number", { fields: {} }] })).toHaveLength(1);
   });
 
-  it("formats paths and code spans that survive dots and backticks", () => {
+  it("formats paths and code spans that package text cannot break out of", () => {
     expect(formatPath(["hooks", "tool.execute.before", "input"])).toBe('hooks["tool.execute.before"].input');
     expect(code("`rpc.${string}`")).toBe("`` `rpc.${string}` ``");
+    // A double-backtick run gets a triple fence; a newline would end the list item.
+    expect(code("a``b")).toBe("```a``b```");
+    expect(code("x\n- @someone <b>")).toBe("`x\\u000a- @someone <b>`");
     expect(formatDiff([], { lane: "pi", version: "2.0.0", baseline: "1.0.0" })).toContain("No change.");
+  });
+
+  it("bounds the rendered diff and points at the complete entries", () => {
+    const entries = Array.from({ length: 400 }, (_, i) => ({
+      kind: "changed",
+      path: ["events", `e${i}`, "fields", "x", "type"],
+      before: "x".repeat(400),
+      after: "y".repeat(400),
+    }));
+    const text = formatDiff(entries, { lane: "codex", version: "2.0.0", baseline: "1.0.0" });
+    expect(text.length).toBeLessThanOrEqual(MAX_DIFF_CHARS);
+    expect(text).toMatch(
+      /…and \d+ more; the complete list is `surface-entries-codex\.json` in the run's `surface-codex` artifact\./,
+    );
+    expect(text).not.toContain("full diff");
+  });
+
+  it("fingerprints findings, not the versions they were found at", () => {
+    const entries = [{ kind: "added", path: ["hookEvents"], item: "Interrupt" }];
+    expect(fingerprintOf(entries)).toMatch(/^[0-9a-f]{64}$/);
+    expect(fingerprintOf(entries)).toBe(fingerprintOf(JSON.parse(JSON.stringify(entries))));
+    expect(fingerprintOf([...entries, { kind: "added", path: ["hookEvents"], item: "Setup" }])).not.toBe(
+      fingerprintOf(entries),
+    );
+    const a = compareSnapshots(
+      { version: "1.0.0", surface: { e: ["A"] } },
+      { lane: "x", version: "1.0.1", surface: { e: ["A", "B"] } },
+    );
+    const b = compareSnapshots(
+      { version: "1.0.0", surface: { e: ["A"] } },
+      { lane: "x", version: "1.0.2", surface: { e: ["A", "B"] } },
+    );
+    expect(a.fingerprint).toBe(b.fingerprint);
   });
 });
 
 // ---------------------------------------------------------------------------
-// Byte scanners
+// Which lanes to check, and the Agent SDK for a Claude build
 // ---------------------------------------------------------------------------
 
-describe("published-artifact scanners", () => {
-  it("finds embedded hook schemas by title among other bytes and other schemas", () => {
-    const input = JSON.stringify(schema("pre-tool-use.command.input"), null, 2);
-    const other = JSON.stringify({ $schema: "http://json-schema.org/draft-07/schema#", title: "Config" });
-    const nested = '{"type":"object","$schema":"x","title":"stop.command.input"}';
-    const buffer = Buffer.concat([
-      Buffer.from([0, 1, 2, 0x7b, 0x22]),
-      Buffer.from(other),
-      Buffer.from("\0\0junk{"),
-      Buffer.from(input),
-      Buffer.from(nested),
-      Buffer.from(input),
-    ]);
-    const found = scanEmbeddedSchemas(buffer);
-    expect([...found.keys()]).toEqual(["pre-tool-use.command.input"]);
-    expect(found.get("pre-tool-use.command.input")).toEqual(schema("pre-tool-use.command.input"));
-    const conflicting = JSON.stringify({ ...schema("pre-tool-use.command.input"), required: [] });
-    expect(() => scanEmbeddedSchemas(Buffer.concat([Buffer.from(input), Buffer.from(conflicting)]))).toThrow(
-      /two different/,
+describe("surface check planning", () => {
+  it("checks a lane while npm's latest is newer than its committed snapshot, whatever playback recorded", () => {
+    expect(planSurfaceCheck({ lane: "codex", latest: "0.175.0", snapshotVersion: "0.174.0" })).toEqual({
+      harness: "codex",
+      latest: "0.175.0",
+      snapshotVersion: "0.174.0",
+    });
+    expect(planSurfaceCheck({ lane: "codex", latest: "0.174.0", snapshotVersion: "0.174.0" })).toBeUndefined();
+    expect(planSurfaceCheck({ lane: "codex", latest: "0.173.0", snapshotVersion: "0.174.0" })).toBeUndefined();
+    expect(
+      planSurfaceCheck({ lane: "codex", latest: "0.174.0", snapshotVersion: "0.174.0", pinned: true }),
+    ).toBeDefined();
+    expect(planSurfaceCheck({ lane: "codex", latest: "0.174.0", snapshotVersion: undefined })).toBeDefined();
+    expect(() => planSurfaceCheck({ lane: "codex", latest: "1.0.0\nx", snapshotVersion: "0.174.0" })).toThrow(
+      /not a version/,
     );
   });
 
-  it("reads a SEA asset by its length-prefixed key, not the loader's string literal", () => {
-    const asset = Buffer.from([0x1f, 0x8b, 8, 0, 1, 2, 3]);
-    expect(findSeaAsset(seaBlob("copilot.tgz", asset), "copilot.tgz")).toEqual(asset);
-    // The name followed by a plausible length, but not preceded by its own.
-    const literal = Buffer.concat([
-      Buffer.from('getRawAsset("'),
-      Buffer.from("copilot.tgz"),
-      u64(3),
-      Buffer.from("abc"),
-    ]);
-    expect(findSeaAsset(literal, "copilot.tgz")).toBeUndefined();
+  it("reads each lane's committed snapshot version", () => {
+    for (const lane of Object.keys(harnessLanes)) expect(semver.valid(committedVersion(lane)), lane).toBeTruthy();
+    expect(committedVersion("no-such-lane")).toBeUndefined();
   });
 
-  it("reads ustar prefixes, GNU long names and pax paths", () => {
-    const long = `package/${"x".repeat(120)}.d.ts`;
-    const pax = Buffer.from("30 path=package/pax/name.d.ts\n");
-    const archive = tar([
-      { name: "file.d.ts", prefix: "package/nested", data: "a" },
-      { name: "././@LongLink", type: "L", data: `${long}\0` },
-      { name: "truncated", data: "b" },
-      { name: "PaxHeader", type: "x", data: pax },
-      { name: "short", data: "c" },
-      { name: "package/dir/", type: "5", data: "" },
-    ]);
-    expect([...tarEntries(archive)].map((entry) => [entry.name, entry.type, entry.data.toString()])).toEqual([
-      ["package/nested/file.d.ts", "0", "a"],
-      [long, "0", "b"],
-      ["package/pax/name.d.ts", "0", "c"],
-      ["package/dir/", "5", ""],
-    ]);
+  it("finds the Agent SDK by claudeCodeVersion, patch-aligned first, then a bounded nearby fallback", () => {
+    const names = { "0.3.337": "2.1.337", "0.3.338": "2.1.338", "0.4.0": "2.1.339", "0.3.200": "2.1.200" };
+    const versions = ["0.3.200", "0.3.337", "0.3.338", "0.4.0", "0.4.1-beta.1"];
+    const times = () => ({
+      cli: "2026-12-05T00:00:00Z",
+      sdk: {
+        "0.3.200": "2026-01-01T00:00:00Z",
+        "0.3.337": "2026-12-04T00:00:00Z",
+        "0.3.338": "2026-12-05T00:00:00Z",
+        "0.4.0": "2026-12-07T00:00:00Z",
+      },
+    });
+    const looked = [];
+    const lookup = (candidate) => {
+      looked.push(candidate);
+      return names[candidate];
+    };
+    expect(
+      findClaudeSdk({
+        version: "2.1.337",
+        versions,
+        lookup,
+        times: () => {
+          throw new Error("not needed");
+        },
+      }),
+    ).toBe("0.3.337");
+    expect(looked).toEqual(["0.3.337"]);
+    // Not patch-aligned and published two days after the CLI: found by the fallback.
+    looked.length = 0;
+    expect(findClaudeSdk({ version: "2.1.339", versions, lookup, times })).toBe("0.4.0");
+    expect(looked).not.toContain("0.3.200");
+    // Bounded: at most three aligned candidates and `fallback` nearby ones.
+    looked.length = 0;
+    expect(findClaudeSdk({ version: "2.1.999", versions, lookup, times, fallback: 1 })).toBeUndefined();
+    expect(looked).toHaveLength(1);
   });
 });
 
@@ -421,6 +474,8 @@ describe("CLI", () => {
     expect(run().status).toBe(EXIT.usage);
     expect(run("not-a-lane", "--version", "1.0.0").status).toBe(EXIT.usage);
     expect(run("codex", "--version", "1.0.0 && calc").status).toBe(EXIT.usage);
+    expect(run("--matrix", "not-a-lane").status).toBe(EXIT.usage);
+    expect(run("--matrix", "codex", "--version", "x").status).toBe(EXIT.usage);
   });
 
   it("exits 6 and writes the reason when extraction fails", () => {
@@ -439,6 +494,10 @@ describe("CLI", () => {
       out: "o.json",
     });
     expect(parseArgs(["codex", "pi"])).toBeUndefined();
+    expect(parseArgs(["--matrix", "codex"])).toMatchObject({ matrix: true, lane: "codex" });
+    expect(parseArgs(["codex", "--version", "1.0.0", "--entries-out", "e.json"])).toMatchObject({
+      entriesOut: "e.json",
+    });
   });
 
   it("refuses npm arguments a Windows shell would interpret", () => {
@@ -465,6 +524,8 @@ describe("committed snapshots", () => {
     expect(semver.valid(snapshot.version)).toBe(snapshot.version);
     expect(Object.keys(snapshot.surface).length).toBeGreaterThan(0);
     expect(snapshot.sources.length).toBeGreaterThan(0);
+    expect(snapshot.toolchain.typescript === null || semver.valid(snapshot.toolchain.typescript)).toBeTruthy();
+    expect(typeof snapshot.toolchain.declarationPackages).toBe("object");
     for (const source of snapshot.sources) {
       expect(["type-derived", "schema-derived", "doc-derived"]).toContain(source.provenance);
     }

@@ -1,7 +1,15 @@
 // Hook-surface snapshots for the harness-watch surface lane.
 //
 //   node scripts/harness-surface.mjs <lane> --version <v> [--out <file>]
-//     [--compare <committed.json>] [--diff-out <file>] [--work <dir>]
+//     [--compare <committed.json>] [--diff-out <file>] [--entries-out <file>]
+//     [--work <dir>]
+//   node scripts/harness-surface.mjs --matrix [<lane>] [--version <v>]
+//
+// --matrix prints the lanes to check as a GitHub Actions matrix: those whose
+// npm `latest` is newer than their committed snapshot (planSurfaceCheck).
+// --entries-out writes the complete diff as JSON with its fingerprint;
+// --diff-out writes the size-bounded Markdown rendering of it. --work names a
+// parent directory: every run unpacks into a fresh private child of it.
 //
 // Harness watch's playback is a regression net: it cannot see what a newer
 // build *adds* (a hook event, an output field, a tool, a plugin context
@@ -25,22 +33,29 @@
 // behaviour. The script never writes a committed snapshot; refreshing one is a
 // human PR after triage (harness-capture skill).
 import { execFileSync, execSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { basename, dirname, join } from "node:path";
+
+import semver from "semver";
 
 import { harnessLaneId, harnessLanes } from "./harness-lanes.mjs";
 import {
+  code,
   CODEX_SCHEMA_TITLE,
+  collect,
   createTypeReader,
   describeJsonSchema,
   diffSurface,
   findSeaAsset,
+  fingerprintOf,
   formatDiff,
-  scanEmbeddedSchemas,
+  isGzip,
+  LIMITS,
+  readTarGzip,
+  SchemaScanner,
   stableStringify,
-  tarEntries,
+  TYPESCRIPT_VERSION,
   withoutFields,
 } from "./harness-surface-lib.mjs";
 import { isMainModule } from "./is-main-module.mjs";
@@ -86,8 +101,9 @@ function referencedTypes(reader, exported, surface, covered) {
  * Claude Code: the Agent SDK declarations for the same build (its package.json
  * names the `claudeCodeVersion`), and the CLI package's own tool input types.
  */
-export function extractClaude({ sdkTypes, toolTypes }) {
+export function extractClaude({ sdkTypes, toolTypes }, { onReader } = {}) {
   const reader = createTypeReader([sdkTypes, toolTypes]);
+  onReader?.(reader);
   const sdk = reader.exportsOf(sdkTypes);
   const type = (name) => (sdk.get(name)?.isType ? sdk.get(name).type : undefined);
   const hookEvents = sdk.get("HOOK_EVENTS") && reader.literalsOf(sdk.get("HOOK_EVENTS").type);
@@ -151,20 +167,27 @@ const byEvent = (schemas) => {
  * Codex: the draft-07 hook wire schemas embedded in the native binary. The
  * binary embeds only the schemas it validates against; the release tag's
  * generated schema directory can hold more (0.174.0 generates a
- * model-request input it does not embed). Those, and any schema the two
- * disagree on, are recorded beside the binary's events.
+ * model-request input it does not embed). Those are recorded under
+ * `sourceOnly`. A schema both have is compared as a descriptor, so prose
+ * (descriptions, defaults) never counts; where the descriptors disagree, the
+ * tag's descriptor is recorded under `sourceDiffers` by title, so a further
+ * change to it is a change to the surface.
  */
 export function extractCodex({ schemas, sourceSchemas }) {
   const events = byEvent(schemas);
   if (!Object.values(events).some((entry) => entry.input !== null)) fail("no *.command.input schema found");
   const surface = { events };
   if (sourceSchemas !== undefined) {
-    const titles = [...sourceSchemas.keys()];
+    const titles = [...sourceSchemas.keys()].sort();
     if (titles.length === 0) fail("the release tag's generated schema directory is empty");
     surface.sourceOnly = byEvent(new Map(titles.filter((t) => !schemas.has(t)).map((t) => [t, sourceSchemas.get(t)])));
-    surface.sourceDiffers = titles
-      .filter((t) => schemas.has(t) && stableStringify(schemas.get(t)) !== stableStringify(sourceSchemas.get(t)))
-      .sort();
+    const differs = new Map();
+    for (const title of titles.filter((t) => schemas.has(t))) {
+      const source = describeJsonSchema(sourceSchemas.get(title));
+      if (stableStringify(source) !== stableStringify(describeJsonSchema(schemas.get(title))))
+        differs.set(title, source);
+    }
+    surface.sourceDiffers = sortedKeys(differs);
   }
   return surface;
 }
@@ -175,11 +198,12 @@ export function extractCodex({ schemas, sourceSchemas }) {
  * discovery emits the file-configurable subset); `SessionHooks` are the SDK
  * callback handlers, whose payload types are not the command-hook wire shape.
  */
-export function extractCopilot({ apiSchema, sdkTypes }) {
+export function extractCopilot({ apiSchema, sdkTypes }, { onReader } = {}) {
   const schema = JSON.parse(readFileSync(apiSchema, "utf8"));
   const hookTypes = schema?.definitions?.HookType?.enum;
   if (!Array.isArray(hookTypes) || hookTypes.length === 0) fail("api.schema.json: definitions.HookType.enum missing");
   const reader = createTypeReader([sdkTypes]);
+  onReader?.(reader);
   const sdk = reader.exportsOf(sdkTypes);
   const sessionHooks = sdk.get("SessionHooks")?.type ?? fail("types.d.ts: SessionHooks is missing");
   const baseType = sdk.get("BaseHookInput")?.type;
@@ -207,8 +231,9 @@ export function extractCopilot({ apiSchema, sdkTypes }) {
 }
 
 /** OpenCode 1.x: `Hooks` and `PluginInput` from @opencode-ai/plugin; bus events through the `event` hook's type. */
-export function extractOpencodeV1({ pluginTypes }) {
+export function extractOpencodeV1({ pluginTypes }, { onReader } = {}) {
   const reader = createTypeReader([pluginTypes]);
+  onReader?.(reader);
   const plugin = reader.exportsOf(pluginTypes);
   const hooksType = plugin.get("Hooks")?.type ?? fail("index.d.ts: Hooks is missing");
   const hooks = {};
@@ -254,12 +279,13 @@ export function extractOpencodeV1({ pluginTypes }) {
  * map (mutable payload members are what a hook may change), and the event
  * types `ctx.event.subscribe` accepts.
  */
-export function extractOpencodeV2({ promiseDir }) {
+export function extractOpencodeV2({ promiseDir }, { onReader } = {}) {
   const files = readdirSync(promiseDir)
     .filter((name) => name.endsWith(".d.ts"))
     .sort()
     .map((name) => join(promiseDir, name));
   const reader = createTypeReader(files);
+  onReader?.(reader);
   const pluginFile = join(promiseDir, "plugin.d.ts");
   const contextType = reader.exportsOf(pluginFile).get("Context")?.type ?? fail("plugin.d.ts: Context is missing");
   const context = {};
@@ -289,8 +315,9 @@ export function extractOpencodeV2({ promiseDir }) {
 }
 
 /** Pi: `ExtensionAPI.on` overloads (event -> payload and result) and the built-in tools. */
-export function extractPi({ extensionTypes, toolTypes }) {
+export function extractPi({ extensionTypes, toolTypes }, { onReader } = {}) {
   const reader = createTypeReader([extensionTypes, toolTypes]);
+  onReader?.(reader);
   const api = reader.exportsOf(extensionTypes).get("ExtensionAPI")?.type ?? fail("types.d.ts: ExtensionAPI missing");
   const on = reader.checker.getPropertyOfType(api, "on") ?? fail("types.d.ts: ExtensionAPI.on missing");
   const events = {};
@@ -327,6 +354,36 @@ export function extractPi({ extensionTypes, toolTypes }) {
 // Acquisition: published artifacts -> extractor inputs (network, CLI only).
 // ---------------------------------------------------------------------------
 
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Run a network action, retrying a transient failure: three attempts, 5 s
+ * and then 20 s apart. Only fetches go through here; a malformed archive or
+ * a missing declaration fails at once.
+ */
+export function withRetries(
+  action,
+  {
+    what = "fetch",
+    attempts = 3,
+    delaysMs = [5_000, 20_000],
+    sleep = sleepSync,
+    log = (m) => process.stderr.write(m),
+  } = {},
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return action();
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+      log(
+        `${what} failed (attempt ${attempt} of ${attempts}); retrying: ${String(error?.message ?? error).split("\n")[0]}\n`,
+      );
+      sleep(delaysMs[Math.min(attempt - 1, delaysMs.length - 1)]);
+    }
+  }
+}
+
 /**
  * npm with no shell interpretation of its arguments. Windows needs a shell
  * to start npm.cmd, so every argument is restricted to characters cmd.exe
@@ -344,94 +401,273 @@ export function npm(args, cwd) {
     : execFileSync("npm", args, options);
 }
 
+const fetchNpm = (args, cwd) => withRetries(() => npm(args, cwd), { what: `npm ${args.slice(0, 2).join(" ")}` });
+
 const npmView = (spec, field, cwd) => {
-  const out = npm(["view", spec, field, "--json"], cwd).trim();
+  const out = fetchNpm(["view", spec, field, "--json"], cwd).trim();
   return out === "" ? undefined : JSON.parse(out);
 };
 
-/** `npm pack` a registry spec into `dir` (verifies the registry integrity); returns the tarball path. */
-function pack(spec, dir) {
-  mkdirSync(dir, { recursive: true });
-  const [result] = JSON.parse(npm(["pack", spec, "--json", "--ignore-scripts"], dir));
-  return join(dir, result.filename);
-}
-
-/** Install a package and its dependencies (types) without lifecycle scripts or optional binaries. */
-function install(spec, dir) {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "package.json"), '{ "private": true }\n');
-  npm(["install", spec, "--ignore-scripts", "--no-audit", "--no-fund", "--omit=optional", "--no-package-lock"], dir);
-  return join(dir, "node_modules");
-}
-
-/** Write a tarball's matching entries under `dir`, stripping `strip` from their names. */
-function unpack(entries, dir, { strip = "package/", keep = () => true } = {}) {
-  for (const entry of entries) {
-    if (entry.type !== "0" || !entry.name.startsWith(strip)) continue;
-    const relative = normalize(entry.name.slice(strip.length));
-    if (isAbsolute(relative) || relative.split(sep).includes("..") || !keep(relative)) continue;
-    const target = join(dir, relative);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, entry.data);
+/** `npm pack`'s report must name exactly the package and version asked for. */
+export function checkPacked(result, name, version) {
+  const filename = result?.filename;
+  if (
+    result?.name !== name ||
+    result?.version !== version ||
+    typeof filename !== "string" ||
+    basename(filename) !== filename
+  ) {
+    fail(
+      `npm pack ${name}@${version} returned ${JSON.stringify({ name: result?.name, version: result?.version, filename })}`,
+    );
   }
+}
+
+/** Fetch exactly `name@version` from the registry with `npm pack`, which checks its integrity. */
+function pack(name, version, dir, metrics) {
+  mkdirSync(dir, { recursive: true });
+  const [result] = JSON.parse(fetchNpm(["pack", `${name}@${version}`, "--json", "--ignore-scripts"], dir));
+  checkPacked(result, name, version);
+  const file = join(dir, result.filename);
+  metrics.fetchedBytes += statSync(file).size;
+  return file;
+}
+
+/**
+ * The linux-x64 platform package a launcher names in optionalDependencies,
+ * accepted only as the exact registry coordinate each launcher has used:
+ * Codex aliases its own name, Copilot names the build's own version. A
+ * range, a tag, a URL, a git or a file source fails.
+ */
+export const PLATFORM_PACKAGES = {
+  codex: {
+    launcher: "@openai/codex",
+    key: "@openai/codex-linux-x64",
+    coordinate: (v) => ({ spec: `npm:@openai/codex@${v}-linux-x64`, name: "@openai/codex", version: `${v}-linux-x64` }),
+  },
+  copilot: {
+    launcher: "@github/copilot",
+    key: "@github/copilot-linux-x64",
+    coordinate: (v) => ({ spec: v, name: "@github/copilot-linux-x64", version: v }),
+  },
+};
+
+export function platformPackage(lane, version, optionalDependencies) {
+  const platform = PLATFORM_PACKAGES[lane];
+  const expected = platform.coordinate(version);
+  const actual = optionalDependencies?.[platform.key];
+  if (actual !== expected.spec) {
+    fail(
+      `${platform.launcher}@${version} names ${platform.key} ${JSON.stringify(actual)}, expected ${JSON.stringify(expected.spec)}`,
+    );
+  }
+  return { name: expected.name, version: expected.version };
+}
+
+/**
+ * Every package a lockfile resolves must be an integrity-checked tarball
+ * from the configured registry, and the requested package must resolve to
+ * exactly the requested version. A link, a git, file or URL source, or a
+ * tarball from another host fails before anything is installed. Returns
+ * the resolved versions by lockfile path.
+ */
+export function checkRegistryLock(lock, { registry, name, version }) {
+  let base;
+  try {
+    base = new URL(registry.endsWith("/") ? registry : `${registry}/`);
+  } catch {
+    fail(`registry ${JSON.stringify(registry)} is not a URL`);
+  }
+  if (base.protocol !== "https:") fail(`registry ${base.href} is not https`);
+  const packages = lock?.packages;
+  if (packages === null || typeof packages !== "object") fail("the lockfile has no packages map");
+  const resolved = {};
+  for (const [path, entry] of Object.entries(packages)) {
+    if (path === "") continue;
+    if (entry?.link) fail(`${path} is a link, not a registry package`);
+    // A bundled dependency ships inside its parent's registry tarball.
+    if (entry?.inBundle) continue;
+    let url;
+    try {
+      url = new URL(entry?.resolved);
+    } catch {
+      fail(`${path} resolves to ${JSON.stringify(entry?.resolved)}, not a registry tarball`);
+    }
+    if (
+      url.origin !== base.origin ||
+      !url.pathname.startsWith(base.pathname) ||
+      !url.pathname.endsWith(".tgz") ||
+      url.search
+    ) {
+      fail(`${path} resolves to ${url.href}, not a ${base.href} tarball`);
+    }
+    if (typeof entry.integrity !== "string" || !entry.integrity.startsWith("sha512-"))
+      fail(`${path} has no sha512 integrity`);
+    if (typeof entry.version !== "string" || !VERSION.test(entry.version)) fail(`${path} has no exact version`);
+    resolved[path] = entry.version;
+  }
+  if (packages[`node_modules/${name}`]?.version !== version) {
+    fail(`${name} resolves to ${JSON.stringify(packages[`node_modules/${name}`]?.version)}, expected ${version}`);
+  }
+  return resolved;
+}
+
+function dirSize(path) {
+  let size = 0;
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const child = join(path, entry.name);
+    if (entry.isDirectory()) size += dirSize(child);
+    else if (entry.isFile()) size += lstatSync(child).size;
+  }
+  return size;
+}
+
+/**
+ * Install exactly `name@version` and its dependencies (for their types):
+ * resolve a lockfile first, check it with checkRegistryLock, then `npm ci`
+ * from it. No lifecycle script runs and no optional binary is fetched.
+ */
+function install(name, version, dir, metrics) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ private: true, dependencies: { [name]: version } })}\n`);
+  const common = ["--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"];
+  fetchNpm(["install", "--package-lock-only", ...common], dir);
+  const registry = npm(["config", "get", "registry"], dir).trim();
+  checkRegistryLock(JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")), { registry, name, version });
+  fetchNpm(["ci", ...common], dir);
+  const modules = join(dir, "node_modules");
+  metrics.fetchedBytes += dirSize(modules);
+  return modules;
+}
+
+/** A tar path as POSIX segments that stay under the root, or undefined. */
+export function safeRelative(path) {
+  if (path.includes("\\") || path.startsWith("/") || /^[A-Za-z]:/.test(path)) return undefined;
+  const parts = path.split("/").filter((part) => part !== "" && part !== ".");
+  if (parts.length === 0 || parts.includes("..")) return undefined;
+  return parts.join("/");
+}
+
+/**
+ * readTarGzip's onEntry for files to keep: regular `package/` entries that
+ * `keep` accepts are written under `root`, a directory this run created
+ * empty, so no existing link can be followed. Each file is limited to
+ * LIMITS.keptFileBytes, and a second entry with the same name fails (`wx`)
+ * rather than overwriting the first.
+ */
+export function keepFiles(root, keep) {
+  const kept = [];
+  const onEntry = ({ name, type }) => {
+    if (type !== "0" || !name.startsWith("package/")) return undefined;
+    const relative = safeRelative(name.slice("package/".length));
+    if (relative === undefined || !keep(relative)) return undefined;
+    const sink = collect(LIMITS.keptFileBytes);
+    return {
+      write: (chunk) => sink.write(chunk),
+      end: () => {
+        const target = join(root, ...relative.split("/"));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, sink.data, { flag: "wx" });
+        kept.push(relative);
+      },
+    };
+  };
+  return { kept, onEntry };
+}
+
+/**
+ * A fresh, private child of `work` (mode 0700 on POSIX) for one run's
+ * downloads and unpacked files: a reused --work cannot hold a link this run
+ * would follow, because nothing is ever written to a path it did not create.
+ */
+export function freshRunDir(work) {
+  mkdirSync(work, { recursive: true });
+  return mkdtempSync(join(work, "run-"));
 }
 
 const installedVersion = (modules, name) =>
   JSON.parse(readFileSync(join(modules, ...name.split("/"), "package.json"), "utf8")).version;
 
-const requireVersion = (modules, name, version) => {
-  const found = installedVersion(modules, name);
-  if (found !== version) fail(`${name}: installed ${found}, expected ${version}`);
-};
-
 /**
  * One directory of a repository at a tag, by a shallow, blob-less, sparse
  * fetch: no API rate limit, no token, and only that directory's blobs.
  */
-function gitSparse(url, tag, path, dir) {
+function gitSparse(url, tag, path, dir, metrics) {
   mkdirSync(dir, { recursive: true });
   const git = (args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git(["init", "--quiet"]);
   git(["remote", "add", "origin", url]);
   git(["sparse-checkout", "set", "--no-cone", `/${path}/`]);
-  git(["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", `refs/tags/${tag}`]);
-  git(["-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"]);
+  withRetries(() => git(["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", `refs/tags/${tag}`]), {
+    what: `git fetch ${tag}`,
+  });
+  withRetries(() => git(["-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"]), {
+    what: `git checkout ${tag}`,
+  });
+  metrics.fetchedBytes += dirSize(join(dir, ".git"));
   return join(dir, ...path.split("/"));
 }
 
-/** The linux-x64 platform package a launcher package names in optionalDependencies. */
-function platformSpec(pkg, version, platformName, work) {
-  const optional = npmView(`${pkg}@${version}`, "optionalDependencies", work) ?? {};
-  const spec = optional[platformName] ?? fail(`${pkg}@${version} names no ${platformName}`);
-  return spec.startsWith("npm:") ? spec.slice(4) : `${platformName}@${spec}`;
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * The Agent SDK release whose package.json names `version` as its
+ * `claudeCodeVersion`. Patch-aligned releases are tried first (0.3.337 for
+ * 2.1.337: the scheme so far), newest first, at most three. Then, because
+ * an SDK can be published later or break the scheme, at most `fallback`
+ * other releases published from two days before to thirty days after the
+ * CLI build, nearest first. Undefined when none matches; nothing is guessed.
+ */
+export function findClaudeSdk({ version, versions, lookup, times, fallback = 12 }) {
+  const patch = version.split(/[.+-]/)[2];
+  const stable = versions.filter((candidate) => VERSION.test(candidate) && !/[-+]/.test(candidate));
+  const tried = new Set();
+  for (const candidate of stable
+    .filter((c) => c.split(".")[2] === patch)
+    .reverse()
+    .slice(0, 3)) {
+    tried.add(candidate);
+    if (lookup(candidate) === version) return candidate;
+  }
+  const { cli, sdk } = times();
+  const at = Date.parse(cli);
+  if (!Number.isFinite(at)) return undefined;
+  const nearby = stable
+    .filter((candidate) => !tried.has(candidate) && Number.isFinite(Date.parse(sdk?.[candidate])))
+    .map((candidate) => ({ candidate, distance: Date.parse(sdk[candidate]) - at }))
+    .filter(({ distance }) => distance >= -2 * DAY && distance <= 30 * DAY)
+    .sort((a, b) => Math.abs(a.distance) - Math.abs(b.distance) || (a.candidate < b.candidate ? -1 : 1))
+    .slice(0, fallback);
+  return nearby.find(({ candidate }) => lookup(candidate) === version)?.candidate;
 }
 
 export const surfaceLanes = {
   claude: {
-    async acquire(version, work) {
-      // The Agent SDK's package.json pins the CLI build it wraps. Its patch
-      // number has tracked the CLI's (0.3.337 <-> 2.1.337); a build whose
-      // patch-aligned SDK names another CLI fails here rather than guessing.
-      const patch = version.split(/[.-]/)[2];
-      const candidates = (npmView("@anthropic-ai/claude-agent-sdk", "versions", work) ?? [])
-        .filter((candidate) => VERSION.test(candidate) && !candidate.includes("-") && candidate.split(".")[2] === patch)
-        .reverse();
-      const sdkVersion = candidates.find(
-        (candidate) => npmView(`@anthropic-ai/claude-agent-sdk@${candidate}`, "claudeCodeVersion", work) === version,
-      );
-      if (sdkVersion === undefined)
-        fail(`no @anthropic-ai/claude-agent-sdk release names claudeCodeVersion ${version}`);
-      const sdkDir = join(work, "claude-agent-sdk");
-      const cliDir = join(work, "claude-code");
-      const sdkTarball = pack(`@anthropic-ai/claude-agent-sdk@${sdkVersion}`, join(work, "tarballs"));
-      unpack(tarEntries(gunzipSync(readFileSync(sdkTarball))), sdkDir, { keep: (f) => f.endsWith(".d.ts") });
-      const cliTarball = pack(`@anthropic-ai/claude-code@${version}`, join(work, "tarballs"));
-      unpack(tarEntries(gunzipSync(readFileSync(cliTarball))), cliDir, { keep: (f) => f === "sdk-tools.d.ts" });
+    async acquire(version, run, metrics) {
+      const sdkPackage = "@anthropic-ai/claude-agent-sdk";
+      const sdkVersion = findClaudeSdk({
+        version,
+        versions: [npmView(sdkPackage, "versions", run) ?? []].flat(),
+        lookup: (candidate) => npmView(`${sdkPackage}@${candidate}`, "claudeCodeVersion", run),
+        times: () => ({
+          cli: npmView("@anthropic-ai/claude-code", "time", run)?.[version],
+          sdk: npmView(sdkPackage, "time", run),
+        }),
+      });
+      if (sdkVersion === undefined) fail(`no ${sdkPackage} release names claudeCodeVersion ${version}`);
+      const sdkDir = join(run, "claude-agent-sdk");
+      const cliDir = join(run, "claude-code");
+      const sdk = keepFiles(sdkDir, (file) => file.endsWith(".d.ts"));
+      await readTarGzip(pack(sdkPackage, sdkVersion, join(run, "tarballs"), metrics), sdk.onEntry);
+      const cli = keepFiles(cliDir, (file) => file === "sdk-tools.d.ts");
+      await readTarGzip(pack("@anthropic-ai/claude-code", version, join(run, "tarballs"), metrics), cli.onEntry);
+      if (!sdk.kept.includes("sdk.d.ts") || !cli.kept.includes("sdk-tools.d.ts"))
+        fail("sdk.d.ts or sdk-tools.d.ts is missing");
       return {
         inputs: { sdkTypes: join(sdkDir, "sdk.d.ts"), toolTypes: join(cliDir, "sdk-tools.d.ts") },
         sources: [
           {
-            package: `@anthropic-ai/claude-agent-sdk@${sdkVersion}`,
+            package: `${sdkPackage}@${sdkVersion}`,
             files: ["sdk.d.ts"],
             provenance: "type-derived",
             note: `claudeCodeVersion ${version}`,
@@ -443,25 +679,33 @@ export const surfaceLanes = {
     extract: extractClaude,
   },
   codex: {
-    async acquire(version, work) {
-      const spec = platformSpec("@openai/codex", version, "@openai/codex-linux-x64", work);
-      const tarball = pack(spec, join(work, "tarballs"));
-      const binaries = [...tarEntries(gunzipSync(readFileSync(tarball)))].filter(
-        (entry) => entry.type === "0" && /\/bin\/codex$/.test(entry.name),
+    async acquire(version, run, metrics) {
+      const platform = platformPackage(
+        "codex",
+        version,
+        npmView(`@openai/codex@${version}`, "optionalDependencies", run),
       );
-      if (binaries.length !== 1) fail(`${spec}: expected one bin/codex, found ${binaries.length}`);
+      const binaries = [];
+      await readTarGzip(pack(platform.name, platform.version, join(run, "tarballs"), metrics), ({ name, type }) => {
+        if (type !== "0" || !/^package\/vendor\/[^/]+\/bin\/codex$/.test(name)) return undefined;
+        const scanner = new SchemaScanner();
+        binaries.push({ name, scanner });
+        return scanner;
+      });
+      if (binaries.length !== 1)
+        fail(`${platform.name}@${platform.version}: expected one bin/codex, found ${binaries.length}`);
       const tag = `rust-v${version}`;
-      const generated = gitSparse(CODEX_REPO, tag, CODEX_SCHEMA_DIR, join(work, "codex-source"));
+      const generated = gitSparse(CODEX_REPO, tag, CODEX_SCHEMA_DIR, join(run, "codex-source"), metrics);
       const sourceSchemas = new Map();
       for (const name of readdirSync(generated).filter((file) => file.endsWith(".schema.json"))) {
         const schema = JSON.parse(readFileSync(join(generated, name), "utf8"));
         if (CODEX_SCHEMA_TITLE.test(schema.title ?? "")) sourceSchemas.set(schema.title, schema);
       }
       return {
-        inputs: { schemas: scanEmbeddedSchemas(binaries[0].data), sourceSchemas },
+        inputs: { schemas: binaries[0].scanner.found, sourceSchemas },
         sources: [
           {
-            package: spec,
+            package: `${platform.name}@${platform.version}`,
             files: [binaries[0].name.replace(/^package\//, "")],
             provenance: "schema-derived",
             note: "draft-07 *.command.input/output schemas embedded in the binary",
@@ -478,20 +722,33 @@ export const surfaceLanes = {
     extract: extractCodex,
   },
   copilot: {
-    async acquire(version, work) {
-      const spec = platformSpec("@github/copilot", version, "@github/copilot-linux-x64", work);
-      const tarball = pack(spec, join(work, "tarballs"));
-      let found;
-      for (const entry of tarEntries(gunzipSync(readFileSync(tarball)))) {
-        const asset = entry.type === "0" ? findSeaAsset(entry.data, "copilot.tgz") : undefined;
-        if (asset !== undefined && asset[0] === 0x1f && asset[1] === 0x8b) found = { entry, asset };
-      }
-      if (found === undefined) fail(`${spec}: no gzip SEA asset named copilot.tgz`);
-      const bundled = join(work, "copilot-package");
-      unpack(tarEntries(gunzipSync(found.asset)), bundled, {
-        keep: (f) =>
-          f === join("schemas", "api.schema.json") || (f.startsWith(`copilot-sdk${sep}`) && f.endsWith(".d.ts")),
+    async acquire(version, run, metrics) {
+      const platform = platformPackage(
+        "copilot",
+        version,
+        npmView(`@github/copilot@${version}`, "optionalDependencies", run),
+      );
+      const binaries = [];
+      await readTarGzip(pack(platform.name, platform.version, join(run, "tarballs"), metrics), ({ name, type }) => {
+        if (type !== "0" || name !== "package/copilot") return undefined;
+        const sink = collect(LIMITS.entryBytes);
+        binaries.push(sink);
+        return sink;
       });
+      if (binaries.length !== 1)
+        fail(`${platform.name}@${platform.version}: expected one package/copilot, found ${binaries.length}`);
+      const asset = findSeaAsset(binaries[0].data, "copilot.tgz", { accept: isGzip });
+      if (asset === undefined) fail(`${platform.name}@${platform.version}: no gzip SEA asset named copilot.tgz`);
+      const bundled = join(run, "copilot-package");
+      const files = keepFiles(
+        bundled,
+        (file) => file === "schemas/api.schema.json" || (file.startsWith("copilot-sdk/") && file.endsWith(".d.ts")),
+      );
+      await readTarGzip(asset, files.onEntry);
+      for (const required of ["schemas/api.schema.json", "copilot-sdk/types.d.ts"]) {
+        if (!files.kept.includes(required)) fail(`copilot.tgz has no ${required}`);
+      }
+      const binary = "copilot";
       return {
         inputs: {
           apiSchema: join(bundled, "schemas", "api.schema.json"),
@@ -499,14 +756,14 @@ export const surfaceLanes = {
         },
         sources: [
           {
-            package: spec,
-            files: [`${found.entry.name.replace(/^package\//, "")} -> copilot.tgz -> schemas/api.schema.json`],
+            package: `${platform.name}@${platform.version}`,
+            files: [`${binary} -> copilot.tgz -> schemas/api.schema.json`],
             provenance: "schema-derived",
             note: "the binary's bundled package (Node SEA asset)",
           },
           {
-            package: spec,
-            files: [`${found.entry.name.replace(/^package\//, "")} -> copilot.tgz -> copilot-sdk/types.d.ts`],
+            package: `${platform.name}@${platform.version}`,
+            files: [`${binary} -> copilot.tgz -> copilot-sdk/types.d.ts`],
             provenance: "type-derived",
             note: "SDK callback hook types, not the command-hook wire shape",
           },
@@ -516,9 +773,8 @@ export const surfaceLanes = {
     extract: extractCopilot,
   },
   "opencode-v1": {
-    async acquire(version, work) {
-      const modules = install(`@opencode-ai/plugin@${version}`, join(work, "install"));
-      requireVersion(modules, "@opencode-ai/plugin", version);
+    async acquire(version, run, metrics) {
+      const modules = install("@opencode-ai/plugin", version, join(run, "install"), metrics);
       return {
         inputs: { pluginTypes: join(modules, "@opencode-ai", "plugin", "dist", "index.d.ts") },
         sources: [
@@ -534,9 +790,8 @@ export const surfaceLanes = {
     extract: extractOpencodeV1,
   },
   "opencode-v2": {
-    async acquire(version, work) {
-      const modules = install(`@opencode/plugin@${version}`, join(work, "install"));
-      requireVersion(modules, "@opencode/plugin", version);
+    async acquire(version, run, metrics) {
+      const modules = install("@opencode/plugin", version, join(run, "install"), metrics);
       return {
         inputs: { promiseDir: join(modules, "@opencode", "plugin", "dist", "promise") },
         sources: [
@@ -552,9 +807,8 @@ export const surfaceLanes = {
     extract: extractOpencodeV2,
   },
   pi: {
-    async acquire(version, work) {
-      const modules = install(`@earendil-works/pi-coding-agent@${version}`, join(work, "install"));
-      requireVersion(modules, "@earendil-works/pi-coding-agent", version);
+    async acquire(version, run, metrics) {
+      const modules = install("@earendil-works/pi-coding-agent", version, join(run, "install"), metrics);
       const dist = join(modules, "@earendil-works", "pi-coding-agent", "dist", "core");
       return {
         inputs: {
@@ -575,20 +829,64 @@ export const surfaceLanes = {
 };
 
 // ---------------------------------------------------------------------------
+// Which lanes to check
+// ---------------------------------------------------------------------------
+
+/** The committed snapshot's version, or undefined when a lane has none yet. */
+export function committedVersion(lane) {
+  try {
+    return JSON.parse(readFileSync(snapshotPath(lane), "utf8")).version;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the surface lane checks a lane, decided against the COMMITTED
+ * SNAPSHOT, not the playback baseline: a version playback has already
+ * recorded stays eligible until a human refreshes the snapshot, so a failed
+ * or skipped surface check is retried on the next run. A pinned dispatch,
+ * and a lane without a snapshot, are always checked.
+ */
+export function planSurfaceCheck({ lane, latest, snapshotVersion, pinned = false }) {
+  if (typeof latest !== "string" || !VERSION.test(latest)) fail(`${lane}: ${JSON.stringify(latest)} is not a version`);
+  const include = pinned || snapshotVersion === undefined || semver.gt(latest, snapshotVersion);
+  return include ? { harness: lane, latest, snapshotVersion: snapshotVersion ?? "" } : undefined;
+}
+
+function planMatrix(opts) {
+  const lanes = opts.lane === undefined ? Object.keys(harnessLanes) : [harnessLaneId(opts.lane)];
+  const include = [];
+  for (const lane of lanes) {
+    const latest = opts.version ?? npmView(harnessLanes[lane].pkg, "dist-tags.latest");
+    const entry = planSurfaceCheck({
+      lane,
+      latest,
+      snapshotVersion: committedVersion(lane),
+      pinned: opts.version !== undefined,
+    });
+    if (entry) include.push(entry);
+  }
+  return { include };
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
 export function parseArgs(argv) {
-  const opts = { lane: undefined, version: undefined, out: undefined, compare: undefined, diffOut: undefined };
+  const opts = { lane: undefined, version: undefined, matrix: false };
   const flags = {
     "--version": "version",
     "--out": "out",
     "--compare": "compare",
     "--diff-out": "diffOut",
+    "--entries-out": "entriesOut",
     "--work": "work",
   };
   for (let i = 0; i < argv.length; i += 1) {
-    if (Object.hasOwn(flags, argv[i])) {
+    if (argv[i] === "--matrix") opts.matrix = true;
+    else if (Object.hasOwn(flags, argv[i])) {
       opts[flags[argv[i]]] = argv[i + 1];
       i += 1;
     } else if (opts.lane === undefined) opts.lane = argv[i];
@@ -597,41 +895,74 @@ export function parseArgs(argv) {
   return opts;
 }
 
-/** Compare a fresh snapshot with a committed one: { code, diff }. */
+/** Compare a fresh snapshot with a committed one: { code, diff, entries, fingerprint }. */
 export function compareSnapshots(committed, snapshot) {
   const entries = diffSurface(committed.surface, snapshot.surface);
   const diff = formatDiff(entries, { lane: snapshot.lane, version: snapshot.version, baseline: committed.version });
-  return { code: entries.length === 0 ? EXIT.unchanged : EXIT.changed, diff, entries };
+  return {
+    code: entries.length === 0 ? EXIT.unchanged : EXIT.changed,
+    diff,
+    entries,
+    fingerprint: fingerprintOf(entries),
+  };
 }
+
+const USAGE =
+  `usage: node scripts/harness-surface.mjs <${Object.keys(harnessLanes).join("|")}> --version <semver> [--out <file>]` +
+  " [--compare <committed.json>] [--diff-out <file>] [--entries-out <file>] [--work <dir>]\n" +
+  "       node scripts/harness-surface.mjs --matrix [<lane>] [--version <semver>]\n";
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const lane = opts?.lane === undefined ? undefined : harnessLaneId(opts.lane);
-  if (opts === undefined || !Object.hasOwn(surfaceLanes, lane ?? "") || !VERSION.test(opts.version ?? "")) {
-    process.stderr.write(
-      `usage: node ${process.argv[1]} <${Object.keys(harnessLanes).join("|")}> --version <semver> [--out <file>] [--compare <committed.json>] [--diff-out <file>] [--work <dir>]\n`,
-    );
+  const knownLane = lane !== undefined && Object.hasOwn(surfaceLanes, lane);
+  const validVersion = VERSION.test(opts?.version ?? "");
+  if (opts?.matrix) {
+    if ((lane !== undefined && !knownLane) || (opts.version !== undefined && !validVersion)) {
+      process.stderr.write(USAGE);
+      process.exit(EXIT.usage);
+    }
+    process.stdout.write(`${JSON.stringify(planMatrix({ ...opts, lane }))}\n`);
+    process.exit(EXIT.unchanged);
+  }
+  if (opts === undefined || !knownLane || !validVersion) {
+    process.stderr.write(USAGE);
     process.exit(EXIT.usage);
   }
+  const started = Date.now();
+  const metrics = { fetchedBytes: 0 };
   const work = opts.work ?? mkdtempSync(join(tmpdir(), "hkn-surface-"));
   let snapshot;
   let committed;
   let failure;
   try {
-    mkdirSync(work, { recursive: true });
-    const { inputs, sources } = await surfaceLanes[lane].acquire(opts.version, work);
-    snapshot = { lane, version: opts.version, sources, surface: surfaceLanes[lane].extract(inputs) };
+    const run = freshRunDir(work);
+    const { inputs, sources } = await surfaceLanes[lane].acquire(opts.version, run, metrics);
+    const readers = [];
+    const surface = surfaceLanes[lane].extract(inputs, { onReader: (reader) => readers.push(reader) });
+    const declarationPackages = Object.assign({}, ...readers.map((reader) => reader.declarationPackages()));
+    snapshot = {
+      lane,
+      version: opts.version,
+      sources,
+      toolchain: { typescript: readers.length > 0 ? TYPESCRIPT_VERSION : null, declarationPackages },
+      surface,
+    };
     if (opts.compare) committed = JSON.parse(readFileSync(opts.compare, "utf8"));
   } catch (error) {
     failure = error;
   } finally {
     if (opts.work === undefined) rmSync(work, { recursive: true, force: true });
   }
+  process.stderr.write(`surface metrics: fetched ${metrics.fetchedBytes} bytes in ${Date.now() - started} ms\n`);
   if (failure !== undefined) {
     process.stderr.write(`surface extraction failed for ${lane} ${opts.version}: ${failure?.stack ?? failure}\n`);
     if (opts.diffOut) {
       const reason = String(failure?.message ?? failure).split("\n")[0];
-      writeFileSync(opts.diffOut, `Surface extraction failed for \`${lane} ${opts.version}\`:\n\n    ${reason}\n`);
+      writeFileSync(
+        opts.diffOut,
+        `Surface extraction failed for ${code(`${lane} ${opts.version}`)}:\n\n- ${code(reason)}\n`,
+      );
     }
     process.exit(EXIT.failure);
   }
@@ -639,10 +970,16 @@ async function main() {
   if (opts.out) writeFileSync(opts.out, text);
   else if (!opts.compare) process.stdout.write(text);
   if (!opts.compare) process.exit(EXIT.unchanged);
-  const { code, diff } = compareSnapshots(committed, snapshot);
+  const { code: exit, diff, entries, fingerprint } = compareSnapshots(committed, snapshot);
   if (opts.diffOut) writeFileSync(opts.diffOut, diff);
+  if (opts.entriesOut) {
+    writeFileSync(
+      opts.entriesOut,
+      stableStringify({ lane, version: opts.version, baseline: committed.version, fingerprint, entries }),
+    );
+  }
   process.stdout.write(diff);
-  process.exit(code);
+  process.exit(exit);
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {
