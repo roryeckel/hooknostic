@@ -85,6 +85,30 @@
     "payloadAsScript": true
   },
   {
+    "version": "2.1.138",
+    "entries": "generated",
+    "route": "project",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": false,
+      "PreToolUse": false
+    },
+    "scripts": [],
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.138",
+    "entries": "generated",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": false,
+      "PreToolUse": false
+    },
+    "scripts": [],
+    "payloadAsScript": true
+  },
+  {
     "version": "2.1.139",
     "route": "project",
     "pluginDirFlag": true,
@@ -119,6 +143,34 @@
     },
     "execArgs": [
       "exec"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.139",
+    "entries": "generated",
+    "route": "project",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": true,
+      "PreToolUse": true
+    },
+    "scripts": [
+      "<scratch>\\project\\.hooknostic\\artifacts\\claude\\runtime\\hooknostic.mjs"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.139",
+    "entries": "generated",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": true,
+      "PreToolUse": true
+    },
+    "scripts": [
+      "<scratch>\\plugin\\runtime\\hooknostic.mjs"
     ],
     "payloadAsScript": false
   },

@@ -34,6 +34,24 @@ event, its form and the arguments it received. The scripted model makes one
 Bash call, so PreToolUse has a call to fire on. An exec marker is the
 observation: the entry ran with its args.
 
+These hand-written entries name the probe by an absolute path. The entries the
+adapter generates differ: their one argument goes through a placeholder, and
+the project entry carries a non-numeric `timeoutSec` (the marker that keeps
+GitHub Copilot CLI from running it). `--generated` drives those instead:
+
+```bash
+node .capture/claude-exec-form/drive.mjs --bin <claude.exe> --generated
+```
+
+It builds `examples/context-injection` (SessionStart and PreToolUse hooks) with
+the CLI. The plugin route loads that build's `hooks/hooks.json`, whose args are
+`${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs`. The project route writes the
+adapter's own `projectIntegration` entries to `.claude/settings.json`, as `sync`
+does: args `${CLAUDE_PROJECT_DIR}/.hooknostic/artifacts/claude/runtime/hooknostic.mjs`,
+plus `timeoutSec`. Only the runtime file is replaced, by a probe that records
+its event and the script path the placeholder expanded to. Each run's
+`entries.json` holds the entries used.
+
 ## Observed
 
 `observations.json` holds every run.
@@ -49,14 +67,30 @@ observation: the entry ran with its args.
 
 `[stdin]:1`: the build's stream reported the hook failing as a non-blocking
 error, `[stdin]:1` followed by the hook payload. The `args` were dropped and
-`node` ran alone, reading the payload from stdin as a script. 2.0.0's stream
-reports no hook output, but no exec marker was written there either.
+`node` ran alone, reading the payload from stdin as a script. 2.0.0 is weaker
+evidence: no exec marker was written, but its stream reported no hook error at
+all, so the `[stdin]:1` failure is not shown there, and it has no
+`--plugin-dir`, so only the project route was tried.
+
+The generated entries (`--generated`):
+
+| Build | Project settings, `${CLAUDE_PROJECT_DIR}` and `timeoutSec` | Plugin `hooks.json`, `${CLAUDE_PLUGIN_ROOT}` |
+| --- | --- | --- |
+| 2.1.138 | **never ran**; `[stdin]:1` | **never ran**; `[stdin]:1` |
+| 2.1.139 | **ran** on SessionStart and PreToolUse; the probe ran as the project's `.hooknostic/artifacts/claude/runtime/hooknostic.mjs` | **ran** on both; the probe ran as the plugin's `runtime/hooknostic.mjs` |
 
 ## What this establishes
 
-- 2.1.139 is the first build that runs this adapter's entries, on both routes
-  it writes. Below it every generated hook silently never runs, and a guard
-  fails open.
+- 2.1.139 is the first build that runs exec-form entries, on both routes the
+  adapter writes. The hand-written runs place the boundary between 2.1.138 and
+  2.1.139. The generated runs show the adapter's own entries crossing it: on
+  2.1.139 they ran, with `${CLAUDE_PROJECT_DIR}` and `${CLAUDE_PLUGIN_ROOT}`
+  expanded and the project entry's non-numeric `timeoutSec` accepted, and on
+  2.1.138 they failed the same way. Below 2.1.139 every generated hook
+  silently never runs, and a guard fails open.
+- The generated runs replace the runtime file with a probe, so they show the
+  entries start the runtime where it is installed, not the runtime's own
+  behaviour on 2.1.139; playback covers that on the reference build.
 - The shell form runs on the older builds, but this probe shows only that a
   simple quoted path works on Windows; it says nothing about quoting
   `${CLAUDE_PLUGIN_ROOT}` with spaces or special characters across shells.
@@ -77,3 +111,6 @@ reports no hook output, but no exec marker was written there either.
   behaviour, but only Windows was probed).
 - Builds between 2.1.100 and 2.1.138 other than those two, and between 2.0.0
   and 2.1.100; the CHANGELOG and the 2.1.138/2.1.139 pair place the boundary.
+- The generated entries on builds other than 2.1.138 and 2.1.139, and on
+  events other than SessionStart and PreToolUse. The hand-written entries
+  covered UserPromptSubmit too.

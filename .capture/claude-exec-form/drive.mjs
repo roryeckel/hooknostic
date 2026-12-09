@@ -13,11 +13,22 @@
 // reached the process; the shell marker shows hooks ran at all. The scripted
 // model makes one Bash call so PreToolUse has a call to fire on.
 //
-//   node .capture/claude-exec-form/drive.mjs --bin <claude.exe|cli.js> [--out <dir>]
+//   node .capture/claude-exec-form/drive.mjs --bin <claude.exe|cli.js> [--generated] [--out <dir>]
 //
-// Writes <out>/<version>/<route>/ (default .capture/claude-exec-form/captured, git-ignored).
+// --generated swaps the hand-written entries for the ones Hooknostic emits: a
+// real `hooknostic build` of examples/context-injection (SessionStart and
+// PreToolUse) gives the plugin's hooks/hooks.json, args through
+// ${CLAUDE_PLUGIN_ROOT}; the adapter's own projectIntegration turns that into
+// the project's .claude/settings.json entries, args through
+// ${CLAUDE_PROJECT_DIR} and the non-numeric timeoutSec. Only the runtime file
+// is replaced, by a probe that records the event, the script path the
+// placeholder expanded to, and its cwd. No shell-form control is added, so
+// the settings file is exactly what sync writes.
+//
+// Writes <out>/<version>/<route>/, or <out>/<version>-generated/<route>/
+// (default .capture/claude-exec-form/captured, git-ignored).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,8 +50,87 @@ if (BIN === undefined) {
 const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
 const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8" }).trim().split(" ")[0];
 const HELP = execFileSync(...invoke(["--help"]), { encoding: "utf8" });
-const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/claude-exec-form/captured")), VERSION);
-const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse"];
+const GENERATED = argv.includes("--generated");
+const OUT = join(
+  resolve(option("--out") ?? join(REPO, ".capture/claude-exec-form/captured")),
+  GENERATED ? `${VERSION}-generated` : VERSION,
+);
+const EVENTS = GENERATED ? ["SessionStart", "PreToolUse"] : ["SessionStart", "UserPromptSubmit", "PreToolUse"];
+
+// The generated runtime's stand-in: the entry passes no event or form, so the
+// probe reads the event from the payload and records what it was started as.
+const GENERATED_PROBE = `import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+let payload = {};
+try { payload = JSON.parse(raw); } catch {}
+const dir = join(dirname(fileURLToPath(import.meta.url)), "markers");
+mkdirSync(dir, { recursive: true });
+writeFileSync(join(dir, payload.hook_event_name + "-generated.json"), JSON.stringify({
+  event: payload.hook_event_name, form: "generated", argv: process.argv.slice(2),
+  script: process.argv[1], cwd: process.cwd(), payloadKeys: Object.keys(payload).sort(),
+}));
+`;
+
+/** A real build's Claude package: hooks/hooks.json and runtime/, from the CLI. */
+function buildGenerated() {
+  const { claudeHarness } = REPO_MODULES;
+  const root = mkdtempSync(join(tmpdir(), "hkn-exec-form-build-"));
+  const output = join(root, "claude").replaceAll("\\", "/");
+  const config = join(root, "hooknostic.config.mjs");
+  const entry = join(REPO, "examples/context-injection/src/hooks.ts").replaceAll("\\", "/");
+  writeFileSync(
+    config,
+    `export default ${JSON.stringify({ entry, targets: { claude: { version: claudeHarness.recommendedRange, delivery: "package", output } } })};\n`,
+  );
+  execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), "build", "--config", config], {
+    cwd: REPO,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  return output;
+}
+
+const REPO_MODULES = GENERATED
+  ? {
+      ...(await import(pathToFileURL(join(REPO, "packages/adapter-claude/src/harness.ts")).href)),
+      ...(await import(pathToFileURL(join(REPO, "packages/adapter-claude/src/project.ts")).href)),
+    }
+  : {};
+const BUILT = GENERATED ? buildGenerated() : undefined;
+
+/**
+ * Lay out one route's generated entries; returns the runtime directory, where
+ * the probe writes its markers.
+ */
+function placeGenerated(route, root, project) {
+  const runtimeFile = (dir) => {
+    writeFileSync(join(dir, "runtime", "hooknostic.mjs"), GENERATED_PROBE, "utf8");
+    return join(dir, "runtime");
+  };
+  if (route === "plugin") {
+    const plugin = join(root, "plugin");
+    cpSync(BUILT, plugin, { recursive: true });
+    return { runtime: runtimeFile(plugin), extra: ["--plugin-dir", plugin], entries: readFileSync(join(plugin, "hooks/hooks.json"), "utf8") };
+  }
+  const output = ".hooknostic/artifacts/claude";
+  const manifest = readFileSync(join(BUILT, "hooks/hooks.json"), "utf8");
+  // What sync writes: the adapter's own integration entries, merged by key.
+  const integration = REPO_MODULES.projectIntegration([{ path: "hooks/hooks.json", contents: manifest }], output);
+  const hooks = {};
+  for (const entry of integration.entries.filter((candidate) => candidate.path === ".claude/settings.json")) {
+    hooks[entry.key[1]] = [entry.value];
+  }
+  const settings = JSON.stringify({ hooks }, null, 2);
+  mkdirSync(join(project, ".claude"), { recursive: true });
+  writeFileSync(join(project, ".claude", "settings.json"), settings);
+  const artifacts = join(project, output);
+  mkdirSync(artifacts, { recursive: true });
+  cpSync(join(BUILT, "runtime"), join(artifacts, "runtime"), { recursive: true });
+  return { runtime: runtimeFile(artifacts), extra: [], entries: settings };
+}
 
 const PROBE = `import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -102,13 +192,19 @@ async function probeRoute(route) {
     join(configDir, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hkn-exec-form"], rejected: [] } }),
   );
-  const probeDir = join(root, "probe");
+  let probeDir = join(root, "probe");
   mkdirSync(probeDir, { recursive: true });
   const probe = join(probeDir, "probe.mjs");
   writeFileSync(probe, PROBE, "utf8");
   const hooks = hooksFor(probe);
   const extra = [];
-  if (route === "plugin") {
+  let entries;
+  if (GENERATED) {
+    const placed = placeGenerated(route, root, project);
+    probeDir = placed.runtime;
+    extra.push(...placed.extra);
+    entries = placed.entries;
+  } else if (route === "plugin") {
     const plugin = join(root, "plugin");
     mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
     mkdirSync(join(plugin, "hooks"), { recursive: true });
@@ -160,14 +256,23 @@ async function probeRoute(route) {
     .filter((line) => line.includes('"hook_response"') && /stderr":"[^"]/.test(line))
     .map((line) => /"stderr":"((?:[^"\\]|\\.){0,160})/.exec(line)?.[1] ?? "")
     .map((text) => text.replace(/[A-Z]:\\\\[^\s"]*/g, "<path>"));
+  const forms = GENERATED ? ["generated"] : ["exec", "shell"];
+  // The generated probe reports the script path the placeholder expanded to;
+  // the scratch root is replaced so the record holds no machine path.
+  const scrub = (value) => value?.replaceAll(root, "<scratch>").replaceAll(root.replaceAll("\\", "/"), "<scratch>");
   const summary = {
     version: VERSION,
     route,
     exit: result?.code ?? null,
     ...(error ? { error } : {}),
-    exec: Object.fromEntries(EVENTS.map((event) => [event, ran(event, "exec")])),
-    shell: Object.fromEntries(EVENTS.map((event) => [event, ran(event, "shell")])),
-    execArgv: markers.find((marker) => marker.form === "exec")?.argv.slice(1) ?? null,
+    ...Object.fromEntries(forms.map((form) => [form, Object.fromEntries(EVENTS.map((event) => [event, ran(event, form)]))])),
+    ...(GENERATED
+      ? {
+          generatedScripts: [...new Set(markers.map((marker) => scrub(marker.script)))],
+          generatedCwd: [...new Set(markers.map((marker) => scrub(marker.cwd)))],
+          generatedArgv: markers[0]?.argv ?? null,
+        }
+      : { execArgv: markers.find((marker) => marker.form === "exec")?.argv.slice(1) ?? null }),
     payloadKeys: markers.find((marker) => marker.event === "PreToolUse")?.payloadKeys ?? null,
     agentRequests: playback.requests.filter((r) => Array.isArray(r?.tools) && r.tools.length > 0).length,
     hookErrors: [...new Set(hookErrors)].slice(0, 4),
@@ -176,10 +281,11 @@ async function probeRoute(route) {
   mkdirSync(dest, { recursive: true });
   writeFileSync(join(dest, "stdout.txt"), result?.stdout ?? "", "utf8");
   writeFileSync(join(dest, "stderr.txt"), result?.stderr ?? "", "utf8");
+  if (entries !== undefined) writeFileSync(join(dest, "entries.json"), scrub(entries), "utf8");
   writeFileSync(join(dest, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   const row = (form) =>
     EVENTS.map((event) => `${event}=${summary[form][event] ? "ran" : "-"}`).join(" ");
-  console.log(`[claude ${VERSION} ${route}] exec: ${row("exec")} | shell: ${row("shell")}${error ? " ERROR" : ""}`);
+  console.log(`[claude ${VERSION} ${route}] ${forms.map((form) => `${form}: ${row(form)}`).join(" | ")}${error ? " ERROR" : ""}`);
   return summary;
 }
 
@@ -187,5 +293,8 @@ const routes = ["project", ...(HELP.includes("--plugin-dir") ? ["plugin"] : [])]
 const results = [];
 for (const route of routes) results.push(await probeRoute(route));
 mkdirSync(OUT, { recursive: true });
-writeFileSync(join(OUT, "results.json"), JSON.stringify({ version: VERSION, pluginDirFlag: HELP.includes("--plugin-dir"), results }, null, 2) + "\n");
+writeFileSync(
+  join(OUT, "results.json"),
+  JSON.stringify({ version: VERSION, generated: GENERATED, pluginDirFlag: HELP.includes("--plugin-dir"), results }, null, 2) + "\n",
+);
 if (!HELP.includes("--plugin-dir")) console.log(`[claude ${VERSION}] no --plugin-dir flag`);
