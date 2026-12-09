@@ -1,0 +1,58 @@
+# Claude Code and Copilot CLI: a hook reply with half a character
+
+Question: Codex refuses a whole hook reply when a string in it holds an
+unpaired UTF-16 surrogate, such as `"👋".slice(0, 1)`, which `JSON.stringify`
+writes as the escape `\ud83d` (`.capture/codex-reply-acceptance`). Do Claude
+Code and GitHub Copilot CLI parse replies that strictly, so that the same
+reply loses its context or lets a denied call run there too? The answer decides
+whether the repair belongs in the shared runtime or in the Codex encoder.
+
+**Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
+Claude Code 2.1.337 and GitHub Copilot CLI 1.0.123, scratch installs run from
+their native binaries. Each case had a disposable home (`CLAUDE_CONFIG_DIR`,
+`COPILOT_HOME`) and project, and no inherited `CLAUDE*`, `COPILOT_*`, `GH_*` or
+`GITHUB_*` variables. No model credits.
+
+## Method
+
+`drive.mjs` registers one PreToolUse probe (Claude Code: project
+`.claude/settings.json`, exec form; Copilot: `.github/hooks/probe.json`) that
+prints an exact reply, written with `JSON.stringify`. The scripted model makes
+one shell call that writes a marker file, then answers. Each case records
+whether the call ran, and how the reply's text reached the model: as sent (a
+lone surrogate), with U+FFFD in its place, as a whole pair, or not at all.
+
+```sh
+node .capture/reply-surrogates/drive.mjs --harness claude --bin <claude.exe>
+node .capture/reply-surrogates/drive.mjs --harness copilot --bin <copilot.exe>
+```
+
+Results: `results-claude-2.1.337.json`, `results-copilot-1.0.123.json`. Raw
+stdout, stderr and model requests are in the git-ignored `captured/`.
+
+## Results
+
+| Reply | Claude Code 2.1.337 | Copilot CLI 1.0.123 |
+| --- | --- | --- |
+| context `HKN-CTX` and a lone high surrogate | call ran; the context reached the model with U+FFFD | the same |
+| context `HKN-CTX👋` (control) | call ran; the context reached the model with the pair | the same |
+| deny, reason `HKN-DENY` and a lone high surrogate | **call denied**; the reason reached the model with U+FFFD | the same |
+
+Claude Code keeps the half in memory: its stream-json output printed the tool
+result as `PreToolUse:Bash hook error: HKN-DENY\ud83d`, but the request to the
+model carried U+FFFD. Copilot printed `Denied by preToolUse hook: HKN-DENY`
+and U+FFFD.
+
+## What this establishes
+
+- Neither harness drops a reply over an unpaired surrogate in context or a
+  deny's reason; each puts U+FFFD in its place, and the deny holds. The
+  failure is Codex's alone, so the repair is in the Codex encoder
+  (`packages/adapter-codex/src/well-formed.ts`), not the shared runtime.
+
+## Not established
+
+- A rewrite (`updatedInput` on Claude Code, `modifiedArgs` on Copilot) with
+  an unpaired surrogate was not driven. A notification (`systemMessage`) was
+  not driven either.
+- Other events' replies, and other builds.

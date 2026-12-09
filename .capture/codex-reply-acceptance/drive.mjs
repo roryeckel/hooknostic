@@ -6,7 +6,7 @@
 // (a marker file), how many agent requests the model got, what the model was
 // told, and Codex's own `hook:` status lines. No model spend.
 //
-//   node .capture/codex-reply-acceptance/drive.mjs --bin <codex.exe> [--only <case-prefix>]
+//   node .capture/codex-reply-acceptance/drive.mjs --bin <codex.exe> [--only <case-prefix>[,<case-prefix>...]]
 //
 // Writes .capture/codex-reply-acceptance/captured/<version>/ (git-ignored).
 import { execFileSync } from "node:child_process";
@@ -76,6 +76,15 @@ const CASES = [
   // A lone surrogate: JSON.stringify writes it as an unpaired \ud83d escape.
   { id: "pre-context-lone-surrogate", event: "PreToolUse", reply: pre({ additionalContext: "HKN-CONTEXT\ud83d" }) },
   { id: "pre-context-pair", event: "PreToolUse", reply: pre({ additionalContext: "HKN-CONTEXT👋" }) },
+  // The same half in a deny reason and in a rewrite; and U+FFFD, which the encoder sends in its place.
+  { id: "pre-deny-lone-surrogate", event: "PreToolUse", reply: pre({ permissionDecision: "deny", permissionDecisionReason: "HKN-DENY\ud83d" }) },
+  {
+    id: "pre-allow-lone-surrogate",
+    event: "PreToolUse",
+    reply: pre({ permissionDecision: "allow", updatedInput: { command: `${write(REWRITTEN)} # \ud83d` } }),
+  },
+  { id: "pre-deny-replacement", event: "PreToolUse", reply: pre({ permissionDecision: "deny", permissionDecisionReason: "HKN-DENY�" }) },
+  { id: "pre-context-replacement", event: "PreToolUse", reply: pre({ additionalContext: "HKN-CONTEXT�" }) },
   // PreToolUse: what the encoder emits for replaceInput(input).
   // The hook view of exec_command is Bash-shaped: the rewrite takes `command`.
   { id: "pre-allow-object", event: "PreToolUse", reply: pre({ permissionDecision: "allow", updatedInput: { command: write(REWRITTEN) } }) },
@@ -244,7 +253,7 @@ async function probe(c) {
 mkdirSync(OUT, { recursive: true });
 const results = [];
 for (const c of CASES) {
-  if (ONLY !== undefined && !c.id.startsWith(ONLY)) continue;
+  if (ONLY !== undefined && !ONLY.split(",").some((prefix) => c.id.startsWith(prefix))) continue;
   results.push(await probe(c));
 }
 writeFileSync(join(OUT, `results${ONLY ? `-${ONLY}` : ""}.json`), JSON.stringify(results, null, 2) + "\n");

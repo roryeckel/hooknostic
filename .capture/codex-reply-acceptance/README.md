@@ -34,7 +34,8 @@ parser. Every output struct is `deny_unknown_fields`.
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
 codex-cli 0.148.0 and 0.175.0, scratch `npm install --prefix` installs run from
 their native binaries, with an isolated `CODEX_HOME`. No model credits. The
-U+0085, U+FEFF and surrogate cases were added the same day, after review.
+U+0085, U+FEFF and surrogate cases were added the same day, after review, and
+the deny, rewrite and U+FFFD surrogate cases after a second review.
 
 ## Method
 
@@ -68,6 +69,10 @@ rules to it.
 | PreToolUse deny, reason U+FEFF | Blocked | call blocked |
 | PreToolUse `additionalContext` with a lone high surrogate (`\ud83d`) | **Failed** | the call ran; **the context did not reach the model** |
 | PreToolUse `additionalContext` with a whole surrogate pair (control) | Completed | the context reached the model |
+| PreToolUse deny, reason `HKN-DENY` and a lone high surrogate | **Failed** | **the call ran** |
+| PreToolUse allow, `updatedInput.command` ending in a lone high surrogate | **Failed** | **the original call ran**; the rewrite did not |
+| PreToolUse deny, reason `HKN-DENY` and U+FFFD | Blocked | call blocked; the model got the reason with U+FFFD |
+| PreToolUse `additionalContext` `HKN-CONTEXT` and U+FFFD | Completed | the context reached the model with U+FFFD |
 | PreToolUse allow, `updatedInput: {command}` | Completed | the rewritten command ran instead |
 | PreToolUse allow, `updatedInput: null` | **Failed** | **the original call ran** |
 | PreToolUse allow, `updatedInput` an array, a string, or `{cmd}` | Completed | the call did not run; the model got "hook returned updatedInput without string field `command`" |
@@ -90,10 +95,14 @@ rules to it.
 - `replaceInput(null)` silently ran the original call. Any other non-object
   rewrite reached the tool router, which refused the call.
 - A reason of U+0085 alone is as empty to Codex as `""`.
-- A reply carrying an unpaired surrogate is refused whole. Hooknostic's
-  runtime produced one whenever a context budget cut between the halves of a
-  pair (an emoji at the cut), so an ordinary clipped `addContext` lost its
-  context, and under `onFailure: "block"` denied the call.
+- A reply carrying an unpaired surrogate is refused whole, wherever it sits:
+  context, a deny's reason, or a rewrite. Hooknostic's runtime produced one
+  whenever a context budget cut between the halves of a pair (an emoji at the
+  cut), so an ordinary clipped `addContext` lost its context, and under
+  `onFailure: "block"` denied the call. A hook can also write one itself
+  (`"👋".slice(0, 1)`), and the shim sent it as written: an explicit deny
+  then failed open under the default policy.
+- U+FFFD in place of the half is accepted.
 
 ## Consequences recorded in the adapter
 
@@ -104,9 +113,15 @@ rules to it.
   blocked.
 - The runtime clips context and notifications at a character boundary, never
   between the halves of a surrogate pair, on every harness.
-- `validateCodexEffect` refuses a rewrite that is not a plain object at
-  dispatch (HN401), so `runtime.onHookError` decides, as for any effect a
-  target cannot apply.
+- The encoder replaces an unpaired surrogate in context, every reason, and a
+  notification with U+FFFD (`well-formed.ts`). Claude Code and GitHub Copilot
+  CLI make the same replacement themselves (`.capture/reply-surrogates`), so
+  this repair is Codex's alone.
+- `validateCodexEffect` refuses at dispatch (HN401) a rewrite that is not a
+  plain object, or that holds an unpaired surrogate in any key or string,
+  nested ones included, so `runtime.onHookError` decides, as for any effect a
+  target cannot apply. A rewrite is never altered: a command with U+FFFD in it
+  is not the command the hook wrote.
 - `packages/adapter-codex/src/reply-acceptance.test.ts` feeds the built shim
   every effect a Codex-rated capability admits, under both policies, and
   requires each reply to pass the transcribed parser rules (unpaired

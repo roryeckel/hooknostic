@@ -391,7 +391,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-09",
           method: "live-probe",
           artifact: ".capture/codex-reply-acceptance",
-          what: "Reply acceptance under Unicode: a PreToolUse deny or UserPromptSubmit block whose reason was U+0085 alone was Failed and dropped (the call ran, the prompt reached the model), as an empty reason is, while a U+FEFF reason blocked; Codex trims by Rust's White_Space rule. additionalContext carrying an unpaired surrogate escape was Failed and never reached the model; the same text with a whole pair was accepted.",
+          what: "Reply acceptance under Unicode: a PreToolUse deny or UserPromptSubmit block whose reason was U+0085 alone was Failed and dropped (the call ran, the prompt reached the model), as an empty reason is, while a U+FEFF reason blocked; Codex trims by Rust's White_Space rule. additionalContext carrying an unpaired surrogate escape was Failed and never reached the model; the same text with a whole pair was accepted. With an unpaired surrogate in a deny's reason the reply was Failed and the call ran; in an updatedInput command it was Failed and the original call ran. A deny reason or context with U+FFFD in its place was accepted: the call was blocked with the reason intact, and the context reached the model.",
         },
         {
           version: "0.175.0",

@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// Does Claude Code or GitHub Copilot CLI accept a hook reply that carries an
+// unpaired surrogate escape (`\ud83d` with no low half)? Codex refuses one
+// (.capture/codex-reply-acceptance). Each case registers one PreToolUse probe
+// that prints an exact reply, written with JSON.stringify, which escapes a lone
+// surrogate as `\ud83d`. The scripted model makes one shell call that writes a
+// marker. Observed by effect, over the loopback model, no model spend:
+// whether the call ran, and whether the reply's text reached the model, with
+// the surrogate as sent, replaced by U+FFFD, or not at all.
+//
+//   node .capture/reply-surrogates/drive.mjs --harness claude|copilot --bin <exe>
+//
+// Writes captured/<harness>/<version>/<case>/ (git-ignored) and results-<harness>-<version>.json beside this script.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { register } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const REPO = resolve(HERE, "../..");
+register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
+const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
+const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+
+const argv = process.argv.slice(2);
+const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+const HARNESS = option("--harness");
+const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
+if ((HARNESS !== "claude" && HARNESS !== "copilot") || BIN === undefined) {
+  console.error("usage: drive.mjs --harness claude|copilot --bin <exe>");
+  process.exit(2);
+}
+const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
+const OUT = join(HERE, "captured", HARNESS, VERSION);
+const MARKER = "hkn-surrogate-marker.txt";
+const HIGH = "\ud83d";
+
+/** PreToolUse replies, in each harness's own output shape. */
+const CASES =
+  HARNESS === "claude"
+    ? [
+        { id: "context-lone", reply: { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: `HKN-CTX${HIGH}` } } },
+        { id: "context-pair", reply: { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "HKN-CTX👋" } } },
+        {
+          id: "deny-lone",
+          reply: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `HKN-DENY${HIGH}` } },
+        },
+      ]
+    : [
+        { id: "context-lone", reply: { additionalContext: `HKN-CTX${HIGH}` } },
+        { id: "context-pair", reply: { additionalContext: "HKN-CTX👋" } },
+        { id: "deny-lone", reply: { permissionDecision: "deny", permissionDecisionReason: `HKN-DENY${HIGH}` } },
+      ];
+
+const probeSource = (reply) => `import { appendFileSync } from "node:fs";
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+appendFileSync(process.env.HKN_SURROGATE_LOG, raw.length + "\\n");
+process.stdout.write(${JSON.stringify(JSON.stringify(reply))});
+`;
+
+/** Where a marker string shows up in the model requests, and what follows it. */
+function seenAs(requests, marker) {
+  const found = new Set();
+  const walk = (value) => {
+    if (typeof value === "string") {
+      for (let at = value.indexOf(marker); at !== -1; at = value.indexOf(marker, at + 1)) {
+        const next = value.charCodeAt(at + marker.length);
+        const after = value.charCodeAt(at + marker.length + 1);
+        if (next >= 0xd800 && next <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) found.add("pair");
+        else if (next >= 0xd800 && next <= 0xdfff) found.add("lone surrogate");
+        else if (next === 0xfffd) found.add("U+FFFD");
+        else found.add("other");
+      }
+    } else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(requests);
+  return [...found];
+}
+
+function environment(root, home, baseUrl) {
+  const env = {};
+  for (const [name, value] of Object.entries(withoutCredentials())) {
+    const inherited = /^(?:CLAUDE|CODEX_|COPILOT_|GH_|GITHUB_)/.test(name) || name === "AI_AGENT";
+    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") env[name] = value;
+  }
+  env.HKN_SURROGATE_LOG = join(root, "probe.log");
+  if (HARNESS === "claude") {
+    return {
+      ...env,
+      CLAUDE_CONFIG_DIR: home,
+      ANTHROPIC_API_KEY: "hkn-surrogate",
+      ANTHROPIC_BASE_URL: baseUrl,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+      DISABLE_AUTOUPDATER: "1",
+      DISABLE_TELEMETRY: "1",
+    };
+  }
+  return {
+    ...env,
+    COPILOT_HOME: home,
+    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
+    COPILOT_PROVIDER_TYPE: "openai",
+    COPILOT_PROVIDER_WIRE_API: "completions",
+    COPILOT_PROVIDER_API_KEY: "hkn-surrogate",
+    COPILOT_MODEL: "hooknostic-playback",
+    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+  };
+}
+
+const results = [];
+for (const c of CASES) {
+  const root = mkdtempSync(join(tmpdir(), `hkn-surrogate-${HARNESS}-`));
+  const project = join(root, "project");
+  const home = join(root, "home");
+  mkdirSync(project);
+  mkdirSync(home);
+  execFileSync("git", ["init", "-q"], { cwd: project });
+  const probe = join(root, "probe.mjs");
+  writeFileSync(probe, probeSource(c.reply), "utf8");
+  if (HARNESS === "claude") {
+    mkdirSync(join(project, ".claude"));
+    const hooks = { PreToolUse: [{ hooks: [{ type: "command", command: "node", args: [probe], timeout: 30 }] }] };
+    writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ hooks }, null, 2));
+    writeFileSync(
+      join(home, ".claude.json"),
+      JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hkn-surrogate"], rejected: [] } }),
+    );
+  } else {
+    mkdirSync(join(project, ".github", "hooks"), { recursive: true });
+    const hooks = { preToolUse: [{ type: "command", exec: "node", args: [probe], timeoutSec: 30 }] };
+    writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks }, null, 2));
+  }
+  const command = `node -e "require('node:fs').writeFileSync('${MARKER}','ran')"`;
+  const playback = await startModelPlayback(HARNESS === "claude" ? "anthropic-messages" : "openai-chat", "rewrite", [
+    HARNESS === "claude"
+      ? { kind: "tool", toolName: "Bash", arguments: { command, description: "surrogate probe" } }
+      : { kind: "tool", arguments: { command, description: "surrogate probe" } },
+    { kind: "text", text: "done" },
+  ]);
+  let result;
+  let error;
+  try {
+    const prompt = "Use the shell tool once to write the marker file, then stop.";
+    const args =
+      HARNESS === "claude"
+        ? ["-p", prompt, "--model", "hooknostic-playback", "--dangerously-skip-permissions", "--max-turns", "4", "--output-format", "stream-json", "--verbose"]
+        : ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
+    result = await runProcess(BIN, args, { cwd: project, env: environment(root, home, playback.baseUrl), timeoutMs: 120_000 });
+  } catch (caught) {
+    error = String(caught?.message ?? caught).slice(0, 2000);
+  } finally {
+    await playback.close();
+  }
+  const marker = c.id.startsWith("deny") ? "HKN-DENY" : "HKN-CTX";
+  const summary = {
+    harness: HARNESS,
+    version: VERSION,
+    case: c.id,
+    exit: result?.code ?? null,
+    ...(error ? { error } : {}),
+    hookRan: existsSync(join(root, "probe.log")),
+    callRan: existsSync(join(project, MARKER)),
+    agentRequests: playback.requests.filter((r) => Array.isArray(r?.tools) && r.tools.length > 0).length,
+    textReachedModelAs: seenAs(playback.requests, marker),
+    // What the harness itself said about the hook: Claude's tool result, as its
+    // stream-json prints it (escapes kept), and Copilot's denial line.
+    harnessSaid: [
+      ...new Set(
+        [
+          ...`${result?.stdout ?? ""}\n${result?.stderr ?? ""}`.matchAll(
+            /PreToolUse:\w+ hook error: (?:[^"\\]|\\.)*|Denied by preToolUse hook: [^\r\n]*|[^\r\n"]*hook[^\r\n"]*(?:invalid|failed|parse)[^\r\n"]*/gi,
+          ),
+        ].map((match) => match[0].trim().slice(0, 200)),
+      ),
+    ],
+  };
+  mkdirSync(join(OUT, c.id), { recursive: true });
+  writeFileSync(join(OUT, c.id, "stdout.txt"), result?.stdout ?? "", "utf8");
+  writeFileSync(join(OUT, c.id, "stderr.txt"), result?.stderr ?? "", "utf8");
+  writeFileSync(join(OUT, c.id, "requests.json"), JSON.stringify(playback.requests, null, 2) + "\n");
+  results.push(summary);
+  console.log(
+    `[${HARNESS} ${VERSION} ${c.id}] exit=${summary.exit} hookRan=${summary.hookRan} callRan=${summary.callRan} ` +
+      `agentRequests=${summary.agentRequests} textReachedModelAs=${summary.textReachedModelAs.join(",") || "-"}${error ? " ERROR" : ""}`,
+  );
+}
+writeFileSync(join(HERE, `results-${HARNESS}-${VERSION}.json`), JSON.stringify(results, null, 2) + "\n");

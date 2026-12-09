@@ -104,6 +104,26 @@
   },
   {
     "version": "0.148.0",
+    "case": "pre-allow-lone-surrogate",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {
+          "command": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\" # \ud83d"
+        }
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
     "case": "pre-allow-null",
     "event": "PreToolUse",
     "reply": {
@@ -211,6 +231,23 @@
   },
   {
     "version": "0.148.0",
+    "case": "pre-context-replacement",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "HKN-CONTEXT�"
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
     "case": "pre-deny-blank",
     "event": "PreToolUse",
     "reply": {
@@ -302,6 +339,24 @@
   },
   {
     "version": "0.148.0",
+    "case": "pre-deny-lone-surrogate",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "HKN-DENY\ud83d"
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.148.0",
     "case": "pre-deny-nel",
     "event": "PreToolUse",
     "reply": {
@@ -335,6 +390,24 @@
     "rewrittenRan": false,
     "agentRequests": 2,
     "codexError": "Command blocked by PreToolUse hook: HKN-DENY. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
+  },
+  {
+    "version": "0.148.0",
+    "case": "pre-deny-replacement",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "HKN-DENY�"
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "Command blocked by PreToolUse hook: HKN-DENY�. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
   },
   {
     "version": "0.148.0",
@@ -546,6 +619,26 @@
   },
   {
     "version": "0.175.0",
+    "case": "pre-allow-lone-surrogate",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": {
+          "command": "node -e \"require('node:fs').writeFileSync('hkn-reply-rewritten.txt','ran')\" # \ud83d"
+        }
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
     "case": "pre-allow-null",
     "event": "PreToolUse",
     "reply": {
@@ -653,6 +746,23 @@
   },
   {
     "version": "0.175.0",
+    "case": "pre-context-replacement",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "HKN-CONTEXT�"
+      }
+    },
+    "fired": true,
+    "status": "Completed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
     "case": "pre-deny-blank",
     "event": "PreToolUse",
     "reply": {
@@ -744,6 +854,24 @@
   },
   {
     "version": "0.175.0",
+    "case": "pre-deny-lone-surrogate",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "HKN-DENY\ud83d"
+      }
+    },
+    "fired": true,
+    "status": "Failed",
+    "callRan": true,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": null
+  },
+  {
+    "version": "0.175.0",
     "case": "pre-deny-nel",
     "event": "PreToolUse",
     "reply": {
@@ -777,6 +905,24 @@
     "rewrittenRan": false,
     "agentRequests": 2,
     "codexError": "Command blocked by PreToolUse hook: HKN-DENY. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
+  },
+  {
+    "version": "0.175.0",
+    "case": "pre-deny-replacement",
+    "event": "PreToolUse",
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "HKN-DENY�"
+      }
+    },
+    "fired": true,
+    "status": "Blocked",
+    "callRan": false,
+    "rewrittenRan": false,
+    "agentRequests": 2,
+    "codexError": "Command blocked by PreToolUse hook: HKN-DENY�. Command: node -e \"require('node:fs').writeFileSync('hkn-reply-marker.txt','ran')\""
   },
   {
     "version": "0.175.0",
