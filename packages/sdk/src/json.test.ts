@@ -39,15 +39,70 @@ describe("copyJsonValue", () => {
     expect(Object.isFrozen(source)).toBe(false);
   });
 
-  it("copies an Array subclass as a plain array, by index, whatever its own methods say", () => {
-    class Hidden extends Array<unknown> {
-      override some(): boolean {
-        return false;
-      }
+  class Hidden extends Array<unknown> {
+    override some(): boolean {
+      return false;
     }
-    const copy = copyJsonValue({ list: Hidden.from(["a", "b"]) }, { freeze: true }) as { list: unknown[] };
-    expect(Object.getPrototypeOf(copy.list)).toBe(Array.prototype);
-    expect(copy.list).toEqual(["a", "b"]);
+  }
+  it.each([
+    ["a subclass prototype", (): unknown[] => Hidden.from(["a"])],
+    ["a null prototype", (): unknown[] => Object.setPrototypeOf(["a"], null) as unknown[]],
+    [
+      "a foreign prototype",
+      (): unknown[] => Object.setPrototypeOf(["a"], Object.create(Array.prototype) as object) as unknown[],
+    ],
+  ])("refuses an array with %s: the copy's prototype must be the one validated", (_label, make) => {
+    // A copy is a plain array, so only an array whose prototype is
+    // Array.prototype keeps its prototype chain through the copy.
+    expect(findNonJsonPath({ list: make() })).toBe("$.list");
+    expect(() => copyJsonValue({ list: make() }, { freeze: true })).toThrow("not a JSON value at $.list:");
+  });
+
+  it("checks the toJSON on the chain the copy gets, so a null-prototype array cannot gain one", () => {
+    // With Array.prototype.toJSON installed, a copy of a null-prototype array
+    // would be a plain array, and serializing it would call the method.
+    const bare = () => Object.setPrototypeOf(["x"], null) as unknown[];
+    Object.defineProperty(Array.prototype, "toJSON", { value: () => "called", writable: true, configurable: true });
+    try {
+      expect(findNonJsonPath(bare())).toBe("$");
+      expect(() => copyJsonValue(bare(), { freeze: true })).toThrow("not a JSON value at $:");
+      expect(findNonJsonPath(["x"])).toBe("$");
+      expect(() => copyJsonValue(["x"], { freeze: true })).toThrow("not a JSON value at $:");
+    } finally {
+      delete (Array.prototype as { toJSON?: unknown }).toJSON;
+    }
+  });
+
+  it("never looks at an object again through its prototype chain, whatever its traps answer the second time", () => {
+    // An array Proxy that names itself as its own prototype once, then null.
+    // Walking the chain from it would observe it a second time and see null.
+    const selfThenNull = (calls: string[]) => {
+      let looks = 0;
+      const array: unknown[] = new Proxy([] as unknown[], {
+        getPrototypeOf() {
+          calls.push("getPrototypeOf");
+          looks += 1;
+          return looks === 1 ? array : null;
+        },
+        getOwnPropertyDescriptor(target, key) {
+          calls.push(`getOwnPropertyDescriptor ${String(key)}`);
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      });
+      return array;
+    };
+    const calls: string[] = [];
+    expect(findNonJsonPath(selfThenNull(calls))).toBe("$");
+    expect(calls).toEqual(["getPrototypeOf"]);
+    expect(() => copyJsonValue(selfThenNull([]), { freeze: true })).toThrow("not a JSON value at $:");
+  });
+
+  it("makes only copies its own check accepts", () => {
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { zero: -0, list: [[], {}] });
+    for (const value of [null, -0, "x", [], [1, [2, [3]]], { a: { b: [bare] } }, bare]) {
+      expect(findNonJsonPath(copyJsonValue(value, { freeze: true }))).toBeUndefined();
+      expect(findNonJsonPath(copyJsonValue(value, { freeze: false }))).toBeUndefined();
+    }
   });
 
   it("observes each trap of an object at most once: its keys, its prototype, each own descriptor", () => {

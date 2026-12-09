@@ -26,13 +26,16 @@ function isPlainPrototype(prototype: unknown): prototype is object | null {
 }
 
 /**
- * Whether `prototype`, or any object above it, has an own `toJSON`, which
- * JSON.stringify would invoke instead of visiting the data fields. Each link
- * of the chain is observed once. A chain that comes back on itself, which only
- * a Proxy can report, cannot be proven safe.
+ * Whether an object on the chain from `prototype` up has an own `toJSON`,
+ * which JSON.stringify would invoke instead of visiting the data fields.
+ * `prototype` is one `inspect` already validated (`Array.prototype`,
+ * `Object.prototype` or null), so this walks the chain the copy will have.
+ * Each link is observed once: its `toJSON` descriptor, then its prototype.
+ * `origin` seeds the visited set, so the object being inspected is never
+ * observed again, and a chain that comes back on itself is refused.
  */
-function inheritsToJson(prototype: object | null): boolean {
-  const seen = new Set<object>();
+function inheritsToJson(prototype: object | null, origin: object): boolean {
+  const seen = new Set<object>([origin]);
   for (let link = prototype; link !== null; link = Object.getPrototypeOf(link) as object | null) {
     if (seen.has(link)) return true;
     seen.add(link);
@@ -54,25 +57,42 @@ interface Inspected {
 }
 
 /**
- * Read one object by the JSON-value rules. Everything is derived from three
- * kinds of observation, each made once: the object's own keys, its prototype,
- * and the descriptor of each own key. A Proxy that would answer differently
- * on a second look is never asked twice, and no getter or `get` trap runs:
+ * Read one object by the JSON-value rules.
  *
- * - no `toJSON` anywhere above it on its prototype chain, and none of its own:
- *   an own `toJSON` is refused by its key, never looked up;
- * - an array has exactly its indices and `length` as own keys: no hole (which
- *   would read an inherited element) and no extra property, which JSON drops;
- * - an object has only enumerable string keys, which JSON drops otherwise, and
- *   the prototype `Object.prototype` or null;
- * - every element and property is a data property: an accessor is refused
- *   without being called.
+ * Observations, each made at most once per object, and nothing else:
+ * 1. `Reflect.ownKeys(current)`: its own keys.
+ * 2. `Object.getPrototypeOf(current)`: its prototype.
+ * 3. `Array.isArray(current)`: not a trap (a Proxy answers from its target).
+ * 4. For an array, the descriptor of `length` and of each index below it,
+ *    which rule (b) makes exactly the other keys; for an object, the
+ *    descriptor of each key from 1. Each key is looked up once.
+ * 5. Above `current`, the chain of the prototype from 2, once validated:
+ *    each link's `toJSON` descriptor and prototype, once (`inheritsToJson`,
+ *    which never observes `current` again).
+ * Everything below is derived from those observations, and the copy is
+ * built only from them: its prototype is the validated prototype from 2,
+ * whose chain 5 checked, and its values come from the data descriptors of 4.
+ *
+ * The rules:
+ * (a) the prototype is exactly the one the copy gets: `Array.prototype` for
+ *     an array, `Object.prototype` or null for an object, so no subclass,
+ *     null-prototype or foreign-prototype array, and no class instance;
+ * (b) an array has exactly its indices and `length` as own keys: no hole
+ *     (which would read an inherited element) and no extra property, which
+ *     JSON drops;
+ * (c) an object has only enumerable string keys, which JSON drops otherwise,
+ *     and no own `toJSON`, refused by its key without a lookup;
+ * (d) nothing on the validated prototype's chain has a `toJSON`;
+ * (e) every element and property is a data property: an accessor is refused
+ *     without being called, and no getter or `get` trap ever runs.
  */
 function inspect(current: object, path: string, stop: Stop): Inspected {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current) as object | null;
-  if (inheritsToJson(prototype)) return stop(path);
-  if (Array.isArray(current)) {
+  const array = Array.isArray(current);
+  if (array ? prototype !== Array.prototype : !isPlainPrototype(prototype)) return stop(path);
+  if (inheritsToJson(prototype, current)) return stop(path);
+  if (array) {
     // "length" is one of the keys, so this is its one look.
     const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
     if (typeof length !== "number" || keys.length !== length + 1) return stop(path); // sparse or extra fields
@@ -88,9 +108,8 @@ function inspect(current: object, path: string, stop: Stop): Inspected {
       if (item === undefined) return stop(`${path}[${index}]`);
       children.push([String(index), item.value]);
     }
-    return { array: true, prototype: null, children };
+    return { array: true, prototype, children };
   }
-  if (!isPlainPrototype(prototype)) return stop(path);
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
     if (typeof key !== "string" || key === "toJSON") return stop(path);
@@ -110,8 +129,12 @@ function inspect(current: object, path: string, stop: Stop): Inspected {
 /**
  * Walk a value by the canonical JSON rules and, with `copy`, build a copy of
  * exactly what was walked. The check and the copy are one walk, so a copy
- * never holds a value the check did not see. Throws only `STOP`, after
- * recording in `state` the path where the walk stopped.
+ * never holds a value the check did not see. The copy is built from what
+ * `inspect` observed and nothing else: an array's copy is a plain array,
+ * whose prototype is the `Array.prototype` that `inspect` required, and an
+ * object's copy is created from the prototype `inspect` validated, so the
+ * copy's prototype chain is the one whose `toJSON` was checked. Throws only
+ * `STOP`, after recording in `state` the path where the walk stopped.
  */
 function walk(value: unknown, copy: { freeze: boolean } | undefined, state: { stoppedAt?: string }): unknown {
   const stop: Stop = (path) => {
@@ -202,8 +225,10 @@ export function isJsonValue(value: unknown): value is JsonValue {
  *
  * Every value is kept as it is, which a JSON round trip would not do: -0
  * stays -0, an object keeps its prototype (`Object.prototype` or null), and an
- * own `__proto__` key stays a data property. An array subclass is copied as a
- * plain array. With `freeze`, the copy is immutable all the way down.
+ * own `__proto__` key stays a data property. An array must have
+ * `Array.prototype`, which its copy has too, so the copy's prototype chain is
+ * always the one validated. With `freeze`, the copy is immutable all the way
+ * down.
  *
  * Throws a TypeError naming the first path that is not a canonical JSON
  * value, whatever a Proxy trap threw on the way.

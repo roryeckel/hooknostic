@@ -79,12 +79,17 @@ the copy meets passes the same rules before any value is read from it: no `toJSO
 its own (refused by its key) or on its prototype chain; own keys taken with symbols
 included, so a symbol or non-enumerable key is refused rather than skipped; an array
 with exactly its indices, so a hole (which would read an inherited element) or an extra
-property (which JSON drops) is refused; and the plain-object prototype. Everything about
-an object is derived from three kinds of observation, each made once: its own keys, its
-prototype, and each own key's descriptor. Values come from those data descriptors: an
-accessor is refused without being called, and no Proxy `get` trap runs. A Proxy can
-still answer the effect check and the copy differently, but within the copy it is never
-asked twice, so the copy holds only what it checked, and the check accepts the copy. A
+property (which JSON drops) is refused; and exactly the prototype the copy will have:
+`Array.prototype` for an array, `Object.prototype` or null for an object. So the copy's
+prototype chain is the one that was checked for `toJSON`, and a subclass, null-prototype
+or foreign-prototype array is refused rather than normalized into a chain nobody
+checked. Everything about an object is derived from observations each made once: its
+own keys, its prototype, each own key's descriptor, and, above the validated
+prototype, each link's `toJSON` descriptor and prototype, a walk that never comes back
+to the object itself. Values come from those data descriptors: an accessor is refused
+without being called, and no Proxy `get` trap runs. A Proxy can still answer the effect
+check and the copy differently, but within the copy it is never asked twice, so the
+copy holds only what it checked, and the check accepts the copy. A
 payload that breaks a rule, or a trap that throws, is refused as HN401; the check never
 inspects what a trap threw, so neither it nor the copy can be made to throw anything
 else. The input an `updateShell` lowers to, which no effect
@@ -99,6 +104,9 @@ Consequences:
   checks. In strict-mode code an in-place write throws and `onHookError` decides; in
   non-strict code the write is silently ignored. A harness's original input, before any
   replacement, is not frozen.
+- An array subclass, or an array with a null or any other prototype than
+  `Array.prototype`, is no longer a JSON value: a replacement holding one is refused as
+  HN401, as a class instance already was.
 - pi and OpenCode v1 hand their harness an unfrozen copy of the frozen payload, made the
   same way (`copyJsonValue`), so the harness can write into the arguments it runs and
   receives every value as the hook wrote it. OpenCode v2 already handed over a
