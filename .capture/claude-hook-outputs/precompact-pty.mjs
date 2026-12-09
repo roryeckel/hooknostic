@@ -24,11 +24,21 @@ const { Terminal } = requireCli("@xterm/headless");
 const binary = claudeBinary();
 const version = claudeVersion(binary);
 const SETTLE_MS = 600;
+
+const { applyClaude } = await import("../../packages/adapter-claude/src/apply.ts");
+/** The stdout the Claude adapter's apply step emits for one PreCompact addContext. */
+async function encodedContext(context) {
+  const result = { schemaVersion: 1, event: "context.compact.before", effects: [{ hookId: "probe", effect: { kind: "addContext", context } }], errors: [] };
+  return (await applyClaude(result, {}, { targetId: "claude" })).stdout;
+}
 const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
 const VARIANTS = {
   "stdout-text": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }) },
   "json-context": { answer: (n) => ({ hookSpecificOutput: { hookEventName: "PreCompact", additionalContext: `HKN-PRECOMPACT-${n}` } }) },
+  "stdout-decision-block": { answer: (n) => ({ $stdout: JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` }) }) },
+  "stdout-decision-block-spaced": { answer: (n) => ({ $stdout: `  \n${JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })}` }) },
+  "encoded-decision-block": { answer: async (n) => ({ $stdout: await encodedContext(JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })) }) },
   "custom-only": { answer: () => null, custom: (n) => `HKN-CUSTOM-${n}` },
   "custom-and-stdout": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }), custom: (n) => `HKN-CUSTOM-${n}` },
 };
@@ -114,7 +124,7 @@ function where(requests, needle) {
 for (const variant of variants) {
   const spec = VARIANTS[variant];
   const nonce = randomBytes(4).toString("hex");
-  const answer = spec.answer(nonce);
+  const answer = await spec.answer(nonce);
   const r = prepareRun(scratchRoot(), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const screen = createScreen();

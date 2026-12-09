@@ -33,6 +33,13 @@ const binary = claudeBinary();
 const version = claudeVersion(binary);
 const PROMPTS = 4;
 
+const { applyClaude } = await import("../../packages/adapter-claude/src/apply.ts");
+/** The stdout the Claude adapter's apply step emits for one PreCompact addContext. */
+async function encodedContext(context) {
+  const result = { schemaVersion: 1, event: "context.compact.before", effects: [{ hookId: "probe", effect: { kind: "addContext", context } }], errors: [] };
+  return (await applyClaude(result, {}, { targetId: "claude" })).stdout;
+}
+
 const VARIANTS = {
   // Plain stdout: what the hooks reference calls instructions for the summary.
   "stdout-text": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }) },
@@ -42,6 +49,13 @@ const VARIANTS = {
   "stdout-long": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-HEAD-${n} ${"x".repeat(12_000)} HKN-PRECOMPACT-TAIL-${n}` }) },
   // Plain text that happens to parse as JSON: read as instructions, or as a JSON answer?
   "stdout-json-shaped": { answer: (n) => ({ $stdout: JSON.stringify({ note: `HKN-PRECOMPACT-${n}` }) }) },
+  // Plain text that parses as a hook object with a control field: instructions,
+  // or a decision that blocks the compaction? With leading whitespace: does
+  // the runner trim before it decides the text is JSON?
+  "stdout-decision-block": { answer: (n) => ({ $stdout: JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` }) }) },
+  "stdout-decision-block-spaced": { answer: (n) => ({ $stdout: `  \n${JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })}` }) },
+  // The same text as hooknostic context: what the adapter's apply step emits for it.
+  "encoded-decision-block": { answer: async (n) => ({ $stdout: await encodedContext(JSON.stringify({ decision: "block", reason: `HKN-PRECOMPACT-${n}` })) }) },
   // Control: the user's own /compact instructions, and nothing from the hook.
   "custom-only": { answer: () => null, custom: (n) => `HKN-CUSTOM-${n}` },
   // Both together.
@@ -87,7 +101,7 @@ async function run(r, args) {
 for (const variant of variants) {
   const spec = VARIANTS[variant];
   const nonce = randomBytes(4).toString("hex");
-  const answer = spec.answer(nonce);
+  const answer = await spec.answer(nonce);
   const r = prepareRun(scratchRoot(), `precompact-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
   // 2.1.238 refuses to compact a session this short ("Not enough messages to
   // compact.") after two exchanges, so every variant sends four first.

@@ -8002,13 +8002,17 @@ var NATIVE_EVENT = {
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop"
 };
+var PRECOMPACT_PLAIN_PREFIX = "Compaction instructions from hooks:\n";
+function precompactInstructions(text) {
+  return /^\s*[{[]/.test(text) ? `${PRECOMPACT_PLAIN_PREFIX}${text}` : text;
+}
 function applyClaude(result, nativeEvent, _invocation) {
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
   const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
   const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
   const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
   if (result.event === "context.compact.before" && terminal?.kind !== "block" && context.length > 0) {
-    return Promise.resolve({ exitCode: 0, stdout: context.join("\n") });
+    return Promise.resolve({ exitCode: 0, stdout: precompactInstructions(context.join("\n")) });
   }
   const body = {};
   const hookSpecificOutput = {

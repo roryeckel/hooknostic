@@ -338,6 +338,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-outputs",
           what: "The same SessionEnd budget probe on the reference build: no work finished 35 to 213 ms after start, 1 s of work finished, 3 s was cancelled (last heartbeat 2.45 to 2.57 s), and the variable and project delivery each let it finish.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: 'Headless manual /compact: PreCompact stdout that parses as a hook object, {"decision":"block","reason":...} with or without leading whitespace, blocked the compaction (Compaction blocked by PreCompact hook; no compaction request, no PostCompact). The adapter\'s encoding of the same text as context, with its plain-text prefix, compacted and reached Additional Instructions.',
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PreCompact decision probe in an interactive pty: the hook-object stdout, spaced or not, blocked the compaction; the adapter's prefixed encoding compacted, PostCompact fired and the text reached the compaction request.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -454,7 +468,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "context.compact.before.context.add": {
         level: "exact",
         rationale:
-          "Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user's own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Every portable hook's context joins into the one generated command's stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337).",
+          "Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user's own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook's context joins into the one generated command's stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337).",
       },
 
       "context.compact.after.observe": { level: "exact" },

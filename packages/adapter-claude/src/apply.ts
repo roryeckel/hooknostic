@@ -19,6 +19,19 @@ const NATIVE_EVENT: Record<string, string> = {
 };
 
 /**
+ * Plain text that opens context which would otherwise start like JSON.
+ * Claude Code reads PreCompact stdout whose first non-whitespace character is
+ * `{` as a hook object: `{"decision":"block"}` stopped the compaction on
+ * 2.1.238 and 2.1.337, leading whitespace or not (.capture/claude-hook-outputs).
+ * Context is never a decision, so it must never parse as one.
+ */
+export const PRECOMPACT_PLAIN_PREFIX = "Compaction instructions from hooks:\n";
+
+function precompactInstructions(text: string): string {
+  return /^\s*[{[]/.test(text) ? `${PRECOMPACT_PLAIN_PREFIX}${text}` : text;
+}
+
+/**
  * Encode a composed HookResult into Claude Code's native control output.
  * Strict writer: only documented fields are emitted, and event-specific
  * blocking distinctions are preserved — exit code 2 is used only where
@@ -48,7 +61,7 @@ export function applyClaude(
   // Nothing else rides along: the hooks reference says Claude discards a
   // PreCompact systemMessage, and notify is not offered on this event.
   if (result.event === "context.compact.before" && terminal?.kind !== "block" && context.length > 0) {
-    return Promise.resolve({ exitCode: 0, stdout: context.join("\n") });
+    return Promise.resolve({ exitCode: 0, stdout: precompactInstructions(context.join("\n")) });
   }
 
   // `systemMessage` is a TOP-LEVEL field, not part of hookSpecificOutput, so the

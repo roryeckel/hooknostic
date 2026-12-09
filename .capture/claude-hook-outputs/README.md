@@ -129,6 +129,8 @@ loopback served show where it went.
 | `hookSpecificOutput.additionalContext` | absent from every request | same |
 | user `/compact <text>` and plain stdout | both, the user's text first | same |
 | stdout that parses as JSON (`{"note": …}`) | used verbatim as instructions (headless) | not run |
+| stdout `{"decision":"block","reason":…}`, bare or after whitespace (2026-12-09) | **compaction blocked**: "Compaction blocked by PreCompact hook", no compaction request, no PostCompact (headless) | **blocked**: no compaction request, no PostCompact |
+| the adapter's encoding of that text as context, prefixed `Compaction instructions from hooks:` (2026-12-09) | compacted; the text under `Additional Instructions:`; PostCompact (headless) | same |
 | 12,058 characters of stdout | first 10,000 kept, then `[PreCompact hook [<command>] output cut: 12058 characters is over the 10000-character limit]`; the tail absent (headless) | not observed |
 
 Headless `/compact` on 2.1.238 answered "Not enough messages to compact."
@@ -143,6 +145,13 @@ command line into the compaction request (the record replaces it with
   apply step emits the joined context as plain stdout (`NativeHookResult.stdout`,
   written raw by the Claude shim) instead of a JSON body. A block still wins,
   with exit 2 and the reason on stderr.
+- Stdout is not only text to Claude Code: opening with `{`, after any
+  whitespace, it is read as a hook object. The `{"note": …}` variant, which
+  reached the instructions verbatim, carried no control field. A hook's
+  context that happens to be `{"decision":"block"}` would otherwise stop the
+  compaction it meant to guide. The adapter prefixes context whose first
+  non-whitespace character is `{` or `[` with a plain-text line, so its stdout
+  never parses as a hook object; the encoded variant above is that output.
 - The generated command answers once per event, so every portable hook's
   context shares one 10,000-character budget.
 

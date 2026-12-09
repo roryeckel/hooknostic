@@ -414,6 +414,72 @@
           }
         ]
       },
+      "encoded-decision-block": {
+        "emitted": {
+          "stdout": "Compaction instructions from hooks:\n{\"decision\":\"block\",\"rea… (91 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 14,
+            "messages": 10
+          },
+          {
+            "index": 1,
+            "tools": 14,
+            "messages": 10
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#9"
+              ]
+            },
+            {
+              "request": 1,
+              "where": [
+                "user#9"
+              ]
+            }
+          ],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": ""
+          }
+        ]
+      },
       "json-context": {
         "emitted": {
           "hookSpecificOutput": {
@@ -467,6 +533,90 @@
           {
             "subtype": "success",
             "result": ""
+          }
+        ]
+      },
+      "stdout-decision-block": {
+        "emitted": {
+          "stdout": "{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-ec8bd6a3\"}… (55 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Compaction blocked by PreCompact hook: [node C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2b-runs\\precompact-stdout-decision-block-"
+          }
+        ]
+      },
+      "stdout-decision-block-spaced": {
+        "emitted": {
+          "stdout": "  \n{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-20a8728c\"}… (58 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Compaction blocked by PreCompact hook: [node C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2b-runs\\precompact-stdout-decision-block-"
           }
         ]
       },
@@ -608,7 +758,7 @@
       },
       "stdout-text": {
         "emitted": {
-          "stdout": "HKN-PRECOMPACT-c65e1c83… (23 chars)"
+          "stdout": "HKN-PRECOMPACT-a08bccde… (23 chars)"
         },
         "customInstructions": null,
         "exits": [

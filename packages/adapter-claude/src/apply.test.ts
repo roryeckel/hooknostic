@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { HookResult } from "@hooknostic/sdk";
 import { loadFixture } from "@hooknostic/testkit";
 
-import { applyClaude } from "./apply.js";
+import { applyClaude, PRECOMPACT_PLAIN_PREFIX } from "./apply.js";
 import { claudeHarness } from "./harness.js";
 
 const INVOCATION = { targetId: "claude", harnessVersion: claudeHarness.referenceVersion };
@@ -287,6 +287,27 @@ describe("applyClaude", () => {
     );
     expect(native).toEqual({ exitCode: 0, stdout: "Keep the failing test names.\nDrop the build logs." });
   });
+
+  it.each([['{"decision":"block","reason":"x"}'], ['  \n{"decision":"block"}'], ['[{"decision":"block"}]']])(
+    "never lets PreCompact context %j parse as a hook object that could block compaction",
+    async (context) => {
+      // Review finding: Claude Code reads PreCompact stdout opening with "{" as a
+      // hook object, and {"decision":"block"} stopped the compaction on 2.1.238
+      // and 2.1.337 (.capture/claude-hook-outputs). Context is instructions only.
+      const native = await applyClaude(
+        result({
+          event: "context.compact.before",
+          effects: [{ hookId: "a", effect: { kind: "addContext", context } }],
+        }),
+        {},
+        INVOCATION,
+      );
+      expect(native.exitCode).toBe(0);
+      expect(native.stdout).toBe(`${PRECOMPACT_PLAIN_PREFIX}${context}`);
+      expect(() => JSON.parse(native.stdout!)).toThrow();
+      expect(native.stdout!.trimStart()[0]).not.toMatch(/[{[]/);
+    },
+  );
 
   it("lets a PreCompact block win over its context", async () => {
     const native = await applyClaude(

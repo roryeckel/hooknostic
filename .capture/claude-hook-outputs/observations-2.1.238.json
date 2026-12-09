@@ -603,6 +603,48 @@
           ]
         }
       },
+      "encoded-decision-block": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "Compaction instructions from hooks:\n{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-c3f49c68\"}"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": []
+        }
+      },
       "json-context": {
         "surface": "interactive pty",
         "emitted": {
@@ -641,10 +683,66 @@
           "custom": []
         }
       },
+      "stdout-decision-block": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-37f29c62\"}"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "custom": []
+        }
+      },
+      "stdout-decision-block-spaced": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "  \n{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-43d30625\"}"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "custom": []
+        }
+      },
       "stdout-text": {
         "surface": "interactive pty",
         "emitted": {
-          "$stdout": "HKN-PRECOMPACT-6b92b366"
+          "$stdout": "HKN-PRECOMPACT-cc2ac403"
         },
         "customInstructions": null,
         "preCompact": [
