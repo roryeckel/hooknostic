@@ -25,7 +25,7 @@ const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("../pi/isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const here = fileURLToPath(new URL("./", import.meta.url));
-const executable = scratchPiBinary();
+const pi = scratchPiBinary();
 const out = resolve(process.env.HKN_PI_MCP_OUTPUT ?? join(here, "captured", process.platform));
 const serverScript = join(here, "recording-server.mjs");
 
@@ -421,7 +421,7 @@ async function startHttpEndpoint() {
 const only = process.argv[2];
 if (only !== undefined && !(only in CASES)) throw new Error("Unknown case: " + only);
 mkdirSync(out, { recursive: true });
-const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 writeFileSync(
@@ -463,7 +463,7 @@ for (const [label, build] of Object.entries(CASES)) {
     };
     let install;
     if (config.install) {
-      install = await runProcess(executable, ["install", "-l", "--approve", join(project, config.install)], {
+      install = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", join(project, config.install)], {
         cwd: project,
         env,
         timeoutMs: 60000,
@@ -475,8 +475,9 @@ for (const [label, build] of Object.entries(CASES)) {
     try {
       const provider = await writePiProviderExtension(project, model.baseUrl);
       result = await runProcess(
-        executable,
+        pi.command,
         [
+          ...pi.args,
           "--provider",
           "hooknostic-playback",
           "--model",

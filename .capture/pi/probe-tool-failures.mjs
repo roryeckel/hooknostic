@@ -29,7 +29,7 @@ const { withoutCredentials } = await import("../../scripts/drive-capture-session
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const executable = scratchPiBinary();
+const pi = scratchPiBinary();
 
 const call = (name, args) => ({ name, arguments: typeof args === "string" ? args : JSON.stringify(args) });
 const reply = (text) => ({ text });
@@ -122,7 +122,7 @@ async function startModel(turns) {
 
 const only = process.argv[2];
 if (only !== undefined && !(only in CASES)) throw new Error("Unknown case: " + only);
-const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const out = resolve(
@@ -154,8 +154,9 @@ for (const [label, config] of Object.entries(CASES)) {
     try {
       const provider = await writePiProviderExtension(project, model.baseUrl);
       result = await runProcess(
-        executable,
+        pi.command,
         [
+          ...pi.args,
           "--provider",
           "hooknostic-playback",
           "--model",

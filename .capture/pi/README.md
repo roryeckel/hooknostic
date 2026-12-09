@@ -64,9 +64,12 @@ schema-derived). So:
   `npm_config_prefix`/`PNPM_HOME` when set.
 - The build is named as `<prefix>/node_modules/.bin/pi` (`pi.cmd` on Windows;
   `HKN_PI_BINARY`, or the notice probe's arguments) or as `<prefix>` (the
-  console probe), and its resolved package directory must lie under that
-  root. A pi on PATH, a global install, and an install inside the checkout
-  are refused.
+  console probe). The prefix, the package directory, and the package's own
+  `bin.pi` entry must lie under that root once links are resolved. A pi on
+  PATH, a global install, and an install inside the checkout are refused.
+- The probes start that entry with this process's absolute Node, never the
+  `.bin` launcher, which only names the prefix: a launcher can be a link or a
+  `.cmd` shim pointing at another install.
 - Every pi these probes start, the version check included, gets no inherited
   `PI_*` variable and a disposable home and agent directory. The version
   check, the notice, tool-failure, console, and MCP probes also run with

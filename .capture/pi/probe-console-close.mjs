@@ -8,8 +8,9 @@
 // SIGHUP. The probe records whether the tee saw session_shutdown and with
 // which payload, and how the process exited.
 //
-// pi is started as `node <package>/dist/bundle/cli.js`, so no cmd.exe shim is
-// attached to the console. Each build gets a disposable home, agent directory,
+// pi is started as this process's Node running the validated package's own
+// bin.pi entry (isolated-pi.mjs), so no cmd.exe shim is attached to the
+// console and no launcher can point elsewhere. Each build gets a disposable home, agent directory,
 // and project, and the loopback model, and runs with --no-session so an
 // inherited PI_CODING_AGENT_SESSION_DIR cannot place a session elsewhere; no
 // prompt is sent.
@@ -68,7 +69,8 @@ const installs = process.argv.slice(2).map((prefix) => scratchPiPrefix(resolve(p
 if (installs.length === 0) throw new Error("Name at least one npm --prefix directory holding a pi build.");
 const rejected = [];
 
-for (const { packageDir: pkg, version } of installs) {
+for (const pi of installs) {
+  const { version } = pi;
   const result = join(out, `${version}.json`);
   // A rejected run must not leave an earlier result looking current.
   rmSync(result, { force: true });
@@ -86,7 +88,7 @@ for (const { packageDir: pkg, version } of installs) {
     const provider = await writePiProviderExtension(project, server.baseUrl);
     const env = { ...isolatedPiEnvironment(withoutCredentials(), root), HKN_CAPTURE_DIR: capture, HKN_PI_PROBE: "tee" };
     const argv = [
-      join(pkg, "dist/bundle/cli.js"),
+      ...pi.args,
       "--provider",
       "hooknostic-playback",
       "--model",
@@ -99,7 +101,7 @@ for (const { packageDir: pkg, version } of installs) {
       "--no-session",
       "--approve",
     ];
-    child = pty.spawn(process.execPath, argv, { name: "xterm-256color", cols: 120, rows: 40, cwd: project, env });
+    child = pty.spawn(pi.command, argv, { name: "xterm-256color", cols: 120, rows: 40, cwd: project, env });
     let exit;
     child.onExit((value) => (exit = value));
     child.onData(() => {});

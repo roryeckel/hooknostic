@@ -7,8 +7,9 @@
 // (installed dist/main.js, schema-derived). PI_PACKAGE_DIR and
 // PI_MANAGED_INSTALL_ROOT redirect the last two, and pi reads further PI_*
 // settings, so every pi a covered probe starts gets no inherited PI_*
-// variable at all and a disposable home and agent directory, and the build
-// must be installed under a designated scratch root.
+// variable at all and a disposable home and agent directory, the build must
+// be installed under a designated scratch root, and it is started from its
+// package's own entry rather than through any launcher.
 //
 // Covered: probe-sessions, probe-features, probe-session-start-notice,
 // probe-tool-failures, probe-console-close, and ../pi-mcp/probe.mjs.
@@ -35,10 +36,14 @@ function canonical(path) {
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
-/** True when `child` is `parent` or inside it (both canonical). */
-function within(child, parent) {
+/**
+ * True when `child` is `parent` or inside it (both canonical). Only `..`
+ * itself, or `..` followed by a separator, leaves the parent: a child named
+ * `..shared` is inside it.
+ */
+export function within(child, parent) {
   const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !isAbsolute(rel));
 }
 
 /** Directories no scratch root may be inside or contain: this checkout and global package prefixes. */
@@ -81,23 +86,42 @@ export function scratchRoot() {
 }
 
 /**
- * The npm --prefix directory holding the pi package, checked to lie under the
- * scratch root after symlinks and junctions are resolved.
+ * A pi build installed under the scratch root with `npm install --prefix`,
+ * and how to start it. The prefix, the package directory, and the package's
+ * own `bin.pi` entry must each lie under the root once symlinks and junctions
+ * are resolved. Probes start `command` (this process's absolute Node) with
+ * `args` (that entry's real path) and never the `.bin` launcher, which can be
+ * a link or a shim pointing at another install.
  */
 export function scratchPiPrefix(prefixPath) {
   const prefix = resolve(prefixPath);
   const pkg = join(prefix, "node_modules", ...PACKAGE.split("/"));
   if (!existsSync(join(pkg, "package.json"))) throw new Error(`No ${PACKAGE} under ${prefix}. ${HOW}`);
   const root = scratchRoot();
-  for (const path of [prefix, pkg]) {
+  const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+  const binEntry = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.pi;
+  if (typeof binEntry !== "string") throw new Error(`${pkg}/package.json declares no bin.pi. ${HOW}`);
+  const entry = resolve(pkg, binEntry);
+  if (!existsSync(entry)) throw new Error(`${entry}, ${PACKAGE}'s bin.pi, does not exist. ${HOW}`);
+  for (const path of [prefix, pkg, entry]) {
     if (!within(canonical(path), root.canonical)) {
       throw new Error(`${path} is not inside HKN_PI_SCRATCH_ROOT (${root.path}). ${HOW}`);
     }
   }
-  return { prefix, packageDir: pkg, version: JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version };
+  return {
+    prefix,
+    packageDir: pkg,
+    version: manifest.version,
+    command: process.execPath,
+    args: [realpathSync.native(entry)],
+  };
 }
 
-/** A `<prefix>/node_modules/.bin/pi` binary whose package lies under the scratch root. */
+/**
+ * The build behind a `<prefix>/node_modules/.bin/pi` path, as
+ * {@link scratchPiPrefix} returns it. The path only names the prefix: what
+ * the launcher itself points at is never executed.
+ */
 export function scratchPi(binaryPath) {
   const binary = resolve(binaryPath);
   const bin = dirname(binary);
@@ -108,12 +132,10 @@ export function scratchPi(binaryPath) {
   ) {
     throw new Error(`${binary} is not <prefix>/node_modules/.bin/pi. ${HOW}`);
   }
-  if (!existsSync(binary)) throw new Error(`${binary} does not exist. ${HOW}`);
-  scratchPiPrefix(dirname(dirname(bin)));
-  return binary;
+  return scratchPiPrefix(dirname(dirname(bin)));
 }
 
-/** The pi a probe drives, from `HKN_PI_BINARY` (required), checked by {@link scratchPi}. */
+/** The build named by `HKN_PI_BINARY` (required), as {@link scratchPi} returns it. */
 export function scratchPiBinary(variable = "HKN_PI_BINARY") {
   const value = process.env[variable];
   if (!value) throw new Error(`${variable} is not set. ${HOW}`);
@@ -140,16 +162,16 @@ export function isolatedPiEnvironment(baseEnv, root) {
   };
 }
 
-/** `executable --version`, run in a disposable home and agent directory. */
-export async function isolatedPiVersion(runProcess, executable, baseEnv) {
+/** `pi --version` for a {@link scratchPiPrefix} build, run in a disposable home and agent directory. */
+export async function isolatedPiVersion(runProcess, pi, baseEnv) {
   const root = mkdtempSync(join(tmpdir(), "hkn-pi-version-"));
   try {
-    const result = await runProcess(executable, ["--version"], {
+    const result = await runProcess(pi.command, [...pi.args, "--version"], {
       cwd: root,
       env: isolatedPiEnvironment(baseEnv, root),
       timeoutMs: 30000,
     });
-    if (result.code !== 0) throw new Error(`${executable} --version exited ${result.code}: ${result.stderr}`);
+    if (result.code !== 0) throw new Error(`${pi.args[0]} --version exited ${result.code}: ${result.stderr}`);
     return result.stdout.trim();
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
