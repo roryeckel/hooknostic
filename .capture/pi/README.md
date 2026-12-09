@@ -286,34 +286,40 @@ it names:
 - `after-0949b3db`: judges the run by its own events when the settle arrives,
   refuses `preventStop` in dispatch for an incomplete run, and posts only
   while pi still holds the settled run.
+- `reviewed-5e47d9ef`: as `0949b3db`, and also refuses a settle with no
+  assistant message since the previous one. `held-settles` was added here.
+- `after-9496b4eb`: attributes each settle to its run and refuses it when no
+  run is open, or more than one is.
 
-Model requests per case, on 0.84.4 / 1.3.0 / 1.8.0. A request beyond the
-run's own means pi ran a continuation:
+Model requests per case, on 0.84.4 / 1.3.0 / 1.8.0, by revision. A request
+beyond the run's own means pi ran a continuation; "-" means not run:
 
-| Case | The run | before | reviewed | after |
-|---|---|---|---|---|
-| `control` | answered | 2 2 2 | 2 2 2 | 2 2 2 |
-| `rpc-abort` | RPC `abort` while the request is held | 2 2 2 | 1 1 1 | 1 1 1 |
-| `tui-esc` | Esc in the TUI (ConPTY) while the request is held | 2 2 2 | 1 1 1 | 1 1 1 |
-| `rpc-abort-tool` | the model calls `hkn_wait`; RPC `abort` while it runs | 2 2 2 | 1 1 1 | 1 1 1 |
-| `rpc-error` | HTTP 400, not retried | 2 2 2 | 1 1 1 | 1 1 1 |
-| `rpc-retry-abort` | HTTP 503, then `abort_retry` in the backoff | 2 2 2 | 1 1 1 | 1 1 1 |
-| `rpc-retry-exhausted` | HTTP 503 on the attempt and its one retry | 3 3 3 | 2 2 2 | 2 2 2 |
-| `queued-bash-abort` | RPC `bash` while the request is held, then `abort` | 2 2 2 | 2 1 1 | 1 1 1 |
-| `queued-bash-error` | RPC `bash` while the request is held, then HTTP 400 | 2 2 2 | 2 2 2 | 1 1 1 |
-| `stale-prompt` | answered; a new prompt while the stop hook waits | 3 3 3 | 3 3 3 | 2 3 3 |
-| `stale-error` | HTTP 400; a new prompt while the stop hook waits | 3 3 3 | 3 2 2 | 2 2 2 |
-| `stale-tree` | answered; `/hkn-tree` while the stop hook waits | 2 2 2 | 2 2 2 | 1 2 2 |
-| `stale-session` | answered; `new_session` while the stop hook waits | 1 1 1 | 1 1 1 | 1 1 1 |
+| Case | The run | `1e2e250b` | `7cc96914` | `0949b3db` | `5e47d9ef` | `9496b4eb` |
+|---|---|---|---|---|---|---|
+| `control` | answered | 2 2 2 | 2 2 2 | 2 2 2 | 2 2 2 | 2 2 2 |
+| `rpc-abort` | RPC `abort` while the request is held | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `tui-esc` | Esc in the TUI (ConPTY) while the request is held | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-abort-tool` | the model calls `hkn_wait`; RPC `abort` while it runs | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-error` | HTTP 400, not retried | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-retry-abort` | HTTP 503, then `abort_retry` in the backoff | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-retry-exhausted` | HTTP 503 on the attempt and its one retry | 3 3 3 | 2 2 2 | 2 2 2 | 2 2 2 | 2 2 2 |
+| `queued-bash-abort` | RPC `bash` while the request is held, then `abort` | 2 2 2 | 2 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `queued-bash-error` | RPC `bash` while the request is held, then HTTP 400 | 2 2 2 | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `stale-prompt` | answered; a new prompt while the stop hook waits | 3 3 3 | 3 3 3 | 2 3 3 | 2 3 3 | 2 3 3 |
+| `stale-error` | HTTP 400; a new prompt while the stop hook waits | 3 3 3 | 3 2 2 | 2 2 2 | 2 2 2 | 2 2 2 |
+| `stale-tree` | answered; `/hkn-tree` while the stop hook waits | 2 2 2 | 2 2 2 | 1 2 2 | 1 2 2 | 1 2 2 |
+| `stale-session` | answered; `new_session` while the stop hook waits | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `held-settles` | HTTP 400; an earlier project extension holds both settles (2 s, 3 s) while a second prompt runs | - | - | - | 3 2 2 | 2 2 2 |
 
-`reviewed-5e47d9ef` adds `held-settles`. Run 1's request fails. A project
-extension that sorts before the generated one in `.pi/extensions` holds the
-first settle 2 s and the second 3 s while a second prompt runs; pi loads that
-directory in directory order and before `-e` paths (installed loader,
-schema-derived). On 0.84.4 the generated extension judged the failed run's
-settle by run 2's reply and continued it: 3 requests. On 1.3.0 and 1.8.0, pi
-held the prompt and there were 2 requests. Every other case matched
-`after-0949b3db`.
+In `held-settles`, the holding extension sorts before the generated one in
+`.pi/extensions`; pi loads that directory in directory order and before `-e`
+paths (installed loader, schema-derived).
+
+- **0.84.4 at `5e47d9ef`.** The generated extension judged the failed run's
+  settle, released after run 2's reply, by that reply, and continued the run.
+- **0.84.4 at `9496b4eb`.** Two runs were open when the first settle arrived,
+  so both settles were refused.
+- **1.3.0 and 1.8.0.** pi held the prompt, so there was no overlap.
 `turn.stop` was dispatched once per settle in every case and phase. In
 `control`, the continuation's `agent_start` arrived 0 to 10 ms after the
 first settle.

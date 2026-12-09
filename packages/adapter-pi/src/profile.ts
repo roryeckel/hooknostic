@@ -214,7 +214,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         piLegacyCompletionEdgesValidation,
         piAbortPreventValidation(
           piLegacyFeatureValidation.version,
-          "A prompt, tree navigation or new_session while the stop hook waited ran at once, and no continuation followed.",
+          "A prompt, tree navigation or new_session while the stop hook waited ran at once, and no continuation followed. With an earlier extension holding both stops while a second prompt ran, the failed first run was continued at 5e47d9ef and not once each stop was attributed to its run (held-settles).",
         ),
         piSettleDeliveryValidation(
           piLegacyFeatureValidation.version,
@@ -287,7 +287,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         ...[piFeatureValidation.version, "1.8.0"].map((version) =>
           piAbortPreventValidation(
             version,
-            "A prompt or extension command sent while the stop hook waited ran after it and before the posted continuation, which the shim cannot see; new_session ran during it, and no continuation followed.",
+            "A prompt or extension command sent while the stop hook waited ran after it and before the posted continuation, which the shim cannot see; new_session ran during it, and no continuation followed. With an earlier extension holding both stops, pi held the second prompt, and the failed first run was not continued (held-settles).",
           ),
         ),
         ...(
