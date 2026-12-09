@@ -63,7 +63,12 @@ prevention timing with such a child were not probed there.
 [Capture](../.capture/opencode-v2-audit/README.md).
 
 From OpenCode 2.0.29, a `tool.before` hook can return `requestApproval`
-(approximate). The target's range must start at 2.0.29 or later, such as
+(approximate). Under `opencode run --auto` this is not a human approval gate:
+OpenCode replies `once` to the request itself, with no one asked, as it does
+for any ask. Under plain `opencode run` no one can be asked, so OpenCode
+rejects the request and the call does not run. Only an interactive client (the
+TUI, or one that answers through the API) puts the request to a person. The
+target's range must start at 2.0.29 or later, such as
 `>=2.0.29 <3`. A range that also covers older builds, such as the recommended
 `>=2.0.17 <3`, leaves it unsupported, because 2.0.28 and earlier have no way to
 ask. The shim asks through OpenCode's own permission prompt
@@ -75,7 +80,9 @@ tool hooknostic-approval" under the pending call, with Allow once and Reject.
 The hook's reason is not shown there; clients that read the request through
 the API get it in `metadata.reason`.
 
-- **Allow once:** the call runs.
+- **Allow once:** the call goes on to the tool's own permission rules, as any
+  call does. It ran where they allowed it, and was asked about again where
+  they ask for the tool (below).
 - **Reject:** the call does not run, and the execution ends interrupted, as
   when you reject a tool's own prompt.
 - **Reject with a message:** only the call ends, and the model reads your
@@ -92,8 +99,6 @@ the API get it in `metadata.reason`.
   asking. It is blocked if that evaluation never reaches the shim's hook, or
   the change to ask does not hold. It is also blocked when an earlier hook's
   rewrite of the call cannot be applied.
-- **`opencode run --auto`** approves the request unasked, as it approves any
-  ask; `run` without `--auto` rejects it, so the call does not run.
 
 No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 [Capture](../.capture/opencode-v2-routes/README.md).

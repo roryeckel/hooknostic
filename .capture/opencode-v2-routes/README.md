@@ -71,13 +71,15 @@ only after the shim saw that evaluation asking: already `ask`, or `allow`
 changed to `ask` and read back as `ask`. Otherwise it is blocked: when the
 evaluation never reaches the hook, when the change does not hold, when the
 request cannot be built, or when an earlier hook's rewrite of the call cannot
-be applied. On a build without `assert`, the call is blocked too. The rating is approximate rather
-than exact because:
+be applied. On a build without `assert`, the call is blocked too.
 
+The rating is approximate rather than exact because:
+
+- under `run --auto` it is no human approval gate: OpenCode replies `once`
+  itself, with no one asked (plain `run` rejects, and the call does not run);
 - the reason is not shown;
 - a deny rule denies without asking;
-- rules that already ask for the tool produce two prompts;
-- `--auto` approves the request unasked.
+- rules that already ask for the tool produce two prompts.
 
 The generated shim is checked end to end by `../opencode-v2/drive.mjs
 approval` (README, "Approval from a tool.before hook") and its fixtures in
