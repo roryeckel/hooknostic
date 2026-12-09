@@ -7887,6 +7887,11 @@ var NATIVE_EVENT = {
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop"
 };
+var CODEX_DEFAULT_BLOCK_REASON = "hooknostic: blocked by a hook";
+var CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
+function nonEmptyReason(reason, fallback) {
+  return reason !== void 0 && reason.trim() !== "" ? reason : fallback;
+}
 function applyCodex(result, _nativeEvent, _invocation) {
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
   const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
@@ -7919,7 +7924,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
     case "block": {
       if (result.event === "tool.before") {
         hookSpecificOutput["permissionDecision"] = "deny";
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
         delete hookSpecificOutput["updatedInput"];
         hasHookSpecific = true;
       } else if (result.event === "permission.request") {
@@ -7927,7 +7932,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
         hasHookSpecific = true;
       } else {
         body["decision"] = "block";
-        body["reason"] = terminal.reason;
+        body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       }
       break;
     }
@@ -7941,12 +7946,12 @@ function applyCodex(result, _nativeEvent, _invocation) {
     }
     case "preventStop": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason ?? "hooknostic: continue working";
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_CONTINUE_REASON);
       break;
     }
     case "blockContinuation": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason;
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       break;
     }
     default:

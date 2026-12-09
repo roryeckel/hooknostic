@@ -15,6 +15,24 @@ const NATIVE_EVENT: Record<string, string> = {
   "turn.stop": "Stop",
 };
 
+/** The reason sent for a block whose own reason is empty or whitespace. */
+export const CODEX_DEFAULT_BLOCK_REASON = "hooknostic: blocked by a hook";
+/** The reason sent for a prevented stop that gave none, or only whitespace. */
+export const CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
+
+/**
+ * Codex rejects a deny or a `decision: "block"` whose reason is empty after
+ * trimming ("... without a non-empty reason"), on every event that takes one:
+ * the run is marked failed and the block is dropped, so the call, prompt or
+ * stop goes ahead (codex-rs hooks/src/engine/output_parser.rs, identical at
+ * rust-v0.148.0 and rust-v0.175.0; observed on both in
+ * .capture/codex-reply-acceptance). A portable block with an empty reason
+ * still means block, so it is sent with a default.
+ */
+function nonEmptyReason(reason: string | undefined, fallback: string): string {
+  return reason !== undefined && reason.trim() !== "" ? reason : fallback;
+}
+
 /**
  * Encode a composed HookResult into Codex's native control output, strictly
  * following the 0.148.0 wire schemas (which are additionalProperties:false —
@@ -80,16 +98,18 @@ export function applyCodex(
     case "block": {
       if (result.event === "tool.before") {
         hookSpecificOutput["permissionDecision"] = "deny";
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
         delete hookSpecificOutput["updatedInput"];
         hasHookSpecific = true;
       } else if (result.event === "permission.request") {
+        // An empty message is accepted here: Codex substitutes its own
+        // ("PermissionRequest hook denied approval").
         hookSpecificOutput["decision"] = { behavior: "deny", message: terminal.reason };
         hasHookSpecific = true;
       } else {
         // prompt.before: decision "block" + reason.
         body["decision"] = "block";
-        body["reason"] = terminal.reason;
+        body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       }
       break;
     }
@@ -114,12 +134,12 @@ export function applyCodex(
       // error string that implies it should. Claude honours both encodings;
       // Codex honours only this one.
       body["decision"] = "block";
-      body["reason"] = terminal.reason ?? "hooknostic: continue working";
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_CONTINUE_REASON);
       break;
     }
     case "blockContinuation": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason;
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       break;
     }
     default:
