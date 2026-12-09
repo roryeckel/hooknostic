@@ -228,10 +228,14 @@ const FIXTURE: Record<string, [string, string]> = {
 const ctx = (context: string) => ({ kind: "addContext", context });
 const block = (reason: string) => ({ kind: "block", reason });
 /** [event, effect(s), what the reply must still do]. */
+/** 15,999 characters and an emoji: the default 16,000 budget cuts inside the pair. */
+const PAST_BUDGET = "a".repeat(15_999) + "👋 and more";
 const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "clipped" | "notify" | "refused"][] = [
   ["tool.before", block("not here"), "deny"],
   ["tool.before", block(""), "deny"],
   ["tool.before", block("   "), "deny"],
+  ["tool.before", ctx(PAST_BUDGET), "clipped"],
+  ["prompt.before", ctx(PAST_BUDGET), "clipped"],
   ["tool.before", [ctx("why"), block("")], "deny"],
   ["tool.before", { kind: "replaceInput", input: { command: "ls" } }, "rewrite"],
   ["tool.before", { kind: "updateShell", command: "ls -a" }, "rewrite"],
