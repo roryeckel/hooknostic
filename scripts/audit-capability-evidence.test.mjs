@@ -243,19 +243,23 @@ describe("the capability evidence audit", () => {
     expect(row("alpha", "permission.request.observe")).toMatchObject({ verdict: "weak" });
   });
 
-  it("resolves a rating's declared evidence, and says why one does not count", () => {
+  it("resolves a rating's declared evidence by record id, and says why one does not count", () => {
     const { row } = audit({
       matrix: {
-        "tool.before.block": { level: "exact", evidence: [{ artifact: ".capture/alpha-probe", version: "1.0.0" }] },
-        "tool.before.requestApproval": {
-          level: "exact",
-          evidence: [{ artifact: ".capture/alpha-probe", version: "2.0.0" }],
-        },
+        "tool.before.block": { level: "exact", evidence: [{ record: "probe-1" }] },
+        "tool.before.requestApproval": { level: "exact", evidence: [{ record: "probe-2" }] },
+        "tool.before.context.add": { level: "exact", evidence: [{ record: "playback-1" }] },
+        "tool.before.input.replace": { level: "exact", evidence: [{ record: "twice" }] },
         "permission.request.block": { level: "exact", evidence: [{ scenario: "permission" }] },
       },
       records: [
-        record("1.0.0", "live-probe", ".capture/alpha-probe"),
-        record("2.0.0", "live-probe", ".capture/alpha-probe"),
+        { ...record("1.0.0", "live-probe", ".capture/alpha-probe"), id: "probe-1" },
+        // The same session's other record: not what the rating cites.
+        record("1.0.0", "doc-derived", ".capture/alpha-probe"),
+        { ...record("2.0.0", "live-probe", ".capture/alpha-probe"), id: "probe-2" },
+        { ...record("1.0.0", "live-probe", ".capture/harness-playback"), id: "playback-1" },
+        { ...record("1.0.0", "live-probe", ".capture/alpha-probe"), id: "twice" },
+        { ...record("1.0.0", "live-probe", ".capture/alpha-other"), id: "twice" },
       ],
       scenarios: [
         scenario("permission", ["permission.request.block"], { inconclusiveByHarness: { alpha: "no driver" } }),
@@ -265,6 +269,12 @@ describe("the capability evidence audit", () => {
     expect(row("alpha", "tool.before.block")).toMatchObject({ verdict: "evidenced", basis: "declared" });
     expect(row("alpha", "tool.before.requestApproval").declared).toEqual([
       expect.objectContaining({ counts: false, problem: "2.0.0 is outside >=1 <2" }),
+    ]);
+    expect(row("alpha", "tool.before.context.add").declared).toEqual([
+      expect.objectContaining({ counts: false, problem: expect.stringContaining("cited by its scenario") }),
+    ]);
+    expect(row("alpha", "tool.before.input.replace").declared).toEqual([
+      expect.objectContaining({ counts: false, problem: "2 records share that id" }),
     ]);
     expect(row("alpha", "permission.request.block").declared).toEqual([
       expect.objectContaining({ counts: false, problem: expect.stringContaining("inconclusive") }),

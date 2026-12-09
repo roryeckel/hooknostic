@@ -62,6 +62,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "hook payload fixtures for every observable event, captured on Windows",
         },
         {
+          id: "claude-output-stop-2.1.250",
           version: "2.1.250",
           date: "2026-08-29",
           method: "live-probe",
@@ -180,6 +181,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "A -p run's first model request preceded a plugin stdio MCP server's connection: it listed WaitForMcpServers and the plugin's HTTP and SSE tools, and not the stdio tool. After a WaitForMcpServers call with no arguments the next request listed it, and the server had started with the projected root, working directory and data directory. The Claude playback lane passes on this build once its model makes that call.",
         },
         {
+          id: "claude-output-session-start-2.1.312",
           version: "2.1.312",
           date: "2026-10-29",
           method: "live-probe",
@@ -240,10 +242,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       // and on prompt.before.block and turn.stop.prevent below.
       "session.start.context.add": {
         level: "exact",
-        evidence: [
-          { artifact: ".capture/claude-output", version: "2.1.312" },
-          { scenario: "session-start-context-add" },
-        ],
+        evidence: [{ record: "claude-output-session-start-2.1.312" }, { scenario: "session-start-context-add" }],
       },
       "session.start.notify": {
         level: "approximate",
@@ -303,7 +302,10 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.stop.notify": { level: "exact" },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact", evidence: [{ scenario: "stop-prevent" }] },
+      // Not the stop-prevent scenario: on Claude Code its drive accepts the two
+      // model requests its script produces without any prevention. The probe
+      // counts Stop dispatches against an exit-2 control.
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
       "turn.stop.notify": { level: "exact" },
     },
   },

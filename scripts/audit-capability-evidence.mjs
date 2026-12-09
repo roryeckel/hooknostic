@@ -203,18 +203,22 @@ export function declaredEvidence({ family, profile, id, entry, inputs }) {
         ? { reference, counts: true }
         : { reference, counts: false, problem: `the drive is ${status.status} here: ${status.reason ?? ""}`.trim() };
     }
-    const record = profile.source.validatedOn.find(
-      (candidate) =>
-        candidate.artifact !== undefined &&
-        normalizeArtifact(candidate.artifact) === normalizeArtifact(reference.artifact) &&
-        candidate.version === reference.version,
-    );
-    if (record === undefined)
-      return { reference, counts: false, problem: "no validatedOn record with that artifact and version" };
-    if (!inputs.artifacts.exists(reference.artifact))
+    const records = profile.source.validatedOn.filter((candidate) => candidate.id === reference.record);
+    if (records.length !== 1)
+      return {
+        reference,
+        counts: false,
+        problem:
+          records.length === 0 ? "no validatedOn record with that id" : `${records.length} records share that id`,
+      };
+    const [record] = records;
+    if (record.artifact === undefined) return { reference, counts: false, problem: "the record names no artifact" };
+    if (PLAYBACK_ARTIFACTS.has(normalizeArtifact(record.artifact)))
+      return { reference, counts: false, problem: "a playback record is cited by its scenario, not directly" };
+    if (!inputs.artifacts.exists(record.artifact))
       return { reference, counts: false, problem: "the artifact does not exist" };
-    if (!covers(profile.range, reference.version))
-      return { reference, counts: false, problem: `${reference.version} is outside ${profile.range}` };
+    if (!covers(profile.range, record.version))
+      return { reference, counts: false, problem: `${record.version} is outside ${profile.range}` };
     return BY_EFFECT.has(record.method)
       ? { reference, method: record.method, counts: true }
       : { reference, method: record.method, counts: false, problem: `a ${record.method} record observes no behaviour` };
