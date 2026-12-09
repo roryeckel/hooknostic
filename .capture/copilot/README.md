@@ -467,9 +467,9 @@ the final answer is parsed. Is that a user-only notice channel for
 
 Method: hooks on `sessionStart`, `preToolUse`, `subagentStop` and `agentStop`
 print one kept and one temporary progress line, each carrying a nonce and
-the hook's name, then a final answer; `sessionStart`'s carries an
-`additionalContext` marker, so a run also shows whether that answer was
-parsed. The first prompt runs an `explore` subagent through `task`. Headless
+the hook's name, then a final answer. Only `sessionStart`'s answer carries
+anything, an `additionalContext` marker, so only there does a run show
+whether the answer was parsed; the other three answer `{}`. The first prompt runs an `explore` subagent through `task`. Headless
 (`-p`, camelCase and PascalCase) and in the TUI (node-pty, the screen sampled
 every 120 ms while each hook held its answer back for 2.5 s); each marker was
 searched in stdout and stderr, on every sampled screen and the raw terminal
@@ -478,24 +478,28 @@ hook ran in the form Hooknostic generates (`exec` + `args`, Node writing LF),
 in that form with CRLF, and as a shell-form control (`powershell: & "node"
 ...`), the same command through the entry's shell string.
 
-| Entry form | Progress lines | Model requests, session log | Final answer after them |
+| Entry form | Progress lines | Model requests, session log | `sessionStart`'s answer after them |
 | --- | --- | --- | --- |
 | `powershell` (shell form) | shown: TUI timeline as `● <message>`, `-p` stdout | absent | applied (`additionalContext` reached the model) |
 | `exec`, LF | shown nowhere | absent | dropped: no `hook.end` output, no context |
 | `exec`, CRLF | shown nowhere | absent | dropped |
 | `exec`, answer alone (control) | — | — | applied |
 
-The same held for every event and in both spellings. Kept lines stayed in
-the timeline after the turn; the temporary ones from different hooks did too,
-except that `sessionStart`'s temporary line was replaced.
+The progress lines behaved the same for every event and in both spellings.
+Kept lines stayed in the timeline after the turn; the temporary ones from
+different hooks did too, except that `sessionStart`'s temporary line was
+replaced. The answer column is `sessionStart`'s alone: this probe cannot say
+whether the `{}` the other events printed was parsed.
 
 Consequence: the channel is user-only, but on 1.0.123 Copilot strips progress
 lines only from a shell-form entry. Hooknostic generates `exec` entries, where
-a progress line is never shown and costs the hook its answer, so the three
-`*.notify` cells stay `unsupported`, now with explicit rationales. Using the
-channel would mean generating a shell-form entry for those events, which the
-1.0.101 quoting failure of the `command` form argued against; that is a
-decision for the owner, not a change here. Linux was not probed.
+a progress line is never shown and, on `sessionStart`, costs the hook its
+answer, so the three `*.notify` cells stay `unsupported`, now
+with explicit rationales. Using the channel would mean generating a
+shell-form entry for those events, which the 1.0.101 quoting failure of the
+`command` form argued against; that is a decision for the owner, not a change
+here. The shell form was probed on Windows only (`powershell`); Linux's `bash`
+form was not.
 
 ### Prompt context (`prompt-context`)
 

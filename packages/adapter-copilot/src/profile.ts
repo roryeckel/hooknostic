@@ -12,7 +12,7 @@ const FIXTURES = "fixtures/copilot/1.0";
  * progress and surface-probe-pty.mjs progress).
  */
 const PROGRESS_NOTICE =
-  'On 1.0.123 a {"type":"progress"} stdout line from a shell-form (powershell/bash) entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere and Copilot drops the hook\'s final answer with it, on sessionStart, agentStop and subagentStop alike (.capture/copilot/README.md).';
+  'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext) (.capture/copilot/README.md).';
 
 /**
  * The builds before userPromptSubmitted additionalContext reached the model
@@ -199,7 +199,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     date: "2026-12-08",
     method: "live-probe",
     artifact: CAPTURE,
-    what: 'Hook progress lines over the loopback model, headless and in the TUI, camelCase and PascalCase, on sessionStart, preToolUse, subagentStop and agentStop: from a powershell-form entry each {"type":"progress"} line was shown (TUI timeline, -p stdout) and reached no model request or session log, and the final answer after it still applied; from an exec entry, LF or CRLF, the lines were shown nowhere and the final answer was dropped, while the same answer alone applied.',
+    what: 'Hook progress lines over the loopback model, headless and in the TUI, camelCase and PascalCase, on sessionStart, preToolUse, subagentStop and agentStop: from a powershell-form entry each {"type":"progress"} line was shown (TUI timeline, -p stdout) and reached no model request or session log, and the final answer after it still applied; from an exec entry, LF or CRLF, the lines were shown nowhere, and sessionStart\'s final answer, the one that carried an observable marker (additionalContext; the others answered {}), was dropped while the same answer alone applied.',
   },
   {
     version: "1.0.123",
