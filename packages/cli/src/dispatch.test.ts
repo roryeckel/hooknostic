@@ -218,9 +218,15 @@ export default definePlugin({ name: "pi-validation", hooks: [
 
       // Positive controls: sharing the validator must also preserve raw and
       // lowered shell replacements rather than rejecting every replacement.
+      // Each control rewrites to its own command, so a dispatch that reused an
+      // earlier call's result could not satisfy both.
       const valid = {
-        "raw-input": { kind: "replaceInput", input: { command: "rewritten", timeout: 10 } },
-        "lowered-shell": { kind: "updateShell", command: "rewritten" },
+        "raw-input": { kind: "replaceInput", input: { command: "rewritten-raw", timeout: 10 } },
+        "lowered-shell": { kind: "updateShell", command: "rewritten-shell" },
+      };
+      const expectedCommand: Record<string, string> = {
+        "raw-input": "rewritten-raw",
+        "lowered-shell": "rewritten-shell",
       };
       const controls = await project(
         `import { definePlugin, hook } from "@hooknostic/sdk";
@@ -239,9 +245,10 @@ export default definePlugin({ name: "pi-validation", hooks: [
       );
       expect(replaced).toHaveLength(Object.keys(valid).length);
       for (const [index, result] of replaced.entries()) {
-        expect(result.errors, Object.keys(valid)[index]).toEqual([]);
-        expect(result.native.body, Object.keys(valid)[index]).toEqual({
-          inputReplacement: { command: "rewritten", timeout: 10 },
+        const command = Object.keys(valid)[index]!;
+        expect(result.errors, command).toEqual([]);
+        expect(result.native.body, command).toEqual({
+          inputReplacement: { command: expectedCommand[command], timeout: 10 },
         });
       }
     } finally {
