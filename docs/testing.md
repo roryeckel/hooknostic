@@ -187,11 +187,18 @@ HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playbac
 Each package's bundle builds into a staging directory beside its `dist/`
 and moves the result in file by file, holding the package's `.dist.lock`
 (`scripts/dist-output.mjs`). A second bundle in the same checkout waits for
-the first. A suite reading `dist/` meanwhile sees each file whole, and a
-bundle that fails or is killed leaves `dist/` as it was. Before any test
-runs, the suite waits for a bundle still publishing, then refuses a `dist/`
-whose JavaScript is empty or holds NUL bytes. Separate checkouts are
-independent.
+the first. A suite reading `dist/` meanwhile sees each file whole. A bundle
+that fails, or is killed before it starts moving files in, leaves `dist/` as
+it was. Before any test runs, the suite takes each package's lock in turn,
+waiting for a bundle still running, and refuses a `dist/` whose JavaScript is
+empty or holds NUL bytes. Separate checkouts are independent.
+
+A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM. A
+bundle killed outright leaves the lock, and the next bundle takes it over
+once the holder's process has exited or the lock has gone a minute without
+its heartbeat. A lock or `.dist.lock.break` that cannot be read or judged is
+never removed automatically: the error names the file to remove when no
+build is running.
 
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses
