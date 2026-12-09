@@ -2013,7 +2013,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       const result = await runProcess(
         process.execPath,
         ["--experimental-strip-types", PiAbortPreventProbePath, "--playback", "--output", output],
-        { cwd: dir, env: withoutCredentials(), timeoutMs: 150_000 },
+        { cwd: dir, env: withoutCredentials(), timeoutMs: 180_000 },
       );
       expect(result.code, result.stdout + result.stderr).toBe(0);
       const { cases } = JSON.parse(await readFile(output, "utf8")) as {
@@ -2039,7 +2039,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         expect.soft(cases[label]?.assistantStopReasons, label).not.toContain("stop");
       }
     },
-    180_000,
+    210_000,
   );
 
   it.skipIf(adapter?.id !== "pi" || process.platform !== "win32")(

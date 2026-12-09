@@ -319,10 +319,13 @@ Reproduce from the repository root after `pnpm run bundle`, with
 naming a scratch build:
 
 ```sh
-node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs [case]
+node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs --phase <phase> [--revision <rev>] [case...]
 ```
 
-Records go to the ignored `captured-abort-prevent/<version>/<case>.json`.
+The probe refuses to run unless the extension's sources in the working tree
+equal `<rev>` (default `HEAD`). A run of every case writes a redacted summary to
+`abort-prevent-evidence/<phase>-<rev>/<version>.json` and will not replace one.
+A run of named cases only prints its records.
 
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 
