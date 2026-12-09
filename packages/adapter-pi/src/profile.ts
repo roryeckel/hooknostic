@@ -259,6 +259,12 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
     fields: piFields,
     // Playback runs no 0.84 build, so these rest on the 0.84.4 probes alone
     // (.capture/pi/README.md, "Captured facts": each "verified by effect").
+    // turn.stop.prevent cites nothing. The probe's only discriminator was two
+    // agent_start events, from a launcher that split multiword prompts into
+    // separate submissions, which invalidates cadence conclusions. With the
+    // prompt intact, 0.84.4 printed the first reply and exited after one
+    // request (.capture/pi/README.md, "Playback-era findings" and "Print-mode
+    // continuation"). No other 0.84.4 run shows the continuation.
     matrix: citing(
       piMatrix("0.84.4", "0.84"),
       [{ record: "pi-effect-probes-0.84.4" }],
@@ -269,7 +275,6 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         "tool.before.input.replace",
         "tool.after.output.replace",
         "context.compact.before.block",
-        "turn.stop.prevent",
       ],
     ),
   },

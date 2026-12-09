@@ -47,7 +47,7 @@ Run against master at 1e2e250b with this change:
 | | Rated | Evidenced | by cited evidence | by a drive declared decisive | by a captured payload | Leads | Weak | Unevidenced |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Capabilities, `exact` | 113 | 99 | 14 | 75 | 10 | 2 | 8 | 4 |
-| Capabilities, `emulated` | 14 | 13 | 2 | 6 | 5 | 0 | 1 | 0 |
+| Capabilities, `emulated` | 14 | 12 | 1 | 6 | 5 | 0 | 1 | 1 |
 | Capabilities, `approximate` | 27 | 25 | 6 | 19 | 0 | 1 | 1 | 0 |
 | Event fields | 107 | 86 | 0 | 14 | 72 | 0 | 21 | 0 |
 
@@ -59,8 +59,8 @@ evidenced through `.capture/codex-plugin-hooks/README.md`, which lists that
 cell under "Not established". Of the 129 capability ratings that version
 counted as evidenced, seven rested only on such a mention. Four more counted on
 `stop-prevent`'s drive, which shows nothing on those lanes. Corrected, 118
-were evidenced. This change cites the probes that observed 19 more, each
-checked against its passage, which brings the count to 137.
+were evidenced. This change cites the probes that observed 18 more, each
+checked against its passage, which brings the count to 136.
 
 The unevidenced capability ratings:
 
@@ -70,6 +70,13 @@ The unevidenced capability ratings:
 - Codex CLI `>=0.140 <1`: `tool.before.requestApproval` (inconclusive),
   `agent.stop.prevent` (`stop-prevent` spawns no subagent, and
   `.capture/codex-output` drove `Stop` only).
+- Pi `>=0.84 <1`: `turn.stop.prevent` (emulated). Its only probe counted two
+  `agent_start` events, from a launcher that split multiword prompts into
+  separate submissions, which `.capture/pi/README.md` says invalidates cadence
+  conclusions. With the prompt intact, 0.84.4 printed the first reply and
+  exited after one request. Its rationale's "verified by effect on 0.84.4"
+  rests on that run. It needs a scoped 0.84 capture of the continuation, or a
+  lower rating.
 
 The leads, deliberately not cited:
 
@@ -105,7 +112,8 @@ every lane. The OpenCode v2 suite's stop test does require the reason in a
 later request, and stays decisive. Elsewhere the rating now cites a capture:
 Claude Code's and Codex's counted stop dispatches against an exit-2 control,
 and Copilot's, OpenCode v1's and Pi 1.x's saw the prevention start another
-turn. Making the drive decisive changes the playback
+turn. Pi 0.84 has no such capture (above). Making the drive decisive changes
+the playback
 test: it must require the reason in a later request, or run a no-prevention
 control. That is outside this record.
 
@@ -148,7 +156,10 @@ control. That is outside this record.
      1.0.101, and Pi's legacy ones share `.capture/pi/README.md` at 0.84.4.
    - The rolling scheduled-playback record is rewritten by automation
      (ADR-0009). It, and any other playback record, is never cited: playback
-     is cited by its scenario.
+     is cited by its scenario. A playback record is one whose artifact is, or
+     lies inside, `.capture/harness-playback` or one of the two playback
+     suites. The contract and the audit share that rule
+     (`packages/testkit/src/playback-records.ts`).
 
    `describeAdapterContract` resolves every reference in every profile the
    adapter declares, cited or not:
@@ -161,9 +172,9 @@ control. That is outside this record.
      field's event's observe cell.
 
    This is ADR-0022's rule for deviations (evidence is a `validatedOn`
-   artifact) applied to ratings. 22 capability ratings cite evidence today.
+   artifact) applied to ratings. 21 capability ratings cite evidence today.
    Claude Code's are the worked examples. Pi's legacy profile, at builds
-   playback never runs, cites its 0.84.4 probes.
+   playback never runs, cites its 0.84.4 probes for six cells.
 3. **What a drive asserts is declared today, and must move beside the drive
    before any gate rests on it.**
    - The audit reads per-lane assertions from
@@ -243,6 +254,6 @@ control. That is outside this record.
   it gave no build-time advantage. Under the default policy a required
   `approximate` fails with HN201 just as a required `unsupported` does, and
   an optional one is unavailable either way.
-- **Gating now.** Four capability ratings are unevidenced, three are leads,
+- **Gating now.** Five capability ratings are unevidenced, three are leads,
   ten are weak, and 21 fields are weak. Nor are the drive classifications
   checked yet (3).

@@ -540,6 +540,18 @@ describe("generatePiArtifacts", () => {
   });
 });
 
+describe("pi capability evidence (ADR-0043)", () => {
+  it("cites no evidence for 0.84 stop prevention, whose only probe split its prompt", () => {
+    // The original prevent-stop probe's two agent_start events came from a
+    // launcher that split multiword prompts, and with the prompt intact 0.84.4
+    // exited after one request (.capture/pi/README.md). Cite a scoped 0.84
+    // observation of the continuation here, or nothing.
+    const legacy = piCapabilityProfiles.find((profile) => profile.range === PI_LEGACY_RANGE)!;
+    expect(legacy.matrix["turn.stop.prevent"]).toBeDefined();
+    expect(legacy.matrix["turn.stop.prevent"]!.evidence).toBeUndefined();
+  });
+});
+
 describe("pi output replacement fidelity", () => {
   it("requires an explicit approximate minimum for a required output replacement", () => {
     const plugin = buildPluginIR(
