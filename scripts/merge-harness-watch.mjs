@@ -14,6 +14,12 @@ import { rewriteRollingRecord, ROLLING_WHAT } from "./record-playback-validation
 
 const DOC = "docs/harness-support.md";
 const MERGE_READY = new Set(["clean", "unstable"]);
+/**
+ * GitHub's annotation on a job it cancelled because no hosted runner took it,
+ * as it appeared on all six such required jobs (2026-11-30, 2026-12-07).
+ */
+export const NO_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const JOB_LINK = /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+\/job\/(\d+)$/;
 
 function rollingRecord(source) {
   const region = source.split("// scheduled-playback:begin")[1]?.split("// scheduled-playback:end")[0];
@@ -108,8 +114,60 @@ function assertIdentity(pr, entry) {
     throw new Error("PR identity changed; manual review required");
 }
 
+/** A job of this head that GitHub cancelled before any runner took it, and says so. */
+export function neverStarted(check, job, annotations, head) {
+  return (
+    job.name === check.name &&
+    job.head_sha === head &&
+    job.status === "completed" &&
+    job.conclusion === "cancelled" &&
+    !job.runner_id &&
+    Array.isArray(job.steps) &&
+    job.steps.length === 0 &&
+    annotations.some((note) => note.annotation_level === "failure" && note.message === NO_RUNNER)
+  );
+}
+
+/**
+ * Re-run the cancelled required jobs that no hosted runner took, once per
+ * lane; any other cancellation holds the PR. Returns whether it re-ran them.
+ */
+async function rerunUnstarted({ client, cancelled, head, rerun, log }) {
+  const unstarted = [];
+  for (const check of cancelled) {
+    const id = check.link?.match(JOB_LINK)?.[1];
+    // GitHub can still show the cancelled attempt just after accepting its re-run.
+    if (id && rerun.has(id)) continue;
+    if (rerun.size > 0) throw new Error(`Required check cancelled after this lane's one re-run: ${check.name}`);
+    const job = id && (await client.job(id));
+    if (!job || !neverStarted(check, job, await client.annotations(id), head)) {
+      throw new Error("Required checks failed or were unexpectedly skipped");
+    }
+    unstarted.push({ check, id, job });
+  }
+  if (unstarted.length === 0) return false;
+  // A job re-run is a new attempt of its whole workflow run: wait until the run has finished.
+  for (const { job } of unstarted) {
+    if ((await client.workflowRun(job.run_id)).status !== "completed") return false;
+  }
+  for (const { check, id } of unstarted) {
+    await client.rerun(id);
+    rerun.add(id);
+    log(`re-ran ${check.name}, which no hosted runner took: ${check.link}`);
+  }
+  return true;
+}
+
 /** Bounded sequential merges preserve strict branch protection as master advances. */
-export async function mergeCandidate({ entry, client, attempts = 40, intervalMs = 15_000, sleep = setTimeout }) {
+export async function mergeCandidate({
+  entry,
+  client,
+  // 25 minutes: longer than the 15 to 19 minutes GitHub took to cancel a job no hosted runner took.
+  attempts = 100,
+  intervalMs = 15_000,
+  sleep = setTimeout,
+  log = () => {},
+}) {
   const prs = await client.find(entry.harness);
   if (prs.length !== 1) throw new Error("Expected exactly one open harness-watch PR");
   const number = prs[0].number;
@@ -120,14 +178,16 @@ export async function mergeCandidate({ entry, client, attempts = 40, intervalMs 
   let expectedHead;
   let updatingFrom;
   let updates = 0;
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  const rerun = new Set();
+  let last = attempts;
+  for (let attempt = 0; attempt < last; attempt++) {
     const pr = await client.pr(number);
     if (pr.merged) return `#${number} already merged`;
     assertIdentity(pr, entry);
     if (updatingFrom) {
       // GitHub's update-branch endpoint is asynchronous (202 Accepted).
       if (pr.head.sha === updatingFrom) {
-        if (attempt + 1 < attempts) await sleep(intervalMs);
+        if (attempt + 1 < last) await sleep(intervalMs);
         continue;
       }
       const commit = await client.commit(pr.head.sha);
@@ -151,10 +211,15 @@ export async function mergeCandidate({ entry, client, attempts = 40, intervalMs 
       const checks = await client.checks(number);
       const failed = checks.some(
         (check) =>
-          ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE"].includes(check.state) ||
+          ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE"].includes(check.state) ||
           (check.state === "SKIPPED" && check.name !== "Renovate artifact readiness"),
       );
       if (failed) throw new Error("Required checks failed or were unexpectedly skipped");
+      const cancelled = checks.filter((check) => check.state === "CANCELLED");
+      // The re-run job queues from scratch, so its wait does too.
+      if (cancelled.length > 0 && (await rerunUnstarted({ client, cancelled, head: expectedHead, rerun, log }))) {
+        last = attempt + 1 + attempts;
+      }
       // --required filters reported checks; absent required jobs are not returned.
       if (
         MERGE_READY.has(pr.mergeable_state) &&
@@ -176,12 +241,12 @@ export async function mergeCandidate({ entry, client, attempts = 40, intervalMs 
         }
       }
     }
-    if (attempt + 1 < attempts) await sleep(intervalMs);
+    if (attempt + 1 < last) await sleep(intervalMs);
   }
   throw new Error("Timed out waiting for current required checks");
 }
 
-export function githubClient(repo, run = execFileSync, evidenceToken = process.env.WATCH_EVIDENCE_TOKEN) {
+export function githubClient(repo, run = execFileSync, jobToken = process.env.WATCH_JOB_TOKEN) {
   const options = (token) => ({ encoding: "utf8", ...(token ? { env: { ...process.env, GH_TOKEN: token } } : {}) });
   const gh = (args, input, allowCheckExit = false, token) => {
     let output;
@@ -202,6 +267,7 @@ export function githubClient(repo, run = execFileSync, evidenceToken = process.e
   };
   const api = (path, method = "GET", body) =>
     gh(["api", `repos/${repo}/${path}`, "--method", method, ...(body ? ["--input", "-"] : [])], body);
+  const jobApi = (path) => gh(["api", `repos/${repo}/${path}`], undefined, false, jobToken);
   return {
     record: (entry) => {
       const name = `watch-record-${entry.harness}-${entry.latest}`;
@@ -214,7 +280,7 @@ export function githubClient(repo, run = execFileSync, evidenceToken = process.e
         ],
         undefined,
         false,
-        evidenceToken,
+        jobToken,
       );
       for (const artifact of pages.flatMap((page) => page.artifacts)) {
         if (artifact.name !== name || artifact.expired || artifact.workflow_run?.head_branch !== "master") continue;
@@ -222,7 +288,7 @@ export function githubClient(repo, run = execFileSync, evidenceToken = process.e
           ["api", `repos/${repo}/actions/runs/${artifact.workflow_run.id}`],
           undefined,
           false,
-          evidenceToken,
+          jobToken,
         );
         // A same-named artifact from PR CI or a dispatched contributor branch is untrusted.
         if (
@@ -238,7 +304,7 @@ export function githubClient(repo, run = execFileSync, evidenceToken = process.e
           run(
             "gh",
             ["run", "download", String(artifact.workflow_run.id), "--repo", repo, "--name", name, "--dir", directory],
-            options(evidenceToken),
+            options(jobToken),
           );
           return JSON.parse(readFileSync(join(directory, `watch-record-${entry.harness}.json`), "utf8"));
         } finally {
@@ -259,9 +325,16 @@ export function githubClient(repo, run = execFileSync, evidenceToken = process.e
     mergeBase: (base, head) => api(`compare/${base}...${head}`).merge_base_commit.sha,
     base: () => api("git/ref/heads/master").object.sha,
     checks: (number) =>
-      gh(["pr", "checks", String(number), "--repo", repo, "--required", "--json", "name,state"], undefined, true),
+      gh(["pr", "checks", String(number), "--repo", repo, "--required", "--json", "name,state,link"], undefined, true),
     update: (number, sha) => api(`pulls/${number}/update-branch`, "PUT", { expected_head_sha: sha }),
     merge: (number, sha) => api(`pulls/${number}/merge`, "PUT", { sha, merge_method: "squash" }),
+    // Jobs are read and re-run with the job token, whose Actions and Checks access the PAT lacks.
+    job: (id) => jobApi(`actions/jobs/${id}`),
+    annotations: (id) => jobApi(`check-runs/${id}/annotations`),
+    workflowRun: (id) => jobApi(`actions/runs/${id}`),
+    rerun: (id) => {
+      run("gh", ["api", `repos/${repo}/actions/jobs/${id}/rerun`, "--method", "POST"], options(jobToken));
+    },
   };
 }
 
@@ -278,7 +351,12 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       return undefined;
     }
   };
+  const report = (line) => {
+    console.log(line);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`);
+  };
   for (const entry of matrix.include) {
+    const lane = `${entry.harness} ${entry.latest}`;
     let result;
     try {
       assertEvidence(
@@ -287,12 +365,14 @@ if (isMainModule(import.meta.url, process.argv[1])) {
         read(`drift-verdict-${entry.harness}.json`),
         process.env.WATCH_FORCE_DRIFT === "true",
       );
-      result = await mergeCandidate({ entry, client: githubClient(repo) });
+      result = await mergeCandidate({
+        entry,
+        client: githubClient(repo),
+        log: (message) => report(`${lane}: ${message}`),
+      });
     } catch (error) {
       result = `held for manual review: ${error.message}`;
     }
-    const line = `${entry.harness} ${entry.latest}: ${result}`;
-    console.log(line);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`);
+    report(`${lane}: ${result}`);
   }
 }

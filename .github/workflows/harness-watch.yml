@@ -32,7 +32,8 @@ name: Harness watch
 #                  with no destination, and closes reconciled failure issues.
 #   automerge     — opt-in PAT coordinator after publish-verdict: compares exact
 #                  generated changes, updates stale branches, waits for required
-#                  checks, and squash-merges serially with expected head SHAs.
+#                  checks (re-running once a job no hosted runner took), and
+#                  squash-merges serially with expected head SHAs.
 #
 # The version-facts hard rule (ADR-0008) holds end to end: nothing here moves
 # referenceVersion, fixtureDir, recommendedRange, or profile ranges. The drift
@@ -1025,14 +1026,20 @@ jobs:
     needs: [detect, verify, record, drift, publish-verdict]
     if: ${{ always() && needs.detect.result == 'success' && needs.detect.outputs.count != '0' && needs.publish-verdict.result == 'success' && vars.HARNESS_WATCH_AUTOMERGE == 'true' && inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Each lane waits up to 25 minutes for its checks, and once more after
+    # re-running a job no hosted runner took; a slow lane must not cut off the
+    # lanes after it.
+    timeout-minutes: 180
     permissions:
       contents: read
-      actions: read
+      # Re-run a required job no hosted runner took, after reading GitHub's
+      # annotation that says so.
+      actions: write
+      checks: read
     env:
       GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}
-      # Artifact reads use the job token; the PAT keeps its existing scopes.
-      WATCH_EVIDENCE_TOKEN: ${{ github.token }}
+      # Artifact reads and job re-runs use the job token; the PAT keeps its existing scopes.
+      WATCH_JOB_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       WATCH_MATRIX: ${{ needs.detect.outputs.matrix }}
       WATCH_FORCE_DRIFT: ${{ inputs.force_llm }}
