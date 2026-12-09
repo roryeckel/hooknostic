@@ -27,9 +27,36 @@ export interface OpenCodeV2Context {
     get?(input: { sessionID: string }): unknown;
   };
   tool: { hook(name: string, callback: Callback): Promise<Registration> };
-  permission?: { hook(name: string, callback: Callback): Promise<Registration> };
+  permission?: {
+    hook(name: string, callback: Callback): Promise<Registration>;
+    /**
+     * Evaluates the session's permission rules for `action` and, where they
+     * ask, asks the user and waits (2.0.29 and later; absent on 2.0.28). It
+     * rejects on a deny rule or a rejection, and the host's own documentation
+     * says to rethrow that rejection (.capture/opencode-v2-routes).
+     */
+    assert?(input: OpenCodeV2Assertion): unknown;
+  };
   event: { subscribe(options: { signal: AbortSignal }): AsyncIterable<Record<string, unknown>> };
 }
+/** The `ctx.permission.assert` input the shim sends, as the probe sent it. */
+export interface OpenCodeV2Assertion {
+  sessionID: string;
+  agent?: string;
+  action: string;
+  resources: string[];
+  source?: { type: "tool"; messageID: string; id: string };
+  metadata: Record<string, unknown>;
+}
+
+/**
+ * The action of a tool.before hook's approval request. Its own action, not the
+ * tool's: the user's rules for the tool keep their meaning, and the dialog
+ * names the request ("Call tool hooknostic-approval").
+ */
+export const APPROVAL_ACTION = "hooknostic-approval";
+/** Marks the shim's own approval request in the permission evaluation. */
+const APPROVAL_METADATA = { hooknostic: "approval" } as const;
 
 /**
  * A deliberate block, the one throw the shim means. OpenCode 2.x treats every
@@ -43,12 +70,21 @@ class HooknosticBlock extends Error {}
 /** Proxy-safe: `instanceof` on a revoked proxy throws, and that would fail closed. */
 const isBlock = (error: unknown): boolean => isInstance(error, HooknosticBlock);
 
-/** Fail open on an internal error from `work`; a deliberate block still propagates. */
+/**
+ * The host's own answer to an approval request: rethrown as it came, the one
+ * error besides a block the shim lets out. A rejection ends the step, and a
+ * deny rule or a rejection with feedback becomes the tool's error, by object
+ * identity; wrapping it would turn either into an ordinary tool failure.
+ */
+const hostAnswers = new WeakSet<object>();
+const isHostAnswer = (error: unknown): boolean => typeof error === "object" && error !== null && hostAnswers.has(error);
+
+/** Fail open on an internal error from `work`; a deliberate block, or the host's answer, still propagates. */
 async function failingOpen(hook: string, work: () => Promise<void>): Promise<void> {
   try {
     await work();
   } catch (error) {
-    if (isBlock(error)) throw error;
+    if (isBlock(error) || isHostAnswer(error)) throw error;
     reportInternalError(error, hook);
   }
 }
@@ -301,6 +337,35 @@ export async function setupOpenCodeV2(
       }
     }
   };
+  // A tool.before hook's requestApproval: the user decides through the host's
+  // own permission prompt, which the evaluate hook below makes ask even where
+  // the session's rules allow the request. Allowed, the call proceeds; any
+  // rejection is the host's answer and goes back as it came. Without `assert`
+  // (before 2.0.29, where the capability is not claimed, so a build the
+  // artifact was not made for) the call is blocked rather than run unapproved.
+  const approve = async (native: Record<string, unknown>, reason: string | undefined) => {
+    const assert = ctx.permission?.assert;
+    const sessionID = native.sessionID;
+    if (typeof assert !== "function" || typeof sessionID !== "string")
+      throw new HooknosticBlock(
+        `approval was requested, but this OpenCode build cannot ask for it${reason === undefined ? "" : `: ${reason}`}`,
+      );
+    const { agent, messageID, id } = native;
+    try {
+      await assert.call(ctx.permission, {
+        sessionID,
+        ...(typeof agent === "string" ? { agent } : {}),
+        action: APPROVAL_ACTION,
+        resources: [String(native.tool)],
+        ...(typeof messageID === "string" && typeof id === "string" ? { source: { type: "tool", messageID, id } } : {}),
+        metadata: { ...APPROVAL_METADATA, ...(reason === undefined ? {} : { reason }) },
+      });
+    } catch (error) {
+      if (typeof error !== "object" || error === null) throw new HooknosticBlock(String(error));
+      hostAnswers.add(error);
+      throw error;
+    }
+  };
   // Off the subscription loop and serial per session: a turn.stop hook may run
   // for minutes, and awaiting it inline would hold every later event behind it.
   // Fails open in its own catch, as failingOpen would: wrapping `work` instead
@@ -415,6 +480,8 @@ export async function setupOpenCodeV2(
         application.input,
         () => (event as { tool?: { input?: unknown } }).tool?.input,
       );
+    if (application.approval !== undefined && hook === "execute.before")
+      await approve(native, application.approval.reason);
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);
@@ -630,12 +697,34 @@ export async function setupOpenCodeV2(
           }),
         ),
       );
-    if (events.has("permission.request")) {
+    // The shim's own approval request (approve, above) must ask even where the
+    // session's rules allow it, as a hook's ask overrides an allow rule on
+    // Claude: only allow becomes ask. A deny rule never reaches this hook
+    // (probed on 2.0.29 and 2.4.6), and every other evaluation is left alone.
+    // It is no native permission request, so no permission.request hook sees it.
+    const approvalLevel = options.capabilities["tool.before.requestApproval"];
+    const approves =
+      approvalLevel !== undefined &&
+      approvalLevel !== "unsupported" &&
+      typeof ctx.permission?.assert === "function" &&
+      plugin.hooks.some(
+        (h) =>
+          h.event === "tool.before" &&
+          hookAppliesToTarget(h, targetId) &&
+          h.capabilities["tool.before.requestApproval"] !== undefined,
+      );
+    if (events.has("permission.request") || approves) {
       if (!ctx.permission) throw new Error("OpenCode v2 permission domain is unavailable");
       registrations.push(
         await ctx.permission.hook(
           "evaluate",
-          guarded("evaluate", (e) => run("evaluate", e)),
+          guarded("evaluate", async (e) => {
+            if (e.action === APPROVAL_ACTION && record(e.metadata).hooknostic === APPROVAL_METADATA.hooknostic) {
+              if (approves && e.effect === "allow") e.effect = "ask";
+              return;
+            }
+            if (events.has("permission.request")) await run("evaluate", e);
+          }),
         ),
       );
     }

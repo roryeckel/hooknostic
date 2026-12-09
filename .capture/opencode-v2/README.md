@@ -1164,6 +1164,47 @@ deterministically (`docs/testing.md`). It is recorded as inconclusive, in the
 rationales and in the `context-compact` scenario's OpenCode reason
 (`packages/testkit/src/scenarios.ts`), which the scheduled lanes report.
 
+## Approval from a tool.before hook
+
+`drive.mjs approval` checks `tool.before.requestApproval` (2.0.29 and later)
+end to end through the generated shim. The probes that established the route
+are in `.capture/opencode-v2-routes`. Set `HKN_TARGET_VERSION` to the build
+under test: the artifact is built for that version, because the cell is not
+claimed below 2.0.29. The playback hook returns `requestApproval` for the
+session model's `approval` call, whose command writes the marker. The drive
+runs over `serve` (`approval-audit.mjs`), one session per case, all under
+allow-everything rules:
+
+- `once`: Allow once through the reply API.
+- `reject`: Reject.
+- `feedback`: Reject with a message.
+- `deny-rule`: a deny rule for `hooknostic-approval`, with nothing to answer.
+
+Each case keeps the pending request, how many times the command ran, the
+execution's end, the permission evaluations and what the model read about
+the call.
+
+On 2.0.29 and 2.4.6 every case asked under `hooknostic-approval`, with
+resource `shell` and the hook's reason in `metadata`. A permission hook
+received the request with effect `allow`, and the shim's hook made it ask.
+
+- **Allow once:** the command ran once and the execution succeeded.
+- **Reject:** the command did not run, and the execution ended interrupted
+  (reason `shutdown` on 2.0.29, `user` on 2.4.6).
+- **Reject with a message:** the command did not run, and the model read
+  `{"error":{"type":"permission.rejected","message":...}}`. The execution
+  succeeded.
+- **Deny rule:** nothing asked, the command did not run, and the model read
+  `Permission denied: hooknostic-approval`.
+
+`promote-audits.mjs approval <root> <version>` promoted each build's
+evaluation and `permission.asked` event to `fixtures/opencode/2.0/approval/`.
+`opencode-v2-playback.test.ts` runs the drive on builds from the 2.0.29
+record onward. On an earlier build it asserts that the cell is not claimed.
+Checked on 2.0.17 (not claimed), 2.0.29 and 2.4.6. On this machine, 2.4.6
+first hit the known first-prompt stall over `serve` once, then passed with
+`HKN_API_TIMEOUT_MS=120000`.
+
 ## 2.4.6 harness-watch drift
 
 The harness-watch dry run 48231874915 (Linux, free playback transport) passed

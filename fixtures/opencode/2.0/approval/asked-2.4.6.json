@@ -1,0 +1,26 @@
+{
+  "hook": "event",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-QtzIPz\\project",
+  "event": {
+    "id": "evt_2594ac8ce001NzrVJk3UWD6oON",
+    "created": 1796794403022,
+    "type": "permission.asked",
+    "data": {
+      "id": "per_2594ac8cd001UKJ267Xk9bK0D0",
+      "sessionID": "ses_da6b53ae7ffeuM04d03N0EElAs",
+      "action": "hooknostic-approval",
+      "resources": [
+        "shell"
+      ],
+      "metadata": {
+        "hooknostic": "approval",
+        "reason": "approval requested by harness playback"
+      },
+      "source": {
+        "type": "tool",
+        "messageID": "msg_2594ac895001mBtTwCgnECLd1a",
+        "id": "call_session_probe"
+      }
+    }
+  }
+}

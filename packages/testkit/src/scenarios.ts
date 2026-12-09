@@ -122,6 +122,11 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     title: "asking for approval surfaces the harness's native interactive prompt",
     covers: ["tool.before.requestApproval"],
     driver: "pty-approval",
+    // OpenCode v2 (2.0.29 and later): the prompt is a pending permission the
+    // serve lane answers through the reply API, as permission-request does
+    // (`drive.mjs approval`, run by opencode-v2-playback.test.ts). v1 has no
+    // such cell.
+    driverByHarness: { opencode: "opencode-serve" },
     // Codex has the capability, but this suite has no captured interactive
     // driver for its approval UI. Do not let a skipped Claude-only pty test
     // masquerade as scheduled Codex coverage.

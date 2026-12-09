@@ -62,6 +62,36 @@ result also started another parent execution, reporting `turn.stop` without
 prevention timing with such a child were not probed there.
 [Capture](../.capture/opencode-v2-audit/README.md).
 
+From OpenCode 2.0.29, a `tool.before` hook can return `requestApproval`
+(approximate). The target's range must start at 2.0.29 or later, such as
+`>=2.0.29 <3`. A range that also covers older builds, such as the recommended
+`>=2.0.17 <3`, leaves it unsupported, because 2.0.28 and earlier have no way to
+ask. The shim asks through OpenCode's own permission prompt
+(`ctx.permission.assert`) under its own action, `hooknostic-approval`, with the
+tool's name as the resource and the hook's reason in the request's metadata.
+It asks even where the session's rules allow everything, as a hook's ask
+overrides an allow rule on Claude. The TUI shows "Permission required, Call
+tool hooknostic-approval" under the pending call, with Allow once and Reject.
+The hook's reason is not shown there; clients that read the request through
+the API get it in `metadata.reason`.
+
+- **Allow once:** the call runs.
+- **Reject:** the call does not run, and the execution ends interrupted, as
+  when you reject a tool's own prompt.
+- **Reject with a message:** only the call ends, and the model reads your
+  message as the tool's error.
+- **A deny rule** for `hooknostic-approval`, or for every action, denies the
+  call without asking, and the model reads "Permission denied:
+  hooknostic-approval".
+- **Rules that already ask for the tool:** you are asked twice, first for the
+  hook's request, then by the tool's own prompt.
+- **Remembering:** nothing is; every request asks again.
+- **`opencode run --auto`** approves the request unasked, as it approves any
+  ask; `run` without `--auto` rejects it, so the call does not run.
+
+No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
+[Capture](../.capture/opencode-v2-routes/README.md).
+
 V2 reports a subagent's start as `agent.start` and its finish as `agent.stop`
 (validated on 2.0.17, 2.2.6 and 2.3.0). Both are reported under the parent:
 their `session.id` and `correlation.parentAgentId` are the parent, `agent.id`

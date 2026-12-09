@@ -220,6 +220,26 @@ if (process.argv[2] === "decline") {
   }
   process.exit(0);
 }
+// `promote-audits.mjs approval <approval-root> <version>`: from one
+// `drive.mjs approval` run, the evaluation the host hands a permission hook for
+// the shim's own approval request (before the shim's hook turns its allow into
+// ask) and the permission.asked event the request raised. Not decode cases:
+// the shim reads them, and decodes neither.
+if (process.argv[2] === "approval") {
+  const rows = JSON.parse(redact(JSON.stringify(await events(process.argv[3]))));
+  const version = process.argv[4];
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("give the build's version");
+  const evaluation = rows.find(row => row.hook === "evaluate" && row.event.action === "hooknostic-approval");
+  if (evaluation?.event.metadata?.hooknostic !== "approval" || evaluation.event.effect !== "allow")
+    throw new Error("no allowed evaluation of the shim's approval request");
+  const asked = rows.find(row => row.hook === "event" && row.event.type === "permission.asked" &&
+    row.event.data?.action === "hooknostic-approval" && row.event.data.sessionID === evaluation.event.sessionID);
+  if (asked === undefined) throw new Error("the approval request raised no permission.asked");
+  await mkdir(new URL("approval/", destination), { recursive: true });
+  await write(`approval/evaluate-${version}.json`, evaluation);
+  await write(`approval/asked-${version}.json`, asked);
+  process.exit(0);
+}
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two
 // `subagent` drives, the first on a build that runs the child in the
 // foreground (the reference build), the second on one that runs it in the

@@ -14,6 +14,7 @@ import {
   preventStop,
   replaceInput,
   replaceOutput,
+  requestApproval,
 } from "@hooknostic/sdk";
 import { describeAdapterContract } from "@hooknostic/testkit";
 
@@ -1245,6 +1246,147 @@ describe("v2 captured boundary", () => {
       expect(classifyOpenCodeV2Tool(tool.id, {})).toEqual({ kind: "other", nativeName: tool.id, input: {} });
     }
   });
+  describe("approval from a tool.before hook (tool.before.requestApproval)", () => {
+    type Callback = (event: Record<string, unknown>) => Promise<void>;
+    // What 2.0.29 and 2.4.6 handed a permission hook for the shim's own request
+    // (fixtures/opencode/2.0/approval, from `drive.mjs approval`).
+    const evaluation = (version: string) =>
+      structuredClone(JSON.parse(readFileSync(fixtures + `approval/evaluate-${version}.json`, "utf8")).event) as Record<
+        string,
+        unknown
+      >;
+    const asking = hook("tool.before", {
+      id: "ask",
+      capabilities: { "tool.before.requestApproval": "required" },
+      run: () => requestApproval("needs review"),
+    });
+    const rewrite = hook("tool.before", {
+      id: "rewrite",
+      capabilities: { "tool.before.input.replace": "required" },
+      run: () => replaceInput({ command: "echo rewritten" }),
+    });
+    // The fields of the captured shell execute.before (tool-before.input.json).
+    const call = () => ({
+      tool: "shell",
+      sessionID: "ses_a",
+      agent: "build",
+      messageID: "msg_a",
+      id: "call_a",
+      input: { command: "echo original" },
+    });
+    async function approving(
+      hooks: Parameters<typeof definePlugin>[0]["hooks"],
+      options: { assert?: (input: unknown) => unknown; level?: "approximate" | "unsupported" } = {},
+    ) {
+      const callbacks: Record<string, Callback> = {};
+      const register = (domain: string) => async (name: string, fn: Callback) => {
+        callbacks[`${domain}:${name}`] = fn;
+        return { dispose: async () => {} };
+      };
+      const cleanup = await setupOpenCodeV2(
+        definePlugin({ name: "approval", hooks }),
+        {
+          capabilities: {
+            "tool.before.observe": "exact",
+            "tool.before.input.replace": "exact",
+            "tool.before.requestApproval": options.level ?? "approximate",
+            "permission.request.observe": "approximate",
+            "permission.request.block": "approximate",
+          },
+        },
+        {
+          location: { directory: "." },
+          session: { hook: register("session") },
+          tool: { hook: register("tool") },
+          permission: { hook: register("permission"), ...(options.assert ? { assert: options.assert } : {}) },
+          event: { async *subscribe() {} },
+        },
+      );
+      return { callbacks, cleanup };
+    }
+
+    it("asks under its own action, for the call as rewritten, and lets an allowed call run", async () => {
+      let inputWhenAsked: unknown;
+      const native = call();
+      const assert = vi.fn(async () => {
+        inputWhenAsked = structuredClone(native.input);
+      });
+      const { callbacks, cleanup } = await approving([rewrite, asking], { assert });
+      await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+      await cleanup();
+      expect(assert.mock.calls).toEqual([
+        [
+          {
+            sessionID: "ses_a",
+            agent: "build",
+            action: "hooknostic-approval",
+            resources: ["shell"],
+            source: { type: "tool", messageID: "msg_a", id: "call_a" },
+            metadata: { hooknostic: "approval", reason: "needs review" },
+          },
+        ],
+      ]);
+      expect(inputWhenAsked).toEqual({ command: "echo rewritten" });
+    });
+
+    it("rethrows the host's answer as it came, and reports no internal error", async () => {
+      // The rejection 2.0.29 and 2.4.6 raised when the user rejected the request.
+      const declined = Object.assign(new Error(""), { _tag: "Permission.DeclinedError" });
+      const reports = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const { callbacks, cleanup } = await approving([asking], { assert: async () => Promise.reject(declined) });
+        const thrown = await callbacks["tool:execute.before"]!(call()).catch((error: unknown) => error);
+        await cleanup();
+        expect(thrown).toBe(declined);
+        expect(reports).not.toHaveBeenCalled();
+      } finally {
+        reports.mockRestore();
+      }
+    });
+
+    it("blocks the call rather than run it unapproved on a build without assert", async () => {
+      const { callbacks, cleanup } = await approving([asking]);
+      await expect(callbacks["tool:execute.before"]!(call())).rejects.toThrow(
+        "approval was requested, but this OpenCode build cannot ask for it: needs review",
+      );
+      await cleanup();
+    });
+
+    it.each(["2.0.29", "2.4.6"])(
+      "turns the allow of its own request into ask on %s, and nothing else",
+      async (version) => {
+        const { callbacks, cleanup } = await approving([asking], { assert: async () => {} });
+        const own = evaluation(version);
+        await callbacks["permission:evaluate"]!(own);
+        expect(own.effect).toBe("ask");
+        // The tool's own evaluation of the same call stays as the rules made it.
+        const tool: Record<string, unknown> = { ...evaluation(version), action: "shell", metadata: undefined };
+        await callbacks["permission:evaluate"]!(tool);
+        expect(tool.effect).toBe("allow");
+        await cleanup();
+      },
+    );
+
+    it("keeps its own request from permission.request hooks", async () => {
+      const denies = vi.fn(() => block("denied by permission hook"));
+      const { callbacks, cleanup } = await approving(
+        [asking, hook("permission.request", { id: "deny", capabilities: { block: "required" }, run: denies })],
+        { assert: async () => {} },
+      );
+      const own = evaluation("2.4.6");
+      await callbacks["permission:evaluate"]!(own);
+      await cleanup();
+      expect(own.effect).toBe("ask");
+      expect(denies).not.toHaveBeenCalled();
+    });
+
+    it("leaves every evaluation alone on a target without the capability", async () => {
+      const { callbacks, cleanup } = await approving([asking], { assert: async () => {}, level: "unsupported" });
+      await cleanup();
+      expect(callbacks["permission:evaluate"]).toBeUndefined();
+    });
+  });
+
   describe("the stated shell (ADR-0029)", () => {
     // The sentence as 2.0.20 delivered it for each configuration (.capture/shell-dialects).
     const context = (sessionID: string, shell?: string) => ({

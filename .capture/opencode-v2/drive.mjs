@@ -41,6 +41,14 @@ const remoteServers = remote ? Object.fromEntries(["http"].map(type => [type, {
 }])) : undefined;
 await mkdir(join(project, ".opencode/plugins"), { recursive: true });
 await copyFile(new URL("capture.js", import.meta.url), join(project, ".opencode/plugins/capture.js"));
+// ../opencode-v2-routes: a probe plugin for the newer plugin routes, steered by
+// a control file. The `run` variants (with and without --auto) get theirs here.
+const route = effect.startsWith("route-");
+const routeRun = effect === "route-assert-run" || effect === "route-assert-run-manual";
+if (route) {
+  await copyFile(new URL("../opencode-v2-routes/routes-probe.js", import.meta.url), join(project, ".opencode/plugins/routes-probe.js"));
+  await writeFile(join(root, "route-control.json"), JSON.stringify(routeRun ? { assert: {}, forceAsk: true } : {}));
+}
 const serverProbe = Buffer.concat([
   Buffer.from(
     'import { writeFileSync as recordStartup } from "node:fs";\nrecordStartup(new URL("./startup.json", import.meta.url), JSON.stringify({ cwd: process.cwd(), marker: process.env.HKN_MCP_ENV, root: process.env.HKN_MCP_ROOT }));\n',
@@ -93,6 +101,7 @@ if (
   effect.startsWith("sessions") ||
   effect.startsWith("decline") ||
   effect === "codemode-ask" ||
+  effect === "approval" ||
   effect === "stop" ||
   effect === "project-components" ||
   effect === "project-components-host-disabled" ||
@@ -105,7 +114,9 @@ if (
   const { resolveTargetAdapter, resolveAgentPluginProjection } = await import("../../packages/core/src/index.ts");
   const target = {
     id: "opencode",
-    version: opencodeV2Harness.referenceVersion,
+    // A cell first claimed above the reference build (approval: 2.0.29) is
+    // built for the build under test; HKN_TARGET_VERSION names it.
+    version: process.env.HKN_TARGET_VERSION ?? opencodeV2Harness.referenceVersion,
     delivery: effect.startsWith("package") ? "package" : "project",
     output: ".",
     npmName: "@hooknostic-probe/v2",
@@ -161,6 +172,7 @@ if (
   }
   await diagnostics.run("build-artifact", () => buildPlaybackArtifact(adapter, output, {
     delivery: target.delivery,
+    ...(process.env.HKN_TARGET_VERSION ? { version: process.env.HKN_TARGET_VERSION } : {}),
     ...(components ? { project: true, components, componentOptions: { mcpStartupTimeoutMs: { greeter: 10000 } } } : {}),
     ...(effect === "alias-match" ? { shellMatch: true } : {}),
   }));
@@ -252,7 +264,7 @@ if (effect === "components" || effect === "tools" || effect.startsWith("mcp-") |
       .replace('case "tools/call":', 'case "tools/call":\n      appendFileSync(process.env.HKN_MCP_CALLS, JSON.stringify(request) + "\\n");'));
   }
 }
-const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode || shellBackground
+const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "approval" || route || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode || shellBackground
   ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : codemode ? "codemode" : shellBackground ? "shell-background" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
   : await startModelPlayback(effect === "provider-anthropic" ? "anthropic-messages" : effect === "provider-responses" ? "openai-responses" : "openai-chat", effect === "fail" ? "fail" : "rewrite", effect === "lifecycle" || effect.startsWith("provider-") ? [
       { kind: "tool", disposition: "rewrite" },
@@ -289,6 +301,7 @@ const env = {
   HKN_NOTIFICATION_TRACE: join(root, "notifications.jsonl"),
   HKN_MCP_GUARD_TRACE: join(root, "guard.jsonl"),
   HKN_MCP_GUARD: effect === "mcp-block" ? "block" : "allow",
+  HKN_ROUTE_CONTROL: join(root, "route-control.json"),
   ...(remote ? { HKN_REMOTE_ORIGIN: remote.url, HKN_REMOTE_HEADER: "remote-expanded" } : {}),
   XDG_DATA_HOME: join(root, "data"),
   XDG_CONFIG_HOME: join(root, "config"),
@@ -382,13 +395,37 @@ if (effect === "nested") {
   finally { clearInterval(snapshotTimer); snapshotRequests(); await model.close(); }
   process.exit(0);
 }
+if (effect === "route-form-tui" || effect === "route-approval-tui") {
+  // ../opencode-v2-routes/tui-probe.mjs: the real TUI. A form created at the
+  // prompt hook (with --auto), or the probe's forced approval of the model's
+  // shell call (without --auto, which would approve it unasked).
+  const form = effect === "route-form-tui";
+  const marker = form ? "hooknostic-form-notice" : "hooknostic-approval-reason-marker";
+  await writeFile(join(root, "route-control.json"), JSON.stringify(form
+    ? { form: { create: "prompt", title: marker, fields: [{ key: "ack", type: "string", title: "Acknowledge", required: false }] } }
+    : { assert: { metadata: { reason: marker } }, forceAsk: true }));
+  model.setMode(form ? "text" : "tool");
+  try {
+    const outcome = await diagnostics.run("native-tui", async () => (await import("../opencode-v2-routes/tui-probe.mjs")).driveTui({
+      executable, root, project, env,
+      args: form ? ["--standalone", "--auto"] : ["--standalone"],
+      prompt: form ? "Say anything." : "Run the shell probe, then stop.",
+      markers: form ? [marker, "Acknowledge"] : ["hooknostic-approval", marker, "permission-executed.txt"],
+      // Escape: dismiss or reject whatever is on screen.
+      keys: ["\x1b"],
+    }));
+    await writeFile(join(root, "tui.json"), JSON.stringify({ ...outcome, requests: model.requests }, null, 2));
+    console.log(JSON.stringify({ tui: { ...outcome, screens: undefined } }));
+  } finally { clearInterval(snapshotTimer); snapshotRequests(); await model.close(); }
+  process.exit(0);
+}
 if (effect === "notifications") {
   try { await diagnostics.run("native-notifications", async () => (await import("./notification-drive.mjs")).driveNotifications({ executable, root, project, env })); }
   finally { clearInterval(snapshotTimer); snapshotRequests(); await model.close(); }
   if (model.requests.length) throw new Error("Notification probe made a model request");
   process.exit(0);
 }
-if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
+if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "approval" || (route && !routeRun) || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
   const { driveLifecycle } = await import("./lifecycle.mjs");
   try {
     await diagnostics.run("native-lifecycle", () => driveLifecycle({ executable, root, project, env, model, remote }));
@@ -404,7 +441,7 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
 diagnostics.start("native-run", { command: executable, cwd: project });
 const child = spawn(
   executable,
-  ["run", "--standalone", "--auto", "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."],
+  ["run", "--standalone", ...(effect === "route-assert-run-manual" ? [] : ["--auto"]), "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."],
   {
     cwd: project,
     env,

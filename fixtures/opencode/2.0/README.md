@@ -286,6 +286,19 @@ commands".
 | tool-shell-timeout-background-after | captured | 2.3.1: the same call moved to the background instead: a launch notice as its content, `result.output` with the `shellID` and a null `exitCode` |
 | shell-background/inbox-&lt;version&gt;.json | captured | Each build's synthetic `session.inbox.enqueued` item carrying a background command's result: `<shell …>` on 2.3.0 and 2.3.1, `<background-result kind="shell" …>` on 2.4.6 |
 
+## Approval from a tool.before hook (2.0.29 and 2.4.6)
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| approval/evaluate-2.0.29.json, approval/evaluate-2.4.6.json | captured | Windows, `drive.mjs approval`, isolated state: the evaluation a permission hook received for the shim's own approval request (action `hooknostic-approval`, resource `shell`, `metadata.hooknostic` and `metadata.reason`, `source` naming the call), with effect `allow` under the session's allow-everything rules. The shim's hook turns that into `ask`. Promoted with `promote-audits.mjs approval` |
+| approval/asked-2.0.29.json, approval/asked-2.4.6.json | captured | The same drives: the `permission.asked` bus event the request raised, carrying the same action, resource, metadata and source |
+
+Not decode cases: the shim reads the evaluation and decodes neither, so they
+sit in a subdirectory without the `*.input.json` name. The loopback model's
+replies and the playback hook's reason are constructed. Windows paths are
+redacted as above. Procedure and limits: `.capture/opencode-v2`, "Approval
+from a tool.before hook", and `.capture/opencode-v2-routes`.
+
 ## 2.4.6 harness-watch drift
 
 | Case | Provenance | Observation |

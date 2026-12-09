@@ -1881,6 +1881,57 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     ]);
     expect(onlyId("permission.request", "unknown")).toBe(program);
   }, 100000);
+  // tool.before.requestApproval rests on ctx.permission.assert, which the build
+  // this record names was the first to have (2.0.28 had none): read from the
+  // record, as above, rather than written here.
+  const approvalCapture = opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((record) => record.artifact === "fixtures/opencode/2.0/approval/evaluate-2.0.29.json");
+  it("asks the user to approve a call a tool.before hook holds, and runs it only when allowed", async () => {
+    expect(approvalCapture).toBeDefined();
+    const level = adapter.capabilities({ id: "opencode", version, delivery: "project", output: "." }).matrix?.[
+      "tool.before.requestApproval"
+    ]?.level;
+    if (semver.lt(version, approvalCapture!.version)) {
+      // Not claimed below that build, so there is no request to drive.
+      expect(level).toBeUndefined();
+      return;
+    }
+    expect(level).toBe("approximate");
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "approval"], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      // The artifact is built for this build, where the cell is claimed.
+      env: { ...process.env, HKN_TARGET_VERSION: version },
+      timeoutMs: 90000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const capture = JSON.parse(await readFile(join(root, "approval.json"), "utf8"));
+    expect(capture.errors).toEqual([]);
+    type Outcome = { asked: unknown[]; executions: number; terminal: string; toolMessages: string[] };
+    const outcome = Object.fromEntries(
+      capture.outcomes.map((row: Outcome & { mode: string }) => [row.mode, row]),
+    ) as Record<string, Outcome>;
+    // Allowed by the session's rules, each request still asked, as the shim's own.
+    for (const mode of ["once", "reject", "feedback"])
+      expect(outcome[mode]!.asked, mode).toEqual([
+        expect.objectContaining({
+          action: "hooknostic-approval",
+          resources: ["shell"],
+          metadata: { hooknostic: "approval", reason: "approval requested by harness playback" },
+        }),
+      ]);
+    expect(outcome["once"]).toMatchObject({ executions: 1, terminal: "session.execution.succeeded" });
+    expect(outcome["reject"]).toMatchObject({ executions: 0, terminal: "session.execution.interrupted" });
+    expect(outcome["feedback"]!.executions).toBe(0);
+    expect(outcome["feedback"]!.toolMessages.join("\n")).toContain("hooknostic-approval-feedback");
+    // A deny rule for the action denies without asking.
+    expect(outcome["deny-rule"]).toMatchObject({ asked: [], executions: 0 });
+    expect(outcome["deny-rule"]!.toolMessages.join("\n")).toContain("Permission denied: hooknostic-approval");
+    const events = await traceEvents(join(root, "trace.jsonl"));
+    expect(events.filter((event) => event === "tool.before")).toHaveLength(4);
+  }, 120000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {
