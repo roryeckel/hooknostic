@@ -6,7 +6,7 @@ import { delimiter, join, resolve } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdapterRegistry } from "@hooknostic/core";
-import { stubCommandLookupIn } from "@hooknostic/testkit";
+import { batchWord, shellWord, stubCommandLookupIn } from "@hooknostic/testkit";
 
 import { runDoctor } from "../src/doctor.js";
 import { defaultAdapterRegistry } from "../src/registry.js";
@@ -31,6 +31,22 @@ async function scratch(prefix: string): Promise<string> {
 }
 
 const every = () => Object.keys(defaultAdapterRegistry()).sort();
+
+/**
+ * What a machine has installed, in `dir`: each harness binary appends its name
+ * to `marker` and prints a version. On Windows with `extension`; builtins only.
+ */
+async function installedHarnesses(dir: string, marker: string, extension: ".bat" | ".cmd") {
+  for (const name of HARNESS_BINARIES) {
+    if (process.platform === "win32") {
+      const script = `@>>${batchWord(marker)} echo ${name}\r\n@echo ${name} 81.20.2\r\n`;
+      await writeFile(join(dir, `${name}${extension}`), script);
+    } else {
+      const script = `#!/bin/sh\necho ${name} >> ${shellWord(marker)}\necho ${name} 81.20.2\n`;
+      await writeFile(join(dir, name), script, { mode: 0o755 });
+    }
+  }
+}
 
 /** A package config with one target per bundled adapter, at its recommended range. */
 async function everyTargetConfig(): Promise<string> {
@@ -95,17 +111,8 @@ describe("harness stand-ins", () => {
       const installed = await scratch("hooknostic-hermetic-installed-");
       const cwd = await scratch("hooknostic-hermetic-cwd-");
       const marker = join(installed, "ran.log");
-      for (const name of HARNESS_BINARIES) {
-        if (process.platform === "win32") {
-          const record = `@>>"${marker}" echo ${name}\r\n@echo ${name} 81.20.2\r\n`;
-          await writeFile(join(installed, `${name}.bat`), record);
-          await writeFile(join(cwd, `${name}.cmd`), record);
-        } else {
-          await writeFile(join(installed, name), `#!/bin/sh\necho ${name} >> "${marker}"\necho ${name} 81.20.2\n`, {
-            mode: 0o755,
-          });
-        }
-      }
+      await installedHarnesses(installed, marker, ".bat");
+      if (process.platform === "win32") await installedHarnesses(cwd, marker, ".cmd");
       const inherited = Object.fromEntries(
         Object.entries(process.env).filter(
           ([name]) => !/^(path|pathext|nodefaultcurrentdirectoryinexepath)$/i.test(name),

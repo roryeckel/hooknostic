@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -7,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { detectCommandVersion } from "@hooknostic/core";
 
-import { stubCommandLookupIn, withCommandLookupIn } from "./command-lookup.js";
+import { batchWord, shellWord, stubCommandLookupIn, withCommandLookupIn } from "./command-lookup.js";
 
 const windows = process.platform === "win32";
 /** The name every directory below answers to, each with its own version. */
@@ -75,6 +76,24 @@ describe("withCommandLookupIn", () => {
     for (const name of ["PATH", "PATHEXT", "NODEFAULTCURRENTDIRECTORYINEXEPATH"]) {
       expect(Object.keys(env).filter((key) => key.toUpperCase() === name)).toHaveLength(1);
     }
+  });
+});
+
+describe("words for a stand-in's script", () => {
+  // What a temp directory or a Node install path could hold.
+  const awkward = `it's $HOME "q" \`x\` \\n %PATH% !x!`;
+
+  it.runIf(!windows)("keep a value literal in a POSIX shell script", () => {
+    const printed = execFileSync("/bin/sh", ["-c", `printf '%s' ${shellWord(awkward)}`], { encoding: "utf8" });
+    expect(printed).toBe(awkward);
+  });
+
+  it.runIf(windows)("keep a path literal in a batch file", async () => {
+    const target = join(root, "a%PATH%b.txt");
+    const script = join(root, "write.cmd");
+    await writeFile(script, `@>>${batchWord(target)} echo written\r\n`);
+    execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", script], { cwd, stdio: "pipe" });
+    expect(existsSync(target)).toBe(true);
   });
 });
 

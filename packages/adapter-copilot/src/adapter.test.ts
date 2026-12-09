@@ -4,7 +4,13 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { describeAdapterContract, loadFixtureFrom, stubCommandLookupIn } from "@hooknostic/testkit";
+import {
+  batchWord,
+  describeAdapterContract,
+  loadFixtureFrom,
+  shellWord,
+  stubCommandLookupIn,
+} from "@hooknostic/testkit";
 
 import { copilotHarness } from "./harness.js";
 import { copilotAdapter } from "./index.js";
@@ -40,11 +46,15 @@ describe("Copilot detection", () => {
         'console.log(process.argv.includes("--no-auto-update") ? "GitHub Copilot CLI 1.0.101." : "GitHub Copilot CLI 1.0.102.");\n',
       );
       if (process.platform === "win32") {
-        await writeFile(join(dir, "copilot.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
+        await writeFile(join(dir, "copilot.cmd"), `@${batchWord(process.execPath)} ${batchWord(script)} %*\r\n`);
       } else {
-        await writeFile(join(dir, "copilot"), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, {
-          mode: 0o755,
-        });
+        await writeFile(
+          join(dir, "copilot"),
+          `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(script)} "$@"\n`,
+          {
+            mode: 0o755,
+          },
+        );
       }
       // Its stand-in alone: prepended to the host's PATH, a lookup that skips
       // it (a PATHEXT without .CMD, a copilot in the working directory) runs

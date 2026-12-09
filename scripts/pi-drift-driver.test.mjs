@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
-import { withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const captureDriver = fileURLToPath(new URL("../.capture/pi/run-capture.mjs", import.meta.url));
@@ -36,12 +36,13 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
       stub,
       'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); writeFileSync(process.env.HKN_CAPTURE_DIR + "/cwd.txt", process.cwd()); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
     );
-    // Node by its absolute path: `bin` is the whole PATH.
+    // `bin` is the whole PATH: Node and the recorder by absolute path, and
+    // shell builtins only (no `dirname`).
     if (process.platform === "win32") {
-      writeFileSync(join(bin, "pi.cmd"), `@"${process.execPath}" "%~dp0\\record-argv.mjs" %*\r\n`);
+      writeFileSync(join(bin, "pi.cmd"), `@${batchWord(process.execPath)} ${batchWord(stub)} %*\r\n`);
     } else {
       const launcher = join(bin, "pi");
-      writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/record-argv.mjs" "$@"\n`);
+      writeFileSync(launcher, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(stub)} "$@"\n`);
       chmodSync(launcher, 0o755);
     }
     // Its stand-in alone: prepended to the host's PATH, a lookup that skips it

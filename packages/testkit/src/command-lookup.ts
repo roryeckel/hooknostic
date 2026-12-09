@@ -44,3 +44,21 @@ export function withCommandLookupIn(dir: string, env: NodeJS.ProcessEnv = proces
 export function stubCommandLookupIn(dir: string): void {
   for (const [name, value] of Object.entries(commandLookupIn(dir))) vi.stubEnv(name, value);
 }
+
+/**
+ * `value` as one word of a POSIX shell script, single-quoted so nothing in it
+ * expands. A stand-in runs with its own directory as the whole PATH, so its
+ * script names Node and any file by absolute path and otherwise uses shell
+ * builtins alone: `dirname` and the like are not there to find.
+ */
+export function shellWord(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * `value` as one double-quoted word of a Windows batch file, `%` doubled so
+ * nothing in it expands. A Windows path cannot hold a `"`.
+ */
+export function batchWord(value: string): string {
+  return `"${value.replaceAll("%", "%%")}"`;
+}
