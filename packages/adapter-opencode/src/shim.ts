@@ -238,14 +238,26 @@ export function createHooknosticHooks(
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     const application = planOpenCodeApplication(result);
+    // In-process: no stdout of our own, and a stray write corrupts the TUI's
+    // alternate screen mid-turn. console.error is the one channel that does not.
+    // Reported before anything is applied, as on v2, so a write that then
+    // fails (an internal error) does not hide what the hooks did wrong.
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== undefined) console.error(diagnostics);
 
     if (application.mutations?.args !== undefined) {
       // OpenCode reads the *original* args object after the callback, so the
       // replacement must mutate it in place (verified live on 1.18.18:
       // reassigning output.args is ignored, and the original call runs).
       // Anything that would stop the write, a hook having put other args in
-      // the slot included, is an internal error before anything is changed.
-      writeRewrite(handedArgs, () => output["args"], application.mutations.args);
+      // the slot or another input on the event included, is an internal error
+      // before anything is changed.
+      writeRewrite(
+        handedArgs,
+        () => output["args"],
+        application.mutations.args,
+        () => (event as { tool?: { input?: unknown } }).tool?.input,
+      );
     }
     if (application.mutations?.output !== undefined) {
       output["output"] = application.mutations.output;
@@ -265,10 +277,6 @@ export function createHooknosticHooks(
       if (Array.isArray(system)) system.push(...application.mutations.system);
       else output["system"] = [...application.mutations.system];
     }
-    // In-process: no stdout of our own, and a stray write corrupts the TUI's
-    // alternate screen mid-turn. console.error is the one channel that does not.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) console.error(diagnostics);
 
     await postPrompts(event, application);
     await showToast(application);

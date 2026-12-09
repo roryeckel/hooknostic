@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { HookEvent } from "@hooknostic/sdk";
 import {
   addContext,
   block,
@@ -167,7 +168,13 @@ describe("createHooknosticHooks", () => {
          * (`holder.args`) or the input the hooks now see (the accepted
          * rewrite), and block.
          */
-        later?: (holder: Record<string, unknown>, seen: unknown) => ReturnType<typeof block> | undefined;
+        later?: (
+          holder: Record<string, unknown>,
+          seen: unknown,
+          event: HookEvent,
+        ) => ReturnType<typeof block> | undefined;
+        /** A replacement returned by a hook that runs before the rewriting one. */
+        first?: unknown;
         /** Replaces the host's args slot before the call, such as with an accessor. */
         defineSlot?: (holder: Record<string, unknown>) => void;
         /** Run as soon as the callback settles, before anything else: undoes what `later` polluted. */
@@ -180,6 +187,15 @@ describe("createHooknosticHooks", () => {
         const plugin = definePlugin({
           name: "unwritable-rewrite",
           hooks: [
+            ...(options.first === undefined
+              ? []
+              : [
+                  hook("tool.before", {
+                    id: "first",
+                    capabilities: { "tool.before.input.replace": "required" },
+                    run: () => replaceInput(structuredClone(options.first)),
+                  }),
+                ]),
             hook("tool.before", {
               id: "rewrite",
               capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
@@ -194,6 +210,7 @@ describe("createHooknosticHooks", () => {
                 const effect = options.later?.(
                   (event.raw as { output: Record<string, unknown> }).output,
                   event.tool.input,
+                  event,
                 );
                 if (effect !== undefined) return effect;
                 return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
@@ -564,6 +581,47 @@ describe("createHooknosticHooks", () => {
       expect(
         reports.filter(internal("the tool input cannot be rewritten in place: a key is not a data property")),
       ).toHaveLength(1);
+    });
+
+    // A later hook that puts another input on the event, by assignment, makes
+    // the swap the threat model names: the write notices and writes nothing.
+    it("writes nothing when a later hook replaces the input the hooks hold", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (_holder, _seen, event) => {
+          (event as { tool: { input: unknown } }).tool.input = { command: "echo other" };
+          return undefined;
+        },
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(original);
+      expect(
+        reports.filter(internal("the hooks' tool input was replaced after the rewrite was accepted")),
+      ).toHaveLength(1);
+    });
+
+    // Host validation covers the top-level record only: the write deletes the
+    // args' own keys and defines the copy's, so a nested host value is
+    // dropped whole, never written into.
+    it("drops a nested host value whole, never writing into it", async () => {
+      const nested = { when: new Date(0), path: "original" };
+      const live = { command: "echo original", meta: nested };
+      const { outcome } = await drive({ command: "echo rewritten", meta: { path: "rewritten" } }, () => live);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten", meta: { path: "rewritten" } });
+      expect(live.meta).not.toBe(nested);
+      expect(nested).toEqual({ when: new Date(0), path: "original" });
+    });
+
+    // An earlier hook's refused rewrite is reported before the write is tried,
+    // so a write that then fails does not hide it.
+    it("reports an earlier refused rewrite as well as a failed write", async () => {
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, original, {
+        first: null,
+        later: (holder) => void (holder.args = { command: "echo swapped" }),
+      });
+      expect(outcome).toBe("ran");
+      expect(reports.filter((line) => line.startsWith("hooknostic HN401 [first]: "))).toHaveLength(1);
+      expect(reports.filter(internal("the tool input was replaced after the hooks were given it"))).toHaveLength(1);
     });
 
     // The slot is read once: the decoder clones the very args the write goes

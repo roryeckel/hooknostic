@@ -7648,10 +7648,11 @@ function validateOpenCodeRewrite(effect, input) {
   }
   return validateOpenCodeEffect(effect);
 }
-function writeRewrite(entry, readSlot, replacement) {
+function writeRewrite(entry, readSlot, replacement, readHooksInput) {
   const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
   const snapshot = clone2(replacement);
   const current = readSlot();
+  const held = readHooksInput();
   if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
   const names = ownKeys(snapshot);
   const descriptors = create(null);
@@ -7667,6 +7668,7 @@ function writeRewrite(entry, readSlot, replacement) {
     descriptors[names[index]] = descriptor;
   }
   if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (held !== replacement) throw new Error("the hooks' tool input was replaced after the rewrite was accepted");
   if (!isPlainRecord(entry)) throw new Error("the rewritten tool input could not be written in place");
   if (!isExtensible(entry)) throw unwritable("it takes no new keys, or a key cannot be removed");
   const old = ownKeys(entry);
@@ -8049,7 +8051,13 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (application.input !== void 0) writeRewrite(handedInput, () => native.input, application.input);
+    if (application.input !== void 0)
+      writeRewrite(
+        handedInput,
+        () => native.input,
+        application.input,
+        () => event.tool?.input
+      );
     if (application.content !== void 0 && native.result && typeof native.result === "object")
       native.result.content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

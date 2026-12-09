@@ -7754,10 +7754,11 @@ function validateOpenCodeRewrite(effect, input) {
   }
   return validateOpenCodeEffect(effect);
 }
-function writeRewrite(entry, readSlot, replacement) {
+function writeRewrite(entry, readSlot, replacement, readHooksInput) {
   const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
   const snapshot = clone2(replacement);
   const current = readSlot();
+  const held = readHooksInput();
   if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
   const names = ownKeys(snapshot);
   const descriptors = create(null);
@@ -7773,6 +7774,7 @@ function writeRewrite(entry, readSlot, replacement) {
     descriptors[names[index]] = descriptor;
   }
   if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (held !== replacement) throw new Error("the hooks' tool input was replaced after the rewrite was accepted");
   if (!isPlainRecord(entry)) throw new Error("the rewritten tool input could not be written in place");
   if (!isExtensible(entry)) throw unwritable("it takes no new keys, or a key cannot be removed");
   const old = ownKeys(entry);
@@ -8031,8 +8033,15 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planOpenCodeApplication(result);
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
     if (application.mutations?.args !== void 0) {
-      writeRewrite(handedArgs, () => output["args"], application.mutations.args);
+      writeRewrite(
+        handedArgs,
+        () => output["args"],
+        application.mutations.args,
+        () => event.tool?.input
+      );
     }
     if (application.mutations?.output !== void 0) {
       output["output"] = application.mutations.output;
@@ -8047,8 +8056,6 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       if (Array.isArray(system)) system.push(...application.mutations.system);
       else output["system"] = [...application.mutations.system];
     }
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) console.error(diagnostics);
     await postPrompts(event, application);
     await showToast(application);
     await replyPermission(event, native, application);
