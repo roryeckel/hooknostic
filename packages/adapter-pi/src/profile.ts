@@ -57,6 +57,20 @@ const piCompletionEdgesValidation = {
   what: "The nine-run RPC completion probe repeated on Windows: every branch tip kept its stopReason, the successful retry still settled once, and the reopened session appended its reply. agent_settled now also carries aborted, true only after in-flight cancellation.",
 };
 
+/**
+ * probe-abort-prevent: a turn.stop hook preventing the first stop, against runs
+ * that did not complete. `signal` names what the shim reads on that line.
+ */
+function piAbortPreventValidation(version: string, signal: string) {
+  return {
+    version,
+    date: "2026-12-09",
+    method: "live-probe" as const,
+    artifact: ".capture/pi/README.md",
+    what: `probe-abort-prevent on Windows, with a turn.stop hook preventing the first stop: an RPC abort during a model request and during a tool, a TUI Esc, an HTTP 400, a 503 retry cancelled in its backoff, and 503 retries exhausted each made pi start another run until the shim withheld prevention for ${signal}. Then none continued, each still dispatched turn.stop once, and a completed run still continued`,
+  };
+}
+
 // The capability matrix both profiles rate, with rationales citing the build
 // and fixture directory each profile's evidence comes from. `overrides`
 // replaces a cell whose rationale differs on that line.
@@ -124,7 +138,7 @@ function piMatrix(
     },
     "turn.stop.prevent": {
       level: "emulated",
-      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version})`,
+      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). It is withheld when the settled branch ends in an assistant message that stopped on aborted or error, where pi would restart a run the user cancelled or a request that failed (verified by effect on ${version}); turn.stop is still observed`,
     },
     "session.end.observe": {
       level: "emulated",
@@ -183,6 +197,10 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: [
         piLegacyFeatureValidation,
         piLegacyCompletionEdgesValidation,
+        piAbortPreventValidation(
+          piLegacyFeatureValidation.version,
+          "a settled branch ending in an assistant message stopped on aborted or error (0.84.4's agent_settled has no aborted field, and an abort during a tool ends on error)",
+        ),
         {
           version: "0.84.4",
           date: "2026-09-27",
@@ -247,6 +265,12 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: [
         piFeatureValidation,
         piCompletionEdgesValidation,
+        ...[piFeatureValidation.version, "1.8.0"].map((version) =>
+          piAbortPreventValidation(
+            version,
+            "agent_settled.aborted or a settled branch ending in an assistant message stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false)",
+          ),
+        ),
         // scheduled-playback:begin
         {
           version: "1.8.0",
@@ -350,7 +374,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       "turn.stop.prevent": {
         level: "emulated",
         rationale:
-          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. It is withheld when agent_settled.aborted is true or the settled branch ends in an assistant message that stopped on aborted or error (an abort, a failed request, exhausted retries, or a retry cancelled in its backoff, which settles with aborted false), where pi would restart the run (verified by effect on 1.3.0 and 1.8.0); turn.stop is still observed",
       },
     }),
   },

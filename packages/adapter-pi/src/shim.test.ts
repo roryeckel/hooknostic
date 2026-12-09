@@ -624,6 +624,86 @@ describe("createHooknosticExtension", () => {
     );
   });
 
+  describe("preventStop after a run that did not complete", () => {
+    /** A turn.stop hook that always prevents, and the settles it saw. */
+    function preventing() {
+      const seen: unknown[] = [];
+      const extension = createHooknosticExtension(
+        pluginWith([
+          hook("turn.stop", {
+            id: "p",
+            capabilities: { "turn.stop.prevent": "required" },
+            async run(event) {
+              seen.push(event.raw);
+              return { kind: "preventStop" as const, reason: "keep going" };
+            },
+          }),
+        ]),
+        { ...INVOCATION, capabilities: LEVELS },
+      );
+      const pi = fakePi();
+      extension(pi);
+      return { pi, seen };
+    }
+
+    /** A captured agent_settled, fired with the branch its session held. */
+    async function settle(pi: ReturnType<typeof fakePi>, dir: string, fixture: string) {
+      const input = loadFixture<PiNativeEvent>("pi", dir, `${fixture}.input.json`);
+      const { branch } = loadFixture<PiEnrichment>("pi", dir, `${fixture}.enrichment.json`);
+      await fire(pi, "agent_settled", input.event, {
+        ...input.ctx,
+        sessionManager: { getBranch: () => branch },
+      } as unknown as PiNativeEvent["ctx"]);
+    }
+
+    // Captured by effect: without this, pi started another run after each of
+    // these outcomes (.capture/pi/README.md, on 0.84.4, 1.3.0 and 1.8.0). A
+    // tool aborted mid-run settles like the error fixtures on 0.84.4 and
+    // 1.3.0, and with aborted at the tip on 1.8.0.
+    it.each([
+      { dir: piHarness.fixtureDir, fixture: "agent-settled-aborted", why: "aborted in flight (aborted: true)" },
+      { dir: piHarness.fixtureDir, fixture: "agent-settled-error", why: "a failed request (error at the tip)" },
+      {
+        dir: piHarness.fixtureDir,
+        fixture: "agent-settled-retry-aborted",
+        why: "a retry cancelled in its backoff (aborted: false, error at the tip)",
+      },
+      { dir: "0.84", fixture: "agent-settled-aborted", why: "a 0.84.4 abort (no flag, aborted at the tip)" },
+      { dir: "0.84", fixture: "agent-settled-error", why: "a 0.84.4 failed request (no flag, error at the tip)" },
+    ])("still dispatches turn.stop but posts nothing after $why", async ({ dir, fixture }) => {
+      const { pi, seen } = preventing();
+      await settle(pi, dir, fixture);
+      expect(seen).toHaveLength(1);
+      expect(pi.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(["agent-settled-with-message", "agent-settled-retry", "agent-settled-resumed"])(
+      "still prevents after a completed run: %s",
+      async (fixture) => {
+        const { pi } = preventing();
+        await settle(pi, piHarness.fixtureDir, fixture);
+        expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("lets the aborted flag decide when the branch cannot be read", async () => {
+      const unreadable = {
+        cwd: "C:/project",
+        sessionManager: {
+          getBranch: () => {
+            throw new Error("stale ctx");
+          },
+        },
+      } as unknown as PiNativeEvent["ctx"];
+      const aborted = preventing();
+      await fire(aborted.pi, "agent_settled", { type: "agent_settled", aborted: true }, unreadable);
+      expect(aborted.pi.sendMessage).not.toHaveBeenCalled();
+      const completed = preventing();
+      await fire(completed.pi, "agent_settled", { type: "agent_settled", aborted: false }, unreadable);
+      expect(completed.pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("session.start notify", () => {
     function noticePlugin() {
       return pluginWith([

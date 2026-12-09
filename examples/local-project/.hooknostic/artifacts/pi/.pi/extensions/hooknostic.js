@@ -7650,6 +7650,12 @@ function finalAssistant(branch) {
     ...typeof entry["id"] === "string" ? { turnId: entry["id"] } : {}
   };
 }
+function piSettledWithoutCompletion(event, branch) {
+  if (record2(event)["aborted"] === true) return true;
+  if (!Array.isArray(branch)) return false;
+  const message = record2(record2(branch.filter((value) => record2(value)["type"] === "message").at(-1))["message"]);
+  return message["role"] === "assistant" && (message["stopReason"] === "aborted" || message["stopReason"] === "error");
+}
 function snapshotPiValue(input, label) {
   try {
     return structuredClone(input);
@@ -7820,6 +7826,13 @@ function registeredToolSource(pi, name) {
   const registered = tools.find((tool) => isPlainRecord(tool) && tool["name"] === name);
   return isPlainRecord(registered) ? registered["sourceInfo"] : void 0;
 }
+function settledBranch(ctx) {
+  try {
+    return ctx?.sessionManager?.getBranch?.();
+  } catch {
+    return void 0;
+  }
+}
 function isMutablePlainRecord(value) {
   return isPlainRecord(value) && Object.isExtensible(value) && Reflect.ownKeys(value).every((key) => Object.getOwnPropertyDescriptor(value, key)?.configurable === true);
 }
@@ -7925,12 +7938,8 @@ function createHooknosticExtension(plugin, options) {
         };
         const enrichment = {};
         if (name === "agent_settled" && readsTurnFields) {
-          try {
-            const manager = ctx?.sessionManager;
-            const branch = manager?.getBranch?.();
-            if (branch !== void 0) enrichment.branch = branch;
-          } catch {
-          }
+          const branch = settledBranch(ctx);
+          if (branch !== void 0) enrichment.branch = branch;
         }
         const toolName = event.toolName;
         if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
@@ -7951,7 +7960,7 @@ function createHooknosticExtension(plugin, options) {
           }
         }
       }
-      if (name === "agent_settled" && application.sendMessage !== void 0) {
+      if (name === "agent_settled" && application.sendMessage !== void 0 && !piSettledWithoutCompletion(event, settledBranch(ctx))) {
         for (const message of application.sendMessage) {
           try {
             pi.sendMessage?.(

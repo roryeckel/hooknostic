@@ -70,6 +70,25 @@ function finalAssistant(branch: unknown): { lastMessage?: string; turnId?: strin
 }
 
 /**
+ * Whether a settled run ended without completing, so that preventing its stop
+ * would restart work the user cancelled or pi gave up on. `aborted` marks a
+ * cancellation on 1.x; the branch's final message marks the rest: an
+ * assistant message that stopped on `aborted` (0.84.4 aborts, which carry no
+ * flag) or `error`. An `error` tip ends a failed request, exhausted retries,
+ * a retry the user cancelled during its backoff (settled with aborted false),
+ * and, on 0.84.4 and 1.3.0, a run aborted while a tool executed. Captured:
+ * fixtures/pi/{0.84,1.3}/agent-settled-{aborted,error,retry-aborted}, and by
+ * effect in .capture/pi/README.md. A branch that cannot be read leaves the
+ * flag alone to decide.
+ */
+export function piSettledWithoutCompletion(event: unknown, branch: unknown): boolean {
+  if (record(event)["aborted"] === true) return true;
+  if (!Array.isArray(branch)) return false;
+  const message = record(record(branch.filter((value) => record(value)["type"] === "message").at(-1))["message"]);
+  return message["role"] === "assistant" && (message["stopReason"] === "aborted" || message["stopReason"] === "error");
+}
+
+/**
  * pi executes the *live* `event.input` object after the handler returns (0.84.4
  * type docs: "Mutate it in place… No re-validation is performed"). Handlers
  * must receive an isolated snapshot so direct mutations cannot bypass the

@@ -251,6 +251,79 @@ Each build's ignored `captured-session-start/<version>/` holds
 `summary.json` (per-start verdicts, every start event, RPC UI requests, and
 nonces per model request) and the TUI screens.
 
+## Prevention after an incomplete run (0.84.4, 1.3.0, 1.8.0, Windows, 2026-12-09)
+
+Question: when a `turn.stop` hook prevents the stop, does the generated
+extension restart a run the user cancelled or one that failed?
+`probe-abort-prevent.mjs` builds the generated extension with Pi playback's
+hook in `prevent-stop-once` mode (the first `turn.stop` of a session returns
+`preventStop`). It loads the extension as project delivery, beside the passive
+tee and an `hkn_wait` tool that returns only when pi aborts it. It then drives
+pi against a loopback chat server and waits 8 s after the first
+`agent_settled`. Every case ran in a disposable home, agent directory, and
+project, with no inherited `PI_*` variable. Each build was a scratch install,
+started from its own `bin.pi` entry (`isolated-pi.mjs`). No model provider was
+contacted.
+
+| Case | First run | `agent_settled.aborted` (1.x) | Final message | Before the fix | After the fix |
+|---|---|---|---|---|---|
+| `control` | answered | false | `stop` | 2 model requests, 2 `agent_start` | unchanged |
+| `rpc-abort` | RPC `abort` while the request is held | true | `aborted` | 2 requests: pi restarted the cancelled run | 1 request |
+| `tui-esc` | Esc in the TUI (ConPTY) while the request is held | true | `aborted` | 2 requests | 1 request |
+| `rpc-abort-tool` | the model calls `hkn_wait`; RPC `abort` while it runs | true | `error` (0.84.4, 1.3.0), `aborted` (1.8.0), after a failed tool result | 2 requests | 1 request |
+| `rpc-error` | HTTP 400, not retried | false | `error` | 2 requests | 1 request |
+| `rpc-retry-abort` | HTTP 503, then `abort_retry` in the backoff | false | `error` | 2 requests | 1 request |
+| `rpc-retry-exhausted` | HTTP 503 on the attempt and its one retry | false | `error` | 3 requests | 2 requests (the attempt and the retry) |
+
+The three builds behaved alike, apart from three differences:
+
+- 0.84.4's `agent_settled` carries no `aborted` field.
+- 0.84.4 fires no `before_agent_start` for the continuation; 1.x fires one with
+  `messageType: "custom"`.
+- A tool abort ends on an `error` assistant message on 0.84.4 and 1.3.0, but on
+  an `aborted` one on 1.8.0.
+
+`turn.stop` was dispatched once per settle in every case, before and after the
+fix. In `control`, the continuation's `agent_start` arrived 0 to 4 ms after
+the first settle.
+
+- **The flag alone is not enough.** Failed, cancelled, and exhausted retries
+  settle with `aborted: false` and an `error` message at the tip, and 0.84.4
+  has no flag at all. Even an abort during a tool shows on 0.84.4 only as that
+  `error` tip. A failed request is no more a reason to continue than an abort:
+  the continuation would replay it on the user's behalf.
+- `agent_settled` still carries only `aborted` in 1.8.0. `agent_before_settle`
+  has `outcome: "completed" | "aborted" | "error"` in the 1.3.0 and 1.8.0
+  types; that is schema-derived only, and the adapter does not subscribe to it.
+- Once the TUI is killed, node-pty's console-list helper can print
+  "AttachConsole failed". The record has already been written by then.
+
+Consequence: the shim withholds preventStop's `sendMessage` when
+`agent_settled.aborted` is true or when the settled branch ends in an assistant
+message whose `stopReason` is `aborted` or `error`
+(`piSettledWithoutCompletion`, `packages/adapter-pi/src/decode.ts`). The other
+`stopReason`s in these runs were `stop` and, mid-run, `toolUse`.
+
+`turn.stop` is still dispatched for those runs, observe-only:
+
+- pi's `turn.stop` is `agent_settled`, the end of a run however it ended.
+- Observers such as logging, cleanup, and notification hooks need that end.
+- The completion fields already decline an unsuccessful tip.
+
+Narrowing which runs `turn.stop` covers changes the semantic model, so it is
+left to an ADR. Prevention after a completed run is unchanged. Pi playback
+repeats the six RPC cases on every lane, with a 3 s watch.
+
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT`, `HKN_PI_BINARY`, and `HKN_PI_EXPECTED_VERSION`
+naming a scratch build:
+
+```sh
+node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs [case]
+```
+
+Records go to the ignored `captured-abort-prevent/<version>/<case>.json`.
+
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 
 All "verified by effect" claims below were observed as changes in model

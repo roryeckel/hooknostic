@@ -7,7 +7,7 @@ import { hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { type PiApplication, planPiApplication } from "./apply.js";
 import type { PiEnrichment, PiNativeEvent } from "./decode.js";
-import { decodePi, PiDecodeError } from "./decode.js";
+import { decodePi, PiDecodeError, piSettledWithoutCompletion } from "./decode.js";
 import { PI_MCP_PREFIX, piFileCodec, piShellCodec } from "./toolmap.js";
 import { isPlainRecord, validatePiEffect } from "./validate.js";
 
@@ -49,6 +49,19 @@ function registeredToolSource(pi: PiExtensionApi, name: string): unknown {
   if (!Array.isArray(tools)) return undefined;
   const registered: unknown = tools.find((tool) => isPlainRecord(tool) && tool["name"] === name);
   return isPlainRecord(registered) ? registered["sourceInfo"] : undefined;
+}
+
+/**
+ * The settled session's branch, from ctx.sessionManager.getBranch(), or
+ * undefined when ctx cannot give it: ctx is the host's live object and may be
+ * stale (.capture/pi/README.md), so it is read here, never cached.
+ */
+function settledBranch(ctx: unknown): unknown {
+  try {
+    return (ctx as { sessionManager?: { getBranch?: () => unknown } } | undefined)?.sessionManager?.getBranch?.();
+  } catch {
+    return undefined;
+  }
 }
 
 /** The subscription set returned by `createHooknosticExtension`. */
@@ -224,13 +237,9 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
           };
           const enrichment: PiEnrichment = {};
           if (name === "agent_settled" && readsTurnFields) {
-            try {
-              const manager = (ctx as { sessionManager?: { getBranch?: () => unknown } } | undefined)?.sessionManager;
-              const branch = manager?.getBranch?.();
-              if (branch !== undefined) enrichment.branch = branch;
-            } catch {
-              // An unavailable native read leaves optional fields absent; the hook still runs.
-            }
+            // An unavailable native read leaves optional fields absent; the hook still runs.
+            const branch = settledBranch(ctx);
+            if (branch !== undefined) enrichment.branch = branch;
           }
           // Whose `details` an MCP-named result carries: pi's MCP extension, or
           // another extension under the same kind of name (.capture/pi-mcp).
@@ -269,7 +278,15 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         // preventStop posts back into the session after the settled run.
         // Verified by effect (.capture/pi): sendMessage({triggerTurn: true})
         // starts another turn. A missing sendMessage is a silent no-op.
-        if (name === "agent_settled" && application.sendMessage !== undefined) {
+        // Never after a run that did not complete: that turn would restart
+        // work the user cancelled or a request that failed, as it did by
+        // effect on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md). The hooks
+        // still observe the stop; only the prevention is withheld.
+        if (
+          name === "agent_settled" &&
+          application.sendMessage !== undefined &&
+          !piSettledWithoutCompletion(event, settledBranch(ctx))
+        ) {
           for (const message of application.sendMessage) {
             try {
               pi.sendMessage?.(
