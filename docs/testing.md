@@ -82,14 +82,19 @@ output, and the replaced marker must surface nowhere. If upstream starts
 honouring the field, the watch fails and the rating is revisited.
 
 Codex's `tool.before.requestApproval` is rated `unsupported` too (live-probed
-on 0.148.0 and 0.174.0, in `codex exec` and the interactive TUI: the engine
-rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
+on 0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI: the
+engine rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
 `.capture/codex-hook-ask`). The generated artifact no longer emits `ask`, so
 the `tool-before-approval` drive runs on Codex's loopback lane with a raw
 native PreToolUse hook beside the artifact that answers with the adapter's
 `ask` wire. Codex must report that hook `Failed`, the artifact's own hook
-`Completed`, and the call must run. If upstream starts honouring `ask`, the
-watch fails and the rating is revisited.
+`Completed`, and the call must run. The watch is headless: it runs `codex exec`,
+overriding the lane's `approval_policy = "never"` with `"on-request"`, a
+policy under which Codex can ask, and asserts the override took. It fails if
+the hook engine stops rejecting `ask`, or if the call no longer runs
+unprompted under that policy. A change that honours `ask` only in the
+interactive TUI would leave it green; that surface is covered only by rerunning
+the manual `.capture/codex-hook-ask` drive with `--surface tui`.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires

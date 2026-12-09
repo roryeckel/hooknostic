@@ -893,6 +893,8 @@ async function runCodexPlaybackDrive(
             `mcp_servers.hooknostic_fixture.args=[${tomlLiteral(options.mcpServerPath)}]`,
           ]
         : []),
+      // Last, so a drive's own `-c` overrides the defaults above.
+      ...(options.extraArgs ?? []),
     ],
     {
       cwd: options.harnessCwd ?? build.artifactDir,
@@ -4356,12 +4358,15 @@ scenarioDrive(
 //
 // Codex rates the cell unsupported: its hook engine rejects
 // permissionDecision "ask" and the call runs unprompted (live-probed on
-// 0.148.0 and 0.174.0, exec and TUI, .capture/codex-hook-ask). The generated
-// artifact never emits `ask` there (the effect is gated, HN401), so the watch
-// cannot ride on it: a raw native hook beside the artifact answers the call
-// with the adapter's own `ask` wire (pre-tool-ask.output.json). The call must
-// still run and Codex must report that hook Failed. If upstream starts
-// honouring `ask`, this fails and the rating is revisited with a new capture.
+// 0.148.0, 0.174.0 and 0.175.0, exec and TUI, .capture/codex-hook-ask). The
+// generated artifact never emits `ask` there (the effect is gated, HN401), so
+// the watch cannot ride on it: a raw native hook beside the artifact answers
+// the call with the adapter's own `ask` wire (pre-tool-ask.output.json). The
+// call must still run and Codex must report that hook Failed. The drive is
+// headless (`codex exec`) but runs under approval_policy "on-request", a
+// policy under which Codex can ask, not the lane's "never". It notices an
+// engine that stops rejecting `ask`; a change confined to the interactive TUI
+// is the manual .capture/codex-hook-ask drive's to find.
 async function codexAskWatch(): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-askwatch-codex-"));
   tempDirs.push(dir);
@@ -4412,11 +4417,15 @@ if (JSON.stringify(input.tool_input ?? {}).includes(${JSON.stringify(marker)})) 
       },
       { kind: "text" },
     ],
+    // A later `-c` overrides the drive's approval_policy="never"; the header
+    // assertion below proves the override took.
+    extraArgs: ["-c", 'approval_policy="on-request"'],
     capture: (raw) => {
       output = `${raw.stdout}\n${raw.stderr}`;
     },
     verify: async () => {},
   });
+  expect(output, "the watch must run under a policy that can prompt").toMatch(/^approval: on-request\s*$/m);
   expect(await readFile(answered, "utf8").catch(() => ""), "the raw ask hook never answered the call").toContain(
     "Bash",
   );

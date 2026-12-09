@@ -119,13 +119,15 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   },
   {
     id: "tool-before-approval",
-    title: "asking for approval surfaces the harness's native interactive prompt",
+    title:
+      "asking for approval surfaces the harness's native interactive prompt (or stays rejected where explicitly unsupported)",
     covers: ["tool.before.requestApproval"],
     driver: "pty-approval",
-    // Live-probed on 0.148.0 and 0.174.0, exec and TUI (.capture/codex-hook-ask):
-    // Codex's hook engine rejects permissionDecision "ask" (the hook run
-    // fails, no prompt, the call runs), so the cell is unsupported. Its lane is
-    // an inverted watch over the native `ask` wire, which needs no terminal.
+    // Live-probed on 0.148.0, 0.174.0 and 0.175.0, exec and TUI
+    // (.capture/codex-hook-ask): Codex's hook engine rejects permissionDecision
+    // "ask" (the hook run fails, no prompt, the call runs), so the cell is
+    // unsupported. Its lane is a headless inverted watch over the native `ask`
+    // wire under approval_policy "on-request"; a TUI-only change is outside it.
     driverByHarness: { codex: "loopback" },
     inconclusiveByHarness: {
       copilot:

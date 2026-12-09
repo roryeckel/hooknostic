@@ -124,8 +124,9 @@ A successful run is a **live-probe** for only the installed version and harness:
 - for Claude, a `requestApproval` surfaces the native approval prompt and an
   approved command executes (pty lane);
 - for Codex, a native `permissionDecision: "ask"` from a PreToolUse hook is
-  still rejected: the hook is reported `Failed` and the call runs unprompted
-  (an inverted watch, `.capture/codex-hook-ask`);
+  still rejected in `codex exec` under `approval_policy = "on-request"`: the
+  hook is reported `Failed` and the call runs unprompted (an inverted watch;
+  the interactive TUI is covered only by `.capture/codex-hook-ask`);
 - a blocked continuation surfaces its reason to the model, which decides
   whether to stop;
 - a spawned subagent dispatches `agent.start`/`agent.stop` (Claude `Agent`,
