@@ -196,9 +196,10 @@ auto-merge requests that could later merge a contributor's additional code.
 
 The coordinator runs trusted code from the workflow run's commit, with
 `HARNESS_WATCH_PAT` (Contents RW + Pull requests RW). Candidate PR content is
-read as text and never executed. Artifact reads use the job's `GITHUB_TOKEN`
-with Actions read permission; the PAT needs no additional permissions. It
-processes the detected lanes serially:
+read as text and never executed. Artifact reads and job re-runs use the job's
+`GITHUB_TOKEN` (`WATCH_JOB_TOKEN`), with Actions write and Checks read
+permission; the PAT needs no additional permissions. It processes the detected
+lanes serially:
 
 1. Require this run's matching successful playback outcome. For non-patch
    jumps or forced drift, require a matching `clean` drift artifact with exit
@@ -220,15 +221,27 @@ processes the detected lanes serially:
    allowed to skip. An empty or partially registered check set keeps polling;
    GitHub must also report the PR ready to merge. Keep strict branch
    protection enabled.
+
+   A cancelled required job holds the PR, with one exception: a job GitHub
+   cancelled because no hosted runner took it. Such a job ran no steps on no
+   runner, and carries GitHub's failure annotation "The job was not acquired
+   by Runner of type hosted even after multiple attempts". Once its workflow
+   run has finished, the coordinator re-runs it and starts the wait over.
+   This happens once per lane. A second such cancellation, any other
+   cancellation, or a failed check beside it still holds the PR. Each re-run
+   is listed in the step summary.
 4. Re-read the PR, base, and content immediately before merging, and squash
    only the checked head SHA. A concurrent contributor push holds the PR;
    a moving base triggers another freshness check. GitHub remains the final
    authority on branch protection. A conflict, refusal, or timeout leaves the
    PR open, with the reason in the job log and step summary.
 
-Each lane polls at most 40 times, 15 seconds apart, with at most three branch
-updates; the job has a 60-minute ceiling for
-the batch. Held lanes do not prevent other eligible lanes from being checked.
+Each lane polls at most 100 times, 15 seconds apart, with at most three branch
+updates; re-running a job no runner took starts another 100. These 25 minutes
+outlast GitHub's own wait for a hosted runner: it cancelled such jobs 15 to 19
+minutes after they queued (2026-11-30 and 2026-12-07). The job has a
+180-minute ceiling for the batch, so a slow lane does not cut off the lanes
+after it. Held lanes do not prevent other eligible lanes from being checked.
 The next scheduled run can retry a still-open matching PR even when record
 creation skipped it as already present, using the original recorder artifact.
 Missing or expired recorder evidence requires manual review, including PRs

@@ -379,7 +379,17 @@ describe("harness-watch workflow structure", () => {
     expect(evidence).toContain("name: watch-record-${{ matrix.harness }}-${{ matrix.latest }}");
     expect(evidence).toContain("retention-days: 90");
     const merge = jobSource("automerge");
-    expect(merge).toContain("actions: read");
-    expect(merge).toContain("WATCH_EVIDENCE_TOKEN: ${{ github.token }}");
+    expect(merge).toContain("actions: write");
+    expect(merge).toContain("WATCH_JOB_TOKEN: ${{ github.token }}");
+  });
+
+  it("lets the job token re-run a required job no runner took, and read why", () => {
+    const merge = jobSource("automerge");
+    const permissions = merge.match(/^ {4}permissions:\r?\n((?: {6}.*\r?\n)+)/m)?.[1];
+    expect(permissions?.split(/\r?\n/).filter((line) => /^ {6}[a-z-]+:/.test(line))).toEqual([
+      "      contents: read",
+      "      actions: write",
+      "      checks: read",
+    ]);
   });
 });
