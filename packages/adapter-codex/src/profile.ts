@@ -285,6 +285,35 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "pre-tool-workdir and post-tool-workdir: tool-event cwd is the call's workdir (...\\project\\sub) while the session's events " +
             "report ...\\project; a PermissionRequest for such a call also reported the workdir (.capture/codex-tool-cwd).",
         },
+        {
+          version: "0.174.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd",
+          what:
+            "An exec_command carrying an apply_patch heredoc, which Codex intercepts and applies itself, reached PreToolUse only as the " +
+            "outer Bash call (the heredoc in tool_input.command) and dispatched no PostToolUse at all; the patch was applied.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what:
+            "pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches " +
+            "PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's " +
+            "directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call " +
+            "carries none of these fields.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-hook-ask",
+          what:
+            'The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse ' +
+            'hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
+        },
       ],
       notes: [
         "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
@@ -356,7 +385,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
         rationale:
           "tool-path coverage, not a security boundary: hosted tools (e.g. web_search) bypass hooks and write_stdin does not re-trigger PreToolUse. " +
           "Under Code Mode (tool_mode code_mode_only, which the gpt-5.6 catalog models carry) the model's exec script never reaches a hook; " +
-          "each tool call the script makes does, one by one (observed on 0.156.1, .capture/codex-code-mode).",
+          "each tool call the script makes does, one by one (observed on 0.156.1, .capture/codex-code-mode). An apply_patch heredoc run " +
+          "through the shell, which Codex intercepts and applies itself, reached PreToolUse only as that shell call on 0.174.0, and " +
+          "also as apply_patch on 0.175.0 (.capture/codex-tool-cwd).",
       },
       "tool.before.block": {
         level: "exact",
@@ -375,7 +406,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
         rationale:
           'the hook engine rejects permissionDecision "ask": the hook run is marked failed ("PreToolUse hook returned ' +
           'unsupported permissionDecision:ask"), no approval prompt appears, and the tool call runs as if the hook had ' +
-          "not answered. Observed by effect on 0.148.0 and 0.174.0, in codex exec and the interactive TUI " +
+          "not answered. Observed by effect on 0.148.0, 0.174.0 and 0.175.0, in codex exec and the interactive TUI " +
           "(.capture/codex-hook-ask), and pinned by upstream codex-rs unsupported_permission_decision_fails_open. Use " +
           "block where a call must not run unreviewed.",
       },
@@ -386,7 +417,12 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
       },
       "tool.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
 
-      "tool.after.observe": { level: "exact" },
+      "tool.after.observe": {
+        level: "exact",
+        rationale:
+          "An apply_patch heredoc run through the shell, which Codex intercepts and applies itself, dispatched no PostToolUse on " +
+          "0.174.0; 0.175.0 dispatches it as apply_patch, not as the shell call (.capture/codex-tool-cwd).",
+      },
       // The output parser strictly rejects updatedMCPToolOutput from a
       // PostToolUse hook (fails open, run status Failed; captured live on
       // 0.151.0 and pinned by upstream's own

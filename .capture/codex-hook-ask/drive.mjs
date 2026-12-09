@@ -4,7 +4,7 @@
 // call that writes a marker file, and a project PreToolUse hook answers it.
 //
 //   node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-//     --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [variant...]
+//     --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [--call shell|patch] [variant...]
 //   variant: ask | deny | none | native   (default: all four)
 //
 //   ask    -- hookSpecificOutput.permissionDecision "ask" + a reason (the question)
@@ -57,7 +57,11 @@ const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", shell: isCm
 const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", shell: isCmd });
 const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/codex-hook-ask/captured")), VERSION);
 const SURFACE = option("--surface") ?? "all";
-const flagValues = new Set([option("--bin"), option("--out"), option("--surface")]);
+// `shell` (default): a node command writing the marker. `patch`: the same
+// exec_command carrying an `apply_patch <<'EOF'` heredoc that adds the marker,
+// which Codex intercepts and runs as a nested apply_patch (.capture/codex-tool-cwd).
+const CALL = option("--call") ?? "shell";
+const flagValues = new Set([option("--bin"), option("--out"), option("--surface"), option("--call")]);
 const VARIANTS = argv.filter((arg) => !arg.startsWith("--") && !flagValues.has(arg));
 const NONCE = randomBytes(4).toString("hex");
 const MARKER = "hkn-ask-marker.txt";
@@ -184,7 +188,10 @@ async function discover() {
  * how a model makes Codex prompt under on-request.
  */
 function script(found, scratch, variant) {
-  const command = `node -e "require('node:fs').writeFileSync('${MARKER}', process.cwd())"`;
+  const command =
+    CALL === "patch"
+      ? `apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ${MARKER}\n+hkn-patched\n*** End Patch\nEOF\n`
+      : `node -e "require('node:fs').writeFileSync('${MARKER}', process.cwd())"`;
   const args = { [found.commandKey]: found.shell.name === "shell" ? ["node", "-e", `require('node:fs').writeFileSync('${MARKER}', process.cwd())`] : command };
   if (found.workdirKey !== undefined) args[found.workdirKey] = join(scratch.project, "sub");
   if (variant === "native") {
@@ -410,9 +417,10 @@ const found = await discover();
 writeFileSync(join(OUT, "discovery.json"), JSON.stringify(found, null, 2) + "\n");
 console.log(`[${VERSION}] shell tool ${found.shell.name} {${found.commandKey}${found.workdirKey ? `, ${found.workdirKey}` : ""}}`);
 const variants = VARIANTS.length > 0 ? VARIANTS : ["ask", "deny", "none", "native"];
+const suffix = CALL === "shell" ? "" : `-${CALL}`;
 for (const variant of variants) {
-  if ((SURFACE === "exec" || SURFACE === "all") && variant !== "native") save(`exec-${variant}`, await execSurface(found, variant));
-  if (SURFACE === "tui" || SURFACE === "all") save(`tui-${variant}`, await tuiSurface(found, variant));
+  if ((SURFACE === "exec" || SURFACE === "all") && variant !== "native") save(`exec-${variant}${suffix}`, await execSurface(found, variant));
+  if (SURFACE === "tui" || SURFACE === "all") save(`tui-${variant}${suffix}`, await tuiSurface(found, variant));
 }
 // node-pty's ConPTY agent can keep the event loop alive after every child exits.
 process.exit(0);

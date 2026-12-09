@@ -8039,8 +8039,9 @@ function decodeCodex(nativeEvent, invocation) {
     session: {
       ...typeof payload.session_id === "string" ? { id: payload.session_id } : {},
       // As reported. From 0.166.0 a tool event's `cwd` is the call's working
-      // directory, not the session's (.capture/codex-tool-cwd); the payload
-      // carries no second field to tell them apart. Open decision, not a guess.
+      // directory, not the session's (.capture/codex-tool-cwd). Only 0.175.0's
+      // intercepted apply_patch also states the session's (`workspace_cwd`),
+      // and its paths resolve against `cwd`. Open decision, kept in `raw`.
       cwd: payload.cwd
     },
     correlation: {

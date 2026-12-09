@@ -11,7 +11,8 @@ observed on Codex; the one in `.capture/harness-playback` is Claude's.
 
 **Live-probed against codex-cli 0.148.0 (the reference build) and 0.174.0 on
 Windows, 2026-12-08, over the loopback playback model.** 0.165.0 and 0.166.0
-ran the headless half too. Every build was a scratch `npm install --prefix`
+ran the headless half too, and 0.175.0 (published the same day) the headless
+half plus the TUI `ask` and `native` runs. Every build was a scratch `npm install --prefix`
 install, run directly from its `codex.exe`. No model credits were spent.
 
 ## Method
@@ -68,9 +69,14 @@ summaries, with the account name redacted):
 | `none` | exec, TUI | yes | no | `Completed` |
 | `native` | TUI | no (declined) | **yes**: "Would you like to run the following command?" / "› 1. Yes, proceed (y)" | `Completed`; a `PermissionRequest` hook fired |
 
-0.165.0 and 0.166.0 gave the exec rows above unchanged. The `ask` reason never
+0.165.0 and 0.166.0 gave the exec rows above unchanged, and 0.175.0 gave the
+exec rows and the TUI `ask` and `native` rows unchanged (its TUI drew 0.174.0's
+wording). The `ask` reason never
 reached the model or either output stream; with `ask` the turn continued
 exactly as with `none`.
+
+The drive's `--call patch` option belongs to `.capture/codex-tool-cwd`; it does
+not change this probe.
 
 Upstream source agrees at every tag checked (`rust-v0.148.0`, `0.165.0`,
 `0.166.0`, `0.174.0`): `codex-rs/hooks/src/engine/output_parser.rs` maps

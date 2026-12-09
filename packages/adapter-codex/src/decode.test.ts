@@ -25,6 +25,8 @@ const CASES = [
   "post-tool-code-mode",
   "pre-tool-workdir",
   "post-tool-workdir",
+  "pre-tool-apply-patch-intercepted",
+  "post-tool-apply-patch-intercepted",
   "permission-request",
   "subagent-start",
   "subagent-stop",
@@ -112,6 +114,27 @@ describe("shell argument normalization", () => {
       command: "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
       commandKey: "command",
     });
+  });
+
+  it("keeps 0.175.0's intercepted-patch fields in raw only, pending the same decision", () => {
+    // 0.175.0 adds workspace_cwd (the session's directory) and
+    // parent_tool_use_id, but only on an apply_patch Codex intercepts from a
+    // shell command, whose relative paths resolve against `cwd`, not against
+    // workspace_cwd (.capture/codex-tool-cwd). Promoting either changes what a
+    // normalized field means, so both stay in `raw` until that is decided.
+    const input = loadFixture<{ cwd: string; workspace_cwd: string; parent_tool_use_id: string }>(
+      "codex",
+      "0.148",
+      "pre-tool-apply-patch-intercepted.input.json",
+    );
+    const decoded = decodeCodex(input, INVOCATION);
+    expect(input.workspace_cwd).not.toBe(input.cwd);
+    expect(decoded.session.cwd).toBe(input.cwd);
+    expect(decoded.correlation).toEqual({
+      turnId: expect.any(String),
+      toolCallId: "01a258ab-3175-7bc3-8048-00cfa72ab57a",
+    });
+    expect(decoded.raw).toBe(input);
   });
 });
 
