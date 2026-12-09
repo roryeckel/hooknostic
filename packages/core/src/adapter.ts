@@ -297,10 +297,11 @@ export interface RuntimeAdapter {
   validateEffect?(effect: Effect, event: HookEvent): string | undefined;
   /**
    * The native payload a portable event stands for when it carries none
-   * (`hooknostic dispatch` leaves `raw` null): built once from the event before
-   * dispatch, so it holds the tool's original input and output, and given to
-   * validateEffect (as the event's `raw`) and apply in the payload's place.
-   * Hooks never see it. Absent, both receive `raw` as it is.
+   * (`raw` null or undefined, as `hooknostic dispatch` leaves it; ADR-0023):
+   * built once from a copy of the event before dispatch, so it holds the
+   * tool's original input and output, and given to validateEffect (as the
+   * event's `raw`) and apply in the payload's place. Hooks never see it.
+   * Absent, both receive `raw` exactly as the event has it.
    */
   nativeStandIn?(event: HookEvent): unknown;
 }

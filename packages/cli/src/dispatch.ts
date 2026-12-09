@@ -6,6 +6,7 @@ import type {
   FieldMatrix,
   HarnessAdapter,
   NativeHookResult,
+  RuntimeAdapter,
   SchemaIssue,
   StagedUserModule,
 } from "@hooknostic/core";
@@ -443,13 +444,10 @@ export async function dispatchEventsWith(
       // module state may carry between events there; an in-process one keeps a
       // single instance for its lifetime.
       const plugin = (index === 0 || adapter.shimExecution === "module" ? first : await load()) as PluginSpec;
-      // A portable event carries no native payload. The adapter's stand-in for
-      // it is built here, before any hook can replace the input or output, and
-      // read in raw's place by the target's effect checks and its reply; the
-      // hooks themselves still see raw as the event has it.
-      const nativeEvent =
-        event.raw ??
-        (adapter.runtime.nativeStandIn === undefined ? null : adapter.runtime.nativeStandIn(structuredClone(event)));
+      // One decision, before any hook can replace the input or output: what the
+      // target's effect checks and its reply read in raw's place. The hooks
+      // themselves still see raw as the event has it.
+      const { native: nativeEvent, standIn } = nativeForPortableEvent(adapter.runtime, event);
       const validateEffect = adapter.runtime.validateEffect;
       const result = await dispatch(plugin.hooks, event, {
         ...common,
@@ -459,12 +457,10 @@ export async function dispatchEventsWith(
         ...(validateEffect === undefined
           ? {}
           : {
-              validateEffect: (effect: Effect, current: HookEvent) =>
-                validateEffect.call(
-                  adapter.runtime,
-                  effect,
-                  current.raw === null ? { ...current, raw: nativeEvent } : current,
-                ),
+              validateEffect: standIn
+                ? (effect: Effect, current: HookEvent) =>
+                    validateEffect.call(adapter.runtime, effect, { ...current, raw: nativeEvent })
+                : validateEffect.bind(adapter.runtime),
             }),
       });
       const native = await adapter.runtime.apply(result, nativeEvent, {
@@ -480,6 +476,24 @@ export async function dispatchEventsWith(
   } finally {
     await staged.dispose();
   }
+}
+
+/**
+ * What an adapter's effect checks and its `apply` read for one portable event
+ * (ADR-0023). An event that carries no native payload, `raw` null or
+ * undefined, gets the adapter's stand-in when it builds one, built from a copy
+ * taken now, before dispatch, so it keeps the original input and output.
+ * Otherwise `raw` passes through exactly as the event has it, for an adapter
+ * without a stand-in as for an event that carries its own payload.
+ */
+export function nativeForPortableEvent(
+  runtime: Pick<RuntimeAdapter, "nativeStandIn">,
+  event: HookEvent,
+): { native: unknown; standIn: boolean } {
+  if ((event.raw === null || event.raw === undefined) && runtime.nativeStandIn !== undefined) {
+    return { native: runtime.nativeStandIn(structuredClone(event)), standIn: true };
+  }
+  return { native: event.raw, standIn: false };
 }
 
 /**
