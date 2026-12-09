@@ -173,6 +173,42 @@ from `--mcp-config` reports `source: "dynamic"`, which the hooks reference does
 not list. 2.1.238 sends no `mcp_server`, and, as above, no PermissionRequest in
 `-p`.
 
+### 5. A bare `updatedInput` in auto mode (doc-derived only)
+
+The loopback cannot observe this: auto mode's server-side review needs a
+direct Anthropic API connection, and over the loopback 2.1.337 refused every
+call that needed the check (table 2). What follows is read from the vendor
+documentation, fetched 2026-12-08:
+[hooks, "PreToolUse `updatedInput` in auto mode"](https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode),
+[permission modes, "Server-side classifier review"](https://code.claude.com/docs/en/permission-modes#server-side-classifier-review)
+and [errors, `a hook changed this call's input after auto mode reviewed it`](https://code.claude.com/docs/en/errors#hook-changed-input-after-review).
+
+- When a PreToolUse hook returns `updatedInput` with no `permissionDecision` in
+  auto mode, Claude Code can deny the changed call, because the server
+  reviewed the input Claude wrote. The adapter emits exactly that: a rewrite
+  carries no `permissionDecision`.
+- The denial is not a judgment that the call is unsafe. Claude can issue the
+  changed call again for review; if it repeats the changed input exactly, the
+  hook still runs and can deny or ask, but any `updatedInput` it returns is
+  dropped, "so what runs is what the server reviewed". Nothing unreviewed runs.
+- **The exemption**: "In the sessions that show this text" (interactive
+  terminal and VS Code sessions on a direct connection to the Anthropic API),
+  "a `command` hook in settings or a plugin's hooks file can change Bash,
+  PowerShell, Monitor, Edit, Write, and NotebookEdit calls without this
+  denial". Hooknostic generates command hooks in exactly those places.
+- **Where the exemption ends**: "The denial can still appear, such as when any
+  hook changed an earlier call in the same Claude response or a Bash command
+  asks to run outside the sandbox." A later call in the same response can be
+  denied with "another call in this response was changed after auto mode
+  reviewed it, or could not be confirmed unchanged". The reference states no
+  exemption for any other tool (MCP tools, Read, WebFetch, Agent, …), nor for
+  any other kind of session the server reviews: `-p`, Agent SDK and desktop
+  sessions on a direct connection, and from 2.1.278 gateway and cloud-provider
+  sessions, which ask for review by default.
+- Auto mode is the interactive default from 2.1.284 (2.1.283 on third-party
+  providers or with telemetry off; CHANGELOG). The probes above force the
+  prompting mode, so none of them exercised it.
+
 ## Consequences
 
 - **`permission.request.context.add` is unsupported** (absent from the
@@ -193,6 +229,10 @@ not list. 2.1.238 sends no `mcp_server`, and, as above, no PermissionRequest in
   no `command`, so it gets no shell view. Fixture: `pre-tool-monitor`. The
   Claude playback lane drives a deny and a rewrite of a Monitor command through
   the generated matcher on builds at or above this capture.
+- **`tool.before.input.replace` stays `exact`, with the auto-mode caveat in
+  its rationale.** The rewrite is never silently dropped while the original
+  runs: outside the exemption the call is denied or re-reviewed. Whether to
+  emit a `permissionDecision` beside `updatedInput` is an open owner decision.
 - **`mcp_server` stays raw**: fixtures `pre-tool-mcp` and
   `permission-request-mcp` carry it; the decoder is unchanged and `tool.mcp`
   is still read from the name.

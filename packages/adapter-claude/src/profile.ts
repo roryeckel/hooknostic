@@ -242,11 +242,19 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "Monitor commands over the loopback model: a PreToolUse hook whose matcher named Bash and PowerShell received a Bash-named copy (command, description, the Monitor call's tool_use_id); its deny held and its updatedInput was ignored, bare or with allow, and PostToolUse never ran for Monitor. With Monitor named in the matcher the hook received Monitor's own input, a rewrite ran and a deny held, and PostToolUse and PermissionRequest received Monitor too. A Bash call under that matcher was rewritten as before.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "doc-derived",
+          artifact: ".capture/claude-hook-surface",
+          what: "Hooks, permission-modes and errors reference: in auto mode a PreToolUse updatedInput without a permissionDecision can be denied as changed after the server's review; command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit in interactive terminal and VS Code sessions on a direct API connection, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. Not observable over the loopback.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
         // What Anthropic documents for a Windows host without Git for Windows; the sandbox capture agrees.
         "https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/tools-reference (fetched 2026-10-10): the Bash tool needs Git Bash, and a Windows host without Git for Windows runs shell commands through the PowerShell tool",
+        "https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode, https://code.claude.com/docs/en/permission-modes#server-side-classifier-review and https://code.claude.com/docs/en/errors#hook-changed-input-after-review (fetched 2026-12-08): auto mode can deny a call a hook changed after the server's review; the tool.before.input.replace rationale carries the exemptions",
       ],
     },
     // Optional event fields (ADR-0027): exactly what the captured fixtures in
@@ -308,7 +316,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.observe": { level: "exact" },
       "tool.before.block": { level: "exact" },
       "tool.before.requestApproval": { level: "exact" },
-      "tool.before.input.replace": { level: "exact" },
+      "tool.before.input.replace": {
+        level: "exact",
+        rationale:
+          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so Claude Code can deny a changed call instead of running it, and Claude may reissue it for review; nothing unreviewed runs. Per the hooks reference a command hook from settings or a plugin's hooks file is exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit in interactive terminal and VS Code sessions on a direct Anthropic API connection, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. No exemption is stated for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. Doc-derived: the loopback cannot carry the review.",
+      },
       "tool.before.context.add": { level: "exact" },
 
       "tool.after.observe": { level: "exact" },
