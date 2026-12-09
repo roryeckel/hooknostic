@@ -7,9 +7,9 @@ now says it is "surfaced as a warning in the UI". The 0.148.0 capture
 driven then, and the TUI's rendering of hook messages changed in 0.153.0 and
 0.162.0. This is the stop-time companion of `.capture/codex-session-start`.
 
-**Live-probed on codex-cli 0.171.0 and 0.175.0 on Windows, 2026-12-09, over the
-loopback playback model.** Scratch `npm install --prefix` builds, each checked
-with `--version`. No model credits were spent.
+**Live-probed on codex-cli 0.148.0, 0.171.0 and 0.175.0 on Windows, 2026-12-09,
+over the loopback playback model.** Scratch `npm install --prefix` builds, each
+checked with `--version`. No model credits were spent.
 
 ## Method
 
@@ -39,40 +39,56 @@ Every request the playback server recorded is searched for the nonce.
 
 ## Results
 
-The same on both builds:
+The same on all three builds, except for how the TUI draws the notice:
 
 | Event | Surface | Shown to the user? | In a model request? |
 | --- | --- | --- | --- |
 | Stop | `codex exec` (human-readable) | **no** (`hook: Stop Completed` only) | no |
 | Stop | `codex exec --json` | **no** | no |
-| Stop | TUI | **yes**, under the turn's reply: `↳ Hook · HKN-NOTICE-…-Stop` | no, including the next turn's request |
+| Stop | TUI | **yes**, under the turn's reply | no, including the next turn's request |
 | SubagentStop | `codex exec` | **no** | no |
 | SubagentStop | TUI | **no**: the subagent's spawn and reply rendered, the hook ran, its notice did not | no |
+
+The TUI line is `• Stop (completed) says: HKN-NOTICE-…-Stop` on 0.148.0 and
+`↳ Hook · HKN-NOTICE-…-Stop` on 0.171.0 and 0.175.0.
 
 The `invalid` control logged `hook: Stop Failed` in exec and drew no notice in
 the TUI, so `Completed` on the `notify` variant means the body validated.
 
-`SubagentStop` ran under `--dangerously-bypass-hook-trust` on both builds, with
-the parent's `session_id` and the child's `agent_transcript_path`. `spawn_agent`
-returns at once, so the parent's turn and the child run side by side: in
-`codex exec` the parent's `Stop` came before the child's `SubagentStop` on
-0.175.0 and after it on 0.171.0. That contradicts the
-0.151.0 observation in `docs/testing.md` that a child does not inherit the
-bypass. This probe did not test `SubagentStart`, and nothing here changes the
+`SubagentStop` ran under `--dangerously-bypass-hook-trust` on every build, with
+the parent's `session_id` and the child's `agent_transcript_path`. That
+contradicts the 0.151.0 observation in `docs/testing.md` that a child does not
+inherit the bypass. `spawn_agent` returns at once, so the parent's turn and the
+child run side by side, and nothing orders the parent's `Stop` against the
+child's `SubagentStop`; in these captures the `Stop` came first on every build.
+This probe did not test `SubagentStart`, and nothing here changes the
 `agent-subagent` scenario.
 
 ## Consequences
 
-- `turn.stop.notify` is rated `approximate` from 0.171.0
-  (`CODEX_MODEL_REQUEST_RANGE`), as `session.start.notify` is: TUI only,
-  model-invisible. The legacy profile keeps `unsupported` on 0.148.0's
-  evidence. Builds between 0.148.0 and 0.171.0 were not probed for this.
+- `turn.stop.notify` is rated `approximate` in both Codex profiles, as
+  `session.start.notify` is: TUI only, model-invisible (ADR-0036's 2026-12-09
+  amendment). The legacy profile's rating rests on 0.148.0 alone; the builds
+  between 0.148.0 and 0.171.0 were not probed.
 - `agent.stop.notify` stays `unsupported`, now on this evidence: the hook runs
   and its notice renders nowhere.
-- The playback lane's Codex `stop-notify` drive builds for the lane's version,
-  so from 0.171.0 the generated `Stop` hook emits a `systemMessage`. The drive
-  asserts that headless output and every model request lack it; the TUI half is
-  this probe's (ADR-0036).
+- The playback lane's Codex `stop-notify` drive asserts the rest of the cell:
+  `codex exec` does not show the notice and no model request carries it. The
+  TUI half is this probe's.
 
-The captures (`captured/<version>/<variant>/`, git-ignored) hold stdout and
-stderr, TUI viewport snapshots, every playback request and the hook log.
+## Files
+
+- `drive.mjs` runs the probe. Its captures (`captured/<version>/<variant>/`,
+  git-ignored) hold stdout and stderr, TUI viewport snapshots and raw terminal
+  output, every playback request and the hook log.
+- `evidence.mjs <version>...` reduces the captures to `evidence.json`, the
+  committed record: exit codes, which hooks fired, Codex's hook status lines,
+  where each nonce appeared, and the TUI line that showed it. Every string in it
+  passes through a redaction that rewrites the account segment of any home
+  path, in every spelling the captures use (backslashes, escaped backslashes,
+  slashes, path slugs), to `user`. `--account <name>` names an account to
+  redact beside those it finds.
+- `check-redaction.mjs <version>...` reruns the reducer on copies of the
+  captures with the account renamed to `Jane.Doe`, `Two Words` and
+  `Ann O'Brien`, with and without `--account`. It fails if the output differs
+  from the real one or a planted line keeps the name in a path.

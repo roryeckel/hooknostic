@@ -3975,8 +3975,9 @@ scenarioDrive(
   async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-notify-${adapter!.id}-`));
     tempDirs.push(dir);
-    // Codex rates turn.stop.notify from 0.171.0 only, so its artifact is built
-    // for the build under test: there the Stop hook emits a systemMessage.
+    // Codex's artifact is built for the build under test, so the drive covers
+    // the profile that build resolves to: legacy below 0.171.0, model-request
+    // from it. Both rate turn.stop.notify approximate.
     const build = await buildPlaybackArtifact(
       adapter!,
       dir,
@@ -4062,23 +4063,21 @@ scenarioDrive(
     expect(events).toContain("turn.stop");
     // The notify marker must reach the harness's user-facing channel, not
     // just be accepted on the wire. Claude renders systemMessage as a system
-    // notice in the stream (captured: .capture/claude-output); Codex accepts
-    // and discards it (captured: .capture/codex-output) -- the profile's
-    // "unsupported" is the assertion there.
+    // notice in the stream (captured: .capture/claude-output).
     if (adapter!.id === "claude") {
       expect(
         driveStdout,
         `notify marker missing from claude stream output: ${JSON.stringify(driveStdout.slice(0, 2000))}`,
       ).toContain("hooknostic-notify-marker");
     }
-    // Codex: before 0.171.0 the systemMessage is accepted on the wire and
-    // discarded (captured: .capture/codex-output, variant D -- validated,
-    // logged "Stop Completed", rendered nowhere), and the cell is unsupported;
-    // from 0.171.0 it renders in the interactive TUI only and the cell is
-    // approximate (.capture/codex-stop-notice). Either way codex exec shows
-    // it nowhere and no model request carries it. If the marker ever appears
-    // here, the rating has drifted and must be revisited with fresh evidence,
-    // not silently updated. The TUI half is the capture probe's (ADR-0036).
+    // Codex renders a Stop systemMessage in the interactive TUI only, and no
+    // model request carries it, not even the next turn's (live-probed on
+    // 0.148.0, 0.171.0 and 0.175.0: .capture/codex-stop-notice, ADR-0036).
+    // codex exec cannot show the user the notice, so this drive asserts the
+    // rest: codex exec showed it nowhere and no model request carried it. If
+    // the marker ever appears here, the rating has drifted and must be
+    // revisited with fresh evidence, not silently updated. The TUI half is
+    // the capture probe's.
     if (adapter!.id === "codex") {
       expect(
         driveStdout + driveStderr,

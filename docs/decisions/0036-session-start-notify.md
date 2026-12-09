@@ -29,7 +29,8 @@ in every notice, and searched every model request for it.
 | Pi 1.x | `ctx.ui.notify` | TUI and RPC | print mode, `--continue` | `.capture/pi` |
 
 No model request carried a notice on any harness. Four of the six deliver one, while
-`turn.stop.notify` reaches the user without the model reading it only on Claude.
+`turn.stop.notify` reaches the user without the model reading it only on Claude. (Codex
+does too, in its TUI: see the 2026-12-09 amendment.)
 
 ## Decision
 
@@ -73,3 +74,20 @@ No model request carried a notice on any harness. Four of the six deliver one, w
   session's toast is wanted was not probed.
 - Hooks should gate on `ctx.capabilities.has("session.start.notify")` and declare it
   `optional`, or a build for Copilot or OpenCode v2 fails on a `required` capability.
+
+## Amendment — 2026-12-09: Codex shows a Stop notice too
+
+The Context's claim that `turn.stop.notify` reaches the user without the model reading
+it only on Claude came from `.capture/codex-output`, which drove `codex exec` alone.
+`.capture/codex-stop-notice` drove the interactive TUI on Codex 0.148.0, 0.171.0 and
+0.175.0. A `Stop` `systemMessage` renders under the turn's reply, and no model request
+carries it, the next turn's included; `codex exec`, plain or `--json`, still shows it
+nowhere. Codex's `turn.stop.notify` is therefore `approximate` in both of its profiles,
+on the terms of point 3. Only 0.148.0 was probed below 0.171.0.
+
+`SubagentStop`'s `systemMessage` rendered on neither surface, though the hook ran, so
+`agent.stop.notify` stays `unsupported`, now on evidence.
+
+The lanes split the cell as they do `session.start.notify`. The `stop-notify` drive
+asserts that `codex exec` does not show the notice and that no model request carries
+it. The shown half is held by the probe.

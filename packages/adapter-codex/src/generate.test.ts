@@ -56,10 +56,17 @@ describe("Codex model requests and stop notices (from 0.171.0)", () => {
     expect(resolved.fields?.["model.request.before.correlation.turnId"]?.level).toBe("exact");
     expect(resolved.matrix?.["turn.stop.notify"]?.level).toBe("approximate");
     expect(resolved.matrix?.["agent.stop.notify"]?.level).toBe("unsupported");
-    // The legacy profile keeps 0.148.0's reading for the builds it holds.
+    // The legacy profile states the Stop notice on 0.148.0's TUI evidence.
     const legacy = codexAdapter().capabilities({ ...TARGET, version: codexHarness.referenceVersion });
     expect(legacy.matrix?.["model.request.before.observe"]).toBeUndefined();
-    expect(legacy.matrix?.["turn.stop.notify"]?.level).toBe("unsupported");
+    expect(legacy.matrix?.["turn.stop.notify"]).toEqual({
+      level: "approximate",
+      rationale: expect.stringContaining("(0.148.0, .capture/codex-stop-notice)"),
+    });
+    expect(legacy.matrix?.["agent.stop.notify"]).toEqual({
+      level: "unsupported",
+      rationale: expect.stringContaining("on 0.148.0"),
+    });
   });
 
   it("fails a default build of a model.request.before hook, which memory-consolidation requests never reach", () => {

@@ -1,13 +1,6 @@
 import type { CapabilityProfile } from "@hooknostic/core";
 
 /**
- * Shared by both stop events: `systemMessage` is accepted on the wire and never
- * rendered, which is the one place the three harnesses genuinely diverge.
- */
-const NOTIFY_ACCEPTED_AND_DISCARDED =
-  'systemMessage is accepted by the stop.command.output / subagent-stop.command.output wire schemas -- a live 0.148.0 run validates cleanly and logs "Stop Completed" -- but 0.148.0 has no rendering path for it and the message appears nowhere. Accepted-and-discarded is not support: claiming it would make a portable hook lose every notice on this target, silently.';
-
-/**
  * The builds whose PreModelRequest runs before every model request, the
  * auto-compaction request included: 0.171.0 is the first (0.170.0 sent that
  * request with no hook around it; .capture/codex-model-request). The earlier
@@ -201,17 +194,25 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
   "turn.stop.observe": { level: "exact" },
   "turn.stop.prevent": { level: "exact" },
 
+  // The legacy profile's evidence, from 0.148.0; the model-request profile
+  // restates both cells from 0.171.0 and 0.175.0.
+  "turn.stop.notify": {
+    level: "approximate",
+    rationale:
+      "A Stop systemMessage renders in the interactive TUI under the turn's reply ('• Stop (completed) says: <message>') and " +
+      "reaches no model request, the next turn's included, but codex exec, plain or --json, shows it nowhere (0.148.0, " +
+      ".capture/codex-stop-notice). 0.148.0 is the one build of this range probed; 0.171.0 renders it too, and the builds " +
+      "between were not driven.",
+  },
   // Stated explicitly rather than left absent. Absent would resolve to the
   // same level, but `hooknostic inspect` can only print a rationale that
   // belongs to an entry -- and "we checked, and it does not work" is worth
   // more to a user than silence.
-  "turn.stop.notify": {
-    level: "unsupported",
-    rationale: NOTIFY_ACCEPTED_AND_DISCARDED,
-  },
   "agent.stop.notify": {
     level: "unsupported",
-    rationale: NOTIFY_ACCEPTED_AND_DISCARDED,
+    rationale:
+      "A SubagentStop systemMessage rendered in neither the interactive TUI nor codex exec on 0.148.0, though the hook ran and " +
+      "a Stop systemMessage rendered in the same TUI session (.capture/codex-stop-notice).",
   },
 };
 
@@ -259,7 +260,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           date: "2026-08-29",
           method: "live-probe",
           artifact: ".capture/codex-output",
-          what: "Stop output semantics: systemMessage accepted-and-discarded, never rendered",
+          what:
+            "Stop output semantics in codex exec: systemMessage validates and is shown nowhere. Only codex exec was driven; the " +
+            "interactive TUI renders it (.capture/codex-stop-notice, the 2026-12-09 record).",
         },
         {
           version: "0.148.0",
@@ -482,6 +485,16 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "exiting 2, changed no request, nor did Post answering block (the one Post directive driven). The auto-compaction request ran " +
             "with no pair around it, as on 0.165.0, 0.166.0, 0.169.0 and 0.170.0, and the payload had no kind, attempt_number, " +
             "request_id or thread_id; so model.request.before stays absent here.",
+        },
+        {
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-stop-notice",
+          what:
+            "Stop systemMessage over the loopback model: rendered in the interactive TUI after the turn's reply ('• Stop (completed) " +
+            "says: <message>'), reached no later model request, and codex exec, plain or --json, showed it nowhere. A spawned " +
+            "subagent's SubagentStop ran (under --dangerously-bypass-hook-trust) but its systemMessage rendered on neither surface.",
         },
       ],
       notes: CODEX_NOTES,
