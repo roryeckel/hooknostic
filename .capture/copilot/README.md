@@ -319,7 +319,9 @@ under ignored `captured/`; it fails if the session log lacks the injection.
   `--plugin-dir` control copied nothing. A hook's environment carried
   `PLUGIN_ROOT` but not `PLUGIN_DATA` on all three routes; a stdio server's
   carried both. A copied install is a snapshot, so a rebuilt package reaches
-  Copilot only through `copilot plugin update`.
+  Copilot only through `copilot plugin update`. On 1.0.123 a `--plugin-dir`
+  hook also gets `COPILOT_PLUGIN_DATA` and `CLAUDE_PLUGIN_DATA`, still no bare
+  `PLUGIN_DATA` ([Plugin hooks and the sandbox](#plugin-hooks-and-the-sandbox-plugin-env)).
 - **A malformed hook entry rejects a plugin's whole hooks file**, while a
   `.github/hooks/*.json` file drops only that entry (`hooks-malformed`,
   `plugin-hooks-malformed`): in the plugin no entry beside the fault ran, on
@@ -571,6 +573,43 @@ Yes before the mode's own answer.
 Consequence: `tool.before.requestApproval` stays `exact`. Each choice is the
 user's, as the cell promises; the rationale now says No denies and lets the
 agent continue while Esc denies and ends the turn.
+
+### Plugin hooks and the sandbox (`plugin-env`)
+
+Question: the hooks reference says repository, user and plugin command hooks
+run inside the session sandbox, and that "a plugin hook can write to its data
+directory (`$COPILOT_PLUGIN_DATA`)". On 1.0.101 a plugin hook saw
+`PLUGIN_ROOT` but no `PLUGIN_DATA`. What does the generated dispatcher's
+process get on 1.0.123, and what may it write?
+
+Method: a `--plugin-dir` package laid out as Hooknostic generates one
+(Agent Plugins `plugin.json`, `com.github.copilot/hooks/hooks.json` running
+`exec: "node"` with `${PLUGIN_ROOT}/runtime/env-probe.mjs <event>`). On
+`sessionStart` and `preToolUse` the script records its environment and cwd
+and tries a write in the data directory, the plugin root, the project, the
+temp directory, and a directory outside all of them (this checkout's ignored
+`captured/`). Its record also rides back as `sessionStart`
+`additionalContext`, so a blocked log write still leaves the result in the
+model request. Run once plain and once with `--sandbox` (Windows 11; the
+`EPERM` results show the sandbox was enforced).
+
+| | Plain | `--sandbox` |
+| --- | --- | --- |
+| `PLUGIN_ROOT`, `COPILOT_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT` | the plugin directory | the same |
+| `COPILOT_PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA` | `$COPILOT_HOME/plugin-data/_direct/<hash>` | the same |
+| `PLUGIN_DATA` | unset | unset |
+| also set | `COPILOT_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, `COPILOT_HOOK_DIR` (the hooks file's folder), `COPILOT_HOOK_DEPTH=1`, `COPILOT_CLI=1` | the same |
+| cwd | the plugin root | the plugin root |
+| write: data directory, project, temp | ok | ok |
+| write: plugin root, outside | ok | `EPERM` |
+
+Consequence: no code change. The generated dispatcher reads the plugin root
+and writes nothing, so it runs as before inside the sandbox, as it did here.
+A portable handler that writes files is held to the data directory, the
+project and temp when the user turns the sandbox on; Hooknostic surfaces
+`ctx.plugin.root` but no data directory to handlers, so naming one for hooks
+(from `COPILOT_PLUGIN_DATA`) would be a proposal of its own. Copied installs
+(`installed-plugin-probe.mjs`) and Linux were not re-probed.
 
 ## Declined events
 

@@ -221,6 +221,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: 'Claude Code project hooks on Windows over the loopback model (claude-settings-probe.mjs): as on 1.0.101, shell-string entries in .claude/settings.json and settings.local.json ran, the generated command+args form did not, and exec beside command, a non-numeric timeoutSec or the generated guarded entry dropped the whole hooks field, siblings included; without the guard a PreToolUse entry failed a shell call closed ("repo settings" hook errored), with it the call ran.',
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: "A --plugin-dir hook in the generated form (exec node, ${PLUGIN_ROOT}/runtime/<script>) on Windows: its environment carried COPILOT_PLUGIN_ROOT, PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT, COPILOT_PLUGIN_DATA and CLAUDE_PLUGIN_DATA (the plugin-data directory), COPILOT_PROJECT_DIR, COPILOT_HOOK_DIR and COPILOT_HOOK_DEPTH, but no bare PLUGIN_DATA, and it ran in the plugin root. Unsandboxed it could write anywhere; with --sandbox it could write the data directory, the project and the temp directory, and got EPERM in the plugin root and outside them.",
+  },
 ];
 
 /**

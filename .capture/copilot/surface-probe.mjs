@@ -20,6 +20,7 @@
 //                           without modifiedPrompt, and two hooks' context
 //   subagent-stop [scope]   how many consecutive subagentStop blocks run, for a
 //                           session-scoped hook and a custom agent's own Stop
+//   plugin-env [plain|sandbox]  a --plugin-dir hook's environment and writes
 //   promote                 reviewed captures -> fixtures/copilot/1.0
 //
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
@@ -778,6 +779,120 @@ async function subagentStop(argv) {
   save("subagent-stop", "summary.json", { build: BUILD, nonce: NONCE, summary });
 }
 
+// ---------------------------------------------------------------- plugin-env
+
+const PLUGIN_ENV_NAMES = [
+  "PLUGIN_ROOT",
+  "PLUGIN_DATA",
+  "COPILOT_PLUGIN_ROOT",
+  "COPILOT_PLUGIN_DATA",
+  "CLAUDE_PLUGIN_ROOT",
+  "CLAUDE_PLUGIN_DATA",
+  "COPILOT_PROJECT_DIR",
+  "CLAUDE_PROJECT_DIR",
+  "COPILOT_HOOK_DIR",
+  "COPILOT_HOOK_DEPTH",
+  "COPILOT_CLI",
+];
+
+/**
+ * A --plugin-dir package laid out as Hooknostic generates one: an Agent
+ * Plugins 1.0 plugin.json and com.github.copilot/hooks/hooks.json running
+ * `exec: "node"` with `${PLUGIN_ROOT}/runtime/<script>`. The script records its
+ * environment and tries writes in the data directory, the plugin root, the
+ * project, the temp directory and a directory outside all of them. Its record
+ * also rides back as sessionStart additionalContext, so a sandbox that blocks
+ * the log write still leaves the result in the model request.
+ */
+async function pluginEnv(argv) {
+  const variants = argv.length > 0 ? argv : ["plain", "sandbox"];
+  const outside = join(OUT_ROOT, "plugin-env", "outside");
+  mkdirSync(outside, { recursive: true });
+  const summary = {};
+  for (const variant of variants) {
+    const marker = `HKN-ENV-${NONCE}-${variant}`;
+    const paths = prepareProject(`plugin-env-${variant}`);
+    const plugin = join(paths.root, "plugin");
+    const runtime = join(plugin, "runtime");
+    mkdirSync(join(plugin, "com.github.copilot", "hooks"), { recursive: true });
+    mkdirSync(runtime, { recursive: true });
+    const log = join(paths.project, "plugin-hook-log.jsonl");
+    writeFileSync(
+      join(plugin, "plugin.json"),
+      JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: `hkn-env-probe`, version: "1.0.0", description: "Probe" }, null, 2),
+    );
+    writeFileSync(
+      join(runtime, "env-probe.mjs"),
+      `import { appendFileSync, writeFileSync } from "node:fs";
+let raw = ""; for await (const c of process.stdin) raw += c;
+const env = Object.fromEntries(${JSON.stringify(PLUGIN_ENV_NAMES)}.map((n) => [n, process.env[n] ?? null]));
+const targets = {
+  data: process.env.COPILOT_PLUGIN_DATA ?? process.env.PLUGIN_DATA,
+  root: process.env.COPILOT_PLUGIN_ROOT ?? process.env.PLUGIN_ROOT,
+  project: ${JSON.stringify(paths.project)},
+  temp: process.env.TEMP ?? process.env.TMPDIR ?? "/tmp",
+  outside: ${JSON.stringify(outside)},
+};
+const writes = {};
+for (const [name, dir] of Object.entries(targets)) {
+  if (!dir) { writes[name] = "no directory"; continue; }
+  try { writeFileSync(dir + "/hkn-plugin-write-${variant}.txt", "x"); writes[name] = "ok"; }
+  catch (error) { writes[name] = String(error.code ?? error.message); }
+}
+const record = { event: process.argv[2], cwd: process.cwd(), env, writes };
+try { appendFileSync(${JSON.stringify(log)}, JSON.stringify(record) + "\\n"); } catch (error) { record.logWrite = String(error.code ?? error.message); }
+process.stdout.write(JSON.stringify(process.argv[2] === "sessionStart" ? { additionalContext: ${JSON.stringify(marker)} + " " + JSON.stringify(record) } : {}));
+`,
+    );
+    const entry = (event) => ({ type: "command", exec: "node", args: ["${PLUGIN_ROOT}/runtime/env-probe.mjs", event], timeoutSec: 30 });
+    writeFileSync(
+      join(plugin, "com.github.copilot", "hooks", "hooks.json"),
+      JSON.stringify({ version: 1, hooks: { sessionStart: [entry("sessionStart")], preToolUse: [entry("preToolUse")] } }, null, 2),
+    );
+    const script = [{ kind: "tool", toolName: "powershell", arguments: { command: "Write-Output plugin-env-probe", description: "probe" } }, { kind: "text", text: "done" }];
+    const run = await headless(paths, {
+      script,
+      modelId: "claude-sonnet-4.5",
+      args: ["--plugin-dir", plugin, ...(variant === "sandbox" ? ["--sandbox"] : [])],
+    });
+    const records = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+    // The sessionStart record, as the model received it.
+    const texts = run.requests.flatMap((request) =>
+      (request.messages ?? []).flatMap((message) =>
+        typeof message.content === "string"
+          ? [message.content]
+          : (message.content ?? []).map((part) => part?.text).filter((text) => typeof text === "string"),
+      ),
+    );
+    const carrying = texts.find((text) => text.includes(marker));
+    let fromModel;
+    if (carrying !== undefined) {
+      const start = carrying.indexOf("{", carrying.indexOf(marker));
+      const end = carrying.lastIndexOf("}");
+      try {
+        fromModel = JSON.parse(carrying.slice(start, end + 1));
+      } catch {
+        fromModel = carrying.slice(start, end + 1);
+      }
+    }
+    summary[variant] = {
+      exit: run.result.code,
+      errors: run.errors,
+      records,
+      fromModel,
+      dataDirFiles: (() => {
+        const env = records[0]?.env ?? fromModel?.env;
+        const dir = env?.COPILOT_PLUGIN_DATA ?? env?.PLUGIN_DATA;
+        return dir && existsSync(dir) ? readdirSync(dir) : null;
+      })(),
+      tail: (run.result.stdout + run.result.stderr).slice(-2000),
+    };
+    console.log(`[plugin-env ${variant}] exit=${run.result.code} records=${records.length} viaModel=${fromModel !== undefined}`);
+    console.log(`  ${JSON.stringify(records[0] ?? fromModel)}`);
+  }
+  save("plugin-env", "summary.json", { build: BUILD, nonce: NONCE, summary });
+}
+
 // ---------------------------------------------------------------- promote
 
 /** The account segment to redact, and nothing else about a path (as make-fixtures.mjs). */
@@ -830,6 +945,7 @@ const MODES = {
   progress,
   "prompt-context": promptContext,
   "subagent-stop": subagentStop,
+  "plugin-env": pluginEnv,
   promote,
 };
 
