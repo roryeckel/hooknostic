@@ -1,9 +1,9 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { copyPayload, dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
-import { hookAppliesToTarget } from "@hooknostic/sdk";
+import { copyJsonValue, hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { type PiApplication, planPiApplication } from "./apply.js";
 import type { PiEnrichment, PiNativeEvent } from "./decode.js";
@@ -159,7 +159,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       // A deep copy that keeps every value as the hook wrote it (-0, null
       // prototypes): dispatch's copy is frozen all the way down, and pi may
       // write into the live JavaScript arguments it runs.
-      const replacementSnapshot = copyPayload(replacement, { freeze: false }) as Record<string, unknown>;
+      const replacementSnapshot = copyJsonValue(replacement, { freeze: false }) as Record<string, unknown>;
       for (const key of Reflect.ownKeys(existing)) {
         delete existing[key as keyof typeof existing];
       }

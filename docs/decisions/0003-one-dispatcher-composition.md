@@ -71,19 +71,32 @@ would change values: `-0` would become `0`, and a null-prototype object would ga
 `Object.prototype`. So the copy keeps every value the SDK's JSON-value check accepts as
 it is: null, booleans, strings, finite numbers with `-0` included, arrays, and plain
 objects with their own prototype (`Object.prototype` or null) and own `__proto__` keys as
-data. It reads each array element and own enumerable property once, in the order
-JSON.stringify would. The SDK checks the hook's value by its property descriptors, which
-a Proxy can answer one way while it returns another, so the copy checks what it reads
-again. A payload whose read returns anything else, or throws, is refused as HN401.
-Validation and the wire still see a JSON value: everything in the copy is one.
+data.
+
+The check and the copy are one walk: `copyJsonValue` in the SDK shares its
+implementation with `findNonJsonPath`, the check behind the effect schema. Every object
+the copy meets passes the same rules before any value is read from it: no `toJSON` on its
+prototype chain; own keys taken with symbols included, so a symbol or non-enumerable key
+is refused rather than skipped; an array with exactly its indices, so a hole (which
+would read an inherited element) or an extra property (which JSON drops) is refused; and
+the plain-object prototype. Each element and property is then read once, from its own
+data descriptor: an accessor is refused without being called, and no Proxy `get` trap
+runs. A Proxy can still describe different values to the effect check and to the copy,
+but the copy holds only what it checked itself. A payload that breaks a rule, or a read
+that throws, is refused as HN401. The input an `updateShell` lowers to, which no effect
+check sees, goes through the same walk. Validation and the wire still see a JSON value:
+everything in the copy is one.
 
 Consequences:
 
-- A later handler cannot edit an accepted replacement in place: the write throws, and
-  the handler fails under `onHookError`. To change the payload, it copies it and returns
-  a replacement of its own, which goes through the same checks. A harness's original
-  input, before any replacement, is not frozen.
+- The accepted replacement seen by later handlers is read-only; the hook's original
+  object stays writable, since the copy is detached from it. To make another change, a
+  handler copies the replacement and returns a new effect, which goes through the same
+  checks. In strict-mode code an in-place write throws and `onHookError` decides; in
+  non-strict code the write is silently ignored. A harness's original input, before any
+  replacement, is not frozen.
 - pi and OpenCode v1 hand their harness an unfrozen copy of the frozen payload, made the
-  same way (`copyPayload`), so the harness can write into the arguments it runs and
+  same way (`copyJsonValue`), so the harness can write into the arguments it runs and
   receives every value as the hook wrote it. OpenCode v2 already handed over a
   `structuredClone`, which keeps `-0` but not a null prototype; it is unchanged here.
+- `copyJsonValue` is a new SDK export, beside `findNonJsonPath` and `isJsonValue`.

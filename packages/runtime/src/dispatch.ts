@@ -18,6 +18,7 @@ import type {
 import {
   canonicalCapability,
   capabilityForEffect,
+  copyJsonValue,
   DEFAULT_RUNTIME,
   hookAppliesToTarget,
   isTerminalEffect,
@@ -26,7 +27,6 @@ import {
 } from "@hooknostic/sdk";
 import { effectSchema } from "@hooknostic/sdk/schemas";
 
-import { copyPayload } from "./payload.js";
 import { errorMessage } from "./report.js";
 
 /** Support levels for the executing target, as data (capability → level). */
@@ -62,7 +62,7 @@ export interface DispatchOptions {
    * lowering, before an effect changes the canonical event. A returned reason
    * is an HN401 failure governed by onHookError. updateShell reaches this
    * check as its lowered replaceInput effect. A replacement payload arrives as
-   * dispatch's frozen copy of it (`copyPayload`), the same value later hooks see and the
+   * dispatch's frozen copy of it (`copyJsonValue`), the same value later hooks see and the
    * adapter emits, never the hook's own object.
    */
   validateEffect?: (effect: Effect, event: HookEvent) => string | undefined;
@@ -145,7 +145,14 @@ function clipText(text: string, limit: number): string {
 
 /**
  * A replacement payload read exactly once, into a frozen structural copy
- * (`copyPayload`) that keeps every value the SDK accepts as it is.
+ * (`copyJsonValue`) that keeps every value the SDK accepts as it is.
+ *
+ * The copy is made in the same walk as the SDK's JSON-value check, by the same
+ * rules, applied to every object it meets before any value is read; values
+ * come from data descriptors, so no getter and no Proxy `get` trap runs. What
+ * the copy holds is exactly what it checked, whatever the effect check saw
+ * earlier, and the input an `updateShell` lowers to, which no effect check
+ * sees, is held to the same rules.
  *
  * The hook's own value is not used after this. A Proxy can answer differently
  * on each read, and the hook keeps a reference it can edit after returning it,
@@ -155,10 +162,10 @@ function clipText(text: string, limit: number): string {
  * `event.output` (and the views derived from it), and what every adapter
  * emits. Frozen, a later hook cannot edit it in place either: it changes a
  * payload by returning a replacement of its own, which goes through the same
- * checks. Throws when what the read returns is not a JSON value.
+ * checks. Throws, naming the first path, when the value is not a JSON value.
  */
 function detachPayload(value: unknown): unknown {
-  return copyPayload(value, { freeze: true });
+  return copyJsonValue(value, { freeze: true });
 }
 
 /** `effect` with its replacement payload, if it has one, read once (`detachPayload`). */
