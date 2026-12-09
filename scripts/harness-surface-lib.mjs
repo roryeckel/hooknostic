@@ -332,13 +332,28 @@ export async function readTarGzip(source, onEntry, limits = LIMITS) {
   }
   const parser = new TarParser({ onEntry, entryBytes: limits.entryBytes, metaBytes: limits.metaBytes });
   let expanded = 0;
-  await pipeline(input, createGunzip(), async (stream) => {
-    for await (const chunk of stream) {
-      expanded += chunk.length;
-      if (expanded > limits.expandedBytes) throw new ArchiveError("archive exceeds the expanded-size limit");
-      parser.push(chunk);
-    }
-  });
+  // The error the consumer stops on -- a limit, a malformed header, onEntry's
+  // own, or the gzip stream's -- is the reason the archive failed. Node 22's
+  // pipeline rejects with an AbortError instead when that error is thrown
+  // while gunzip still has output pending (Node 24 rejects with the error
+  // itself), so it is kept here and is what the caller sees on every Node.
+  let failure;
+  try {
+    await pipeline(input, createGunzip(), async (stream) => {
+      try {
+        for await (const chunk of stream) {
+          expanded += chunk.length;
+          if (expanded > limits.expandedBytes) throw new ArchiveError("archive exceeds the expanded-size limit");
+          parser.push(chunk);
+        }
+      } catch (error) {
+        failure ??= error;
+        throw error;
+      }
+    });
+  } catch (error) {
+    throw failure ?? error;
+  }
   parser.end();
 }
 

@@ -31,6 +31,7 @@ import {
 } from "./harness-surface.mjs";
 import {
   ArchiveError,
+  collect,
   findSeaAsset,
   isGzip,
   LIMITS,
@@ -181,6 +182,9 @@ describe("tar headers and entries", () => {
 });
 
 describe("gzip streams", () => {
+  /** An 8 MiB entry of zeros: a few KiB compressed, megabytes of gunzip output. */
+  const ZEROS = { name: "package/zeros", data: Buffer.alloc(8 * 1024 * 1024) };
+
   it("streams a .tgz file and a gzip held in memory", async () => {
     const archive = gzipSync(tar([{ name: "package/a.d.ts", data: "declare const a: 1;" }]));
     const file = join(scratch, "a.tgz");
@@ -210,12 +214,70 @@ describe("gzip streams", () => {
 
   it("stops a gzip that expands past the expanded limit", async () => {
     // 8 MiB of zeros compresses to a few KiB: the shape of a decompression bomb.
-    const bomb = gzipSync(tar([{ name: "package/zeros", data: Buffer.alloc(8 * 1024 * 1024) }]));
+    const bomb = gzipSync(tar([ZEROS]));
     expect(bomb.length).toBeLessThan(64 * 1024);
-    await expect(readTarGzip(bomb, () => undefined, { ...LIMITS, expandedBytes: 1024 * 1024 })).rejects.toThrow(
-      /expanded-size limit/,
-    );
+    const file = join(scratch, "bomb.tgz");
+    writeFileSync(file, bomb);
+    for (const source of [bomb, file]) {
+      await expect(readTarGzip(source, () => undefined, { ...LIMITS, expandedBytes: 1024 * 1024 })).rejects.toThrow(
+        /expanded-size limit/,
+      );
+    }
   });
+
+  it.each([
+    [
+      "an entry over the entry limit",
+      () => tar([{ name: "package/big", data: Buffer.alloc(4096) }, ZEROS]),
+      { entryBytes: 2048 },
+      /exceeds the entry limit/,
+    ],
+    [
+      "a pax header over the metadata limit",
+      () => tar([{ name: "PaxHeader", type: "x", data: Buffer.alloc(2048, 0x20) }, ZEROS]),
+      { metaBytes: 1024 },
+      /exceeds the metadata limit/,
+    ],
+    [
+      "a header whose checksum does not match",
+      () => {
+        const archive = tar([{ name: "package/a", data: "a" }, ZEROS]);
+        archive.write("777777\0 ", 148, "latin1");
+        return archive;
+      },
+      {},
+      /checksum mismatch/,
+    ],
+    [
+      "an entry over its sink's kept-data limit",
+      () => tar([{ name: "package/kept", data: Buffer.alloc(4096, 0x61) }, ZEROS]),
+      {},
+      /limit for kept data/,
+      () => collect(16),
+    ],
+    [
+      "an onEntry callback that throws",
+      () => tar([{ name: "package/a", data: "a" }, ZEROS]),
+      {},
+      /onEntry refused package\/a/,
+      ({ name }) => {
+        throw new Error(`onEntry refused ${name}`);
+      },
+    ],
+  ])(
+    "surfaces its own error for %s while the gzip still has output pending",
+    async (_what, build, limits, message, onEntry = () => undefined) => {
+      // The bad data comes first and megabytes of output follow it, so the
+      // error is thrown while gunzip is still producing: the condition under
+      // which Node 22's pipeline rejected with an AbortError instead.
+      const archive = gzipSync(build());
+      const file = join(scratch, `pending-${_what.replace(/\W+/g, "-")}.tgz`);
+      writeFileSync(file, archive);
+      for (const source of [archive, file]) {
+        await expect(readTarGzip(source, onEntry, { ...LIMITS, ...limits })).rejects.toThrow(message);
+      }
+    },
+  );
 
   it("rejects a truncated gzip stream", async () => {
     const archive = gzipSync(tar([{ name: "package/a", data: "x".repeat(5000) }]));
