@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -14,10 +14,11 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { acquireLock, buildDist, distProblems, publish } from "./dist-output.mjs";
+import { acquireLock, buildDist, distProblems, exportProblems, publish } from "./dist-output.mjs";
 import { checkBuiltPackages } from "./vitest-dist-check.mjs";
 
 /** A PID no process has: above every platform's PID range. */
@@ -54,6 +55,32 @@ function plant(root, holder, { ageMs = 0 } = {}) {
   }
 }
 const holderOf = (root) => JSON.parse(readFileSync(join(root, ".dist.lock"), "utf8"));
+
+/** A package whose one declared entry point, dist/index.js, re-exports a value from a module named for its build. */
+function makePackage(dir = scratch()) {
+  write(join(dir, "package.json"), JSON.stringify({ type: "module", exports: "./dist/index.js" }));
+  return dir;
+}
+const generation = (n) => (staging) => {
+  write(join(staging, "index.js"), `export { value } from "./shared-${n}.js";\n`);
+  write(join(staging, "shared-" + n + ".js"), `export const value = ${n};\n`);
+};
+/** The value dist/index.js exports, loaded by a fresh Node process, or its error. */
+function loadValue(root) {
+  const url = pathToFileURL(join(root, "dist", "index.js")).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const m = await import(${JSON.stringify(url)}); process.stdout.write(String(m.value));`,
+    ],
+    { encoding: "utf8" },
+  );
+  return result.status === 0 ? result.stdout : (result.stderr.match(/ERR_[A-Z_]+/)?.[0] ?? result.stderr);
+}
+const markerOf = (root) => join(root, ".dist.publishing");
+const mixed = (root) => `${join(root, "dist")} mixes two builds: a publish by process`;
 
 /**
  * The child's module source starts with this. `lib` is dist-output.mjs;
@@ -157,7 +184,7 @@ function start(body, handshake) {
 }
 
 describe("publish", () => {
-  it("replaces and adds files, and removes what the new build no longer has", () => {
+  it("moves the entry points last, removes what the new build lacks, and records the build", () => {
     const root = scratch();
     const dist = join(root, "dist");
     write(join(dist, "index.js"), "old index");
@@ -165,13 +192,33 @@ describe("publish", () => {
     write(join(dist, "types", "gone", "a.d.ts"), "old");
     const staging = join(root, ".dist-staging-1-x");
     write(join(staging, "index.js"), "new index");
+    write(join(staging, "main.js"), "new main");
     write(join(staging, "chunk-NEW.js"), "new chunk");
     write(join(staging, "types", "kept", "b.d.ts"), "new");
-    publish(staging, dist);
-    expect(readdirSync(dist).sort()).toEqual(["chunk-NEW.js", "index.js", "types"]);
+    const moved = [];
+    publish(staging, root, { entries: ["main.js", "index.js"], hooks: { beforeRename: (file) => moved.push(file) } });
+    expect(moved).toEqual(["chunk-NEW.js", "types/kept/b.d.ts", "main.js", "index.js"]);
+    expect(readdirSync(dist).sort()).toEqual(["chunk-NEW.js", "index.js", "main.js", "types"]);
     expect(readFileSync(join(dist, "index.js"), "utf8")).toBe("new index");
     expect(readdirSync(join(dist, "types"))).toEqual(["kept"]);
-    expect(readdirSync(staging, { recursive: true }).filter((f) => f.endsWith(".js") || f.endsWith(".ts"))).toEqual([]);
+    const { files } = JSON.parse(readFileSync(join(root, ".dist.manifest.json"), "utf8"));
+    expect(Object.keys(files)).toEqual(["chunk-NEW.js", "index.js", "main.js", "types/kept/b.d.ts"]);
+    expect(readdirSync(root).sort()).toEqual([".dist-staging-1-x", ".dist.manifest.json", "dist"]);
+    expect(distProblems(root)).toEqual([]);
+  });
+
+  it("keeps its mark when dist/ changes under it, as a direct tsc run would", () => {
+    const root = scratch();
+    const staging = join(root, ".dist-staging-1-x");
+    generation(2)(staging);
+    const intrude = (_file, index) => {
+      if (index === 1) write(join(root, "dist", "shared-2.js"), "export const value = 9;\n");
+    };
+    expect(() => publish(staging, root, { entries: ["index.js"], hooks: { beforeRename: intrude } })).toThrow(
+      `${join(root, "dist")} does not match the build just published:\n${join(root, "dist", "shared-2.js")} differs from the build that published dist/`,
+    );
+    expect(existsSync(markerOf(root))).toBe(true);
+    expect(distProblems(root)).toEqual([expect.stringContaining(mixed(root))]);
   });
 });
 
@@ -302,11 +349,59 @@ describe("the build lock", () => {
 });
 
 describe("buildDist", () => {
-  it("publishes what the build wrote and leaves no lock or staging", async () => {
-    const root = scratch();
-    await buildDist(root, (staging) => write(join(staging, "index.js"), "built"));
-    expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("built");
-    expect(readdirSync(root).sort()).toEqual(["dist"]);
+  it("publishes what the build wrote and leaves no lock, staging or mark", async () => {
+    const root = makePackage();
+    await buildDist(root, generation(1));
+    expect(loadValue(root)).toBe("1");
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+    expect(distProblems(root)).toEqual([]);
+  });
+
+  it.each([
+    ["an empty script", { "index.js": "" }, "index.js is empty"],
+    ["a NUL byte", { "index.js": "export {};\0\0" }, "index.js holds a NUL byte at offset 10"],
+    [
+      "license notices alone",
+      { "index.js": "\n/*!\nBundled package notices\n*/\n\n/*!\nBundled package notices\n*/\n" },
+      "index.js holds nothing but comments",
+    ],
+    [
+      "a truncated script",
+      { "index.js": 'export { value } from "./shared-2.js";\nexport const other = (' },
+      "does not parse",
+    ],
+    ["a missing entry point", { "shared-2.js": "export const value = 2;\n" }, "index.js was not built"],
+  ])("refuses to publish %s, and leaves dist/ as it was", async (_name, outputs, problem) => {
+    const root = makePackage();
+    await buildDist(root, generation(1));
+    const build = (staging) => {
+      for (const [file, text] of Object.entries(outputs)) write(join(staging, file), text);
+    };
+    const refused = buildDist(root, build);
+    await expect(refused).rejects.toThrow("the build's output is unusable, so dist/ is left as it was:");
+    await expect(refused).rejects.toThrow(problem);
+    expect(loadValue(root)).toBe("1");
+    expect(distProblems(root)).toEqual([]);
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
+  });
+
+  it("marks a publish that fails partway, keeps the old entry point whole, and the next build repairs it", async () => {
+    const repo = scratch();
+    const root = makePackage(join(repo, "packages", "sdk"));
+    await buildDist(root, generation(1));
+    // The second rename fails: shared-2.js is in, the entry point is still build 1's.
+    const failSecond = (_file, index) => {
+      if (index === 1) throw new Error("injected: rename failed");
+    };
+    await expect(buildDist(root, generation(2), { hooks: { beforeRename: failSecond } })).rejects.toThrow("injected");
+    expect(loadValue(root)).toBe("1");
+    const problem = `${mixed(root)} ${process.pid} on ${hostname()} did not finish (${markerOf(root)})`;
+    expect(distProblems(root)).toEqual([problem]);
+    expect(checkBuiltPackages(repo)).toEqual([problem]);
+    await buildDist(root, generation(2));
+    expect(loadValue(root)).toBe("2");
+    expect(readdirSync(join(root, "dist"))).toEqual(["index.js", "shared-2.js"]);
+    expect(checkBuiltPackages(repo)).toEqual([]);
   });
 
   it("leaves dist as it was when the build fails, and still releases the lock", async () => {
@@ -322,17 +417,20 @@ describe("buildDist", () => {
     expect(readdirSync(root)).toEqual(["dist"]);
   });
 
-  it("makes a second build wait for the first, and each publishes whole", async () => {
-    const root = scratch();
+  it("makes a second build wait for the first, and marks dist/ while each moves its files in", async () => {
+    const root = makePackage();
     const handshake = scratch();
-    const index = join(root, "dist", "index.js");
-    write(index, "generation 0");
-    const builder = (generation) =>
+    await buildDist(root, generation(0));
+    const builder = (n) =>
       start(
         `await lib.buildDist(${JSON.stringify(root)}, (staging) => {
-          writeFileSync(join(staging, "index.js"), "generation ${generation}");
-          pause("built ${generation}");
-        }, { hooks: { wait: () => say("waiting ${generation}") } });`,
+          writeFileSync(join(staging, "index.js"), 'export { value } from "./shared-${n}.js";\\n');
+          writeFileSync(join(staging, "shared-${n}.js"), "export const value = ${n};\\n");
+          pause("built ${n}");
+        }, { hooks: {
+          wait: () => say("waiting ${n}"),
+          beforeRename: (_file, index) => index === 1 && pause("moving ${n}"),
+        } });`,
         handshake,
       );
     const first = builder(1);
@@ -341,15 +439,26 @@ describe("buildDist", () => {
     // The second build waits on the first's lock, its staging not yet made.
     await second.said("waiting 2");
     expect(readdirSync(root).filter((name) => name.startsWith(".dist-staging-"))).toHaveLength(1);
-    expect(readFileSync(index, "utf8")).toBe("generation 0");
+    expect(distProblems(root)).toEqual([]);
+    expect(loadValue(root)).toBe("0");
+    // The first has moved shared-1.js in, not yet its entry point.
     first.go("built 1");
+    await first.said("moving 1");
+    expect(distProblems(root)).toEqual([expect.stringContaining(mixed(root))]);
+    expect(loadValue(root)).toBe("0");
+    first.go("moving 1");
     await first.exitsWith(0);
     await second.said("built 2");
-    expect(readFileSync(index, "utf8")).toBe("generation 1");
+    expect(distProblems(root)).toEqual([]);
+    expect(loadValue(root)).toBe("1");
     second.go("built 2");
+    await second.said("moving 2");
+    second.go("moving 2");
     await second.exitsWith(0);
-    expect(readFileSync(index, "utf8")).toBe("generation 2");
-    expect(readdirSync(root)).toEqual(["dist"]);
+    expect(distProblems(root)).toEqual([]);
+    expect(loadValue(root)).toBe("2");
+    expect(readdirSync(join(root, "dist"))).toEqual(["index.js", "shared-2.js"]);
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
   });
 
   it("releases its lock and staging when a signal interrupts the build", async () => {
@@ -390,38 +499,69 @@ describe("buildDist", () => {
     await builder.ended();
     expect(readdirSync(root).filter((name) => name.startsWith(".dist"))).toHaveLength(2);
     // Its PID is gone, or, if a new process took it, its heartbeat has stopped.
-    await buildDist(root, (staging) => write(join(staging, "index.js"), "built"), { staleMs: 3000 });
-    expect(readdirSync(root)).toEqual(["dist"]);
-    expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("built");
+    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), { staleMs: 3000 });
+    expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist"]);
+    expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("export {};");
   });
 });
 
 describe("damaged dist/", () => {
-  it("names an empty or NUL-holding JavaScript file, and nothing else", () => {
+  it("names each file that is missing, changed or added since the build that published dist/", async () => {
+    const root = makePackage();
+    const dist = join(root, "dist");
+    await buildDist(root, generation(1));
+    rmSync(join(dist, "index.js"));
+    writeFileSync(join(dist, "shared-1.js"), "export const value = 9;\n");
+    write(join(dist, "extra.js"), "export {};");
+    expect(distProblems(root)).toEqual([
+      `${join(dist, "index.js")} is missing`,
+      `${join(dist, "shared-1.js")} differs from the build that published dist/`,
+      `${join(dist, "extra.js")} is not part of the build that published dist/`,
+    ]);
+    writeFileSync(join(root, ".dist.manifest.json"), '{"files":');
+    expect(distProblems(root)).toEqual([`${join(root, ".dist.manifest.json")} cannot be read`]);
+  });
+
+  it("without a published build on record, names the marks of a torn write", () => {
     const root = scratch();
     const dist = join(root, "dist");
-    expect(distProblems(dist)).toEqual([]);
-    write(join(dist, "index.js"), "export {};");
-    write(join(dist, "notes.txt"), "");
-    write(join(dist, "map.js.map"), "\0");
-    expect(distProblems(dist)).toEqual([]);
-    write(join(dist, "empty.js"), "");
+    expect(distProblems(root)).toEqual([]);
+    write(join(dist, "index.js"), "#!/usr/bin/env node\n/*! notices */\nexport {};");
+    write(join(dist, "index.d.ts"), "export {};");
+    expect(distProblems(root)).toEqual([]);
+    write(join(dist, "chunk-N.js"), "\n/*!\nnotices\n*/\n\n/*!\nnotices\n*/\n");
+    write(join(dist, "empty.d.ts"), "");
     write(join(dist, "shims", "torn.mjs"), Buffer.concat([Buffer.from("/*! notices */"), Buffer.alloc(8)]));
-    expect(distProblems(dist).sort()).toEqual([
-      `${join(dist, "empty.js")} is empty`,
+    expect(distProblems(root)).toEqual([
+      `${join(dist, "chunk-N.js")} holds nothing but comments`,
+      `${join(dist, "empty.d.ts")} is empty`,
       `${join(dist, "shims", "torn.mjs")} holds a NUL byte at offset 14`,
     ]);
   });
 
-  it("checks every package the suite imports before any test runs, each under its lock", () => {
+  it("names the exports esbuild reported that a script no longer declares", () => {
+    const path = join(scratch(), "chunk.js");
+    write(path, "var a = 1, b = 2;\nexport {\n  a,\n  b as c\n};\n\n/*! notices */\n");
+    expect(exportProblems(path, ["a", "c"])).toEqual([]);
+    expect(exportProblems(path, ["a", "b", "d"])).toEqual([`${path} does not export b, d`]);
+    write(path, "\n/*!\nnotices\n*/\n");
+    expect(exportProblems(path, ["a"])).toEqual([`${path} does not export a`]);
+  });
+
+  it("checks every package the suite imports before any test runs, each under its lock", async () => {
     const repo = scratch();
-    write(join(repo, "packages", "sdk", "dist", "index.js"), "export {};");
+    const sdk = makePackage(join(repo, "packages", "sdk"));
+    await buildDist(sdk, generation(1));
     write(join(repo, "packages", "cli", "dist", "chunk-X.js"), Buffer.alloc(16));
-    expect(checkBuiltPackages(repo)).toEqual([
-      `${join(repo, "packages", "cli", "dist", "chunk-X.js")} holds a NUL byte at offset 0`,
-    ]);
+    const torn = `${join(repo, "packages", "cli", "dist", "chunk-X.js")} holds a NUL byte at offset 0`;
+    expect(checkBuiltPackages(repo)).toEqual([torn]);
     expect(existsSync(join(repo, "packages", "agent-plugin"))).toBe(false);
-    plant(join(repo, "packages", "sdk"), { pid: process.pid, token: "building" });
+    writeFileSync(join(sdk, "dist", "shared-1.js"), "export const value = 9;\n");
+    expect(checkBuiltPackages(repo)).toEqual([
+      `${join(sdk, "dist", "shared-1.js")} differs from the build that published dist/`,
+      torn,
+    ]);
+    plant(sdk, { pid: process.pid, token: "building" });
     expect(() => checkBuiltPackages(repo, { waitLimitMs: 300 })).toThrow(`held by process ${process.pid}`);
   });
 });

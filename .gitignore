@@ -9,10 +9,10 @@ hooknostic-build.json
 # nowhere. Re-including a path under an ignored directory needs the directory
 # itself un-ignored first, hence both lines.
 !examples/rewrite-shell/dist/
-# A package build's staging directory, lock, lock break and their temporary
-# files (scripts/dist-output.mjs).
+# A package build's staging directory, lock, lock break, publishing mark,
+# manifest and their temporary files (scripts/dist-output.mjs).
 .dist-staging-*/
-.dist.lock*
+.dist.*
 !examples/rewrite-shell/dist/hooknostic-build.json
 # agent-plugin too, because it is the only example exercising `agentPlugin` --
 # the config shape whose build report used to embed an absolute machine path,

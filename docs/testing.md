@@ -184,14 +184,53 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
-Each package's bundle builds into a staging directory beside its `dist/`
-and moves the result in file by file, holding the package's `.dist.lock`
-(`scripts/dist-output.mjs`). A second bundle in the same checkout waits for
-the first. A suite reading `dist/` meanwhile sees each file whole. A bundle
-that fails, or is killed before it starts moving files in, leaves `dist/` as
-it was. Before any test runs, the suite takes each package's lock in turn,
-waiting for a bundle still running, and refuses a `dist/` whose JavaScript is
-empty or holds NUL bytes. Separate checkouts are independent.
+Each package's bundle builds into a staging directory beside its `dist/`,
+holding the package's `.dist.lock` (`scripts/dist-output.mjs`). A second
+bundle in the same checkout waits for the first. Before anything reaches
+`dist/`, the bundle refuses a build if any of these is true:
+
+- an entry point is missing;
+- a file is empty or holds NUL bytes;
+- a script holds nothing but comments, or does not parse;
+- in the CLI, an output lacks an export that esbuild reported for it.
+
+The bundle then publishes in five steps:
+
+1. Mark the package with `.dist.publishing`.
+2. Move each file into `dist/` with one rename, the entry points last.
+3. Remove the files the new build no longer has.
+4. Record every file's SHA-256 in `.dist.manifest.json`, and check `dist/`
+   against it.
+5. Remove the mark.
+
+A suite reading `dist/` meanwhile sees each file whole.
+
+- **A bundle that fails before publishing** leaves `dist/` as it was.
+- **A bundle that fails or is killed while moving files** leaves `dist/`
+  mixing two builds, with the mark still in place. The next bundle replaces
+  the whole build.
+
+Before any test runs, the suite takes each package's lock in turn, waiting
+for a bundle still running. It refuses a `dist/` in any of these cases:
+
+- the mark is still there;
+- `dist/` differs from its manifest;
+- with no manifest, a file is empty, holds NUL bytes, or is a script with
+  nothing but comments.
+
+The check has limits:
+
+- **It runs once, before the tests.** A bundle that runs in the same
+  checkout during a suite still moves files under the tests. When the
+  sources differ, a test that loads `dist/` during the move can get files
+  from both builds.
+- **Running a package's emit config directly bypasses it.** That means
+  `tsc -p tsconfig.build.json` in `packages/sdk` or `packages/agent-plugin`,
+  or `tsc -p tsconfig.types.json` in `packages/cli`. Each writes `dist/`
+  with no staging, lock or manifest, and the next suite refuses whatever
+  then differs from the manifest.
+
+Separate checkouts are independent.
 
 A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM. A
 bundle killed outright leaves the lock, and the next bundle takes it over
