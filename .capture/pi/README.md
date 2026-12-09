@@ -384,6 +384,65 @@ revision's `packages/*/src` files (removing files it lacks), bundle, and pass
 `abort-prevent-evidence/<phase>-<rev>/<version>.json` and will not replace
 one. A run of named cases only prints its records.
 
+## Settle delivery and held continuations (0.84.4, 1.3.0, 1.8.0, Windows, 2026-12-09)
+
+`probe-settle-delivery.mjs` drives plain pi in RPC mode against the loopback
+chat server, with no generated extension. It uses the same isolation as the
+other probes. The evidence is one redacted summary per build in
+`settle-delivery-evidence/<version>.json`.
+
+**Can a settle reach an extension after a newer run's settle?** In
+`late-settle`, two extensions load in order. The first holds its first
+`agent_settled` for 2 s. The second logs what it is handed: `agent_start`,
+each assistant `message_end`, and `agent_settled` with `isIdle()` and the
+branch tip. The probe sends a second prompt while the first settle is held.
+
+- **0.84.4: yes.** The second prompt ran at once. The second extension was
+  handed run 2's `agent_start`, its `message_end`, and its `agent_settled`
+  (+72 ms) while the first extension still held run 1's. Run 1's settle reached
+  it after the release (+2054 ms). By then the branch tip was run 2's reply,
+  and no event of its own came between the two settles.
+- **1.3.0 and 1.8.0: no.** pi held the second prompt until the handlers
+  returned. Run 1's settle reached the second extension first, then run 2 ran
+  and settled.
+
+**Can an extension drop a continuation that pi 1.x held behind another
+prompt?** The extension holds the first settle for 2 s and the probe sends a
+second prompt meanwhile. The extension then posts a hidden continuation
+(`sendMessage({triggerTurn: true})`), and when that run starts it either does
+nothing (`none`, and `none-fail`, where the second prompt's request fails),
+throws from the continuation's `before_agent_start` (`throw`), or calls
+`ctx.abort()` there (`abort-before`) or at the following `agent_start`
+(`abort-start`). A third prompt follows.
+
+| Case | 1.3.0 and 1.8.0 |
+|---|---|
+| `none` | The second prompt's run, then the continuation's, with a model request |
+| `none-fail` | The same: the continuation ran after the failed intervening run |
+| `throw` | pi reported an `extension_error` and ran the continuation anyway |
+| `abort-before`, `abort-start` | No model request for the continuation, but pi recorded an assistant message for it (`error` on 1.3.0, `aborted` on 1.8.0) and settled it `aborted: true`. The third prompt's request still carried the hidden continuation to the model |
+
+`before_agent_start` results carry only `message` and `systemPrompt`, and
+the runner catches a handler's throw (installed 1.3.0 and 1.8.0 types and
+`ExtensionRunner.emitBeforeAgentStart`, schema-derived). On 0.84.4 the
+second prompt ran at once and the continuation followed it. No
+`before_agent_start` fired for the continuation, so none of the modes could
+act.
+
+Consequence: once pi 1.x holds a continuation behind another prompt, no
+extension can withdraw it. Aborting it only replaces its run with an aborted
+one, and leaves its message in the model's context for the user's next turn.
+
+Reproduce from the repository root after `pnpm run bundle`, with the
+scratch-build variables above:
+
+```sh
+node --experimental-strip-types .capture/pi/probe-settle-delivery.mjs [case...]
+```
+
+A run of every case writes `settle-delivery-evidence/<version>.json` and will
+not replace one. A run of named cases only prints.
+
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 
 All "verified by effect" claims below were observed as changes in model

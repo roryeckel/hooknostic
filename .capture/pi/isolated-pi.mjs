@@ -11,7 +11,7 @@
 // be installed under a designated scratch root, and it is started from its
 // package's own entry rather than through any launcher.
 //
-// Covered: probe-abort-prevent. Its playback mode, like probe-completion,
+// Covered: probe-abort-prevent and probe-settle-delivery. probe-abort-prevent's playback mode, like probe-completion,
 // drives the lane's installed pi rather than a scratch build, though still in
 // isolatedPiEnvironment. probe-completion is not covered.
 import { execSync } from "node:child_process";
