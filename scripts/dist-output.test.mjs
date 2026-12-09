@@ -449,6 +449,41 @@ describe("the build lock", () => {
     expect(lockScope().endsWith(` boot:${boot} ${readlinkSync("/proc/self/ns/pid")}`)).toBe(true);
   });
 
+  it("takes the lock, rather than failing, when the dead lock it judged is gone by the time it meets a dead break", async () => {
+    const root = scratch();
+    const handshake = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    const contender = start(
+      `try {
+        const lock = lib.acquireLock(${JSON.stringify(root)}, {
+          waitLimitMs: 1000,
+          hooks: { abandoned: () => pause("judged") },
+        });
+        say("acquired");
+        lock.release();
+      } catch (error) {
+        say(error.message);
+        process.exitCode = 3;
+      }`,
+      handshake,
+    );
+    await contender.said("judged");
+    // Meanwhile another contender reclaims the dead lock, and is killed
+    // before it can remove its break.
+    const reclaimer = start(
+      `lib.acquireLock(${JSON.stringify(root)}, { hooks: { reclaimed: () => pause("reclaimed") } });`,
+      handshake,
+    );
+    await reclaimer.said("reclaimed");
+    reclaimer.kill();
+    await reclaimer.ended();
+    expect(readdirSync(root)).toEqual([".dist.lock.break"]);
+    contender.go("judged");
+    const { stdout } = await contender.exitsWith(0);
+    expect(stdout).toContain("acquired");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
   it("fails a release that finds another holder's lock, and leaves that lock", () => {
     const root = scratch();
     const lock = acquireLock(root);

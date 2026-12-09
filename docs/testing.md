@@ -286,7 +286,9 @@ been reused ends here too: a clear error, never two writers.
 
 **Fails closed at once:** a dead lock together with a dead break. The
 bundle that held the break died before removing the lock, and no contender
-can safely clear the break on its own.
+can safely clear the break on its own. A bundle that finds a dead break
+after the dead lock it came for is gone doesn't fail; it simply takes the
+lock, then clears the break.
 
 **What to delete:** only the file an error names, and only when no bundle
 or suite is running in that checkout. After a dead lock and dead break,

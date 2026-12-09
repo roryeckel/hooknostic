@@ -255,19 +255,26 @@ function gaveUp(path, owner, waitedMs, code) {
 }
 
 /**
- * Run `fn` holding <package>/.dist.lock.break, the right to remove a dead
- * owner's lock. A break whose own owner has exited fails at once: that
- * process died while it reclaimed `lock`, so it may have left that lock too,
- * and no contender can safely clear the break (two might, and then each
- * remove the other's).
+ * Run `fn` holding <package>/.dist.lock.break, the right to remove the dead
+ * lock whose token is `observed`. Returns without running `fn` once that lock
+ * is gone or replaced: then there is nothing to reclaim, and the caller tries
+ * to take the lock afresh (and, holding it, sweeps a dead break). A break
+ * whose own owner has exited while that dead lock remains fails at once: its
+ * owner died while reclaiming the lock, and no contender can safely clear the
+ * break (two might, and then each would remove the other's).
  */
-function withBreak(packageDir, lock, deadline, waitLimitMs, fn) {
+function withBreak(packageDir, lock, observed, deadline, waitLimitMs, fn) {
   const path = join(packageDir, BREAK);
   const content = ownerRecord(randomBytes(12).toString("hex"));
   for (;;) {
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
+    // The break first, then the lock. Once the break is seen dead, only a
+    // person can remove the lock, so a lock still carrying `observed` is
+    // stuck. In the other order, a reclaimer could remove the lock and die
+    // between the two reads, and the lock would look stuck when it is gone.
     const owner = readOwner(path);
+    if (readOwner(lock)?.token !== observed) return;
     if (owner && exited(owner)) {
       throw new Error(
         `${path} was left by process ${owner.pid}, which exited while it reclaimed ${lock}; remove it if no build is running`,
@@ -316,7 +323,7 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
       // Read again under the break: the token says whether the lock is still
       // the dead owner's. A process that has exited cannot come back, so a
       // matching token needs no second look at its PID.
-      withBreak(packageDir, path, deadline, waitLimitMs, () => {
+      withBreak(packageDir, path, owner.token, deadline, waitLimitMs, () => {
         if (readOwner(path)?.token !== owner.token) return;
         rmSync(path);
         hooks.reclaimed?.(owner);
