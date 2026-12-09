@@ -1,7 +1,7 @@
 # Decision 0042 — Agent Plugins 1.1 portable hooks: wait for publication, then consume before emitting
 
-**Status:** Proposed — 2026-12-08, revised the same day after an independent review. Not
-accepted, and nothing in it is implemented.
+**Status:** Proposed — 2026-12-08, revised twice the same day after independent review.
+Not accepted, and nothing in it is implemented.
 **Builds on:** ADR-0004, which anticipated this moment ("if a standardized hook component
 ever emerges in Agent Plugins, Hooknostic semantics can be proposed as input"); ADR-0011
 (projection); ADR-0022 (shortfall classes). **Would amend:** ADR-0011's thirteenth
@@ -18,10 +18,17 @@ events, command handlers, `tool_profile` views of six tool families, and four re
 - **Emitting.** A portable `hooks.json` built from TypeScript hooks waits until a harness
   is captured running one. No harness has been observed doing so.
 
-Several questions are left to the owner, listed under "Open decisions". They are which
-partial deliveries may ship, how a fail-closed handler keeps its guarantee, and when an
-approval survives composition. No proposal here weakens an existing block, approval or
-fail-closed guarantee without saying so; see "Guarantees this record must not weaken".
+Several questions are left to the owner, listed under "Open decisions". The main ones:
+
+- which partial deliveries may ship;
+- how a fail-closed handler keeps its guarantee;
+- when an approval survives composition;
+- whether portable handlers may run after a TypeScript hook has already blocked.
+
+No proposal here weakens an existing block, approval or fail-closed guarantee without
+saying so; see "Guarantees this record must not weaken". No delivery is called `exact` or
+conforming without captured evidence of the whole contract, including same input across
+plugins and how the harness merges their results.
 
 **How to read this record.**
 - A section sign (`§7.3.6`) cites `spec/1.1.0.md` at
@@ -43,7 +50,8 @@ text are still open, and three of them bear on this record:
 
 - #94 adds fail-closed handlers;
 - #97 adds a profile filter;
-- #102 orders native rewrites before `PreToolUse`.
+- #102 would *permit* a client to apply native input rewrites before emitting
+  `PreToolUse`. It is a MAY, and it does not require any order.
 
 ### What the draft specifies for hooks
 
@@ -52,9 +60,11 @@ text are still open, and three of them bear on this record:
   version must match `plugin.json`'s. Otherwise the client disables the hooks component
   and keeps loading the others (§7.3.1, §7.3.2, §10.1).
 - **Handlers.** Each handler is a closed `{ command, args?, extensions? }` object.
-  - `command` is one executable token: a bare name or a `./` path.
-  - It is never expanded, and it must resolve inside the plugin root. A handler that
-    fails containment is invalid (§4.1 item 5).
+  - `command` is one executable token, and it is never expanded.
+  - A bare name resolves through the platform's executable search.
+  - A `./` path resolves against the plugin root and must stay inside it (§7.3.1, §4.1).
+  - A handler whose command cannot be resolved, or fails containment, is invalid and is
+    *skipped* at load (§7.3.2 item 4, §4.1 item 5). It is not a failed invocation.
   - A platform interpreter may launch a `.cmd` or `.bat` file (§7.3.1).
   - `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are expanded in `args` only.
   - The process runs in the plugin root. `PLUGIN_ROOT` and `PLUGIN_DATA` are in its
@@ -87,8 +97,11 @@ text are still open, and three of them bear on this record:
     to the agent, including a result that reports failure. A call that ends without a
     completed result does not reach it (§7.3.7).
 - **Tool profiles.** An event carries at most one `tool_profile`.
-  - A client SHOULD determine whether one applies, MUST omit it otherwise, and "MUST NOT
-    make that determination based only on a client-native tool name" (§7.3.6).
+  - A client SHOULD determine whether one applies.
+  - Once it determines that a profile applies, it MUST include it. Otherwise it MUST omit
+    it.
+  - It "MUST NOT make that determination based only on a client-native tool name"
+    (§7.3.6).
   - A shell result without an exit code makes the client omit the whole profile (§7.3.7).
 - **Results the draft declines to define.**
   - For `PreToolUse`: "a portable result for requesting a permission prompt, rewriting
@@ -152,12 +165,19 @@ inference.
   - Neither message says why.
 - **The Codex projection** writes its generated native hooks document to root
   `hooks.json` and names it from `.codex-plugin/plugin.json` (`generate.ts`).
-  - A package-root `hooks.json` is not reserved. It is inert when the native manifest
-    does not name it (`.capture/codex-client-extension`, ADR-0011 thirteenth amendment).
-  - An authored `extensions."com.openai".hooks` path that names `./hooks.json` survives,
-    and it points Codex at that file. When the build also generates hooks,
-    `appendHookSource` redirects that path to the generated document
-    (`project-agent-plugin.ts:1084–1109`).
+  - A package-root `hooks.json` is not reserved, so the projection copies it. It is inert
+    when the native manifest does not name it (`.capture/codex-client-extension`,
+    ADR-0011 thirteenth amendment).
+  - Without generated hooks, an authored `extensions."com.openai".hooks` path naming
+    `./hooks.json` survives into the native manifest, and points Codex at the copied file.
+  - With generated hooks, the copied file occupies the generated document's path.
+    - The generated artifact is then suppressed: it is neither emitted nor named in the
+      manifest (`project-agent-plugin.ts:885–889`).
+    - The collision is reported as an error, "generated Hooknostic path … collides with
+      package content" (`project-agent-plugin.ts:1205–1217`), so the build fails.
+  - `appendHookSource` folds an authored `./hooks.json` reference into the generated
+    document only when the package ships no root `hooks.json`
+    (`project-agent-plugin.ts:1102–1109`, `:269–287`).
   - Files under `com.openai/` are hoisted to the root, so `com.openai/assets/logo.png`
     lands at `assets/logo.png`.
   - A hoist onto a reserved, generated or shipped path is refused, including case-folded
@@ -288,6 +308,7 @@ decision named for it:
 | A native `allow` overriding `requestApproval`, a denial, or policy | Decision 3.6; open decision D4 |
 | An omitted guard event shipping skills and MCP without the guard | Decision 3.8; open decisions D2 and D3 |
 | A handler failure or a dispatcher failure that fails open | Decision 3.7; open decision D3 |
+| Portable handler work after a TypeScript `block` or `requestApproval`, pushing the dispatcher past a native deadline that fails open | Decision 3.4; open decision D5 |
 | A missing tool profile silently skipping a filtered guard, if PR #97 lands | Decision 3.5; open decision D7 |
 
 ## Decision (proposed)
@@ -334,14 +355,15 @@ decision named for it:
    1. **Ratings and conformance.** Each configured event gets a component cell:
       `agent-plugin.hooks.session-start`, `.user-prompt-submit`, `.pre-tool-use`,
       `.post-tool-use` and `.stop`.
-      - A cell reports *projection*, not conformance. §11.1 item 6 makes hooks support
-        all five events, so no target is described as 1.1 hooks-conformant unless every
-        event is delivered.
+      - A cell reports *projection*, not conformance.
+      - §11.1 item 6 makes hooks support all five events. No target is described as 1.1
+        hooks-conformant unless every event is delivered, and every event has the evidence
+        in 3.2, same input and cross-plugin merge included.
       - The build report records whether a package's configured events were all
         delivered.
       - Whether a partial delivery may ship is open decision D2.
       - The ids are public vocabulary, so `CONTRIBUTING.md` requires an issue first
-        (open decision D12).
+        (open decision D13).
    2. **What a rating needs.** A cell is rated from evidence of the whole event contract,
       not only from existing capability ratings or a marker that fired. It needs:
       - **Timing.** When the event fires: before the first root model request, before the
@@ -355,15 +377,36 @@ decision named for it:
         completed result returned to the agent.
       - **Native capabilities** for every result the event admits. A handler declares
         nothing in advance, so all of them must be covered.
-      - **Aggregation across enabled plugins.** Each projected plugin is its own native
-        hook. The harness's merge rules then decide, for example, whether one plugin's
-        deny beats another's allow. That must be captured, or the cell's rationale must
-        say it is the harness's merge.
+      - **Same input and cross-plugin merge.** §7.3.3 requires two things across all
+        enabled plugins: every eligible handler gets the same input, and the event's
+        combination rules hold.
+        - Within one projected plugin the dispatcher controls both.
+        - Across plugins, each projection is its own native hook. The harness then decides
+          whether plugin B's handlers see plugin A's rewrite, and whether A's deny beats
+          B's allow.
 
-      A required field the decoder does not produce, or a new-session or continuation
-      test it cannot make without state, makes the event `unsupported` on that harness.
-      Hooknostic may not invent ids (`events.ts`) or keep state between invocations
-      (ADR-0002).
+        Both must be captured before a cell is `exact` or a delivery is called conforming.
+        A rationale that names the gap does not substitute for that evidence. Until both
+        are captured, the cell is at most `approximate`, and its rationale says the
+        harness's own merge applies when more than one plugin with hooks is enabled.
+        *(Proposal.)* `emulated` would claim that Hooknostic implements the behaviour, and
+        across plugins it is the harness that does.
+
+      **Missing fields and state.**
+      - **Ids.** A required field the decoder does not produce, such as `session_id` or
+        `tool_use_id`, makes the event `unsupported` on that harness. Hooknostic does not
+        invent ids (`events.ts`).
+      - **State.** A new-session test or `continuation_active` needs memory of earlier
+        events. That is not ruled out categorically.
+        - ADR-0002 keeps authored hooks and the portable contract stateless.
+        - Adapters may keep captured bookkeeping. ADR-0027 records OpenCode adapters that
+          buffer streamed events and remember a prompt's message id, to produce fields at
+          `emulated`.
+        - On command-hook harnesses every invocation is a fresh process, so bookkeeping
+          there would need persistence. No record has decided that, and ADR-0002 sets the
+          bar for any storage.
+        - So such a test is `emulated` where a captured adapter mechanism supplies it, and
+          the event is `unsupported` where none does.
    3. **Mechanism.** The generated runtime does the client's part at run time:
       1. Decode the native event.
       2. Build the 1.1 input.
@@ -387,9 +430,17 @@ decision named for it:
       - **Project delivery.** Whether it is in scope is also open decision D8.
       - **Spawning.** The build itself never launches a hook handler. It still runs
         materialize providers (ADR-0017), as today.
-      - **Level.** `emulated` at best, by ADR-0011's tenth-amendment criterion. A harness
-        captured running 1.1 `hooks.json` itself becomes `exact` by passthrough, and its
-        projector then stops translating (ADR-0033).
+      - **Resolution.** A bare command resolves through the host's executable search when
+        the handler runs. Only a `./` command can be checked at build time.
+      - **Level.** `emulated` at best, by ADR-0011's tenth-amendment criterion, and capped
+        by 3.2.
+      - **A harness running 1.1 itself.** Such a harness is a candidate for passthrough,
+        and its projector then stops translating (ADR-0033). Native execution alone does
+        not earn `exact`.
+        - A passthrough cell is `exact` only with the evidence in 3.2 captured on that
+          harness, same input and cross-plugin merge included.
+        - Otherwise the cell carries the gaps found, and a departure from the draft is a
+          deviation (ADR-0019).
    4. **Event-specific reducers.** On this path, results are not composed by ADR-0005's
       "first terminal wins" alone.
       - **`UserPromptSubmit`.** If any portable `deny` or TypeScript `block` occurs, encode
@@ -405,6 +456,12 @@ decision named for it:
         authored context is exempt from that cap is open decision D6. A harness's own
         limit is a client model-input limit, which §7.3.5 allows; it is recorded in the
         cell's rationale once captured.
+      - **After a TypeScript terminal effect.** Running portable handlers after a
+        TypeScript `block` or `requestApproval` adds work inside the same native deadline.
+        Where a native timeout fails open, that work can erase the block. A timed-out
+        `PreToolUse` on Codex ran a denied call (ADR-0039). Whether those handlers run is
+        open decision D5. The recommendation is that they do not, unless it is proved that
+        the added work cannot erase the terminal outcome on that target.
       - **TypeScript-only dispatches** keep their present composition. Whether a prompt
         block should also drop earlier context there is a separate question.
    5. **Tool events and profiles.**
@@ -415,10 +472,15 @@ decision named for it:
         and for `PostToolUse` its result. `ToolKind` and existing views are not enough.
       - **Shell results.** A shell `PostToolUse` profile is omitted unless an exit code
         is captured.
-      - **When a profile is missing.** Today a missing profile on some call is not a
-        shortfall: the draft makes profiles optional per call, as ADR-0026 does for
-        views. If PR #97 lands, a missing profile also decides whether a filtered handler
-        runs at all. A guard filtered to `shell` would then silently not run on a shell
+      - **When a profile is required.** Determining whether a profile applies is a
+        SHOULD. Once the runtime has determined that one applies, including it is a MUST
+        (§7.3.6). Where the runtime holds the captured evidence described above for a
+        call, it has made that determination, and must emit the profile.
+      - **When a profile is missing.** A call whose applicability the runtime cannot
+        determine carries no profile. That is not a shortfall, as with views under
+        ADR-0026.
+      - **If PR #97 lands.** A missing profile then also decides whether a filtered
+        handler runs at all. A guard filtered to `shell` would silently not run on a shell
         call the runtime could not profile. That is open decision D7.
    6. **`allow`.** No public `allow()` effect is added. By default a portable `allow` is
       treated as no opinion: the harness's normal permission flow applies, and the
@@ -438,11 +500,22 @@ decision named for it:
         `requestApproval`, then `allow`, then no opinion. A portable `allow` is never
         encoded when a TypeScript hook requested approval or blocked.
    7. **Failure and fail-closed.**
-      - **Failures from the handler.** A handler that cannot launch, cannot resolve its
-        command, exceeds its budget, exits nonzero or prints invalid output contributes
-        nothing (§7.3.2 item 5). `runtime.onHookError: "block"` turns that into a denial
-        for `UserPromptSubmit` and `PreToolUse` only. If PR #94 lands, a handler's own
-        `onFailure: "block"` does the same and is not overridden by any `allow`.
+      - **Invocation failures.** A handler that cannot launch, exceeds a limit, exits
+        nonzero or prints invalid output has a failed invocation, and contributes nothing
+        (§7.3.2 item 5). `runtime.onHookError: "block"` turns that into a denial for
+        `UserPromptSubmit` and `PreToolUse` only.
+      - **Resolution failures.** A command that cannot be resolved is not an invocation
+        failure under the current draft. The handler is invalid and skipped (§7.3.2
+        item 4), so no failure policy applies, and a guard whose command is missing simply
+        does not run.
+        - The build would check a `./` command, making a missing one invalid input under
+          `onInvalid`.
+        - A bare name resolves only on the user's host when the handler runs. Whether that
+          failure counts as an invocation failure before PR #94 lands is open decision
+          D3(e).
+      - **If PR #94 lands.** It reclassifies resolution failure as an invocation failure.
+        A handler's own `onFailure: "block"` then denies on any of these failures, and no
+        `allow` overrides it.
       - **Failures outside the handler.** The dispatcher may time out natively, `node`
         may be missing, or Hooknostic itself may fail internally. The harness's own policy
         then decides, and the evidence differs per harness:
@@ -477,7 +550,7 @@ decision named for it:
       ADR-0011's thirteenth-amendment reasoning about a root `hooks.json`.
 4. **Emitting a portable `hooks.json` waits for a captured harness.**
    - **No target for the spec alone.** The provenance ladder has no rung for a matrix read
-     from a specification (open decision D11).
+     from a specification (open decision D12).
    - **Per adapter.** A projector may deliver the dispatcher through a 1.1 `hooks.json`
      once a harness is captured running one from a package. In that delivery:
      - **Capabilities and fields.** The capabilities in the effects table are
@@ -498,10 +571,14 @@ decision named for it:
    - **Root `hooks.json`.**
      - The copy loop strips the portable document, as it strips `plugin.json` and
        `mcp.json`. The generated native document stays at root `hooks.json`.
-     - An authored `com.openai` `hooks` path that names `./hooks.json` would then dangle,
-       or be redirected to the generated document by `appendHookSource`. In a 1.1 package
-       it is rejected as an error naming the path. That root file is the portable
-       component, and a native hooks document belongs at another path.
+     - Stripping creates a new risk. Once the source file is gone, the copied file no
+       longer suppresses the generated document. An authored `com.openai` `hooks` path that
+       names `./hooks.json` would then be folded into the generated document by
+       `appendHookSource`, or would dangle when nothing is generated. Today the same
+       package fails the build on the collision instead.
+     - So in a 1.1 package that reference is rejected as an error naming the path. That
+       root file is the portable component, and a native hooks document belongs at another
+       path.
      - Whether to migrate the reference instead is open decision D11.
      - 1.0 packages keep today's behaviour.
    - **`assets/`.**
@@ -513,8 +590,8 @@ decision named for it:
        harness displaying it, or a projector translates it into a native field.
      - *(inference)* The output's own `assets/` is native, because §4.3 binds Agent
        Plugins packages and the output is not one.
-6. **Upstream feedback is the owner's call. Nothing has been sent.** Candidate points,
-   each with its evidence:
+6. **Upstream feedback is the owner's call (open decision D14). Nothing has been sent.**
+   Candidate points, each with its evidence:
    - A portable input-rewrite result, at least for the shell profile (ADR-0007). PR #102
      is adjacent.
    - A portable approval-request result for `PreToolUse`. `FUTURE_CONSIDERATIONS.md`
@@ -529,8 +606,13 @@ decision named for it:
    - A per-handler timeout hint (ADR-0039).
    - Evidence for PR #94, where a timed-out guard ran a denied call on Codex (ADR-0039).
      And for PR #97, where Hooknostic has precedent (`ToolMatch.kind`).
-   - Agreement where Hooknostic's evidence supports the draft. For example, `Stop` omits
-     the last message, and ADR-0027 found that OpenCode's decoders produce none.
+   - Evidence on `Stop` omitting the last message.
+     - Claude and Codex send it natively.
+     - OpenCode's stop events do not. Its decoders first left it absent by accident, and
+       ADR-0027 now emulates it on both generations: from the session's messages on 1.x,
+       and from buffered text events on 2.x.
+     - That supports the draft's reason, that clients do not expose it consistently, and
+       also shows it can be derived.
 
 ## Open decisions for the owner
 
@@ -550,6 +632,9 @@ Each states the trade-off and a recommendation. None is decided by this record.
   - Recommendation: configured guard events (`PreToolUse`, `UserPromptSubmit`) are never
     omitted silently, and other events follow `onUnsupported` and ADR-0031. "Silently"
     still has to be defined; D3 decides whether an omission can be accepted.
+  - Whatever is decided, a partial delivery is never described as conforming. A full
+    delivery is described as conforming only with the evidence in decision 3.2, same
+    input and cross-plugin merge included.
 - **D3. Fail-closed handlers.**
   - **(a) Invalid configuration.** If PR #94 lands, should an invalid `hooks.json` fail
     the whole target regardless of `onInvalid`? Recommendation: yes. Otherwise skills and
@@ -567,21 +652,40 @@ Each states the trade-off and a recommendation. None is decided by this record.
     handler? That would depart from the fail-open rule in `docs/design.md` §10.3.
     - Trade-off: blocking keeps the author's guarantee, but a Hooknostic defect then
       denies every call.
+  - **(e) Resolution failures before PR #94.**
+    - The current draft skips a handler whose command cannot be resolved (§7.3.2 item 4).
+      A bare name found missing on the user's host would then simply not run.
+    - Should `onHookError: "block"` treat that as a failure and deny?
+    - Recommendation: yes. It is stricter than the draft only where the author asked for
+      blocking, so it cannot weaken a guarantee. It departs from the draft's skip, so the
+      cell states it.
 - **D4. Native `allow`.**
   - Options: encode it where the conditions in decision 3.6 are captured, or treat it as
     no opinion everywhere.
   - Recommendation: no opinion until those captures exist.
   - Trade-off: extra prompts against the risk of an approval surviving a change to the
     call.
-- **D5. Composition.**
+- **D5. Composition after a TypeScript terminal effect.**
   - The question: do portable handlers still run after a TypeScript `block` or
     `requestApproval`?
-  - §7.3.3 requires every eligible handler to be invoked. Running them can only add a
-    deny or be ignored, so it cannot weaken a guarantee. It costs latency, and side
-    effects run that the user may not expect after a block.
-  - Recommendation: run them, so the 1.1 contract holds.
-  - Order: TypeScript hooks first, so portable handlers see any rewrite. This follows
-    PR #102's MAY and needs revisiting if #102 changes.
+  - **Running them.** §7.3.3 asks for every eligible handler to be invoked. But the work
+    runs inside the same native deadline.
+    - Where a native timeout fails open, a dispatcher pushed past its deadline loses the
+      TypeScript block. ADR-0039 records exactly that on Codex: a timed-out `PreToolUse`
+      is non-blocking, and the denied call ran (`.capture/codex-hook-failure`).
+    - Sizing the deadline to include the handlers' budgets does not settle it. ADR-0039
+      saw start-up alone take 1.5–2.0 s under contention.
+  - **Skipping them** keeps the block. It departs from §7.3.3: handlers with side effects,
+    such as an audit log, do not see the call. A cell that skips is never `exact` or
+    conforming.
+  - Recommendation: skip them, unless it is proved on that target that the added work
+    cannot erase the terminal outcome. That means a capture showing a native timeout or
+    dispatcher failure on that event still blocks. This record found no such capture for
+    a timeout on any harness. Copilot's fail-closed capture is of an errored hook, not of
+    a timeout.
+  - Order: when no TypeScript terminal effect occurred, TypeScript hooks run first, so
+    portable handlers see any rewrite. PR #102 permits this order but does not require
+    it, so this is Hooknostic's choice.
 - **D6. The context cap.**
   - Options: exempt authored `additional_context` from `runtime.contextCharLimit`, or keep
     the cap and rate the cell below `exact` with HN103 as evidence.
@@ -612,13 +716,20 @@ Each states the trade-off and a recommendation. None is decided by this record.
     fixable by the author (ADR-0022), or warn and copy them inert, as a client would
     ignore them.
   - Recommendation: invalid input.
-- **D11. Codex and the spec alone.**
-  - Should Codex reject an authored native reference to the portable `hooks.json`, as
-    proposed, or migrate it?
-  - Is a target for the spec alone ever in scope? It would need a new provenance rung.
-- **D12. Vocabulary and upstream.**
-  - One component id per event, or a single `agent-plugin.hooks`?
-  - Should feedback go upstream, which points, and before or after 1.1.0 is published?
+- **D11. Codex references to the portable `hooks.json`.**
+  - Options: reject an authored `com.openai` `hooks` path that names it, as proposed, or
+    migrate it with a diagnostic.
+  - Recommendation: reject. A migration would guess whether the author meant the portable
+    handlers or a native document.
+- **D12. A target for the spec alone.**
+  - Is one ever in scope? It would need a new provenance rung, and so a record of its own.
+  - Recommendation: no, until a harness is captured.
+- **D13. Component ids.**
+  - One id per event, or a single `agent-plugin.hooks`?
+  - Recommendation: one per event, because support differs per event.
+- **D14. Upstream feedback.**
+  - Should it be sent, which points, and before or after 1.1.0 is published?
+  - This is the owner's call.
 
 ## Alternatives considered
 
@@ -645,22 +756,29 @@ Each states the trade-off and a recommendation. None is decided by this record.
 
 ## Consequences
 
-- **Now.** If this record is accepted, three diagnostics change, and nothing else.
-- **When 1.1.0 is published, and after D2–D8 are decided:**
-  - the loader changes;
-  - runtime bundling for package-only builds;
-  - the five component ids, after an issue;
-  - per-projector captures of the evidence in decision 3.2;
-  - captures of failures outside the handler, per harness;
-  - playback scenarios (ADR-0010);
-  - the Codex copy-loop and reference changes.
+- **Phases, and the decisions that gate each:**
+
+  | Phase | Work | Gated by |
+  | --- | --- | --- |
+  | 0. On acceptance | The three diagnostics in decision 1. | Acceptance only |
+  | 1. After 1.1.0 is published | Reading 1.1 packages side by side: the loader changes in decision 2. | D1, D10 |
+  | 2. Consuming authored hooks | Runtime bundling for package-only builds, the subprocess contract, the reducers, the component ids after an issue, the per-projector captures in decisions 3.2 and 3.7, playback scenarios (ADR-0010), and the Codex copy-loop and reference changes. | D2–D8, D11, D13 |
+  | 3. Emitting a portable `hooks.json` | Per-adapter delivery, in decision 4. | D9, D12, and a harness captured running a 1.1 `hooks.json` |
+  | Any time | Upstream feedback. | D14 |
+
+- **The default minimum.** Until the cross-plugin evidence in decision 3.2 is captured,
+  cells are at most `approximate`. Under the default `compatibility.minimum` of
+  `emulated`, a build that consumes authored hooks then fails until those captures exist
+  or the author lowers the minimum. That is intended.
 - **Vocabulary.** The capability vocabulary does not change. Reducers specific to the 1.1
   path are added to the runtime.
 - **Scope.** Hooknostic remains a compiler. The build launches no hook handler, and the
   generated runtime meets client obligations when the hook runs.
-- **Handover.** A harness that implements 1.1 itself moves its cells from `emulated` to
-  `exact`, and its translation is removed, as the MCP launcher hands over
-  (ADR-0011 tenth amendment).
+- **Handover.** A harness that implements 1.1 itself becomes a candidate for passthrough,
+  and its translation is removed, as the MCP launcher hands over (ADR-0011 tenth
+  amendment). Its cells reach `exact` only when the evidence in decision 3.2 is captured
+  on it, same input and cross-plugin merge included. Native execution alone does not
+  earn `exact`.
 
 ## Source notes
 
@@ -691,9 +809,9 @@ Open PRs against the 1.1 hooks text, as of 2026-12-08:
 
 | PR | What it would change |
 | --- | --- |
-| [#94](https://github.com/agentplugins/agent-plugins-spec/pull/94) | Adds a per-handler `onFailure: "block"` for `PreToolUse` and `UserPromptSubmit`, covering resolution, launch, timeout, output-limit, exit and output failures. Rejects the whole plugin when its hooks configuration is invalid; the PR itself lists that rule as an open question. |
+| [#94](https://github.com/agentplugins/agent-plugins-spec/pull/94) | Adds a per-handler `onFailure: "block"` for `PreToolUse` and `UserPromptSubmit`. It covers launch, timeout, output-limit, exit and output failures, and executable-resolution failures, which it moves from a skipped handler (§7.3.2 item 4) to an invocation failure. It also rejects the whole plugin when its hooks configuration is invalid; the PR itself lists that rule as an open question. |
 | [#97](https://github.com/agentplugins/agent-plugins-spec/pull/97) | Adds a `toolProfiles` filter, applied before a handler starts. |
-| [#102](https://github.com/agentplugins/agent-plugins-spec/pull/102) | Lets native input rewrites run before `PreToolUse`, and says an `allow` SHOULD NOT cover a call changed afterwards. Whether that should be a MUST is an open question in the PR. |
+| [#102](https://github.com/agentplugins/agent-plugins-spec/pull/102) | Permits (MAY), without requiring any order, native input rewrites before `PreToolUse`. Says an `allow` SHOULD NOT cover a call changed afterwards; whether that should be a MUST is an open question in the PR. |
 | [#103](https://github.com/agentplugins/agent-plugins-spec/pull/103) | Adds an optional `agent_id` for subagent events. |
 | [#104](https://github.com/agentplugins/agent-plugins-spec/pull/104) | Defines the MCP `PostToolUse` result as the one returned to the agent. |
 | #98 | Editorial changes only. |
