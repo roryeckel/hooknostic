@@ -1,7 +1,7 @@
 # Decision 0042 — Agent Plugins 1.1 portable hooks: wait for publication, then consume before emitting
 
-**Status:** Proposed — 2026-12-08, revised twice the same day after independent review.
-Not accepted, and nothing in it is implemented.
+**Status:** Proposed — 2026-12-08, revised three times the same day after independent
+review. Not accepted, and nothing in it is implemented.
 **Builds on:** ADR-0004, which anticipated this moment ("if a standardized hook component
 ever emerges in Agent Plugins, Hooknostic semantics can be proposed as input"); ADR-0011
 (projection); ADR-0022 (shortfall classes). **Would amend:** ADR-0011's thirteenth
@@ -307,6 +307,7 @@ decision named for it:
 | --- | --- |
 | A native `allow` overriding `requestApproval`, a denial, or policy | Decision 3.6; open decision D4 |
 | An omitted guard event shipping skills and MCP without the guard | Decision 3.8; open decisions D2 and D3 |
+| 1.1 packages loading before authored hooks are wired, shipping skills and MCP without their hooks | Decision 2; open decision D1; the phase table under Consequences |
 | A handler failure or a dispatcher failure that fails open | Decision 3.7; open decision D3 |
 | Portable handler work after a TypeScript `block` or `requestApproval`, pushing the dispatcher past a native deadline that fails open | Decision 3.4; open decision D5 |
 | A missing tool profile silently skipping a filtered guard, if PR #97 lands | Decision 3.5; open decision D7 |
@@ -351,6 +352,16 @@ decision named for it:
    - **Presentation.** How each projector presents `displayName`, the policy URLs and the
      icon is per-adapter evidence work. PR #96's description of Claude and Codex field
      names is not a capture.
+   - **Hooks before decision 3 ships.** Reading 1.1 (phase 1) comes before wiring authored
+     hooks (phase 2). In between, a 1.1 package whose `hooks.json` configures any
+     handler, or is invalid, fails the build with an explicit error.
+     - The error says that portable hooks are not yet delivered.
+     - Neither `onUnsupported: "warn"` nor `components.accept` relaxes it. The usual
+       unsupported-component path would let a build ship the package's skills and MCP
+       without the guard its hooks provide.
+     - A package with no `hooks.json`, or with `"hooks": {}`, builds normally.
+     - The alternative is to keep phase 1 internal until phase 2 ships. That is open
+       decision D1.
 3. **The first hook feature consumes an author's `hooks.json`.**
    1. **Ratings and conformance.** Each configured event gets a component cell:
       `agent-plugin.hooks.session-start`, `.user-prompt-submit`, `.pre-tool-use`,
@@ -460,8 +471,9 @@ decision named for it:
         TypeScript `block` or `requestApproval` adds work inside the same native deadline.
         Where a native timeout fails open, that work can erase the block. A timed-out
         `PreToolUse` on Codex ran a denied call (ADR-0039). Whether those handlers run is
-        open decision D5. The recommendation is that they do not, unless it is proved that
-        the added work cannot erase the terminal outcome on that target.
+        open decision D5. The recommendation is that they do not. Running them would need
+        a capture that matches the target, the event, the terminal outcome (`block` or
+        `requestApproval`) and the failure mode, and shows that the outcome survives.
       - **TypeScript-only dispatches** keep their present composition. Whether a prompt
         block should also drop earlier context there is a separate question.
    5. **Tool events and profiles.**
@@ -516,19 +528,34 @@ decision named for it:
       - **If PR #94 lands.** It reclassifies resolution failure as an invocation failure.
         A handler's own `onFailure: "block"` then denies on any of these failures, and no
         `allow` overrides it.
-      - **Failures outside the handler.** The dispatcher may time out natively, `node`
-        may be missing, or Hooknostic itself may fail internally. The harness's own policy
-        then decides, and the evidence differs per harness:
-        - A timed-out `PreToolUse` is non-blocking on Codex, so a denied call ran
-          (ADR-0039, `.capture/codex-hook-failure`).
-        - An errored `preToolUse` hook fails closed on Copilot (`.capture/copilot`).
-        - The other harnesses are uncaptured.
-        - The shims also fail open on internal errors by design (`docs/design.md`
-          §10.3).
-      - **What a cell may claim.** A cell claims a fail-closed handler only where a
-        capture shows that failures inside and outside the handler both block. How to
-        rate the remaining gap, and whether internal errors should block for such a
-        handler, is open decision D3.
+      - **Failures outside the handler.** These come in four modes. Evidence for one mode
+        says nothing about another.
+        - **Internal errors that the shim catches.** Every shim catches Hooknostic's own
+          internal errors and fails open by design: in-process shims swallow them, and
+          command shims still exit 0 (`docs/design.md` §10.3). The host's own failure
+          policy is therefore never reached for these.
+        - **Host callback throws, on in-process harnesses.** On OpenCode v2 (2.0.17 and
+          2.2.7), a plugin callback that throws an ordinary `Error` fails closed at tool
+          `execute.before`, at session `prompt` and at permission `evaluate`. It is
+          dropped at `title` and in the event subscription
+          (`.capture/opencode-v2-plugin-throw`).
+          - The v2 shim catches its own internal errors precisely so that a Hooknostic
+            defect does not become a block. It throws only deliberate blocks (#180).
+          - So this capture establishes what a throw does. It says nothing about
+            timeouts, and no capture establishes whether OpenCode bounds how long a
+            callback may run.
+        - **Errored hook commands, on command-hook harnesses.** This is a dispatcher
+          process that exits nonzero or never runs properly, for example when `node` is
+          missing. On Copilot an errored `preToolUse` command fails closed
+          (`.capture/copilot`). That capture is of an errored command, not a timeout.
+        - **Native command timeouts.** On Codex a timed-out `PreToolUse` fails open, and
+          a denied call ran (`.capture/codex-hook-failure`, ADR-0039). The same capture
+          saw `UserPromptSubmit` time out, but recorded the outcome only for
+          `PreToolUse`. No capture establishes timeout behaviour on Claude, Copilot or Pi.
+      - **What a cell may claim.** A cell claims a fail-closed handler only where, on that
+        event, a capture covers each failure mode that can occur there and shows that it
+        blocks. How to rate the remaining gap, and whether internal errors should block
+        for such a handler, is open decision D3.
    8. **Shortfalls, under ADR-0022's classes.**
       - **Undeliverable events.** A configured event the harness cannot deliver is
         `unsupported`, and is omitted under `onUnsupported` (default error).
@@ -623,6 +650,11 @@ Each states the trade-off and a recommendation. None is decided by this record.
   - Recommendation: wait.
   - Trade-off: authors who want early 1.1 packages wait longer. An option would bind
     Hooknostic to text that #94 and #102 may still change.
+  - After publication, phase 1 can ship publicly with decision 2's hooks error, or stay
+    internal until phase 2 ships.
+    - Recommendation: ship it with the error. Hookless 1.1 packages then build, and a
+      package with hooks cannot ship without them.
+    - Trade-off: authors with hooks get an error rather than a quiet wait.
 - **D2. Partial delivery.**
   - The question: may a target ship when some of the package's configured events cannot
     be delivered?
@@ -678,11 +710,26 @@ Each states the trade-off and a recommendation. None is decided by this record.
   - **Skipping them** keeps the block. It departs from §7.3.3: handlers with side effects,
     such as an audit log, do not see the call. A cell that skips is never `exact` or
     conforming.
-  - Recommendation: skip them, unless it is proved on that target that the added work
-    cannot erase the terminal outcome. That means a capture showing a native timeout or
-    dispatcher failure on that event still blocks. This record found no such capture for
-    a timeout on any harness. Copilot's fail-closed capture is of an errored hook, not of
-    a timeout.
+  - Recommendation: skip them. Running them is enabled per target only by a capture that
+    matches all three of the following.
+    - **The outcome.** For `block`, the capture shows the call or prompt is still
+      prevented. For `requestApproval`, it shows the user is still asked. A failure that
+      blocks is not enough for `requestApproval`, because it replaces the user's choice
+      with a denial.
+    - **The event.** `tool.before` and `prompt.before` are separate native events with
+      separate failure policies, so evidence on one does not cover the other.
+      `requestApproval` exists only on `tool.before`.
+    - **The failure mode.** The added work makes a native timeout, or a host bound on a
+      callback, more likely. A capture of an errored command or a thrown callback says
+      nothing about a timeout.
+  - What exists today enables nothing:
+    - **Codex.** A timed-out `PreToolUse` fails open (`.capture/codex-hook-failure`).
+    - **Copilot.** An errored `preToolUse` command fails closed (`.capture/copilot`).
+      That is an errored command, not a timeout.
+    - **OpenCode v2.** A thrown callback fails closed at tool `execute.before` and at
+      session `prompt` (`.capture/opencode-v2-plugin-throw`). That is a throw, not a
+      timeout.
+    - **`requestApproval`.** No capture on any harness shows it surviving any failure.
   - Order: when no TypeScript terminal effect occurred, TypeScript hooks run first, so
     portable handlers see any rewrite. PR #102 permits this order but does not require
     it, so this is Hooknostic's choice.
@@ -761,7 +808,7 @@ Each states the trade-off and a recommendation. None is decided by this record.
   | Phase | Work | Gated by |
   | --- | --- | --- |
   | 0. On acceptance | The three diagnostics in decision 1. | Acceptance only |
-  | 1. After 1.1.0 is published | Reading 1.1 packages side by side: the loader changes in decision 2. | D1, D10 |
+  | 1. After 1.1.0 is published | Reading 1.1 packages side by side: the loader changes in decision 2. Until phase 2 ships, a 1.1 package that configures portable hooks fails with an error that neither `onUnsupported` nor `components.accept` relaxes (decision 2), unless phase 1 stays internal. | D1, D10 |
   | 2. Consuming authored hooks | Runtime bundling for package-only builds, the subprocess contract, the reducers, the component ids after an issue, the per-projector captures in decisions 3.2 and 3.7, playback scenarios (ADR-0010), and the Codex copy-loop and reference changes. | D2–D8, D11, D13 |
   | 3. Emitting a portable `hooks.json` | Per-adapter delivery, in decision 4. | D9, D12, and a harness captured running a 1.1 `hooks.json` |
   | Any time | Upstream feedback. | D14 |
