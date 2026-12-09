@@ -255,3 +255,18 @@ Procedure: `.capture/opencode-v2`, "Permission decline and siblings".
 | decline/decline-reply-&lt;version&gt;.json | captured, reduced, + constructed labels | The same with the user rejecting the ask through the API |
 | execution-interrupted-decline | captured | 2.4.5: the declined execution's `session.execution.interrupted`, now with `reason: "user"` (`shutdown` through 2.4.4) |
 | tool-shell-denied-after | captured | 2.4.6: `execute.after` for the call the hook's block denied, a Tool.Error wrapping `Permission.BlockedError` with the hook's message |
+
+## Code Mode call ids and permission prompts (Windows, 2026-12-08)
+
+Captured with `drive.mjs codemode-ask` over `serve`, against native scratch
+installs of 2.0.17, 2.3.0, 2.3.1 and 2.4.6, isolated state and the loopback
+model; the Code Mode program, the session permission rule and the `once`
+replies were scripted. Promoted with
+`promote-audits.mjs codemode <version>=<root> ...`, which redacts as above.
+Procedure: `.capture/opencode-v2`, "Code Mode call ids and permission prompts".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| codemode/codemode-&lt;version&gt;.json | captured, reduced, + constructed labels | The `evaluate` payloads, pending permissions, tool hooks (call id, tool, status), the generated hooks' trace with `correlation.toolCallId`, and the execution terminals |
+| permission-ask-codemode | captured | 2.3.1: the inner MCP call's permission evaluation, whose `source.id` is the outer `execute` call's id |
+| tool-mcp-inner-own-id-before | captured | 2.3.1: the same inner call's `execute.before`, with an id of its own (2.0.17's `tool-mcp-inner-before` carries the outer id) |

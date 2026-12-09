@@ -74,6 +74,11 @@ export async function driveLifecycle({ executable, root, project, env, model, re
       await writeFile(join(root, "sessions.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
+    if (env.HKN_PROBE_EFFECT === "codemode-ask") {
+      const audit = await (await import("./codemode-audit.mjs")).auditCodeMode({ api, wait, records, model, project, root });
+      await writeFile(join(root, "codemode.json"), JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
     if (env.HKN_PROBE_EFFECT === "decline" || env.HKN_PROBE_EFFECT === "decline-reply") {
       const outcomes = await (await import("./decline-audit.mjs")).auditDecline({
         api, wait, records, model, project, root, reply: env.HKN_PROBE_EFFECT === "decline-reply",

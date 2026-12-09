@@ -991,3 +991,53 @@ Not probed: a decline through the TUI, a question cancellation or a crashed
 tool (which #68077 also covers), a sibling whose command was already running
 when the decline arrived (in every 2.4.5 and 2.4.6 run it was stopped before
 it wrote its first marker), and Linux and macOS.
+
+## Code Mode call ids and permission prompts (2026-12-08)
+
+**Question.** From 2.3.1 each tool call inside a Code Mode program gets its
+own call id in hooks, while permission prompts stay on the outer `execute`
+call's id (anomalyco/opencode#64324). `permission.request.correlation.toolCallId`
+is the evaluation's `source.id`, rated `exact`. For a prompt an inner call
+raises, which `tool.before` does it match?
+
+**Method.** `drive.mjs codemode-ask` runs `serve --stdio` with the MCP
+fixture server and the custom tool beside it (as the `mcp-` drives have them),
+through `codemode-audit.mjs`: one session whose every permission asks, and one
+scripted `execute` program that calls `tools.hooknostic.hooknostic_echo` and
+`tools.hooknostic.custom_echo` together. The drive answers each pending
+permission `once` through the API. The playback trace now records each
+event's `correlation.toolCallId`. Windows 11, 2.0.17, 2.3.0, 2.3.1 and 2.4.6,
+isolated state, loopback model.
+
+**Observed.** Only the MCP call asked (`action` is its tool name, `resources`
+`*`); the outer `execute` and the custom tool did not.
+
+| Build | Outer `execute` | Inner calls at `execute.before`/`after` | The prompt's `source.id` |
+| --- | --- | --- | --- |
+| 2.0.17, 2.3.0 | `call_probe_1` | `call_probe_1`, both | `call_probe_1` |
+| 2.3.1, 2.4.6 | `call_probe_1` | one id each, neither the outer's | `call_probe_1` |
+
+The generated hooks' `tool.before`, `tool.after` and `permission.request`
+carried the same ids, decoded unchanged. On 2.4.6 the MCP server's
+`tools/call` carried no call id (`_meta` has the session id and a progress
+token); the other builds' were not compared.
+
+**Consequences.** No code change. `permission.request.correlation.toolCallId`
+stays `exact` under ADR-0027 (the native event carries the value), and its
+rationale now says that for an inner call the value is the program's id: from
+2.3.1 it matches the outer `execute`'s `tool.before` and no inner call's. The
+`tool.*.correlation.toolCallId` rationales say inner calls shared the program's
+id up to 2.3.0. Whether this should be re-rated, or the shim should map the
+prompt to the inner call, is left to the owner: the evaluation names the
+inner tool in `action`, but nothing in it tells two concurrent inner calls of
+the same tool apart. `promote-audits.mjs codemode <version>=<root> ...`
+promoted each run as `codemode/codemode-<version>.json`,
+`permission-ask-codemode` and `tool-mcp-inner-own-id-before` (both 2.3.1).
+The playback test "keeps a Code Mode prompt on the program's call id" asserts
+the table for the build under test, with the 2.3.1 threshold read from its
+validation record.
+
+Also seen, not acted on: from 2.3.0 the MCP call's evaluation carries
+`metadata: { input: {} }` (2.0.17: `metadata: {}`); shell evaluations carry no
+`metadata` on any build probed. Whether `metadata.input` is the inner call's
+input was not probed with a non-empty input, and nothing decodes it.

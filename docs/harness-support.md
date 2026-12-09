@@ -1019,16 +1019,18 @@ Projection validation records:
 | 2.0.17 | 2026-12-08 | captured | `fixtures/opencode/2.0/decline/decline-2.0.17.json` | Windows loopback decline drives over serve, isolated state (.capture/opencode-v2, "Permission decline and siblings"), with stop prevention and notices on. A permission.request block failed the asking call with a tool error (tool.error), the execution succeeded, prevention posted and its continuation ran, and a parallel allowed call ran to the end. A user rejecting the same ask through the API ended the execution interrupted with reason shutdown: turn.stop once, nothing posted, no execute.after for the declined call, and the parallel call ran to the end (decline-reply-2.0.17.json). 2.4.4 the same. |
 | 2.4.5 | 2026-12-08 | captured | `fixtures/opencode/2.0/execution-interrupted-decline.input.json` | The decline drives: a user's rejected ask now ends the execution interrupted with reason user, and stops a parallel allowed call before it completes (session.tool.failed `Tool execution interrupted`); neither call reaches execute.after, so neither tool.after nor tool.error dispatches. turn.stop still dispatches once and nothing is posted. A permission.request block is unchanged (decline-2.4.5.json). 2.4.4 still reported shutdown and let the parallel call finish. |
 | 2.4.6 | 2026-12-08 | captured | `fixtures/opencode/2.0/tool-shell-denied-after.input.json` | The decline drives repeated with the 2.4.5 results. The call a permission.request block denies completes execute.after with status error, a Tool.Error wrapping Permission.BlockedError carrying the hook's message, which tool.error reports; on 2.0.17 the same error's message read `Unable to execute command: …`. |
+| 2.3.0 | 2026-12-08 | captured | `fixtures/opencode/2.0/codemode/codemode-2.3.0.json` | Windows loopback codemode-ask drive over serve, isolated state (.capture/opencode-v2, "Code Mode call ids and permission prompts"): one Code Mode program calling an MCP tool and a custom tool together, every permission asking, answered once through the API. The outer execute call and both inner calls carried one id at execute.before/after, and the MCP call's permission evaluation carried it as source.id. 2.0.17 the same. |
+| 2.3.1 | 2026-12-08 | captured | `fixtures/opencode/2.0/permission-ask-codemode.input.json` | The codemode-ask drive: each inner call now carries an id of its own at execute.before and execute.after (tool-mcp-inner-own-id-before), but the MCP call's permission evaluation still carries the outer execute call's id as source.id, so permission.request.correlation.toolCallId matches the outer call's tool.before and no inner call's. 2.3.0 still shared one id. 2.4.6 the same as 2.3.1. |
 
 #### Optional event fields
 
 | Field | Support | Rationale |
 | --- | --- | --- |
-| `tool.before.correlation.toolCallId` | exact | — |
-| `tool.after.correlation.toolCallId` | exact | — |
-| `tool.error.correlation.toolCallId` | exact | — |
+| `tool.before.correlation.toolCallId` | exact | the call id execute.before carries. Inside a Code Mode program each inner call carries its own id from 2.3.1; up to 2.3.0 every inner call carried the program's (the outer execute call's) id, so a program's calls shared one. |
+| `tool.after.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
+| `tool.error.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
 | `tool.error.error.message` | exact | — |
-| `permission.request.correlation.toolCallId` | exact | — |
+| `permission.request.correlation.toolCallId` | exact | the evaluation's source.id. For a call inside a Code Mode program that is the program's id (the outer execute call's), not the inner call's: from 2.3.1 it matches the outer execute's tool.before.correlation.toolCallId and no inner call's; up to 2.3.0 every inner call carried that id too. |
 | `agent.stop.agent.id` | exact | the child's session id, which its execution completion carries. |
 | `agent.stop.correlation.agentId` | exact | the child's session id, as agent.id. |
 | `agent.stop.agent.type` | emulated | the agent named by the child's session.created, remembered from the event subscription, or found by session.get when the plugin never saw it (see agent.stop.observe); the completion does not carry it. |
