@@ -146,6 +146,21 @@ Only a client that lists forms or reads `form.created` would show it.
 `turn.stop.notify` keeps its approximate `session.synthetic` route. #67863
 also says no hook was added and `Form.ask` is not exposed.
 
+## `ctx.experimental.push.send`: not implemented
+
+From 2.4.4 (`route.setup` on 2.4.4, 2.4.5 and 2.4.6). The 2.4.6 types say
+`send({ id, sessionID, title?, body, attention? })`:
+
+- it "runs this location's `send` hooks, then sends to the phones that want
+  it", and "does nothing when no phone is registered";
+- `clear(ids)` removes sent notifications;
+- a `send` hook sees `{ id, type: "turn" | "form" | "permission" | "plugin",
+  sessionID, directory, time, attention, data, title, body, skip }` and may
+  change `title`, `body`, `attention`, `data` and `skip`.
+
+Whether a notification reaches a phone, and what it shows, cannot be checked
+without a paired phone, so this route stays unused and unrated.
+
 ## `experimental.idle`: `turn.stop.prevent`
 
 **Question.** Can the idle hook replace the continuation that
