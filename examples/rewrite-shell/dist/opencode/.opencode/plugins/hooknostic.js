@@ -7942,6 +7942,13 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       throw new OpenCodeDecodeError(`unmapped native callback "${native.hook}"`);
   }
 }
+function reportHandlerErrors(result) {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
+  } catch {
+  }
+}
 var OPENCODE_V2_SHELL_SHAPES = { shell: { commandKey: "command", cwdKey: "workdir" } };
 var opencodeV2ShellCodec = shellCodec(OPENCODE_V2_SHELL_SHAPES);
 var OPENCODE_V2_FILE_SHAPES = {
@@ -8020,8 +8027,7 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planOpenCodeApplication(result);
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) console.error(diagnostics);
+    reportHandlerErrors(result);
     if (application.mutations?.args !== void 0) {
       writeRewrite(
         handedArgs,

@@ -1,5 +1,5 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
@@ -9,6 +9,7 @@ import { planOpenCodeApplication } from "./apply.js";
 import { POST_TIMEOUT_MS, withTimeout } from "./bounded-post.js";
 import type { OpenCodeEnrichment, OpenCodeNativeEvent } from "./decode.js";
 import { decodeOpenCode, OpenCodeDecodeError } from "./decode.js";
+import { reportHandlerErrors } from "./diagnostics.js";
 import { dialectOfStatedShell, statedShellV1 } from "./shell-statement.js";
 import { opencodeFileCodec, opencodeShellCodec } from "./toolmap.js";
 import { validateOpenCodeRewrite, writeRewrite } from "./validate.js";
@@ -238,12 +239,10 @@ export function createHooknosticHooks(
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     const application = planOpenCodeApplication(result);
-    // In-process: no stdout of our own, and a stray write corrupts the TUI's
-    // alternate screen mid-turn. console.error is the one channel that does not.
     // Reported before anything is applied, as on v2, so a write that then
-    // fails (an internal error) does not hide what the hooks did wrong.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) console.error(diagnostics);
+    // fails (an internal error) does not hide what the hooks did wrong; and
+    // never throwing, so a failing report cannot drop a block or a rewrite.
+    reportHandlerErrors(result);
 
     if (application.mutations?.args !== undefined) {
       // OpenCode reads the *original* args object after the callback, so the

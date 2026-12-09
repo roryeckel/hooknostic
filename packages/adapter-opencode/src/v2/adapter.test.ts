@@ -342,10 +342,12 @@ describe("v2 captured boundary", () => {
         defineSlot?: (holder: Record<string, unknown>) => void;
         /** Run as soon as the callback settles, before anything else: undoes what `later` polluted. */
         settled?: () => void;
+        /** Stands in for console.error, which the shim reports on. */
+        sink?: (...args: unknown[]) => void;
       } = {},
     ) {
       const seen: unknown[] = [];
-      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const error = vi.spyOn(console, "error").mockImplementation(options.sink ?? (() => {}));
       let cleanup: (() => Promise<void>) | undefined;
       try {
         let callback: Callback | undefined;
@@ -802,6 +804,23 @@ describe("v2 captured boundary", () => {
       expect(outcome).toBe("ran");
       expect(reports.filter((line) => line.startsWith("hooknostic HN401 [first]: "))).toHaveLength(1);
       expect(reports.filter(internal("the tool input was replaced after the hooks were given it"))).toHaveLength(1);
+    });
+
+    // Reporting never decides the call. A report that throws while naming an
+    // earlier hook's refused rewrite neither drops a later hook's block nor
+    // the rewrite dispatch accepted.
+    const refusing = () => {
+      throw new Error("sink refused");
+    };
+    it("delivers a later hook's block though reporting throws", async () => {
+      const { outcome } = await drive(undefined, original, { first: null, blocks: () => true, sink: refusing });
+      expect(outcome).toBe("blocked by guard");
+    });
+
+    it("writes the accepted rewrite though reporting throws", async () => {
+      const { outcome, live } = await drive({ command: "echo rewritten" }, original, { first: null, sink: refusing });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
     });
 
     // The slot is read once: the decoder clones the very input the write goes

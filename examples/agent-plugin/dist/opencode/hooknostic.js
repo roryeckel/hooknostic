@@ -7683,6 +7683,13 @@ function writeRewrite(entry, readSlot, replacement, readHooksInput) {
     defineProperty(entry, names[index], descriptors[names[index]]);
 }
 var { isArray: isArray2 } = Array;
+function reportHandlerErrors(result) {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
+  } catch {
+  }
+}
 function planOpenCodeV2Application(result) {
   const application = {};
   const terminal = result.terminatedBy ? result.effects.at(-1)?.effect : void 0;
@@ -8024,8 +8031,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       ...options2.minimumCapabilityLevel ? { minimumCapabilityLevel: options2.minimumCapabilityLevel } : {},
       ...options2.pluginRoot ? { plugin: { root: options2.pluginRoot } } : {}
     });
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) console.error(diagnostics);
+    reportHandlerErrors(result);
     const application = planOpenCodeV2Application(result);
     if (application.throwMessage !== void 0) {
       if (event.event === "permission.request") {
