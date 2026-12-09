@@ -5,14 +5,26 @@ import { COPILOT_SKILL_POLICY_VALIDATION } from "./skill-policy.js";
 
 const CAPTURE = ".capture/copilot/README.md";
 const FIXTURES = "fixtures/copilot/1.0";
+const PLAYBACK = "packages/cli/test/harness-playback.test.ts";
 
 /**
  * Why the hooks reference's progress lines are no notify channel for
  * Hooknostic, shared by the three *.notify cells (1.0.123, surface-probe.mjs
- * progress and surface-probe-pty.mjs progress).
+ * progress and surface-probe-pty.mjs progress; the stop-notify playback watch).
  */
 const PROGRESS_NOTICE =
-  'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext) (.capture/copilot/README.md).';
+  'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext) and agentStop (decision block, on 1.0.101 too, Windows and Linux) (.capture/copilot/README.md).';
+
+/** The stop-notify playback watch, as it ran on each build. */
+function stopNoticeWatch(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    version,
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: PLAYBACK,
+    what: 'Stop-notify watch over the loopback model, headless on Windows and in a Debian container: agentStop entries in the generated exec form, one printing two {"type":"progress"} lines then decision block and one answering systemMessage, showed neither in -p stdout or stderr, and that block forced no turn; the same block alone forced another turn carrying its reason to the model.',
+  };
+}
 
 /**
  * The builds before userPromptSubmitted additionalContext reached the model
@@ -169,6 +181,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     artifact: CAPTURE,
     what: 'sessionStart output over the loopback model, headless and in the TUI, camelCase and PascalCase: systemMessage was dropped at parse (absent from hook.end, every output stream, the screen and every model request) for sources new, resume and a TUI /clear; additionalContext reached the model as its own user message; a type:"prompt" entry ran only in the TUI, as an auto-submitted user turn the model answered. The same held on 1.0.101.',
   },
+  stopNoticeWatch("1.0.101"),
 ];
 
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
@@ -201,6 +214,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: CAPTURE,
     what: 'Hook progress lines over the loopback model, headless and in the TUI, camelCase and PascalCase, on sessionStart, preToolUse, subagentStop and agentStop: from a powershell-form entry each {"type":"progress"} line was shown (TUI timeline, -p stdout) and reached no model request or session log, and the final answer after it still applied; from an exec entry, LF or CRLF, the lines were shown nowhere, and sessionStart\'s final answer, the one that carried an observable marker (additionalContext; the others answered {}), was dropped while the same answer alone applied.',
   },
+  stopNoticeWatch("1.0.123"),
   {
     version: "1.0.123",
     date: "2026-12-08",

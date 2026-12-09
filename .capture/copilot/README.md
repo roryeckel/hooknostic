@@ -491,10 +491,23 @@ different hooks did too, except that `sessionStart`'s temporary line was
 replaced. The answer column is `sessionStart`'s alone: this probe cannot say
 whether the `{}` the other events printed was parsed.
 
+`agentStop`'s answer is covered by the stop-notify playback watch
+(`packages/cli/test/harness-playback.test.ts`, `copilotStopNoticeWatch`),
+headless only, run on 1.0.101 and 1.0.123 on Windows and in a Debian
+`node:24.23.0-bookworm` container on 2026-12-08. An `exec` `agentStop` entry
+printing a kept and a temporary progress line and then `{decision: "block",
+reason}` showed neither line in `-p` stdout or stderr, and its block forced no
+further turn; one answering `{systemMessage}` showed nothing either. In a second
+session the same block alone (the control) forced another turn whose request
+carried the reason. So on `agentStop` too, from an `exec` entry, a progress
+line is shown nowhere and costs the hook its answer, on both builds and both
+platforms. `subagentStop` and `preToolUse` answers after progress lines are
+unobserved.
+
 Consequence: the channel is user-only, but on 1.0.123 Copilot strips progress
 lines only from a shell-form entry. Hooknostic generates `exec` entries, where
-a progress line is never shown and, on `sessionStart`, costs the hook its
-answer, so the three `*.notify` cells stay `unsupported`, now
+a progress line is never shown and, on `sessionStart` and `agentStop`, costs
+the hook its answer, so the three `*.notify` cells stay `unsupported`, now
 with explicit rationales. Using the channel would mean generating a
 shell-form entry for those events, which the 1.0.101 quoting failure of the
 `command` form argued against; that is a decision for the owner, not a change

@@ -4155,6 +4155,119 @@ scenarioDrive(
   () => cellLevel("session.start.notify") === undefined,
 );
 
+/**
+ * A native Copilot hook for the stop-notify watch: `node <hook> <log> <label>
+ * <specs.json>` appends its label to the log and prints the label's lines,
+ * each LF-terminated as `.capture/copilot/surface-probe.mjs progress` printed
+ * them, on its first call and `{}` after, so a stop block cannot loop.
+ */
+const COPILOT_STOP_WATCH_HOOK = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const [log, label, specs] = process.argv.slice(2);
+for await (const _ of process.stdin);
+const seen = existsSync(log) && readFileSync(log, "utf8").split("\\n").includes(label);
+appendFileSync(log, label + "\\n");
+const lines = seen ? [{}] : JSON.parse(readFileSync(specs, "utf8"))[label];
+process.stdout.write(lines.map((line) => JSON.stringify(line) + "\\n").join(""));
+`;
+
+/**
+ * Copilot's stop-notify inverted watch (ADR-0010 §4). The generated hook drops
+ * a notify effect, because the cell is unsupported, so its marker cannot show
+ * drift. Native agentStop entries, in the `exec` form Hooknostic generates,
+ * carry markers of their own:
+ *
+ * - `progress` prints a kept and a temporary `{"type":"progress"}` line, the
+ *   hooks reference's user-only channel, then a stop block. 1.0.123 showed such
+ *   lines nowhere from an exec entry and dropped sessionStart's answer after
+ *   them (.capture/copilot/README.md, Hook progress lines); this block shows
+ *   whether agentStop's answer is dropped too.
+ * - `system` answers with a systemMessage, which 1.0.101 showed nowhere.
+ * - `reply`, in a second session, is the reply-only control: the same stop
+ *   block alone, which must force the extra turn turn.stop.prevent rates and
+ *   carry its reason to the model.
+ *
+ * Observed on 1.0.101 and 1.0.123, on Windows and in a Debian container, when
+ * this watch was written. A headless drive sees stdout and stderr only; the
+ * TUI half is the capture probe's (`surface-probe-pty.mjs progress`).
+ */
+async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlaybackArtifact>>, dir: string) {
+  const nonce = Math.random().toString(36).slice(2, 10);
+  const marker = (name: string) => `hkn-stop-watch-${nonce}-${name}`;
+  const hook = join(dir, "stop-watch-hook.mjs");
+  await writeFile(hook, COPILOT_STOP_WATCH_HOOK);
+  const session = async (name: string, specs: Record<string, unknown[]>) => {
+    const project = join(dir, name);
+    const log = join(dir, `${name}.log`);
+    const specPath = join(dir, `${name}.specs.json`);
+    await mkdir(join(project, ".github", "hooks"), { recursive: true });
+    await writeFile(specPath, JSON.stringify(specs));
+    const entries = Object.keys(specs).map((label) => ({
+      type: "command",
+      exec: process.execPath,
+      args: [hook, log, label, specPath],
+      timeoutSec: 30,
+    }));
+    await writeFile(
+      join(project, ".github", "hooks", "stop-watch.json"),
+      JSON.stringify({ version: 1, hooks: { agentStop: entries } }),
+    );
+    execSync("git init -q", { cwd: project });
+    let output = "";
+    let requests: readonly unknown[] = [];
+    let turns = 0;
+    await runInstalledHarness(build, "rewrite", {
+      harnessCwd: project,
+      effects: ["notify"],
+      capture: (raw) => {
+        output = raw.stdout + raw.stderr;
+      },
+      verify: async ({ server }) => {
+        requests = server.requests;
+        turns = server.turnCount;
+      },
+    });
+    const fired = await readFile(log, "utf8").then(
+      (text) => text.split("\n").filter(Boolean),
+      () => [],
+    );
+    return { output, contents: requestContents(requests), turns, fired };
+  };
+
+  const block = (reason: string) => ({ decision: "block", reason });
+  const watch = await session("watch", {
+    progress: [
+      { type: "progress", message: marker("progress-keep") },
+      { type: "progress", message: marker("progress-temp"), temporary: true },
+      block(marker("after-progress")),
+    ],
+    system: [{ systemMessage: marker("system") }],
+  });
+  expect(await traceEvents(build.tracePath)).toContain("turn.stop");
+  expect(new Set(watch.fired), "the watch's agentStop entries did not run").toEqual(new Set(["progress", "system"]));
+  for (const name of ["progress-keep", "progress-temp", "system"]) {
+    expect(
+      watch.output,
+      `turn.stop.notify is rated unsupported but a native ${name} notice reached headless output; ` +
+        `revisit the cell with fresh evidence: ${JSON.stringify(watch.output.slice(0, 2000))}`,
+    ).not.toContain(marker(name));
+  }
+  expect(watch.output, "the generated hook's dropped notify marker surfaced").not.toContain("hooknostic-notify-marker");
+  // The answer after the progress lines is lost: its block forces no turn.
+  expect(
+    watch.contents.filter((text) => text.includes(marker("after-progress"))),
+    "the stop block after progress lines reached the model",
+  ).toEqual([]);
+  expect(watch.turns, "the stop block after progress lines forced another turn").toBe(2);
+
+  const control = await session("control", { reply: [block(marker("reply-only"))] });
+  expect(control.fired, "the control's agentStop entry did not run").toContain("reply");
+  expect(control.turns, "the reply-only stop block forced no extra turn").toBeGreaterThanOrEqual(3);
+  expect(
+    control.contents.some((text) => text.includes(marker("reply-only"))),
+    "the reply-only stop block's reason did not reach the model",
+  ).toBe(true);
+}
+
 scenarioDrive(
   "stop-notify",
   async () => {
@@ -4217,6 +4330,10 @@ scenarioDrive(
       expect(servedTurns, `notify posted with noReply but drove an extra agent request (${servedTurns} served)`).toBe(
         2,
       );
+      return;
+    }
+    if (adapter!.id === "copilot") {
+      await copilotStopNoticeWatch(build, dir);
       return;
     }
     let driveStdout = "";
