@@ -1,4 +1,4 @@
-import type { CapabilityProfile } from "@hooknostic/core";
+import type { CapabilityEvidence, CapabilityProfile } from "@hooknostic/core";
 
 /** The 0.84 line: no native MCP channel. */
 export const PI_LEGACY_RANGE = ">=0.84 <1";
@@ -139,6 +139,24 @@ function piMatrix(
   };
 }
 
+/**
+ * `matrix` with `evidence` cited on each of `cells` (ADR-0043, proposed): both
+ * lines share piMatrix, and each cites its own build's probes.
+ */
+function citing(
+  matrix: CapabilityProfile["matrix"],
+  evidence: readonly CapabilityEvidence[],
+  cells: readonly (keyof CapabilityProfile["matrix"])[],
+): CapabilityProfile["matrix"] {
+  const cited = { ...matrix };
+  for (const cell of cells) {
+    const entry = cited[cell];
+    if (entry === undefined) throw new Error(`pi profile: ${cell} is not rated, so it cannot cite evidence`);
+    cited[cell] = { ...entry, evidence: [...(entry.evidence ?? []), ...evidence] };
+  }
+  return cited;
+}
+
 // These fields are already decoded verbatim in the captured session-start,
 // session-shutdown, session-before-compact, and tool-* fixtures (ADR-0027).
 const piFields: CapabilityProfile["fields"] = {
@@ -205,6 +223,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           what: "live extension event payloads incl. in-place tool_call input mutation and tool_result replacement",
         },
         {
+          id: "pi-effect-probes-0.84.4",
           version: "0.84.4",
           date: "2026-09-27",
           method: "live-probe",
@@ -238,7 +257,21 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       ],
     },
     fields: piFields,
-    matrix: piMatrix("0.84.4", "0.84"),
+    // Playback runs no 0.84 build, so these rest on the 0.84.4 probes alone
+    // (.capture/pi/README.md, "Captured facts": each "verified by effect").
+    matrix: citing(
+      piMatrix("0.84.4", "0.84"),
+      [{ record: "pi-effect-probes-0.84.4" }],
+      [
+        "prompt.before.context.add",
+        "model.request.before.context.add",
+        "tool.before.block",
+        "tool.before.input.replace",
+        "tool.after.output.replace",
+        "context.compact.before.block",
+        "turn.stop.prevent",
+      ],
+    ),
   },
   {
     range: PI_RANGE,
@@ -264,6 +297,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           what: "Loopback sessions from .capture/pi/probe-sessions.mjs on Windows captured lifecycle, bash, PowerShell, exit-7 error, isolated and populated before_agent_start, RPC compaction, and cancelled compaction payloads; against 0.84.4 they add messageType, systemPromptOptions sections, structuredContent, and agent_settled.aborted, and remove nothing the adapter decodes",
         },
         {
+          id: "pi-custom-continuation-1.3.0",
           version: "1.3.0",
           date: "2026-10-19",
           method: "captured",
@@ -271,6 +305,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           what: "before-agent-start-custom: a sendMessage({triggerTurn: true}) continuation from agent_settled fires a second before_agent_start with messageType custom, its message, and no prompt (0.84.4 fired none); prompt.before declines that run",
         },
         {
+          id: "pi-compact-cancel-1.3.0",
           version: "1.3.0",
           date: "2026-10-19",
           method: "live-probe",
@@ -307,6 +342,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         },
         ...piEarlierMcpSourceValidations,
         {
+          id: "pi-session-start-notice-1.3.0",
           version: "1.3.0",
           date: "2026-10-30",
           method: "live-probe",
@@ -314,6 +350,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           what: "Session-start notices over the loopback model on Windows: ctx.ui.notify, setStatus, setWidget and setTitle from session_start reached no model request for any reason. RPC emitted each as an extension_ui_request for startup, new, resume and fork. The TUI rendered status, widget and title for every reason and a warning notify for all but a --continue launch; Pi's own status line replaced an info notify after reload, resume and fork. Print mode (hasUI false) showed none. A displayed pi.sendMessage reached every next request. --continue and --fork launches reported reason startup",
         },
         {
+          id: "pi-session-start-notice-1.4.0",
           version: "1.4.0",
           date: "2026-10-30",
           method: "live-probe",
@@ -326,32 +363,41 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       ],
     },
     fields: piFields,
-    matrix: piMatrix("1.3.0", "1.3", {
-      "session.start.notify": {
-        level: "approximate",
-        rationale:
-          "ctx.ui.notify at warning level from session_start reached no model request and shows in the TUI and as an RPC extension_ui_request. Print mode has no UI and shows nothing, and a --continue launch paints no notify. Info level is not used: Pi's own status line replaced it after reload, resume and fork (.capture/pi/README.md).",
-      },
-      "tool.after.output.replace": {
-        level: "approximate",
-        rationale:
-          "tool_result result {content} replaces text output the model sees (verified by effect on 1.3.0), and pi drops the structuredContent it does not also supply, so a codemode script that would receive an MCP tool's structured result gets the replacement text instead (verified by effect on 1.3.0, .capture/pi-mcp; schema-derived for 1.0.0 to 1.2.0); non-string portable outputs are JSON-serialized into one text part, changing their type and semantics",
-      },
-      "prompt.before.observe": {
-        level: "exact",
-        rationale:
-          "before_agent_start with messageType user carries the submitted prompt; a run started by a custom message has no user prompt and is declined",
-      },
-      "model.request.before.context.add": {
-        level: "exact",
-        rationale:
-          "context result {messages} replaces the message array, from which pi withholds system messages since 0.87: injected context rides as a custom message the model sees verbatim (verified by effect on 1.3.0)",
-      },
-      "turn.stop.prevent": {
-        level: "emulated",
-        rationale:
-          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
-      },
-    }),
+    matrix: citing(
+      piMatrix("1.3.0", "1.3", {
+        "session.start.notify": {
+          level: "approximate",
+          rationale:
+            "ctx.ui.notify at warning level from session_start reached no model request and shows in the TUI and as an RPC extension_ui_request. Print mode has no UI and shows nothing, and a --continue launch paints no notify. Info level is not used: Pi's own status line replaced it after reload, resume and fork (.capture/pi/README.md).",
+          evidence: [{ record: "pi-session-start-notice-1.3.0" }, { record: "pi-session-start-notice-1.4.0" }],
+        },
+        "tool.after.output.replace": {
+          level: "approximate",
+          rationale:
+            "tool_result result {content} replaces text output the model sees (verified by effect on 1.3.0), and pi drops the structuredContent it does not also supply, so a codemode script that would receive an MCP tool's structured result gets the replacement text instead (verified by effect on 1.3.0, .capture/pi-mcp; schema-derived for 1.0.0 to 1.2.0); non-string portable outputs are JSON-serialized into one text part, changing their type and semantics",
+        },
+        "prompt.before.observe": {
+          level: "exact",
+          rationale:
+            "before_agent_start with messageType user carries the submitted prompt; a run started by a custom message has no user prompt and is declined",
+        },
+        "model.request.before.context.add": {
+          level: "exact",
+          rationale:
+            "context result {messages} replaces the message array, from which pi withholds system messages since 0.87: injected context rides as a custom message the model sees verbatim (verified by effect on 1.3.0)",
+        },
+        "turn.stop.prevent": {
+          level: "emulated",
+          rationale:
+            "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
+          // The captured second before_agent_start, carrying the posted message:
+          // the stop-prevent drive accepts two requests here, so it cannot show it.
+          evidence: [{ record: "pi-custom-continuation-1.3.0" }],
+        },
+      }),
+      // Compaction is inconclusive in playback; the RPC probe cancelled it.
+      [{ record: "pi-compact-cancel-1.3.0" }],
+      ["context.compact.before.block"],
+    ),
   },
 ];
