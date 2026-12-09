@@ -213,6 +213,15 @@ describe("claudeAdapter capability data", () => {
     // assertions stay because they pin THIS adapter's specific ratings.
   });
 
+  it("offers no context channel on PermissionRequest", () => {
+    // .capture/claude-hook-surface: on 2.1.238 and 2.1.337 a PermissionRequest
+    // hook's additionalContext reached no model request, whatever decision it
+    // rode beside. Rated, it would let a hook believe its context was delivered.
+    const resolved = claudeAdapter().capabilities(TARGET);
+    expect(resolved.matrix?.["permission.request.context.add"]).toBeUndefined();
+    expect(resolved.matrix?.["permission.request.block"]?.level).toBe("exact");
+  });
+
   it("reports HN203 outside validated ranges", () => {
     const resolved = claudeAdapter().capabilities({ ...TARGET, version: ">=99" });
     expect(resolved.diagnostics[0]?.code).toBe("HN203");

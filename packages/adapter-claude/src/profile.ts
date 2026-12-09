@@ -193,6 +193,20 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-output",
           what: "Interactive TUI SessionStart over the loopback model, driven under node-pty: systemMessage rendered on screen for source startup, clear (/clear), compact (/compact) and resume (/resume and --resume), and no model request carried it. hookSpecificOutput.additionalContext reached the next model request after every source. The notice is stored in the transcript as a hook_system_message attachment and is redrawn when the session is resumed. The same held on 2.1.312 (2026-10-30).",
         },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Interactive pty over the loopback model (--permission-mode manual): hookSpecificOutput.additionalContext from a PermissionRequest hook reached no model request, beside an allow, beside a deny, or alone (the native prompt then rendered). The deny message and the UserPromptSubmit and PreToolUse context controls did, and the extra key left the decision in force.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "The same PermissionRequest additionalContext probe as on 2.1.238, with the same result: no model request carried it in any variant, and allow and deny beside it took effect.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -280,7 +294,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           "fires on interactive permission prompts; headless -p sessions decide without prompting, so coverage is interactive-only.",
       },
       "permission.request.block": { level: "exact" },
-      "permission.request.context.add": { level: "exact" },
+      // No context channel on PermissionRequest → context.add unsupported.
+      // hookSpecificOutput.additionalContext beside an allow, beside a deny, or
+      // alone reached no model request on 2.1.238 or 2.1.337, while the deny
+      // message and other events' contexts did (.capture/claude-hook-surface).
+      // The 2026-08-20 baseline listed this event; the current reference does not.
 
       "context.compact.before.observe": { level: "exact" },
       "context.compact.before.block": { level: "exact" },
