@@ -191,6 +191,50 @@ async function runCodexShim(
   });
 }
 
+// The debug trace of a dispatch is written before its result is applied. A
+// write that throws there (here a hook source's own stderr wrapper) must not
+// decide the call: the block and the rewrite still reach the harness.
+const REFUSING_TRACE = `const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    if (String(chunk).startsWith("hooknostic debug: effects")) throw new Error("sink refused");
+    return realWrite(chunk, ...rest);
+  };`;
+
+describe("Codex command shim debug trace", () => {
+  it("delivers a block though tracing the dispatch throws", async () => {
+    const result = await runCodexShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "guard", hooks: [hook("tool.before", {
+         id: "guard", capabilities: { "tool.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      { "tool.before.observe": "exact", "tool.before.block": "exact" },
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: "blocked by guard",
+    });
+  });
+
+  it("delivers a rewrite though tracing the dispatch throws", async () => {
+    const result = await runCodexShim(
+      `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "rewrite", hooks: [hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run() { return replaceInput({ command: "echo rewritten" }); }
+       })] });`,
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedInput).toEqual({ command: "echo rewritten" });
+  });
+});
+
 describe("Codex command shim output discipline", () => {
   const BLOCKING_LOGGER = `import { block, definePlugin, hook } from "@hooknostic/sdk";
     export default definePlugin({ name: "noisy", hooks: [hook("tool.before", {

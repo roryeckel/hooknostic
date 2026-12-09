@@ -1,5 +1,5 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { dispatch, isInstance, reportHandlerErrors, reportInternalError } from "@hooknostic/runtime";
 import type { HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
@@ -133,8 +133,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
 
     // In-process: no stdout of our own, and a stray write corrupts the TUI's
     // alternate screen mid-turn. console.error is the one channel that does not.
-    const diagnostics = formatHandlerErrors(dispatchResult);
-    if (diagnostics !== undefined) console.error(diagnostics);
+    reportHandlerErrors(dispatchResult);
 
     const piEvent = native.event as Record<string, unknown>;
 

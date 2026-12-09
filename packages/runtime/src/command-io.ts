@@ -393,11 +393,20 @@ function bounded(work: Promise<void>): Promise<void> {
   ]);
 }
 
-/** A stderr tracer when `HOOKNOSTIC_DEBUG` is set to a non-empty value other than `0`. */
+/**
+ * A stderr tracer when `HOOKNOSTIC_DEBUG` is set to a non-empty value other
+ * than `0`. Never throws: the shims trace before they decide, so a write that
+ * fails (a hook source can replace `process.stderr.write`) must not fail the
+ * shim open over a block or a rewrite.
+ */
 export function debugTracer(env: NodeJS.ProcessEnv = process.env): ((message: string) => void) | undefined {
   if (!debugEnabled(env)) return undefined;
   return (message) => {
-    process.stderr.write(`hooknostic debug: ${message}\n`);
+    try {
+      process.stderr.write(`hooknostic debug: ${message}\n`);
+    } catch {
+      // A trace is never worth the outcome.
+    }
   };
 }
 

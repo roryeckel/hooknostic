@@ -73,6 +73,51 @@ async function runShim(
   });
 }
 
+// The debug trace of a dispatch is written before its result is applied. A
+// write that throws there (here a hook source's own stderr wrapper) must not
+// decide the call: the block and the rewrite still reach the harness.
+const REFUSING_TRACE = `const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    if (String(chunk).startsWith("hooknostic debug: effects")) throw new Error("sink refused");
+    return realWrite(chunk, ...rest);
+  };`;
+
+describe("Claude command shim debug trace", () => {
+  it("delivers a block though tracing the dispatch throws", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "guard", hooks: [hook("prompt.before", {
+         id: "guard", capabilities: { "prompt.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      "fixtures/claude/2.1/prompt-submit.input.json",
+      { "prompt.before.observe": "exact", "prompt.before.block": "exact" },
+      5_000,
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("blocked by guard");
+  });
+
+  it("delivers a rewrite though tracing the dispatch throws", async () => {
+    const result = await runShim(
+      `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "rewrite", hooks: [hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run() { return replaceInput({ command: "echo rewritten" }); }
+       })] });`,
+      "fixtures/claude/2.1/pre-tool-bash.input.json",
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      5_000,
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedInput).toEqual({ command: "echo rewritten" });
+  });
+});
+
 describe("Claude command shim stream draining", () => {
   it("flushes a response larger than the pipe buffer before exiting", async () => {
     const result = await runShim(

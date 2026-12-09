@@ -7872,8 +7872,11 @@ function bounded(work) {
 function debugTracer(env = process.env) {
   if (!debugEnabled(env)) return void 0;
   return (message) => {
-    process.stderr.write(`hooknostic debug: ${message}
+    try {
+      process.stderr.write(`hooknostic debug: ${message}
 `);
+    } catch {
+    }
   };
 }
 function describeDecodedEvent(event) {

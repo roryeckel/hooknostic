@@ -83,6 +83,58 @@ async function fixture(name: string): Promise<string> {
   return readFile(join(REPO, "fixtures/copilot/1.0", name), "utf8");
 }
 
+// The debug trace of a dispatch is written before its result is applied. A
+// write that throws there (here a hook source's own stderr wrapper) must not
+// decide the call: the block and the rewrite still reach the harness.
+const REFUSING_TRACE = `const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    if (String(chunk).startsWith("hooknostic debug: effects")) throw new Error("sink refused");
+    return realWrite(chunk, ...rest);
+  };`;
+
+describe("Copilot command shim debug trace", () => {
+  it("delivers a block though tracing the dispatch throws", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "guard", hooks: [hook("tool.before", {
+         id: "guard", capabilities: { "tool.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      await fixture("tool-before.input.json"),
+      { "tool.before.observe": "exact", "tool.before.block": "exact" },
+      ["preToolUse"],
+      5_000,
+      { HOOKNOSTIC_DEBUG: "1" },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      permissionDecision: "deny",
+      permissionDecisionReason: "blocked by guard",
+    });
+  });
+
+  it("delivers a rewrite though tracing the dispatch throws", async () => {
+    const result = await runShim(
+      `import { definePlugin, hook, updateShell } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "rewrite", hooks: [hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run(event) { return updateShell({ command: "echo " + event.tool.shell.command }); }
+       })] });`,
+      await fixture("tool-before.input.json"),
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      ["preToolUse"],
+      5_000,
+      { HOOKNOSTIC_DEBUG: "1" },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      modifiedArgs: { command: "echo echo camel-lifecycle", description: "Echo camel-lifecycle" },
+    });
+  });
+});
+
 describe("Copilot command shim", () => {
   it("denies a tool call from the native event hint", async () => {
     const result = await runShim(
