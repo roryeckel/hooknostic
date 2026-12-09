@@ -5,6 +5,7 @@ import { Writable } from "node:stream";
 
 import type { HookEvent, HookResult, PluginSpec } from "@hooknostic/sdk";
 
+import { formatHandlerErrors } from "./dispatch.js";
 import { debugEnabled, isInstance } from "./report.js";
 
 /** What a command shim is given: the plugin, or a loader it calls once stdout is claimed. */
@@ -395,19 +396,52 @@ function bounded(work: Promise<void>): Promise<void> {
 
 /**
  * A stderr tracer when `HOOKNOSTIC_DEBUG` is set to a non-empty value other
- * than `0`. Never throws: the shims trace before they decide, so a write that
- * fails (a hook source can replace `process.stderr.write`) must not fail the
- * shim open over a block or a rewrite.
+ * than `0`. Never throws: the shims set it up and trace before they decide, so
+ * neither reading the flag (an environment that cannot be read is off), nor
+ * building a message from what the hooks returned (a hook id that cannot be
+ * printed), nor writing it (a hook source can replace `process.stderr.write`)
+ * may fail the shim open over a block or a rewrite. The message is a
+ * function, called inside that guard.
  */
-export function debugTracer(env: NodeJS.ProcessEnv = process.env): ((message: string) => void) | undefined {
-  if (!debugEnabled(env)) return undefined;
+export function debugTracer(env?: NodeJS.ProcessEnv): ((message: () => string) => void) | undefined {
+  try {
+    if (!debugEnabled(env)) return undefined;
+  } catch {
+    return undefined;
+  }
   return (message) => {
     try {
-      process.stderr.write(`hooknostic debug: ${message}\n`);
+      process.stderr.write(`hooknostic debug: ${message()}\n`);
     } catch {
       // A trace is never worth the outcome.
     }
   };
+}
+
+/**
+ * Write a dispatch's handler errors to stderr, once the shim has decided and
+ * replied. `after` is the native stderr the reply wrote, if any: a block
+ * reason need not end in a newline, and concatenating onto it would corrupt
+ * the machine-greppable "hooknostic HNxxx" prefix. Never rejects: a report
+ * that cannot be formatted (a hook id that cannot be printed, a message past
+ * the longest string) is reported as a defect instead, and the decision and
+ * the reply stand.
+ */
+export async function writeHandlerErrors(
+  guard: Pick<CommandShimGuard, "write" | "report">,
+  result: HookResult,
+  after?: string,
+): Promise<void> {
+  let text: string;
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics === undefined) return;
+    text = `${after !== undefined && !after.endsWith("\n") ? "\n" : ""}${diagnostics}\n`;
+  } catch (error) {
+    await guard.report(error);
+    return;
+  }
+  await guard.write(text);
 }
 
 /** One line naming the native event, the portable event, and the tool it concerns. */

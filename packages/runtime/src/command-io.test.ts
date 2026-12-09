@@ -4,7 +4,9 @@ import * as nodeProcess from "node:process";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { finishCommandShim, guardCommandShim, HookSourceExitError } from "./command-io.js";
+import type { HookResult } from "@hooknostic/sdk";
+
+import { finishCommandShim, guardCommandShim, HookSourceExitError, writeHandlerErrors } from "./command-io.js";
 import { errorMessage, isInstance } from "./report.js";
 
 vi.mock("node:fs", async (original) => ({ ...(await original<Record<string, unknown>>()), writeSync: vi.fn() }));
@@ -510,5 +512,59 @@ describe("guardCommandShim", () => {
     expect(() => process.emit("unhandledRejection", new Error("rejected"), Promise.resolve())).not.toThrow();
     await expect(guard.report(new Error("reported"))).resolves.toBeUndefined();
     expect(written).toEqual([]);
+  });
+});
+
+describe("writeHandlerErrors", () => {
+  const resultWith = (errors: HookResult["errors"]): HookResult => ({
+    schemaVersion: 1,
+    event: "tool.before",
+    effects: [],
+    errors,
+  });
+  const fakeGuard = () => ({
+    write: vi.fn(async (_text: string) => {}),
+    report: vi.fn(async (_error: unknown) => {}),
+  });
+
+  it("writes nothing when no hook failed", async () => {
+    const guard = fakeGuard();
+    await writeHandlerErrors(guard, resultWith([]), "blocked");
+    expect(guard.write).not.toHaveBeenCalled();
+    expect(guard.report).not.toHaveBeenCalled();
+  });
+
+  it("starts on a line of its own after a native stderr that did not end one", async () => {
+    const failed = resultWith([{ hookId: "a", kind: "error", message: "boom" }]);
+    const guard = fakeGuard();
+    await writeHandlerErrors(guard, failed, "blocked");
+    await writeHandlerErrors(guard, failed, "blocked\n");
+    await writeHandlerErrors(guard, failed);
+    expect(guard.write.mock.calls).toEqual([
+      ["\nhooknostic error [a]: boom\n"],
+      ["hooknostic error [a]: boom\n"],
+      ["hooknostic error [a]: boom\n"],
+    ]);
+  });
+
+  // The shims write this after they decide: a report that cannot be formatted
+  // is reported as a defect, and never reaches the shim's catch.
+  it("reports what it cannot format as a defect, and never rejects", async () => {
+    const unprintable = {
+      toString(): string {
+        throw new Error("unprintable hook id");
+      },
+    };
+    const guard = fakeGuard();
+    await expect(
+      writeHandlerErrors(
+        guard,
+        resultWith([{ hookId: unprintable as unknown as string, kind: "error", message: "boom" }]),
+        "blocked",
+      ),
+    ).resolves.toBeUndefined();
+    expect(guard.write).not.toHaveBeenCalled();
+    expect(guard.report).toHaveBeenCalledTimes(1);
+    expect(errorMessage(guard.report.mock.calls[0]![0])).toBe("unprintable hook id");
   });
 });

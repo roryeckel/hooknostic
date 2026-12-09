@@ -7869,15 +7869,32 @@ function bounded(work) {
     })
   ]);
 }
-function debugTracer(env = process.env) {
-  if (!debugEnabled(env)) return void 0;
+function debugTracer(env) {
+  try {
+    if (!debugEnabled(env)) return void 0;
+  } catch {
+    return void 0;
+  }
   return (message) => {
     try {
-      process.stderr.write(`hooknostic debug: ${message}
+      process.stderr.write(`hooknostic debug: ${message()}
 `);
     } catch {
     }
   };
+}
+async function writeHandlerErrors(guard, result, after) {
+  let text;
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics === void 0) return;
+    text = `${after !== void 0 && !after.endsWith("\n") ? "\n" : ""}${diagnostics}
+`;
+  } catch (error2) {
+    await guard.report(error2);
+    return;
+  }
+  await guard.write(text);
 }
 function describeDecodedEvent(event) {
   const tool = "tool" in event ? ` (${event.tool.kind} ${event.tool.nativeName})` : "";
@@ -8135,7 +8152,6 @@ async function runClaudeCommandShim(source, options) {
   const guard = guardCommandShim(
     (error2) => formatInternalError(error2, { ...hook2 !== void 0 ? { hook: hook2 } : {}, stack: debugEnabled() })
   );
-  let exitCode = 0;
   const stdout = claimProtocolStdout();
   const trace = debugTracer();
   try {
@@ -8152,7 +8168,7 @@ async function runClaudeCommandShim(source, options) {
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
     const event = decodeClaude(nativeEvent, invocation);
-    trace?.(describeDecodedEvent(event));
+    trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "claude",
       harness: event.harness,
@@ -8163,28 +8179,21 @@ async function runClaudeCommandShim(source, options) {
       fileCodec: claudeFileCodec,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
-    trace?.(describeHookResult(result));
+    trace?.(() => describeHookResult(result));
     const native = await applyClaude(result, nativeEvent, invocation);
-    exitCode = native.exitCode ?? 0;
-    guard.decide(exitCode);
+    guard.decide(native.exitCode ?? 0);
     if (native.body !== void 0) await stdout.writeReply(JSON.stringify(native.body));
     if (native.stderr !== void 0) await guard.write(native.stderr);
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) {
-      const separator = native.stderr !== void 0 && !native.stderr.endsWith("\n") ? "\n" : "";
-      await guard.write(`${separator}${diagnostics}
-`);
-    }
+    await writeHandlerErrors(guard, result, native.stderr);
   } catch (error2) {
-    if (isInstance(error2, ClaudeDecodeError)) trace?.(`ignored payload: ${error2.message}`);
+    if (isInstance(error2, ClaudeDecodeError)) trace?.(() => `ignored payload: ${error2.message}`);
     else {
       await guard.report(error2);
     }
-    exitCode = 0;
   }
   await stdout.release().catch(() => {
   });
-  guard.finish(exitCode);
+  guard.finish();
 }
 
 // hooknostic-shim-entry.ts
