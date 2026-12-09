@@ -315,6 +315,10 @@ function initializeAt(id: number, protocolVersion: string): Message {
  * plain 400: the response the 2026-07-28 binding falls back to `initialize`
  * on. `initialize` answers with a version the peer supports, so a client
  * never gets a version its next request would be refused for.
+ *
+ * Callers run this first, on a fresh peer: a real client's probe arrives
+ * before any `initialize`, and a peer that refused unsupported versions only
+ * once initialized would pass a check made after the handshake.
  */
 async function expectLegacyHttpVersions(post: Post): Promise<void> {
   expect(await post(DISCOVER, "2026-07-28"), "the discovery probe").toEqual({ status: 400, text: "" });
@@ -381,11 +385,11 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
   it("the Agent Plugin projection peer, on Streamable HTTP and legacy SSE", async () => {
     const transports = await startProjectionMcpTransports();
     try {
+      await expectLegacyHttpVersions(httpPost(transports.httpUrl));
       await expectLegacyPeer(httpPeer(transports.httpUrl), {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "http_probe",
       });
-      await expectLegacyHttpVersions(httpPost(transports.httpUrl));
       const sse = await ssePeer(transports.sseUrl);
       try {
         await expectLegacyPeer(sse.send, {
@@ -422,11 +426,11 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
   it("the OpenCode v2 remote peer, on Streamable HTTP and legacy SSE", async () => {
     const peer = await startRemoteMcp();
     try {
+      await expectLegacyHttpVersions(httpPost(`${peer.url}/http`));
       await expectLegacyPeer(httpPeer(`${peer.url}/http`), {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "hooknostic_echo",
       });
-      await expectLegacyHttpVersions(httpPost(`${peer.url}/http`));
       const sse = await ssePeer(`${peer.url}/sse`);
       try {
         await expectLegacyPeer(sse.send, {
@@ -450,11 +454,11 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
         body: "grant_type=refresh_token&refresh_token=hooknostic-local-refresh",
       });
       const { access_token: accessToken } = (await token.json()) as { access_token: string };
+      await expectLegacyHttpVersions(httpPost(`${peer.url}/http`, { authorization: `Bearer ${accessToken}` }));
       await expectLegacyPeer(httpPeer(`${peer.url}/http`, { authorization: `Bearer ${accessToken}` }), {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "hooknostic_echo",
       });
-      await expectLegacyHttpVersions(httpPost(`${peer.url}/http`, { authorization: `Bearer ${accessToken}` }));
     } finally {
       await peer.close();
     }
@@ -463,12 +467,12 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
   it("the Copilot capture's Streamable HTTP transport", async () => {
     const transports = await startMcpTransports();
     try {
+      await expectLegacyHttpVersions(httpPost(`http://127.0.0.1:${transports.port}/mcp`));
       // It never served ping: an unserved method, like the rest.
       await expectLegacyPeer(httpPeer(`http://127.0.0.1:${transports.port}/mcp`), {
         serves: ["initialize", "tools/list", "tools/call"],
         tool: "probe_echo",
       });
-      await expectLegacyHttpVersions(httpPost(`http://127.0.0.1:${transports.port}/mcp`));
     } finally {
       await transports.close();
     }
@@ -477,11 +481,11 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
   it("the pi MCP capture's Streamable HTTP endpoint", async () => {
     const endpoint = await startHttpEndpoint();
     try {
+      await expectLegacyHttpVersions(httpPost(endpoint.url));
       await expectLegacyPeer(httpPeer(endpoint.url), {
         serves: ["initialize", "ping", "tools/list", "tools/call"],
         tool: "http_echo",
       });
-      await expectLegacyHttpVersions(httpPost(endpoint.url));
     } finally {
       await endpoint.close();
     }
@@ -500,8 +504,8 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
     ],
     ["codex-project-mcp", codexProbeAnswer as Answer],
   ])("the %s probe's Streamable HTTP answers list no tools and serve nothing else", async (_name, answer) => {
-    await expectLegacyPeer(answerPeer(answer), { serves: ["initialize", "ping", "tools/list"] });
     await expectLegacyHttpVersions(answerPost(answer));
+    await expectLegacyPeer(answerPeer(answer), { serves: ["initialize", "ping", "tools/list"] });
   });
 });
 
