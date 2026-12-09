@@ -2,6 +2,7 @@ import type { HarnessAdapter, ShimEntryOptions } from "@hooknostic/core";
 import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
 
 import { generateOpenCodeArtifacts, opencodeHookRuntimePath } from "../generate.js";
+import { validateOpenCodeEffect } from "../validate.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
@@ -87,6 +88,7 @@ export function opencodeV2Adapter(
     runtime: {
       decode: async (raw, invocation) => decodeOpenCodeV2(raw, invocation),
       apply: async (result) => ({ body: planOpenCodeV2Application(result) }),
+      validateEffect: validateOpenCodeEffect,
     },
   };
 }

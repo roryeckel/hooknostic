@@ -2802,6 +2802,25 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
     300_000,
   );
 
+  // OpenCode runs the args object it handed over and ignores a reassigned
+  // output.args (verified live on 1.18.18), so a replacement that is not a
+  // plain object cannot take effect. The shim used to assign it anyway: the
+  // original call ran unreported, even under onHookError: block. It is
+  // refused at dispatch as HN401 now, so under block the call does not run.
+  it.skipIf(adapter?.id !== "opencode")(
+    "blocks the original call when a rewrite it cannot write is refused under onHookError: block",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-unwritable-opencode-"));
+      tempDirs.push(dir);
+      const build = await buildPlaybackArtifact(adapter!, dir, { onHookError: "block" });
+      await runInstalledHarness(build, "rewrite", { effects: ["unwritable-rewrite"] });
+
+      expect(await traceEvents(build.tracePath)).toContain("tool.before");
+      expect(await readFile(join(dir, "hooknostic-tool.txt"), "utf8").catch(() => null)).toBeNull();
+    },
+    300_000,
+  );
+
   // Codex's capability matrix resolves by version and ignores mode, so a
   // plugin-mode build advertises the deny and rewrite channels that every other
   // effect drive verifies through `.codex/hooks.json` instead. ADR-0011's sixth

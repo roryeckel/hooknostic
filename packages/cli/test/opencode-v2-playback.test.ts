@@ -36,6 +36,7 @@ import {
   PLAYBACK_HANDLER_ERROR_LINE,
   PLAYBACK_INTERNAL_ERROR_LINE,
   PLAYBACK_STRAY_INTERNAL_ERROR_LINE,
+  PLAYBACK_UNWRITABLE_REWRITE_LINE,
   playbackQuiet,
   runProcess,
   startModelPlayback,
@@ -1827,13 +1828,31 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(playback.errors).toEqual([]);
     expect(playback.code).toBe(0);
   }, 70000);
-  it.each(["rewrite", "block", "context", "output", "block-prompt", "handler-error", "internal-error"] as const)(
+  it.each([
+    "rewrite",
+    "block",
+    "context",
+    "output",
+    "block-prompt",
+    "handler-error",
+    "internal-error",
+    "unwritable-rewrite",
+    "unwritable-rewrite-blocked",
+  ] as const)(
     "%s reaches its observable effect",
     async (effect) => {
       const root = await mkdtemp(join(await realpath(tmpdir()), "hooknostic-v2-playback-"));
       const project = join(root, "project");
       await mkdir(project);
-      const artifact = await buildPlaybackArtifact(adapter, project);
+      // A refused rewrite, under each error policy: the original call goes on
+      // with the report, or is blocked.
+      const unwritable = effect === "unwritable-rewrite" || effect === "unwritable-rewrite-blocked";
+      const reported = effect === "handler-error" || effect === "internal-error" || unwritable;
+      const artifact = await buildPlaybackArtifact(
+        adapter,
+        project,
+        effect === "unwritable-rewrite-blocked" ? { onHookError: "block" } : {},
+      );
       const model = await startModelPlayback("openai-chat", effect === "block" ? "block" : "rewrite");
       try {
         await writeFile(
@@ -1870,7 +1889,9 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
                   ? "block-prompt"
                   : effect === "handler-error" || effect === "internal-error"
                     ? effect
-                    : "",
+                    : unwritable
+                      ? "unwritable-rewrite"
+                      : "",
         };
         for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
         // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
@@ -1890,7 +1911,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
             // `serve --stdio` process it starts, and their console.error
             // reached run's stderr with --print-logs and neither stream nor
             // the log file without it (.capture/opencode-v2-plugin-stderr).
-            ...(effect === "handler-error" || effect === "internal-error" ? ["--print-logs"] : []),
+            ...(reported ? ["--print-logs"] : []),
             effect === "block-prompt" ? "hooknostic-block-this-prompt" : "Use the shell once, then stop.",
           ],
           { cwd: project, env, timeoutMs: 45000 },
@@ -1909,18 +1930,30 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
         expect(events).toContain("turn.stop");
         // Session-start delivery is checked after lazy setup in the sessions
         // probe; the first standalone session can precede plugin subscription.
-        if (effect !== "block") expect(events).toContain("tool.after");
+        const blocked = effect === "block" || effect === "unwritable-rewrite-blocked";
+        if (!blocked) expect(events).toContain("tool.after");
         expect(model.requests.length).toBeGreaterThan(1);
         if (effect === "block")
           expect(await readFile(join(project, "hooknostic-blocked.txt"), "utf8").catch(() => null)).toBeNull();
+        // Under onHookError: block, the refusal blocks the original call too.
+        else if (effect === "unwritable-rewrite-blocked")
+          expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8").catch(() => null)).toBeNull();
         // The throw comes before the rewrite, so failing open runs the call as the
         // model sent it. An internal error is the rewrite itself failing: without
         // the shim's guard the host denies the call and no file is written
-        // (.capture/opencode-v2-plugin-throw).
+        // (.capture/opencode-v2-plugin-throw). A refused rewrite never changed
+        // the input, so the original call is the one in force.
         else
           expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8")).toContain(
-            effect === "handler-error" || effect === "internal-error" ? "hooknostic-original" : "hooknostic-rewritten",
+            effect === "handler-error" || effect === "internal-error" || effect === "unwritable-rewrite"
+              ? "hooknostic-original"
+              : "hooknostic-rewritten",
           );
+        if (unwritable) {
+          expect(result.stderr).toMatch(PLAYBACK_UNWRITABLE_REWRITE_LINE);
+          // A refusal the hook caused, not a Hooknostic defect.
+          expect(result.stderr).not.toMatch(/^hooknostic internal/m);
+        }
         // #175: in-process, the report's channel is console.error.
         if (effect === "handler-error") expect(result.stderr).toMatch(PLAYBACK_HANDLER_ERROR_LINE);
         if (effect === "internal-error") {

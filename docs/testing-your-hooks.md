@@ -109,8 +109,8 @@ Each result is the dispatch's `HookResult` (`event`, `effects`, `terminatedBy`,
 A hook that throws or times out appears in `errors`, as it would under the
 runtime policy in a real harness. That is still a successful dispatch.
 
-Dispatch also runs the adapter's effect validator. For example, Pi rejects a
-replacement input that is not a plain object with HN401. Rejected effects obey
+Dispatch also runs the adapter's effect validator. For example, Pi and OpenCode
+reject a replacement input that is not a plain object with HN401. Rejected effects obey
 `onHookError`: continue without the replacement, or block where supported.
 
 ## When the hook source fails outside a handler

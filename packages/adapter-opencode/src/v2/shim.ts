@@ -5,6 +5,7 @@ import { hookAppliesToTarget } from "@hooknostic/sdk";
 import { withTimeout } from "../bounded-post.js";
 import { dialectOfStatedShell, statedShellV2 } from "../shell-statement.js";
 import type { OpenCodeShimOptions } from "../shim.js";
+import { isPlainRecord, validateOpenCodeRewrite } from "../validate.js";
 import type { OpenCodeV2Application } from "./apply.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import type { OpenCodeV2Child, OpenCodeV2Execution } from "./decode.js";
@@ -352,6 +353,10 @@ export async function setupOpenCodeV2(
       shellCodec: opencodeV2ShellCodec,
       ...(shellDialect !== undefined ? { shellDialect } : {}),
       fileCodec: opencodeV2FileCodec,
+      // A rewrite is written into the host's input object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, native.input),
       ...(options.policy ? { policy: options.policy } : {}),
       ...(options.minimumCapabilityLevel ? { minimumCapabilityLevel: options.minimumCapabilityLevel } : {}),
       ...(options.pluginRoot ? { plugin: { root: options.pluginRoot } } : {}),
@@ -392,13 +397,12 @@ export async function setupOpenCodeV2(
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (
-      application.input !== undefined &&
-      native.input &&
-      typeof native.input === "object" &&
-      application.input &&
-      typeof application.input === "object"
-    ) {
+    if (application.input !== undefined) {
+      // Validated at dispatch against this input. A hook that has since put
+      // something else in its place (through event.raw) leaves a rewrite that
+      // cannot be written: an internal error, reported, never a silent skip.
+      if (!isPlainRecord(native.input) || !isPlainRecord(application.input))
+        throw new Error("the rewritten tool input could not be written in place");
       const replacement = structuredClone(application.input);
       for (const key of Object.keys(native.input)) delete (native.input as Record<string, unknown>)[key];
       Object.defineProperties(native.input, Object.getOwnPropertyDescriptors(replacement));

@@ -11,6 +11,7 @@ import type { OpenCodeEnrichment, OpenCodeNativeEvent } from "./decode.js";
 import { decodeOpenCode, OpenCodeDecodeError } from "./decode.js";
 import { dialectOfStatedShell, statedShellV1 } from "./shell-statement.js";
 import { opencodeFileCodec, opencodeShellCodec } from "./toolmap.js";
+import { isPlainRecord, validateOpenCodeRewrite } from "./validate.js";
 
 export { setupOpenCodeV2 } from "./v2/shim.js";
 
@@ -208,6 +209,7 @@ export function createHooknosticHooks(
       if (isInstance(error, OpenCodeDecodeError)) return; // fail-open
       throw error;
     }
+    const output = (native.output ?? {}) as Record<string, unknown>;
     const result = await dispatch(plugin.hooks, event, {
       targetId,
       harness: event.harness,
@@ -219,35 +221,34 @@ export function createHooknosticHooks(
       shellCodec: opencodeShellCodec,
       ...(shellDialect !== undefined ? { shellDialect } : {}),
       fileCodec: opencodeFileCodec,
+      // A rewrite is written into the host's args object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, output["args"]),
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     const application = planOpenCodeApplication(result);
 
-    const output = (native.output ?? {}) as Record<string, unknown>;
     if (application.mutations?.args !== undefined) {
       // OpenCode reads the *original* args object after the callback, so the
       // replacement must mutate it in place (verified live on 1.18.18:
-      // reassigning output.args is ignored).
+      // reassigning output.args is ignored, and the original call runs).
       const existing = output["args"];
       const replacement = application.mutations.args;
-      if (
-        existing !== null &&
-        typeof existing === "object" &&
-        replacement !== null &&
-        typeof replacement === "object" &&
-        !Array.isArray(existing)
-      ) {
-        // Snapshot before clearing the live OpenCode args object so a
-        // replacement cannot be erased while the original is updated in place.
-        const replacementSnapshot = { ...(replacement as Record<string, unknown>) };
-        for (const key of Object.keys(existing as Record<string, unknown>)) {
-          delete (existing as Record<string, unknown>)[key];
-        }
-        // Defining data properties avoids inherited setters (notably __proto__).
-        Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
-      } else {
-        output["args"] = replacement;
+      // Validated at dispatch against these args. A hook that has since put
+      // something else in their place (through event.raw) leaves a rewrite
+      // that cannot be written: an internal error, reported, never a silent
+      // skip or an ignored reassignment.
+      if (!isPlainRecord(existing) || !isPlainRecord(replacement))
+        throw new Error("the rewritten tool args could not be written in place");
+      // Snapshot before clearing the live OpenCode args object so a
+      // replacement cannot be erased while the original is updated in place.
+      const replacementSnapshot = { ...replacement };
+      for (const key of Object.keys(existing)) {
+        delete existing[key];
       }
+      // Defining data properties avoids inherited setters (notably __proto__).
+      Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
     }
     if (application.mutations?.output !== undefined) {
       output["output"] = application.mutations.output;

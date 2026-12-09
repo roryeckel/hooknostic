@@ -239,6 +239,13 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/opencode-notice",
           what: "The 1.18.18 session-start notice probe repeated on the latest 1.x with the same results: the TUI-only toast at session.created is shown and is invisible to the model, it is inert under run, appendPrompt text reaches the model with the next submission, and noReply reaches the model.",
         },
+        {
+          version: "1.18.18",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/harness-playback.test.ts",
+          what: "Windows loopback playback, isolated state: a tool.execute.before hook answered the shell call with replaceInput(null), built with onHookError block. Before the shim refused such a rewrite it assigned output.args = null, and the original command still ran, unreported: OpenCode ignored the reassigned args. Refused at dispatch as HN401, the call was blocked and the command did not run.",
+        },
       ],
       notes: ["https://opencode.ai/docs/plugins (fetched 2026-08-20)"],
     },
@@ -324,7 +331,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
       // No ask-from-hook mechanism → requestApproval unsupported.
       "tool.before.input.replace": {
         level: "exact",
-        rationale: "mutating output.args in tool.execute.before rewrites the tool input.",
+        rationale:
+          "mutating output.args in tool.execute.before rewrites the tool input. OpenCode ignores a reassigned output.args (1.18.18), so the replacement is written into it in place, and only a plain object replacing plain-object args can be: null, a string, a number or an array is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on as it was; under block it is blocked.",
       },
       // No model-visible context channel on tool events → context.add unsupported.
 

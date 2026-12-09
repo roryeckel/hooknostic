@@ -132,6 +132,117 @@ describe("createHooknosticHooks", () => {
       expect(args.command).toBe("echo safe");
     }
   });
+  describe("a rewrite that cannot be written in place", () => {
+    // OpenCode reads the args object it handed over, and ignores a reassigned
+    // output.args (verified live on 1.18.18), so only a plain object replacing
+    // a plain object takes effect. Anything else used to be assigned, which
+    // ran the original call unreported while later hooks were shown the
+    // replacement. It is refused at dispatch instead, as HN401 under
+    // onHookError, so later hooks see the input actually in force.
+    const original = { command: "echo original" };
+    const cases = [
+      ["null", null, original],
+      ["a string", "echo rewritten", original],
+      ["a number", 7, original],
+      // Written into the object, an array would leave it a "0" key.
+      ["an array", ["echo rewritten"], original],
+      // An array args value cannot take an object's keys.
+      ["an object, for array args", { command: "echo rewritten" }, ["echo original"]],
+    ] as const;
+    const refusal =
+      /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
+    async function drive(
+      replacement: unknown,
+      args: unknown,
+      options: { blocks?: (input: unknown) => boolean; onHookError?: "continue" | "block"; swap?: boolean } = {},
+    ) {
+      const seen: unknown[] = [];
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const plugin = definePlugin({
+          name: "unwritable-rewrite",
+          hooks: [
+            hook("tool.before", {
+              id: "rewrite",
+              capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
+              run: () => replaceInput(structuredClone(replacement)),
+            }),
+            // A later guard, which must judge the input that will run.
+            hook("tool.before", {
+              id: "guard",
+              capabilities: { "tool.before.block": "required" },
+              run(event) {
+                seen.push(structuredClone(event.tool.input));
+                // The host's args taken away after the rewrite was checked.
+                if (options.swap) (event.raw as { output: Record<string, unknown> }).output.args = null;
+                return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
+              },
+            }),
+          ],
+        });
+        const h = createHooknosticHooks(
+          plugin,
+          {
+            capabilities: LEVELS,
+            ...(options.onHookError ? { policy: { onHookError: options.onHookError } } : {}),
+          },
+          PLUGIN_INPUT,
+        );
+        const live = structuredClone(args);
+        const output = { args: live as unknown };
+        const outcome = await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output).then(
+          () => "ran",
+          (thrown: Error) => thrown.message,
+        );
+        return { outcome, output, live, seen, reports: error.mock.calls.map((call) => String(call[0])) };
+      } finally {
+        error.mockRestore();
+      }
+    }
+
+    it.each(cases)(
+      "refuses %s as HN401: the original call goes on, and later hooks see it",
+      async (_name, replacement, args) => {
+        const { outcome, output, live, seen, reports } = await drive(replacement, args);
+        expect(outcome).toBe("ran");
+        expect(output.args).toBe(live);
+        expect(live).toEqual(args);
+        expect(seen).toEqual([args]);
+        expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it("lets a later guard block the original call a refused rewrite left in force", async () => {
+      const { outcome, live } = await drive(null, original, {
+        blocks: (input) => JSON.stringify(input).includes("echo original"),
+      });
+      expect(outcome).toBe("blocked by guard");
+      expect(live).toEqual(original);
+    });
+
+    it.each(cases)("blocks the call when %s is refused under onHookError: block", async (_name, replacement, args) => {
+      const { outcome, live, seen, reports } = await drive(replacement, args, { onHookError: "block" });
+      expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned "replaceInput" that target "opencode"/);
+      expect(live).toEqual(args);
+      expect(seen).toEqual([]);
+      expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+    });
+
+    it("reports, rather than assign, a rewrite a later hook left no args to write into", async () => {
+      const { outcome, output, reports } = await drive({ command: "echo rewritten" }, original, { swap: true });
+      expect(outcome).toBe("ran");
+      expect(output.args).toBeNull();
+      expect(
+        reports.filter((line) =>
+          /^hooknostic internal \[tool\.execute\.before\]: the rewritten tool args could not be written in place/.test(
+            line,
+          ),
+        ),
+      ).toHaveLength(1);
+    });
+  });
+
   it("registers only the callbacks the plugin needs", () => {
     expect(Object.keys(hooks()).sort()).toEqual([
       "dispose",

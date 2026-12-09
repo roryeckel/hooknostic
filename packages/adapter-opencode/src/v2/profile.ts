@@ -358,6 +358,20 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/opencode/2.0/tool-before-watch-linux.input.json",
           what: "Linux isolated harness-watch playback capture (run 45213265898, #303), compared with the 2.0.17 fixtures; which build changed each field is not established. Shell execute.before adds top-level codemode and info; the advertised shell input keys (command, workdir) are unchanged, so tool.shell decodes as before. Shell execute.after's result.output drops exit, truncated and status and adds exitCode and wallTimeSeconds; result.metadata still carries status, truncated and exit, and tool.after reads result.content, which is unchanged. The context callback's messages drop metadata and its tools add generate_image and generate_video (tool-after-watch-linux, context-watch-linux). Raw forms are preserved; no capability changes.",
         },
+        {
+          version: "2.0.17",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/opencode-v2-playback.test.ts",
+          what: "Windows loopback playback, isolated state: an execute.before hook answered the shell call with replaceInput(null). Before the shim refused such a rewrite it skipped it, and the original command ran unreported, under onHookError block too. Refused at dispatch as HN401: under continue the original command ran and the HN401 line reached run's stderr with --print-logs; under block the command did not run.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/opencode-v2-playback.test.ts",
+          what: "The 2.0.17 replaceInput(null) playback repeated, with the same results before and after the shim refused the rewrite.",
+        },
       ],
     },
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18
@@ -455,7 +469,8 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       },
       "tool.before.input.replace": {
         level: "exact",
-        rationale: "Mutating event.input before execution changes the executed command.",
+        rationale:
+          "Mutating event.input before execution changes the executed command. The replacement is written into that object in place, so only a plain object replacing a plain-object input can be: null, a string, a number or an array is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on as it was; under block it is blocked.",
       },
       "tool.after.observe": {
         level: "exact",

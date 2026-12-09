@@ -119,6 +119,26 @@ describe("field acceptance across families (ADR-0027)", () => {
   });
 });
 
+describe("rewrite validation for hooknostic dispatch", () => {
+  // The CLI's dispatch has no live call to write into; it holds each family to
+  // the payload rule its shim enforces.
+  it.each([
+    ["v1", opencodeHarness.recommendedRange],
+    ["v2", opencodeV2Harness.recommendedRange],
+  ])("refuses a %s replacement that is not a plain object", (_family, version) => {
+    const family = resolveTargetAdapter(facade, { ...target, version }).adapter!;
+    const validate = family.runtime.validateEffect?.bind(family.runtime);
+    // The payload rule reads no event.
+    const event = {} as never;
+    for (const input of [null, "echo rewritten", 7, ["echo rewritten"]])
+      expect(validate?.(replaceInput(input), event)).toBe(
+        "OpenCode cannot apply a replacement that is not a plain object",
+      );
+    expect(validate?.(replaceInput({ command: "echo rewritten" }), event)).toBeUndefined();
+    expect(validate?.(block("no"), event)).toBeUndefined();
+  });
+});
+
 describe("v2 captured boundary", () => {
   it("preserves own __proto__ data and live input identity when replacing tool arguments", async () => {
     const replacement = JSON.parse('{"__proto__":{"injected":"yes"},"command":"echo safe"}');
@@ -266,6 +286,133 @@ describe("v2 captured boundary", () => {
         await expect(permission!(native)).resolves.toBeUndefined();
         expect(native).toMatchObject({ effect: "deny", message: expect.stringContaining("blocked by guard") });
       });
+    });
+  });
+
+  describe("a rewrite that cannot be written in place", () => {
+    // OpenCode runs the input object it handed over, so the shim writes a
+    // replacement into it in place, and only a plain object replacing a plain
+    // object can be written that way. Anything else used to be skipped
+    // silently: the original call ran, nothing was reported, and every later
+    // hook was shown the replacement. It is refused at dispatch instead, as
+    // HN401 under onHookError, so later hooks see the input actually in force.
+    type Callback = (event: Record<string, unknown>) => Promise<void>;
+    const original = { command: "echo original" };
+    const cases = [
+      ["null", null, original],
+      ["a string", "echo rewritten", original],
+      ["a number", 7, original],
+      // Written into the object, an array would leave it a "0" key.
+      ["an array", ["echo rewritten"], original],
+      // Written into an array, an object would keep the array.
+      ["an object, for an array input", { command: "echo rewritten" }, ["echo original"]],
+    ] as const;
+    const refusal =
+      /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
+    async function drive(
+      replacement: unknown,
+      input: unknown,
+      options: { blocks?: (input: unknown) => boolean; onHookError?: "continue" | "block"; swap?: boolean } = {},
+    ) {
+      const seen: unknown[] = [];
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      let cleanup: (() => Promise<void>) | undefined;
+      try {
+        let callback: Callback | undefined;
+        const registration = { dispose: async () => {} };
+        cleanup = await setupOpenCodeV2(
+          definePlugin({
+            name: "unwritable-rewrite",
+            hooks: [
+              hook("tool.before", {
+                id: "rewrite",
+                capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
+                run: () => replaceInput(structuredClone(replacement)),
+              }),
+              // A later guard, which must judge the input that will run.
+              hook("tool.before", {
+                id: "guard",
+                capabilities: { "tool.before.block": "required" },
+                run(event) {
+                  seen.push(structuredClone(event.tool.input));
+                  // The host's input taken away after the rewrite was checked.
+                  if (options.swap) (event.raw as { event: Record<string, unknown> }).event.input = null;
+                  return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
+                },
+              }),
+            ],
+          }),
+          {
+            capabilities: {
+              "tool.before.observe": "exact",
+              "tool.before.block": "exact",
+              "tool.before.input.replace": "exact",
+            },
+            ...(options.onHookError ? { policy: { onHookError: options.onHookError } } : {}),
+          },
+          {
+            location: { directory: "." },
+            session: { hook: async () => registration },
+            tool: {
+              hook: async (_name, fn) => {
+                callback = fn;
+                return registration;
+              },
+            },
+            event: { async *subscribe() {} },
+          },
+        );
+        const live = structuredClone(input);
+        const native = { tool: "shell", sessionID: "session", id: "call", input: live as unknown };
+        const outcome = await callback!(native).then(
+          () => "ran",
+          (thrown: Error) => thrown.message,
+        );
+        return { outcome, native, live, seen, reports: error.mock.calls.map((call) => String(call[0])) };
+      } finally {
+        error.mockRestore();
+        await cleanup?.();
+      }
+    }
+
+    it.each(cases)(
+      "refuses %s as HN401: the original call goes on, and later hooks see it",
+      async (_name, replacement, input) => {
+        const { outcome, native, live, seen, reports } = await drive(replacement, input);
+        expect(outcome).toBe("ran");
+        expect(native.input).toBe(live);
+        expect(live).toEqual(input);
+        expect(seen).toEqual([input]);
+        expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it("lets a later guard block the original call a refused rewrite left in force", async () => {
+      const { outcome, live } = await drive(null, original, {
+        blocks: (input) => JSON.stringify(input).includes("echo original"),
+      });
+      expect(outcome).toBe("blocked by guard");
+      expect(live).toEqual(original);
+    });
+
+    it.each(cases)("blocks the call when %s is refused under onHookError: block", async (_name, replacement, input) => {
+      const { outcome, live, seen, reports } = await drive(replacement, input, { onHookError: "block" });
+      expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned "replaceInput" that target "opencode"/);
+      expect(live).toEqual(input);
+      expect(seen).toEqual([]);
+      expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+    });
+
+    it("reports, rather than skip, a rewrite a later hook left no input to write into", async () => {
+      const { outcome, native, reports } = await drive({ command: "echo rewritten" }, original, { swap: true });
+      expect(outcome).toBe("ran");
+      expect(native.input).toBeNull();
+      expect(
+        reports.filter((line) =>
+          /^hooknostic internal \[execute\.before\]: the rewritten tool input could not be written in place/.test(line),
+        ),
+      ).toHaveLength(1);
     });
   });
 

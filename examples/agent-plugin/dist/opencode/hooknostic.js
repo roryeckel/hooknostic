@@ -7616,6 +7616,23 @@ var OPENCODE_FILE_SHAPES = {
 var opencodeFileCodec = fileCodec(OPENCODE_FILE_SHAPES, {
   normalizeName: (name) => name.toLowerCase()
 });
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function validateOpenCodeEffect(effect) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
+    return "OpenCode cannot apply a replacement that is not a plain object";
+  }
+  return void 0;
+}
+function validateOpenCodeRewrite(effect, live) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(live)) {
+    return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
+  }
+  return validateOpenCodeEffect(effect);
+}
 function planOpenCodeV2Application(result) {
   const application = {};
   const terminal = result.terminatedBy ? result.effects.at(-1)?.effect : void 0;
@@ -7944,6 +7961,10 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       shellCodec: opencodeV2ShellCodec,
       ...shellDialect !== void 0 ? { shellDialect } : {},
       fileCodec: opencodeV2FileCodec,
+      // A rewrite is written into the host's input object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, native.input),
       ...options2.policy ? { policy: options2.policy } : {},
       ...options2.minimumCapabilityLevel ? { minimumCapabilityLevel: options2.minimumCapabilityLevel } : {},
       ...options2.pluginRoot ? { plugin: { root: options2.pluginRoot } } : {}
@@ -7975,7 +7996,9 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (application.input !== void 0 && native.input && typeof native.input === "object" && application.input && typeof application.input === "object") {
+    if (application.input !== void 0) {
+      if (!isPlainRecord(native.input) || !isPlainRecord(application.input))
+        throw new Error("the rewritten tool input could not be written in place");
       const replacement = structuredClone(application.input);
       for (const key of Object.keys(native.input)) delete native.input[key];
       Object.defineProperties(native.input, Object.getOwnPropertyDescriptors(replacement));

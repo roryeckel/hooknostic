@@ -7871,6 +7871,23 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       throw new OpenCodeDecodeError(`unmapped native callback "${native.hook}"`);
   }
 }
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function validateOpenCodeEffect(effect) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
+    return "OpenCode cannot apply a replacement that is not a plain object";
+  }
+  return void 0;
+}
+function validateOpenCodeRewrite(effect, live) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(live)) {
+    return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
+  }
+  return validateOpenCodeEffect(effect);
+}
 var OPENCODE_V2_SHELL_SHAPES = { shell: { commandKey: "command", cwdKey: "workdir" } };
 var opencodeV2ShellCodec = shellCodec(OPENCODE_V2_SHELL_SHAPES);
 var OPENCODE_V2_FILE_SHAPES = {
@@ -7928,6 +7945,7 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       if (isInstance(error2, OpenCodeDecodeError)) return;
       throw error2;
     }
+    const output = native.output ?? {};
     const result = await dispatch(plugin.hooks, event, {
       targetId,
       harness: event.harness,
@@ -7937,22 +7955,23 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       shellCodec: opencodeShellCodec,
       ...shellDialect !== void 0 ? { shellDialect } : {},
       fileCodec: opencodeFileCodec,
+      // A rewrite is written into the host's args object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, output["args"]),
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planOpenCodeApplication(result);
-    const output = native.output ?? {};
     if (application.mutations?.args !== void 0) {
       const existing = output["args"];
       const replacement = application.mutations.args;
-      if (existing !== null && typeof existing === "object" && replacement !== null && typeof replacement === "object" && !Array.isArray(existing)) {
-        const replacementSnapshot = { ...replacement };
-        for (const key of Object.keys(existing)) {
-          delete existing[key];
-        }
-        Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
-      } else {
-        output["args"] = replacement;
+      if (!isPlainRecord(existing) || !isPlainRecord(replacement))
+        throw new Error("the rewritten tool args could not be written in place");
+      const replacementSnapshot = { ...replacement };
+      for (const key of Object.keys(existing)) {
+        delete existing[key];
       }
+      Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
     }
     if (application.mutations?.output !== void 0) {
       output["output"] = application.mutations.output;

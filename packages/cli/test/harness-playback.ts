@@ -103,6 +103,8 @@ export interface PlaybackTargetOverride {
    * native deadline is the hooks' budgets plus this.
    */
   processAllowanceMs?: number;
+  /** The build's error policy, replacing the product default (`continue`). */
+  onHookError?: NonNullable<RuntimePolicy["onHookError"]>;
 }
 
 function targetFor(adapter: HarnessAdapter, output: string, override: PlaybackTargetOverride = {}) {
@@ -161,16 +163,21 @@ export type PlaybackEffect =
   | "replace-outputs" // tool.after.output.replace
   | "replace-mcp-outputs" // tool.after.output.replace, on MCP tools only
   | "handler-error" // tool.before throws, before any effect, so the shim must report it
-  | "internal-error"; // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
+  | "internal-error" // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
+  | "unwritable-rewrite"; // tool.before answers the rewrite marker with replaceInput(null), which is refused
 
 /**
  * Every effect that can be driven together. `handler-error` is left out: its
  * throw comes before every other branch of the tool.before hook, so enabling
  * it would silently disable every other tool.before behaviour driven beside
  * it: context-add, request-approval and the marker-driven block and rewrite.
- * `internal-error` is left out because it makes the rewrite fail.
+ * `internal-error` is left out because it makes the rewrite fail, and
+ * `unwritable-rewrite` because it replaces the rewrite.
  */
-export const ALL_PLAYBACK_EFFECTS: readonly Exclude<PlaybackEffect, "handler-error" | "internal-error">[] = [
+export const ALL_PLAYBACK_EFFECTS: readonly Exclude<
+  PlaybackEffect,
+  "handler-error" | "internal-error" | "unwritable-rewrite"
+>[] = [
   "context-add",
   "block-prompt",
   "prevent-stop-once",
@@ -192,6 +199,9 @@ export const PLAYBACK_HANDLER_ERROR_LINE = new RegExp(
 
 /** The line the OpenCode v2 shim reports when the `internal-error` rewrite cannot be applied. */
 export const PLAYBACK_INTERNAL_ERROR_LINE = /^hooknostic internal \[execute\.before\]: /m;
+/** The line an OpenCode shim reports when it refuses the `unwritable-rewrite` replacement. */
+export const PLAYBACK_UNWRITABLE_REWRITE_LINE =
+  /^hooknostic HN401 \[playback-tool\.before\]: hook "playback-tool\.before" returned "replaceInput" that target "opencode" cannot apply: /m;
 /** Any other internal report, such as one from the subscription as the host shuts down. */
 export const PLAYBACK_STRAY_INTERNAL_ERROR_LINE = /^hooknostic internal(?! \[execute\.before\]: )/m;
 
@@ -311,6 +321,11 @@ function playbackPluginSource(
         if (event.event === "tool.before" && command?.includes("hooknostic-blocked")) {
           return block("blocked by harness playback");
         }
+        // A replacement no OpenCode build can write into the tool's input.
+        if (effects.includes("unwritable-rewrite") && event.event === "tool.before" &&
+            command?.includes("hooknostic-original")) {
+          return replaceInput(null);
+        }
         if (event.event === "tool.before" && command?.includes("hooknostic-original")) {
           return updateShell({
             command: command.replace("hooknostic-original", "hooknostic-rewritten"),
@@ -356,6 +371,7 @@ import {
   hook,
   notify,
   preventStop,
+  replaceInput,
   replaceOutput,
   requestApproval,
   updateShell,
@@ -424,6 +440,7 @@ export async function buildPlaybackArtifact(
   const buildRuntime: Required<RuntimePolicy> = {
     ...RUNTIME_POLICY,
     ...(override.processAllowanceMs === undefined ? {} : { processAllowanceMs: override.processAllowanceMs }),
+    ...(override.onHookError === undefined ? {} : { onHookError: override.onHookError }),
   };
   await writeFile(
     entryPath,
