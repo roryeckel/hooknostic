@@ -112,6 +112,37 @@ if (process.argv[2] === "alias") {
   }
   process.exit(0);
 }
+// `promote-audits.mjs shell-background <version>=<root> ...`: `shell-background`
+// drives (README, "Shell timeouts and background commands"), named by build
+// and given oldest first. The decode cases: the first build's completion of
+// the command that outlived its timeout when it was killed, and when it was
+// moved to the background. Each build's synthetic inbox item carrying a
+// background command's result becomes `shell-background/inbox-<version>.json`.
+if (process.argv[2] === "shell-background") {
+  await mkdir(new URL("shell-background/", destination), { recursive: true });
+  const cases = {};
+  for (const argument of process.argv.slice(3)) {
+    const [version, root] = [argument.slice(0, argument.indexOf("=")), argument.slice(argument.indexOf("=") + 1)];
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`${argument}: name each drive as <version>=<root>`);
+    const rows = JSON.parse(redact(JSON.stringify(await events(root))));
+    const timedOut = rows.find((row) => row.hook === "execute.after" && row.event.id === "call_probe_1");
+    const text = JSON.stringify(timedOut?.event.result?.content ?? "");
+    if (text.includes("was moved to the background")) cases["tool-shell-timeout-background-after"] ??= timedOut;
+    else if (text.includes("timed out")) cases["tool-shell-timeout-after"] ??= timedOut;
+    const inbox = rows.find((row) => row.hook === "event" && row.event.type === "session.inbox.enqueued" &&
+      row.event.data?.item?.type === "synthetic" && /^<(shell|background-result kind="shell")/.test(row.event.data.item.payload?.text ?? ""));
+    if (!inbox) throw new Error(`${root}: no background shell result reached the inbox`);
+    await write(`shell-background/inbox-${version}.json`, inbox);
+  }
+  for (const name of ["tool-shell-timeout-after", "tool-shell-timeout-background-after"]) {
+    const input = cases[name];
+    if (input === undefined) throw new Error(`no drive shows ${name}`);
+    const { raw, ...canonical } = decodeOpenCodeV2(input, { targetId: "opencode", harnessVersion: opencodeV2Harness.referenceVersion });
+    await write(`${name}.input.json`, input);
+    await write(`${name}.canonical.json`, canonical);
+  }
+  process.exit(0);
+}
 // `promote-audits.mjs codemode <version>=<root> ...`: `codemode-ask` drives
 // (README, "Code Mode call ids and permission prompts"), named by build and
 // given oldest first. Each becomes `codemode/codemode-<version>.json`: what

@@ -65,6 +65,8 @@ const twoServers = effect === "project-components-host-disabled" || effect === "
 // (`alias-match`) and a packed hooks-only package (`package-hooks-alias`);
 // `alias-plugin-bash` adds a plugin's own `bash` tool, which the repair leaves.
 const alias = ["alias", "alias-match", "package-hooks-alias", "alias-plugin-bash"].includes(effect);
+// README, "Shell timeouts and background commands".
+const shellBackground = effect === "shell-background";
 const hooksOnlyPackage = effect === "package-hooks" || effect === "package-hooks-alias";
 let packagePath, registry;
 diagnostics.complete("prepare-project");
@@ -81,6 +83,7 @@ if (effect === "notifications") {
 if (
   effect === "artifact" ||
   alias ||
+  shellBackground ||
   effect === "results" ||
   effect.startsWith("subagent") ||
   effect === "tools" ||
@@ -249,8 +252,8 @@ if (effect === "components" || effect === "tools" || effect.startsWith("mcp-") |
       .replace('case "tools/call":', 'case "tools/call":\n      appendFileSync(process.env.HKN_MCP_CALLS, JSON.stringify(request) + "\\n");'));
   }
 }
-const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode
-  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : codemode ? "codemode" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
+const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode || shellBackground
+  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : codemode ? "codemode" : shellBackground ? "shell-background" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
   : await startModelPlayback(effect === "provider-anthropic" ? "anthropic-messages" : effect === "provider-responses" ? "openai-responses" : "openai-chat", effect === "fail" ? "fail" : "rewrite", effect === "lifecycle" || effect.startsWith("provider-") ? [
       { kind: "tool", disposition: "rewrite" },
       { kind: "text", text: "## Objective\n- Exercise offline hooks.\n## Requirements\n- Use the loopback model.\n## Decisions\n- Keep the probe isolated.\n## Work State\n### Completed\n- Ran the shell probe.\n### Active\n- None.\n### Blocked\n- None.\n## Next Move\n1. Finish the probe.\n## Relevant Files\n- hooknostic-tool.txt\n## Important Context\n- hooknostic-valid-compaction-summary" },
@@ -461,6 +464,10 @@ try {
       rewritten: await readFile(join(project, "hooknostic-rewritten.txt"), "utf8").catch(() => null),
       contextRequests: model.requests.filter((r) => JSON.stringify(r).includes("hooknostic-v2-context-marker")).length,
       replacedOutput: model.requests.some((r) => JSON.stringify(r).includes("hooknostic-v2-replaced-output")),
+      ...(shellBackground ? {
+        timeoutFinished: await readFile(join(project, "timeout-finished.txt"), "utf8").catch(() => null),
+        backgroundFinished: await readFile(join(project, "background-finished.txt"), "utf8").catch(() => null),
+      } : {}),
       ...(alias ? {
         blockedRan: await readFile(join(project, "hooknostic-blocked.txt"), "utf8").then(() => true, () => false),
         cwdProbe: {

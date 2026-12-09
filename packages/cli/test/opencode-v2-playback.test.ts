@@ -1653,6 +1653,69 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     },
     110000,
   );
+  // README, "Shell timeouts and background commands". One command outlives its
+  // 1 s timeout; another is given the tool's background argument. Each writes
+  // its marker when it finishes.
+  it("reports a backgrounded shell command's launch notice, not its output", async () => {
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "shell-background"], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: process.env,
+      timeoutMs: 60000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
+    const captured = await readEventRecords(join(root, "captured/events.jsonl"));
+    const after = (id: string) =>
+      captured.find(
+        (row: any) => row.hook === "execute.after" && row.event.id === id && row.event.status === "completed",
+      );
+    const text = (id: string) => JSON.stringify(after(id)?.event.result.content ?? null);
+    const marker = (name: string) => readFile(join(root, "project", name), "utf8").catch(() => null);
+    const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    for (const id of ["call_probe_1", "call_probe_2"])
+      expect(trace, id).toContainEqual(
+        expect.objectContaining({ event: "tool.after", toolKind: "shell", nativeId: id }),
+      );
+    // The background argument: a launch notice at once, on every build probed.
+    expect(text("call_probe_2")).toContain("Command moved to the background");
+    // Outliving the timeout killed the command up to 2.3.0 and moves it to
+    // the background from 2.3.1.
+    const moved = semver.gte(
+      version,
+      validationRecord("fixtures/opencode/2.0/tool-shell-timeout-background-after.input.json").version,
+    );
+    if (moved) {
+      expect(text("call_probe_1")).toContain("was moved to the background");
+      expect(after("call_probe_1").event.result.output.exitCode).toBeNull();
+    } else {
+      expect(text("call_probe_1")).toMatch(/timed out|exceeded timeout/i);
+      expect(await marker("timeout-finished.txt")).toBeNull();
+    }
+    // From the first build seen waiting for them (2.0.17's run exited first),
+    // each background command finished, and its result reached the session
+    // as a message no tool hook saw.
+    const waited = semver.gte(
+      version,
+      validationRecord("fixtures/opencode/2.0/tool-shell-timeout-after.input.json").version,
+    );
+    if (waited) {
+      expect(await marker("background-finished.txt")).toBe("finished");
+      if (moved) expect(await marker("timeout-finished.txt")).toBe("finished");
+      const results = captured.filter(
+        (row: any) =>
+          row.hook === "event" &&
+          row.event.type === "session.inbox.enqueued" &&
+          row.event.data?.item?.type === "synthetic" &&
+          /^<(shell|background-result kind="shell")/.test(row.event.data.item.payload?.text ?? ""),
+      );
+      expect(results).toHaveLength(moved ? 2 : 1);
+    }
+  }, 70000);
   // README, "Code Mode call ids and permission prompts". One program calls the
   // MCP fixture tool and a custom tool together; every permission asks and is
   // answered once. Only the MCP call asks.
