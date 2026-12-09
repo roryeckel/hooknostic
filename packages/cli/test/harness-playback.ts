@@ -1837,7 +1837,12 @@ export async function replayPiFixtures(build: PlaybackBuild, fixturesDir: string
       expect(typeof type, `${fixture.name}: fixture has no event type`).toBe("string");
       const handlers = subscriptions.get(type as string);
       expect(handlers, `${fixture.name}: generated extension did not register ${type}`).toBeDefined();
-      await handlers![0]!(native.event, { cwd: native.ctx.cwd, ...(native.ctx.mode ? { mode: native.ctx.mode } : {}) });
+      // Every handler the extension registered for the event, in order, as
+      // pi's ExtensionRunner calls them: the shim registers run tracking
+      // beside its dispatch handler for before_agent_start.
+      for (const handler of handlers!) {
+        await handler(native.event, { cwd: native.ctx.cwd, ...(native.ctx.mode ? { mode: native.ctx.mode } : {}) });
+      }
     }
   } finally {
     if (previousTrace === undefined) delete process.env["HOOKNOSTIC_PLAYBACK_TRACE"];
