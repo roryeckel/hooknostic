@@ -33,10 +33,10 @@ import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
   openCodeShellDialectExpectation,
+  openCodeV2PlaybackEnv,
   PLAYBACK_HANDLER_ERROR_LINE,
   PLAYBACK_INTERNAL_ERROR_LINE,
   PLAYBACK_STRAY_INTERNAL_ERROR_LINE,
-  playbackQuiet,
   runProcess,
   startModelPlayback,
   traceEvents,
@@ -1850,8 +1850,8 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
             },
           }),
         );
-        const env: NodeJS.ProcessEnv = {
-          ...process.env,
+        // The strip, then the drive's own settings and the network-quiet ones (.capture/network-egress).
+        const env = openCodeV2PlaybackEnv({
           PWD: project,
           HOME: root,
           USERPROFILE: root,
@@ -1871,10 +1871,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
                   : effect === "handler-error" || effect === "internal-error"
                     ? effect
                     : "",
-        };
-        for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
-        // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
-        Object.assign(env, playbackQuiet.opencodeV2Env);
+        });
         const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
         const detected = await runProcess(binary, ["--version"], { cwd: root, env });
         expect(detected.stdout.trim()).toBe(`opencode v${version}`);

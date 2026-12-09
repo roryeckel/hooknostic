@@ -683,9 +683,12 @@ const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   /^PI_/i,
   // Any credential, for any harness or the processes it starts: CODEX_API_KEY,
   // GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
-  // keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS. The OpenCode v2
-  // drive strips the same names.
+  // keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS.
   /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i,
+  // The drift workflow's disposable proxy credential (docs/harness-watch.md),
+  // which no rule above names. The Codex llm drive restores it for its own
+  // provider (scripts/drive-capture-session.mjs); nothing else receives it.
+  /^HARNESS_LLM_PROXY_KEY$/i,
 ];
 
 /** Whether an inherited variable must not reach a harness a drive starts. */
@@ -739,6 +742,43 @@ export function copilotPlaybackEnv(options: {
     COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
     ...options.extra,
   };
+}
+
+/**
+ * The environment of a Codex process a package drive starts (`plugin
+ * marketplace add`, `plugin add` and the `exec` that loads the install): the
+ * stripped inheritance and the drive's own CODEX_HOME.
+ */
+export function codexPlaybackEnv(codexHome: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { ...withoutCredentials(), CODEX_HOME: codexHome, ...extra };
+}
+
+/**
+ * The environment of every OpenCode v2 process a drive starts: the stripped
+ * inheritance (every OPENCODE* name, in any case), the drive's own settings,
+ * then the ones that keep OpenCode off the network apart from the model
+ * (.capture/network-egress). A drive adds settings of its own after this, such
+ * as a host OPENCODE_CONFIG_CONTENT layer.
+ */
+export function openCodeV2PlaybackEnv(own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...withoutCredentials(), ...own, ...playbackQuiet.opencodeV2Env };
+}
+
+/**
+ * A scratch Claude config directory for a drive, under `dir`. The strip drops
+ * an inherited CLAUDE_CONFIG_DIR, and without one of its own Claude reads the
+ * account's ~/.claude, its settings and hooks included; so every Claude drive
+ * names one. Constructed playback-only state (.capture/harness-playback/README.md):
+ * onboarding done and the drive's key accepted.
+ */
+export async function prepareClaudeConfigDir(dir: string, apiKey: string): Promise<string> {
+  const configDir = join(dir, "claude-config");
+  await mkdir(configDir, { recursive: true });
+  await writeFile(
+    join(configDir, ".claude.json"),
+    JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: [apiKey], rejected: [] } }),
+  );
+  return configDir;
 }
 
 export function runProcess(

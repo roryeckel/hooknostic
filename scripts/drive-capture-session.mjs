@@ -49,6 +49,7 @@ register(hookUrl);
 
 const {
   openCodePlaybackConfigHome,
+  prepareClaudeConfigDir,
   prepareOpenCodePluginDependency,
   startModelPlayback,
   runProcess,
@@ -63,8 +64,10 @@ const DRIVE_TIMEOUT_MS = 120_000;
  * The inherited environment every drive starts from: the playback lane's own
  * strip (packages/cli/test/harness-playback.ts), so no inherited harness
  * configuration -- a model, a provider, a key command, a token, the llm
- * transport's HARNESS_LLM_API_KEY -- reaches a harness. Each drive then sets
- * what it needs, the llm transport's proxy credential included.
+ * transport's HARNESS_LLM_API_KEY and HARNESS_LLM_PROXY_KEY -- reaches a
+ * harness. Each drive then sets what it needs: the Codex llm drive restores the
+ * proxy credential for its provider, and the Claude drive names a scratch
+ * CLAUDE_CONFIG_DIR, since without one Claude reads the account's ~/.claude.
  */
 export function withoutCredentials() {
   return playbackWithoutCredentials();
@@ -261,6 +264,9 @@ async function probeLlmPath(harness, config) {
 // ---------------------------------------------------------------------------
 
 export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
+  // Its own config directory: the strip drops an inherited CLAUDE_CONFIG_DIR,
+  // and without one Claude would load the account's settings and hooks.
+  const configDir = await prepareClaudeConfigDir(join(scratch, ".hkn-drift"), model.key ?? "hooknostic-drift");
   return runProcess(
     "claude",
     [
@@ -281,6 +287,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
         ...withoutCredentials(),
+        CLAUDE_CONFIG_DIR: configDir,
         // Claude always needs a nonempty proxy-facing key (playback parity:
         // harness-playback.test.ts:84). This is only the disposable local
         // LiteLLM credential, never the upstream API key.

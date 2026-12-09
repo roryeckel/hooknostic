@@ -201,11 +201,19 @@ and the loopback capture probes start begins from `withoutCredentials()` in
 inherited variable that could run a command, redirect the model or its
 endpoint, or carry a credential: every `COPILOT_*`, `ANTHROPIC_*`, `CLAUDE*`,
 `OPENAI_*`, `OPENCODE*` and `PI_*` name, and any name containing `API_KEY`,
-`TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `ACCESS_KEY`, except the suite's
-own `HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`. A developer's
-`COPILOT_PROVIDER_API_KEY_COMMAND` or `COPILOT_MODEL`, for one, never reaches
-Copilot. The drive then sets each harness's own variables, with a dummy
-credential where a non-empty one is required. Model requests are served on
+`TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `ACCESS_KEY`, and the drift
+workflow's `HARNESS_LLM_PROXY_KEY`, except the suite's own
+`HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`; `CODEX_HOME` passes, as
+the Windows CI scratch home. A developer's `COPILOT_PROVIDER_API_KEY_COMMAND`
+or `COPILOT_MODEL`, for one, never reaches Copilot. The drive then sets each
+harness's own variables, with a dummy credential where a non-empty one is
+required: the Codex llm drive restores the proxy credential for its own
+provider, and every Claude drive names a scratch `CLAUDE_CONFIG_DIR`, because
+without one Claude reads the account's `~/.claude`, settings and hooks
+included. The same strip covers the package drives' installs and the lane's
+`--version` checks. Standalone `.capture/` probes outside the lane and the
+drift driver run by hand, and their own `--version` calls may still inherit
+the shell's environment; they are exempt. Model requests are served on
 `127.0.0.1` and never forwarded.
 
 OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise

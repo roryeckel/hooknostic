@@ -37,6 +37,7 @@ import {
   buildPlaybackArtifact,
   codexFailedHooks,
   codexHookTimeouts,
+  codexPlaybackEnv,
   copilotPlaybackEnv,
   expectOpenCodeShellDialect,
   freePort,
@@ -44,9 +45,11 @@ import {
   hookProcessReport,
   openCodePlaybackConfigHome,
   openCodeShellDialectExpectation,
+  openCodeV2PlaybackEnv,
   playbackModelInfo,
   playbackQuiet,
   type PlaybackScenario,
+  prepareClaudeConfigDir,
   prepareOpenCodePluginDependency,
   replayCommandFixtures,
   replayOpenCodeFixtures,
@@ -765,18 +768,20 @@ async function runClaudePlayback(
  * a dummy key, and the settings that keep Claude off the network apart from
  * the model (.capture/network-egress). `base` replaces the inherited
  * environment; the pty drives first drop an enclosing session's variables.
+ * `configDir` is required: the strip drops an inherited CLAUDE_CONFIG_DIR, and
+ * without one Claude would read the account's ~/.claude, hooks included.
  */
 function claudePlaybackEnv(options: {
   baseUrl: string;
   base?: NodeJS.ProcessEnv;
-  configDir?: string;
+  configDir: string;
   tracePath?: string;
   skillListingBudget?: boolean;
   extra?: NodeJS.ProcessEnv;
 }): NodeJS.ProcessEnv {
   return {
     ...(options.base ?? withoutCredentials()),
-    ...(options.configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: options.configDir }),
+    CLAUDE_CONFIG_DIR: options.configDir,
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: options.baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -1657,10 +1662,15 @@ describe("harness process environment", () => {
     CLAUDE_CODE_SHELL_PREFIX: "inherited-prefix",
     ANTHROPIC_MODEL: "inherited-model",
     OPENAI_BASE_URL: "https://inherited.invalid/v1",
-    OPENCODE_CONFIG_CONTENT: "{}",
+    // Mixed case: on Windows the harness reads it as OPENCODE_CONFIG_CONTENT.
+    Opencode_Config_Content: '{"mcp":{"inherited":{"type":"local","command":["inherited"]}}}',
     PI_PROVIDER: "inherited",
     CODEX_API_KEY: "inherited-key",
     GH_TOKEN: "inherited-token",
+    // The drift workflow's proxy credential, and an inherited Claude isolation
+    // directory, which a drive must replace rather than merely drop.
+    Harness_Llm_Proxy_Key: "inherited-proxy-key",
+    CLAUDE_CONFIG_DIR: "inherited-claude-config",
   };
 
   afterAll(() => {
@@ -1668,11 +1678,25 @@ describe("harness process environment", () => {
   });
 
   it.each([
-    ["copilot", () => copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home" })],
-    ["claude", () => claudePlaybackEnv({ baseUrl: "http://127.0.0.1:9" })],
+    [
+      "copilot",
+      () => copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home" }),
+      { COPILOT_MODEL: "hooknostic-playback" },
+    ],
+    [
+      "claude",
+      () => claudePlaybackEnv({ baseUrl: "http://127.0.0.1:9", configDir: "scratch-claude-config" }),
+      { CLAUDE_CONFIG_DIR: "scratch-claude-config" },
+    ],
+    ["codex (package drives)", () => codexPlaybackEnv("codex-home"), { CODEX_HOME: "codex-home" }],
+    [
+      "opencode v2",
+      () => openCodeV2PlaybackEnv({ HKN_PLAYBACK_KEY: "loopback" }),
+      { HKN_PLAYBACK_KEY: "loopback", OPENCODE_DISABLE_MODELS_FETCH: "1" },
+    ],
   ] as const)(
     "passes no inherited harness command, model or credential setting to a spawned %s",
-    async (_harness, build) => {
+    async (_harness, build, own: Record<string, string>) => {
       for (const [name, value] of Object.entries(inherited)) vi.stubEnv(name, value);
       vi.stubEnv("HKN_ENV_PROBE_KEPT", "kept");
       try {
@@ -1685,11 +1709,14 @@ describe("harness process environment", () => {
         const upper = new Map(Object.entries(received).map(([name, value]) => [name.toUpperCase(), value]));
         for (const [name, value] of Object.entries(inherited)) {
           // A drive may set the same name itself, but never to the inherited value.
-          expect(upper.get(name), name).not.toBe(value);
+          expect(upper.get(name.toUpperCase()), name).not.toBe(value);
         }
         expect(upper.has("COPILOT_PROVIDER_API_KEY_COMMAND")).toBe(false);
         expect(upper.has("CLAUDE_CODE_SHELL_PREFIX")).toBe(false);
+        expect(upper.has("OPENCODE_CONFIG_CONTENT")).toBe(false);
+        expect(upper.has("HARNESS_LLM_PROXY_KEY")).toBe(false);
         expect(upper.get("HKN_ENV_PROBE_KEPT")).toBe("kept");
+        for (const [name, value] of Object.entries(own)) expect(upper.get(name), name).toBe(value);
       } finally {
         vi.unstubAllEnvs();
       }
@@ -1714,6 +1741,8 @@ describe("harness process environment", () => {
         Copilot_Model: "inherited-model",
         Claude_Code_Shell_Prefix: "inherited-prefix",
         Gh_Token: "inherited-token",
+        Opencode_Config_Content: "{}",
+        harness_llm_proxy_key: "inherited-proxy-key",
         CLAUDE_CODE_GIT_BASH_PATH: "C:\\bash.exe",
         CODEX_HOME: "codex-home",
         HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
@@ -1748,17 +1777,8 @@ describe("Claude PTY environment", () => {
 });
 
 // Constructed playback-only state. See .capture/harness-playback/README.md.
-async function prepareClaudePtyConfig(dir: string): Promise<string> {
-  const configDir = join(dir, "claude-config");
-  await mkdir(configDir);
-  await writeFile(
-    join(configDir, ".claude.json"),
-    JSON.stringify({
-      hasCompletedOnboarding: true,
-      customApiKeyResponses: { approved: ["hooknostic-playback"], rejected: [] },
-    }),
-  );
-  return configDir;
+function prepareClaudePtyConfig(dir: string): Promise<string> {
+  return prepareClaudeConfigDir(dir, "hooknostic-playback");
 }
 
 // --- first-run dialog walk (pty drives) ------------------------------------
@@ -2489,7 +2509,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           {
             cwd: projectDir,
             timeoutMs: 90_000,
-            env: claudePlaybackEnv({ baseUrl: server.baseUrl, tracePath: hookBuild.tracePath }),
+            env: claudePlaybackEnv({
+              baseUrl: server.baseUrl,
+              configDir: await prepareClaudePtyConfig(dir),
+              tracePath: hookBuild.tracePath,
+            }),
           },
         );
         expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2573,7 +2597,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // keeps a version literal out of the test.
       const reported = await runProcess("codex", ["--version"], {
         cwd: dir,
-        env: process.env,
+        env: withoutCredentials(),
         timeoutMs: 30_000,
       });
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
@@ -2616,7 +2640,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         }),
       );
 
-      const codexEnv = { ...process.env, CODEX_HOME: codexHome };
+      const codexEnv = codexPlaybackEnv(codexHome);
       const added = await runProcess(
         "codex",
         ["plugin", "marketplace", "add", ...playbackQuiet.codexArgs, marketplace],
@@ -2896,7 +2920,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // predates it, so the build is targeted at the binary actually under test.
       const reported = await runProcess("codex", ["--version"], {
         cwd: dir,
-        env: process.env,
+        env: withoutCredentials(),
         timeoutMs: 30_000,
       });
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
@@ -2924,7 +2948,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           plugins: [{ name: "harness-playback", version: "1.0.0", source: "./plugins/harness-playback" }],
         }),
       );
-      const codexEnv = { ...process.env, CODEX_HOME: codexHome };
+      const codexEnv = codexPlaybackEnv(codexHome);
       const added = await runProcess(
         "codex",
         ["plugin", "marketplace", "add", ...playbackQuiet.codexArgs, marketplace],
@@ -3428,7 +3452,11 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     { timeout: 240_000 },
     async ([, scenario], context) => {
       const baseline = codeModeReferenceVersion(adapter!) as string;
-      const reported = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: process.env, timeoutMs: 30_000 });
+      const reported = await runProcess("codex", ["--version"], {
+        cwd: tmpdir(),
+        env: withoutCredentials(),
+        timeoutMs: 30_000,
+      });
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline)) {
