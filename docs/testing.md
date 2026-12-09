@@ -318,6 +318,8 @@ checked:
 - before every attempt at the lock, including straight after a reclaim
   (the next attempt skips the backoff, but not the check);
 - before every attempt at the break, the first included;
+- immediately before linking the lock or the break into place, once its
+  temporary file is written (writing can take long);
 - immediately before removing the dead lock;
 - inside a retry of a busy file, which never tries again once it reaches
   its bound.

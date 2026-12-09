@@ -1315,6 +1315,39 @@ describe("filesystem faults", () => {
       left: { ".dist.lock": "dead" },
     },
     {
+      checkpoint: "before linking the break, once its temporary file is written",
+      setup: deadLock,
+      // The break's temporary write runs past the deadline.
+      fault: (root, time, markPast) => (op, p) => {
+        if (op === "writeFileSync" && p.startsWith(`${join(root, ".dist.lock.break")}.`)) {
+          moveTo(time, WAIT + 5);
+          markPast();
+        }
+        return undefined;
+      },
+      left: { ".dist.lock": "dead" },
+    },
+    {
+      checkpoint: "before linking a retried lock, once its temporary file is written",
+      setup: liveLock,
+      // The first attempt is the exception; the second's temporary write runs
+      // past the deadline, while the live lock's holder releases it.
+      fault: (root, time, markPast) => {
+        let writes = 0;
+        return (op, p) => {
+          if (op !== "writeFileSync" || !p.startsWith(`${join(root, ".dist.lock")}.`)) return undefined;
+          writes += 1;
+          if (writes === 2) {
+            rmSync(join(root, ".dist.lock"));
+            moveTo(time, WAIT + 5);
+            markPast();
+          }
+          return undefined;
+        };
+      },
+      left: {},
+    },
+    {
       checkpoint: "before a lock attempt, after a reclaim",
       setup: deadLock,
       hook: "reclaimed",
@@ -1356,7 +1389,10 @@ describe("filesystem faults", () => {
         past = true;
       };
     }
-    const fault = row.fault?.(root, time);
+    const fault = row.fault?.(root, time, () => {
+      fired = true;
+      past = true;
+    });
     faults.rule = (operation, path, args) => {
       if (past && operation === "linkSync") changes.push(`create ${args[1]}`);
       if (past && operation === "rmSync" && path === join(root, ".dist.lock")) changes.push(`remove ${path}`);
@@ -1370,6 +1406,20 @@ describe("filesystem faults", () => {
     );
     expect(changes).toEqual([]);
     expect(records(root)).toEqual(row.left);
+  });
+
+  it("always makes its first attempt at the lock, even past its deadline", () => {
+    const root = scratch();
+    const time = fakeTime();
+    // The first attempt's temporary write runs well past a 10 ms limit.
+    faults.rule = (op, p) => {
+      if (op === "writeFileSync" && p.startsWith(`${lockOf(root)}.`)) time.advance(50);
+      return undefined;
+    };
+    const lock = acquireLock(root, { waitLimitMs: 10, ...time.options });
+    faults.rule = undefined;
+    expect(holderOf(root).token).toBe(lock.token);
+    lock.release();
   });
 
   /** Every filesystem call an acquisition makes on its records, each reached through a scenario. */

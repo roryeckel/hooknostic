@@ -218,15 +218,22 @@ function defaultWaitLimitMs() {
  * whatever becomes of the temporary file: removing that is best effort, so
  * a failure there can never hide a lock or break this process now owns.
  * Returns "created", "exists", or "busy" (a transient error) with its code
- * and the error. Any other failure throws, keeping the code and path.
+ * and the error; or "expired" when `mayLink()`, asked once the temporary
+ * file is written and immediately before linking, says no. Any other failure
+ * throws, keeping the code and path.
  */
-function tryCreate(path, content) {
+function tryCreate(path, content, mayLink = () => true) {
   const temp = tempName(path);
   try {
     writeFileSync(temp, content, { flag: "wx" });
   } catch (error) {
     discard(temp);
     throw error;
+  }
+  // Writing can take long: the link is the change, so the deadline is asked here.
+  if (!mayLink()) {
+    discard(temp);
+    return { state: "expired" };
   }
   let result;
   try {
@@ -419,13 +426,13 @@ function withBreak(packageDir, lock, dead, clock, hooks, fn) {
   // What the last look at the break saw, and the latest filesystem error in
   // it, for the error should the deadline pass.
   let seen;
+  const timedOut = () =>
+    seen ? gaveUp(path, seen.owner, clock.waitLimitMs, seen.code, seen.failure) : gaveUp(lock, dead, clock.waitLimitMs);
   for (;;) {
-    if (clock.expired()) {
-      throw seen
-        ? gaveUp(path, seen.owner, clock.waitLimitMs, seen.code, seen.failure)
-        : gaveUp(lock, dead, clock.waitLimitMs);
-    }
-    const { state, code, error: linkError } = tryCreate(path, content);
+    if (clock.expired()) throw timedOut();
+    // Asked again just before linking: taking the break starts the reclaim.
+    const { state, code, error: linkError } = tryCreate(path, content, () => !clock.expired());
+    if (state === "expired") throw timedOut();
     if (state === "created") break;
     // A break is stuck only if three things hold: its owner has exited, the
     // break is still that owner's, and the dead lock this contender came for
@@ -540,16 +547,21 @@ export function acquireLock(
   const clock = waiting(waitLimitMs, transientRetryMs, time);
   // What the last attempt saw, for the error should the deadline pass.
   let last;
+  const timedOut = () => {
+    // After a reclaim or a change, say what is there now.
+    const moved = last.outcome === "reclaimed" || last.outcome === "changed";
+    const seen = moved ? peekOwner(path, clock.once()) : last.owner;
+    return gaveUp(path, seen, waitLimitMs, last.code, moved ? undefined : last.failure);
+  };
   for (;;) {
     // Every attempt after the first is held to the deadline, a reclaim's
     // included: a reclaim is progress, but dead locks could keep coming.
-    if (last && clock.expired()) {
-      // After a reclaim or a change, say what is there now.
-      const moved = last.outcome === "reclaimed" || last.outcome === "changed";
-      const seen = moved ? peekOwner(path, clock.once()) : last.owner;
-      throw gaveUp(path, seen, waitLimitMs, last.code, moved ? undefined : last.failure);
-    }
-    const { state, code, error: linkError } = tryCreate(path, content);
+    // It is asked before the attempt and again just before linking.
+    // The first attempt always runs, whatever the limit.
+    const mayLink = () => !last || !clock.expired();
+    if (!mayLink()) throw timedOut();
+    const { state, code, error: linkError } = tryCreate(path, content, mayLink);
+    if (state === "expired") throw timedOut();
     if (state === "created") break;
     // A lock that stays busy is judged like a live one: wait for it.
     const owner = peekOwner(path, clock.readUntil());
