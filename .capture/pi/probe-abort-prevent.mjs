@@ -22,6 +22,11 @@
 //   stale-error          a failed run; a new prompt while its stop hook waits
 //   stale-tree           a completed run; /hkn-tree (navigateTree) while it waits
 //   stale-session        a completed run; `new_session` while it waits
+//   held-settles         HTTP 400; a project extension loaded first holds the
+//                        first settle 2 s and the second 3 s, and a second
+//                        prompt runs meanwhile, so the failed run's settle
+//                        reaches the generated extension after the second
+//                        run's reply
 //   tui-esc              the interactive TUI under a ConPTY; Esc while held
 // Every case but tui-esc runs `--mode rpc`.
 //
@@ -275,8 +280,31 @@ function extensionDigest(project) {
 const templateRoot = mkdtempSync(join(tmpdir(), "hkn-pi-abort-template-"));
 const template = await buildPlaybackArtifact(piAdapter(), join(templateRoot, "project"));
 
+/**
+ * held-settles: a project extension that pi loads before the generated one (it
+ * sorts first in .pi/extensions, which pi reads in directory order and before
+ * -e paths) and that holds its n-th agent_settled for the n-th of HKN_HOLDS
+ * milliseconds, as a slow native extension does.
+ */
+const HOLDER = "000-hold-settles.js";
+const holderExtension = `import { appendFileSync } from "node:fs";
+const holds = (process.env.HKN_HOLDS ?? "").split(",").filter(Boolean).map(Number);
+const log = (type) => appendFileSync(process.env.HKN_OBSERVE_FILE, JSON.stringify({ at: Date.now(), type }) + "\\n");
+let settles = 0;
+export default function (pi) {
+  pi.on("agent_settled", async () => {
+    const settle = ++settles;
+    const ms = holds[settle - 1];
+    if (!ms) return;
+    log("holding settle " + settle);
+    await new Promise((done) => setTimeout(done, ms));
+    log("released settle " + settle);
+  });
+}
+`;
+
 /** A project holding the generated extension, the provider, the tee, the observer and the wait tool. */
-async function workspace(model, { settings = {}, effects = ["prevent-stop-once"] } = {}) {
+async function workspace(model, { settings = {}, effects = ["prevent-stop-once"], holds } = {}) {
   const root = mkdtempSync(join(tmpdir(), "hkn-pi-abort-"));
   const project = join(root, "project");
   cpSync(template.artifactDir, project, { recursive: true });
@@ -289,6 +317,7 @@ async function workspace(model, { settings = {}, effects = ["prevent-stop-once"]
   const existing = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
   writeFileSync(settingsPath, JSON.stringify({ ...existing, ...settings }));
   const digest = extensionDigest(project);
+  if (holds !== undefined) writeFileSync(join(project, ".pi", "extensions", HOLDER), holderExtension);
   cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
   writeFileSync(join(project, "wait-tool.js"), waitToolExtension);
   writeFileSync(join(project, "observer.js"), observerExtension);
@@ -301,6 +330,7 @@ async function workspace(model, { settings = {}, effects = ["prevent-stop-once"]
     HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
     HOOKNOSTIC_PLAYBACK_EFFECTS: effects.join(","),
     HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS: String(STOP_DELAY_MS),
+    HKN_HOLDS: holds ?? "",
   };
   const args = ["--provider", "hooknostic-playback", "--model", "hooknostic-playback", "-e", provider];
   for (const extension of ["capture.ts", "observer.js", "wait-tool.js"]) args.push("-e", join(project, extension));
@@ -448,9 +478,9 @@ function rpc(ws) {
  * return value is recorded as `action`. The case then waits for the first
  * settle and watches for what follows.
  */
-async function rpcCase(label, { plan, settings, effects, during } = {}) {
+async function rpcCase(label, { plan, settings, effects, holds, during } = {}) {
   const model = await startModel(plan);
-  const ws = await workspace(model, { settings, effects });
+  const ws = await workspace(model, { settings, effects, holds });
   const client = rpc(ws);
   try {
     await client.command("prompt", { message: "Reply once." });
@@ -459,8 +489,16 @@ async function rpcCase(label, { plan, settings, effects, during } = {}) {
     // first settle, stdout carried no agent_settled row on 0.84.4, 1.3.0 or
     // 1.8.0 (stale-session).
     await until(() => lines(ws.observed).some((row) => row.type === "agent_settled"), "settled");
+    // Every held settle is let go before the watch starts.
+    const held = holds === undefined ? 0 : holds.split(",").length;
+    await until(
+      () => lines(ws.observed).filter((row) => String(row.type).startsWith("released settle")).length === held,
+      "held settles released",
+      60000,
+    );
     await delay(QUIET_MS + (effects?.includes("slow-stop") ? STOP_DELAY_MS : 0));
     return observe(label, ws, model, {
+      ...(holds === undefined ? {} : { extensionLoadDirectory: readdirSync(join(ws.project, ".pi", "extensions")) }),
       rpcRetryStarts: client.rows.filter((row) => row.type === "auto_retry_start").length,
       rpcSettled: client.rows.filter((row) => row.type === "agent_settled").map((row) => ({ aborted: row.aborted })),
       continuationAfterMs: client.continuationAfterMs(),
@@ -563,6 +601,18 @@ const CASES = {
     rpcCase("stale-tree", {
       effects: SLOW,
       during: (client, _model, ws) => whileStopHookRuns(client, ws, () => client.send("prompt", { message: "/hkn-tree" })),
+    }),
+  // A slow project extension, loaded before the generated one, holds both
+  // settles and lets the failed run's go first, after the second run's reply.
+  "held-settles": () =>
+    rpcCase("held-settles", {
+      plan: [400],
+      holds: "2000,3000",
+      async during(client, _model, ws) {
+        await until(() => lines(ws.observed).some((row) => row.type === "holding settle 1"), "first settle held");
+        const response = await client.send("prompt", { message: "A second prompt." });
+        return { secondPrompt: response.success };
+      },
     }),
   "stale-session": () =>
     rpcCase("stale-session", {

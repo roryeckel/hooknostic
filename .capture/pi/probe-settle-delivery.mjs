@@ -2,11 +2,17 @@
 // extension can do about a continuation it posts from one. Plain pi only; no
 // generated extension. Two questions:
 //
-// late-settle: can a settle reach a later extension after a newer run's?
-// Two extensions load in order: the first holds its first agent_settled 2 s,
-// the second logs every agent_start, assistant message_end and agent_settled
-// (with isIdle() and the branch tip). The probe sends a second prompt while
-// the first settle is held.
+// Delivery: can a later extension tell which run a settle ends? A holding
+// extension loads before a later one that logs every before_agent_start,
+// agent_start, assistant message_end and agent_settled (with isIdle() and the
+// branch tip).
+//   late-settle     the first settle is held 2 s; a second prompt meanwhile
+//   held-both       the first settle is held 2 s and the second 3 s, so the
+//                   first is released after the second run's reply; a
+//                   second prompt meanwhile
+//   held-triggered  a third extension, loaded first, continues the first run
+//                   at once with sendMessage({triggerTurn: true}), as a
+//                   stop-preventing extension does; the first settle is held 2 s
 //
 // The other cases: can an extension drop a stop-prevention continuation that
 // pi 1.x held behind another prompt, when the continuation finally runs?
@@ -60,7 +66,7 @@ const evidence =
 if (evidence !== undefined && existsSync(evidence)) throw new Error(`Refusing to replace ${evidence}`);
 
 const MARKER = "hkn-continuation-marker";
-const CASES = ["late-settle", "none", "none-fail", "throw", "abort-before", "abort-start"];
+const CASES = ["late-settle", "held-both", "held-triggered", "none", "none-fail", "throw", "abort-before", "abort-start"];
 for (const label of named) if (!CASES.includes(label)) throw new Error("Unknown case: " + label);
 
 const lines = (path) =>
@@ -118,22 +124,42 @@ export default function (pi) {
 }
 `;
 
-/** late-settle, loaded first: holds its first agent_settled 2 s. */
+/**
+ * Loaded before the later extension: holds its n-th agent_settled for the
+ * n-th of HKN_HOLDS (milliseconds, comma-separated); the rest pass at once.
+ */
 const delayer = `import { appendFileSync } from "node:fs";
 const log = (row) => appendFileSync(process.env.HKN_LOG, JSON.stringify({ at: Date.now(), ...row }) + "\\n");
+const holds = (process.env.HKN_HOLDS ?? "").split(",").filter(Boolean).map(Number);
 let settles = 0;
 export default function (pi) {
   pi.on("agent_settled", async () => {
     settles += 1;
-    if (settles !== 1) return;
-    log({ type: "holding", by: "first extension" });
-    await new Promise((done) => setTimeout(done, 2000));
-    log({ type: "released", by: "first extension" });
+    const settle = settles;
+    const ms = holds[settle - 1];
+    if (!ms) return;
+    log({ type: "holding", by: "holding extension", settle });
+    await new Promise((done) => setTimeout(done, ms));
+    log({ type: "released", by: "holding extension", settle });
   });
 }
 `;
 
-/** late-settle, loaded second: what a later extension (such as hooknostic) is handed, in order. */
+/** held-triggered, loaded first: continues the first run at once, as a stop-preventing extension does. */
+const trigger = `import { appendFileSync } from "node:fs";
+const log = (row) => appendFileSync(process.env.HKN_LOG, JSON.stringify({ at: Date.now(), ...row }) + "\\n");
+let settles = 0;
+export default function (pi) {
+  pi.on("agent_settled", () => {
+    settles += 1;
+    if (settles !== 1) return;
+    pi.sendMessage({ customType: "hkn-trigger", content: "Keep going.", display: false }, { triggerTurn: true });
+    log({ type: "triggered", by: "triggering extension" });
+  });
+}
+`;
+
+/** Loaded last: what a later extension (such as hooknostic) is handed, in order. */
 const later = `import { appendFileSync } from "node:fs";
 const log = (row) => appendFileSync(process.env.HKN_LOG, JSON.stringify({ at: Date.now(), ...row }) + "\\n");
 const read = (get) => {
@@ -144,16 +170,19 @@ const read = (get) => {
   }
 };
 export default function (pi) {
-  pi.on("agent_start", () => log({ type: "agent_start", by: "second extension" }));
+  pi.on("before_agent_start", (event) =>
+    log({ type: "before_agent_start", by: "later extension", messageType: event.messageType ?? "none" }),
+  );
+  pi.on("agent_start", () => log({ type: "agent_start", by: "later extension" }));
   pi.on("message_end", (event) => {
     if (event.message?.role === "assistant")
-      log({ type: "message_end", by: "second extension", stopReason: event.message.stopReason });
+      log({ type: "message_end", by: "later extension", stopReason: event.message.stopReason });
   });
   pi.on("agent_settled", (event, ctx) => {
     const tip = read(() => ctx.sessionManager.getBranch().filter((entry) => entry.type === "message").at(-1)?.message);
     log({
       type: "agent_settled",
-      by: "second extension",
+      by: "later extension",
       aborted: event.aborted,
       idle: read(() => ctx.isIdle()),
       tip: typeof tip === "object" && tip !== null ? tip.role + ":" + (tip.stopReason ?? "") + ":" + JSON.stringify(tip.content).slice(0, 40) : tip,
@@ -234,7 +263,17 @@ async function run(mode) {
   const root = mkdtempSync(join(tmpdir(), "hkn-pi-settle-"));
   const project = join(root, "project");
   for (const path of [project, join(project, ".git"), join(root, "agent")]) mkdirSync(path, { recursive: true });
-  const files = mode === "late-settle" ? { "delayer.js": delayer, "later.js": later } : { "revalidate.js": extension };
+  // Delivery cases: extensions in load order, and the settles the holding one holds.
+  const delivery = {
+    "late-settle": { files: { "delayer.js": delayer, "later.js": later }, holds: "2000", secondPrompt: true },
+    "held-both": { files: { "delayer.js": delayer, "later.js": later }, holds: "2000,3000", secondPrompt: true },
+    "held-triggered": {
+      files: { "trigger.js": trigger, "delayer.js": delayer, "later.js": later },
+      holds: "2000",
+      secondPrompt: false,
+    },
+  }[mode];
+  const files = delivery?.files ?? { "revalidate.js": extension };
   for (const [name, source] of Object.entries(files)) writeFileSync(join(project, name), source);
   const provider = await writePiProviderExtension(project, model.baseUrl);
   const log = join(root, "log.jsonl");
@@ -256,7 +295,12 @@ async function run(mode) {
     ],
     {
       cwd: project,
-      env: { ...isolatedPiEnvironment(withoutCredentials(), root), HKN_LOG: log, HKN_MODE: mode },
+      env: {
+        ...isolatedPiEnvironment(withoutCredentials(), root),
+        HKN_LOG: log,
+        HKN_MODE: mode,
+        HKN_HOLDS: delivery?.holds ?? "",
+      },
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
@@ -280,10 +324,17 @@ async function run(mode) {
   try {
     await send("prompt", { message: "First prompt." });
     await until(() => lines(log).some((row) => row.type === "holding"), "first settle held");
-    const second = await send("prompt", { message: "Second prompt." });
-    if (mode === "late-settle") {
-      await until(() => lines(log).some((row) => row.type === "released"), "first settle released");
-      await delay(3000);
+    const second =
+      delivery?.secondPrompt === false ? undefined : await send("prompt", { message: "Second prompt." });
+    if (delivery !== undefined) {
+      const held = delivery.holds.split(",").length;
+      await until(() => lines(log).filter((row) => row.type === "released").length === held, "settles released", 60000);
+      await until(
+        () => lines(log).filter((row) => row.type === "agent_settled").length >= 2,
+        "two settles handed on",
+        30000,
+      );
+      await delay(2000);
     } else {
       await until(() => lines(log).some((row) => row.type === "posted"), "continuation posted");
       // Quiet: whatever the continuation does, it does within this.
@@ -299,7 +350,8 @@ async function run(mode) {
     const start = logged[0]?.at ?? 0;
     return {
       mode,
-      secondPrompt: second.success ? "accepted" : `refused: ${String(second.error).slice(0, 120)}`,
+      secondPrompt:
+        second === undefined ? "none" : second.success ? "accepted" : `refused: ${String(second.error).slice(0, 120)}`,
       // "carries continuation": the request's messages include the hidden continuation.
       requests: model.requests.map((entry) => (entry.continuation ? "carries continuation" : "prompt only")),
       log: logged.map((row) => {

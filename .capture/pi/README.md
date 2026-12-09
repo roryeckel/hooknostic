@@ -306,6 +306,14 @@ run's own means pi ran a continuation:
 | `stale-tree` | answered; `/hkn-tree` while the stop hook waits | 2 2 2 | 2 2 2 | 1 2 2 |
 | `stale-session` | answered; `new_session` while the stop hook waits | 1 1 1 | 1 1 1 | 1 1 1 |
 
+`reviewed-5e47d9ef` adds `held-settles`. Run 1's request fails. A project
+extension that sorts before the generated one in `.pi/extensions` holds the
+first settle 2 s and the second 3 s while a second prompt runs; pi loads that
+directory in directory order and before `-e` paths (installed loader,
+schema-derived). On 0.84.4 the generated extension judged the failed run's
+settle by run 2's reply and continued it: 3 requests. On 1.3.0 and 1.8.0, pi
+held the prompt and there were 2 requests. Every other case matched
+`after-0949b3db`.
 `turn.stop` was dispatched once per settle in every case and phase. In
 `control`, the continuation's `agent_start` arrived 0 to 10 ms after the
 first settle.
@@ -400,21 +408,27 @@ chat server, with no generated extension. It uses the same isolation as the
 other probes. The evidence is one redacted summary per build in
 `settle-delivery-evidence/<version>.json`.
 
-**Can a settle reach an extension after a newer run's settle?** In
-`late-settle`, two extensions load in order. The first holds its first
-`agent_settled` for 2 s. The second logs what it is handed: `agent_start`,
-each assistant `message_end`, and `agent_settled` with `isIdle()` and the
-branch tip. The probe sends a second prompt while the first settle is held.
+**Can a later extension tell which run a settle ends?** A holding extension
+loads before a later one. The later one logs what it is handed:
+`before_agent_start`, `agent_start`, each assistant `message_end`, and
+`agent_settled` with `isIdle()` and the branch tip.
 
-- **0.84.4: yes.** The second prompt ran at once. The second extension was
-  handed run 2's `agent_start`, its `message_end`, and its `agent_settled`
-  (+72 ms) while the first extension still held run 1's. Run 1's settle reached
-  it after the release (+2054 ms). By then the branch tip was run 2's reply,
-  and no event of its own came between the two settles.
-- **1.3.0 and 1.8.0: no.** pi held the second prompt until the handlers
-  returned. Run 1's settle reached the second extension first, then run 2 ran
-  and settled.
+| Case | What happens | 0.84.4 | 1.3.0 and 1.8.0 |
+|---|---|---|---|
+| `late-settle` | The first settle is held 2 s; a second prompt is sent meanwhile | The second prompt ran at once, and its run's settle reached the later extension first (+76 ms). Run 1's followed after the release (+2049 ms) | pi held the prompt until the handlers returned, so the settles came in order |
+| `held-both` | The first settle is held 2 s and the second 3 s; a second prompt is sent meanwhile | Both runs' `before_agent_start`, `agent_start` and `message_end` came first. Then run 1's settle arrived, after run 2's reply (+2039 ms), and run 2's settle last. Both settles saw run 2's reply at the tip | In order |
+| `held-triggered` | A third extension, loaded first, continues the first run at once with `sendMessage({triggerTurn: true})`; the first settle is held 2 s | The continuation's `agent_start` came with no `before_agent_start`, exactly as a retry's does, and its settle arrived before the held one | In order; the continuation fired `before_agent_start` (`messageType: "custom"`) after run 1's settle |
 
+0.84.4 has no retry event for extensions; its `ExtensionEvent` types list none
+(schema-derived). So on 0.84.4 a later extension cannot always tell which run
+a settle ends:
+
+- **Overlapping prompts are detectable.** Each prompt fires its own
+  `before_agent_start`, so two runs are seen to be open when a settle arrives.
+- **A run another extension starts is not.** It looks like a retry of the run
+  whose settle is still held.
+
+`isIdle()` was true at every settle.
 **Can an extension drop a continuation that pi 1.x held behind another
 prompt?** The extension holds the first settle for 2 s and the probe sends a
 second prompt meanwhile. The extension then posts a hidden continuation
