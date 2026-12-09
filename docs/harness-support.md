@@ -350,6 +350,8 @@ Projection validation records:
 | 0.172.0 | 2026-12-08 | live-probe | `.capture/hook-on-failure/tolerance.json` | The onFailure tolerance probe on the last build before the feature: as 0.148.0, the key was ignored and the entry ran. |
 | 0.148.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | Hook reply acceptance over the loopback model, codex exec: a PreToolUse deny, or a UserPromptSubmit, PostToolUse or Stop decision:block, whose reason was empty or whitespace was marked Failed and dropped, so the call ran, the prompt reached the model or the stop went ahead (a deny's additionalContext was lost with it); the same replies with "hooknostic: blocked by a hook" blocked. permissionDecision allow with updatedInput null was Failed and ran the original call; an array, string or {cmd} updatedInput was accepted and then refused by the tool router. |
 | 0.175.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message. |
+| 0.148.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | Reply acceptance under Unicode: a PreToolUse deny or UserPromptSubmit block whose reason was U+0085 alone was Failed and dropped (the call ran, the prompt reached the model), as an empty reason is, while a U+FEFF reason blocked; Codex trims by Rust's White_Space rule. additionalContext carrying an unpaired surrogate escape was Failed and never reached the model; the same text with a whole pair was accepted. |
+| 0.175.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | The same Unicode reply-acceptance cases: identical outcomes. |
 
 #### Optional event fields
 

@@ -35,7 +35,26 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 /** serde reads a JSON null for an `Option<_>` field as absent. */
 const present = (value: unknown) => value !== undefined && value !== null;
-const blank = (value: unknown) => typeof value !== "string" || value.trim() === "";
+/**
+ * Empty after Rust's `str::trim`, which strips `char::is_whitespace`, the
+ * Unicode White_Space property. JavaScript's `trim()` differs: it keeps U+0085
+ * (NEXT LINE), which Rust strips, and strips U+FEFF, which Rust keeps.
+ */
+const rustBlank = (text: string) => /^\p{White_Space}*$/u.test(text);
+const blank = (value: unknown) => typeof value !== "string" || rustBlank(value);
+/**
+ * serde_json refuses an unpaired surrogate escape (`\ud83d` not followed by a
+ * low half), which `JSON.parse` accepts and `JSON.stringify` writes for a lone
+ * surrogate. Codex parses every reply with serde_json.
+ */
+const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+function hasLoneSurrogate(value: unknown): boolean {
+  if (typeof value === "string") return loneSurrogate.test(value);
+  if (Array.isArray(value)) return value.some(hasLoneSurrogate);
+  if (isObject(value))
+    return Object.entries(value).some(([key, member]) => loneSurrogate.test(key) || hasLoneSurrogate(member));
+  return false;
+}
 
 /**
  * Why Codex would reject `stdout` as `nativeEvent`'s reply, or undefined if it
@@ -46,13 +65,14 @@ const blank = (value: unknown) => typeof value !== "string" || value.trim() === 
  * what Codex did with each captured reply.
  */
 export function codexReplyProblem(nativeEvent: string, stdout: string): string | undefined {
-  if (stdout.trim() === "") return undefined;
+  if (rustBlank(stdout)) return undefined;
   let reply: unknown;
   try {
     reply = JSON.parse(stdout);
   } catch {
     return "not JSON";
   }
+  if (hasLoneSurrogate(reply)) return "an unpaired surrogate, which serde_json refuses";
   if (!isObject(reply)) return "not a JSON object";
   const universal = ["continue", "stopReason", "suppressOutput", "systemMessage"];
   const topLevel: Record<string, string[]> = {
@@ -208,7 +228,7 @@ const FIXTURE: Record<string, [string, string]> = {
 const ctx = (context: string) => ({ kind: "addContext", context });
 const block = (reason: string) => ({ kind: "block", reason });
 /** [event, effect(s), what the reply must still do]. */
-const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "notify" | "refused"][] = [
+const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "clipped" | "notify" | "refused"][] = [
   ["tool.before", block("not here"), "deny"],
   ["tool.before", block(""), "deny"],
   ["tool.before", block("   "), "deny"],
@@ -293,7 +313,14 @@ async function runShim(bundle: string, event: string, effects: Json) {
 }
 
 describe.each(["continue", "block"] as const)("the built Codex shim under onHookError %s", (policy) => {
-  it.each(CASES)("%s %j sends a reply Codex accepts", async (event, effects, expected) => {
+  // Titles show the effect with long text elided, so a budget case stays readable.
+  const titled = CASES.map(([event, effects, expected]) => ({
+    event,
+    effects,
+    expected,
+    shown: JSON.stringify(effects).replace(/a{20,}/g, (run) => `a×${run.length}`),
+  }));
+  it.each(titled)("$event $shown sends a reply Codex accepts", async ({ event, effects, expected }) => {
     const nativeEvent = FIXTURE[event]![1];
     const { stdout, stderr, code } = await runShim(bundles[policy]!, event, effects);
     expect(code, stderr).toBe(0);
@@ -316,6 +343,10 @@ describe.each(["continue", "block"] as const)("the built Codex shim under onHook
         break;
       case "context":
         expect(specific["additionalContext"], stdout).toBe("why");
+        break;
+      case "clipped":
+        // Clipped to the budget, before the emoji rather than through it.
+        expect(specific["additionalContext"]).toBe("a".repeat(15_999));
         break;
       case "notify":
         expect(reply["systemMessage"], stdout).toBe("hello");

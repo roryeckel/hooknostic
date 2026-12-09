@@ -22,10 +22,19 @@ parser. Every output struct is `deny_unknown_fields`.
   needs a reason that is not empty after trimming.
 - PermissionRequest: an empty deny `message` is accepted; Codex substitutes
   "PermissionRequest hook denied approval".
+- "Empty after trimming" is Rust's `str::trim`, which strips the Unicode
+  White_Space property (`char::is_whitespace`). That is not JavaScript's
+  `trim()`: Rust strips U+0085 NEXT LINE, which JavaScript keeps, and keeps
+  U+FEFF, which JavaScript strips.
+- Every reply is parsed with `serde_json` (`parse_json` in `output_parser.rs`),
+  which refuses an unpaired surrogate escape such as `\ud83d` with no low half.
+  `JSON.parse` accepts one, and `JSON.stringify` writes one for a lone
+  surrogate.
 
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
 codex-cli 0.148.0 and 0.175.0, scratch `npm install --prefix` installs run from
-their native binaries, with an isolated `CODEX_HOME`. No model credits.
+their native binaries, with an isolated `CODEX_HOME`. No model credits. The
+U+0085, U+FEFF and surrogate cases were added the same day, after review.
 
 ## Method
 
@@ -55,12 +64,16 @@ rules to it.
 | PreToolUse deny, reason `""` or `"   "` | **Failed** | **the call ran** |
 | PreToolUse deny `""` with `additionalContext` | **Failed** | the call ran; **the context did not reach the model** |
 | PreToolUse deny, reason `hooknostic: blocked by a hook` | Blocked | call blocked |
+| PreToolUse deny, reason U+0085 | **Failed** | **the call ran** |
+| PreToolUse deny, reason U+FEFF | Blocked | call blocked |
+| PreToolUse `additionalContext` with a lone high surrogate (`\ud83d`) | **Failed** | the call ran; **the context did not reach the model** |
+| PreToolUse `additionalContext` with a whole surrogate pair (control) | Completed | the context reached the model |
 | PreToolUse allow, `updatedInput: {command}` | Completed | the rewritten command ran instead |
 | PreToolUse allow, `updatedInput: null` | **Failed** | **the original call ran** |
 | PreToolUse allow, `updatedInput` an array, a string, or `{cmd}` | Completed | the call did not run; the model got "hook returned updatedInput without string field `command`" |
 | PreToolUse `additionalContext` only | Completed | call ran; context reached the model |
 | UserPromptSubmit block, reason `HKN-BLOCK` or the default | Blocked | no model request |
-| UserPromptSubmit block, reason `""` | **Failed** | **the prompt reached the model** |
+| UserPromptSubmit block, reason `""` or U+0085 | **Failed** | **the prompt reached the model** |
 | PostToolUse block, reason `HKN-POST-BLOCK` or the default | Blocked | the model got the reason in place of the output |
 | PostToolUse block, reason `""` | **Failed** | the model got the output and no reason |
 | Stop block, reason `HKN-CONTINUE` | Blocked | one more turn, the reason as a hook prompt |
@@ -76,20 +89,28 @@ rules to it.
   block with a hook-failure message instead.
 - `replaceInput(null)` silently ran the original call. Any other non-object
   rewrite reached the tool router, which refused the call.
+- A reason of U+0085 alone is as empty to Codex as `""`.
+- A reply carrying an unpaired surrogate is refused whole. Hooknostic's
+  runtime produced one whenever a context budget cut between the halves of a
+  pair (an emoji at the cut), so an ordinary clipped `addContext` lost its
+  context, and under `onFailure: "block"` denied the call.
 
 ## Consequences recorded in the adapter
 
 - The encoder sends `hooknostic: blocked by a hook` (`block`,
   `blockContinuation`) or `hooknostic: continue working` (`preventStop`) when
-  the portable reason is empty or whitespace. The block-family replies above
-  with those defaults were accepted, and they blocked.
+  the portable reason is empty or only Unicode White_Space, Rust's rule. The
+  block-family replies above with those defaults were accepted, and they
+  blocked.
+- The runtime clips context and notifications at a character boundary, never
+  between the halves of a surrogate pair, on every harness.
 - `validateCodexEffect` refuses a rewrite that is not a plain object at
   dispatch (HN401), so `runtime.onHookError` decides, as for any effect a
   target cannot apply.
 - `packages/adapter-codex/src/reply-acceptance.test.ts` feeds the built shim
   every effect a Codex-rated capability admits, under both policies, and
-  requires each reply to pass the transcribed parser rules or be a clean
-  HN401 refusal.
+  requires each reply to pass the transcribed parser rules (unpaired
+  surrogates and Rust's whitespace included) or be a clean HN401 refusal.
 
 ## Not established
 

@@ -69,6 +69,13 @@ const CASES = [
     reply: pre({ permissionDecision: "deny", permissionDecisionReason: "", additionalContext: "HKN-CONTEXT-DROPPED" }),
   },
   { id: "pre-deny-default", event: "PreToolUse", reply: pre({ permissionDecision: "deny", permissionDecisionReason: DEFAULT_BLOCK }) },
+  // Rust's trim strips U+0085 NEXT LINE (JavaScript's does not) and keeps U+FEFF (JavaScript strips it).
+  { id: "pre-deny-nel", event: "PreToolUse", reply: pre({ permissionDecision: "deny", permissionDecisionReason: "\u0085" }) },
+  { id: "pre-deny-bom", event: "PreToolUse", reply: pre({ permissionDecision: "deny", permissionDecisionReason: "﻿" }) },
+  { id: "prompt-block-nel", event: "UserPromptSubmit", reply: { decision: "block", reason: "\u0085" } },
+  // A lone surrogate: JSON.stringify writes it as an unpaired \ud83d escape.
+  { id: "pre-context-lone-surrogate", event: "PreToolUse", reply: pre({ additionalContext: "HKN-CONTEXT\ud83d" }) },
+  { id: "pre-context-pair", event: "PreToolUse", reply: pre({ additionalContext: "HKN-CONTEXT👋" }) },
   // PreToolUse: what the encoder emits for replaceInput(input).
   // The hook view of exec_command is Bash-shaped: the rewrite takes `command`.
   { id: "pre-allow-object", event: "PreToolUse", reply: pre({ permissionDecision: "allow", updatedInput: { command: write(REWRITTEN) } }) },

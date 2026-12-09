@@ -386,6 +386,20 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/codex-reply-acceptance",
           what: "The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message.",
         },
+        {
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-reply-acceptance",
+          what: "Reply acceptance under Unicode: a PreToolUse deny or UserPromptSubmit block whose reason was U+0085 alone was Failed and dropped (the call ran, the prompt reached the model), as an empty reason is, while a U+FEFF reason blocked; Codex trims by Rust's White_Space rule. additionalContext carrying an unpaired surrogate escape was Failed and never reached the model; the same text with a whole pair was accepted.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-reply-acceptance",
+          what: "The same Unicode reply-acceptance cases: identical outcomes.",
+        },
       ],
       notes: [
         "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
