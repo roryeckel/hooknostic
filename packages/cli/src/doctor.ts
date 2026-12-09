@@ -109,35 +109,36 @@ interface DoctorEntry {
     "ok" | "outside-recommended" | "newer-than-validated" | "outside-validated" | "not-detected" | "unknown-version";
   detail?: string;
   /**
-   * A newer family of the same adapter that the installed build belongs to,
-   * when a configured target is pinned to an older one. Additive, so
-   * schemaVersion stays 2.
+   * Another family of the same adapter that the installed build belongs to,
+   * by the families' declared builds rather than their validated ranges, when
+   * the entry's own family is a different one. `artifact` is present only
+   * where the entry's family declares evidence that its artifact does not run
+   * there. Additive, so schemaVersion stays 2.
    */
-  installedFamily?: { displayName: string; recommendedRange: string };
+  installedFamily?: {
+    displayName: string;
+    builds: string;
+    recommendedRange: string;
+    artifact?: { statement: string; method: string; evidence: string };
+  };
 }
 
 /**
- * The family of `adapter`'s registered adapter that `version` belongs to, when
- * it is not `adapter`'s own: a target configured for one family meeting a
- * binary of another. Undefined for a single-family adapter, or a version no
- * family covers.
+ * The family of `adapter`'s registered adapter whose declared builds hold
+ * `version`, when it is not `adapter`'s own: a target configured for one
+ * family meeting a binary of another, validated or not. Undefined for a
+ * single-family adapter, or a version no family declares.
  */
 function otherInstalledFamily(
   registry: AdapterRegistry,
   adapter: HarnessAdapter,
   version: string,
 ): HarnessMetadata | undefined {
-  const registered = registeredAdapter(registry, adapter.id);
-  if (registered?.harnessFamilies === undefined) return undefined;
-  const family = resolveTargetAdapter(registered, {
-    id: adapter.id,
-    version,
-    delivery: "project",
-    output: ".",
-  }).adapter;
-  return family !== undefined && family.harness.displayName !== adapter.harness.displayName
-    ? family.harness
-    : undefined;
+  const families = registeredAdapter(registry, adapter.id)?.harnessFamilies ?? [];
+  const family = families.find(
+    (candidate) => candidate.family !== undefined && semver.satisfies(version, candidate.family.builds),
+  );
+  return family !== undefined && family.displayName !== adapter.harness.displayName ? family : undefined;
 }
 
 /** `path` relative to the current directory when it is inside it, else absolute. */
@@ -311,23 +312,30 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       // own advisory, distinct from outside-validated.
       status = "outside-recommended";
     }
-    // Only a newer family: the evidence is that V1 plugins do not run in V2
-    // (docs/opencode-families.md); the reverse has not been established.
-    const installedFamily =
-      status === "newer-than-validated"
-        ? otherInstalledFamily(options.registry, adapter, detection.version)
-        : undefined;
+    // A build outside the target's validated ranges may still belong to one
+    // of the adapter's families: its declared builds say which, in either
+    // direction. Whether the target's artifact runs there is stated only where
+    // the target's family declares evidence for it.
+    const installedFamily = inRange ? undefined : otherInstalledFamily(options.registry, adapter, detection.version);
+    const artifact =
+      installedFamily === undefined
+        ? undefined
+        : adapter.harness.family?.artifactDoesNotRunOn?.find((entry) => entry.family === installedFamily.displayName);
     entries.push({
       ...base,
       installed: true,
       version: detection.version,
       status,
       ...(detection.detail !== undefined ? { detail: detection.detail } : {}),
-      ...(installedFamily !== undefined
+      ...(installedFamily?.family !== undefined
         ? {
             installedFamily: {
               displayName: installedFamily.displayName,
+              builds: installedFamily.family.builds,
               recommendedRange: installedFamily.recommendedRange,
+              ...(artifact !== undefined
+                ? { artifact: { statement: artifact.statement, method: artifact.method, evidence: artifact.evidence } }
+                : {}),
             },
           }
         : {}),
@@ -449,16 +457,21 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           `${entry.newestValidated.method} ${entry.newestValidated.date}); behavior may ` +
           `have drifted since — see docs/harness-support.md`
         : "";
-    // OpenCode, the only multi-family adapter, says in its migration guide that
-    // V1 plugin implementations do not run in V2 (docs/opencode-families.md).
+    // The family mismatch itself is neutral; a claim about the artifact is
+    // printed only where the target's family declares evidence, with its
+    // source and provenance.
     const family = entry.installedFamily;
+    const artifactNote =
+      family?.artifact === undefined
+        ? ""
+        : `. ${family.artifact.statement} (${family.artifact.method}: ${family.artifact.evidence})`;
     options.io.stdout(
       `${marker}  ${entry.adapter}  ${version}  (recommended: ${entry.recommendedRange}; ` +
         `validated: ${entry.validatedRanges.join(", ")})${
           family !== undefined
-            ? ` — this build belongs to ${family.displayName}, and an artifact built for this target's range ` +
-              `does not run on it; target ${family.displayName} (${family.recommendedRange}) instead ` +
-              `(docs/harness-support.md)`
+            ? ` — this build belongs to ${family.displayName} (${family.builds}), not to the family this ` +
+              `target is built for; target ${family.displayName} (recommended: ${family.recommendedRange}) ` +
+              `instead${artifactNote}`
             : entry.status === "newer-than-validated"
               ? " — newer than the adapter's validated range; capability data may be stale"
               : entry.status === "outside-validated"

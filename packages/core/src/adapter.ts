@@ -175,6 +175,35 @@ export interface HarnessMetadata {
    * record in some profile.
    */
   readonly referenceVersion: string;
+  /** For one of an adapter's `harnessFamilies`: which builds belong to it. */
+  readonly family?: HarnessFamilyIdentity;
+}
+
+/**
+ * Which harness builds belong to one family of a multi-family adapter,
+ * whatever has been validated: identity, not support. `doctor` uses it to name
+ * the family an installed build belongs to; capability resolution never reads
+ * it, and `recommendedRange` stays the range to target.
+ */
+export interface HarnessFamilyIdentity {
+  /** Every build of the family, validated or not. Contains `recommendedRange`. */
+  readonly builds: string;
+  /**
+   * Other families whose builds are established not to run this family's hook
+   * artifact. A family missing here has no evidence either way, and doctor
+   * reports only that the families differ.
+   */
+  readonly artifactDoesNotRunOn?: readonly HarnessFamilyIncompatibility[];
+}
+
+export interface HarnessFamilyIncompatibility {
+  /** The other family's `displayName`. */
+  readonly family: string;
+  /** What doctor prints, naming its source. */
+  readonly statement: string;
+  readonly method: ValidationMethod;
+  /** Repository path or vendor URL the statement rests on. */
+  readonly evidence: string;
 }
 
 /**

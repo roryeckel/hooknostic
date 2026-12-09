@@ -17,12 +17,20 @@ build as a regular update, and moving to 2 is an explicit choice through
 ([changelog](https://opencode.ai/changelog/v1.19.3)). From 1.19.6 the desktop
 app also offers the upgrade to 2.0, which installs only when the user chooses
 ([release notes](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)).
-Upstream says V1 plugin implementations do not run in V2
-([migration guide](https://opencode.ai/docs/migrate-v1)), so a v1 artifact
-stops working when its user upgrades: build a v2 target for them. With a
-configuration, `hooknostic doctor` reports a v1 target whose installed
-OpenCode is 2.x as a build of OpenCode v2 that the target's artifact does not
-run on, with the v2 range to target (`installedFamily` in `--json`). The v1
+Upstream's migration guide says V1 plugin implementations do not run in V2
+([migration guide](https://opencode.ai/docs/migrate-v1), doc-derived), so a v1
+target's generated plugin, and with it every hook, stops running when its user
+upgrades: build a v2 target for them. The same guide says existing skills and
+other `.opencode/` files should continue to work, and nothing here
+establishes the reverse direction.
+
+Each family's metadata declares which builds belong to it: every 1.x build is
+v1 and every 2.x build v2, validated or not. With a configuration, `hooknostic
+doctor` uses that to report an installed build of the other family as such,
+with the range to target (`installedFamily` in `--json`), including a 2.x build
+older than any validated v2 build. For a v1 target on a 2.x build it adds the
+migration guide's statement about the plugin, with its source; for a v2 target
+on a 1.x build it reports only the mismatch. The v1
 plugin documentation moved to
 [opencode.ai/v1/docs/plugins](https://opencode.ai/v1/docs/plugins/);
 `opencode.ai/docs/plugins` now documents v2.
