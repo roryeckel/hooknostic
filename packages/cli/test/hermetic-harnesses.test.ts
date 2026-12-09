@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -6,7 +7,7 @@ import { delimiter, join, resolve } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdapterRegistry } from "@hooknostic/core";
-import { batchWord, shellWord, stubCommandLookupIn } from "@hooknostic/testkit";
+import { batchFile, batchWord, shellWord, stubCommandLookupIn } from "@hooknostic/testkit";
 
 import { runDoctor } from "../src/doctor.js";
 import { defaultAdapterRegistry } from "../src/registry.js";
@@ -39,7 +40,7 @@ const every = () => Object.keys(defaultAdapterRegistry()).sort();
 async function installedHarnesses(dir: string, marker: string, extension: ".bat" | ".cmd") {
   for (const name of HARNESS_BINARIES) {
     if (process.platform === "win32") {
-      const script = `@>>${batchWord(marker)} echo ${name}\r\n@echo ${name} 81.20.2\r\n`;
+      const script = batchFile(`@>>${batchWord(marker)} echo ${name}`, `@echo ${name} 81.20.2`);
       await writeFile(join(dir, `${name}${extension}`), script);
     } else {
       const script = `#!/bin/sh\necho ${name} >> ${shellWord(marker)}\necho ${name} 81.20.2\n`;
@@ -160,6 +161,28 @@ describe("harness stand-ins", () => {
     },
     DOCTOR_TIMEOUT_MS,
   );
+
+  it.runIf(process.platform === "win32")("log where they stand when cmd.exe expands !variables!", async () => {
+    // Windows can turn delayed expansion on for every cmd.exe (the
+    // DelayedExpansion registry value); /v:on does it here. A stand-in in a
+    // directory named with !…! must still log into that directory.
+    const root = await scratch("hooknostic-hermetic-bang-");
+    const dir = join(root, "host!HKN_TEST_SUFFIX!");
+    const expanded = join(root, "host-expanded");
+    await mkdir(dir);
+    await mkdir(expanded);
+    const bin = await harnessStandIns(dir);
+    const cwd = await scratch("hooknostic-hermetic-cwd-");
+    spawnSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/v:on", "/c", "claude"], {
+      cwd,
+      env: bin.env({ ...process.env, HKN_TEST_SUFFIX: "-expanded" }),
+      encoding: "utf8",
+    });
+    expect({ probes: await bin.probes(), elsewhere: existsSync(join(expanded, "probes.log")) }).toEqual({
+      probes: ["claude"],
+      elsewhere: false,
+    });
+  });
 
   it("leave every bundled adapter but its detection, which answers as the test asks", async () => {
     // Should the stub not take, a stand-in answers rather than a harness.

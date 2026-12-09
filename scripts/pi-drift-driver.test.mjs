@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
-import { batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const captureDriver = fileURLToPath(new URL("../.capture/pi/run-capture.mjs", import.meta.url));
@@ -39,7 +39,7 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
     // `bin` is the whole PATH: Node and the recorder by absolute path, and
     // shell builtins only (no `dirname`).
     if (process.platform === "win32") {
-      writeFileSync(join(bin, "pi.cmd"), `@${batchWord(process.execPath)} ${batchWord(stub)} %*\r\n`);
+      writeFileSync(join(bin, "pi.cmd"), batchFile(`@${batchWord(process.execPath)} ${batchWord(stub)} %*`));
     } else {
       const launcher = join(bin, "pi");
       writeFileSync(launcher, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(stub)} "$@"\n`);

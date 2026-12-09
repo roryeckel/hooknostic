@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
 
 import type { AdapterRegistry, DetectionResult, HarnessAdapter } from "@hooknostic/core";
-import { batchWord, shellWord, stubCommandLookupIn, withCommandLookupIn } from "@hooknostic/testkit";
+import { batchFile, batchWord, shellWord, stubCommandLookupIn, withCommandLookupIn } from "@hooknostic/testkit";
 
 import { defaultAdapterRegistry } from "../src/registry.js";
 
@@ -55,9 +55,10 @@ export interface HarnessStandIns {
 export async function harnessStandIns(dir: string): Promise<HarnessStandIns> {
   const log = join(dir, "probes.log");
   for (const name of HARNESS_BINARIES) {
-    // Builtins only: the stand-ins' directory is the whole PATH.
+    // Builtins only: the stand-ins' directory is the whole PATH. A batch
+    // file keeps `%` and `!` in the log's path literal (batchWord, batchFile).
     if (process.platform === "win32") {
-      await writeFile(join(dir, `${name}.cmd`), `@>>${batchWord(log)} echo ${name}\r\n@exit /b 1\r\n`);
+      await writeFile(join(dir, `${name}.cmd`), batchFile(`@>>${batchWord(log)} echo ${name}`, "@exit /b 1"));
     } else {
       await writeFile(join(dir, name), `#!/bin/sh\necho ${name} >> ${shellWord(log)}\nexit 1\n`, { mode: 0o755 });
     }

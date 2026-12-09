@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { detectCommandVersion } from "@hooknostic/core";
 
-import { batchWord, shellWord, stubCommandLookupIn, withCommandLookupIn } from "./command-lookup.js";
+import { batchFile, batchWord, shellWord, stubCommandLookupIn, withCommandLookupIn } from "./command-lookup.js";
 
 const windows = process.platform === "win32";
 /** The name every directory below answers to, each with its own version. */
@@ -18,7 +18,7 @@ const ELSEWHERE = "hooknostic-lookup-elsewhere";
 
 /** A command `name` in `dir` that prints `version`: as `.cmd`, `.bat` or a shell script. */
 async function command(dir: string, name: string, version: string, extension: ".cmd" | ".bat" = ".cmd") {
-  if (windows) await writeFile(join(dir, `${name}${extension}`), `@echo ${name} ${version}\r\n`);
+  if (windows) await writeFile(join(dir, `${name}${extension}`), batchFile(`@echo ${name} ${version}`));
   else await writeFile(join(dir, name), `#!/bin/sh\necho ${name} ${version}\n`, { mode: 0o755 });
 }
 
@@ -88,7 +88,8 @@ describe("a directory whose name holds the PATH delimiter", () => {
     await mkdir(named);
     await command(named, PROBE, "1.0.0");
     const marker = join(root, "sentinel-ran");
-    if (windows) await writeFile(join(before, `${PROBE}.cmd`), `@>>${batchWord(marker)} echo ran\r\n@echo 9.9.9\r\n`);
+    if (windows)
+      await writeFile(join(before, `${PROBE}.cmd`), batchFile(`@>>${batchWord(marker)} echo ran`, "@echo 9.9.9"));
     else
       await writeFile(join(before, PROBE), `#!/bin/sh\necho ran >> ${shellWord(marker)}\necho 9.9.9\n`, {
         mode: 0o755,
@@ -123,9 +124,29 @@ describe("words for a stand-in's script", () => {
   it.runIf(windows)("keep a path literal in a batch file", async () => {
     const target = join(root, "a%PATH%b.txt");
     const script = join(root, "write.cmd");
-    await writeFile(script, `@>>${batchWord(target)} echo written\r\n`);
+    await writeFile(script, batchFile(`@>>${batchWord(target)} echo written`));
     execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", script], { cwd, stdio: "pipe" });
     expect(existsSync(target)).toBe(true);
+  });
+
+  it.runIf(windows)("keep a path literal in a batch file when cmd.exe expands !variables!", async () => {
+    // Windows can turn delayed expansion on for every cmd.exe (the
+    // DelayedExpansion registry value); /v:on does it here.
+    const named = join(root, "host!HKN_TEST_SUFFIX!");
+    const expanded = join(root, "host-expanded");
+    await mkdir(named);
+    await mkdir(expanded);
+    const script = join(root, "write.cmd");
+    await writeFile(script, batchFile(`@>>${batchWord(join(named, "probes.log"))} echo written`));
+    execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/v:on", "/c", script], {
+      cwd,
+      env: { ...process.env, HKN_TEST_SUFFIX: "-expanded" },
+      stdio: "pipe",
+    });
+    expect({
+      literal: existsSync(join(named, "probes.log")),
+      expanded: existsSync(join(expanded, "probes.log")),
+    }).toEqual({ literal: true, expanded: false });
   });
 });
 

@@ -70,8 +70,20 @@ export function shellWord(value: string): string {
 
 /**
  * `value` as one double-quoted word of a Windows batch file, `%` doubled so
- * nothing in it expands. A Windows path cannot hold a `"`.
+ * nothing in it expands. A Windows path cannot hold a `"`. Only in a
+ * {@link batchFile} is a `!` in it literal too.
  */
 export function batchWord(value: string): string {
   return `"${value.replaceAll("%", "%%")}"`;
+}
+
+/**
+ * A Windows batch file of `lines`, one command each, that first turns delayed
+ * expansion off. Windows can turn it on for every cmd.exe (the
+ * `DelayedExpansion` registry value, or `/v:on`), and then `!name!` expands
+ * in every later line: in a {@link batchWord} path, where doubling `%` does
+ * not help, and in the arguments `%*` passes on.
+ */
+export function batchFile(...lines: string[]): string {
+  return ["@setlocal DisableDelayedExpansion", ...lines].map((line) => `${line}\r\n`).join("");
 }

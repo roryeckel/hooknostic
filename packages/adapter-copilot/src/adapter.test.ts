@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  batchFile,
   batchWord,
   describeAdapterContract,
   loadFixtureFrom,
@@ -46,7 +47,7 @@ describe("Copilot detection", () => {
         'console.log(process.argv.includes("--no-auto-update") ? "GitHub Copilot CLI 1.0.101." : "GitHub Copilot CLI 1.0.102.");\n',
       );
       if (process.platform === "win32") {
-        await writeFile(join(dir, "copilot.cmd"), `@${batchWord(process.execPath)} ${batchWord(script)} %*\r\n`);
+        await writeFile(join(dir, "copilot.cmd"), batchFile(`@${batchWord(process.execPath)} ${batchWord(script)} %*`));
       } else {
         await writeFile(
           join(dir, "copilot"),
