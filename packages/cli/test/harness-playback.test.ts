@@ -15,12 +15,12 @@ import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
-import { codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import { applyCodex, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { resolveAgentPluginProjection, runProject } from "@hooknostic/core";
-import type { HookEventName } from "@hooknostic/sdk";
+import type { HookEventName, HookResult } from "@hooknostic/sdk";
 import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
@@ -4079,6 +4079,33 @@ scenarioDrive(
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-mcpreplace-codex-`));
     tempDirs.push(dir);
     const build = await buildPlaybackArtifact(adapter!, dir);
+    // Codex: the artifact gates replaceOutput off (HN401), so on its own it
+    // never sends updatedMCPToolOutput and could not notice upstream starting
+    // to honour it. A raw hook beside it answers the MCP call's PostToolUse
+    // with exactly what the adapter's apply() encodes for a replacement.
+    const replacement = "hooknostic-replaced-tool-output";
+    const answered = join(dir, "replace-watch-answered.jsonl");
+    if (adapter!.id === "codex") {
+      const replace: HookResult = {
+        schemaVersion: 1,
+        event: "tool.after",
+        effects: [{ hookId: "replace-watch", effect: { kind: "replaceOutput", output: replacement } }],
+        errors: [],
+      };
+      const native = await applyCodex(
+        replace,
+        {},
+        {
+          targetId: "codex",
+          harnessVersion: adapter!.harness.referenceVersion,
+        },
+      );
+      const body = native.body as { hookSpecificOutput?: { updatedMCPToolOutput?: unknown } } | undefined;
+      expect(body?.hookSpecificOutput?.updatedMCPToolOutput, "the watch must send updatedMCPToolOutput").toBe(
+        replacement,
+      );
+      await addRawCodexHook(dir, "PostToolUse", `/^mcp__/.test(input.tool_name ?? "")`, answered, body);
+    }
     let recordedRequests: readonly unknown[] = [];
     let driveStdout = "";
     let driveStderr = "";
@@ -4112,24 +4139,25 @@ scenarioDrive(
     // additionally uses the MCP fixture so its inverted watch can exercise
     // the hook channel that rejects updatedMCPToolOutput.
     expect(events, `no tool.after\nstdout: ${driveStdout}\nstderr: ${driveStderr}`).toContain("tool.after");
-    // The cell is unsupported on the hook channel: the engine strictly
-    // rejects updatedMCPToolOutput from a PostToolUse hook (captured live on
-    // 0.151.0, .capture/codex-tools; matches upstream codex-rs
-    // unsupported_updated_mcp_tool_output_fails_open). The generated artifact
-    // gates the effect off (HN401), so the contract here is that the
-    // artifact never attempts the dead channel: the model must see the
-    // fixture's ORIGINAL output in the next request, and the replaced marker
-    // must surface nowhere.
     const contents = requestContents(recordedRequests);
     if (adapter!.id === "codex") {
       // The cell is unsupported on the hook channel: the engine strictly
       // rejects updatedMCPToolOutput from a PostToolUse hook (captured live
       // on 0.151.0, .capture/codex-tools; matches upstream codex-rs
-      // unsupported_updated_mcp_tool_output_fails_open). The generated
-      // artifact gates the effect off (HN401), so the contract here is that
-      // the artifact never attempts the dead channel: the model must see the
-      // fixture's ORIGINAL output in the next request, and the replaced
-      // marker must surface nowhere.
+      // unsupported_updated_mcp_tool_output_fails_open). The raw hook above
+      // sends it anyway, so this is a real inverted watch: Codex must report
+      // that hook Failed while the artifact's own hook Completes (the
+      // artifact never attempts the dead channel), the model must see the
+      // fixture's ORIGINAL output, and the replacement must surface nowhere.
+      const output = `${driveStdout}\n${driveStderr}`;
+      expect(
+        await readFile(answered, "utf8").catch(() => ""),
+        `the raw replacement hook never answered the MCP call:\n${output}`,
+      ).toMatch(/"tool":"mcp__/);
+      expect(
+        codexHookStatuses(output, "PostToolUse"),
+        `Codex no longer reports the updatedMCPToolOutput hook Failed (upstream honouring it?):\n${output}`,
+      ).toEqual(["Completed", "Failed"]);
       expect(
         contents.some((text) => text.includes("hooknostic-mcp-tool-output")),
         `original MCP output missing from model requests: stdout: ${driveStdout}\nstderr: ${driveStderr}\nrequests: ${JSON.stringify(contents.slice(0, 20), null, 2)}`,
@@ -4367,6 +4395,53 @@ scenarioDrive(
 // policy under which Codex can ask, not the lane's "never". It notices an
 // engine that stops rejecting `ask`; a change confined to the interactive TUI
 // is the manual .capture/codex-hook-ask drive's to find.
+/**
+ * Adds a raw native Codex hook beside a generated artifact. An inverted watch
+ * needs it to send a wire the artifact itself never emits, because the
+ * artifact gates an unsupported effect off (HN401). For the calls `matches`
+ * (a JavaScript expression over the parsed stdin `input`) the hook records the
+ * tool name in `answered` and prints `body`; for every other call it prints
+ * nothing. The timeout is generous because a timed-out hook also reports
+ * Failed, which must not stand in for the rejection a watch is about.
+ */
+async function addRawCodexHook(
+  dir: string,
+  nativeEvent: "PreToolUse" | "PostToolUse",
+  matches: string,
+  answered: string,
+  body: unknown,
+): Promise<void> {
+  const script = join(dir, `raw-${nativeEvent}-hook.mjs`);
+  await writeFile(
+    script,
+    `import { appendFileSync } from "node:fs";
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+const input = raw ? JSON.parse(raw) : {};
+if (${matches}) {
+  appendFileSync(${JSON.stringify(answered)}, JSON.stringify({ tool: input.tool_name }) + "\\n");
+  process.stdout.write(${JSON.stringify(JSON.stringify(body))});
+}
+`,
+    "utf8",
+  );
+  const hooksPath = join(dir, ".codex/hooks.json");
+  const hooksJson = JSON.parse(await readFile(hooksPath, "utf8")) as {
+    hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[]>;
+  };
+  hooksJson.hooks[nativeEvent] = [
+    ...(hooksJson.hooks[nativeEvent] ?? []),
+    { hooks: [{ type: "command", command: `node "${script.replaceAll("\\", "/")}"`, timeout: 30 }] },
+  ];
+  await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2), "utf8");
+}
+
+/** The statuses `codex exec` printed for one native event's hook runs, sorted. */
+function codexHookStatuses(output: string, nativeEvent: string): string[] {
+  return [...output.matchAll(new RegExp(`^hook: ${nativeEvent} (\\w+)\\s*$`, "gm"))].map((match) => match[1]!).sort();
+}
+
 async function codexAskWatch(): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-askwatch-codex-"));
   tempDirs.push(dir);
@@ -4377,32 +4452,13 @@ async function codexAskWatch(): Promise<void> {
     body: { hookSpecificOutput: { permissionDecision?: string } };
   };
   expect(wire.body.hookSpecificOutput.permissionDecision, "the watch must send the ask wire").toBe("ask");
-  const askHook = join(dir, "ask-watch-hook.mjs");
-  await writeFile(
-    askHook,
-    `import { appendFileSync } from "node:fs";
-let raw = "";
-process.stdin.setEncoding("utf8");
-for await (const chunk of process.stdin) raw += chunk;
-const input = raw ? JSON.parse(raw) : {};
-if (JSON.stringify(input.tool_input ?? {}).includes(${JSON.stringify(marker)})) {
-  appendFileSync(${JSON.stringify(answered)}, JSON.stringify({ tool: input.tool_name }) + "\\n");
-  process.stdout.write(${JSON.stringify(JSON.stringify(wire.body))});
-}
-`,
-    "utf8",
+  await addRawCodexHook(
+    dir,
+    "PreToolUse",
+    `JSON.stringify(input.tool_input ?? {}).includes(${JSON.stringify(marker)})`,
+    answered,
+    wire.body,
   );
-  const hooksPath = join(dir, ".codex/hooks.json");
-  const hooksJson = JSON.parse(await readFile(hooksPath, "utf8")) as {
-    hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[]>;
-  };
-  // A generous timeout: a timed-out hook also reports Failed, and that must
-  // not stand in for the rejection this watch is about.
-  hooksJson.hooks["PreToolUse"] = [
-    ...(hooksJson.hooks["PreToolUse"] ?? []),
-    { hooks: [{ type: "command", command: `node "${askHook.replaceAll("\\", "/")}"`, timeout: 30 }] },
-  ];
-  await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2), "utf8");
 
   let output = "";
   await runInstalledHarness(build, "rewrite", {
@@ -4431,7 +4487,7 @@ if (JSON.stringify(input.tool_input ?? {}).includes(${JSON.stringify(marker)})) 
   );
   // The artifact's own PreToolUse completes; only the ask hook may fail.
   expect(
-    [...output.matchAll(/^hook: PreToolUse (\w+)\s*$/gm)].map((match) => match[1]).sort(),
+    codexHookStatuses(output, "PreToolUse"),
     `Codex no longer reports the ask hook Failed (upstream honouring permissionDecision "ask"?):\n${output}`,
   ).toEqual(["Completed", "Failed"]);
   expect(

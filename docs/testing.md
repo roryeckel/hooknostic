@@ -78,8 +78,12 @@ updatedMCPToolOutput"). The mcp-stdio drive therefore runs as an inverted
 watch on the scheduled lane: the MCP tool call must dispatch end to end (the
 scripted namespace-pair emission resolves the router's exact
 `{namespace, name}` lookup), the model must see the fixture's *original*
-output, and the replaced marker must surface nowhere. If upstream starts
-honouring the field, the watch fails and the rating is revisited.
+output, and the replaced marker must surface nowhere. The generated artifact
+gates the effect off and never sends the field, so a raw native PostToolUse
+hook beside it answers the MCP call with exactly what the adapter's `apply()`
+encodes for a replacement. Codex must report that hook `Failed` and the
+artifact's own hook `Completed`. If upstream starts honouring the field, the
+watch fails and the rating is revisited.
 
 Codex's `tool.before.requestApproval` is rated `unsupported` too (live-probed
 on 0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI: the
