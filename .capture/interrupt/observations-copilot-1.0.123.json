@@ -1,0 +1,251 @@
+{
+  "harness": "copilot",
+  "version": "1.0.123",
+  "notice": null,
+  "cases": [
+    {
+      "process": "A",
+      "case": "normal",
+      "hooks": [
+        {
+          "event": "sessionStart",
+          "payload": {
+            "timestamp": 1796799670496,
+            "source": "new",
+            "initialPrompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "userPromptSubmitted",
+          "payload": {
+            "timestamp": 1796799670563,
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "agentStop",
+          "payload": {
+            "timestamp": 1796799670999,
+            "stopReason": "end_turn",
+            "stop_hook_active": false
+          },
+          "replied": null
+        }
+      ],
+      "screen": [
+        "<path> [⎇ master%]                                        Run on: This computer ctrl+e change environment",
+        "<path> [⎇ master%]                                                           Session: credits unavailable"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "pending-ctrlc",
+      "hooks": [
+        {
+          "event": "userPromptSubmitted",
+          "payload": {
+            "timestamp": 1796799678621,
+            "prompt": "HKN-HOLD-pending-ctrlc Reply with the single word ready."
+          },
+          "replied": null
+        }
+      ],
+      "heldRequest": {
+        "heldMs": 2039
+      },
+      "screen": [
+        "<path> [⎇ master%]                                                           Session: credits unavailable",
+        "○ Working ctrl+c interrupt                                                                                                                 hooknostic-playback",
+        "● Operation cancelled by user"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "tool-ctrlc",
+      "hooks": [
+        {
+          "event": "userPromptSubmitted",
+          "payload": {
+            "timestamp": 1796799688123,
+            "prompt": "HKN-TOOL-tool-ctrlc Use the shell tool once to wait."
+          },
+          "replied": null
+        },
+        {
+          "event": "preToolUse",
+          "payload": {
+            "timestamp": 1796799688368,
+            "toolCallId": "call_playback",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            }
+          },
+          "replied": null
+        },
+        {
+          "event": "permissionRequest",
+          "payload": {
+            "hookName": "permissionRequest",
+            "timestamp": 1796799688875,
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
+            },
+            "permissionSuggestions": []
+          },
+          "replied": null
+        }
+      ],
+      "screen": [
+        "● Operation cancelled by user",
+        "<path> [⎇ master%]                                                           Session: credits unavailable",
+        "○ Working · 139 B ctrl+c interrupt                                                                                                         hooknostic-playback",
+        "- Wait · cancelled"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "after",
+      "hooks": [
+        {
+          "event": "userPromptSubmitted",
+          "payload": {
+            "timestamp": 1796799699742,
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "agentStop",
+          "payload": {
+            "timestamp": 1796799700073,
+            "stopReason": "end_turn",
+            "stop_hook_active": false
+          },
+          "replied": null
+        },
+        {
+          "event": "sessionEnd",
+          "payload": {
+            "timestamp": 1796799708091,
+            "reason": "user_exit"
+          },
+          "replied": null
+        }
+      ],
+      "screen": [
+        "● Operation cancelled by user",
+        "- Wait · cancelled",
+        "<path> [⎇ master%]                                                           Session: credits unavailable"
+      ],
+      "modelToldOnNextTurn": []
+    },
+    {
+      "process": "B",
+      "case": "warm-up",
+      "hooks": [
+        {
+          "event": "sessionStart",
+          "payload": {
+            "timestamp": 1796799727634,
+            "source": "new",
+            "initialPrompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "userPromptSubmitted",
+          "payload": {
+            "timestamp": 1796799727691,
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "agentStop",
+          "payload": {
+            "timestamp": 1796799727888,
+            "stopReason": "end_turn",
+            "stop_hook_active": false
+          },
+          "replied": null
+        }
+      ],
+      "screen": [
+        "<path> [⎇ master%]                                        Run on: This computer ctrl+e change environment",
+        "<path> [⎇ master%]                                                           Session: credits unavailable"
+      ]
+    },
+    {
+      "process": "B",
+      "case": "approval-esc",
+      "hooks": [
+        {
+          "event": "userPromptSubmitted",
+          "payload": {
+            "timestamp": 1796799735218,
+            "prompt": "HKN-TOOL-approval-esc Use the shell tool once to wait."
+          },
+          "replied": null
+        },
+        {
+          "event": "preToolUse",
+          "payload": {
+            "timestamp": 1796799735382,
+            "toolCallId": "call_playback",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            }
+          },
+          "replied": null
+        },
+        {
+          "event": "permissionRequest",
+          "payload": {
+            "hookName": "permissionRequest",
+            "timestamp": 1796799735681,
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
+            },
+            "permissionSuggestions": []
+          },
+          "replied": null
+        },
+        {
+          "event": "Notification",
+          "payload": {
+            "timestamp": 1796799735824,
+            "message": "Run command: node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+            "title": "Permission needed",
+            "hook_event_name": "Notification",
+            "notification_type": "permission_prompt"
+          },
+          "replied": null
+        },
+        {
+          "event": "sessionEnd",
+          "payload": {
+            "timestamp": 1796799747190,
+            "reason": "user_exit"
+          },
+          "replied": null
+        }
+      ],
+      "screen": [
+        "<path> [⎇ master%]                                                           Session: credits unavailable",
+        "│ ↑/↓ to navigate · enter to select · esc to cancel                                                                                                            │",
+        "✗ Shell Wait Operation aborted by user",
+        "└ - Confirmation cancelled for shell command (node)",
+        "● Operation cancelled by user",
+        "<path> [⎇ master%]                                                           Session: credits unavailable"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+# Interrupted turns: what does each harness's hook surface see?
+
+Question, for ADR-0044: when a turn is interrupted (Esc, Ctrl+C, a declined
+permission, an interrupt request), does a hook see it, when, with which
+fields, can it do anything, and does the harness's ordinary stop event fire
+too? Today `turn.stop` does not fire on an interrupt on Claude Code, while the
+OpenCode v2 and pi adapters dispatch it for interrupted runs.
+
+**Live-probed on Windows, 2026-12-09, over the loopback playback model**, in
+the real TUIs under node-pty, with scratch installs and isolated homes
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`), no inherited `CLAUDE*` or
+`CODEX_*` variables, and no model credits: Claude Code 2.1.337, codex-cli
+0.175.0 and GitHub Copilot CLI 1.0.123. OpenCode and pi were not re-driven;
+their evidence is listed below with its class.
+
+## Method
+
+```bash
+HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs
+node .capture/interrupt/codex-pty.mjs --bin <codex.exe>
+node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe>
+node .capture/interrupt/compile.mjs
+```
+
+`lib.mjs` puts a proxy in front of the playback model. An agent-turn request
+whose last user message carries `HKN-HOLD-<case>` is held, never answered,
+and the proxy records when the harness gives up on it: that is a turn caught
+with its model request pending. A prompt carrying `HKN-TOOL-<case>` gets one
+shell call that waits 45 s, from the request's own tool schema. Every event
+under test runs one probe hook that logs its payload, and the interrupt hook
+answers with a `systemMessage` nonce to see where its output goes. Each case
+types a prompt, waits for the moment, presses the key, then waits 6 s.
+
+`compile.mjs` writes `observations-<harness>-<version>.json`: per case, the
+hooks that ran and their payloads (paths and session ids dropped), how long
+the held request stayed open, whether the notice was seen, the interrupt lines
+on screen, and, for the turn after the interrupts, what the model was told.
+
+## Observed
+
+| Case | Claude Code 2.1.337 | Codex 0.175.0 | Copilot 1.0.123 |
+| --- | --- | --- | --- |
+| Completed turn (control) | UserPromptSubmit, **Stop** | SessionStart, UserPromptSubmit, **Stop** | sessionStart, userPromptSubmitted, **agentStop** (`stopReason: "end_turn"`) |
+| Key while the model request is pending | Esc and Ctrl+C: **Interrupt** `{source: "user", reason: "stop", via: "terminal"}`; no Stop; the request was dropped about 0.2 s after the key | Esc and Ctrl+C: **Interrupt** `{turn_id, model, permission_mode}`; no Stop; dropped about 0.2 s after the key | Ctrl+C: "Operation cancelled by user"; **no hook**. Esc did nothing while working ("ctrl+c interrupt") |
+| Key while a shell call runs | Esc: **Interrupt** `{source: "user", reason: "stop"}` (no `via`); no PostToolUse, no Stop | Esc: **Interrupt**; no PostToolUse, no Stop | Ctrl+C: cancelled; **no hook** (no postToolUse, postToolUseFailure, errorOccurred or agentStop) |
+| Esc on the permission prompt | (`--permission-mode manual`) PreToolUse, PermissionRequest, **Interrupt** `{source: "user", reason: "permission_denied", via: "terminal"}`; no Stop | not driven | preToolUse, permissionRequest, notification (`permission_prompt`); "Operation cancelled by user"; **no hook** after |
+| A hook stops the turn | PermissionRequest `deny` with `interrupt: true`: **Interrupt** `{source: "system", reason: "permission_denied"}` | UserPromptSubmit `continue: false`: **no Interrupt** | not driven |
+| The interrupt hook's `systemMessage` | **ignored**: on no screen and in no request | **rendered** as `↳ Hook · <message>` above "■ Conversation interrupted"; in no request | (no hook) |
+| What the next turn told the model | the rejected tool result and `[Request interrupted by user for tool use]`; a prompt interrupted before any reply was put back in the input instead | the aborted call's output ended "aborted by user", then a `<turn_aborted>` user message: "The user interrupted the previous turn on purpose…" | not read |
+
+Every Claude payload also carried `prompt_id` and `permission_mode`, and Codex's
+the session, transcript path and cwd. Claude's interactive default here was
+`permission_mode: "auto"`, which never shows a permission prompt, so the
+permission cases ran under `--permission-mode manual`.
+
+## The other harnesses (not re-driven)
+
+| Harness | Surface | Evidence |
+| --- | --- | --- |
+| Claude Code | `Interrupt` added in 2.1.335 ("fires when a turn is interrupted and says whether a person, another session or the system stopped it") | CHANGELOG; `InterruptHookInput` in `@anthropic-ai/claude-agent-sdk` 0.3.337 `sdk.d.ts` ("Fires once when an interrupt ends the main conversation's turn, except where the work goes on by itself or Claude Code is exiting. Its output is ignored."); the same schema in the 2.1.337 binary. The hooks reference has no section for it |
+| Codex | `Interrupt`, first in rust-v0.150.0 (openai/codex#40511; `hooks/src/events/interrupt.rs` is absent at rust-v0.149.0) | Source at rust-v0.175.0: runs for a turn aborted with `TurnAbortReason::Interrupted`, before `TurnAborted` is emitted; returns early for a subagent session; output `systemMessage` only (anything else fails the run); command and MCP handlers, async allowed, 1 s default and 3 s maximum timeout. Its own test runs it for a turn that a PreCompact hook stopped with `continue: false` |
+| OpenCode v2 | `session.execution.interrupted` `{sessionID, reason}` | Captured: `reason: "user"` for an interrupted pending request on 2.0.17 (`fixtures/opencode/2.0/execution-interrupted-user`). PR #337's capture (`.capture/opencode-v2`, decline audit): a user's permission decline ends the execution as interrupted, with `reason: "shutdown"` on 2.0.17 and 2.4.4 and `"user"` from 2.4.5. The adapter dispatches `turn.stop` for it and posts nothing after it |
+| OpenCode v1 | no interrupt event | Captured on 1.18.25 (`.capture/opencode-client`): an abort fires `session.idle` twice. Source-read at v1.19.6: the processor's interrupt path sets the assistant message's error to `MessageAbortedError` and publishes `session.error` before going idle (`session/processor.ts`, `halt`; `packages/schema/src/v1/session.ts`) |
+| pi | `agent_settled { aborted }`, and `agent_before_settle { outcome: "completed" \| "aborted" \| "error" }`, which may append entries and ask for one more request | Captured on 1.3.0: an RPC abort mid-request settled with `aborted: true` and the assistant message's `stopReason: "aborted"` (`.capture/pi/feature-evidence/1.3.0`). Types at 1.3.0 through 1.8.0: `aborted` is "whether the run ended because it was aborted, for example with Escape". The adapter dispatches `turn.stop` for every settle; by source, a `preventStop` there sends its continuation even after an aborted run |
+| Copilot | none | Hooks reference (fetched 2026-12-09): no interrupt event; `agentStop.stopReason` is only `"end_turn"`; `sessionEnd.reason` includes `"abort"` at session level; `errorOccurred` has `error` and `errorContext`. Confirmed by the capture above: nothing fires for an interrupted turn |
+
+## What this establishes
+
+- Claude Code and Codex each have a native hook for "the main turn ended
+  because it was interrupted", and neither sends its Stop event then. Copilot's
+  `agentStop` does not fire either, and no Copilot hook sees the interrupt.
+- No hook can undo the interrupt. Claude ignores the hook's output; Codex shows
+  a `systemMessage` to the user only.
+- Who interrupted is stated only by Claude. Codex's hook also runs for turns a
+  hook aborted (by its own test), and OpenCode v2's reason changed between
+  builds for the same user action.
+- Both harnesses tell the model about the interrupt on the next turn, in their
+  own words; no hook adds to that.
+
+## Not established
+
+- macOS and Linux.
+- Codex before 0.175.0 live (0.150.0 by source), and Esc on a Codex approval
+  prompt.
+- Claude `reason: "rewind"` and `"other"`, `source: "session"`, and `via:
+  "client"` (an SDK `interrupt()`).
+- OpenCode v1's `session.error` on abort, live; pi's `agent_before_settle` on
+  an aborted run, and pi under its TUI's Escape rather than an RPC abort.
+- Subagent interrupts on any harness.

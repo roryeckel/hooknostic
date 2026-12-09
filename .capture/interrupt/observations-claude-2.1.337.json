@@ -1,0 +1,464 @@
+{
+  "harness": "claude",
+  "version": "2.1.337",
+  "notice": "HKN-INTERRUPT-NOTICE-279ae871",
+  "cases": [
+    {
+      "process": "A",
+      "case": "normal",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "3bf0ef6c-9eed-4dc3-880f-3c4e00650ecb",
+            "permission_mode": "auto",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Stop",
+          "payload": {
+            "prompt_id": "3bf0ef6c-9eed-4dc3-880f-3c4e00650ecb",
+            "permission_mode": "auto",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "ready",
+            "background_tasks": [],
+            "session_crons": []
+          },
+          "replied": null
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "Replywiththesinglewordready. ▛▛▂▂▛▛❯ Reply with the single word ready.                                                                                                                             ·Jitterbugging… (running UserPromptSubmit hook · 0s)❯   · esc to interrupt · ← for agents\r✢Jitterbugging…●ready*(0s · ↓2 tokens)running Sp hook · 0s · ↓2 tokens)\r✶3✻Crunched for 1s · done 12:25 AM❯ ← for agents"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "pending-esc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "35ea0c71-76eb-40b4-8af4-489e3ece4dcd",
+            "permission_mode": "auto",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "HKN-HOLD-pending-esc Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "prompt_id": "35ea0c71-76eb-40b4-8af4-489e3ece4dcd",
+            "permission_mode": "auto",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Interrupt",
+            "source": "user",
+            "reason": "stop",
+            "via": "terminal"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-279ae871"
+          }
+        }
+      ],
+      "heldRequest": {
+        "heldMs": 2161
+      },
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "HKN-HOLD-pending-escReplywiththesinglewordready. ❯ HKN-HOLD-pending-esc Reply with the single word ready.                                                                                                        ·Deciphering… (running UserPromptSubmit hook · 0s)",
+        "⎿  Tip: Start small, ask Claude for a plan, and check its edits❯   · esc to interrupt\r✢pr\r*ie\r✶\r✻ch\r✽epDi\r✻c\r✶e\r*\r✢D\r·\r✢"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "pending-ctrlc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "99bd123e-68ea-4a53-bbae-2e8d53aa9b3f",
+            "permission_mode": "auto",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "HKN-HOLD-pending-esc Reply with the single word ready.HKN-HOLD-pending-ctrlc Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "prompt_id": "99bd123e-68ea-4a53-bbae-2e8d53aa9b3f",
+            "permission_mode": "auto",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Interrupt",
+            "source": "user",
+            "reason": "stop",
+            "via": "terminal"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-279ae871"
+          }
+        }
+      ],
+      "heldRequest": {
+        "heldMs": 2037
+      },
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "HKN-HOLD-pending-ctrlcReplywiththesinglewordready. ❯ HKN-HOLD-pending-esc Reply with the single word ready.HKN-HOLD-pending-ctrlc Reply with the single word ready.                                                *Wandering… (running UserPromptSubmit hook · 0s)",
+        "⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. Press shift+tab twice to enable.❯   · esc to interrupt✢\r·…\r✢g\r*n\r✶\r✻i…\r✽rgen\r✻di\r✶nr\r*\r✢ae"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "tool-esc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "791c8da2-38f5-4065-8173-1ac1aec37648",
+            "permission_mode": "auto",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "HKN-HOLD-pending-esc Reply with the single word ready.HKN-HOLD-pending-ctrlc Reply with the single word ready.HKN-TOOL-tool-esc Use the Bash tool once to wait."
+          },
+          "replied": null
+        },
+        {
+          "event": "PreToolUse",
+          "payload": {
+            "prompt_id": "791c8da2-38f5-4065-8173-1ac1aec37648",
+            "permission_mode": "auto",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            },
+            "tool_use_id": "toolu_playback_2"
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "prompt_id": "791c8da2-38f5-4065-8173-1ac1aec37648",
+            "permission_mode": "auto",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Interrupt",
+            "source": "user",
+            "reason": "stop"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-279ae871"
+          }
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "Enter to stay in auto mode· shift+Tabto leave fo accept edits mode and stop · Esc to cancel \r●\r \r●\r \r●\r No result recorded for 1 call",
+        "⎿  Interrupted · What should Claude do instead?"
+      ]
+    },
+    {
+      "process": "A",
+      "case": "after",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "45acf7c6-dcc1-4f30-bb75-0fb40967ae47",
+            "permission_mode": "auto",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Stop",
+          "payload": {
+            "prompt_id": "45acf7c6-dcc1-4f30-bb75-0fb40967ae47",
+            "permission_mode": "auto",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "ready",
+            "background_tasks": [],
+            "session_crons": []
+          },
+          "replied": null
+        },
+        {
+          "event": "SessionEnd",
+          "payload": {
+            "prompt_id": "45acf7c6-dcc1-4f30-bb75-0fb40967ae47",
+            "hook_event_name": "SessionEnd",
+            "reason": "prompt_input_exit"
+          },
+          "replied": null
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "Replywiththesinglewordready. ❯ Reply with the single word ready.                                                                                                                             ✢Beaming… (running UserPromptSubmit hook · 0s)",
+        "⎿  Tip: Run /terminal-setup to use Shift+Enter for new lines❯   · esc to interrupt*●ready"
+      ],
+      "modelToldOnNextTurn": [
+        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+        "[Request interrupted by user for tool use]\n"
+      ]
+    },
+    {
+      "process": "B",
+      "case": "warm-up",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "6455c6b4-0cc6-4f36-a470-0a554c2dc305",
+            "permission_mode": "default",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Stop",
+          "payload": {
+            "prompt_id": "6455c6b4-0cc6-4f36-a470-0a554c2dc305",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "ready",
+            "background_tasks": [],
+            "session_crons": []
+          },
+          "replied": null
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "Replywiththesinglewordready. ❯ Reply with the single word ready.                                                                                                                             *Manifesting… (running UserPromptSubmit hook · 0s)❯   · esc to interrupt · ← for agents✶●readyManifesting…\r✻(0s · ↓2 tokens)running Sp hook · 0s · ↓2 tokens)\r✽3✻Worked for 0s · done 12:25 AM❯ ? for shortcuts · ← for agents"
+      ]
+    },
+    {
+      "process": "B",
+      "case": "permission-esc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
+            "permission_mode": "default",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "HKN-TOOL-permission-esc Use the Bash tool once to wait."
+          },
+          "replied": null
+        },
+        {
+          "event": "PreToolUse",
+          "payload": {
+            "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            },
+            "tool_use_id": "toolu_playback_2"
+          },
+          "replied": null
+        },
+        {
+          "event": "PermissionRequest",
+          "payload": {
+            "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            },
+            "permission_suggestions": [
+              {
+                "type": "addRules",
+                "rules": [
+                  {
+                    "toolName": "Bash",
+                    "ruleContent": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
+                  }
+                ],
+                "behavior": "allow",
+                "destination": "localSettings"
+              }
+            ]
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "prompt_id": "cd8f4769-aac9-4a8c-82bd-e70b06410122",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Interrupt",
+            "source": "user",
+            "reason": "permission_denied",
+            "via": "terminal"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-279ae871"
+          }
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "Esc to cancel · Tabto amend \r●\r \r Did not run 1 call",
+        "⎿  Interrupted · What should Claude do instead?"
+      ]
+    },
+    {
+      "process": "B",
+      "case": "permission-hook",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
+            "permission_mode": "default",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "HKN-TOOL-permission-hook Use the Bash tool once to wait."
+          },
+          "replied": null
+        },
+        {
+          "event": "PreToolUse",
+          "payload": {
+            "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            },
+            "tool_use_id": "toolu_playback_3"
+          },
+          "replied": null
+        },
+        {
+          "event": "PermissionRequest",
+          "payload": {
+            "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+              "description": "Wait"
+            },
+            "permission_suggestions": [
+              {
+                "type": "addRules",
+                "rules": [
+                  {
+                    "toolName": "Bash",
+                    "ruleContent": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
+                  }
+                ],
+                "behavior": "allow",
+                "destination": "localSettings"
+              }
+            ]
+          },
+          "replied": {
+            "hookSpecificOutput": {
+              "hookEventName": "PermissionRequest",
+              "decision": {
+                "behavior": "deny",
+                "message": "HKN permission hook denies",
+                "interrupt": true
+              }
+            }
+          }
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
+            "permission_mode": "default",
+            "effort": {
+              "level": "high"
+            },
+            "hook_event_name": "Interrupt",
+            "source": "system",
+            "reason": "permission_denied"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-279ae871"
+          }
+        },
+        {
+          "event": "SessionEnd",
+          "payload": {
+            "prompt_id": "8d16f4d3-203a-46f4-b9f6-a2a454428dcd",
+            "hook_event_name": "SessionEnd",
+            "reason": "prompt_input_exit"
+          },
+          "replied": null
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "HKN-TOOL-permission-hookUsetheBashtooloncetowait. ❯ HKN-TOOL-permission-hook Use the Bash tool once to wait.                                                                                                      ·Churning… (running UserPromptSubmit hook · 0s)",
+        "⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. Press shift+tab twice to enable.❯   · esc to interruptChurning…(running PreToolUse hook · 0s) Waiting",
+        "⎿  Interrupted · What should Claude do instead?❯ ? for shortcuts"
+      ]
+    }
+  ]
+}
