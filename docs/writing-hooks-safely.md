@@ -228,9 +228,11 @@ matcher per event, covering every hook on it. If another hook on the same event
 selects `kind: "shell"` or `Monitor`, or matches every tool, that matcher lets
 Monitor's own input through, and an exact `Bash` selection no longer matches a
 Monitor command at all. Its deny would silently stop applying. So a Claude build
-that pairs a Bash-only hook able to block (`block`, or `requestApproval` before a
-tool runs) with such a hook fails with HN301 and names the hook; select
-`kind: "shell"` in it, or add `Monitor` to its `nativeName` list.
+that pairs a Bash-only hook able to block with such a hook fails with HN301 and
+names the hook; select `kind: "shell"` in it, or add `Monitor` to its `nativeName`
+list. A hook can block if it declares `block` (or `requestApproval` before a tool
+runs), and under `runtime.onHookError: "block"` any hook can, because a failure
+becomes a deny.
 
 Monitor's kind follows its input: a `command` is a shell call, a `ws` WebSocket
 watch is `other`. The hooks that run for a call are chosen by the kind it arrived

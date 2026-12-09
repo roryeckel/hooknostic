@@ -214,11 +214,12 @@ describe("Claude native tool matchers", () => {
           return block("no");
         },
       });
-    const build = (...hooks: ReturnType<typeof hook>[]) => {
+    const buildUnder = (onHookError: "continue" | "block", ...hooks: ReturnType<typeof hook>[]) => {
       const { ir, diagnostics } = buildPluginIR(definePlugin({ name: "mixed", hooks }));
       expect(diagnostics).toEqual([]);
-      return () => generateClaudeArtifacts(ir!, TARGET, BUNDLE, OPTIONS);
+      return () => generateClaudeArtifacts(ir!, TARGET, BUNDLE, { runtime: { ...OPTIONS.runtime, onHookError } });
     };
+    const build = (...hooks: ReturnType<typeof hook>[]) => buildUnder("continue", ...hooks);
     const shellObserver = hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} });
 
     it("fails the build for a Bash guard and a shell observer together, naming the fix", () => {
@@ -236,6 +237,17 @@ describe("Claude native tool matchers", () => {
       });
       const generate = build(asker, hook("tool.before", { id: "every-tool", async run() {} }));
       expect(generate).toThrow(/hook "bash-asker".*matches every tool, so the event gets no native matcher/);
+    });
+
+    it("fails it under onHookError block too, where a Bash hook declaring nothing still denies when it fails", () => {
+      // Review finding: dispatch synthesizes a deny for a failing hook under
+      // the fail-closed policy whatever the hook declares (runtime dispatch,
+      // failDispatch), so a Bash-only observer is a guard there.
+      const bashObserver = hook("tool.before", { id: "bash-observer", match: { nativeName: "Bash" }, async run() {} });
+      expect(buildUnder("block", bashObserver, shellObserver)).toThrow(
+        /hook "bash-observer" select Bash by nativeName and can block on PreToolUse \(onHookError "block" denies when a hook fails\)/,
+      );
+      expect(buildUnder("continue", bashObserver, shellObserver)).not.toThrow();
     });
 
     it("guards PermissionRequest the same way", () => {

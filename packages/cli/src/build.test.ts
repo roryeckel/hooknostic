@@ -333,6 +333,44 @@ describe("a Claude Bash-only guard beside a shell observer", () => {
     expect(report.targets.claude.status).toBe("failed");
     expect(existsSync(join(dir, "dist/claude"))).toBe(false);
   });
+
+  it("takes the configured onHookError into account: fail-closed makes any Bash hook a guard", async () => {
+    // Under onHookError "block" dispatch turns a failing hook into a deny
+    // whatever it declares; the config's policy has to reach the generator.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-bash-failclosed-monitor-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "mixed", hooks: [
+         hook("tool.before", { id: "bash-check", match: { nativeName: "Bash" }, async run() {} }),
+         hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} }),
+       ] });`,
+    );
+    const config = (onHookError: string) =>
+      `export default { entry: "./hooks.ts", runtime: { onHookError: "${onHookError}" }, targets: { claude: { version: ${JSON.stringify(
+        claudeHarness.recommendedRange,
+      )}, delivery: "package", output: "./dist/claude" } } };`;
+    const run = async (onHookError: string) => {
+      await writeFile(join(dir, "hooknostic.config.ts"), config(onHookError));
+      const capture = captureIO();
+      const code = await runBuild({
+        config: join(dir, "hooknostic.config.ts"),
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: capture.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      });
+      return { code, report: JSON.parse(capture.out()) };
+    };
+    const failClosed = await run("block");
+    expect(failClosed.code).toBe(2);
+    expect(failClosed.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN301", message: expect.stringMatching(/"bash-check".*onHookError "block"/) }),
+    );
+    const failOpen = await run("continue");
+    expect(failOpen.code, JSON.stringify(failOpen.report.diagnostics)).toBe(0);
+  });
 });
 
 describe("hooknostic build end-to-end", () => {
