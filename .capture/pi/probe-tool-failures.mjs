@@ -12,9 +12,10 @@
 // repository boundary. Raw results stay in ignored captured-tool-failures/.
 // Run with Node's type stripping, after `pnpm run bundle`:
 //   node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
-// HKN_PI_BINARY must name a build installed with npm install --prefix
-// <scratch>; HKN_PI_EXPECTED_VERSION accepts a build other than the reference
-// one. The version check runs in its own disposable home (isolated-pi.mjs).
+// HKN_PI_SCRATCH_ROOT and HKN_PI_BINARY must name a build installed with
+// npm install --prefix under that root (isolated-pi.mjs);
+// HKN_PI_EXPECTED_VERSION accepts a build other than the reference one. The
+// version check runs in its own disposable home.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { register } from "node:module";

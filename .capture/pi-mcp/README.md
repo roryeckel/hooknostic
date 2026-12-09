@@ -59,10 +59,10 @@ each request's headers.
 | `http-headers` | a streamable-HTTP registration with `${NAME}`, `$!…`, and `${NAME}` header values |
 
 Reproduce from the repository root, after `pnpm run bundle`, with
-`HKN_PI_BINARY` naming a build installed with `npm install --prefix <scratch>`
-(`<scratch>/node_modules/.bin/pi`; the probe refuses any other). The version
-check and every session run in disposable homes and agent directories
-(`../pi/isolated-pi.mjs`):
+`HKN_PI_SCRATCH_ROOT` and `HKN_PI_BINARY` naming a scratch install
+([scratch installs](../pi/README.md#scratch-installs); the probe refuses any
+other). The version check and every session run in disposable homes and agent
+directories with no inherited `PI_*` variable:
 
 ```sh
 node --experimental-strip-types .capture/pi-mcp/probe.mjs

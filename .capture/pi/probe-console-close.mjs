@@ -13,10 +13,11 @@
 // and project, and the loopback model, and runs with --no-session so an
 // inherited PI_CODING_AGENT_SESSION_DIR cannot place a session elsewhere; no
 // prompt is sent.
-// Run with Node's type stripping, after `pnpm run bundle`, naming each
-// package prefix a pi build was installed into with npm install --prefix
-// (the directory holding node_modules/); relative prefixes resolve against
-// the current directory:
+// Run with Node's type stripping, after `pnpm run bundle`, with
+// HKN_PI_SCRATCH_ROOT set, naming each package prefix a pi build was
+// installed into with npm install --prefix under that root (the directory
+// holding node_modules/); relative prefixes resolve against the current
+// directory:
 //   node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix>...
 // Writes .capture/pi/captured-console-close/<version>.json (git-ignored) for
 // each conclusive run. A run whose session never started, or whose process
@@ -33,7 +34,7 @@ if (process.platform !== "win32") throw new Error("This probe closes a Windows p
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
-const { isolatedPiEnvironment } = await import("./isolated-pi.mjs");
+const { isolatedPiEnvironment, scratchPiPrefix } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const pty = createRequire(join(repo, "packages/cli/package.json"))("node-pty");
 const out = join(repo, ".capture/pi/captured-console-close");
@@ -60,16 +61,14 @@ const isAlive = (pid) => {
   }
 };
 
-// Resolved before anything spawns: the child starts in the scratch project,
-// where a relative prefix would name something else.
-const prefixes = process.argv.slice(2).map((prefix) => resolve(prefix));
-if (prefixes.length === 0) throw new Error("Name at least one npm --prefix directory holding a pi build.");
+// Resolved and checked before anything spawns: the child starts in the
+// scratch project, where a relative prefix would name something else, and
+// every build must be a scratch install (isolated-pi.mjs).
+const installs = process.argv.slice(2).map((prefix) => scratchPiPrefix(resolve(prefix)));
+if (installs.length === 0) throw new Error("Name at least one npm --prefix directory holding a pi build.");
 const rejected = [];
 
-for (const prefix of prefixes) {
-  const pkg = join(prefix, "node_modules/@earendil-works/pi-coding-agent");
-  if (!existsSync(join(pkg, "package.json"))) throw new Error(`No pi package under ${prefix}`);
-  const version = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version;
+for (const { packageDir: pkg, version } of installs) {
   const result = join(out, `${version}.json`);
   // A rejected run must not leave an earlier result looking current.
   rmSync(result, { force: true });

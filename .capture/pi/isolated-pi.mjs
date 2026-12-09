@@ -1,49 +1,143 @@
-// Shared by the pi probes: which pi binary they drive, and its version,
-// established without the user's home. Before pi handles --version it resolves
-// its agent directory and reads the global settings there (pi 1.8.0's
-// SettingsManager takes a lockfile beside an existing settings.json), cleans
-// its own package's Windows self-update quarantine, and cleans a managed
-// install's staging directory (installed dist/main.js, schema-derived). So the
-// version check runs in a disposable home and agent directory, like a probe
-// session, and never from the user's home or the checkout.
-import { mkdtempSync, rmSync } from "node:fs";
+// Shared by the pi probes: which pi build they drive, and its version,
+// established without the user's home or any shared install. Before pi
+// handles --version it resolves its agent directory and reads the global
+// settings there (pi 1.8.0's SettingsManager takes a lockfile beside an
+// existing settings.json), cleans its package directory's Windows
+// self-update quarantine, and cleans a managed install's staging directory
+// (installed dist/main.js, schema-derived). PI_PACKAGE_DIR and
+// PI_MANAGED_INSTALL_ROOT redirect the last two, and pi reads further PI_*
+// settings, so every pi a covered probe starts gets no inherited PI_*
+// variable at all and a disposable home and agent directory, and the build
+// must be installed under a designated scratch root.
+//
+// Covered: probe-sessions, probe-features, probe-session-start-notice,
+// probe-tool-failures, probe-console-close, and ../pi-mcp/probe.mjs.
+// probe-completion is driven by Pi playback against the lane's installed pi
+// and is not covered.
+import { execSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const PACKAGE = "@earendil-works/pi-coding-agent";
+
+const HOW =
+  "Install pi into a scratch directory outside this repository and outside npm's global prefix, " +
+  `e.g. \`npm install --prefix <scratch>/pi-<version> ${PACKAGE}@<version> --ignore-scripts\`, ` +
+  "then set HKN_PI_SCRATCH_ROOT=<scratch> and name <scratch>/pi-<version>/node_modules/.bin/pi " +
+  "(pi.cmd on Windows) as the binary, or <scratch>/pi-<version> as the prefix.";
+
+/** A real, comparable path: symlinks and junctions resolved, case folded on Windows. */
+function canonical(path) {
+  const real = realpathSync.native(path);
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+/** True when `child` is `parent` or inside it (both canonical). */
+function within(child, parent) {
+  const rel = relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** Directories no scratch root may be inside or contain: this checkout and global package prefixes. */
+function forbiddenRoots() {
+  const roots = [repo];
+  try {
+    // A fixed command line: npm is npm.cmd on Windows, which needs a shell.
+    const npm = execSync("npm prefix -g", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (npm) roots.push(npm);
+  } catch {
+    // No npm on PATH: the environment names below still apply.
+  }
+  for (const name of ["npm_config_prefix", "PNPM_HOME"]) {
+    if (process.env[name]) roots.push(process.env[name]);
+  }
+  return roots.filter((root) => existsSync(root)).map((root) => ({ path: root, canonical: canonical(root) }));
+}
+
+let validatedRoot;
 
 /**
- * The environment a pi process gets inside `root`: that home and agent
- * directory, offline, with no inherited session directory, which would
- * otherwise place sessions outside the agent directory.
+ * HKN_PI_SCRATCH_ROOT, which must exist outside the checkout and every global
+ * prefix, and contain neither: `{ path }` as given (resolved), `{ canonical }`
+ * for comparisons.
+ */
+export function scratchRoot() {
+  if (validatedRoot !== undefined) return validatedRoot;
+  const value = process.env.HKN_PI_SCRATCH_ROOT;
+  if (!value) throw new Error(`HKN_PI_SCRATCH_ROOT is not set. ${HOW}`);
+  const root = resolve(value);
+  if (!existsSync(root)) throw new Error(`HKN_PI_SCRATCH_ROOT ${root} does not exist. ${HOW}`);
+  const real = canonical(root);
+  for (const forbidden of forbiddenRoots()) {
+    if (within(real, forbidden.canonical) || within(forbidden.canonical, real)) {
+      throw new Error(`HKN_PI_SCRATCH_ROOT ${root} overlaps ${forbidden.path}. ${HOW}`);
+    }
+  }
+  validatedRoot = { path: root, canonical: real };
+  return validatedRoot;
+}
+
+/**
+ * The npm --prefix directory holding the pi package, checked to lie under the
+ * scratch root after symlinks and junctions are resolved.
+ */
+export function scratchPiPrefix(prefixPath) {
+  const prefix = resolve(prefixPath);
+  const pkg = join(prefix, "node_modules", ...PACKAGE.split("/"));
+  if (!existsSync(join(pkg, "package.json"))) throw new Error(`No ${PACKAGE} under ${prefix}. ${HOW}`);
+  const root = scratchRoot();
+  for (const path of [prefix, pkg]) {
+    if (!within(canonical(path), root.canonical)) {
+      throw new Error(`${path} is not inside HKN_PI_SCRATCH_ROOT (${root.path}). ${HOW}`);
+    }
+  }
+  return { prefix, packageDir: pkg, version: JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version };
+}
+
+/** A `<prefix>/node_modules/.bin/pi` binary whose package lies under the scratch root. */
+export function scratchPi(binaryPath) {
+  const binary = resolve(binaryPath);
+  const bin = dirname(binary);
+  if (
+    !/^pi(?:\.cmd|\.ps1)?$/i.test(basename(binary)) ||
+    basename(bin) !== ".bin" ||
+    basename(dirname(bin)) !== "node_modules"
+  ) {
+    throw new Error(`${binary} is not <prefix>/node_modules/.bin/pi. ${HOW}`);
+  }
+  if (!existsSync(binary)) throw new Error(`${binary} does not exist. ${HOW}`);
+  scratchPiPrefix(dirname(dirname(bin)));
+  return binary;
+}
+
+/** The pi a probe drives, from `HKN_PI_BINARY` (required), checked by {@link scratchPi}. */
+export function scratchPiBinary(variable = "HKN_PI_BINARY") {
+  const value = process.env[variable];
+  if (!value) throw new Error(`${variable} is not set. ${HOW}`);
+  return scratchPi(value);
+}
+
+/** `env` without any PI_* variable; Windows names are case-insensitive, so neither is the match. */
+export function withoutPiVariables(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^PI_/i.test(name)));
+}
+
+/**
+ * The environment a pi process gets inside `root`: no inherited PI_* variable,
+ * that home and agent directory, and offline.
  */
 export function isolatedPiEnvironment(baseEnv, root) {
-  const env = {
-    ...baseEnv,
+  return {
+    ...withoutPiVariables(baseEnv),
     HOME: root,
     USERPROFILE: root,
     PI_CODING_AGENT_DIR: join(root, "agent"),
     PI_OFFLINE: "1",
     PI_SKIP_VERSION_CHECK: "1",
   };
-  delete env.PI_CODING_AGENT_SESSION_DIR;
-  return env;
-}
-
-/**
- * The pi a probe drives, from `HKN_PI_BINARY`, which must be set and must name
- * a build installed with `npm install --prefix <scratch>`
- * (`<scratch>/node_modules/.bin/pi`), never the one on PATH: pi cleans its own
- * package directory when it starts.
- */
-export function scratchPiBinary(variable = "HKN_PI_BINARY") {
-  const value = process.env[variable];
-  if (!value) {
-    throw new Error(`Set ${variable} to a pi installed with npm install --prefix <scratch> (<scratch>/node_modules/.bin/pi).`);
-  }
-  const binary = resolve(value);
-  if (!/[\\/]node_modules[\\/]\.bin[\\/]pi(?:\.cmd|\.ps1)?$/i.test(binary)) {
-    throw new Error(`${variable} must name <scratch>/node_modules/.bin/pi from npm install --prefix <scratch>, not ${binary}`);
-  }
-  return binary;
 }
 
 /** `executable --version`, run in a disposable home and agent directory. */

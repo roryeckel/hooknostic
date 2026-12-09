@@ -14,7 +14,9 @@
 //   tui    the interactive TUI under node-pty, rendered by a headless xterm:
 //          startup, /new, /reload, /resume, /fork, then `--continue`
 //
-// Run with Node's type stripping, after `pnpm run bundle`, naming each build:
+// Run with Node's type stripping, after `pnpm run bundle`, with
+// HKN_PI_SCRATCH_ROOT set and each build installed under it with npm install
+// --prefix (isolated-pi.mjs), naming each build's <prefix>/node_modules/.bin/pi:
 //   node --experimental-strip-types .capture/pi/probe-session-start-notice.mjs <pi-binary>...
 // Writes .capture/pi/captured-session-start/<version>/ (git-ignored).
 import { randomBytes } from "node:crypto";
@@ -30,7 +32,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
-const { isolatedPiEnvironment, isolatedPiVersion } = await import("./isolated-pi.mjs");
+const { isolatedPiEnvironment, isolatedPiVersion, scratchPi, scratchPiBinary } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const requireFromCli = createRequire(join(repo, "packages/cli/package.json"));
 const pty = requireFromCli("node-pty");
@@ -363,8 +365,9 @@ async function tuiSurface(executable) {
   }
 }
 
-const binaries = process.argv.slice(2);
-if (binaries.length === 0) binaries.push(process.env.HKN_PI_BINARY ?? "pi");
+// Scratch installs only (isolated-pi.mjs): each named binary, or HKN_PI_BINARY.
+const binaries = process.argv.slice(2).map((binary) => scratchPi(binary));
+if (binaries.length === 0) binaries.push(scratchPiBinary());
 for (const executable of binaries) {
   const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
   const out = join(repo, ".capture/pi/captured-session-start", version);

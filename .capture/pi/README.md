@@ -37,16 +37,50 @@ contracts introduced on master after the original Pi adapter.
   tool call reaches, with its own scripted chat server so a call can name a
   tool pi does not have. It writes to ignored `captured-tool-failures/`. See
   [tool failures](#tool-failures-before-execution-0844-130-and-180-windows-2026-12-08).
-- `isolated-pi.mjs` — shared by the probes: the disposable-home environment,
-  the scratch-install requirement for `HKN_PI_BINARY`, and a `--version`
-  check run in a disposable home, since pi reads its agent directory's
-  settings and cleans its own package directory before it prints the version.
+- `isolated-pi.mjs` — shared by the probes: the scratch-install guard, the
+  environment every probe's pi gets, and a `--version` check run in a
+  disposable home. See [scratch installs](#scratch-installs).
 - `probe-console-close.mjs` — Windows-only probe of whether closing the TUI's
   console fires `session_shutdown`. It writes to ignored
   `captured-console-close/`. See
   [console close](#console-close-130-160-161-and-180-windows-2026-12-08).
 - `scratch/` — probe workspace (probe pi-package, scratch agent dirs);
-  gitignored.
+  gitignored. Inside the checkout, so never a scratch root for a pi build.
+
+## Scratch installs
+
+`probe-sessions`, `probe-features`, `probe-session-start-notice`,
+`probe-tool-failures`, `probe-console-close`, and `../pi-mcp/probe.mjs` drive
+only a pi installed under a designated scratch root. Before pi 1.8.0 handles
+`--version` it reads its agent directory's settings (taking a lockfile
+beside `settings.json`), cleans its package directory's Windows self-update
+quarantine, and cleans a managed install's staging directory, and
+`PI_PACKAGE_DIR` and `PI_MANAGED_INSTALL_ROOT` redirect those cleanups
+(installed `dist/main.js`, `config.js`, `package-manager-cli.js`;
+schema-derived). So:
+
+- `HKN_PI_SCRATCH_ROOT` must name an existing directory that is neither
+  inside nor around this checkout, npm's global prefix (`npm prefix -g`), or
+  `npm_config_prefix`/`PNPM_HOME` when set.
+- The build is named as `<prefix>/node_modules/.bin/pi` (`pi.cmd` on Windows;
+  `HKN_PI_BINARY`, or the notice probe's arguments) or as `<prefix>` (the
+  console probe), and its resolved package directory must lie under that
+  root. A pi on PATH, a global install, and an install inside the checkout
+  are refused.
+- Every pi these probes start, the version check included, gets no inherited
+  `PI_*` variable and a disposable home and agent directory. The version
+  check, the notice, tool-failure, console, and MCP probes also run with
+  `PI_OFFLINE`.
+
+```powershell
+npm install --prefix <scratch>\pi-1.8.0 @earendil-works/pi-coding-agent@1.8.0 --ignore-scripts
+$env:HKN_PI_SCRATCH_ROOT = "<scratch>"
+$env:HKN_PI_BINARY = "<scratch>\pi-1.8.0\node_modules\.bin\pi.cmd"
+$env:HKN_PI_EXPECTED_VERSION = "1.8.0"   # for a build other than the reference one
+```
+
+`probe-completion` is not covered: Pi playback drives it against the lane's
+installed pi, and it checks the version inside its own disposable project.
 
 ## Model routing provenance note
 
@@ -151,7 +185,8 @@ alone and served as the comparison build.
 | Type surface and changelog (schema-derived) | No mapped event renamed or removed; no permission event; native MCP since 0.99.0 (`.pi/mcp.json`, `mcp__<server>__<tool>` tools); `codemode` and `tool_search` built-ins, off by default, whose nested calls reach `tool_call` with `parentToolCallId`; `context` handlers no longer see system messages (0.87.0) | MCP is projected through `pi.registerMcpServer` and its tools classify as `mcp`; nested codemode calls are captured ([pi native MCP](../pi-mcp/README.md)) |
 
 Reproduce from the repository root after `pnpm run bundle`, with
-`HKN_PI_BINARY` naming the build under test:
+`HKN_PI_SCRATCH_ROOT` and `HKN_PI_BINARY` naming a scratch install of the
+build under test ([scratch installs](#scratch-installs)):
 
 ```sh
 node --experimental-strip-types .capture/pi/probe-sessions.mjs
@@ -255,7 +290,9 @@ the requirement, because the model reads it (`packages/adapter-pi/src/apply.ts`
 already treats it as model-visible). This section records evidence only. No
 vocabulary, capability cell, or adapter behaviour follows from it.
 
-Reproduce from the repository root after `pnpm run bundle`:
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT` set and each build a scratch install under it
+([scratch installs](#scratch-installs)):
 
 ```sh
 node --experimental-strip-types .capture/pi/probe-session-start-notice.mjs <pi-1.3.0-binary> <pi-1.4.0-binary>
@@ -339,9 +376,9 @@ had answered `--version` with the user's home, where pi reads its global
 settings before printing the version.
 
 Reproduce from the repository root after `pnpm run bundle`, with
-`HKN_PI_BINARY` naming a build installed with `npm install --prefix
-<scratch>` (`<scratch>/node_modules/.bin/pi`; the probe refuses any other)
-and, for a build other than the reference one, `HKN_PI_EXPECTED_VERSION`:
+`HKN_PI_SCRATCH_ROOT` and `HKN_PI_BINARY` naming a scratch install
+([scratch installs](#scratch-installs); the probe refuses any other) and, for
+a build other than the reference one, `HKN_PI_EXPECTED_VERSION`:
 
 ```sh
 node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
@@ -378,8 +415,9 @@ So `session.end` fires on a Windows terminal close from 1.6.1 with reason
 that goes away without a close event (exit 129 per the changelog) was not
 exercised, and neither was a real console window.
 
-Reproduce from the repository root after `pnpm run bundle`, naming each
-`npm install --prefix` directory:
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT` set, naming each `npm install --prefix` directory under
+it ([scratch installs](#scratch-installs)):
 
 ```powershell
 node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix-1.3.0> <prefix-1.8.0>

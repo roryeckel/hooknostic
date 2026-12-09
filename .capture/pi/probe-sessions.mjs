@@ -18,7 +18,10 @@ const { runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } 
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+// A scratch install only, every pi started without inherited PI_* variables
+// and with a disposable home (isolated-pi.mjs).
+const { isolatedPiVersion, scratchPiBinary, withoutPiVariables } = await import("./isolated-pi.mjs");
+const executable = scratchPiBinary();
 const out = resolve(process.env.HKN_PI_SESSION_OUTPUT ?? join(repo, ".capture/pi/captured-sessions", process.platform));
 
 const bash = (command) => ({ kind: "tool", toolName: "bash", arguments: { command } });
@@ -93,8 +96,6 @@ const SESSIONS = {
 const only = process.argv[2];
 if (only !== undefined && !(only in SESSIONS)) throw new Error("Unknown session: " + only);
 mkdirSync(out, { recursive: true });
-// pi reads its agent directory before it answers --version (isolated-pi.mjs).
-const { isolatedPiVersion } = await import("./isolated-pi.mjs");
 const version = await isolatedPiVersion(runProcess, executable, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
@@ -161,7 +162,7 @@ for (const [label, config] of Object.entries(SESSIONS)) {
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
     config.setup?.(project);
     const env = {
-      ...withoutCredentials(),
+      ...withoutPiVariables(withoutCredentials()),
       HOME: root,
       USERPROFILE: root,
       PI_CODING_AGENT_DIR: join(root, "agent"),

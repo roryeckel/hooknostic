@@ -4,8 +4,9 @@
 // started the server (recording-server.mjs), which tools it declared to the
 // model, the tool_call/tool_result payloads its extension hooks saw, and, for
 // HTTP, the headers the loopback MCP endpoint received.
-// Run from the repository root after `pnpm run bundle`, with HKN_PI_BINARY
-// naming a build installed with npm install --prefix <scratch>:
+// Run from the repository root after `pnpm run bundle`, with
+// HKN_PI_SCRATCH_ROOT and HKN_PI_BINARY naming a build installed with npm
+// install --prefix under that root (../pi/isolated-pi.mjs):
 //   node --experimental-strip-types .capture/pi-mcp/probe.mjs [case]
 // Raw results stay in ignored captured/<platform>/. The version check and
 // every session run in disposable homes (../pi/isolated-pi.mjs).
