@@ -1,0 +1,1644 @@
+{
+  "harness": "claude",
+  "version": "2.1.337",
+  "platform": "win32",
+  "probes": {
+    "permission-context-pty": {
+      "allow-context": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "allow"
+            },
+            "additionalContext": "HKN-PR-CONTEXT-fc503642"
+          }
+        },
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "permissionMode": "default",
+        "marker": "hooknostic-original",
+        "agentRequests": [
+          1,
+          2,
+          4
+        ],
+        "deliveredIn": {
+          "permissionRequestContext": [],
+          "permissionRequestDenyMessage": [],
+          "controlUserPromptSubmitContext": [
+            1,
+            2,
+            4
+          ],
+          "controlPreToolUseContext": [
+            2,
+            4
+          ]
+        },
+        "hookErrorOnScreen": false
+      },
+      "context-only": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "additionalContext": "HKN-PR-CONTEXT-54949c5f"
+          }
+        },
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "permissionMode": "default",
+        "nativePromptRendered": true,
+        "marker": "hooknostic-original",
+        "agentRequests": [
+          1,
+          2,
+          4
+        ],
+        "deliveredIn": {
+          "permissionRequestContext": [],
+          "permissionRequestDenyMessage": [],
+          "controlUserPromptSubmitContext": [
+            1,
+            2,
+            4
+          ],
+          "controlPreToolUseContext": [
+            2,
+            4
+          ]
+        },
+        "hookErrorOnScreen": false
+      },
+      "deny-context": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "deny",
+              "message": "HKN-PR-DENY-6cfbf2a4"
+            },
+            "additionalContext": "HKN-PR-CONTEXT-6cfbf2a4"
+          }
+        },
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "permissionMode": "default",
+        "marker": null,
+        "agentRequests": [
+          1,
+          2,
+          4
+        ],
+        "deliveredIn": {
+          "permissionRequestContext": [],
+          "permissionRequestDenyMessage": [
+            2,
+            4
+          ],
+          "controlUserPromptSubmitContext": [
+            1,
+            2,
+            4
+          ],
+          "controlPreToolUseContext": [
+            2,
+            4
+          ]
+        },
+        "hookErrorOnScreen": false
+      }
+    },
+    "permission-headless": {
+      "allow-acceptEdits": {
+        "args": [
+          "--permission-mode",
+          "acceptEdits"
+        ],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "allow"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "acceptEdits",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": "hooknostic-original",
+        "toolResult": "\"(Bash completed with no output)\""
+      },
+      "allow-default": {
+        "args": [
+          "--permission-mode",
+          "default"
+        ],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "allow"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": "hooknostic-original",
+        "toolResult": "\"(Bash completed with no output)\""
+      },
+      "allow-manual": {
+        "args": [
+          "--permission-mode",
+          "manual"
+        ],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "allow"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": "hooknostic-original",
+        "toolResult": "\"(Bash completed with no output)\""
+      },
+      "allow-none": {
+        "args": [],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "allow"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": "hooknostic-original",
+        "toolResult": "\"(Bash completed with no output)\""
+      },
+      "deny-acceptEdits": {
+        "args": [
+          "--permission-mode",
+          "acceptEdits"
+        ],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "deny",
+              "message": "HKN-DENY-b1d80ded"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "acceptEdits",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"HKN-DENY-b1d80ded\"",
+        "denyMessageInRequests": [
+          1
+        ]
+      },
+      "deny-default": {
+        "args": [
+          "--permission-mode",
+          "default"
+        ],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "deny",
+              "message": "HKN-DENY-4adae946"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"HKN-DENY-4adae946\"",
+        "denyMessageInRequests": [
+          1
+        ]
+      },
+      "deny-manual": {
+        "args": [
+          "--permission-mode",
+          "manual"
+        ],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "deny",
+              "message": "HKN-DENY-c13e751e"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"HKN-DENY-c13e751e\"",
+        "denyMessageInRequests": [
+          1
+        ]
+      },
+      "deny-none": {
+        "args": [],
+        "permissionAnswer": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "deny",
+              "message": "HKN-DENY-5fbc3421"
+            }
+          }
+        },
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"HKN-DENY-5fbc3421\"",
+        "denyMessageInRequests": [
+          1
+        ]
+      },
+      "observe-acceptEdits": {
+        "args": [
+          "--permission-mode",
+          "acceptEdits"
+        ],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "acceptEdits",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"This command requires approval\""
+      },
+      "observe-auto": {
+        "args": [
+          "--permission-mode",
+          "auto"
+        ],
+        "permissionAnswer": null,
+        "exit": 1,
+        "preToolUsePermissionMode": "auto",
+        "permissionRequestFired": 0,
+        "marker": null,
+        "toolResult": "\"Auto mode is unavailable: its safety check does not run for this session, so Bash was not run. Other actions that need the check will be denied too, and retrying won't help. Finish what you can without them, then tell the user what is bloc…"
+      },
+      "observe-bypass": {
+        "args": [
+          "--dangerously-skip-permissions"
+        ],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "bypassPermissions",
+        "permissionRequestFired": 0,
+        "marker": "hooknostic-original",
+        "toolResult": "\"(Bash completed with no output)\""
+      },
+      "observe-default": {
+        "args": [
+          "--permission-mode",
+          "default"
+        ],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"This command requires approval\""
+      },
+      "observe-dontAsk": {
+        "args": [
+          "--permission-mode",
+          "dontAsk"
+        ],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "dontAsk",
+        "permissionRequestFired": 0,
+        "marker": null,
+        "toolResult": "\"Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: You *may* attempt to accomplish this action using other tools that might naturally be used to accomplish this goal, e.g. using head instead…"
+      },
+      "observe-manual": {
+        "args": [
+          "--permission-mode",
+          "manual"
+        ],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"This command requires approval\""
+      },
+      "observe-none": {
+        "args": [],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "marker": null,
+        "toolResult": "\"This command requires approval\""
+      }
+    },
+    "monitor": {
+      "discovery": {
+        "firstRequestTools": [
+          "Agent",
+          "Bash",
+          "Edit",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "Skill",
+          "ToolSearch",
+          "Workflow",
+          "DeferredToolPlaceholder",
+          "Write"
+        ],
+        "monitorAdvertisedInRequest": [
+          1
+        ],
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "description": {
+              "description": "Short human-readable description of what you are monitoring (shown in notifications).",
+              "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Kill the monitor after this deadline. Default 300000ms. Deadlines above 600000ms are capped to 600000ms. You are notified at expiry and can re-arm.",
+              "default": 300000,
+              "type": "number",
+              "minimum": 1000,
+              "maximum": 3600000
+            },
+            "command": {
+              "description": "Shell command or script. Each stdout line is an event; exit ends the watch.",
+              "type": "string"
+            },
+            "ws": {
+              "description": "WebSocket to open. Each text frame is an event; binary frames are reported as a placeholder line. Socket close ends the watch. Cannot be combined with command.",
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "protocols": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                  }
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "description",
+            "timeout_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "bash-rewrite-monitor-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-rewritten",
+        "hooks": {
+          "PreToolUse-monitor-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "updatedInput": {
+                    "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-rewritten')\"",
+                    "description": "Playback probe command"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"(Bash completed with no output)\""
+      },
+      "deny-monitor-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PreToolUse-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "permissionDecision": "deny",
+                  "permissionDecisionReason": "monitor denied by probe"
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"PreToolUse:Monitor hook error: monitor denied by probe\""
+      },
+      "deny-no-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PreToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "permissionDecision": "deny",
+                  "permissionDecisionReason": "monitor denied by probe"
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"PreToolUse:Monitor hook error: monitor denied by probe\""
+      },
+      "deny-shell-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PreToolUse-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "permissionDecision": "deny",
+                  "permissionDecisionReason": "monitor denied by probe"
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"PreToolUse:Monitor hook error: monitor denied by probe\""
+      },
+      "observe": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-original",
+        "hooks": {
+          "PreToolUse-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PreToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PostToolUse-shell-matcher": [],
+          "PostToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_response",
+                "tool_use_id",
+                "duration_ms"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_response",
+                "tool_use_id",
+                "duration_ms"
+              ]
+            }
+          ],
+          "PostToolUseFailure-no-matcher": []
+        },
+        "lastToolResult": "\"Monitor started (task bst5aulbl, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "observe-monitor-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-original",
+        "hooks": {
+          "PreToolUse-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PostToolUse-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_response",
+                "tool_use_id",
+                "duration_ms"
+              ]
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task bqqox8qzv, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "permission-allow-shell-matcher": {
+        "mode": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PreToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PermissionRequest-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PermissionRequest",
+                  "decision": {
+                    "behavior": "allow"
+                  }
+                }
+              }
+            }
+          ],
+          "PermissionRequest-no-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ]
+            }
+          ]
+        },
+        "lastToolResult": "\"This command requires approval\""
+      },
+      "permission-deny-monitor-matcher": {
+        "mode": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PermissionRequest-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PermissionRequest",
+                  "decision": {
+                    "behavior": "deny",
+                    "message": "monitor permission denied by probe"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"monitor permission denied by probe\""
+      },
+      "permission-deny-shell-matcher": {
+        "mode": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PermissionRequest-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PermissionRequest",
+                  "decision": {
+                    "behavior": "deny",
+                    "message": "monitor permission denied by probe"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"monitor permission denied by probe\""
+      },
+      "permission-observe": {
+        "mode": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PreToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            }
+          ],
+          "PermissionRequest-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ]
+            }
+          ],
+          "PermissionRequest-no-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ]
+            }
+          ]
+        },
+        "lastToolResult": "\"This command requires approval\""
+      },
+      "permission-observe-monitor-matcher": {
+        "mode": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "marker": null,
+        "hooks": {
+          "PermissionRequest-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "permission_suggestions"
+              ]
+            }
+          ]
+        },
+        "lastToolResult": "\"This command requires approval\""
+      },
+      "rewrite-allow-shell-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-original",
+        "hooks": {
+          "PreToolUse-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "permissionDecision": "allow",
+                  "updatedInput": {
+                    "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-rewritten')\"",
+                    "description": "Playback marker watch"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task bh5o0cayw, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "rewrite-monitor-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-rewritten",
+        "hooks": {
+          "PreToolUse-monitor-matcher": [
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "updatedInput": {
+                    "description": "Playback marker watch",
+                    "timeout_ms": 60000,
+                    "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-rewritten')\""
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task bd21gu63w, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "rewrite-no-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-rewritten",
+        "hooks": {
+          "PreToolUse-no-matcher": [
+            {
+              "tool_name": "ToolSearch",
+              "tool_input_keys": [
+                "query",
+                "max_results"
+              ],
+              "tool_use_id": "toolu_playback_1",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ]
+            },
+            {
+              "tool_name": "Monitor",
+              "tool_input_keys": [
+                "description",
+                "timeout_ms",
+                "command"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "updatedInput": {
+                    "description": "Playback marker watch",
+                    "timeout_ms": 60000,
+                    "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-rewritten')\""
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task by4vln25k, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      },
+      "rewrite-shell-matcher": {
+        "mode": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "marker": "hooknostic-original",
+        "hooks": {
+          "PreToolUse-shell-matcher": [
+            {
+              "tool_name": "Bash",
+              "tool_input_keys": [
+                "command",
+                "description"
+              ],
+              "tool_use_id": "toolu_playback_2",
+              "keys": [
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "prompt_id",
+                "permission_mode",
+                "effort",
+                "hook_event_name",
+                "tool_name",
+                "tool_input",
+                "tool_use_id"
+              ],
+              "emitted": {
+                "hookSpecificOutput": {
+                  "hookEventName": "PreToolUse",
+                  "updatedInput": {
+                    "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-rewritten')\"",
+                    "description": "Playback marker watch"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "lastToolResult": "\"Monitor started (task b7sk2mapf, expires in 1m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive whi…"
+      }
+    },
+    "mcp": {
+      "bypass": {
+        "args": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "PreToolUse": [
+          {
+            "tool_name": "ToolSearch",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_use_id"
+            ]
+          },
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "mcp_server": {
+              "name": "hooknostic_fixture",
+              "source": "dynamic"
+            },
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_use_id",
+              "mcp_server"
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "tool_name": "ToolSearch",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_response",
+              "tool_use_id",
+              "duration_ms"
+            ]
+          },
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "mcp_server": {
+              "name": "hooknostic_fixture",
+              "source": "dynamic"
+            },
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_response",
+              "tool_use_id",
+              "duration_ms",
+              "mcp_server"
+            ]
+          }
+        ],
+        "PermissionRequest": []
+      },
+      "manual": {
+        "args": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "PreToolUse": [
+          {
+            "tool_name": "ToolSearch",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_use_id"
+            ]
+          },
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "mcp_server": {
+              "name": "hooknostic_fixture",
+              "source": "dynamic"
+            },
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_use_id",
+              "mcp_server"
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "tool_name": "ToolSearch",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_response",
+              "tool_use_id",
+              "duration_ms"
+            ]
+          }
+        ],
+        "PermissionRequest": [
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "mcp_server": {
+              "name": "hooknostic_fixture",
+              "source": "dynamic"
+            },
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "permission_suggestions",
+              "mcp_server"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
