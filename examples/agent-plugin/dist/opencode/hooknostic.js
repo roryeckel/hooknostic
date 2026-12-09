@@ -212,8 +212,13 @@ function hook(event, spec) {
 }
 
 // ../../packages/sdk/dist/json.js
-function isPlainObject(value) {
-  const prototype = Object.getPrototypeOf(value);
+var NotJson = class {
+  path;
+  constructor(path) {
+    this.path = path;
+  }
+};
+function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
 function hasToJson(value) {
@@ -225,84 +230,128 @@ function hasToJson(value) {
   }
   return false;
 }
-function dataProperty(value, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function hasIgnoredOwnProperties(value) {
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1)
-      return true;
-    return keys.some((key) => {
+function inspect(current, path) {
+  if (hasToJson(current))
+    throw new NotJson(path);
+  const keys = Reflect.ownKeys(current);
+  if (Array.isArray(current)) {
+    const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
+    if (typeof length !== "number" || keys.length !== length + 1)
+      throw new NotJson(path);
+    for (const key of keys) {
       if (key === "length")
-        return false;
+        continue;
       if (typeof key !== "string")
-        return true;
+        throw new NotJson(path);
       const index = Number(key);
-      return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key;
-    });
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key)
+        throw new NotJson(path);
+    }
+    const children2 = [];
+    for (let index = 0; index < length; index += 1) {
+      const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
+      if (item === void 0)
+        throw new NotJson(`${path}[${index}]`);
+      children2.push([String(index), item.value]);
+    }
+    return { array: true, prototype: null, children: children2 };
   }
-  return Reflect.ownKeys(value).some((key) => {
+  const descriptors = [];
+  for (const key of keys) {
     if (typeof key !== "string")
-      return true;
-    return Object.getOwnPropertyDescriptor(value, key)?.enumerable !== true;
-  });
+      throw new NotJson(path);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor?.enumerable !== true)
+      throw new NotJson(path);
+    descriptors.push([key, descriptor]);
+  }
+  const prototype = Object.getPrototypeOf(current);
+  if (!isPlainPrototype(prototype))
+    throw new NotJson(path);
+  const children = [];
+  for (const [key, descriptor] of descriptors) {
+    const property = dataValue(descriptor);
+    if (property === void 0)
+      throw new NotJson(`${path}.${key}`);
+    children.push([key, property.value]);
+  }
+  return { array: false, prototype, children };
 }
-function findNonJsonPath(value) {
+function walk(value, copy) {
   const ancestors = /* @__PURE__ */ new Set();
   const visit = (current, path) => {
-    try {
-      switch (typeof current) {
-        case "string":
-        case "boolean":
-          return void 0;
-        case "number":
-          return Number.isFinite(current) ? void 0 : path;
-        case "object":
-          break;
-        default:
-          return path;
-      }
-      if (current === null)
-        return void 0;
-      if (ancestors.has(current))
-        return path;
-      if (hasToJson(current))
-        return path;
-      if (hasIgnoredOwnProperties(current))
-        return path;
-      if (Array.isArray(current)) {
-        ancestors.add(current);
-        for (let index = 0; index < current.length; index += 1) {
-          const item = dataProperty(current, String(index));
-          if (item === void 0)
-            return `${path}[${index}]`;
-          const found = visit(item.value, `${path}[${index}]`);
-          if (found !== void 0)
-            return found;
-        }
-        ancestors.delete(current);
-        return void 0;
-      }
-      if (!isPlainObject(current))
-        return path;
-      ancestors.add(current);
-      for (const key of Object.keys(current)) {
-        const property = dataProperty(current, key);
-        if (property === void 0)
-          return `${path}.${key}`;
-        const found = visit(property.value, `${path}.${key}`);
-        if (found !== void 0)
-          return found;
-      }
-      ancestors.delete(current);
-      return void 0;
-    } catch {
-      return path;
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        if (!Number.isFinite(current))
+          throw new NotJson(path);
+        return current;
+      case "object":
+        break;
+      default:
+        throw new NotJson(path);
     }
+    if (current === null)
+      return null;
+    if (ancestors.has(current))
+      throw new NotJson(path);
+    let inspected;
+    try {
+      inspected = inspect(current, path);
+    } catch (error2) {
+      if (error2 instanceof NotJson)
+        throw error2;
+      throw new NotJson(path);
+    }
+    ancestors.add(current);
+    const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
+    let result;
+    if (copy === void 0) {
+      for (const [key, child] of inspected.children)
+        visit(child, childPath(key));
+    } else if (inspected.array) {
+      result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+    } else {
+      const record3 = Object.create(inspected.prototype);
+      for (const [key, child] of inspected.children) {
+        Object.defineProperty(record3, key, {
+          value: visit(child, childPath(key)),
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
+      }
+      result = record3;
+    }
+    ancestors.delete(current);
+    return copy?.freeze === true ? Object.freeze(result) : result;
   };
   return visit(value, "$");
+}
+function findNonJsonPath(value) {
+  try {
+    walk(value, void 0);
+    return void 0;
+  } catch (error2) {
+    if (error2 instanceof NotJson)
+      return error2.path;
+    throw error2;
+  }
+}
+function copyJsonValue(value, options2) {
+  try {
+    return walk(value, options2);
+  } catch (error2) {
+    if (error2 instanceof NotJson) {
+      throw new TypeError(`not a JSON value at ${error2.path}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
+    }
+    throw error2;
+  }
 }
 
 // ../../packages/sdk/dist/plugin.js
@@ -338,7 +387,7 @@ var TOOL_KINDS = [
   "other"
 ];
 var SHELL_DIALECTS = ["posix", "powershell", "cmd"];
-function isPlainObject2(value) {
+function isPlainObject(value) {
   if (typeof value !== "object" || value === null)
     return false;
   const proto = Object.getPrototypeOf(value);
@@ -352,7 +401,7 @@ function shellCodec(shapes, options2) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       const command = input[shape.commandKey];
       if (typeof command !== "string")
@@ -368,7 +417,7 @@ function shellCodec(shapes, options2) {
     },
     encode(nativeName, input, patch) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if (typeof input[shape.commandKey] !== "string")
         return void 0;
@@ -426,7 +475,7 @@ function fileCodec(shapes, options2) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if ("pathKey" in shape) {
         const path = input[shape.pathKey];
@@ -531,7 +580,7 @@ __export(util_exports, {
   hide: () => hide,
   installLazyProp: () => installLazyProp,
   isObject: () => isObject,
-  isPlainObject: () => isPlainObject3,
+  isPlainObject: () => isPlainObject2,
   issue: () => issue,
   joinValues: () => joinValues,
   jsonStringifyReplacer: () => jsonStringifyReplacer,
@@ -773,7 +822,7 @@ var allowsEval = /* @__PURE__ */ cached(() => {
     return false;
   }
 });
-function isPlainObject3(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -790,7 +839,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -979,7 +1028,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -1001,7 +1050,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3225,7 +3274,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -3323,7 +3372,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
-    if (!isPlainObject3(input)) {
+    if (!isPlainObject2(input)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
@@ -7170,51 +7219,6 @@ var hookResultSchema = object({
 // ../../packages/cli/dist/shims/opencode.mjs
 import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
-function copyPayload(value, options2) {
-  const ancestors = /* @__PURE__ */ new Set();
-  const copy = (current, path) => {
-    switch (typeof current) {
-      case "string":
-      case "boolean":
-        return current;
-      case "number":
-        if (!Number.isFinite(current)) throw new Error(`${path} is ${String(current)}, not a finite number`);
-        return current;
-      case "object":
-        break;
-      default:
-        throw new Error(`${path} is ${typeof current}, not a JSON value`);
-    }
-    if (current === null) return null;
-    if (ancestors.has(current)) throw new Error(`${path} refers back to an enclosing value`);
-    ancestors.add(current);
-    let result;
-    if (Array.isArray(current)) {
-      const source = current;
-      const length = source.length;
-      const items = [];
-      for (let index = 0; index < length; index += 1) items.push(copy(source[index], `${path}[${index}]`));
-      result = items;
-    } else {
-      const prototype = Object.getPrototypeOf(current);
-      if (prototype !== Object.prototype && prototype !== null) throw new Error(`${path} is not a plain object`);
-      const source = current;
-      const record3 = Object.create(prototype);
-      for (const key of Object.keys(source)) {
-        Object.defineProperty(record3, key, {
-          value: copy(source[key], `${path}.${key}`),
-          writable: true,
-          enumerable: true,
-          configurable: true
-        });
-      }
-      result = record3;
-    }
-    ancestors.delete(current);
-    return options2.freeze ? Object.freeze(result) : result;
-  };
-  return copy(value, "$");
-}
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {
@@ -7284,7 +7288,7 @@ function truncateNotification(message, limit) {
   return message.slice(0, splitsPair ? limit - 1 : limit);
 }
 function detachPayload(value) {
-  return copyPayload(value, { freeze: true });
+  return copyJsonValue(value, { freeze: true });
 }
 function readOnce(effect) {
   try {

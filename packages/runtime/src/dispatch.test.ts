@@ -1848,28 +1848,35 @@ describe("a replacement payload is read once", () => {
   });
 
   it.each([
-    ["throws when read", () => new Error("no reading this"), "no reading this"],
-    ["describes a string but reads as NaN", () => Number.NaN, "not a finite number"],
-  ])("refuses a payload whose property %s (HN401), and records no rewrite", async (_label, answer, expected) => {
-    // The SDK's JSON-value check reads property descriptors; a Proxy can
-    // describe one value and return another, so the single read checks again.
-    const hostile = new Proxy(
+    ["throws", () => new Error("no reading this")],
+    ["returns NaN", () => Number.NaN],
+    ["returns another command", () => "whoami"],
+  ])("copies a Proxy's rewrite from its descriptors; a get trap that %s is never called", async (_label, answer) => {
+    // The SDK's JSON-value check reads property descriptors, and so does the
+    // single copy, so what is checked is what is copied: a get trap could
+    // answer anything, and is never asked.
+    let gets = 0;
+    const proxy = new Proxy(
       { command: "dir" },
       {
         get(target, key, receiver) {
           if (key !== "command") return Reflect.get(target, key, receiver) as unknown;
+          gets += 1;
           const value = answer();
           if (value instanceof Error) throw value;
           return value;
         },
       },
     );
-    const event = toolBefore({ command: "ls" });
-    const result = await dispatch([rewriter(hostile)], event, OPTIONS);
-    expect(result.errors.map((error) => error.code)).toEqual(["HN401"]);
-    expect(result.errors[0]?.message).toContain(expected);
-    expect(replacedInput(result)).toBeUndefined();
-    expect(event.tool.input).toEqual({ command: "ls" });
+    const seen: unknown[] = [];
+    const result = await dispatch([rewriter(proxy), guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(result.errors).toEqual([]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(gets).toBe(0);
   });
 
   it("keeps every value the SDK accepts as the hook wrote it: -0, a null prototype, an own __proto__ key", async () => {
@@ -1896,5 +1903,51 @@ describe("a replacement payload is read once", () => {
     expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype);
     expect(Object.getOwnPropertyDescriptor(snapshot, "__proto__")?.value).toEqual({ injected: "yes" });
     expect(snapshot["injected"]).toBeUndefined();
+  });
+});
+
+describe("the input an updateShell lowers to is held to the JSON-value rules", () => {
+  // The lowering spreads the tool's input, so nested values reach the single
+  // copy without the SDK's effect check ever seeing them. The copy applies
+  // the same rules to every object it meets, before reading any value.
+  const codec = shellCodec({ Bash: { commandKey: "command" } });
+  let getterRuns = 0;
+  const holed = (): unknown[] => {
+    const list: unknown[] = ["a"];
+    list[2] = "c";
+    Object.setPrototypeOf(list, Object.assign(Object.create(Array.prototype) as object, { 1: "inherited" }));
+    return list;
+  };
+
+  it.each([
+    ["a symbol key", (): unknown => ({ [Symbol("hidden")]: "x", kept: 1 })],
+    ["an extra array property", (): unknown => Object.assign(["x"], { extra: "y" })],
+    ["a hole an inherited element would fill", holed],
+    [
+      "an accessor",
+      (): unknown => ({
+        get sneaky() {
+          getterRuns += 1;
+          return "x";
+        },
+      }),
+    ],
+  ])("refuses a tool input holding %s (HN401) without reading it", async (_label, make) => {
+    const original = { command: "npm install", meta: make() };
+    const event = toolBefore(original);
+    event.tool.shell = codec.classify("Bash", event.tool.input)!;
+    const rewriter = hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return updateShell({ command: "pnpm install" });
+      },
+    });
+    const result = await dispatch([rewriter], event, { ...OPTIONS, shellCodec: codec });
+    expect(result.errors.map((error) => error.code)).toEqual(["HN401"]);
+    expect(result.errors[0]?.message).toContain("not a JSON value at $.meta");
+    expect(replacedInput(result)).toBeUndefined();
+    expect(event.tool.input).toBe(original);
+    expect(getterRuns).toBe(0);
   });
 });
