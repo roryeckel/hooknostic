@@ -8,6 +8,9 @@ import { describe, expect, it } from "vitest";
 
 import { ALL_CAPABILITY_IDS } from "../packages/sdk/src/capabilities.js";
 import { ALL_EVENT_FIELD_IDS } from "../packages/sdk/src/fields.js";
+import { assertCapabilityEvidence } from "../packages/testkit/src/capability-evidence.js";
+import { makeFakeAdapter } from "../packages/testkit/src/fake-adapter.js";
+import { isPlaybackArtifact } from "../packages/testkit/src/playback-records.js";
 import { SCENARIOS } from "../packages/testkit/src/scenarios.js";
 import {
   auditCapabilityEvidence,
@@ -272,6 +275,7 @@ describe("the capability evidence audit", () => {
         "tool.before.block": { level: "exact", evidence: [{ record: "probe-1" }] },
         "tool.before.requestApproval": { level: "exact", evidence: [{ record: "probe-2" }] },
         "tool.before.context.add": { level: "exact", evidence: [{ record: "playback-1" }] },
+        "tool.after.context.add": { level: "exact", evidence: [{ record: "suite-1" }] },
         "tool.before.input.replace": { level: "exact", evidence: [{ record: "twice" }] },
         "permission.request.block": { level: "exact", evidence: [{ scenario: "permission" }] },
       },
@@ -281,6 +285,7 @@ describe("the capability evidence audit", () => {
         record("1.0.0", "doc-derived", ".capture/alpha-probe"),
         { ...record("2.0.0", "live-probe", ".capture/alpha-probe"), id: "probe-2" },
         { ...record("1.0.0", "live-probe", ".capture/harness-playback"), id: "playback-1" },
+        { ...record("1.0.0", "live-probe", "packages/cli/test/harness-playback.test.ts"), id: "suite-1" },
         { ...record("1.0.0", "live-probe", ".capture/alpha-probe"), id: "twice" },
         { ...record("1.0.0", "live-probe", ".capture/alpha-other"), id: "twice" },
       ],
@@ -297,9 +302,12 @@ describe("the capability evidence audit", () => {
     expect(row("alpha", "tool.before.requestApproval").declared).toEqual([
       expect.objectContaining({ counts: false, problem: "2.0.0 is outside >=1 <2" }),
     ]);
-    expect(row("alpha", "tool.before.context.add").declared).toEqual([
-      expect.objectContaining({ counts: false, problem: expect.stringContaining("cited by its scenario") }),
-    ]);
+    // The rolling record and a playback suite file alike.
+    for (const cell of ["tool.before.context.add", "tool.after.context.add"]) {
+      expect(row("alpha", cell).declared, cell).toEqual([
+        expect.objectContaining({ counts: false, problem: expect.stringContaining("cited by its scenario") }),
+      ]);
+    }
     expect(row("alpha", "tool.before.input.replace").declared).toEqual([
       expect.objectContaining({ counts: false, problem: "2 records share that id" }),
     ]);
@@ -399,6 +407,46 @@ describe("the capability evidence audit", () => {
       confidence: "observed",
     });
     expect(report.summary.capabilities.documented).toBe(1);
+  });
+});
+
+describe("playback records", () => {
+  it("are refused alike by the contract and the audit: the rolling capture and both suite files", () => {
+    const playback = [
+      ".capture/harness-playback",
+      "packages/cli/test/harness-playback.test.ts",
+      "packages/cli/test/opencode-v2-playback.test.ts",
+    ];
+    for (const artifact of [...playback, ".capture/claude-output"]) {
+      const records = [
+        { id: "cited", version: "1.0.0", date: "2026-12-09", method: "live-probe", artifact, what: "a" },
+      ];
+      const matrix = { "tool.before.block": { level: "exact", evidence: [{ record: "cited" }] } };
+      const adapter = makeFakeAdapter({
+        id: "alpha",
+        profiles: [{ range: ">=1 <2", matrix, source: { date: "2026-12-09", validatedOn: records } }],
+      });
+      let contract = "accepted";
+      try {
+        assertCapabilityEvidence(adapter, { fixturesDir: ROOT, repositoryRoot: ROOT, scenarios: [] });
+      } catch (error) {
+        contract = /cited by its scenario/.test(String(error)) ? "playback" : String(error);
+      }
+      const [cited] = audit({ matrix, records, scenarios: [], assertions: {} }).row(
+        "alpha",
+        "tool.before.block",
+      ).declared;
+      const audited = cited.counts
+        ? "accepted"
+        : /cited by its scenario/.test(cited.problem)
+          ? "playback"
+          : cited.problem;
+      expect(audited, artifact).toBe(contract);
+      expect(contract, artifact).toBe(playback.includes(artifact) ? "playback" : "accepted");
+    }
+    // The suites the drive table reads are the ones the rule names.
+    expect(isPlaybackArtifact(SCENARIO_SUITE)).toBe(true);
+    expect(isPlaybackArtifact(OPENCODE_V2_SUITE)).toBe(true);
   });
 });
 

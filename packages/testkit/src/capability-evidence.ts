@@ -7,6 +7,7 @@ import type { CapabilityEntry, CapabilityProfile, HarnessAdapter } from "@hookno
 import { rangeCoversVersion } from "@hooknostic/core";
 import { type EventFieldId, fieldEvent } from "@hooknostic/sdk";
 
+import { isPlaybackArtifact } from "./playback-records.js";
 import { type ScenarioDefinition, SCENARIOS } from "./scenarios.js";
 
 export interface CapabilityEvidenceOptions {
@@ -21,15 +22,6 @@ export interface CapabilityEvidenceOptions {
   /** The scenario registry to resolve against. Defaults to the shipped one. */
   scenarios?: readonly ScenarioDefinition[];
 }
-
-/**
- * The capture directory of the playback suites. Its records are cited by
- * scenario: the rolling one is rewritten by automation (ADR-0009), and a
- * scenario names what was driven where a record names only a session.
- */
-const PLAYBACK_CAPTURE = ".capture/harness-playback";
-
-const normalizeArtifact = (artifact: string) => artifact.replace(/\\/g, "/").replace(/\/+$/, "");
 
 /** Every profile the adapter declares, once each: not only the one a range resolves. */
 function declaredProfiles(adapter: Pick<HarnessAdapter, "id" | "supportedHarnessVersions" | "capabilities">) {
@@ -54,8 +46,9 @@ function artifactExists(artifact: string, options: CapabilityEvidenceOptions): b
  *
  * - Record ids are unique within each profile.
  * - A record reference names exactly one record of the same profile by `id`.
- *   That record is not a playback record (cite the scenario), its artifact
- *   exists, and its version is inside the profile's range.
+ *   That record is not a playback record (`isPlaybackArtifact`, the audit's
+ *   rule too: cite the scenario), its artifact exists, and its version is
+ *   inside the profile's range.
  * - A scenario reference names a registry scenario that is not declared
  *   inconclusive for this harness. It covers the cell; for an event field,
  *   which no scenario lists, it covers the field's event's observe cell.
@@ -100,9 +93,9 @@ export function assertCapabilityEvidence(
         const record = records[0]!;
         expect(record.artifact, `${label}: the record names no artifact`).toBeDefined();
         expect(
-          normalizeArtifact(record.artifact!),
-          `${label}: a playback record is cited by its scenario, not directly`,
-        ).not.toBe(PLAYBACK_CAPTURE);
+          isPlaybackArtifact(record.artifact!),
+          `${label}: a playback record is cited by its scenario, not directly (${record.artifact})`,
+        ).toBe(false);
         expect(rangeCoversVersion(profile.range, record.version), `${label}: outside ${profile.range}`).toBe(true);
         expect(artifactExists(record.artifact!, options), `${label}: the artifact does not exist`).toBe(true);
       }

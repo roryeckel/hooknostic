@@ -40,6 +40,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import semver from "semver";
 
+// The contract's own rule for which records are playback records, imported by
+// path: it imports nothing, so Node's type stripping loads it without the hook.
+import { isPlaybackArtifact } from "../packages/testkit/src/playback-records.ts";
 import {
   OPENCODE_V2_ASSERTIONS,
   OPENCODE_V2_SUITE,
@@ -62,9 +65,6 @@ export const BY_EFFECT = new Set(["captured", "live-probe"]);
  * infer behaviour, so they leave a rating unverified.
  */
 export const DOCUMENTING = new Set(["doc-derived", "router-log"]);
-
-/** Artifacts that are the playback suites: what they evidence is read from the drives. */
-const PLAYBACK_ARTIFACTS = new Set([SCENARIO_SUITE, OPENCODE_V2_SUITE, ".capture/harness-playback"]);
 
 /** What a reader of the report needs to know about how it was reached. */
 export const CAVEATS = [
@@ -219,7 +219,8 @@ export function recordLinks({ family, profile, id, kind, inputs }) {
   const fieldPath = kind === "field" && event !== undefined ? id.slice(event.length + 1) : undefined;
   for (const record of profile.source.validatedOn) {
     const artifact = record.artifact === undefined ? null : normalizeArtifact(record.artifact);
-    if (artifact !== null && PLAYBACK_ARTIFACTS.has(artifact)) continue;
+    // What a playback record evidences is read from the drives.
+    if (artifact !== null && isPlaybackArtifact(artifact)) continue;
     const named =
       record.what.includes(id) ||
       (artifact !== null && harnessSpecific(artifact, family.adapterId) && inputs.artifacts.names(artifact).has(id));
@@ -270,7 +271,7 @@ export function declaredEvidence({ family, profile, id, entry, inputs }) {
       };
     const [record] = records;
     if (record.artifact === undefined) return { reference, counts: false, problem: "the record names no artifact" };
-    if (PLAYBACK_ARTIFACTS.has(normalizeArtifact(record.artifact)))
+    if (isPlaybackArtifact(record.artifact))
       return { reference, counts: false, problem: "a playback record is cited by its scenario, not directly" };
     if (!inputs.artifacts.exists(record.artifact))
       return { reference, counts: false, problem: "the artifact does not exist" };

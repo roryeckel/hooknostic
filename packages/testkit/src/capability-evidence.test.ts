@@ -55,6 +55,7 @@ function adapterRating(
     record("1.0.0", { method: "doc-derived", what: "the same session's notes" }),
     record("1.1.0", { id: "missing-1.1", artifact: ".capture/missing" }),
     record("1.2.0", { id: "playback-1.2", artifact: ".capture/harness-playback/" }),
+    record("1.3.0", { id: "suite-1.3", artifact: "packages/cli/test/harness-playback.test.ts" }),
   ],
 ) {
   const first: CapabilityProfile = {
@@ -103,6 +104,10 @@ describe("assertCapabilityEvidence", () => {
   it("refuses a playback record: the rolling one is rewritten, so playback is cited by scenario", () => {
     expect(check({ level: "exact", evidence: [{ record: "playback-1.2" }] })).toThrow(
       /a playback record is cited by its scenario/,
+    );
+    // A record naming a playback suite file is one too, as the audit holds.
+    expect(check({ level: "exact", evidence: [{ record: "suite-1.3" }] })).toThrow(
+      /a playback record is cited by its scenario.*harness-playback\.test\.ts/,
     );
   });
 
