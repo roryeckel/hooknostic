@@ -13,7 +13,7 @@ const PLAYBACK = "packages/cli/test/harness-playback.test.ts";
  * progress and surface-probe-pty.mjs progress; the stop-notify playback watch).
  */
 const PROGRESS_NOTICE =
-  'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext) and agentStop (decision block, on 1.0.101 too, Windows and Linux) (.capture/copilot/README.md).';
+  'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext), and on agentStop and subagentStop (decision block, on 1.0.101 too, Windows and Linux) (.capture/copilot/README.md).';
 
 /** The stop-notify playback watch, as it ran on each build. */
 function stopNoticeWatch(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
@@ -22,7 +22,7 @@ function stopNoticeWatch(version: string): AgentPluginProjectionProfile["source"
     date: "2026-12-08",
     method: "live-probe",
     artifact: PLAYBACK,
-    what: 'Stop-notify watch over the loopback model, headless on Windows and in a Debian container: agentStop entries in the generated exec form, one printing two {"type":"progress"} lines then decision block and one answering systemMessage, showed neither in -p stdout or stderr, and that block forced no turn; the same block alone forced another turn carrying its reason to the model.',
+    what: 'Stop-notify watch over the loopback model, headless on Windows and in a Debian container: agentStop entries, and subagentStop entries around an explore subagent, in the generated exec form, one printing two {"type":"progress"} lines then decision block and one answering systemMessage, showed neither in -p stdout or stderr or a model request, and that block forced no turn; the same block alone forced another turn carrying its reason to the model. agentStop also fired when the subagent finished, and a block there did not keep it going.',
   };
 }
 

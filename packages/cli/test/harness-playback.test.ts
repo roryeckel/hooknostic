@@ -4199,31 +4199,39 @@ process.stdout.write(lines.map((line) => JSON.stringify(line) + "\\n").join(""))
 `;
 
 /**
- * Copilot's stop-notify inverted watch (ADR-0010 §4). The generated hook drops
- * a notify effect, because the cell is unsupported, so its marker cannot show
- * drift. Native agentStop entries, in the `exec` form Hooknostic generates,
- * carry markers of their own:
+ * Copilot's stop-notify inverted watch (ADR-0010 §4), for both cells the
+ * scenario covers: agentStop (turn.stop.notify) and subagentStop
+ * (agent.stop.notify). The generated hook drops a notify effect, because the
+ * cells are unsupported, so its marker cannot show drift. Native entries in
+ * the `exec` form Hooknostic generates carry markers of their own, and each
+ * event gets a pair of sessions:
  *
- * - `progress` prints a kept and a temporary `{"type":"progress"}` line, the
- *   hooks reference's user-only channel, then a stop block. 1.0.123 showed such
- *   lines nowhere from an exec entry and dropped sessionStart's answer after
- *   them (.capture/copilot/README.md, Hook progress lines); this block shows
- *   whether agentStop's answer is dropped too.
- * - `system` answers with a systemMessage, which 1.0.101 showed nowhere.
- * - `reply`, in a second session, is the reply-only control: the same stop
- *   block alone, which must force the extra turn turn.stop.prevent rates and
- *   carry its reason to the model.
+ * - The watch session's `progress` entry prints a kept and a temporary
+ *   `{"type":"progress"}` line, the hooks reference's user-only channel, then
+ *   a stop block. 1.0.123 showed such lines nowhere from an exec entry and
+ *   dropped sessionStart's answer after them (.capture/copilot/README.md, Hook
+ *   progress lines); the block shows whether the stop's answer is dropped too.
+ *   Its `system` entry answers with a systemMessage, which 1.0.101 showed
+ *   nowhere.
+ * - The control session has the same entries without the progress lines: the
+ *   block alone and the same systemMessage sibling, so the progress lines are
+ *   the only difference. Its block must take effect, as turn.stop.prevent and
+ *   agent.stop.prevent rate it: one more turn, carrying its reason.
  *
- * Observed on 1.0.101 and 1.0.123, on Windows and in a Debian container, when
- * this watch was written. A headless drive sees stdout and stderr only; the
- * TUI half is the capture probe's (`surface-probe-pty.mjs progress`).
+ * The subagentStop pair runs an explore subagent through `task`, and registers
+ * no agentStop entry: Copilot also fires agentStop when the subagent finishes
+ * (carrying agentId, agentType and parentAgentId), and a block there did not
+ * keep the subagent going, so an agentStop entry in that session would spend
+ * its one block on the subagent. No notice may reach headless output or a
+ * model request. A headless drive sees stdout and stderr only; the TUI half is
+ * the capture probe's (`surface-probe-pty.mjs progress`).
  */
 async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlaybackArtifact>>, dir: string) {
   const nonce = Math.random().toString(36).slice(2, 10);
   const marker = (name: string) => `hkn-stop-watch-${nonce}-${name}`;
   const hook = join(dir, "stop-watch-hook.mjs");
   await writeFile(hook, COPILOT_STOP_WATCH_HOOK);
-  const session = async (name: string, specs: Record<string, unknown[]>) => {
+  const session = async (name: string, event: string, specs: Record<string, unknown[]>, subagent: boolean) => {
     const project = join(dir, name);
     const log = join(dir, `${name}.log`);
     const specPath = join(dir, `${name}.specs.json`);
@@ -4237,7 +4245,7 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
     }));
     await writeFile(
       join(project, ".github", "hooks", "stop-watch.json"),
-      JSON.stringify({ version: 1, hooks: { agentStop: entries } }),
+      JSON.stringify({ version: 1, hooks: { [event]: entries } }),
     );
     execSync("git init -q", { cwd: project });
     let output = "";
@@ -4246,6 +4254,8 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
     await runInstalledHarness(build, "rewrite", {
       harnessCwd: project,
       effects: ["notify"],
+      // As the agent-subagent drive: the parent runs an explore subagent.
+      ...(subagent ? { script: [{ kind: "tool", toolName: "task" }, { kind: "text" }] as const } : {}),
       capture: (raw) => {
         output = raw.stdout + raw.stderr;
       },
@@ -4262,38 +4272,72 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
   };
 
   const block = (reason: string) => ({ decision: "block", reason });
-  const watch = await session("watch", {
-    progress: [
-      { type: "progress", message: marker("progress-keep") },
-      { type: "progress", message: marker("progress-temp"), temporary: true },
-      block(marker("after-progress")),
-    ],
-    system: [{ systemMessage: marker("system") }],
-  });
-  expect(await traceEvents(build.tracePath)).toContain("turn.stop");
-  expect(new Set(watch.fired), "the watch's agentStop entries did not run").toEqual(new Set(["progress", "system"]));
-  for (const name of ["progress-keep", "progress-temp", "system"]) {
+  for (const [event, cell, subagent] of [
+    ["agentStop", "turn.stop.notify", false],
+    ["subagentStop", "agent.stop.notify", true],
+  ] as const) {
+    const watch = await session(
+      `${event}-watch`,
+      event,
+      {
+        progress: [
+          { type: "progress", message: marker(`${event}-progress-keep`) },
+          { type: "progress", message: marker(`${event}-progress-temp`), temporary: true },
+          block(marker(`${event}-after-progress`)),
+        ],
+        system: [{ systemMessage: marker(`${event}-system`) }],
+      },
+      subagent,
+    );
+    const control = await session(
+      `${event}-control`,
+      event,
+      {
+        reply: [block(marker(`${event}-reply-only`))],
+        system: [{ systemMessage: marker(`${event}-system`) }],
+      },
+      subagent,
+    );
+    expect(watch.fired, `the watch's ${event} entries did not run`).toEqual(
+      expect.arrayContaining(["progress", "system"]),
+    );
+    expect(control.fired, `the control's ${event} entries did not run`).toEqual(
+      expect.arrayContaining(["reply", "system"]),
+    );
+    for (const [label, run] of [
+      ["watch", watch],
+      ["control", control],
+    ] as const) {
+      for (const name of [`${event}-progress-keep`, `${event}-progress-temp`, `${event}-system`]) {
+        expect(
+          run.output,
+          `${cell} is rated unsupported but a native ${name} notice reached the ${label} session's headless ` +
+            `output; revisit the cell with fresh evidence: ${JSON.stringify(run.output.slice(0, 2000))}`,
+        ).not.toContain(marker(name));
+        expect(
+          run.contents.filter((text) => text.includes(marker(name))),
+          `a native ${name} notice reached a model request in the ${label} session`,
+        ).toEqual([]);
+      }
+      expect(run.output, "the generated hook's dropped notify marker surfaced").not.toContain(
+        "hooknostic-notify-marker",
+      );
+    }
+    // The answer after the progress lines is lost, and the same answer alone
+    // takes effect: the progress lines are the difference.
     expect(
-      watch.output,
-      `turn.stop.notify is rated unsupported but a native ${name} notice reached headless output; ` +
-        `revisit the cell with fresh evidence: ${JSON.stringify(watch.output.slice(0, 2000))}`,
-    ).not.toContain(marker(name));
+      watch.contents.filter((text) => text.includes(marker(`${event}-after-progress`))),
+      `the ${event} stop block after progress lines reached the model`,
+    ).toEqual([]);
+    expect(
+      control.contents.some((text) => text.includes(marker(`${event}-reply-only`))),
+      `the reply-only ${event} stop block's reason did not reach the model`,
+    ).toBe(true);
+    expect(control.turns - watch.turns, `turns the reply-only ${event} block forced beyond the watch session's`).toBe(
+      1,
+    );
   }
-  expect(watch.output, "the generated hook's dropped notify marker surfaced").not.toContain("hooknostic-notify-marker");
-  // The answer after the progress lines is lost: its block forces no turn.
-  expect(
-    watch.contents.filter((text) => text.includes(marker("after-progress"))),
-    "the stop block after progress lines reached the model",
-  ).toEqual([]);
-  expect(watch.turns, "the stop block after progress lines forced another turn").toBe(2);
-
-  const control = await session("control", { reply: [block(marker("reply-only"))] });
-  expect(control.fired, "the control's agentStop entry did not run").toContain("reply");
-  expect(control.turns, "the reply-only stop block forced no extra turn").toBeGreaterThanOrEqual(3);
-  expect(
-    control.contents.some((text) => text.includes(marker("reply-only"))),
-    "the reply-only stop block's reason did not reach the model",
-  ).toBe(true);
+  expect(await traceEvents(build.tracePath)).toEqual(expect.arrayContaining(["turn.stop", "agent.stop"]));
 }
 
 scenarioDrive(
