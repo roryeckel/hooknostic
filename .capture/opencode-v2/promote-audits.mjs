@@ -112,6 +112,48 @@ if (process.argv[2] === "alias") {
   }
   process.exit(0);
 }
+// `promote-audits.mjs decline <version>=<root> ...`: `decline` and
+// `decline-reply` drives (README, "Permission decline and siblings"), named
+// by build and given oldest first. Each becomes `decline/<effect>-<version>.json`:
+// what decline-audit.mjs recorded per scenario, without its raw rows. The
+// decode cases: the first build's declined execution that ends with reason
+// `user`, and the newest build's call the hook's deny failed.
+if (process.argv[2] === "decline") {
+  await mkdir(new URL("decline/", destination), { recursive: true });
+  const cases = {};
+  for (const argument of process.argv.slice(3)) {
+    const [version, root] = [argument.slice(0, argument.indexOf("=")), argument.slice(argument.indexOf("=") + 1)];
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`${argument}: name each drive as <version>=<root>`);
+    const { outcomes } = JSON.parse(redact(await readFile(join(root, "decline.json"), "utf8")));
+    const reply = outcomes[0].reply;
+    // Reduced to what the claims read: bus events keep their type, call id,
+    // error and inbox text; terminals, evaluations and tool hooks stay whole.
+    const reduce = ({ records, pending, toolEvents, inbox, ...rest }) => ({
+      ...rest,
+      ...(pending ? { pending: { id: pending.id, action: pending.action, source: pending.source } } : {}),
+      toolEvents: toolEvents.map((e) => ({ type: e.type, id: e.data.id, ...(e.data.error ? { error: e.data.error } : {}) })),
+      inbox: inbox.map((e) => ({ type: e.type, ...(e.data?.item ? { item: { type: e.data.item.type, text: e.data.item.payload?.text } } : {}) })),
+    });
+    await write(`decline/${reply ? "decline-reply" : "decline"}-${version}.json`, outcomes.map(reduce));
+    const single = outcomes.find((outcome) => outcome.scenario === "single");
+    const row = (predicate) => single.records.find(predicate);
+    if (reply) {
+      const stop = row((r) => r.hook === "event" && r.event.type === "session.execution.interrupted");
+      if (stop?.event.data.reason === "user") cases["execution-interrupted-decline"] ??= stop;
+    } else {
+      const denied = row((r) => r.hook === "execute.after" && r.event.status === "error");
+      if (denied) cases["tool-shell-denied-after"] = denied;
+    }
+  }
+  for (const name of ["execution-interrupted-decline", "tool-shell-denied-after"]) {
+    const input = cases[name];
+    if (input === undefined) throw new Error(`no drive shows ${name}`);
+    const { raw, ...canonical } = decodeOpenCodeV2(input, { targetId: "opencode", harnessVersion: opencodeV2Harness.referenceVersion });
+    await write(`${name}.input.json`, input);
+    await write(`${name}.canonical.json`, canonical);
+  }
+  process.exit(0);
+}
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two
 // `subagent` drives, the first on a build that runs the child in the
 // foreground (the reference build), the second on one that runs it in the

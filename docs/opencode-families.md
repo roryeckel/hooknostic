@@ -32,7 +32,12 @@ coverage and output conversion are explicitly approximate; inspect shows the
 details. The first server-created session can precede plugin setup; session-start
 observation is approximate for this reason. Permission evaluation lacks tool
 identity/input: use `raw` for its action/resources, or `tool.before` for tool
-guards. Only pending ask decisions are intercepted. Stop prevention and
+guards. Only pending ask decisions are intercepted. A `permission.request` block
+fails only that call, as a `tool.error`: the turn goes on, succeeds, and can
+still be prevented. A user's decline of the same prompt ends the turn as
+interrupted instead, and from 2.4.5 also stops the step's other tool calls,
+which then report neither `tool.after` nor `tool.error`
+([capture](../.capture/opencode-v2/README.md)). Stop prevention and
 notification are approximate: both are admitted with `session.synthetic` after a
 succeeded execution of a top-level session, prevention with `resume` and a
 notice without it, and both become user-role messages the model reads. A notice

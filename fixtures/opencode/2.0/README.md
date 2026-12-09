@@ -239,3 +239,19 @@ repair".
 The sequences are unmapped bus events beside the hooks, kept in a
 subdirectory and not named `*.input.json`. As elsewhere in this directory, the
 canonical `harness.version` is the adapter's reference build.
+
+## Permission decline and siblings (Windows, 2026-12-08)
+
+Captured with `drive.mjs decline` and `decline-reply` over `serve`, against
+native scratch installs of 2.0.17, 2.4.4, 2.4.5 and 2.4.6, isolated state and
+the loopback model; the model's calls, the session permission rules and the
+user's reject were scripted. Promoted with
+`promote-audits.mjs decline <version>=<root> ...`, which redacts as above.
+Procedure: `.capture/opencode-v2`, "Permission decline and siblings".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| decline/decline-&lt;version&gt;.json | captured, reduced, + constructed labels | Per scenario (`single`, `siblings`): the execution terminals, `evaluate` payloads and tool hooks whole; bus tool and inbox events reduced to type, call id, error and inbox text; the generated hooks' trace; marker files. The hook's `permission.request` block denies the ask |
+| decline/decline-reply-&lt;version&gt;.json | captured, reduced, + constructed labels | The same with the user rejecting the ask through the API |
+| execution-interrupted-decline | captured | 2.4.5: the declined execution's `session.execution.interrupted`, now with `reason: "user"` (`shutdown` through 2.4.4) |
+| tool-shell-denied-after | captured | 2.4.6: `execute.after` for the call the hook's block denied, a Tool.Error wrapping `Permission.BlockedError` with the hook's message |

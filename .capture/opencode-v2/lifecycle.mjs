@@ -20,7 +20,7 @@ export async function driveLifecycle({ executable, root, project, env, model, re
   const start = () => {
     server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
       cwd: project,
-      env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" },
+      env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "decline" ? "permission-deny,prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "decline-reply" ? "prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -57,7 +57,13 @@ export async function driveLifecycle({ executable, root, project, env, model, re
           "x-opencode-directory": encodeURIComponent(project),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15000),
+        // A loaded machine can take longer to set plugins up at the first
+        // prompt; HKN_API_TIMEOUT_MS raises the bound for a local capture.
+        signal: AbortSignal.timeout(Number(process.env.HKN_API_TIMEOUT_MS ?? 15000)),
+      }).catch((error) => {
+        // Name the route and keep the server's own output: a bare
+        // TimeoutError says neither which call stalled nor why.
+        throw new Error(`${body === undefined ? "GET" : "POST"} /api${path}: ${error}\n${(stdout + stderr).slice(-3000)}`);
       });
       if (!result.ok) throw new Error(path + " " + result.status + " " + (await result.text()));
       return result.status === 204 ? undefined : result.json();
@@ -66,6 +72,13 @@ export async function driveLifecycle({ executable, root, project, env, model, re
       const { auditSessions } = await import("./session-audit.mjs");
       const outcomes = await auditSessions({ api, wait, records, model, project, denied: env.HKN_PROBE_EFFECT !== "sessions" });
       await writeFile(join(root, "sessions.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
+    if (env.HKN_PROBE_EFFECT === "decline" || env.HKN_PROBE_EFFECT === "decline-reply") {
+      const outcomes = await (await import("./decline-audit.mjs")).auditDecline({
+        api, wait, records, model, project, root, reply: env.HKN_PROBE_EFFECT === "decline-reply",
+      });
+      await writeFile(join(root, "decline.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "stop") {
