@@ -10,11 +10,17 @@
 //   (packages/cli/test/mcp-legacy-http.mjs). At a supported version, or with
 //   no header, it serves initialize, ping, tools/list and tools/call, and
 //   answers any other method with JSON-RPC error -32601 in a 200 response.
-// - "modern": MCP 2026-07-28, with no handshake. It answers `server/discover`
-//   with a DiscoverResult, and tools/list and tools/call with `resultType`
-//   (tools/list is also cacheable: `ttlMs`, `cacheScope`). An unimplemented
-//   method, ping included, is 404 with -32601, and `initialize` is 400 with
-//   UnsupportedProtocolVersion naming the version it supports.
+// - "modern": MCP 2026-07-28, with no handshake. It validates each request as
+//   the 2026-07-28 binding's Server Validation requires: a missing or
+//   mismatched MCP-Protocol-Version, Mcp-Method or Mcp-Name is 400
+//   HeaderMismatch (-32020), and a request without the required `_meta`
+//   fields is 400 Invalid params (-32602). An unsupported version is 400
+//   UnsupportedProtocolVersion (-32022) naming the one it supports. It
+//   answers `server/discover` with a DiscoverResult, and tools/list and
+//   tools/call with `resultType` (tools/list is also cacheable: `ttlMs`,
+//   `cacheScope`). An unimplemented method, ping and initialize included, is
+//   404 with -32601. A legacy client's headerless initialize therefore fails
+//   header validation, and the error names the version it supports.
 // `/sse` is a legacy HTTP+SSE server in both eras; `/messages` is its POST
 // endpoint.
 import { createServer } from "node:http";
@@ -26,6 +32,10 @@ const TOOL = { name: "hooknostic_echo", description: "Echo the remote fixture se
 const OUTPUT = [{ type: "text", text: "hooknostic-remote-output" }];
 const METHOD_NOT_FOUND = { code: -32601, message: "Method not found" };
 const MODERN_VERSIONS = ["2026-07-28"];
+const PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+/** The body field each method's Mcp-Name header mirrors (Standard Request Headers). */
+const NAMED = { "tools/call": "name", "prompts/get": "name", "resources/read": "uri" };
 
 /** [status, the answer's result or error] for a legacy server, at a version it supports. */
 function legacy(body) {
@@ -38,16 +48,46 @@ function legacy(body) {
   return [200, { error: METHOD_NOT_FOUND }];
 }
 
+/** A header value as sent, or decoded from its Base64 sentinel form (Value Encoding). */
+function decodeHeader(value) {
+  const encoded = /^=\?base64\?(.*)\?=$/.exec(value);
+  return encoded === null ? value : Buffer.from(encoded[1], "base64").toString("utf8");
+}
+
+/** Why a 2026-07-28 request is refused before dispatch, as [status, error], or undefined. */
+function modernRefusal(headers, body) {
+  const mismatch = message => [400, { code: -32020, message: `Header mismatch: ${message}` }];
+  const version = headers["mcp-protocol-version"];
+  const method = headers["mcp-method"];
+  const name = headers["mcp-name"];
+  const nameField = NAMED[body.method];
+  if (version === undefined) return mismatch(`the MCP-Protocol-Version header is missing; this server supports ${MODERN_VERSIONS.join(", ")}`);
+  if (method === undefined) return mismatch("the Mcp-Method header is missing");
+  if (nameField !== undefined && name === undefined) return mismatch("the Mcp-Name header is missing");
+  const meta = body.params?._meta;
+  if (typeof meta?.[PROTOCOL_VERSION] !== "string" || typeof meta[CLIENT_CAPABILITIES] !== "object" || meta[CLIENT_CAPABILITIES] === null) {
+    return [400, { code: -32602, message: `Invalid params: _meta must carry ${PROTOCOL_VERSION} and ${CLIENT_CAPABILITIES}` }];
+  }
+  if (version !== meta[PROTOCOL_VERSION]) return mismatch(`MCP-Protocol-Version header value '${version}' does not match body value '${meta[PROTOCOL_VERSION]}'`);
+  if (method !== body.method) return mismatch(`Mcp-Method header value '${method}' does not match body value '${body.method}'`);
+  if (nameField !== undefined && decodeHeader(name) !== body.params?.[nameField]) {
+    return mismatch(`Mcp-Name header value '${name}' does not match body value '${body.params?.[nameField]}'`);
+  }
+  if (!MODERN_VERSIONS.includes(version)) {
+    return [400, { code: -32022, message: "Unsupported protocol version", data: { supported: MODERN_VERSIONS, requested: version } }];
+  }
+  return undefined;
+}
+
 /** [status, the answer's result or error] for a 2026-07-28 server. */
-function modern(body) {
+function modern(headers, body) {
+  const refusal = modernRefusal(headers, body);
+  if (refusal !== undefined) return [refusal[0], { error: refusal[1] }];
   const complete = fields => ({ resultType: "complete", ...fields, _meta: { "io.modelcontextprotocol/serverInfo": SERVER_INFO } });
   const cacheable = { ttlMs: 0, cacheScope: "private" };
   if (body.method === "server/discover") return [200, { result: complete({ supportedVersions: MODERN_VERSIONS, capabilities: { tools: {} }, ...cacheable }) }];
   if (body.method === "tools/list") return [200, { result: complete({ tools: [TOOL], ...cacheable }) }];
   if (body.method === "tools/call") return [200, { result: complete({ content: OUTPUT }) }];
-  if (body.method === "initialize") {
-    return [400, { error: { code: -32022, message: "Unsupported protocol version", data: { supported: MODERN_VERSIONS, requested: body.params?.protocolVersion ?? null } } }];
-  }
   return [404, { error: METHOD_NOT_FOUND }];
 }
 
@@ -80,7 +120,7 @@ export async function startRemoteMcp({ era = "legacy" } = {}) {
     if (era === "legacy" && !acceptsProtocolVersion(req.headers)) { res.writeHead(400); res.end(); return; }
     if (path === "/http" && req.method !== "POST") { res.writeHead(405); res.end(); return; }
     if (body.id === undefined) { res.writeHead(202); res.end(); return; }
-    const [status, answer] = era === "modern" ? modern(body) : legacy(body);
+    const [status, answer] = era === "modern" ? modern(req.headers, body) : legacy(body);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, ...answer }));
   });

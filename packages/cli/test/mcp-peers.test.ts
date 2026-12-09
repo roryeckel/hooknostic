@@ -507,26 +507,46 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
 
 describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
   const SERVER_META = { "io.modelcontextprotocol/serverInfo": { name: "hooknostic-remote", version: "1.0.0" } };
-  async function post(url: string, message: Message, method = message.method) {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
+  const CALL: Message = {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "hooknostic_echo", arguments: {}, _meta: MODERN_META },
+  };
+  /** The standard request headers a 2026-07-28 client sends for `message` (Standard Request Headers). */
+  function modernHeaders(message: Message): Record<string, string> {
+    const name = (message.params as { name?: string } | undefined)?.name;
+    return {
+      "mcp-protocol-version": "2026-07-28",
+      ...(message.method === undefined ? {} : { "mcp-method": message.method }),
+      ...(message.method === "tools/call" && name !== undefined ? { "mcp-name": name } : {}),
+    };
+  }
+  async function post(url: string, message: Message, headers: Record<string, string | undefined>) {
+    const sent = Object.fromEntries(
+      Object.entries({
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        "mcp-protocol-version": "2026-07-28",
-        ...(method === undefined ? {} : { "mcp-method": method }),
-      },
-      body: JSON.stringify(message),
-    });
+        ...headers,
+      }).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    );
+    const response = await fetch(url, { method: "POST", headers: sent, body: JSON.stringify(message) });
     const text = await response.text();
     return { status: response.status, body: text === "" ? undefined : (JSON.parse(text) as Message) };
   }
+  async function withModernPeer(run: (url: string) => Promise<void>): Promise<void> {
+    const peer = await startRemoteMcp({ era: "modern" });
+    try {
+      await run(`${peer.url}/http`);
+    } finally {
+      await peer.close();
+    }
+  }
+  const failure = (id: unknown, code: number) => ({ status: 400, body: { jsonrpc: "2.0", id, error: { code } } });
 
   it("answers discovery and serves its tool without a handshake", async () => {
-    const peer = await startRemoteMcp({ era: "modern" });
-    const url = `${peer.url}/http`;
-    try {
-      expect(await post(url, DISCOVER)).toEqual({
+    await withModernPeer(async (url) => {
+      expect(await post(url, DISCOVER, modernHeaders(DISCOVER))).toEqual({
         status: 200,
         body: {
           jsonrpc: "2.0",
@@ -541,7 +561,8 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
           },
         },
       });
-      const list = await post(url, { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: MODERN_META } });
+      const listRequest: Message = { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: MODERN_META } };
+      const list = await post(url, listRequest, modernHeaders(listRequest));
       expect(list).toMatchObject({
         status: 200,
         body: { id: 2, result: { resultType: "complete", ttlMs: 0, cacheScope: "private", _meta: SERVER_META } },
@@ -549,14 +570,7 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
       expect((list.body?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)).toEqual([
         "hooknostic_echo",
       ]);
-      expect(
-        await post(url, {
-          jsonrpc: "2.0",
-          id: 3,
-          method: "tools/call",
-          params: { name: "hooknostic_echo", arguments: {}, _meta: MODERN_META },
-        }),
-      ).toEqual({
+      const called = {
         status: 200,
         body: {
           jsonrpc: "2.0",
@@ -567,39 +581,89 @@ describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
             _meta: SERVER_META,
           },
         },
-      });
-    } finally {
-      await peer.close();
-    }
+      };
+      expect(await post(url, CALL, modernHeaders(CALL))).toEqual(called);
+      // Mcp-Name in its Base64 sentinel form is decoded before it is compared (Value Encoding).
+      const encoded = `=?base64?${Buffer.from("hooknostic_echo").toString("base64")}?=`;
+      expect(await post(url, CALL, { ...modernHeaders(CALL), "mcp-name": encoded })).toEqual(called);
+    });
   });
 
-  it("refuses the legacy handshake and unknown methods as a modern server does", async () => {
-    const peer = await startRemoteMcp({ era: "modern" });
-    const url = `${peer.url}/http`;
-    try {
-      // initialize names the versions it supports (basic/versioning, "Legacy | Modern").
-      expect(await post(url, request("initialize", 1), undefined)).toEqual({
+  it("rejects a missing or mismatched standard header as 400 HeaderMismatch (Server Validation)", async () => {
+    await withModernPeer(async (url) => {
+      const headers = modernHeaders(CALL);
+      for (const name of ["mcp-protocol-version", "mcp-method", "mcp-name"]) {
+        const reply = await post(url, CALL, { ...headers, [name]: undefined });
+        expect(reply, `without ${name}`).toMatchObject(failure(3, -32020));
+        expect(reply.body?.error?.message, `without ${name}`).toMatch(/is missing/);
+      }
+      for (const [name, value] of [
+        ["mcp-name", "other_tool"],
+        ["mcp-method", "tools/list"],
+        ["mcp-protocol-version", "1900-01-01"],
+      ]) {
+        const reply = await post(url, CALL, { ...headers, [name!]: value });
+        expect(reply, `${name}: ${value}`).toMatchObject(failure(3, -32020));
+        expect(reply.body?.error?.message, `${name}: ${value}`).toMatch(/does not match/);
+      }
+    });
+  });
+
+  it("rejects a request without the required _meta fields as 400 Invalid params", async () => {
+    await withModernPeer(async (url) => {
+      const { "io.modelcontextprotocol/clientCapabilities": _capabilities, ...withoutCapabilities } = MODERN_META;
+      const { "io.modelcontextprotocol/protocolVersion": _version, ...withoutVersion } = MODERN_META;
+      for (const meta of [undefined, withoutCapabilities, withoutVersion]) {
+        const message: Message = { ...DISCOVER, params: meta === undefined ? {} : { _meta: meta } };
+        expect(await post(url, message, modernHeaders(message)), JSON.stringify(meta)).toMatchObject(
+          failure(DISCOVER.id, -32602),
+        );
+      }
+    });
+  });
+
+  it("refuses an unsupported version with 400 UnsupportedProtocolVersion naming the one it supports", async () => {
+    await withModernPeer(async (url) => {
+      const old: Message = {
+        ...DISCOVER,
+        params: { _meta: { ...MODERN_META, "io.modelcontextprotocol/protocolVersion": "1900-01-01" } },
+      };
+      expect(await post(url, old, { ...modernHeaders(old), "mcp-protocol-version": "1900-01-01" })).toEqual({
         status: 400,
         body: {
           jsonrpc: "2.0",
-          id: 1,
+          id: DISCOVER.id,
           error: {
             code: -32022,
             message: "Unsupported protocol version",
-            data: { supported: ["2026-07-28"], requested: "2025-11-25" },
+            data: { supported: ["2026-07-28"], requested: "1900-01-01" },
           },
         },
       });
-      // ping is gone in 2026-07-28; an unimplemented method is 404 with -32601.
+    });
+  });
+
+  it("refuses a legacy client's headerless initialize as a header-validation failure", async () => {
+    await withModernPeer(async (url) => {
+      // What OpenCode sends when it falls back: legacy params, no standard headers, no _meta.
+      const reply = await post(url, request("initialize", 1), {});
+      expect(reply).toMatchObject(failure(1, -32020));
+      // A modern-only server names the versions it supports in its answer to initialize.
+      expect(reply.body?.error?.message).toContain("2026-07-28");
+    });
+  });
+
+  it("answers an unimplemented method 404 with -32601", async () => {
+    await withModernPeer(async (url) => {
+      // ping is gone in 2026-07-28.
       for (const method of ["ping", "resources/list"]) {
-        expect(await post(url, { jsonrpc: "2.0", id: 2, method, params: { _meta: MODERN_META } })).toEqual({
+        const message: Message = { jsonrpc: "2.0", id: 2, method, params: { _meta: MODERN_META } };
+        expect(await post(url, message, modernHeaders(message)), method).toEqual({
           status: 404,
           body: { jsonrpc: "2.0", id: 2, error: { code: METHOD_NOT_FOUND, message: "Method not found" } },
         });
       }
       expect((await fetch(url)).status).toBe(405);
-    } finally {
-      await peer.close();
-    }
+    });
   });
 });
