@@ -63,4 +63,26 @@ describe("Copilot tool classification", () => {
     expect(classifyCopilotTool("list_powershell", {}).kind).toBe("other");
     expect(classifyCopilotTool("read_powershell", { shellId: "1" }).shell).toBeUndefined();
   });
+
+  it("classifies the other tools 1.0.123 advertised, and its built-in GitHub MCP tools", () => {
+    // Every tool set `surface-probe.mjs discover` recorded on 1.0.123
+    // (.capture/copilot/README.md, Tool sets per model id).
+    for (const name of [
+      "run_dynamic_workflow",
+      "sql",
+      "session_store_sql",
+      "dynamic_workflows_manage",
+      "lexical_code_search",
+      "semantic_code_search",
+      "read_agent",
+      "write_agent",
+      "list_agents",
+      "fetch_copilot_cli_documentation",
+      "tool_search_tool",
+      "skill",
+    ]) {
+      expect(classifyCopilotTool(name, {}).kind, name).toBe("other");
+    }
+    expect(classifyCopilotTool("github-mcp-server-get_file_contents", {}).kind).toBe("mcp");
+  });
 });

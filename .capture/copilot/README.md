@@ -419,6 +419,13 @@ Every set also listed `powershell` and its background controls, `view`,
 GitHub's remote code index, not the checkout), `read_agent`, `write_agent` and
 `list_agents` (background agents), `fetch_copilot_cli_documentation`,
 `dynamic_workflows_manage` and `session_store_sql`. They classify as `other`.
+Every set also listed `run_dynamic_workflow`, a control 1.0.101 had too (tool
+table above), and `sql`, which no 1.0.101 record mentions; both classify as
+`other`, as any name the tool map does not list and that carries no `-` or `/`
+does. Four tools of the built-in GitHub MCP server
+(`github-mcp-server-get_copilot_space`, `-get_file_contents`,
+`-list_copilot_spaces`, `-search_users`) carry MCP's `<server>-<tool>` form and
+classify as `mcp`.
 `--experimental` added `read_resource`, `extensions_reload` and
 `extensions_manage`. The hooks reference's `str_replace_editor` was never
 advertised. The full tool schemas are kept per run under
