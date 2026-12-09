@@ -301,14 +301,18 @@ lock. The next bundle or suite waits up to five minutes; set
 It then fails, naming the file. A dead owner whose process ID has already
 been reused ends here too: a clear error, never two writers.
 
-The limit is one deadline on a monotonic clock, and every retry counts
-against it, with backoff:
+The limit is one deadline on a monotonic clock. Every attempt after the
+first counts against it, with backoff:
 
 - waiting on a lock;
 - waiting on a break;
 - a reclaim that keeps finding a file busy.
 
-Only reclaiming a dead lock lets the next attempt go at once.
+A reclaim's own reads and its removal of the dead lock stop at the deadline
+too. After a reclaim, the next attempt skips the backoff, but it still
+checks the deadline, so dead locks that keep reappearing cannot hold a
+bundle past it. Removing the break has its own bound, so a bundle past its
+deadline still lets the break go.
 
 **Fails closed at once:** a stuck break, which means all three of these
 hold:

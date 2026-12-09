@@ -305,7 +305,7 @@ describe("the build lock", () => {
     const root = scratch();
     expect(() => process.kill(UNUSED_PID, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
     plant(root, { pid: UNUSED_PID, token: "exited" });
-    const lock = acquireLock(root, { waitLimitMs: 0 });
+    const lock = acquireLock(root, { waitLimitMs: 5000 });
     expect(holderOf(root).token).toBe(lock.token);
     lock.release();
   });
@@ -374,7 +374,7 @@ describe("the build lock", () => {
     // The contender has judged the lock dead and stopped before reclaiming
     // it; this process reclaims it first and takes it.
     await contender.said("judged");
-    const lock = acquireLock(root, { waitLimitMs: 0 });
+    const lock = acquireLock(root, { waitLimitMs: 5000 });
     try {
       contender.go("judged");
       const { code, stdout } = await contender.ended();
@@ -396,7 +396,7 @@ describe("the build lock", () => {
     );
     expect(readdirSync(root).sort()).toEqual([".dist.lock", ".dist.lock.break"]);
     rmSync(brk);
-    acquireLock(root, { waitLimitMs: 0 }).release();
+    acquireLock(root, { waitLimitMs: 5000 }).release();
     expect(readdirSync(root)).toEqual([]);
   });
 
@@ -845,7 +845,7 @@ describe("buildDist", () => {
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
     // A later build that must reclaim a dead lock is not wedged by it.
     plant(root, { pid: UNUSED_PID, token: "dead again" });
-    await buildDist(root, generation(2), { waitLimitMs: 0 });
+    await buildDist(root, generation(2), { waitLimitMs: 5000 });
     expect(loadValue(root)).toBe("2");
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist", "package.json"]);
   });
@@ -916,7 +916,7 @@ describe("buildDist", () => {
       reused = error.code !== "ESRCH";
     }
     if (reused) skip("the killed builder's PID was reused at once");
-    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), { waitLimitMs: 0 });
+    await buildDist(root, (staging) => write(join(staging, "index.js"), "export {};"), { waitLimitMs: 5000 });
     expect(readdirSync(root).sort()).toEqual([".dist.manifest.json", "dist"]);
     expect(readFileSync(join(root, "dist", "index.js"), "utf8")).toBe("export {};");
   });
@@ -1056,7 +1056,7 @@ describe("filesystem faults", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead" });
     faults.rule = on("rmSync", breakOf(root), firstCalls(2, "EBUSY"));
-    const lock = acquireLock(root, { waitLimitMs: 0 });
+    const lock = acquireLock(root, { waitLimitMs: 5000 });
     expect(readdirSync(root)).toEqual([".dist.lock"]);
     lock.release();
   });
@@ -1100,6 +1100,47 @@ describe("filesystem faults", () => {
     expect(holderOf(root).token).toBe("live");
   });
 
+  it("holds a reclaim's removal of the dead lock to the wait limit, and still removes its break", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead" });
+    // The dead lock stays busy; the break is busy briefly, after the limit has passed.
+    faults.rule = either(
+      on("rmSync", lockOf(root), () => "EBUSY"),
+      on("rmSync", breakOf(root), firstCalls(2, "EBUSY")),
+    );
+    const started = performance.now();
+    const error = caught(() => acquireLock(root, { waitLimitMs: 1 }));
+    const took = performance.now() - started;
+    faults.rule = undefined;
+    expect(error).toMatchObject({ code: "EBUSY", path: lockOf(root) });
+    expect(error.message).toContain(
+      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed: EBUSY on ${lockOf(root)}`,
+    );
+    // Well inside the second a busy removal is otherwise retried for.
+    expect(took).toBeLessThan(500);
+    // The break went on its own bound; the dead lock stays for a later reclaim.
+    expect(readdirSync(root)).toEqual([".dist.lock"]);
+  });
+
+  it("holds every further attempt to the wait limit, even after a reclaim", () => {
+    const root = scratch();
+    plant(root, { pid: UNUSED_PID, token: "dead 0" });
+    let reclaims = 0;
+    // Another dead lock turns up at once after each reclaim, and the limit passes meanwhile.
+    const another = () => {
+      reclaims += 1;
+      if (reclaims > 25) throw new Error("reclaimed past its wait limit");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3);
+      plant(root, { pid: UNUSED_PID, token: `dead ${reclaims}` });
+    };
+    const error = caught(() => acquireLock(root, { waitLimitMs: 1, hooks: { reclaimed: another } }));
+    expect(reclaims).toBe(1);
+    expect(error.message).toBe(
+      `${lockOf(root)} was left by process ${UNUSED_PID}, which has exited, but could not be reclaimed in time (waited 0.001 s; set ${WAIT_ENV} to wait longer); remove it if no build is running`,
+    );
+    expect(holderOf(root).token).toBe("dead 1");
+  });
+
   it("gives up at its wait limit while a reclaim keeps finding the dead lock busy", () => {
     const root = scratch();
     plant(root, { pid: UNUSED_PID, token: "dead" });
@@ -1134,7 +1175,7 @@ describe("filesystem faults", () => {
     // A reclaim: the break, too, was this process's once linked, and goes as usual.
     const reclaimed = scratch();
     plant(reclaimed, { pid: UNUSED_PID, token: "dead" });
-    const second = acquireLock(reclaimed, { waitLimitMs: 0 });
+    const second = acquireLock(reclaimed, { waitLimitMs: 5000 });
     expect(second.held()).toBe(true);
     expect(readdirSync(reclaimed).filter((name) => !name.endsWith(".tmp"))).toEqual([".dist.lock"]);
     // One per attempt: the lock found taken, the break, the lock.

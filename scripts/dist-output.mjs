@@ -359,8 +359,9 @@ function gaveUp(path, owner, waitedMs, code, failure = isBusy(owner) ? owner.err
   const tail = `(waited ${waitedMs / 1000} s; set ${WAIT_ENV} to wait longer); remove it if no build is running`;
   let message;
   if (isBusy(owner)) message = `${path} could not be read: ${failure.code} ${tail}`;
-  else if (owner && failure) {
-    message = `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed: ${failure.code} on ${failure.path} ${tail}`;
+  else if (owner && (failure || exited(owner))) {
+    const why = failure ? `: ${failure.code} on ${failure.path}` : " in time";
+    message = `${path} was left by process ${owner.pid}, which has exited, but could not be reclaimed${why} ${tail}`;
   } else if (owner) {
     const blind = lockScope() === null ? `; this process ${identity.problem}, so it reclaims no lock` : "";
     message = `${path} is held by process ${owner.pid} on ${owner.host} since ${owner.since}, which may still be running${blind} ${tail}`;
@@ -465,7 +466,17 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
   const token = randomBytes(12).toString("hex");
   const content = ownerRecord(token);
   const clock = waiting(waitLimitMs);
+  // What the last attempt saw, for the error should the deadline pass.
+  let last;
   for (;;) {
+    // Every attempt after the first is held to the deadline, a reclaim's
+    // included: a reclaim is progress, but dead locks could keep coming.
+    if (last && clock.expired()) {
+      // After a reclaim or a change, say what is there now.
+      const moved = last.outcome === "reclaimed" || last.outcome === "changed";
+      const seen = moved ? peekOwner(path, performance.now()) : last.owner;
+      throw gaveUp(path, seen, waitLimitMs, last.code, moved ? undefined : last.failure);
+    }
     const { state, code } = tryCreate(path, content);
     if (state === "created") break;
     // A lock that stays busy is judged like a live one: wait for it.
@@ -477,7 +488,9 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
       // Read again under the break: the token says whether the lock is still
       // the dead owner's. A process that has exited cannot come back, so a
       // matching token needs no second look at its PID. A busy read matches
-      // nothing, so nothing is removed on it.
+      // nothing, so nothing is removed on it. Reading and removing the dead
+      // lock are held to the acquisition's deadline; removing the break after
+      // is not, so an expired acquisition still lets its break go.
       outcome = withBreak(packageDir, path, owner.token, clock, hooks, () => {
         hooks.reclaiming?.(owner);
         const current = peekOwner(path, clock.readUntil());
@@ -486,20 +499,20 @@ export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), ho
           return "busy";
         }
         if (current?.token !== owner.token) return "changed";
-        unlink(path);
+        try {
+          unlink(path, clock.readUntil());
+        } catch (error) {
+          if (!transient(error.code)) throw error;
+          failure = error;
+          return "busy";
+        }
         hooks.reclaimed?.(owner);
         return "reclaimed";
       });
-      // A reclaim is progress: try at once. Anything else waits, on the same
-      // deadline, however often it repeats.
-      if (outcome === "reclaimed") continue;
     } else if (named(owner)) hooks.wait?.(owner);
-    if (clock.expired()) {
-      // After a change, say what is there now.
-      const seen = outcome === "changed" ? peekOwner(path, performance.now()) : owner;
-      throw gaveUp(path, seen, waitLimitMs, code, failure);
-    }
-    clock.pause();
+    last = { owner, code, outcome, failure };
+    // A reclaim tries again at once; anything else backs off first.
+    if (outcome !== "reclaimed") clock.pause();
   }
   try {
     sweepBreak(packageDir, hooks);
