@@ -63,8 +63,15 @@ shim asserts under its own action, `hooknostic-approval`, with the tool's name
 as the resource and the reason in `metadata`. Its own action keeps the user's
 rules for the tool meaningful, and the dialog names the request. An evaluate
 hook turns only that request's `allow` into `ask`; a deny never reaches the
-hook. Any rejection is rethrown as it came. On a build without `assert`, the
-call is blocked rather than run unapproved. The rating is approximate rather
+hook. Any rejection is rethrown as it came. `assert` resolves without asking
+for an evaluation left at `allow` (the allow-rules row above), so a resolved
+`assert` is not taken as approval. Each request carries an id in its
+`metadata`, which 2.0.29 and 2.4.6 pass on to the evaluation. The call goes on
+only after the shim saw that evaluation asking: already `ask`, or `allow`
+changed to `ask` and read back as `ask`. Otherwise it is blocked: when the
+evaluation never reaches the hook, when the change does not hold, when the
+request cannot be built, or when an earlier hook's rewrite of the call cannot
+be applied. On a build without `assert`, the call is blocked too. The rating is approximate rather
 than exact because:
 
 - the reason is not shown;

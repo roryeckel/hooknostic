@@ -1276,7 +1276,10 @@ describe("v2 captured boundary", () => {
     });
     async function approving(
       hooks: Parameters<typeof definePlugin>[0]["hooks"],
-      options: { assert?: (input: unknown) => unknown; level?: "approximate" | "unsupported" } = {},
+      options: {
+        assert?: (callbacks: Record<string, Callback>) => (input: never) => unknown;
+        level?: "approximate" | "unsupported";
+      } = {},
     ) {
       const callbacks: Record<string, Callback> = {};
       const register = (domain: string) => async (name: string, fn: Callback) => {
@@ -1298,50 +1301,197 @@ describe("v2 captured boundary", () => {
           location: { directory: "." },
           session: { hook: register("session") },
           tool: { hook: register("tool") },
-          permission: { hook: register("permission"), ...(options.assert ? { assert: options.assert } : {}) },
+          permission: {
+            hook: register("permission"),
+            ...(options.assert ? { assert: options.assert(callbacks) } : {}),
+          },
           event: { async *subscribe() {} },
         },
       );
       return { callbacks, cleanup };
     }
+    type Assertion = { sessionID: string; resources: string[]; metadata: Record<string, unknown> };
+    // A host like 2.0.29 and 2.4.6: assert hands the request's own evaluation
+    // (the captured one, with this request's metadata, at allow under
+    // allow-everything rules) to the plugin's evaluate hook, then resolves:
+    // after the user's Allow once when it asked, and unasked when it was left
+    // at allow, as the route probe's allow-rules case did. `prepare` makes the
+    // evaluation hostile; `deliver: false` never hands it over.
+    function host(
+      version: string,
+      options: { prepare?: (e: Record<string, unknown>) => Record<string, unknown>; deliver?: boolean } = {},
+    ) {
+      const effects: unknown[] = [];
+      const calls: Assertion[] = [];
+      const assert = (callbacks: Record<string, Callback>) => async (input: Assertion) => {
+        calls.push(input);
+        const own = (options.prepare ?? ((e) => e))({
+          ...evaluation(version),
+          sessionID: input.sessionID,
+          resources: input.resources,
+          metadata: input.metadata,
+          effect: "allow",
+        });
+        if (options.deliver !== false) await callbacks["permission:evaluate"]!(own);
+        effects.push(own.effect);
+      };
+      return { assert, effects, calls };
+    }
+    const quietly = async (body: (reports: () => string[]) => Promise<void>) => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await body(() => spy.mock.calls.map((call) => String(call[0])));
+      } finally {
+        spy.mockRestore();
+      }
+    };
 
-    it("asks under its own action, for the call as rewritten, and lets an allowed call run", async () => {
+    it("asks under its own action, for the call as rewritten, and runs the call once it asked", async () => {
       let inputWhenAsked: unknown;
       const native = call();
-      const assert = vi.fn(async () => {
-        inputWhenAsked = structuredClone(native.input);
+      const mock = host("2.4.6");
+      const { callbacks, cleanup } = await approving([rewrite, asking], {
+        assert: (cbs) => async (input: Assertion) => {
+          inputWhenAsked = structuredClone(native.input);
+          await mock.assert(cbs)(input);
+        },
       });
-      const { callbacks, cleanup } = await approving([rewrite, asking], { assert });
       await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
       await cleanup();
-      expect(assert.mock.calls).toEqual([
-        [
-          {
-            sessionID: "ses_a",
-            agent: "build",
-            action: "hooknostic-approval",
-            resources: ["shell"],
-            source: { type: "tool", messageID: "msg_a", id: "call_a" },
-            metadata: { hooknostic: "approval", reason: "needs review" },
-          },
-        ],
+      expect(mock.calls).toEqual([
+        {
+          sessionID: "ses_a",
+          agent: "build",
+          action: "hooknostic-approval",
+          resources: ["shell"],
+          source: { type: "tool", messageID: "msg_a", id: "call_a" },
+          metadata: { hooknostic: "approval", request: expect.any(String), reason: "needs review" },
+        },
       ]);
+      expect(mock.effects).toEqual(["ask"]);
       expect(inputWhenAsked).toEqual({ command: "echo rewritten" });
+    });
+
+    it.each(["2.0.29", "2.4.6"])(
+      "turns its own request's allow into ask on %s, and no other evaluation",
+      async (version) => {
+        const mock = host(version);
+        const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+        await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+        expect(mock.effects).toEqual(["ask"]);
+        // The tool's own evaluation of the same call stays as the rules made it.
+        const tool: Record<string, unknown> = { ...evaluation(version), action: "shell", metadata: undefined };
+        await callbacks["permission:evaluate"]!(tool);
+        expect(tool.effect).toBe("allow");
+        // So does a request this instance is not waiting for (another
+        // instance's, or one already settled).
+        const settled: Record<string, unknown> = {
+          ...evaluation(version),
+          metadata: { hooknostic: "approval", request: mock.calls[0]!.metadata.request },
+        };
+        await callbacks["permission:evaluate"]!(settled);
+        expect(settled.effect).toBe("allow");
+        await cleanup();
+      },
+    );
+
+    it("lets a request the session's rules already ask for through", async () => {
+      const mock = host("2.4.6", { prepare: (e) => ({ ...e, effect: "ask" }) });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+      await cleanup();
+      expect(mock.effects).toEqual(["ask"]);
+    });
+
+    it.each([
+      ["frozen", (e: Record<string, unknown>) => Object.freeze(e)],
+      ["ignoring writes", (e: Record<string, unknown>) => new Proxy(e, { set: () => true })],
+    ] as const)("blocks the call when its evaluation cannot be made to ask (%s)", async (_name, prepare) => {
+      await quietly(async () => {
+        const mock = host("2.4.6", { prepare });
+        const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+        await expect(callbacks["tool:execute.before"]!(call())).rejects.toThrow(
+          "approval was requested, but OpenCode did not ask for it: needs review",
+        );
+        await cleanup();
+        // assert resolved with the evaluation still at allow: the host would have run it unasked.
+        expect(mock.effects).toEqual(["allow"]);
+      });
+    });
+
+    it("blocks the call when its evaluation never reaches the hook", async () => {
+      const mock = host("2.4.6", { deliver: false });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      await expect(callbacks["tool:execute.before"]!(call())).rejects.toThrow(
+        "approval was requested, but OpenCode did not ask for it: needs review",
+      );
+      await cleanup();
+      expect(mock.calls).toHaveLength(1);
+    });
+
+    it("blocks rather than release the original call when its rewrite cannot be applied", async () => {
+      await quietly(async (reports) => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([rewrite, asking], { assert: mock.assert });
+        const native = { ...call(), input: Object.freeze({ command: "echo original" }) };
+        await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+          "approval was requested, but the call's rewritten input could not be applied: needs review",
+        );
+        await cleanup();
+        expect(mock.calls).toEqual([]);
+        expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic internal \[execute\.before\]: /));
+      });
     });
 
     it("rethrows the host's answer as it came, and reports no internal error", async () => {
       // The rejection 2.0.29 and 2.4.6 raised when the user rejected the request.
       const declined = Object.assign(new Error(""), { _tag: "Permission.DeclinedError" });
-      const reports = vi.spyOn(console, "error").mockImplementation(() => {});
-      try {
-        const { callbacks, cleanup } = await approving([asking], { assert: async () => Promise.reject(declined) });
+      await quietly(async (reports) => {
+        const { callbacks, cleanup } = await approving([asking], {
+          assert: () => async () => Promise.reject(declined),
+        });
         const thrown = await callbacks["tool:execute.before"]!(call()).catch((error: unknown) => error);
         await cleanup();
         expect(thrown).toBe(declined);
-        expect(reports).not.toHaveBeenCalled();
-      } finally {
-        reports.mockRestore();
-      }
+        expect(reports()).toEqual([]);
+      });
+    });
+
+    it("blocks the call, and reports it, when the request cannot be built", async () => {
+      await quietly(async (reports) => {
+        const callbacks: Record<string, Callback> = {};
+        const register = (domain: string) => async (name: string, fn: Callback) => {
+          callbacks[`${domain}:${name}`] = fn;
+          return { dispose: async () => {} };
+        };
+        // A host object that answers setup's feature test, then refuses.
+        let reads = 0;
+        const permission = {
+          hook: register("permission"),
+          get assert() {
+            if ((reads += 1) > 1) throw new Error("host refused assert");
+            return async () => {};
+          },
+        };
+        const cleanup = await setupOpenCodeV2(
+          definePlugin({ name: "approval", hooks: [asking] }),
+          { capabilities: { "tool.before.observe": "exact", "tool.before.requestApproval": "approximate" } },
+          {
+            location: { directory: "." },
+            session: { hook: register("session") },
+            tool: { hook: register("tool") },
+            permission,
+            event: { async *subscribe() {} },
+          },
+        );
+        await expect(callbacks["tool:execute.before"]!(call())).rejects.toThrow(
+          "approval was requested, but it could not be asked for: needs review",
+        );
+        await cleanup();
+        expect(reports()).toContainEqual(
+          expect.stringMatching(/^hooknostic internal \[execute\.before\]: .*host refused assert/),
+        );
+      });
     });
 
     it("blocks the call rather than run it unapproved on a build without assert", async () => {
@@ -1352,36 +1502,21 @@ describe("v2 captured boundary", () => {
       await cleanup();
     });
 
-    it.each(["2.0.29", "2.4.6"])(
-      "turns the allow of its own request into ask on %s, and nothing else",
-      async (version) => {
-        const { callbacks, cleanup } = await approving([asking], { assert: async () => {} });
-        const own = evaluation(version);
-        await callbacks["permission:evaluate"]!(own);
-        expect(own.effect).toBe("ask");
-        // The tool's own evaluation of the same call stays as the rules made it.
-        const tool: Record<string, unknown> = { ...evaluation(version), action: "shell", metadata: undefined };
-        await callbacks["permission:evaluate"]!(tool);
-        expect(tool.effect).toBe("allow");
-        await cleanup();
-      },
-    );
-
     it("keeps its own request from permission.request hooks", async () => {
       const denies = vi.fn(() => block("denied by permission hook"));
+      const mock = host("2.4.6");
       const { callbacks, cleanup } = await approving(
         [asking, hook("permission.request", { id: "deny", capabilities: { block: "required" }, run: denies })],
-        { assert: async () => {} },
+        { assert: mock.assert },
       );
-      const own = evaluation("2.4.6");
-      await callbacks["permission:evaluate"]!(own);
+      await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
       await cleanup();
-      expect(own.effect).toBe("ask");
+      expect(mock.effects).toEqual(["ask"]);
       expect(denies).not.toHaveBeenCalled();
     });
 
     it("leaves every evaluation alone on a target without the capability", async () => {
-      const { callbacks, cleanup } = await approving([asking], { assert: async () => {}, level: "unsupported" });
+      const { callbacks, cleanup } = await approving([asking], { assert: host("2.4.6").assert, level: "unsupported" });
       await cleanup();
       expect(callbacks["permission:evaluate"]).toBeUndefined();
     });

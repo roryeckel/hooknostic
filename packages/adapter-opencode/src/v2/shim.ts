@@ -66,6 +66,17 @@ export interface OpenCodeV2Assertion {
 export const APPROVAL_ACTION = "hooknostic-approval";
 /** Marks the shim's own approval request in the permission evaluation. */
 const APPROVAL_METADATA = { hooknostic: "approval" } as const;
+/**
+ * The id each approval request carries in its metadata, which the host hands
+ * on to the evaluation (2.0.29 and 2.4.6 passed the request's metadata through
+ * unchanged), so the evaluate hook confirms that request and no other: another
+ * instance's, or one this instance never made.
+ */
+let approvalRequests = 0;
+// Made on first use: a top-level call would stay in every bundle that shares this module.
+let approvalPrefix: string | undefined;
+const approvalRequestId = (): string =>
+  `${(approvalPrefix ??= Math.random().toString(36).slice(2, 10))}-${(approvalRequests += 1).toString(36)}`;
 /** A prompt's context entry is this, then the prompt's message id (promptContextKey). */
 export const PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
 /**
@@ -360,32 +371,52 @@ export async function setupOpenCodeV2(
   };
   // A tool.before hook's requestApproval: the user decides through the host's
   // own permission prompt, which the evaluate hook below makes ask even where
-  // the session's rules allow the request. Allowed, the call proceeds; any
-  // rejection is the host's answer and goes back as it came. Without `assert`
-  // (before 2.0.29, where the capability is not claimed, so a build the
-  // artifact was not made for) the call is blocked rather than run unapproved.
+  // the session's rules allow the request. `assert` resolving is not enough:
+  // it also resolves, unasked, for an evaluation left at allow (probed), so the
+  // call proceeds only once this request's own evaluation was seen asking.
+  // Any rejection is the host's answer and goes back as it came. Everything
+  // else fails closed, since failing open would run the call unapproved: no
+  // `assert` (before 2.0.29, where the capability is not claimed), an
+  // evaluation never seen or not made to ask, or an error building the request.
+  const approvals = new Map<string, { asked: boolean }>();
   const approve = async (native: Record<string, unknown>, reason: string | undefined) => {
-    const assert = ctx.permission?.assert;
-    const sessionID = native.sessionID;
-    if (typeof assert !== "function" || typeof sessionID !== "string")
-      throw new HooknosticBlock(
-        `approval was requested, but this OpenCode build cannot ask for it${reason === undefined ? "" : `: ${reason}`}`,
-      );
-    const { agent, messageID, id } = native;
+    const because = reason === undefined ? "" : `: ${reason}`;
+    const request = approvalRequestId();
+    let assert: NonNullable<NonNullable<OpenCodeV2Context["permission"]>["assert"]>;
+    let input: OpenCodeV2Assertion;
     try {
-      await assert.call(ctx.permission, {
+      const found = ctx.permission?.assert;
+      const sessionID = native.sessionID;
+      if (typeof found !== "function" || typeof sessionID !== "string")
+        throw new HooknosticBlock(`approval was requested, but this OpenCode build cannot ask for it${because}`);
+      assert = found;
+      const { agent, messageID, id } = native;
+      input = {
         sessionID,
         ...(typeof agent === "string" ? { agent } : {}),
         action: APPROVAL_ACTION,
         resources: [String(native.tool)],
         ...(typeof messageID === "string" && typeof id === "string" ? { source: { type: "tool", messageID, id } } : {}),
-        metadata: { ...APPROVAL_METADATA, ...(reason === undefined ? {} : { reason }) },
-      });
+        metadata: { ...APPROVAL_METADATA, request, ...(reason === undefined ? {} : { reason }) },
+      };
+    } catch (error) {
+      if (isBlock(error)) throw error;
+      reportInternalError(error, "execute.before");
+      throw new HooknosticBlock(`approval was requested, but it could not be asked for${because}`);
+    }
+    approvals.set(request, { asked: false });
+    let asked = false;
+    try {
+      await assert.call(ctx.permission, input);
     } catch (error) {
       if (typeof error !== "object" || error === null) throw new HooknosticBlock(String(error));
       hostAnswers.add(error);
       throw error;
+    } finally {
+      asked = approvals.get(request)?.asked === true;
+      approvals.delete(request);
     }
+    if (!asked) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
   };
   // Off the subscription loop and serial per session: a turn.stop hook may run
   // for minutes, and awaiting it inline would hold every later event behind it.
@@ -492,15 +523,28 @@ export async function setupOpenCodeV2(
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    // Anything that would stop the write, a hook having put another input in
-    // the slot included, is an internal error before anything is changed.
-    if (application.input !== undefined)
-      writeRewrite(
-        handedInput,
-        () => native.input,
-        application.input,
-        () => (event as { tool?: { input?: unknown } }).tool?.input,
-      );
+    if (application.input !== undefined) {
+      try {
+        // Anything that would stop the write, a hook having put another input
+        // in the slot included, is an internal error before anything is changed.
+        writeRewrite(
+          handedInput,
+          () => native.input,
+          application.input,
+          () => (event as { tool?: { input?: unknown } }).tool?.input,
+        );
+      } catch (error) {
+        // A rewrite that cannot be applied fails open, as if no hook had run;
+        // but with an approval due that would release the original call
+        // unapproved, so the call is blocked instead, and the error reported.
+        if (application.approval === undefined || hook !== "execute.before") throw error;
+        reportInternalError(error, hook);
+        const reason = application.approval.reason;
+        throw new HooknosticBlock(
+          `approval was requested, but the call's rewritten input could not be applied${reason === undefined ? "" : `: ${reason}`}`,
+        );
+      }
+    }
     if (application.approval !== undefined && hook === "execute.before")
       await approve(native, application.approval.reason);
     // A prompt has no system array: its context is put as an instruction entry
@@ -737,7 +781,11 @@ export async function setupOpenCodeV2(
     // session's rules allow it, as a hook's ask overrides an allow rule on
     // Claude: only allow becomes ask. A deny rule never reaches this hook
     // (probed on 2.0.29 and 2.4.6), and every other evaluation is left alone.
-    // It is no native permission request, so no permission.request hook sees it.
+    // The request counts as asked only when its effect reads back as ask, so
+    // a write the host refuses (reported by the guard) leaves it unconfirmed
+    // and approve blocks the call. A hook that runs after this one and turns
+    // ask back into allow is not seen. It is no native permission request,
+    // so no permission.request hook sees it.
     const approvalLevel = options.capabilities["tool.before.requestApproval"];
     const approves =
       approvalLevel !== undefined &&
@@ -755,8 +803,12 @@ export async function setupOpenCodeV2(
         await ctx.permission.hook(
           "evaluate",
           guarded("evaluate", async (e) => {
-            if (e.action === APPROVAL_ACTION && record(e.metadata).hooknostic === APPROVAL_METADATA.hooknostic) {
-              if (approves && e.effect === "allow") e.effect = "ask";
+            const metadata = record(e.metadata);
+            if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
+              const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : undefined;
+              if (!approves || pending === undefined) return;
+              if (e.effect === "allow") e.effect = "ask";
+              if (e.effect === "ask") pending.asked = true;
               return;
             }
             if (events.has("permission.request")) await run("evaluate", e);

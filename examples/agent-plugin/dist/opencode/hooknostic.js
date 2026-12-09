@@ -7857,6 +7857,9 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
 }
 var APPROVAL_ACTION = "hooknostic-approval";
 var APPROVAL_METADATA = { hooknostic: "approval" };
+var approvalRequests = 0;
+var approvalPrefix;
+var approvalRequestId = () => `${approvalPrefix ??= Math.random().toString(36).slice(2, 10)}-${(approvalRequests += 1).toString(36)}`;
 var PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
 function promptContextKey(messageID) {
   const key = PROMPT_CONTEXT_KEY + messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
@@ -7994,28 +7997,45 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
     }
   };
+  const approvals = /* @__PURE__ */ new Map();
   const approve = async (native, reason) => {
-    const assert2 = ctx.permission?.assert;
-    const sessionID = native.sessionID;
-    if (typeof assert2 !== "function" || typeof sessionID !== "string")
-      throw new HooknosticBlock(
-        `approval was requested, but this OpenCode build cannot ask for it${reason === void 0 ? "" : `: ${reason}`}`
-      );
-    const { agent, messageID, id } = native;
+    const because = reason === void 0 ? "" : `: ${reason}`;
+    const request = approvalRequestId();
+    let assert2;
+    let input;
     try {
-      await assert2.call(ctx.permission, {
+      const found = ctx.permission?.assert;
+      const sessionID = native.sessionID;
+      if (typeof found !== "function" || typeof sessionID !== "string")
+        throw new HooknosticBlock(`approval was requested, but this OpenCode build cannot ask for it${because}`);
+      assert2 = found;
+      const { agent, messageID, id } = native;
+      input = {
         sessionID,
         ...typeof agent === "string" ? { agent } : {},
         action: APPROVAL_ACTION,
         resources: [String(native.tool)],
         ...typeof messageID === "string" && typeof id === "string" ? { source: { type: "tool", messageID, id } } : {},
-        metadata: { ...APPROVAL_METADATA, ...reason === void 0 ? {} : { reason } }
-      });
+        metadata: { ...APPROVAL_METADATA, request, ...reason === void 0 ? {} : { reason } }
+      };
+    } catch (error2) {
+      if (isBlock(error2)) throw error2;
+      reportInternalError(error2, "execute.before");
+      throw new HooknosticBlock(`approval was requested, but it could not be asked for${because}`);
+    }
+    approvals.set(request, { asked: false });
+    let asked = false;
+    try {
+      await assert2.call(ctx.permission, input);
     } catch (error2) {
       if (typeof error2 !== "object" || error2 === null) throw new HooknosticBlock(String(error2));
       hostAnswers.add(error2);
       throw error2;
+    } finally {
+      asked = approvals.get(request)?.asked === true;
+      approvals.delete(request);
     }
+    if (!asked) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
   };
   const enqueue = (key, work) => {
     const next = (queues.get(key) ?? Promise.resolve()).then(() => controller.signal.aborted ? void 0 : work()).catch((error2) => {
@@ -8091,13 +8111,23 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (application.input !== void 0)
-      writeRewrite(
-        handedInput,
-        () => native.input,
-        application.input,
-        () => event.tool?.input
-      );
+    if (application.input !== void 0) {
+      try {
+        writeRewrite(
+          handedInput,
+          () => native.input,
+          application.input,
+          () => event.tool?.input
+        );
+      } catch (error2) {
+        if (application.approval === void 0 || hook2 !== "execute.before") throw error2;
+        reportInternalError(error2, hook2);
+        const reason = application.approval.reason;
+        throw new HooknosticBlock(
+          `approval was requested, but the call's rewritten input could not be applied${reason === void 0 ? "" : `: ${reason}`}`
+        );
+      }
+    }
     if (application.approval !== void 0 && hook2 === "execute.before")
       await approve(native, application.approval.reason);
     if (hook2 === "prompt" && application.system) {
@@ -8269,8 +8299,12 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
         await ctx.permission.hook(
           "evaluate",
           guarded("evaluate", async (e) => {
-            if (e.action === APPROVAL_ACTION && record2(e.metadata).hooknostic === APPROVAL_METADATA.hooknostic) {
-              if (approves && e.effect === "allow") e.effect = "ask";
+            const metadata = record2(e.metadata);
+            if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
+              const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : void 0;
+              if (!approves || pending === void 0) return;
+              if (e.effect === "allow") e.effect = "ask";
+              if (e.effect === "ask") pending.asked = true;
               return;
             }
             if (events.has("permission.request")) await run("evaluate", e);

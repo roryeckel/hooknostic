@@ -1919,7 +1919,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
         expect.objectContaining({
           action: "hooknostic-approval",
           resources: ["shell"],
-          metadata: { hooknostic: "approval", reason: "approval requested by harness playback" },
+          // The request id the shim correlates its own evaluation by: the
+          // host passed it on, or the call would have been blocked unasked.
+          metadata: {
+            hooknostic: "approval",
+            request: expect.any(String),
+            reason: "approval requested by harness playback",
+          },
         }),
       ]);
     expect(outcome["once"]).toMatchObject({ executions: 1, terminal: "session.execution.succeeded" });

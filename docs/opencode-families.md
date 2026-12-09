@@ -86,6 +86,12 @@ the API get it in `metadata.reason`.
 - **Rules that already ask for the tool:** you are asked twice, first for the
   hook's request, then by the tool's own prompt.
 - **Remembering:** nothing is; every request asks again.
+- **When the shim cannot make OpenCode ask**, the call is blocked. OpenCode's
+  `assert` also resolves without asking for an evaluation left at allow, so
+  the call goes on only after the shim saw its own request's evaluation
+  asking. It is blocked if that evaluation never reaches the shim's hook, or
+  the change to ask does not hold. It is also blocked when an earlier hook's
+  rewrite of the call cannot be applied.
 - **`opencode run --auto`** approves the request unasked, as it approves any
   ask; `run` without `--auto` rejects it, so the call does not run.
 
