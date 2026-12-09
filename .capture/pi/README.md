@@ -364,7 +364,13 @@ Consequence (`packages/adapter-pi/src/settle.ts`, `shim.ts`):
   branch. A read that throws counts as a change.
 - **The residual, on 1.x.** A prompt or command sent during the hooks is
   invisible when the shim posts. pi runs it first and the continuation after
-  it (`stale-prompt` and `stale-tree` on 1.3.0 and 1.8.0). TUI `/tree` calls
+  it (`stale-prompt` and `stale-tree` on 1.3.0 and 1.8.0), even when that run
+  was cancelled or failed, and nothing can withdraw the continuation then
+  ("Settle delivery and held continuations"). So `turn.stop.prevent` is rated
+  `approximate` on `>=1 <2`. Under the default minimum fidelity (`emulated`),
+  a hook that requires it fails the build with HN201, and one that declares it
+  optional finds it unavailable at runtime. `targets.pi.compatibility:
+  { minimum: "approximate" }` accepts the gap. TUI `/tree` calls
   `navigateTree` directly rather than through `prompt()` (schema-derived), so
   it is not held, and the branch check sees it.
 
@@ -435,6 +441,10 @@ act.
 Consequence: once pi 1.x holds a continuation behind another prompt, no
 extension can withdraw it. Aborting it only replaces its run with an aborted
 one, and leaves its message in the model's context for the user's next turn.
+The shim therefore does not try, and `turn.stop.prevent` is rated
+`approximate` on `>=1 <2`. The 0.84 line holds nothing behind the stop hooks,
+so it stays `emulated`. Its late settles are refused as unattributed
+("Prevention after an incomplete or stale run").
 
 Reproduce from the repository root after `pnpm run bundle`, with the
 scratch-build variables above:

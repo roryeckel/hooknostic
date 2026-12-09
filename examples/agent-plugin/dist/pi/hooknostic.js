@@ -8112,7 +8112,7 @@ function createHooknosticExtension(plugin, options) {
 // hooknostic-shim-entry.ts
 var extension = createHooknosticExtension(hooks_default, {
   targetId: "pi",
-  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "emulated", "session.end.observe": "emulated", "session.start.notify": "approximate" },
+  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate", "session.end.observe": "emulated", "session.start.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, "package")

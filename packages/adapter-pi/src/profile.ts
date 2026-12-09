@@ -73,6 +73,19 @@ function piAbortPreventValidation(version: string, stale: string) {
   };
 }
 
+/**
+ * probe-settle-delivery: how plain pi hands agent_settled to extensions, and
+ * whether an extension can withdraw a continuation pi holds behind a prompt.
+ */
+function piSettleDeliveryValidation(version: string, what: string) {
+  return {
+    version,
+    date: "2026-12-09",
+    method: "live-probe" as const,
+    artifact: ".capture/pi/settle-delivery-evidence",
+    what: `probe-settle-delivery on Windows, plain pi against the loopback model: ${what}`,
+  };
+}
 // The capability matrix both profiles rate, with rationales citing the build
 // and fixture directory each profile's evidence comes from. `overrides`
 // replaces a cell whose rationale differs on that line.
@@ -203,6 +216,10 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           piLegacyFeatureValidation.version,
           "A prompt, tree navigation or new_session while the stop hook waited ran at once, and no continuation followed.",
         ),
+        piSettleDeliveryValidation(
+          piLegacyFeatureValidation.version,
+          "with an earlier extension holding its first agent_settled while a second prompt ran, a later extension was handed the second run's agent_start, message_end and agent_settled first and the first run's settle 2 s later, with nothing of its own between them; a continuation posted from the held settle ran after the second prompt's run, and no before_agent_start fired for it",
+        ),
         {
           version: "0.84.4",
           date: "2026-09-27",
@@ -271,6 +288,17 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           piAbortPreventValidation(
             version,
             "A prompt or extension command sent while the stop hook waited ran after it and before the posted continuation, which the shim cannot see; new_session ran during it, and no continuation followed.",
+          ),
+        ),
+        ...(
+          [
+            [piFeatureValidation.version, "error"],
+            ["1.8.0", "aborted"],
+          ] as const
+        ).map(([version, stopReason]) =>
+          piSettleDeliveryValidation(
+            version,
+            `a prompt sent while an extension held agent_settled waited for it, so settles reached a later extension in order; a continuation posted from the held settle ran after that prompt's run, also after a failed one; a throw from its before_agent_start was reported and ignored, and ctx.abort() there or at agent_start skipped its model request but recorded an ${stopReason} assistant message and left the hidden continuation in the next prompt's request`,
           ),
         ),
         // scheduled-playback:begin
@@ -374,9 +402,9 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           "context result {messages} replaces the message array, from which pi withholds system messages since 0.87: injected context rides as a custom message the model sees verbatim (verified by effect on 1.3.0)",
       },
       "turn.stop.prevent": {
-        level: "emulated",
+        level: "approximate",
         rationale:
-          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. On a run that did not complete, flagged agent_settled.aborted or whose last assistant message (from the run's own message_end events) stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false), preventStop is refused in dispatch with an HN401 before it ends the dispatch, so the hooks after it still run, and nothing is posted: pi would restart the run. The branch is not read for this, since a shell result queued during the run follows that message. A stop with no assistant message of its own since the previous stop is refused the same way: pi 0.84.4 handed a later extension one run's stop after a newer run's once an earlier extension held it (verified by effect). Nor is a prevention posted when, once the stop hooks return, a newer run started, pi is busy, the session changed (new_session during the hooks), or the settled leaf left the branch. pi 1.x holds a prompt or extension command sent during the hooks until they return and runs it before the posted continuation, which the shim cannot see (all verified by effect on 1.3.0 and 1.8.0)",
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. Approximate because the continuation can run after another run: pi 1.x holds a prompt or extension command sent while agent_settled handlers run, and the continuation posted from them, and runs both afterwards in arrival order, so the continuation follows that prompt's run even when it was cancelled or failed. Nothing can withdraw it then: before_agent_start cannot cancel a run and a throw there is ignored, and ctx.abort() replaces the run with an aborted one whose hidden message still reaches the model in the next turn (verified by effect on 1.3.0 and 1.8.0). Otherwise the shim guards it. On a run that did not complete, flagged agent_settled.aborted or whose last assistant message (from the run's own message_end events) stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false), or on a stop with no assistant message of its own since the previous one, preventStop is refused in dispatch with an HN401 before it ends the dispatch, so the hooks after it still run, and nothing is posted; the branch is not read for this, since a shell result queued during the run follows that message. Nor is a prevention posted when, once the stop hooks return, a newer run started, pi is busy, the session changed (new_session during the hooks), or the settled leaf left the branch (verified by effect on 1.3.0 and 1.8.0)",
       },
     }),
   },

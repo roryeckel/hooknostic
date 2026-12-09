@@ -14,7 +14,7 @@ import { decodePi, PiDecodeError, type PiEnrichment, type PiNativeEvent } from "
 import { generatePiArtifacts } from "./generate.js";
 import { piHarness } from "./harness.js";
 import { piAdapter, piNativeMcp } from "./index.js";
-import { PI_LEGACY_RANGE, PI_RANGE, piCapabilityProfiles } from "./profile.js";
+import { PI_LEGACY_RANGE, PI_RANGE, piCapabilityProfiles, piLegacyFeatureValidation } from "./profile.js";
 import { classifyPiTool } from "./toolmap.js";
 
 const INVOCATION = { targetId: "pi", harnessVersion: piHarness.referenceVersion };
@@ -585,6 +585,60 @@ describe("pi output replacement fidelity", () => {
       adapters,
     );
     expect(relaxed.ok).toBe(true);
+  });
+});
+
+describe("pi stop prevention fidelity", () => {
+  const plugin = () =>
+    buildPluginIR(
+      definePlugin({
+        name: "p",
+        hooks: [
+          hook("turn.stop", {
+            id: "keep-going",
+            capabilities: { "turn.stop.prevent": "required" },
+            async run() {
+              return { kind: "preventStop" as const, reason: "keep going" };
+            },
+          }),
+        ],
+      }),
+    ).ir!;
+  const configFor = (version: string, minimum?: "approximate"): HooknosticConfig => ({
+    entry: "./hooks.ts",
+    targets: {
+      pi: {
+        version,
+        delivery: "project",
+        output: "./dist/pi",
+        ...(minimum === undefined ? {} : { compatibility: { minimum } }),
+      },
+    },
+  });
+
+  // pi 1.x runs a continuation it held behind a prompt sent during the stop
+  // hooks after that prompt's run, and no extension can withdraw it
+  // (.capture/pi/README.md, "Settle delivery and held continuations").
+  it("requires an explicit approximate minimum for a required preventStop on 1.x", () => {
+    const strict = analyzeCapabilities(plugin(), configFor(piHarness.referenceVersion), { pi: piAdapter() });
+    expect(strict.ok).toBe(false);
+    expect(strict.targets.pi?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN201",
+        severity: "error",
+        capability: "turn.stop.prevent",
+        support: "approximate",
+      }),
+    );
+    expect(
+      analyzeCapabilities(plugin(), configFor(piHarness.referenceVersion, "approximate"), { pi: piAdapter() }).ok,
+    ).toBe(true);
+  });
+
+  it("keeps preventStop emulated on 0.84, where pi holds nothing behind the stop hooks", () => {
+    expect(analyzeCapabilities(plugin(), configFor(piLegacyFeatureValidation.version), { pi: piAdapter() }).ok).toBe(
+      true,
+    );
   });
 });
 
