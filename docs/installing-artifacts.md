@@ -444,12 +444,29 @@ mechanisms; Hooknostic never writes trust state. In practice that means:
   (`[hooks.state.'<path>:<event>:i:j'] trusted_hash = "sha256:…"`), granted by
   accepting the prompt.
 
-Because the trusted hash covers the hook command, re-granting is only needed
-when the command itself changes — not on every rebuild of the bundled runtime.
-It covers the rest of the entry too, such as its timeout, and from codex-cli
-0.173.0 its `onFailure`. Changing `runtime.onHookError` to or from `"block"`
-therefore marks the PreToolUse, UserPromptSubmit and PermissionRequest entries
-as modified, and they need trust again
+For an entry in `.codex/hooks.json`, the trusted hash is computed from the
+entry's configuration, not from the files its command runs: its event, its
+matcher and its handler, which holds the command, the timeout and, from
+codex-cli 0.173.0, `onFailure` (`hook_hash` in codex-rs
+`hooks/src/engine/discovery.rs`, read at rust-v0.173.0 and rust-v0.175.0,
+whose test `failure_policy_is_preserved_in_discovery_and_trust_hashes` hashes
+`"block"` and `"continue"` differently). So a rebuild that only changes the
+bundled runtime keeps the trust, and a rebuild that changes an entry loses it.
+
+**`runtime.onHookError: "block"` changes entries on Codex 0.173.0 and later.**
+Under it the PreToolUse, UserPromptSubmit and PermissionRequest entries carry
+`onFailure: "block"`, so they change, and need trust again, in two cases:
+
+- you switch `onHookError` to or from `"block"`;
+- a project that already uses `"block"` is rebuilt, or synced with
+  `hooknostic sync`, by a Hooknostic release that emits `onFailure`. The
+  config has not changed, but the entries have.
+
+Until those entries are trusted again, Codex can skip them: an entry whose
+recorded hash no longer matched did not run on codex-cli 0.151.0 (below). That
+is the opposite of what `"block"` asks for. Approve each changed entry, then,
+before relying on the guards, make a harmless call that one of them denies and
+check that it is refused, by its effect rather than by Codex's hook lines
 ([writing hooks safely](writing-hooks-safely.md#fail-closed-when-the-hook-process-itself-fails)).
 
 Three things measured on codex-cli 0.151.0 that the obvious reading gets wrong,

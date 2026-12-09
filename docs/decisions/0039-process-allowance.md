@@ -133,25 +133,55 @@ into the event's block (`.capture/hook-on-failure`).
      end;
    - a SessionStart failure under `block` ends the turn.
 4. **No version gate.** Builds before the feature ignore the key and still run
-   the entry with the rest of the file applied (Claude Code 2.1.238 and
-   2.1.294, plugin and project settings; Codex 0.148.0 and 0.172.0). Emitting it
-   costs those builds nothing, and they keep failing open on a native failure,
-   as before.
+   the entry with the rest of the file applied. Emitting it costs those builds
+   nothing, and they keep failing open on a native failure, as before. The
+   evidence is bounded:
+   - observed on Claude Code 2.1.238 and 2.1.294 (plugin and project settings)
+     and on Codex 0.148.0 and 0.172.0;
+   - observed on Claude Code 2.0.0, the bottom of its profile's range, on
+     project settings only and with shell-form entries. Hooknostic's own
+     exec-form entries did not run at all below 2.1.200 (2.0.0 through 2.1.100
+     dropped their `args`), a separate defect in the declared range that this
+     amendment does not address;
+   - for Codex 0.140.0 and 0.147.0, the bottom of its range, by source
+     inspection only: there `HookHandlerConfig` and `MatcherGroup` are not
+     `deny_unknown_fields`, as on 0.148.0.
 5. **Internal errors still fail open.** The command shims exit 0 on their own
    caught errors, with an empty or valid reply, so the switch cannot turn a
    Hooknostic defect it reports into a block. Only what the shim cannot catch
    (the bundle failing to load, the process dying, a reply cut short) counts as
    a failure, and that is the case this amendment exists for.
+6. **Every reply must be one the harness accepts.** Under the switch, a reply
+   the harness rejects is a failure too, so it blocks. Codex rejects a deny or
+   `decision: "block"` with an empty reason, and `updatedInput: null`, and
+   without the switch it dropped them and let the action go ahead
+   (`.capture/codex-reply-acceptance`). The Codex encoder now sends a default
+   reason for an empty one, a rewrite that is not a plain object is refused at
+   dispatch (HN401), and a test feeds the built Codex shim every effect its
+   capabilities admit and holds each reply to Codex's parser rules. Claude
+   Code's replies have not had the same audit.
 
 Consequences: a consumer who chose `"block"` gets a gate that holds when the
-gate's own process breaks. They also get the cost of that. A missing Node, a
-stale project integration (its bootstrap refuses missing or edited owned files)
-or a process allowance too small for the host now block the guarded actions
-instead of letting them through. `processAllowanceMs` remains the remedy for the
-last. On codex-cli 0.173.0 and later the entry's trust hash includes
-`onFailure` (its `discovery.rs` test
-`failure_policy_is_preserved_in_discovery_and_trust_hashes`). Switching the
-policy, or rebuilding a `"block"` project with this release, therefore marks the
-three entries as modified until they are trusted again. A playback drive breaks one entry's runtime path and requires the block
-from the build the profiles' live-probe record names. A default build, as the
+gate's own process breaks. They also get the cost of that:
+
+- **Codex trust.** On codex-cli 0.173.0 and later an entry's trust hash
+  includes `onFailure` (by upstream source: `discovery.rs`, test
+  `failure_policy_is_preserved_in_discovery_and_trust_hashes`). Switching the
+  policy, or rebuilding or syncing a `"block"` project with a release that
+  emits the key, changes the three entries, and Codex can skip them until they
+  are trusted again: a fail-open consequence of a fail-closed setting. The
+  docs tell consumers to re-approve each entry and confirm a harmless deny by
+  its effect.
+- **Broken installations block,** on every call the native entry receives,
+  which can be wider than the hook's portable match: Codex's PreToolUse entry
+  has no native matcher on its recommended range. A missing Node or runtime
+  blocks on every route. An edited runtime blocks only where Codex's
+  `hooknostic sync` bootstrap checks owned files; Claude Code runs it as
+  edited.
+- **Slow starts block.** A process allowance too small for the host now blocks
+  the guarded actions instead of letting them through; `processAllowanceMs`
+  remains the remedy.
+
+A playback drive breaks one entry's runtime path and requires the block from
+the build the profiles' live-probe record names. A default build, as the
 control, must fail open.

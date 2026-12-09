@@ -924,7 +924,9 @@ and Codex generators then emit `onFailure: "block"`, only on the native events w
 - PreToolUse, UserPromptSubmit and PermissionRequest;
 - PreCompact as well on Claude Code.
 
-A failed process then blocks what a failing handler blocks. Claude Code honours this
+A failed process then blocks what a failing handler blocks. So does a reply the
+harness rejects, which is why every reply an adapter can send must be one its
+harness accepts (`.capture/codex-reply-acceptance`). Claude Code honours this
 from 2.1.295 and Codex from 0.173.0. Older builds ignore the key and keep failing open,
 so it is emitted whatever the target range. The default emits nothing. Other events
 never get the switch: on Codex it would drop a SessionEnd handler, make a failing Stop
