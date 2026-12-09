@@ -242,6 +242,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-hook-surface",
           what: "Monitor commands over the loopback model: a PreToolUse hook whose matcher named Bash and PowerShell received a Bash-named copy (command, description, the Monitor call's tool_use_id); its deny held and its updatedInput was ignored, bare or with allow, and PostToolUse never ran for Monitor. With Monitor named in the matcher the hook received Monitor's own input, a rewrite ran and a deny held, and PostToolUse and PermissionRequest received Monitor too. A Bash call under that matcher was rewritten as before.",
         },
+        // Superseded in part on 2026-12-09 by the live-probe record for
+        // .capture/claude-auto-mode-rewrite below: a project-settings command
+        // hook's Bash rewrite, which this record calls exempt, was refused there
+        // (feature flags off, project-only settings). Kept as recorded:
+        // validation records are append-only.
         {
           version: "2.1.337",
           date: "2026-12-08",
@@ -290,6 +295,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
         // What Anthropic documents for a Windows host without Git for Windows; the sandbox capture agrees.
         "https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/tools-reference (fetched 2026-10-10): the Bash tool needs Git Bash, and a Windows host without Git for Windows runs shell commands through the PowerShell tool",
         "https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode, https://code.claude.com/docs/en/permission-modes#server-side-classifier-review and https://code.claude.com/docs/en/errors#hook-changed-input-after-review (fetched 2026-12-08): auto mode can deny a call a hook changed after the server's review; the tool.before.input.replace rationale carries the exemptions",
+        "Superseded in part 2026-12-09: the 2026-12-08 doc-derived auto-mode record's exemption for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit did not hold in the paid live probe (.capture/claude-auto-mode-rewrite), which saw a Bash rewrite refused with feature flags off and project-only settings; whether either setting removed it is not established",
       ],
     },
     // Optional event fields (ADR-0027): exactly what the captured fixtures in
@@ -352,11 +358,13 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.block": { level: "exact" },
       "tool.before.requestApproval": { level: "exact" },
       // Owner decision, 2026-12-08: approximate, keeping a bare updatedInput on
-      // the wire, on the doc-derived auto-mode record below.
+      // the wire, on the doc-derived auto-mode record above. The 2026-12-09
+      // live probe (.capture/claude-auto-mode-rewrite) saw even a Bash rewrite
+      // refused, so the rationale no longer treats the exemption as given.
       "tool.before.input.replace": {
         level: "approximate",
         rationale:
-          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so on a direct Anthropic API connection Claude Code can refuse a rewritten call instead of running it (fail-closed), and when Claude reissues the changed call the hook's new updatedInput is dropped, so the reviewed input runs without a fresh rewrite. Rewrites of Bash, PowerShell, Monitor, Edit, Write and NotebookEdit from command hooks in settings or a plugin's hooks file, which is what the adapter generates, are exempt from that denial in interactive terminal and VS Code sessions, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. No exemption is stated for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. Doc-derived: the loopback cannot carry the review. Separately, from 2.1.314 a hook selecting Bash by nativeName without Monitor also receives Monitor commands as Claude's Bash-named copies, whose rewrite Claude ignores while a deny holds (captured 2.1.337); select kind shell, or name Monitor too, to rewrite them.",
+          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so Claude Code can refuse rewritten calls instead of running them (fail-closed), including documented-exempt tools: a Bash rewrite was refused in one paid run with feature flags off and project-only settings (2.1.337, interactive, direct Anthropic API connection); whether either setting removed the exemption is not established. The hooks reference exempts rewrites of Bash, PowerShell, Monitor, Edit, Write and NotebookEdit by command hooks in settings or a plugin's hooks file in interactive terminal and VS Code sessions on a direct connection, and states no exemption for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. A refused call does not run; per the reference, when Claude reissues it the hook's new updatedInput is dropped, so the reviewed input runs without a fresh rewrite. Separately, from 2.1.314 a hook selecting Bash by nativeName without Monitor also receives Monitor commands as Claude's Bash-named copies, whose rewrite Claude ignores while a deny holds (captured 2.1.337); select kind shell, or name Monitor too, to rewrite them.",
       },
       "tool.before.context.add": { level: "exact" },
 

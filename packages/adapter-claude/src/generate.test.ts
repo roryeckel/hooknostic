@@ -242,9 +242,10 @@ describe("claudeAdapter capability data", () => {
 
   describe("a required input rewrite", () => {
     // Owner decision 2026-12-08: approximate, on the documented auto-mode review
-    // of rewritten calls (.capture/claude-hook-surface). Under the default floor
-    // a hook that requires it no longer builds for Claude until the target
-    // accepts the level.
+    // of rewritten calls (.capture/claude-hook-surface), which the 2026-12-09
+    // paid live probe saw refuse even a Bash rewrite
+    // (.capture/claude-auto-mode-rewrite). Under the default floor a hook that
+    // requires it no longer builds for Claude until the target accepts the level.
     const rewrite = () => {
       const { ir, diagnostics } = buildPluginIR(
         definePlugin({
@@ -296,6 +297,16 @@ describe("claudeAdapter capability data", () => {
       const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
       expect(reported?.rationale).toContain("selecting Bash by nativeName without Monitor");
       expect(reported?.rationale).toContain("name Monitor too");
+    });
+
+    it("tells the author an exempt-tool rewrite can be refused too, as the live probe saw", () => {
+      // The doc-derived rationale called Bash rewrites exempt from the denial;
+      // the paid run refused one. The diagnostic must not promise the exemption.
+      const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
+      const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
+      expect(reported?.rationale).toContain("including documented-exempt tools");
+      expect(reported?.rationale).toContain("a Bash rewrite was refused in one paid run");
+      expect(reported?.rationale).not.toContain("are exempt from that denial");
     });
 
     it("builds once the target accepts approximate, and still says so", () => {

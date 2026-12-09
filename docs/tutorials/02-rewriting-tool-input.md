@@ -108,8 +108,12 @@ Then open `hooknostic-build.json`. For this plugin all four targets support both
 capabilities, but not equally. `tool.before.input.replace` is `exact` on Codex
 (`allow` + `updatedInput`), OpenCode and Pi (in-place args mutation), and
 `approximate` on Claude Code: there `updatedInput` rewrites the call, but in auto
-mode the server can refuse a rewritten call of a tool outside the documented
-exemptions instead of running it. Under the default floor (`minimum: "emulated"`)
+mode Claude Code can refuse rewritten calls instead of running them, including
+documented-exempt tools: a Bash rewrite was refused in one paid run with feature
+flags off and project-only settings, and whether either setting removed the
+exemption is not established
+([capture](../../.capture/claude-auto-mode-rewrite/README.md)). A refused call
+does not run, so the rewrite fails closed. Under the default floor (`minimum: "emulated"`)
 an approximate capability is unavailable, so the example's Claude target accepts
 it explicitly:
 

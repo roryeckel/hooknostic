@@ -223,6 +223,15 @@ honouring a deny. To rewrite Monitor commands, select `kind: "shell"` or name
 ([capture](../.capture/claude-hook-surface/README.md)). A handwritten native
 `Bash` matcher in your own Claude settings has the same gap.
 
+Applying is not the same as running, though. In auto mode Claude Code can refuse
+rewritten calls, including documented-exempt tools: a Bash rewrite was refused in
+one paid run with feature flags off and project-only settings, and whether either
+setting removed the exemption is not established
+([capture](../.capture/claude-auto-mode-rewrite/README.md)). A refused call does not
+run, so a rewrite that makes a command safe fails closed there; what it can cost is
+the call itself, which runs only if Claude issues the rewritten input again for
+review.
+
 ## Decide what happens when a tool view is absent
 
 `tool.shell` and `tool.file` are normalized from each harness's captured argument

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Does auto mode deny a call whose input a PreToolUse hook rewrote with a bare
-// updatedInput, for a tool outside the documented exemptions, while an exempt
+// updatedInput, for a tool outside the documented exemptions, while a documented-exempt
 // Bash rewrite runs? See README.md.
 //
 //   node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --dry-run

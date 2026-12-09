@@ -4,9 +4,11 @@ Evidence class: **live-probe**, one interactive session against the real
 Anthropic API, model credits spent (owner-authorized, one run). Run on
 **2026-12-09** on Windows with Claude Code **2.1.337** (the capturing user's
 own install and sign-in, a Claude Ultra plan, a direct connection: no
-`ANTHROPIC_BASE_URL`, no gateway). It supersedes the doc-derived auto-mode
-record `.capture/claude-hook-surface` carries on the round-1 branch
-(`fix/claude-hook-surface`) when both merge.
+`ANTHROPIC_BASE_URL`, no gateway). It supersedes in part the doc-derived
+auto-mode record of 2026-12-08 (`.capture/claude-hook-surface`, section 5, and
+its profile record, both kept as recorded and marked): the exemption that
+record states did not hold here. The `tool.before.input.replace` rationale
+carries this result.
 
 ## Question
 

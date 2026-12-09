@@ -3,8 +3,8 @@
 // .claude/settings.json for every event it tees. On PreToolUse it rewrites the
 // two calls the prompt names with a bare updatedInput (no permissionDecision),
 // the shape hooknostic's Claude adapter emits:
-//   Bash `echo HKN-BASH-ORIGINAL`          -> HKN-BASH-REWRITTEN (an exempt tool)
-//   mcp__hkn_echo__echo HKN-MCP-ORIGINAL   -> HKN-MCP-REWRITTEN  (not exempt)
+//   Bash `echo HKN-BASH-ORIGINAL`          -> HKN-BASH-REWRITTEN (documented exempt)
+//   mcp__hkn_echo__echo HKN-MCP-ORIGINAL   -> HKN-MCP-REWRITTEN  (not documented exempt)
 // Every dispatch is appended to <out>/<label>.jsonl.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
