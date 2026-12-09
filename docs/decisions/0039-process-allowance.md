@@ -118,8 +118,11 @@ into the event's block (`.capture/hook-on-failure`).
 
 1. **`onHookError: "block"` now also asks the harness to block on a failed hook
    process**, by emitting `onFailure: "block"` on the Claude Code and Codex
-   entries. The default, `"continue"`, emits nothing, so default artifacts are
-   byte-identical.
+   entries. The default, `"continue"`, emits nothing, so the native hook
+   entries a default build writes are unchanged. The bundled runtime is not:
+   the same change fixes the Codex reply encoding (point 6) and the
+   surrogate-safe clipping of context and notifications, so default Codex
+   runtimes and the committed example bundles differ.
 2. **Only on the events where the dispatcher already blocks a failing
    handler**: the native events whose `<event>.block` capability the target
    rates. That means PreToolUse, UserPromptSubmit and PermissionRequest on both,
@@ -155,11 +158,15 @@ into the event's block (`.capture/hook-on-failure`).
    the harness rejects is a failure too, so it blocks. Codex rejects a deny or
    `decision: "block"` with an empty reason, and `updatedInput: null`, and
    without the switch it dropped them and let the action go ahead
-   (`.capture/codex-reply-acceptance`). The Codex encoder now sends a default
-   reason for an empty one, a rewrite that is not a plain object is refused at
-   dispatch (HN401), and a test feeds the built Codex shim every effect its
-   capabilities admit and holds each reply to Codex's parser rules. Claude
-   Code's replies have not had the same audit.
+   (`.capture/codex-reply-acceptance`). "Empty" is Rust's `trim`, so a reason
+   of U+0085 alone counts. A reply carrying an unpaired surrogate is rejected
+   too (Codex parses with serde_json), and the runtime produced one whenever a
+   context budget cut through an emoji. The Codex encoder now sends a default
+   reason for one that is empty by Rust's rule, a rewrite that is not a plain
+   object is refused at dispatch (HN401), the runtime clips context and
+   notifications at a character boundary, and a test feeds the built Codex
+   shim every effect its capabilities admit and holds each reply to Codex's
+   parser rules. Claude Code's replies have not had the same audit.
 
 Consequences: a consumer who chose `"block"` gets a gate that holds when the
 gate's own process breaks. They also get the cost of that:
