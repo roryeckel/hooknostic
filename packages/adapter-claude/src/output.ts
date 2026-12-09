@@ -20,8 +20,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function isContentBlocks(value: unknown): boolean {
-  return Array.isArray(value) && value.every((block) => isPlainObject(block) && typeof block["type"] === "string");
+/**
+ * Content blocks in the one shape a capture established: text blocks that
+ * carry their text. Anything else in an array (a block without its text, an
+ * image, an empty list) is JSON-encoded instead: 2.1.238 failed the call on
+ * `[{type: "text"}]`, its sizing path reading `text.length`
+ * (.capture/claude-hook-outputs).
+ */
+function isTextBlocks(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((block) => isPlainObject(block) && block["type"] === "text" && typeof block["text"] === "string")
+  );
 }
 
 /**
@@ -59,7 +70,7 @@ export function encodeClaudeToolOutput(nativeEvent: unknown, value: unknown): Cl
   const payload = isPlainObject(nativeEvent) ? nativeEvent : {};
   const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
   if (CLAUDE_MCP_TOOL.test(tool)) {
-    if (typeof value === "string" || isContentBlocks(value)) return { output: value };
+    if (typeof value === "string" || isTextBlocks(value)) return { output: value };
     // The text other adapters send for a non-string (Copilot, OpenCode).
     return { output: JSON.stringify(value) ?? "" };
   }
@@ -73,7 +84,7 @@ export function encodeClaudeToolOutput(nativeEvent: unknown, value: unknown): Cl
   if (shaped !== undefined) return { output: shaped };
   return {
     undeliverable:
-      `hooknostic: Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own ` +
-      "output shape, which this replacement is not; it was not sent, so the original output reaches the model.",
+      `Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own ` +
+      "output shape, which this replacement is not; it was not sent, so the original output reaches the model",
   };
 }

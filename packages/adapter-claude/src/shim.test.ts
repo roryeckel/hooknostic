@@ -134,6 +134,34 @@ describe("Claude command shim Monitor source replacements", () => {
   });
 });
 
+describe("Claude command shim output replacements Claude cannot take", () => {
+  it("refuses one before it mutates the event, so neither later handlers nor the answer lose the valid one", async () => {
+    // Review finding: an unencodable replacement was accepted into dispatch
+    // state, later handlers saw it as the output, and as the last replacement
+    // it displaced an earlier valid one, so the original reached the model.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "number", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput(42); } }),
+         hook("tool.after", { id: "observe", capabilities: { "context.add": "required" },
+           async run(event) { return addContext("saw " + JSON.stringify(event.output)); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"number".*Claude Code replaces Bash's output only with a value/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: 'saw "[redacted]"',
+      updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+    });
+  });
+});
+
 describe("Claude command shim stream draining", () => {
   it("flushes a response larger than the pipe buffer before exiting", async () => {
     const result = await runShim(

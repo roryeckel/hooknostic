@@ -359,6 +359,13 @@ describe("applyClaude", () => {
         loadFixture("claude", "2.1", "post-tool-replace-mcp.output.json"),
       );
       expect(await field(["not", "blocks"])).toBe('["not","blocks"]');
+      // Only text blocks carrying their text pass as blocks: 2.1.238 failed the
+      // call on a text block without it (its sizing reads text.length).
+      expect(await field([{ type: "text" }])).toBe('[{"type":"text"}]');
+      expect(await field([])).toBe("[]");
+      expect(await field([{ type: "image", data: "AAAA", mimeType: "image/png" }])).toBe(
+        '[{"type":"image","data":"AAAA","mimeType":"image/png"}]',
+      );
     });
 
     it("passes an object through for a built-in tool: it is the author's native shape", async () => {

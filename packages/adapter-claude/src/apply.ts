@@ -94,7 +94,9 @@ export function applyClaude(
       hookSpecificOutput["updatedToolOutput"] = encoded.output;
       hasJsonOutput = true;
     } else {
-      undeliverable = encoded.undeliverable;
+      // Dispatch refuses this first (validateClaudeEffect, HN401); reached
+      // only when apply runs on a result that skipped the target check.
+      undeliverable = `hooknostic: ${encoded.undeliverable}.`;
     }
   }
   if (notices.length > 0) body["systemMessage"] = notices.join("\n");

@@ -7950,8 +7950,8 @@ function isPlainObject4(value) {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
-function isContentBlocks(value) {
-  return Array.isArray(value) && value.every((block2) => isPlainObject4(block2) && typeof block2["type"] === "string");
+function isTextBlocks(value) {
+  return Array.isArray(value) && value.length > 0 && value.every((block2) => isPlainObject4(block2) && block2["type"] === "text" && typeof block2["text"] === "string");
 }
 var STRING_SHAPES = {
   Bash: (response, text) => typeof response["stdout"] === "string" ? { stdout: text, stderr: "", interrupted: response["interrupted"] === true, isImage: false } : void 0,
@@ -7964,7 +7964,7 @@ function encodeClaudeToolOutput(nativeEvent, value) {
   const payload = isPlainObject4(nativeEvent) ? nativeEvent : {};
   const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
   if (CLAUDE_MCP_TOOL.test(tool)) {
-    if (typeof value === "string" || isContentBlocks(value)) return { output: value };
+    if (typeof value === "string" || isTextBlocks(value)) return { output: value };
     return { output: JSON.stringify(value) ?? "" };
   }
   if (isPlainObject4(value)) return { output: value };
@@ -7972,7 +7972,7 @@ function encodeClaudeToolOutput(nativeEvent, value) {
   const shaped = typeof value === "string" && isPlainObject4(response) && Object.hasOwn(STRING_SHAPES, tool) ? STRING_SHAPES[tool](response, value) : void 0;
   if (shaped !== void 0) return { output: shaped };
   return {
-    undeliverable: `hooknostic: Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own output shape, which this replacement is not; it was not sent, so the original output reaches the model.`
+    undeliverable: `Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own output shape, which this replacement is not; it was not sent, so the original output reaches the model`
   };
 }
 var NATIVE_EVENT = {
@@ -8022,7 +8022,7 @@ function applyClaude(result, nativeEvent, _invocation) {
       hookSpecificOutput["updatedToolOutput"] = encoded.output;
       hasJsonOutput = true;
     } else {
-      undeliverable = encoded.undeliverable;
+      undeliverable = `hooknostic: ${encoded.undeliverable}.`;
     }
   }
   if (notices.length > 0) body["systemMessage"] = notices.join("\n");
@@ -8181,6 +8181,10 @@ function decodeClaude(nativeEvent, invocation) {
       throw new ClaudeDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function refusedOutput(output, event) {
+  const encoded = encodeClaudeToolOutput(event.raw, output);
+  return "undeliverable" in encoded ? encoded.undeliverable : void 0;
+}
 function monitorSource(input) {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return "not an object";
   const command = Object.hasOwn(input, "command");
@@ -8189,6 +8193,7 @@ function monitorSource(input) {
   return command ? "command" : "ws";
 }
 function validateClaudeEffect(effect, event) {
+  if (effect.kind === "replaceOutput" && event.event === "tool.after") return refusedOutput(effect.output, event);
   if (effect.kind !== "replaceInput" || event.event !== "tool.before") return void 0;
   if (event.tool.nativeName !== "Monitor") return void 0;
   const from = monitorSource(event.tool.input);

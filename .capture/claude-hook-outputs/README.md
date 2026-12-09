@@ -97,9 +97,11 @@ is the server's content-block array.
   output only in each tool's own shape, a portable value is not that, and
   anything else falls back to the original without a word. The adapter
   (`packages/adapter-claude/src/output.ts`) lowers a portable `replaceOutput`:
-  - an MCP tool gets a string or content blocks as they are, and any other
-    value JSON-encoded, the text the other adapters send and the one form that
-    reaches the model on both builds;
+  - an MCP tool gets a string or text blocks carrying their text as they are,
+    and any other value JSON-encoded, the text the other adapters send and the
+    one form that reaches the model on both builds (from 2026-12-09 an array
+    of other blocks is encoded too: 2.1.238 failed the call on a text block
+    without its text);
   - for a built-in tool an object passes through as the author's native shape,
     which Claude checks;
   - a string lands where a captured shape says: for Bash an allowlisted
@@ -109,8 +111,12 @@ is the server's content-block array.
     Claude's Bash renderers can use in place of `stdout`), so the model reads
     only the replacement; for a text Read, `file.content`;
   - a string for any other built-in tool, or a non-string non-object, is not
-    sent; the shim writes one line to stderr saying the original reaches the
-    model, instead of the replacement vanishing silently.
+    sent. From 2026-12-09 the Claude target's effect validator refuses it
+    before it applies (HN401 under `onHookError`), with the same encoding, so
+    later handlers never see it as the output and it never displaces an
+    earlier replacement that can be sent. With no deliverable replacement the
+    original output reaches the model, and `onHookError: "block"` cannot make
+    a redaction fail closed there: `tool.after` has no portable block.
 - A replacement survives a later `blockContinuation` (from 2026-12-09):
   that effect's exit 2 carries no body, so it would have sent the model the
   original result. With a replacement recorded, the adapter answers in JSON
