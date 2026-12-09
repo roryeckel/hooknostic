@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
+import { answer } from "./mcp-answer.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic project startup "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
@@ -20,9 +21,8 @@ const server = createServer(async (req, res) => {
   requests.push({ path: req.url, method: req.method, rpc: message.method, header: req.headers["x-synthetic"] });
   if (req.url !== "/mcp") { res.writeHead(503); res.end(); return; }
   if (message.id === undefined) { res.writeHead(202); res.end(); return; }
-  const result = message.method === "initialize" ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "synthetic", version: "1.0.0" } } : { tools: [] };
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+  res.end(JSON.stringify(answer(message)));
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;

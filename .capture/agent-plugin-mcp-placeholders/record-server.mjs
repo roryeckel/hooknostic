@@ -1,0 +1,29 @@
+import { appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+const OUT = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
+appendFileSync(OUT, JSON.stringify({
+  at: new Date().toISOString(),
+  commandLabel: process.argv[2],
+  args: process.argv.slice(3),
+  cwd: basename(process.cwd()),
+  env: Object.fromEntries(["PLUGIN_ROOT", "PLUGIN_DATA", "RESERVED_ROOT", "RESERVED_DATA", "KNOWN_REFERENCE", "UNKNOWN_REFERENCE", "DEFAULTED_KNOWN", "DEFAULTED_UNKNOWN", "SIBLING_BOTH", "SIBLING_ONLY", "BOTH_REFERENCE", "ONLY_REFERENCE"].map((name) => [name, process.env[name] ?? null])),
+}) + "\n", "utf8");
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let newline;
+  while ((newline = buffer.indexOf("\n")) !== -1) {
+    const line = buffer.slice(0, newline).trim();
+    buffer = buffer.slice(newline + 1);
+    if (line === "") continue;
+    let message;
+    try { message = JSON.parse(line); } catch { continue; }
+    if (message.id === undefined) continue;
+    const result = message.method === "initialize"
+      ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "placeholder-recorder", version: "1.0.0" } }
+      : message.method === "tools/list" ? { tools: [] } : {};
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\n");
+  }
+});
