@@ -272,13 +272,19 @@ is the ADR-0015 default. [Capture](../.capture/opencode-disabled-mcp/README.md).
 
 Tool classification covers captured file read/write/edit/glob/grep, webfetch,
 websearch and subagent names; shell normalization includes `workdir`. OpenCode
-repairs some model calls before any plugin hook sees them: from 2.2.5 a call
-to `bash` (no such tool) runs as `shell`, so shell hooks see and guard it, and
-earlier builds refuse it unrun; a shell call's `cwd` is renamed to `workdir`
-from 2.4.5, and dropped before that, when the command runs in the session
-directory. Either way `tool.shell.cwd` names where the command ran, or is
-absent when that is the session directory. A plugin's own `bash` tool is not
-repaired and stays `kind: "other"`. A shell command that runs in the
+repairs some model calls to its built-in shell. From 2.2.5 a model call to
+`bash`, when no tool has that name, runs as the built-in `shell`; earlier
+builds refuse it unrun. In every configuration probed (Windows, 2.2.5 to
+2.4.6: project wiring, a packed hooks-only package, and a `kind: "shell"`
+matcher, with one other project plugin loaded) the repair ran before the
+generated hooks, which saw and guarded the call as `shell`. That was not
+established for every plugin ordering. A plugin that registers its own `bash`
+tool is not repaired: its calls run that tool, reach hooks as
+`kind: "other"`, and a `kind: "shell"` hook does not guard them. A shell
+call's `cwd` is renamed to `workdir` from 2.4.5, and dropped before that, when
+the command runs in the session directory. In the same configurations
+`tool.shell.cwd` named where the command ran, or was absent when that was the
+session directory. A shell command that runs in the
 background (the tool's `background` argument, or from 2.3.1 one that outlives
 its `timeout`, which earlier builds killed) reports its launch notice to
 `tool.after`; its output reaches the session later as a message no tool hook

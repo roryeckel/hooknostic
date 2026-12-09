@@ -83,8 +83,8 @@ const subagentResultTag = () => {
     : { open: "<subagent", close: "</subagent>" };
 };
 
-// The first builds captured repairing a model's call before any plugin's
-// execute.before sees it, read from their validation records (ADR-0008): `bash`
+// The first builds captured repairing a model's call before the generated
+// hooks' execute.before, read from their validation records (ADR-0008): `bash`
 // runs as `shell` from 2.2.5 (2.2.4 refused it), and a shell call's `cwd` is
 // renamed to `workdir` from 2.4.5 (2.4.4 dropped it). README, "bash and cwd
 // repair".
@@ -1967,9 +1967,9 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
         );
       const project = join(root, "project");
       if (bashRepaired()) {
-        // The host's repair runs before every plugin's execute.before, so the
-        // hooks see the `shell` call the host runs: the rewrite and the block
-        // both apply.
+        // The host's repair runs before the generated hooks' execute.before in
+        // each mode here, so they see the `shell` call the host runs: the
+        // rewrite and the block both apply, and the matcher runs.
         for (const id of ["call_probe_1", "call_probe_2"])
           expect(before(id), id).toEqual([expect.objectContaining({ toolNativeName: "shell", toolKind: "shell" })]);
         expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");

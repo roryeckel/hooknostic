@@ -370,7 +370,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "captured",
           artifact: "fixtures/opencode/2.0/tool-bash-repaired-after.input.json",
-          what: "The alias drive: OpenCode's built-in input repair now runs a model's `bash` call as `shell`, and does so before any plugin's execute.before. The generated hook saw `shell` (kind shell), its rewrite ran and its block held, and execute.after's content gained the harness's note that the call ran as shell. 2.2.4 still refused the call.",
+          what: "The alias drive, project wiring: OpenCode's built-in input repair now runs a model's `bash` call, with no tool of that name, as the built-in `shell`, ahead of the generated plugin's execute.before (and the capture plugin's, the only other plugin loaded). The generated hook saw `shell` (kind shell), its rewrite ran and its block held, and execute.after's content gained the harness's note that the call ran as shell. 2.2.4 still refused the call. Other plugin orderings were not probed.",
         },
         {
           version: "2.4.5",
@@ -384,7 +384,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/opencode-v2",
-          what: "The alias drive through project wiring, a `kind: \"shell\"` matcher and a packed hooks-only package (alias, alias-match, package-hooks-alias): in each, the hooks saw a model's `bash` call as `shell`, the rewrite ran, the block held, and a `cwd` call arrived as `workdir` and ran there (alias/events-2.4.6.jsonl). With a plugin's own `bash` tool registered (alias-plugin-bash), the repair left the call alone: the hooks saw `bash`, kind other, and that tool ran.",
+          what: 'The alias drive through project wiring, a `kind: "shell"` matcher and a packed hooks-only package (alias, alias-match, package-hooks-alias): in each, the hooks saw a model\'s `bash` call as `shell`, the rewrite ran, the block held, and a `cwd` call arrived as `workdir` and ran there (alias/events-2.4.6.jsonl). With a plugin\'s own `bash` tool registered (alias-plugin-bash), the repair left the call alone: the hooks saw `bash`, kind other, so a `kind: "shell"` hook would not guard it, and that tool ran.',
         },
         {
           version: "2.0.17",

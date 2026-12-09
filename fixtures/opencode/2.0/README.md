@@ -231,7 +231,7 @@ repair".
 | Case | Provenance | Observation |
 | --- | --- | --- |
 | tool-bash-before | captured | 2.0.17: the model's `bash` call reaches `execute.before` unrepaired, so it decodes as `kind: other` with no shell view. The host then refused it; nothing ran (2.2.4 the same) |
-| tool-bash-repaired-after | captured | 2.2.5: the same call, repaired to `shell` before any plugin's hook, completed. Its input carries the playback hook's in-place rewrite, and `result.content` the harness's note that it ran as `shell` |
+| tool-bash-repaired-after | captured | 2.2.5: the same call, repaired to `shell` before the generated hook (project wiring; the capture plugin was the only other plugin), completed. Its input carries the playback hook's in-place rewrite, and `result.content` the harness's note that it ran as `shell` |
 | tool-shell-cwd-dropped-before | captured | 2.0.17: a shell call the model sent with `cwd` reaches the hook without it; the command ran in the session directory (likewise through 2.4.4) |
 | tool-shell-cwd-renamed-before | captured | 2.4.5: the same call reaches the hook with `cwd` renamed to `workdir`, and ran there |
 | alias/events-&lt;version&gt;.jsonl | captured | 2.0.17, 2.2.4, 2.2.5, 2.4.4, 2.4.5 and 2.4.6: each drive's `execute.before`/`after` rows and `session.tool.*` events, in capture order. The bus events keep what the model sent (`bash`, `cwd`) |
