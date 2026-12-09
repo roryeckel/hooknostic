@@ -60,6 +60,12 @@ const otherProbe = Buffer.from(
     .replace('new URL("./startup.json", import.meta.url)', 'new URL("./startup-other.json", import.meta.url)'),
 );
 const twoServers = effect === "project-components-host-disabled" || effect === "project-components-host-enabled";
+// README, "bash and cwd repair": a model call to `bash`, and a shell call with
+// `cwd`, through project wiring (`alias`), a `kind: "shell"` matcher
+// (`alias-match`) and a packed hooks-only package (`package-hooks-alias`);
+// `alias-plugin-bash` adds a plugin's own `bash` tool, which the repair leaves.
+const alias = ["alias", "alias-match", "package-hooks-alias", "alias-plugin-bash"].includes(effect);
+const hooksOnlyPackage = effect === "package-hooks" || effect === "package-hooks-alias";
 let packagePath, registry;
 diagnostics.complete("prepare-project");
 if (effect === "notifications") {
@@ -74,6 +80,7 @@ if (effect === "notifications") {
 }
 if (
   effect === "artifact" ||
+  alias ||
   effect === "results" ||
   effect.startsWith("subagent") ||
   effect === "tools" ||
@@ -150,10 +157,11 @@ if (
   await diagnostics.run("build-artifact", () => buildPlaybackArtifact(adapter, output, {
     delivery: target.delivery,
     ...(components ? { project: true, components, componentOptions: { mcpStartupTimeoutMs: { greeter: 10000 } } } : {}),
+    ...(effect === "alias-match" ? { shellMatch: true } : {}),
   }));
   if (effect.startsWith("mcp-")) await diagnostics.run("build-mcp-guard", async () => (await import("../opencode-v2-mcp/build-guard.mjs")).buildGuard(adapter, output));
   if (effect === "results") await diagnostics.run("build-results", async () => (await import("./build-results.mjs")).buildResults(adapter, output));
-  if (effect.startsWith("package") && effect !== "package-hooks") {
+  if (effect.startsWith("package") && !hooksOnlyPackage) {
     diagnostics.start("load-agent-plugin");
     const { loadAgentPlugin } = await import("../../packages/agent-plugin/src/index.ts");
     const source = await loadAgentPlugin({
@@ -215,6 +223,7 @@ if (
 diagnostics.start("prepare-native-config");
 // The patch probe updates a file that must already exist.
 if (effect === "tools-patch") await writeFile(join(project, "probe.txt"), "hooknostic-before-edit\n");
+if (alias) await mkdir(join(project, "working directory"), { recursive: true });
 if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) {
   await mkdir(join(project, "working directory"), { recursive: true });
   for (const dir of [".agents/skills/native", "injected"]) {
@@ -235,8 +244,8 @@ if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) 
       .replace('case "tools/call":', 'case "tools/call":\n      appendFileSync(process.env.HKN_MCP_CALLS, JSON.stringify(request) + "\\n");'));
   }
 }
-const model = effect.startsWith("sessions") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent")
-  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
+const model = effect.startsWith("sessions") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias
+  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
   : await startModelPlayback(effect === "provider-anthropic" ? "anthropic-messages" : effect === "provider-responses" ? "openai-responses" : "openai-chat", effect === "fail" ? "fail" : "rewrite", effect === "lifecycle" || effect.startsWith("provider-") ? [
       { kind: "tool", disposition: "rewrite" },
       { kind: "text", text: "## Objective\n- Exercise offline hooks.\n## Requirements\n- Use the loopback model.\n## Decisions\n- Keep the probe isolated.\n## Work State\n### Completed\n- Ran the shell probe.\n### Active\n- None.\n### Blocked\n- None.\n## Next Move\n1. Finish the probe.\n## Relevant Files\n- hooknostic-tool.txt\n## Important Context\n- hooknostic-valid-compaction-summary" },
@@ -447,6 +456,13 @@ try {
       rewritten: await readFile(join(project, "hooknostic-rewritten.txt"), "utf8").catch(() => null),
       contextRequests: model.requests.filter((r) => JSON.stringify(r).includes("hooknostic-v2-context-marker")).length,
       replacedOutput: model.requests.some((r) => JSON.stringify(r).includes("hooknostic-v2-replaced-output")),
+      ...(alias ? {
+        blockedRan: await readFile(join(project, "hooknostic-blocked.txt"), "utf8").then(() => true, () => false),
+        cwdProbe: {
+          project: await readFile(join(project, "cwd-probe.txt"), "utf8").catch(() => null),
+          workingDirectory: await readFile(join(project, "working directory", "cwd-probe.txt"), "utf8").catch(() => null),
+        },
+      } : {}),
     }),
   );
   diagnostics.complete("write-results");

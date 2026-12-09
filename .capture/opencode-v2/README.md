@@ -861,3 +861,71 @@ Consequence: 2.4.1 stays inside the `>=2.0.17 <3` profile. No normalized view,
 effect or capability cell changed. Playback now matches whichever wrapper the
 build's validation record says, and asserts the SSE sequence as discovery
 POSTs, one failed `initialize` and no GET.
+
+## bash and cwd repair (2026-12-08)
+
+**Question.** OpenCode's built-in tool-input repair plugin rewrites some model
+calls inside `execute.before`: from 2.2.5 (anomalyco/opencode#60687) it runs a
+call to `bash` as `shell` when no tool is named `bash`, and from 2.4.5
+(anomalyco/opencode#68184) it renames a shell call's `cwd` to `workdir`, which
+it used to drop. The toolmap knows only `shell` and `workdir`. Does the
+generated hook see the call before the repair (`bash` is `other`, so a
+`kind: "shell"` guard would never run for a command the host then runs; a raw
+`cwd` would leave `tool.shell.cwd` missing for a command running there) or
+after it?
+
+**Method.** `drive.mjs alias` scripts three calls from the loopback model
+(constructed replies; the payloads are the harness's own):
+`bash {command}` carrying the playback hook's rewrite marker, `bash {command}`
+carrying its block marker, and `shell {command, cwd: "<project>/working
+directory"}` whose command writes `cwd-probe.txt` relative to the directory it
+ran in. `alias-match` builds the hooks with `match: { kind: "shell" }`, and
+`package-hooks-alias` loads them from a packed hooks-only package instead of
+project wiring, since the two load at different points. The playback trace now
+records each tool event's input and `tool.shell.cwd`, so the run shows what
+the generated hook itself received. Windows 11, native scratch installs of
+2.0.17, 2.2.4, 2.2.5, 2.4.4, 2.4.5 and 2.4.6 behind `HKN_OPENCODE_BINARY`,
+isolated state, no credential or paid model.
+
+**Observed.**
+
+| Build | The hook's view of `bash` | Outcome | The hook's view of `cwd` | Ran in |
+| --- | --- | --- | --- | --- |
+| 2.0.17, 2.2.4 | `bash`, kind `other` | refused: `No tool named "bash"`; neither marker written | dropped | session directory |
+| 2.2.5 | `shell`, kind `shell` | rewrite ran, block held; content gains `There is no "bash" tool, so this ran as "shell"…` | dropped | session directory |
+| 2.4.4 | `shell` | the same; the note now first, in `<tool-repair>` | dropped | session directory |
+| 2.4.5, 2.4.6 | `shell` | the same | `workdir`, so `tool.shell.cwd` set | `working directory` |
+
+The capture plugin, a project plugin like the generated one, saw the same
+repaired call in every run, and on 2.4.6 all three routes agree. The bus
+events still say what the model sent: `session.tool.input.started` names
+`bash`, and `session.tool.called` carries the raw `cwd`. Only the hook
+boundary is repaired.
+
+`alias-plugin-bash` (2.4.6) has the capture plugin register its own `bash`
+tool, which echoes its input and runs no shell. The repair then left both
+`bash` calls alone: the hooks saw `bash` (kind `other`), and the plugin's
+tool ran, writing neither marker.
+
+**Consequences.** No hook sees a raw `bash` call that the host runs, or a raw
+`cwd`: the repair runs before every plugin's `execute.before`, and before it
+existed the host refused `bash`. `tool.shell.cwd` matches where the command
+ran on every build, and is absent exactly when it ran in the session
+directory. The toolmap is unchanged: `bash` stays absent, which is right for a
+plugin that registers a real `bash` tool (the repair leaves the call alone, as
+`alias-plugin-bash` shows, and its shape is that plugin's). `promote-audits.mjs alias
+<version>=<root> ...` promoted `tool-bash-before` (2.0.17),
+`tool-bash-repaired-after` (2.2.5), `tool-shell-cwd-dropped-before` (2.0.17)
+and `tool-shell-cwd-renamed-before` (2.4.5), and each build's tool hooks and
+bus events as `alias/events-<version>.jsonl`. The playback test "a model's bash
+call runs only as a shell call the hooks saw" asserts the matching row for the
+build under test, taking the thresholds from the 2.2.5 and 2.4.5 validation
+records. Mutants: the 2.2.5 record moved to 2.2.4 and run against 2.2.4 (the
+hooks saw `bash`), and `cwdKey: "cwd"` run against 2.4.6 (`tool.shell.cwd`
+missing while the command ran in `working directory`), each failed all three
+modes.
+
+Not probed: Linux and macOS, the TUI and the background service, a Code Mode
+script calling `tools.bash` or passing `cwd` (the upstream review says Code
+Mode calls take the same repair), and a call sending its whole input as a JSON
+string, where upstream says `cwd` is still dropped.

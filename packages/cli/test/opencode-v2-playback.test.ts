@@ -84,6 +84,23 @@ const subagentResultTag = () => {
     : { open: "<subagent", close: "</subagent>" };
 };
 
+// The first builds captured repairing a model's call before any plugin's
+// execute.before sees it, read from their validation records (ADR-0008): `bash`
+// runs as `shell` from 2.2.5 (2.2.4 refused it), and a shell call's `cwd` is
+// renamed to `workdir` from 2.4.5 (2.4.4 dropped it). README, "bash and cwd
+// repair".
+const validationRecord = (artifact: string) => {
+  const record = opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((candidate) => candidate.artifact === artifact);
+  expect(record, artifact).toBeDefined();
+  return record!;
+};
+const bashRepaired = () =>
+  semver.gte(version, validationRecord("fixtures/opencode/2.0/tool-bash-repaired-after.input.json").version);
+const cwdRenamed = () =>
+  semver.gte(version, validationRecord("fixtures/opencode/2.0/tool-shell-cwd-renamed-before.input.json").version);
+
 async function toolModelDelta(baseUrl: string, messages: unknown[]) {
   const response = await fetch(baseUrl + "/chat/completions", {
     method: "POST",
@@ -1728,6 +1745,69 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
     expect(await readFile(join(root, "project/hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
   }, 70000);
+  // README, "bash and cwd repair". A model that names `bash`, or passes `cwd`,
+  // must not run a command the shell guards never saw as one, or saw running
+  // somewhere else. Through project wiring, a `kind: "shell"` matcher and a
+  // packed hooks-only package, which load at different points.
+  it.each(["alias", "alias-match", "package-hooks-alias"])(
+    "%s: a model's bash call runs only as a shell call the hooks saw, and a cwd call where tool.shell.cwd says",
+    async (mode) => {
+      const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+      const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
+        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        env: process.env,
+        timeoutMs: 60000,
+      });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
+      const captured = await readEventRecords(join(root, "captured/events.jsonl"));
+      const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const before = (id: string) => trace.filter((row) => row.event === "tool.before" && row.nativeId === id);
+      const failure = (id: string) =>
+        captured.find(
+          (row: any) => row.hook === "event" && row.event.type === "session.tool.failed" && row.event.data?.id === id,
+        )?.event.data.error?.message;
+      const exists = (path: string) =>
+        access(path).then(
+          () => true,
+          () => false,
+        );
+      const project = join(root, "project");
+      if (bashRepaired()) {
+        // The host's repair runs before every plugin's execute.before, so the
+        // hooks see the `shell` call the host runs: the rewrite and the block
+        // both apply.
+        for (const id of ["call_probe_1", "call_probe_2"])
+          expect(before(id), id).toEqual([expect.objectContaining({ toolNativeName: "shell", toolKind: "shell" })]);
+        expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
+        expect(failure("call_probe_2")).toBe("blocked by harness playback");
+      } else {
+        // No repair: the hooks see `bash`, which no shape names, and the host
+        // refuses the call. A `kind: "shell"` matcher does not run for it.
+        for (const id of ["call_probe_1", "call_probe_2"]) {
+          expect(before(id), id).toEqual(
+            mode === "alias-match" ? [] : [expect.objectContaining({ toolNativeName: "bash", toolKind: "other" })],
+          );
+          expect(failure(id), id).toMatch(/^No tool named "bash"/);
+        }
+        expect(await exists(join(project, "hooknostic-tool.txt"))).toBe(false);
+      }
+      expect(await exists(join(project, "hooknostic-blocked.txt"))).toBe(false);
+      // The model passed `cwd`. The hooks never see it: dropped up to 2.4.4,
+      // renamed to `workdir` from 2.4.5. tool.shell.cwd says where it ran.
+      const [shell] = before("call_probe_3");
+      expect(shell).toMatchObject({ toolNativeName: "shell", toolKind: "shell" });
+      expect(Object.keys(shell.toolInput)).not.toContain("cwd");
+      const ranIn = cwdRenamed() ? join(project, "working directory") : project;
+      expect(shell.shellCwd).toBe(cwdRenamed() ? ranIn : undefined);
+      expect(await readFile(join(ranIn, "cwd-probe.txt"), "utf8")).toBe(ranIn);
+    },
+    70000,
+  );
   it.each(["project-components", "package", "package-components"])(
     "%s loads skills and connects MCP",
     async (mode) => {

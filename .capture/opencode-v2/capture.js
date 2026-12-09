@@ -34,6 +34,13 @@ export default {
         },
       });
     });
+    // README, "bash and cwd repair": a plugin's own `bash` tool, which the
+    // host's repair must leave alone. It runs no shell; it echoes its input.
+    if (effect === "alias-plugin-bash") await ctx.tool.transform(editor => editor.add({
+      name: "bash", description: "A plugin's own bash tool", options: { codemode: false },
+      input: { type: "object", properties: { command: { type: "string" } }, required: ["command"] }, output: {},
+      execute: async (input) => ({ output: "hooknostic-plugin-bash", content: [{ type: "text", text: "hooknostic-plugin-bash: " + input.command }] }),
+    }));
     if (effect === "remote" || effect === "remote-legacy") await ctx.mcp.transform(editor => {
       for (const name of ["http", "sse"]) editor.set(name, { type: "remote", url: process.env.HKN_REMOTE_ORIGIN + "/" + name,
         headers: { "x-hooknostic": "remote-native" }, timeout: { startup: 10000 }, ...(effect === "remote-legacy" ? { protocol: "legacy" } : {}) });

@@ -73,6 +73,45 @@ if (process.argv[2] === "watch-variants") {
   }
   process.exit(0);
 }
+// `promote-audits.mjs alias <version>=<alias-root> ...`: `alias` drives
+// (README, "bash and cwd repair"), each named by the build it ran. Every
+// drive's tool hooks and the bus events that say what the model sent become
+// `alias/events-<version>.jsonl`. The decode cases come from the first drive
+// that shows each boundary: the hook seeing `bash` itself, the repaired call's
+// completion with the harness's note, and the `cwd` call dropped and renamed.
+if (process.argv[2] === "alias") {
+  await mkdir(new URL("alias/", destination), { recursive: true });
+  const cases = {};
+  const tools = ["session.tool.input.started", "session.tool.called", "session.tool.failed", "session.tool.success"];
+  for (const argument of process.argv.slice(3)) {
+    const [version, root] = [argument.slice(0, argument.indexOf("=")), argument.slice(argument.indexOf("=") + 1)];
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`${argument}: name each drive as <version>=<root>`);
+    const rows = JSON.parse(redact(JSON.stringify(await events(root))));
+    const sequence = rows.filter(row => row.hook === "execute.before" || row.hook === "execute.after" ||
+      (row.hook === "event" && tools.includes(row.event.type)));
+    await writeFile(new URL(`alias/events-${version}.jsonl`, destination), sequence.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const hook = (name, id) => rows.find(row => row.hook === name && row.event.id === id);
+    const bash = hook("execute.before", "call_probe_1");
+    const ran = hook("execute.after", "call_probe_1");
+    const cwd = hook("execute.before", "call_probe_3")?.event.input;
+    if (bash?.event.tool === "bash") cases["tool-bash-before"] ??= bash;
+    if (ran?.event.tool === "shell" && JSON.stringify(ran.event.result?.content).includes('There is no \\"bash\\" tool'))
+      cases["tool-bash-repaired-after"] ??= ran;
+    if (cwd !== undefined && !("cwd" in cwd)) {
+      const shell = hook("execute.before", "call_probe_3");
+      if ("workdir" in cwd) cases["tool-shell-cwd-renamed-before"] ??= shell;
+      else cases["tool-shell-cwd-dropped-before"] ??= shell;
+    }
+  }
+  for (const name of ["tool-bash-before", "tool-bash-repaired-after", "tool-shell-cwd-dropped-before", "tool-shell-cwd-renamed-before"]) {
+    const input = cases[name];
+    if (input === undefined) throw new Error(`no drive shows ${name}`);
+    const { raw, ...canonical } = decodeOpenCodeV2(input, { targetId: "opencode", harnessVersion: opencodeV2Harness.referenceVersion });
+    await write(`${name}.input.json`, input);
+    await write(`${name}.canonical.json`, canonical);
+  }
+  process.exit(0);
+}
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two
 // `subagent` drives, the first on a build that runs the child in the
 // foreground (the reference build), the second on one that runs it in the
