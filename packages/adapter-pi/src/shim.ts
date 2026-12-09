@@ -157,7 +157,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
           return "the run did not complete (it was aborted or failed), and continuing would restart it";
         }
         if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
-          return "no run of its own reached the shim before this stop (pi can deliver a stop after a newer run's), so continuing could restart a run that did not complete";
+          return "the shim cannot tell which run this stop ends (pi 0.84 delivers stops late and out of order behind a slower extension), so continuing could restart a run that did not complete";
         }
         return validatePiEffect(effect);
       },
@@ -358,6 +358,21 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         return result;
       };
 
+    // Run tracking first, so a run is known before any hook of this extension sees its events.
+    if (events.has("turn.stop") && mayPreventStop) {
+      pi.on?.(
+        "before_agent_start",
+        tracking(() => runs.runRequested()),
+      );
+      pi.on?.(
+        "agent_start",
+        tracking(() => runs.runStarted()),
+      );
+      pi.on?.(
+        "message_end",
+        tracking((event) => runs.messageEnded(event)),
+      );
+    }
     if (events.has("session.start")) pi.on?.("session_start", handler("session_start"));
     if (events.has("session.end")) pi.on?.("session_shutdown", handler("session_shutdown"));
     if (events.has("prompt.before")) pi.on?.("before_agent_start", handler("before_agent_start"));
@@ -370,16 +385,6 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       pi.on?.("session_compact_failed", handler("session_compact_failed"));
     }
     if (events.has("turn.stop")) pi.on?.("agent_settled", handler("agent_settled"));
-    if (events.has("turn.stop") && mayPreventStop) {
-      pi.on?.(
-        "agent_start",
-        tracking(() => runs.runStarted()),
-      );
-      pi.on?.(
-        "message_end",
-        tracking((event) => runs.messageEnded(event)),
-      );
-    }
   };
 }
 

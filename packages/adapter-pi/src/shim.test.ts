@@ -685,6 +685,7 @@ describe("createHooknosticExtension", () => {
       branch.forEach((entry, index) => {
         if (entry.type === "message" && entry.message?.role === "user") prompt = index;
       });
+      await emit(pi, "before_agent_start", { type: "before_agent_start", prompt: "captured" });
       await emit(pi, "agent_start", { type: "agent_start" });
       for (const entry of branch.slice(prompt)) {
         if (entry.type === "message") await emit(pi, "message_end", { type: "message_end", message: entry.message });
@@ -800,36 +801,64 @@ describe("createHooknosticExtension", () => {
           expect(seen).toHaveLength(2);
           expect(pi.sendMessage).toHaveBeenCalledTimes(1);
         }
-        expect(reported.mock.calls.flat().join("\n")).toContain("no run of its own reached the shim before this stop");
+        expect(reported.mock.calls.flat().join("\n")).toContain("the shim cannot tell which run this stop ends");
       } finally {
         reported.mockRestore();
       }
     });
 
-    // The order pi 0.84.4 handed a later extension, once an earlier one held
-    // its first agent_settled while a second prompt ran (.capture/pi/README.md,
-    // late-settle): run 2's settle came first and took run 2's outcome, and
-    // run 1's came after, with nothing of its own since.
-    it("refuses preventStop on a stop delivered after a newer run's", async () => {
+    /** pi's events for a prompt run, as the later extension received them on 0.84.4. */
+    const prompted = async (pi: ReturnType<typeof fakePi>, stopReason: string) => {
+      await emit(pi, "before_agent_start", { type: "before_agent_start", prompt: "a prompt" });
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason } });
+    };
+
+    // Orders pi 0.84.4 handed a later extension while an earlier one held its
+    // settles and a second prompt ran (.capture/pi/README.md, late-settle and
+    // held-both). Either settle may be either run's: both are refused.
+    it.each([
+      { order: "late-settle: run 2's settle, then the held run 1's", first: "stop" },
+      { order: "held-both: the held run 1's settle, after run 2's reply", first: "error" },
+    ])("refuses both stops when two runs are open: $order", async ({ first }) => {
       const reported = vi.spyOn(console, "error").mockImplementation(() => {});
       try {
         const { pi, seen } = preventing();
-        const assistant = { type: "message_end", message: { role: "assistant", stopReason: "stop" } };
-        await emit(pi, "agent_start", { type: "agent_start" });
-        await emit(pi, "message_end", assistant);
-        await emit(pi, "agent_start", { type: "agent_start" });
-        await emit(pi, "message_end", assistant);
+        await prompted(pi, first);
+        await prompted(pi, "stop");
         await emit(pi, "agent_settled", { type: "agent_settled" });
-        expect(pi.sendMessage).toHaveBeenCalledTimes(1);
         await emit(pi, "agent_settled", { type: "agent_settled" });
         expect(seen).toHaveLength(2);
+        expect(pi.sendMessage).not.toHaveBeenCalled();
+        expect(reported.mock.calls.flat().join("\n")).toContain("the shim cannot tell which run this stop ends");
+        // Once both have settled, the next run is judged on its own.
+        await prompted(pi, "stop");
+        await emit(pi, "agent_settled", { type: "agent_settled" });
         expect(pi.sendMessage).toHaveBeenCalledTimes(1);
-        expect(reported.mock.calls.flat().join("\n")).toContain("no run of its own reached the shim before this stop");
       } finally {
         reported.mockRestore();
       }
     });
 
+    it("judges a retried run by its last attempt, not as a second run", async () => {
+      const { pi } = preventing();
+      await prompted(pi, "error");
+      // pi 0.84.4 has no retry event: a retry is an agent_start with no before_agent_start.
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      await emit(pi, "agent_settled", { type: "agent_settled" });
+      expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("judges a run started without before_agent_start, as 0.84.4's continuations are, when none is open", async () => {
+      const { pi } = preventing();
+      await prompted(pi, "stop");
+      await emit(pi, "agent_settled", { type: "agent_settled" });
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      await emit(pi, "agent_settled", { type: "agent_settled" });
+      expect(pi.sendMessage).toHaveBeenCalledTimes(2);
+    });
     it("follows pi's runs only when a turn.stop hook can prevent", () => {
       const observing = fakePi();
       createHooknosticExtension(pluginWith([hook("turn.stop", { id: "o", async run() {} })]), {
@@ -838,7 +867,12 @@ describe("createHooknosticExtension", () => {
       })(observing);
       expect([...observing.subscriptions.keys()]).toEqual(["agent_settled"]);
       const { pi } = preventing();
-      expect([...pi.subscriptions.keys()].sort()).toEqual(["agent_settled", "agent_start", "message_end"]);
+      expect([...pi.subscriptions.keys()].sort()).toEqual([
+        "agent_settled",
+        "agent_start",
+        "before_agent_start",
+        "message_end",
+      ]);
     });
   });
 

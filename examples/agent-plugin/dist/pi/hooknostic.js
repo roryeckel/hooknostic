@@ -7832,25 +7832,36 @@ function record22(value) {
   return typeof value === "object" && value !== null ? value : {};
 }
 var PiRunTracker = class {
-  #stopReason;
+  /** Runs started and not yet settled, oldest first. */
+  #runs = [];
+  #runRequested = false;
+  /** More than one run was open at a settle, and runs from then are still open. */
+  #ambiguous = false;
   #generation = 0;
-  /** `agent_start`: a run, or a retry of one, begins; an earlier attempt's outcome no longer stands. */
+  /** `before_agent_start`: the next `agent_start` begins a new run, not a retry. */
+  runRequested() {
+    this.#runRequested = true;
+  }
+  /** `agent_start`: a new run, or a retry or continuation of the newest open one, whose earlier outcome no longer stands. */
   runStarted() {
     this.#generation += 1;
-    this.#stopReason = void 0;
+    const newest = this.#runs.at(-1);
+    if (this.#runRequested || newest === void 0) this.#runs.push({ stopReason: void 0 });
+    else newest.stopReason = void 0;
+    this.#runRequested = false;
   }
-  /** `message_end`: an assistant message is the run's outcome so far; other roles are not the run's. */
+  /** `message_end`: an assistant message is the newest open run's outcome so far; other roles are not a run's. */
   messageEnded(event) {
     const message = record22(record22(event)["message"]);
-    if (message["role"] === "assistant") this.#stopReason = message["stopReason"];
+    const newest = this.#runs.at(-1);
+    if (newest !== void 0 && message["role"] === "assistant") newest.stopReason = message["stopReason"];
   }
-  /**
-   * `agent_settled`, before any hook runs. The outcome is consumed, so a later
-   * settle with no run of its own is `unattributed`.
-   */
+  /** `agent_settled`, before any hook runs: it claims the oldest open run. */
   settled(event, ctx) {
-    const stopReason = this.#stopReason;
-    this.#stopReason = void 0;
+    const open2 = this.#runs.length;
+    const run = this.#runs.shift();
+    const ambiguous = open2 > 1 || this.#ambiguous;
+    this.#ambiguous = ambiguous && this.#runs.length > 0;
     let place;
     try {
       const manager = ctx?.sessionManager;
@@ -7858,7 +7869,8 @@ var PiRunTracker = class {
     } catch {
       place = void 0;
     }
-    const outcome = record22(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error" ? "incomplete" : stopReason === void 0 ? "unattributed" : "completed";
+    const stopReason = run?.stopReason;
+    const outcome = record22(event)["aborted"] === true ? "incomplete" : run === void 0 || ambiguous || stopReason === void 0 ? "unattributed" : stopReason === "aborted" || stopReason === "error" ? "incomplete" : "completed";
     return { outcome, generation: this.#generation, place };
   }
   /**
@@ -7957,7 +7969,7 @@ function createHooknosticExtension(plugin, options) {
           return "the run did not complete (it was aborted or failed), and continuing would restart it";
         }
         if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
-          return "no run of its own reached the shim before this stop (pi can deliver a stop after a newer run's), so continuing could restart a run that did not complete";
+          return "the shim cannot tell which run this stop ends (pi 0.84 delivers stops late and out of order behind a slower extension), so continuing could restart a run that did not complete";
         }
         return validatePiEffect(effect);
       },
@@ -8084,6 +8096,20 @@ function createHooknosticExtension(plugin, options) {
       }
       return result;
     };
+    if (events.has("turn.stop") && mayPreventStop) {
+      pi.on?.(
+        "before_agent_start",
+        tracking(() => runs.runRequested())
+      );
+      pi.on?.(
+        "agent_start",
+        tracking(() => runs.runStarted())
+      );
+      pi.on?.(
+        "message_end",
+        tracking((event) => runs.messageEnded(event))
+      );
+    }
     if (events.has("session.start")) pi.on?.("session_start", handler("session_start"));
     if (events.has("session.end")) pi.on?.("session_shutdown", handler("session_shutdown"));
     if (events.has("prompt.before")) pi.on?.("before_agent_start", handler("before_agent_start"));
@@ -8096,16 +8122,6 @@ function createHooknosticExtension(plugin, options) {
       pi.on?.("session_compact_failed", handler("session_compact_failed"));
     }
     if (events.has("turn.stop")) pi.on?.("agent_settled", handler("agent_settled"));
-    if (events.has("turn.stop") && mayPreventStop) {
-      pi.on?.(
-        "agent_start",
-        tracking(() => runs.runStarted())
-      );
-      pi.on?.(
-        "message_end",
-        tracking((event) => runs.messageEnded(event))
-      );
-    }
   };
 }
 

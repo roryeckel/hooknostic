@@ -354,15 +354,19 @@ What the observer showed, on every build unless named:
 
 Consequence (`packages/adapter-pi/src/settle.ts`, `shim.ts`):
 
-- **Judging the run.** The shim follows a run when a `turn.stop` hook declares
-  `turn.stop.prevent`. `agent_start` clears the outcome, each assistant
-  `message_end` replaces it, and `agent_settled` takes it before any hook
-  runs. The run is incomplete when it is flagged `aborted` or its last
-  assistant message stopped on `aborted` or `error`. The branch is not read
-  for this. A settle with no assistant message since the previous one is
-  unattributed. pi 0.84.4 hands a later extension such a settle when an
-  earlier extension holds it past a newer run's settle ("Settle delivery and
-  held continuations", `late-settle`).
+- **Judging the run.** The shim follows runs when a `turn.stop` hook declares
+  `turn.stop.prevent`.
+  - A run opens at the `agent_start` after a `before_agent_start`, or at an
+    `agent_start` when none is open. Another `agent_start` while one is open
+    is a retry of it and clears its outcome.
+  - Each assistant `message_end` sets the newest open run's outcome.
+  - `agent_settled` claims the oldest open run before any hook runs. The run
+    is incomplete when it is flagged `aborted` or its last assistant message
+    stopped on `aborted` or `error`. The branch is not read for this.
+  - A settle is unattributed when no run is open, or when more than one is:
+    the late and out-of-order deliveries of `late-settle`, `held-both` and
+    `held-settles` ("Settle delivery and held continuations"). So is every
+    settle after it until those runs have settled.
 - **Refusing.** For an incomplete or unattributed run, `validateEffect`
   refuses `preventStop` as an HN401 before it can end the dispatch, so the
   hooks after it still run and nothing is posted. A completed run's

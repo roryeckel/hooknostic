@@ -10,11 +10,21 @@
  * 1.8.0 (.capture/pi/README.md, queued-bash-*). Neither `message_end` nor
  * `agent_end` reported that entry; both reported the assistant message.
  *
- * So the tracker follows the run itself: each `agent_start` (a run, or a retry
- * of one) clears the outcome, each assistant `message_end` replaces it, and
- * `agent_settled` takes it, with the session and leaf it settled in. The state
- * is the adapter's reading of the harness, never shown to a hook (ADR-0002),
- * and it holds no ctx.
+ * So the tracker follows each run itself. A run opens at the `agent_start`
+ * after a `before_agent_start` (a prompt, and on 1.x a custom-message run), or
+ * at an `agent_start` when none is open; another `agent_start` while one is
+ * open is a retry or continuation of it, which clears its outcome (0.84.4 has
+ * no retry event for extensions). Each assistant `message_end` is the newest
+ * open run's outcome so far. An `agent_settled` claims the oldest open run,
+ * and only when that run was the only one open is its outcome the settle's:
+ * on 0.84.4 an earlier extension can hold settles while later runs start, and
+ * release them in any order (.capture/pi/README.md, held-both, late-settle).
+ * Once more than one run is open at a settle, every settle until none is open
+ * is unattributed. A run another extension starts without
+ * `before_agent_start` (0.84.4's custom-message runs, held-triggered) is
+ * indistinguishable from a retry, and the shim cannot see it. The state is the
+ * adapter's reading of the harness, never shown to a hook (ADR-0002), and it
+ * holds no ctx.
  */
 
 function record(value: unknown): Record<string, unknown> {
@@ -39,11 +49,9 @@ interface PiSettleContext {
  *   on `aborted` (a cancellation; 0.84.4 carries no flag) or `error` (a failed
  *   request, exhausted or cancelled retries, and a tool abort on 0.84.4 and
  *   1.3.0, all settled with aborted false or no flag).
- * - `unattributed`: no assistant message reached the shim since the previous
- *   settle, so this settle has no run of its own to judge. pi 0.84.4 handed a
- *   later extension one run's settle after a newer run's, once an earlier
- *   extension held the first (.capture/pi/README.md, late-settle); the newer
- *   run's outcome was taken by its own settle.
+ * - `unattributed`: the shim cannot tell which run the settle ends: no run was
+ *   open, the run it claims has no assistant message, or more than one run
+ *   was open at it or at an earlier settle that has not drained.
  * - `completed`: its last assistant message stopped otherwise.
  */
 export type PiRunOutcome = "completed" | "incomplete" | "unattributed";
@@ -57,29 +65,45 @@ export interface PiSettledRun {
   place: { sessionId: unknown; leafId: unknown } | undefined;
 }
 
+interface PiOpenRun {
+  stopReason: unknown;
+}
+
 export class PiRunTracker {
-  #stopReason: unknown;
+  /** Runs started and not yet settled, oldest first. */
+  #runs: PiOpenRun[] = [];
+  #runRequested = false;
+  /** More than one run was open at a settle, and runs from then are still open. */
+  #ambiguous = false;
   #generation = 0;
 
-  /** `agent_start`: a run, or a retry of one, begins; an earlier attempt's outcome no longer stands. */
+  /** `before_agent_start`: the next `agent_start` begins a new run, not a retry. */
+  runRequested(): void {
+    this.#runRequested = true;
+  }
+
+  /** `agent_start`: a new run, or a retry or continuation of the newest open one, whose earlier outcome no longer stands. */
   runStarted(): void {
     this.#generation += 1;
-    this.#stopReason = undefined;
+    const newest = this.#runs.at(-1);
+    if (this.#runRequested || newest === undefined) this.#runs.push({ stopReason: undefined });
+    else newest.stopReason = undefined;
+    this.#runRequested = false;
   }
 
-  /** `message_end`: an assistant message is the run's outcome so far; other roles are not the run's. */
+  /** `message_end`: an assistant message is the newest open run's outcome so far; other roles are not a run's. */
   messageEnded(event: unknown): void {
     const message = record(record(event)["message"]);
-    if (message["role"] === "assistant") this.#stopReason = message["stopReason"];
+    const newest = this.#runs.at(-1);
+    if (newest !== undefined && message["role"] === "assistant") newest.stopReason = message["stopReason"];
   }
 
-  /**
-   * `agent_settled`, before any hook runs. The outcome is consumed, so a later
-   * settle with no run of its own is `unattributed`.
-   */
+  /** `agent_settled`, before any hook runs: it claims the oldest open run. */
   settled(event: unknown, ctx: unknown): PiSettledRun {
-    const stopReason = this.#stopReason;
-    this.#stopReason = undefined;
+    const open = this.#runs.length;
+    const run = this.#runs.shift();
+    const ambiguous = open > 1 || this.#ambiguous;
+    this.#ambiguous = ambiguous && this.#runs.length > 0;
     let place: PiSettledRun["place"];
     try {
       const manager = (ctx as PiSettleContext | undefined)?.sessionManager;
@@ -87,12 +111,16 @@ export class PiRunTracker {
     } catch {
       place = undefined;
     }
+    // pi's own flag is the settle's, whichever run it ends.
+    const stopReason = run?.stopReason;
     const outcome: PiRunOutcome =
-      record(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error"
+      record(event)["aborted"] === true
         ? "incomplete"
-        : stopReason === undefined
+        : run === undefined || ambiguous || stopReason === undefined
           ? "unattributed"
-          : "completed";
+          : stopReason === "aborted" || stopReason === "error"
+            ? "incomplete"
+            : "completed";
     return { outcome, generation: this.#generation, place };
   }
 
