@@ -9,9 +9,16 @@
 // - "effect": the drive fails if the cell's behaviour is absent (for an
 //   observe cell, if the event is never dispatched).
 // - "partial": the drive checks something the rating needs, but not the
-//   behaviour itself.
+//   behaviour itself. A `note` says what is missing.
 // - "inverted": the drive fails if a channel rated unsupported starts working
 //   (ADR-0010 §4).
+//
+// These entries are declared, not checked. Their tests catch a renamed or
+// removed scenario or test, not a changed or deleted assertion: removing an
+// `expect` from a drive leaves every entry here as it was. The audit labels
+// what it reads from this table "declared" for that reason. Before ADR-0043's
+// gate can rest on drives, the assertions have to be declared where they run
+// (ADR-0043, decision 3).
 //
 // Whether a lane runs a drive at all is not recorded here. The audit reads it
 // from the registry (`inconclusiveByHarness`) and evaluates the drive's own
@@ -29,8 +36,15 @@ export const SCENARIO_SUITE = "packages/cli/test/harness-playback.test.ts";
 export const SCENARIO_LANES = ["claude", "codex", "copilot", "opencode-v1", "pi"];
 
 const effect = (...cells) => cells.map((cell) => ({ cell, kind: "effect" }));
-const partial = (...cells) => cells.map((cell) => ({ cell, kind: "partial" }));
+const partial = (note, ...cells) => cells.map((cell) => ({ cell, kind: "partial", note }));
 const inverted = (...cells) => cells.map((cell) => ({ cell, kind: "inverted" }));
+
+/** Why stop-prevent decides turn.stop.prevent nowhere, per what each lane requires. */
+const STOP_PREVENT_TWO =
+  "accepts two model requests, which the script's tool call and completion produce with no prevention; " +
+  "it neither requires the prevention reason in a later request nor runs a no-prevention control";
+const STOP_PREVENT_THREE =
+  "requires a third model request, but not that it carries the prevention reason, and runs no no-prevention control";
 
 /**
  * Per registry scenario: what its drive asserts on every lane (`default`),
@@ -91,12 +105,28 @@ export const SCENARIO_ASSERTIONS = {
     // Codex: the original output must reach the model, the replacement nowhere.
     lanes: { codex: [...inverted("tool.after.output.replace"), ...effect("tool.after.observe")] },
   },
-  // An extra model turn after the first stop. No subagent runs, so
-  // agent.stop.prevent, which the scenario also covers, is never exercised.
-  "stop-prevent": { default: effect("turn.stop.prevent", "turn.stop.observe") },
+  // Counts model requests (harness-playback.test.ts, "stop prevention did not
+  // produce an extra model turn"). Partial on every lane until the drive
+  // requires the prevention reason in a later request, or runs a control. No
+  // subagent runs, so agent.stop.prevent, which the scenario also covers, is
+  // never exercised.
+  "stop-prevent": {
+    default: [...partial(STOP_PREVENT_TWO, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+    lanes: Object.fromEntries(
+      ["copilot", "opencode-v1"].map((lane) => [
+        lane,
+        [...partial(STOP_PREVENT_THREE, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+      ]),
+    ),
+  },
   // The notice must reach no model request and no headless output. That it is
   // shown to the user rests on each harness's .capture probe (ADR-0036).
-  "session-start-notify": { default: [...partial("session.start.notify"), ...effect("session.start.observe")] },
+  "session-start-notify": {
+    default: [
+      ...partial("checks only that the notice reaches no model request or headless output", "session.start.notify"),
+      ...effect("session.start.observe"),
+    ],
+  },
   "stop-notify": {
     // Elsewhere the drive checks only that turn.stop fired. No subagent runs,
     // so agent.stop.notify, which the scenario also covers, is never exercised.

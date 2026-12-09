@@ -56,9 +56,20 @@ capability cell without a scenario fails CI.
 Coverage is attribution, not evidence. A scenario can cover a cell that its
 drive never asserts, or that is declared inconclusive on the harness that rates
 it. `node --experimental-strip-types scripts/audit-capability-evidence.mjs
-[--markdown <path>] [--json <path>]` reports, for every rating, which drives
-decide it on its own lane and which validation records plausibly evidence it
-(ADR-0043, proposed). It is report-only, and CI writes it to the step summary.
+[--markdown <path>] [--json <path>]` reports what each rating rests on
+(ADR-0043, proposed):
+
+- the `evidence` it cites;
+- the drives that decide it on its own lane, as `scripts/capability-evidence-drives.mjs`
+  declares them. Nothing checks that declaration against the drive.
+- for an observe cell or a field, a captured fixture of the event.
+
+A record whose text or artifact merely names a cell is a lead to read, not
+evidence. The script loads the profiles from source, but Copilot's profile
+imports agent-plugin's built `dist`, so run `pnpm run bundle` first in a fresh
+checkout. Without it, the script exits with that instruction. It is report-only. CI publishes it to the
+step summary as an advisory step, and its own test, in `pnpm test`, is what
+fails when the script breaks.
 
 Some capability families cannot be decided by the scheduled free lanes today,
 and their tests record exactly why:

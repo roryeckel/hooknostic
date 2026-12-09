@@ -175,9 +175,13 @@ jobs:
       # ADR-0043 (proposed): which capability ratings name evidence, and which
       # rest on none. Report-only until the ADR is accepted: the script exits 0
       # whatever it finds, and the report goes to the step summary. Its inputs
-      # are platform-independent, so one runner suffices.
+      # are platform-independent, so one runner suffices. Advisory: a failure
+      # to produce the report does not fail the job. The script's own test, in
+      # the Test step on every runner, fails when the script breaks. It runs
+      # after Build, which provides the agent-plugin dist the profiles import.
       - name: Capability evidence audit (report-only)
         if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
         shell: bash
         run: |
           node --experimental-strip-types scripts/audit-capability-evidence.mjs \

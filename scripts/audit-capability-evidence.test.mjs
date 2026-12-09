@@ -12,6 +12,7 @@ import { SCENARIOS } from "../packages/testkit/src/scenarios.js";
 import {
   auditCapabilityEvidence,
   driveSkips,
+  explainImportFailure,
   fixtureProvenance,
   renderMarkdown,
 } from "./audit-capability-evidence.mjs";
@@ -110,7 +111,11 @@ describe("the capability evidence audit", () => {
       drives: [{ id: "approval", status: "inconclusive", reason: "no driver" }],
     });
     // The same drive decides it where it is not declared inconclusive.
-    expect(row("beta", "tool.before.requestApproval")).toMatchObject({ verdict: "evidenced", basis: "drive" });
+    expect(row("beta", "tool.before.requestApproval")).toMatchObject({
+      verdict: "evidenced",
+      basis: "declared-drive",
+      drives: [{ status: "decisive", declared: true }],
+    });
   });
 
   it("reports a cell its scenario covers but its drive never asserts as unevidenced", () => {
@@ -122,7 +127,7 @@ describe("the capability evidence audit", () => {
       scenarios: [scenario("permission", ["permission.request.block", "permission.request.context.add"])],
       assertions: { permission: { default: effect("permission.request.block") } },
     });
-    expect(row("alpha", "permission.request.block")).toMatchObject({ verdict: "evidenced", basis: "drive" });
+    expect(row("alpha", "permission.request.block")).toMatchObject({ verdict: "evidenced", basis: "declared-drive" });
     expect(row("alpha", "permission.request.context.add")).toMatchObject({
       verdict: "unevidenced",
       drives: [{ status: "not-asserted" }],
@@ -180,30 +185,48 @@ describe("the capability evidence audit", () => {
     });
   });
 
-  it("counts a record of an observation whose harness-specific artifact names the cell, and nothing else", () => {
-    const { row } = audit({
+  it("reports a record that names the cell as a lead, never as evidence", () => {
+    const { row, report } = audit({
       matrix: {
         "tool.before.block": { level: "exact" },
         "tool.before.requestApproval": { level: "exact" },
         "permission.request.block": { level: "exact" },
+        "tool.before.context.add": { level: "exact" },
       },
       records: [
-        record("1.0.0", "live-probe", ".capture/alpha-output"),
+        // Its README lists permission.request.block under "Not established":
+        // naming a cell is not establishing it.
+        record("1.0.0", "live-probe", ".capture/alpha-plugin"),
         // Another harness's capture, naming a cell: no link.
         record("1.0.0", "live-probe", ".capture/beta/README.md"),
         record("1.0.0", "doc-derived", ".capture/alpha-docs"),
+        { ...record("1.0.0", "captured", undefined), what: "the probe showed tool.before.context.add by effect" },
       ],
       names: {
-        ".capture/alpha-output": ["tool.before.block"],
+        ".capture/alpha-plugin": ["permission.request.block"],
         ".capture/beta/README.md": ["tool.before.requestApproval"],
-        ".capture/alpha-docs": ["permission.request.block"],
+        ".capture/alpha-docs": ["tool.before.block"],
       },
       scenarios: [],
       assertions: {},
     });
-    expect(row("alpha", "tool.before.block")).toMatchObject({ verdict: "evidenced", basis: "record" });
+    expect(row("alpha", "permission.request.block")).toMatchObject({
+      verdict: "lead",
+      records: [{ link: "names-cell", artifact: ".capture/alpha-plugin", counts: false, lead: true }],
+    });
+    expect(row("alpha", "permission.request.block").basis).toBeUndefined();
+    // The record's own text naming the cell is a lead too.
+    expect(row("alpha", "tool.before.context.add")).toMatchObject({ verdict: "lead" });
     expect(row("alpha", "tool.before.requestApproval")).toMatchObject({ verdict: "unevidenced", records: [] });
-    expect(row("alpha", "permission.request.block")).toMatchObject({ verdict: "weak", records: [{ counts: false }] });
+    // A doc-derived record that names it observed nothing: not even a lead.
+    expect(row("alpha", "tool.before.block")).toMatchObject({ verdict: "weak", records: [{ lead: false }] });
+    expect(report.summary.byLane.alpha.capabilities).toMatchObject({
+      rated: 4,
+      evidenced: 0,
+      lead: 2,
+      weak: 1,
+      unevidenced: 1,
+    });
   });
 
   it("counts a fixture payload only for an observe cell or field, and only when its README calls it captured", () => {
@@ -266,7 +289,11 @@ describe("the capability evidence audit", () => {
       ],
       assertions: { permission: { default: effect("permission.request.block") } },
     });
-    expect(row("alpha", "tool.before.block")).toMatchObject({ verdict: "evidenced", basis: "declared" });
+    expect(row("alpha", "tool.before.block")).toMatchObject({
+      verdict: "evidenced",
+      basis: "evidence",
+      confidence: "observed",
+    });
     expect(row("alpha", "tool.before.requestApproval").declared).toEqual([
       expect.objectContaining({ counts: false, problem: "2.0.0 is outside >=1 <2" }),
     ]);
@@ -292,9 +319,86 @@ describe("the capability evidence audit", () => {
     const markdown = renderMarkdown(report);
     expect(markdown).toContain("### alpha `>=1 <2`");
     expect(markdown).toMatch(
-      /\| `tool\.before\.requestApproval` \| capability \| exact \| scenario `approval`: inconclusive \(no driver\) \|/,
+      /\| `tool\.before\.requestApproval` \| capability \| exact \| scenario `approval`: inconclusive: no driver \|/,
     );
     expect(markdown).not.toContain("### beta");
+  });
+
+  it("labels what it reads from the drive table as declared, with why a partial drive falls short", () => {
+    const { row, report } = audit({
+      matrix: { "turn.stop.prevent": { level: "exact" }, "tool.before.block": { level: "exact" } },
+      scenarios: [scenario("stop", ["turn.stop.prevent"]), scenario("block", ["tool.before.block"])],
+      assertions: {
+        stop: { default: [{ cell: "turn.stop.prevent", kind: "partial", note: "counts requests only" }] },
+        block: { default: effect("tool.before.block") },
+      },
+    });
+    expect(row("alpha", "turn.stop.prevent")).toMatchObject({
+      verdict: "weak",
+      drives: [{ status: "partial", declared: true, reason: "counts requests only" }],
+    });
+    // Declared decisive on no lane, though the registry says it covers it.
+    expect(report.findings.coveredNotAsserted).toEqual([{ scenario: "stop", cells: ["turn.stop.prevent"] }]);
+    const markdown = renderMarkdown(report);
+    expect(markdown).toContain("scenario `stop`: partial (declared): counts requests only");
+    expect(markdown).toContain("Drive classifications are declared, not checked");
+    expect(report.summary.capabilities.byBasis).toEqual({ evidence: 0, "declared-drive": 2, payload: 0 });
+  });
+
+  it("separates how sure cited evidence is from the level it supports", () => {
+    const cite = (id) => [{ record: id }];
+    const { row, report } = audit({
+      matrix: {
+        // A documented reduced behaviour supports a non-exact rating...
+        "tool.after.blockContinuation": { level: "approximate", rationale: "reduced", evidence: cite("docs") },
+        // ...but never an exact one.
+        "tool.before.block": { level: "exact", evidence: cite("docs") },
+        // An effect inferred from a schema, or from another harness, is unverified.
+        "tool.before.input.replace": { level: "approximate", rationale: "reduced", evidence: cite("schema") },
+        "tool.before.context.add": { level: "exact", evidence: cite("beta-probe") },
+        // An observation the rating cites is the strongest basis it can have.
+        "permission.request.block": { level: "exact", evidence: cite("probe") },
+        // A documented citation does not outrank a decisive drive.
+        "tool.before.requestApproval": { level: "emulated", rationale: "reduced", evidence: cite("docs") },
+      },
+      records: [
+        { ...record("1.0.0", "doc-derived", ".capture/alpha-docs"), id: "docs" },
+        { ...record("1.0.0", "schema-derived", ".capture/alpha-schema"), id: "schema" },
+        { ...record("1.0.0", "live-probe", ".capture/beta-output"), id: "beta-probe" },
+        { ...record("1.0.0", "live-probe", ".capture/alpha-probe"), id: "probe" },
+      ],
+      scenarios: [
+        scenario("permission", ["permission.request.block"]),
+        scenario("approval", ["tool.before.requestApproval"]),
+      ],
+      assertions: {
+        permission: { default: effect("permission.request.block") },
+        approval: { default: effect("tool.before.requestApproval") },
+      },
+    });
+    expect(row("alpha", "tool.after.blockContinuation")).toMatchObject({
+      verdict: "evidenced",
+      basis: "evidence",
+      confidence: "documented",
+    });
+    expect(row("alpha", "tool.before.block").declared).toEqual([
+      expect.objectContaining({
+        counts: false,
+        problem: expect.stringContaining("an exact rating needs an observation"),
+      }),
+    ]);
+    expect(row("alpha", "tool.before.input.replace").declared).toEqual([
+      expect.objectContaining({ counts: false, confidence: "unverified" }),
+    ]);
+    expect(row("alpha", "tool.before.context.add").declared).toEqual([
+      expect.objectContaining({ counts: false, confidence: "unverified", problem: "another harness's capture" }),
+    ]);
+    expect(row("alpha", "permission.request.block")).toMatchObject({ basis: "evidence", confidence: "observed" });
+    expect(row("alpha", "tool.before.requestApproval")).toMatchObject({
+      basis: "declared-drive",
+      confidence: "observed",
+    });
+    expect(report.summary.capabilities.documented).toBe(1);
   });
 });
 
@@ -313,6 +417,38 @@ describe("fixtureProvenance", () => {
     expect(fixtureProvenance(readme, "pre-tool-exec-command")).toBe("constructed");
     expect(fixtureProvenance(readme, "tool-result-bash")).toBe("captured");
     expect(fixtureProvenance(readme, "pre-tool")).toBe("unread");
+  });
+
+  it("does not read a negated 'captured' as captured", () => {
+    const readme = [
+      "| Fixture | Source |",
+      "| --- | --- |",
+      "| compact | not captured; doc-derived from the hooks reference |",
+      "| subagent | uncaptured, schema-derived |",
+      "| notify | never captured: constructed |",
+      "| write | **captured** 2.1.283; MultiEdit stays uncaptured |",
+    ].join("\n");
+    expect(fixtureProvenance(readme, "compact")).toBe("doc-derived");
+    expect(fixtureProvenance(readme, "subagent")).toBe("schema-derived");
+    expect(fixtureProvenance(readme, "notify")).toBe("constructed");
+    expect(fixtureProvenance(readme, "write")).toBe("captured");
+  });
+});
+
+describe("explainImportFailure", () => {
+  it("names the build a missing dist needs, and passes any other failure through", () => {
+    const missing = Object.assign(
+      new Error("Cannot find module 'C:\\repo\\packages\\agent-plugin\\dist\\index.js' imported from skill-policy.ts"),
+      { code: "ERR_MODULE_NOT_FOUND" },
+    );
+    const explained = explainImportFailure("copilot", missing);
+    expect(explained.message).toMatch(/^copilot: Cannot find module/);
+    expect(explained.message).toContain("Run `pnpm run bundle` (or `pnpm build`) first.");
+    expect(explained.cause).toBe(missing);
+    const other = Object.assign(new Error("Cannot find module './gone.js'"), { code: "ERR_MODULE_NOT_FOUND" });
+    expect(explainImportFailure("copilot", other)).toBe(other);
+    const syntax = new SyntaxError("Unexpected token");
+    expect(explainImportFailure("copilot", syntax)).toBe(syntax);
   });
 });
 
@@ -350,11 +486,34 @@ describe("the drive table", () => {
     for (const lane of SCENARIO_LANES) expect(lanes).toContain(lane);
   });
 
+  it("declares turn.stop.prevent decisive for stop-prevent on no lane, until its drive checks the reason", () => {
+    // harness-playback.test.ts counts model requests: two on Claude Code,
+    // Codex and pi, which the script produces with no prevention, and three on
+    // Copilot and OpenCode, without checking what the third carries. Change
+    // this entry with the drive, not before it.
+    const entry = SCENARIO_ASSERTIONS["stop-prevent"];
+    for (const lane of SCENARIO_LANES) {
+      const declared = (entry.lanes?.[lane] ?? entry.default).find((row) => row.cell === "turn.stop.prevent");
+      expect(declared, lane).toMatchObject({ kind: "partial", note: expect.any(String) });
+    }
+  });
+
+  it("gives every partial assertion a note saying what it does not check", () => {
+    const entries = [
+      ...Object.values(SCENARIO_ASSERTIONS).flatMap((entry) => [entry.default, ...Object.values(entry.lanes ?? {})]),
+      ...OPENCODE_V2_ASSERTIONS.map((test) => test.asserts),
+    ].flat();
+    for (const entry of entries.filter((row) => row.kind === "partial")) {
+      expect(entry.note, entry.cell).toMatch(/\w/);
+    }
+  });
+
   it("names tests the OpenCode v2 suite still has", () => {
     const source = readFileSync(join(ROOT, OPENCODE_V2_SUITE), "utf8");
     for (const test of OPENCODE_V2_ASSERTIONS) {
       expect(source, test.test).toContain(JSON.stringify(test.test));
       for (const { cell } of test.asserts) expect(ALL_CAPABILITY_IDS, `${test.test}: ${cell}`).toContain(cell);
+      for (const field of test.fields ?? []) expect(ALL_EVENT_FIELD_IDS, `${test.test}: ${field}`).toContain(field);
     }
   });
 
@@ -370,6 +529,9 @@ describe("the drive table", () => {
 });
 
 describe("audit-capability-evidence.mjs", () => {
+  // One subprocess, under a second on Windows: the profiles' imports need the
+  // bundle pretest builds (agent-plugin's dist), which a direct vitest run
+  // of this file does not.
   it("reports on this checkout, writes both reports, and exits 0 whatever it finds", () => {
     const dir = mkdtempSync(join(tmpdir(), "hooknostic-evidence-audit-"));
     try {
@@ -385,18 +547,28 @@ describe("audit-capability-evidence.mjs", () => {
           "--markdown",
           markdown,
         ],
-        { cwd: ROOT, encoding: "utf8", timeout: 120_000 },
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000 },
       );
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toMatch(/^all: capabilities \d+\/\d+ evidenced/m);
       const report = JSON.parse(readFileSync(json, "utf8"));
       expect(report.schemaVersion).toBe(1);
+      expect(report.caveats.length).toBeGreaterThan(0);
       expect(report.families.map((family) => family.lane)).toEqual(Object.keys(harnessLanes));
-      const { capabilities } = report.summary;
-      expect(capabilities.evidenced + capabilities.weak + capabilities.unevidenced).toBe(capabilities.rated);
+      for (const tally of [report.summary.capabilities, report.summary.fields]) {
+        expect(tally.evidenced + tally.lead + tally.weak + tally.unevidenced).toBe(tally.rated);
+        expect(Object.values(tally.byBasis).reduce((sum, count) => sum + count, 0)).toBe(tally.evidenced);
+      }
+      const rows = report.families.flatMap((family) =>
+        family.profiles.flatMap((profile) => [...profile.capabilities, ...profile.fields]),
+      );
+      // No rating rests on a record that merely names it.
+      for (const row of rows.filter((entry) => entry.verdict === "evidenced")) {
+        expect(["evidence", "declared-drive", "payload"], row.id).toContain(row.basis);
+      }
       expect(readFileSync(markdown, "utf8")).toMatch(/^# Capability evidence audit/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 150_000);
+  }, 90_000);
 });

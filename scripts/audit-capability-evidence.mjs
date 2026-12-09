@@ -3,25 +3,36 @@
 // exits 0 whatever it finds, because the policy it reports against has not
 // been accepted.
 //
+//   pnpm run bundle   # once per checkout, or after changing agent-plugin
 //   node --experimental-strip-types scripts/audit-capability-evidence.mjs \
 //     [--markdown <path>] [--json <path>]
 //
-// Everything is read from source, so no build is needed: each lane's profiles
-// and harness metadata (scripts/harness-lanes.mjs), the scenario registry
+// Profiles are read from source through the ts-resolve hook, as the playback
+// recorder reads them. Copilot's import @hooknostic/agent-plugin, whose
+// package exports only its built dist, so a fresh checkout needs a bundle
+// first, as the recorder job has one. The audit also reads each lane's harness
+// metadata (scripts/harness-lanes.mjs), the scenario registry
 // (packages/testkit/src/scenarios.ts), the drives' own skip predicates in
-// packages/cli/test/harness-playback.test.ts, what each drive asserts
-// (scripts/capability-evidence-drives.mjs), and the artifacts and fixtures the
-// profiles' validation records name.
+// packages/cli/test/harness-playback.test.ts, what each drive is declared to
+// assert (scripts/capability-evidence-drives.mjs), and the artifacts and
+// fixtures the profiles' validation records name.
 //
-// A rating is "evidenced" when one of these holds, "weak" when only something
-// short of them was found, and "unevidenced" when nothing was:
+// A rating is "evidenced" when one of these holds:
+// - an `evidence` reference on the cell (ADR-0043) resolves to a captured or
+//   live-probe record ("observed"), to a doc-derived or router-log record
+//   for a non-exact rating ("documented", which supports only the reduced
+//   behaviour its rationale states), or to a scenario whose drive is
+//   declared decisive here;
 // - a playback drive that runs on that lane, at a build inside the profile,
-//   and fails without the cell's behaviour (a decisive drive);
-// - an `evidence` reference on the cell (ADR-0043) that resolves;
-// - a captured or live-probe record of the profile whose own text, or whose
-//   artifact specific to that harness, names the cell id;
+//   is declared to fail without the cell's behaviour ("declared-drive");
 // - for an observe cell or an event field, a captured or live-probe record
-//   naming a fixture directory whose README calls the event's payload captured.
+//   names a fixture of the event (carrying the field) whose README row calls
+//   it captured ("payload").
+// Otherwise it is a "lead" when a captured or live-probe record's text, or its
+// artifact specific to that harness, names the cell id. Naming is not
+// establishing: an artifact can list the cell under what it did not establish.
+// It is "weak" when only something short of those was found, and "unevidenced"
+// when nothing was.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
@@ -45,8 +56,27 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Methods that observe a harness's behaviour, rather than derive it. */
 export const BY_EFFECT = new Set(["captured", "live-probe"]);
 
+/**
+ * Weaker methods that can still state one specific reduced behaviour, for a
+ * non-exact rating whose rationale names it. Schema- and type-derived records
+ * infer behaviour, so they leave a rating unverified.
+ */
+export const DOCUMENTING = new Set(["doc-derived", "router-log"]);
+
 /** Artifacts that are the playback suites: what they evidence is read from the drives. */
 const PLAYBACK_ARTIFACTS = new Set([SCENARIO_SUITE, OPENCODE_V2_SUITE, ".capture/harness-playback"]);
+
+/** What a reader of the report needs to know about how it was reached. */
+export const CAVEATS = [
+  "Drive classifications are declared, not checked. scripts/capability-evidence-drives.mjs is a hand-kept reading " +
+    "of each drive, and deleting an assertion from a drive leaves it unchanged. Skip predicates are re-evaluated " +
+    "from the suite's source against each profile, where playback resolves them at the reference build.",
+  "A lead is a captured or live-probe record whose text, or whose artifact for that harness, names the cell id. " +
+    "Naming is not establishing: an artifact may list the cell under what it did not establish. Read the passage; " +
+    "if it shows the behaviour, cite the record by id.",
+  "A payload is a fixture of the event, carrying the field, whose README row calls it captured. The provenance is " +
+    "read from that row's text.",
+];
 
 /** The adapter id a lane's harness has: both OpenCode families are `opencode`. */
 export const laneAdapterId = (lane) => (lane.startsWith("opencode-") ? "opencode" : lane);
@@ -56,6 +86,8 @@ const covers = (range, version) => semver.satisfies(version, range, { includePre
 
 const normalizeArtifact = (artifact) => artifact.replace(/\\/g, "/").replace(/\/+$/, "");
 
+const pathTokens = (artifact) => normalizeArtifact(artifact).split(/[/._-]+/);
+
 /** The event a capability or field id is scoped to: the longest event prefix. */
 export function eventOf(id, events) {
   return [...events].sort((a, b) => b.length - a.length).find((event) => id.startsWith(`${event}.`));
@@ -63,14 +95,26 @@ export function eventOf(id, events) {
 
 /** Whether an artifact path belongs to one harness, by a path token naming it. */
 export function harnessSpecific(artifact, adapterId) {
-  return normalizeArtifact(artifact)
-    .split(/[/._-]+/)
-    .includes(adapterId);
+  return pathTokens(artifact).includes(adapterId);
 }
+
+/** Whether an artifact path belongs to another harness and not to this one. */
+export function otherHarness(artifact, adapterId, adapterIds) {
+  const tokens = pathTokens(artifact);
+  return !tokens.includes(adapterId) && [...adapterIds].some((id) => id !== adapterId && tokens.includes(id));
+}
+
+/** A drive-table entry's classification, marked as declared. */
+const declaredStatus = (source, assertion) => ({
+  ...source,
+  status: assertion.kind === "effect" ? "decisive" : assertion.kind,
+  declared: true,
+  ...(assertion.note === undefined ? {} : { reason: assertion.note }),
+});
 
 /**
  * The classification of one drive for one rating: `decisive`, `partial` or
- * `inverted` from what it asserts; otherwise why it says nothing.
+ * `inverted` as the drive table declares it; otherwise why it says nothing.
  */
 export function scenarioStatus({ scenario, family, profile, id, inputs }) {
   const source = { source: "scenario", id: scenario.id, suite: SCENARIO_SUITE };
@@ -102,8 +146,8 @@ export function scenarioStatus({ scenario, family, profile, id, inputs }) {
     ...(table.fields ?? []).map((cell) => ({ cell, kind: "effect" })),
   ].find((entry) => entry.cell === id);
   if (assertion === undefined)
-    return { ...source, status: "not-asserted", reason: "the drive asserts nothing about it here" };
-  return { ...source, status: assertion.kind === "effect" ? "decisive" : assertion.kind };
+    return { ...source, status: "not-asserted", declared: true, reason: "the drive asserts nothing about it here" };
+  return declaredStatus(source, assertion);
 }
 
 /** The same for a test of a family's own suite (OpenCode v2). */
@@ -126,7 +170,9 @@ export function suiteTestStatus({ test, family, profile, id, inputs }) {
   const assertion = [...test.asserts, ...(test.fields ?? []).map((cell) => ({ cell, kind: "effect" }))].find(
     (entry) => entry.cell === id,
   );
-  return { ...source, status: assertion?.kind === "effect" ? "decisive" : (assertion?.kind ?? "not-asserted") };
+  return assertion === undefined
+    ? { ...source, status: "not-asserted", declared: true }
+    : declaredStatus(source, assertion);
 }
 
 /** Every drive that bears on one rating: scenarios covering it, and drives asserting it. */
@@ -147,17 +193,25 @@ function drivesFor({ family, profile, id, inputs }) {
   ];
 }
 
-/** Validation records that plausibly evidence one rating, by artifact path. */
+/**
+ * Validation records that bear on one rating, by artifact path. A record that
+ * names the cell is a lead at most; only a captured payload of the event counts.
+ */
 export function recordLinks({ family, profile, id, kind, inputs }) {
   // One link per artifact, or per fixture, listing every record that names it:
   // a fixture directory five records name is one piece of evidence.
   const links = new Map();
-  const add = (key, link, record, counts) => {
-    const entry = links.get(key) ?? { ...link, records: [], counts: false };
+  const add = (key, link, record, flags) => {
+    const entry = links.get(key) ?? { ...link, records: [], counts: false, lead: false };
     if (!entry.records.some((seen) => seen.version === record.version && seen.method === record.method)) {
-      entry.records.push({ version: record.version, method: record.method });
+      entry.records.push({
+        ...(record.id === undefined ? {} : { id: record.id }),
+        version: record.version,
+        method: record.method,
+      });
     }
-    entry.counts ||= counts;
+    entry.counts ||= flags.counts;
+    entry.lead ||= flags.lead;
     links.set(key, entry);
   };
   const event = eventOf(id, inputs.events);
@@ -170,12 +224,10 @@ export function recordLinks({ family, profile, id, kind, inputs }) {
       record.what.includes(id) ||
       (artifact !== null && harnessSpecific(artifact, family.adapterId) && inputs.artifacts.names(artifact).has(id));
     if (named) {
-      add(
-        JSON.stringify(["names-cell", artifact]),
-        { link: "names-cell", artifact },
-        record,
-        BY_EFFECT.has(record.method),
-      );
+      add(JSON.stringify(["names-cell", artifact]), { link: "names-cell", artifact }, record, {
+        counts: false,
+        lead: BY_EFFECT.has(record.method),
+      });
       continue;
     }
     if (payloadScoped && event !== undefined && artifact?.startsWith(`fixtures/${family.adapterId}/`)) {
@@ -184,7 +236,7 @@ export function recordLinks({ family, profile, id, kind, inputs }) {
           JSON.stringify(["event-payload", payload.fixture]),
           { link: "event-payload", artifact, fixture: payload.fixture, provenance: payload.provenance },
           record,
-          BY_EFFECT.has(record.method) && payload.provenance === "captured",
+          { counts: BY_EFFECT.has(record.method) && payload.provenance === "captured", lead: false },
         );
       }
     }
@@ -192,15 +244,20 @@ export function recordLinks({ family, profile, id, kind, inputs }) {
   return [...links.values()];
 }
 
-/** An `evidence` reference on the cell (ADR-0043), resolved and judged. */
+/**
+ * An `evidence` reference on the cell (ADR-0043), resolved and judged. A
+ * counting reference says how sure it is: `observed`, or `documented` for a
+ * weaker record that states a non-exact rating's reduced behaviour.
+ */
 export function declaredEvidence({ family, profile, id, entry, inputs }) {
+  const adapterIds = new Set(inputs.families.map((candidate) => candidate.adapterId));
   return (entry.evidence ?? []).map((reference) => {
     if (reference.scenario !== undefined) {
       const scenario = inputs.scenarios.find((candidate) => candidate.id === reference.scenario);
       if (scenario === undefined) return { reference, counts: false, problem: "no such scenario" };
       const status = scenarioStatus({ scenario, family, profile, id, inputs });
       return status.status === "decisive"
-        ? { reference, counts: true }
+        ? { reference, counts: true, confidence: "observed", via: "declared-drive" }
         : { reference, counts: false, problem: `the drive is ${status.status} here: ${status.reason ?? ""}`.trim() };
     }
     const records = profile.source.validatedOn.filter((candidate) => candidate.id === reference.record);
@@ -219,9 +276,33 @@ export function declaredEvidence({ family, profile, id, entry, inputs }) {
       return { reference, counts: false, problem: "the artifact does not exist" };
     if (!covers(profile.range, record.version))
       return { reference, counts: false, problem: `${record.version} is outside ${profile.range}` };
-    return BY_EFFECT.has(record.method)
-      ? { reference, method: record.method, counts: true }
-      : { reference, method: record.method, counts: false, problem: `a ${record.method} record observes no behaviour` };
+    const method = { method: record.method };
+    if (otherHarness(record.artifact, family.adapterId, adapterIds))
+      return {
+        reference,
+        ...method,
+        counts: false,
+        confidence: "unverified",
+        problem: "another harness's capture",
+      };
+    if (BY_EFFECT.has(record.method)) return { reference, ...method, counts: true, confidence: "observed" };
+    if (DOCUMENTING.has(record.method)) {
+      return entry.level === "exact"
+        ? {
+            reference,
+            ...method,
+            counts: false,
+            problem: `an exact rating needs an observation; a ${record.method} record supports only the reduced behaviour a non-exact rating states`,
+          }
+        : { reference, ...method, counts: true, confidence: "documented" };
+    }
+    return {
+      reference,
+      ...method,
+      counts: false,
+      confidence: "unverified",
+      problem: `a ${record.method} record infers the behaviour; it observes none`,
+    };
   });
 }
 
@@ -230,24 +311,27 @@ function auditRating({ family, profile, id, entry, kind, inputs }) {
   const drives = drivesFor({ family, profile, id, inputs });
   const records = recordLinks({ family, profile, id, kind, inputs });
   const declared = declaredEvidence({ family, profile, id, entry, inputs });
-  // The strongest thing that counts, in this order: what a decisive drive or
-  // a resolved declaration shows does not depend on the audit's heuristics.
-  const basis = drives.some((drive) => drive.status === "decisive")
-    ? "drive"
-    : declared.some((reference) => reference.counts)
-      ? "declared"
-      : records.some((link) => link.counts && link.link === "names-cell")
-        ? "record"
+  const cited = (confidence) => declared.some((reference) => reference.counts && reference.confidence === confidence);
+  // The strongest thing that counts, in this order: an observation the
+  // rating cites, a drive declared decisive, a documented reduced behaviour
+  // the rating cites, a captured payload.
+  const [basis, confidence] = cited("observed")
+    ? ["evidence", "observed"]
+    : drives.some((drive) => drive.status === "decisive")
+      ? ["declared-drive", "observed"]
+      : cited("documented")
+        ? ["evidence", "documented"]
         : records.some((link) => link.counts)
-          ? "payload"
-          : undefined;
+          ? ["payload", "observed"]
+          : [undefined, undefined];
+  const lead = records.some((link) => link.lead);
   const some = drives.some((drive) => drive.status === "partial") || records.length > 0 || declared.length > 0;
   return {
     kind,
     id,
     level: entry.level,
-    verdict: basis !== undefined ? "evidenced" : some ? "weak" : "unevidenced",
-    ...(basis === undefined ? {} : { basis }),
+    verdict: basis !== undefined ? "evidenced" : lead ? "lead" : some ? "weak" : "unevidenced",
+    ...(basis === undefined ? {} : { basis, confidence }),
     drives,
     records,
     declared,
@@ -260,7 +344,12 @@ function registryFindings(inputs) {
   for (const scenario of inputs.scenarios) {
     const table = inputs.scenarioAssertions[scenario.id];
     if (table === undefined) continue;
-    const asserted = new Set([table.default, ...Object.values(table.lanes ?? {})].flat().map((entry) => entry.cell));
+    const asserted = new Set(
+      [table.default, ...Object.values(table.lanes ?? {})]
+        .flat()
+        .filter((entry) => entry.kind === "effect")
+        .map((entry) => entry.cell),
+    );
     const missing = scenario.covers.filter((cell) => !asserted.has(cell));
     if (missing.length > 0) coveredNotAsserted.push({ scenario: scenario.id, cells: missing });
   }
@@ -274,6 +363,8 @@ function registryFindings(inputs) {
     ),
   };
 }
+
+const BASES = ["evidence", "declared-drive", "payload"];
 
 /**
  * The audit over prepared inputs. Pure, so its classification is testable
@@ -306,11 +397,11 @@ export function auditCapabilityEvidence(inputs) {
   const tally = (selected) => ({
     rated: selected.length,
     evidenced: selected.filter((row) => row.verdict === "evidenced").length,
+    lead: selected.filter((row) => row.verdict === "lead").length,
     weak: selected.filter((row) => row.verdict === "weak").length,
     unevidenced: selected.filter((row) => row.verdict === "unevidenced").length,
-    // Evidenced only through the audit's own heuristics: a record naming the
-    // cell, or a fixture payload. An `evidence` reference would make it explicit.
-    heuristicOnly: selected.filter((row) => row.basis === "record" || row.basis === "payload").length,
+    byBasis: Object.fromEntries(BASES.map((basis) => [basis, selected.filter((row) => row.basis === basis).length])),
+    documented: selected.filter((row) => row.confidence === "documented").length,
   });
   const byLevel = Object.fromEntries(
     ["exact", "emulated", "approximate"].map((level) => [
@@ -321,6 +412,7 @@ export function auditCapabilityEvidence(inputs) {
   return {
     schemaVersion: 1,
     policy: "report-only: ADR-0043 (proposed) is not accepted, so nothing here fails a build",
+    caveats: CAVEATS,
     summary: {
       capabilities: tally(rows.filter((row) => row.kind === "capability")),
       fields: tally(rows.filter((row) => row.kind === "field")),
@@ -344,28 +436,39 @@ export function auditCapabilityEvidence(inputs) {
 
 const cellText = (row) => `\`${row.id}\``;
 
-const shorten = (text, length = 110) => (text.length > length ? `${text.slice(0, length - 3)}...` : text);
+const shorten = (text, length = 140) => (text.length > length ? `${text.slice(0, length - 3)}...` : text);
+
+const recordsText = (link) =>
+  link.records.map((record) => `${record.method} ${record.version}${record.id ? ` \`${record.id}\`` : ""}`).join(", ");
+
+function driveText(drive) {
+  const label = `${drive.status}${drive.declared ? " (declared)" : ""}`;
+  const why = drive.reason === undefined || drive.status === "decisive" ? "" : `: ${shorten(drive.reason)}`;
+  return `${drive.source === "suite" ? "test" : "scenario"} \`${drive.id}\`: ${label}${why}`;
+}
 
 function basisText(row) {
   const parts = [];
-  for (const drive of row.drives) {
-    if (drive.status === "decisive") continue;
-    const why = drive.status === "inconclusive" || drive.status === "not-driven" ? ` (${shorten(drive.reason)})` : "";
-    parts.push(`${drive.source === "suite" ? "test" : "scenario"} \`${drive.id}\`: ${drive.status}${why}`);
-  }
+  for (const drive of row.drives) if (drive.status !== "decisive") parts.push(driveText(drive));
   for (const link of row.records) {
-    const records = link.records.map((record) => `${record.method} ${record.version}`).join(", ");
     parts.push(
       link.link === "event-payload"
-        ? `payload \`${link.fixture}\` (${link.provenance}; named by ${records})`
-        : `\`${link.artifact ?? "(record text)"}\` names it (${records})`,
+        ? `payload \`${link.fixture}\` (${link.provenance}; named by ${recordsText(link)})`
+        : `\`${link.artifact ?? "(record text)"}\` names it (${recordsText(link)})`,
     );
   }
   for (const reference of row.declared) {
-    if (!reference.counts) parts.push(`declared ${JSON.stringify(reference.reference)}: ${reference.problem}`);
+    if (!reference.counts) parts.push(`cites ${JSON.stringify(reference.reference)}: ${reference.problem}`);
   }
   return parts.length === 0 ? "nothing" : parts.join("; ").replace(/\|/g, "\\|");
 }
+
+const leadText = (row) =>
+  row.records
+    .filter((link) => link.lead)
+    .map((link) => `\`${link.artifact ?? "(record text)"}\` (${recordsText(link)})`)
+    .join("; ")
+    .replace(/\|/g, "\\|");
 
 /** The report as Markdown: headline numbers first, then every rating short of evidenced. */
 export function renderMarkdown(report) {
@@ -374,36 +477,39 @@ export function renderMarkdown(report) {
     "",
     `Generated by \`scripts/audit-capability-evidence.mjs\`. ${report.policy}.`,
     "",
+    ...report.caveats.map((caveat) => `- ${caveat}`),
+    "",
     "## Summary",
     "",
-    "Evidenced counts include, in brackets, ratings evidenced only through the audit's heuristics: a record that",
-    "names the cell, or a captured fixture payload. A decisive drive or an `evidence` reference does not depend on them.",
-    "",
-    "| Lane | Capabilities rated | Evidenced | Weak | Unevidenced | Fields rated | Evidenced | Weak | Unevidenced |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| Lane | Capabilities rated | Evidenced | Leads | Weak | Unevidenced | Fields rated | Evidenced | Leads | Weak | Unevidenced |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
-  const ev = (t) => `${t.evidenced} (${t.heuristicOnly})`;
-  const row = (name, c, f) =>
-    `| ${name} | ${c.rated} | ${ev(c)} | ${c.weak} | ${c.unevidenced} | ${f.rated} | ${ev(f)} | ${f.weak} | ${f.unevidenced} |`;
+  const cells = (t) => `${t.rated} | ${t.evidenced} | ${t.lead} | ${t.weak} | ${t.unevidenced}`;
   for (const [lane, tallies] of Object.entries(report.summary.byLane))
-    lines.push(row(lane, tallies.capabilities, tallies.fields));
-  lines.push(row("**all**", report.summary.capabilities, report.summary.fields), "");
-  lines.push("| Capability level | Rated | Evidenced | Weak | Unevidenced |", "| --- | ---: | ---: | ---: | ---: |");
-  for (const [level, t] of Object.entries(report.summary.capabilitiesByLevel)) {
-    lines.push(`| ${level} | ${t.rated} | ${ev(t)} | ${t.weak} | ${t.unevidenced} |`);
-  }
-  lines.push("", "## Capabilities evidenced only through the heuristics", "");
-  for (const family of report.families) {
-    for (const profile of family.profiles) {
-      const selected = profile.capabilities.filter((entry) => entry.basis === "record" || entry.basis === "payload");
-      if (selected.length === 0) continue;
-      lines.push(
-        `- ${family.lane} \`${profile.range}\`: ${selected.map((entry) => `\`${entry.id}\` (${entry.level}, ${entry.basis === "record" ? "named" : "payload"})`).join(", ")}`,
-      );
-    }
-  }
-  for (const verdict of ["unevidenced", "weak"]) {
-    lines.push("", `## ${verdict === "unevidenced" ? "Unevidenced ratings" : "Weakly evidenced ratings"}`, "");
+    lines.push(`| ${lane} | ${cells(tallies.capabilities)} | ${cells(tallies.fields)} |`);
+  lines.push(`| **all** | ${cells(report.summary.capabilities)} | ${cells(report.summary.fields)} |`, "");
+  lines.push(
+    "What the evidenced ratings rest on (the strongest basis each has):",
+    "",
+    "| | Evidence the rating cites | of which documented | A drive declared decisive | A captured payload |",
+    "| --- | ---: | ---: | ---: | ---: |",
+  );
+  const bases = (t) =>
+    `${t.byBasis.evidence} | ${t.documented} | ${t.byBasis["declared-drive"]} | ${t.byBasis.payload}`;
+  lines.push(`| Capabilities | ${bases(report.summary.capabilities)} |`);
+  lines.push(`| Fields | ${bases(report.summary.fields)} |`, "");
+  lines.push(
+    "| Capability level | Rated | Evidenced | Leads | Weak | Unevidenced |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
+  );
+  for (const [level, t] of Object.entries(report.summary.capabilitiesByLevel)) lines.push(`| ${level} | ${cells(t)} |`);
+  for (const verdict of ["unevidenced", "lead", "weak"]) {
+    const heading = {
+      unevidenced: "Unevidenced ratings",
+      lead: "Leads: a record names the rating, which is not evidence until read and cited",
+      weak: "Weakly evidenced ratings",
+    }[verdict];
+    lines.push("", `## ${heading}`, "");
     for (const family of report.families) {
       for (const profile of family.profiles) {
         const selected = [...profile.capabilities, ...profile.fields].filter((entry) => entry.verdict === verdict);
@@ -411,18 +517,20 @@ export function renderMarkdown(report) {
         lines.push(
           `### ${family.lane} \`${profile.range}\``,
           "",
-          "| Rating | Kind | Level | What was found |",
+          `| Rating | Kind | Level | ${verdict === "lead" ? "Named by" : "What was found"} |`,
           "| --- | --- | --- | --- |",
         );
         for (const entry of selected)
-          lines.push(`| ${cellText(entry)} | ${entry.kind} | ${entry.level} | ${basisText(entry)} |`);
+          lines.push(
+            `| ${cellText(entry)} | ${entry.kind} | ${entry.level} | ${verdict === "lead" ? leadText(entry) : basisText(entry)} |`,
+          );
         lines.push("");
       }
     }
   }
-  lines.push("## Covered by a scenario, asserted by no drive", "");
-  for (const { scenario, cells } of report.findings.coveredNotAsserted) {
-    lines.push(`- \`${scenario}\`: ${cells.map((cell) => `\`${cell}\``).join(", ")}`);
+  lines.push("## Covered by a scenario, declared decisive on no lane", "");
+  for (const { scenario, cells: missing } of report.findings.coveredNotAsserted) {
+    lines.push(`- \`${scenario}\`: ${missing.map((cell) => `\`${cell}\``).join(", ")}`);
   }
   for (const [label, ids] of [
     ["Scenarios missing from the drive table", report.findings.scenariosWithoutTable],
@@ -436,10 +544,11 @@ export function renderMarkdown(report) {
 
 /** One line per lane, for the console and a workflow summary's first glance. */
 export function renderSummary(report) {
-  const line = (name, c, f) =>
-    `${name}: capabilities ${c.evidenced}/${c.rated} evidenced (${c.heuristicOnly} by heuristics only), ${c.weak} weak, ` +
-    `${c.unevidenced} unevidenced; fields ${f.evidenced}/${f.rated} evidenced (${f.heuristicOnly} by heuristics only), ` +
-    `${f.weak} weak, ${f.unevidenced} unevidenced`;
+  const part = (label, t) =>
+    `${label} ${t.evidenced}/${t.rated} evidenced (cited ${t.byBasis.evidence}, ${t.documented} of them documented; ` +
+    `declared drive ${t.byBasis["declared-drive"]}; payload ${t.byBasis.payload}), ${t.lead} leads, ${t.weak} weak, ` +
+    `${t.unevidenced} unevidenced`;
+  const line = (name, c, f) => `${name}: ${part("capabilities", c)}; ${part("fields", f)}`;
   const lines = Object.entries(report.summary.byLane).map(([lane, tallies]) =>
     line(lane, tallies.capabilities, tallies.fields),
   );
@@ -476,10 +585,28 @@ export function artifactIndex(root, ids) {
   };
 }
 
+const PROVENANCE_WORDS = [
+  "constructed",
+  "schema-derived",
+  "doc-derived",
+  "type-derived",
+  "derived",
+  "captured",
+  "observed",
+];
+
+/** Where `word` first occurs in `text` other than negated ("not captured", "uncaptured"). */
+function affirmedAt(text, word) {
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) {
+    if (!/(?:\bnot|\bnever|\bun|n't)\s*$/.test(text.slice(Math.max(0, at - 8), at))) return at;
+  }
+  return -1;
+}
+
 /**
- * The provenance a fixture README gives one fixture: the first provenance word
- * in the table row whose first cell names it. "unread" when no row does: the
- * READMEs are prose, and some keep no per-fixture table at all.
+ * The provenance a fixture README gives one fixture: the first provenance word,
+ * not negated, in the table row whose first cell names it. "unread" when no
+ * row does: the READMEs are prose, and some keep no per-fixture table at all.
  */
 export function fixtureProvenance(readme, stem) {
   for (const line of readme.split(/\r?\n/)) {
@@ -491,8 +618,7 @@ export function fixtureProvenance(readme, stem) {
       .filter(Boolean);
     if (!names.includes(stem)) continue;
     const text = rest.join("|").toLowerCase();
-    const found = ["constructed", "schema-derived", "doc-derived", "type-derived", "derived", "captured", "observed"]
-      .map((word) => ({ word, at: text.indexOf(word) }))
+    const found = PROVENANCE_WORDS.map((word) => ({ word, at: affirmedAt(text, word) }))
       .filter(({ at }) => at >= 0)
       .sort((a, b) => a.at - b.at)[0];
     if (found === undefined) return "unread";
@@ -503,15 +629,14 @@ export function fixtureProvenance(readme, stem) {
 
 /** Fixture access: the canonical payloads of one event (carrying one field) an artifact names. */
 export function fixtureIndex(root) {
-  const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
   const read = (value, path) =>
     path.split(".").reduce((object, key) => (object === undefined || object === null ? undefined : object[key]), value);
-  return {
-    payloads(artifact, event, fieldPath) {
-      const path = resolve(root, artifact);
-      if (!existsSync(path)) return [];
-      let files;
-      if (statSync(path).isDirectory()) {
+  // Every rating asks again for the same directories: parse each once.
+  const parsed = new Map();
+  const fixtures = (path) => {
+    if (!parsed.has(path)) {
+      let files = [];
+      if (existsSync(path) && statSync(path).isDirectory()) {
         files = readdirSync(path)
           .filter((name) => name.endsWith(".canonical.json"))
           .map((name) => join(path, name));
@@ -519,19 +644,27 @@ export function fixtureIndex(root) {
         const canonical = path.replace(/\.(input|canonical)\.json$/, ".canonical.json");
         files = canonical.endsWith(".canonical.json") && existsSync(canonical) ? [canonical] : [];
       }
-      return files.flatMap((file) => {
-        const fixture = readJson(file);
-        if (fixture.event !== event) return [];
-        if (fieldPath !== undefined && read(fixture, fieldPath) === undefined) return [];
-        const readme = join(dirname(file), "README.md");
-        const stem = file.slice(dirname(file).length + 1).replace(/\.canonical\.json$/, "");
-        return [
-          {
+      parsed.set(
+        path,
+        files.map((file) => {
+          const readme = join(dirname(file), "README.md");
+          const stem = file.slice(dirname(file).length + 1).replace(/\.canonical\.json$/, "");
+          return {
+            content: JSON.parse(readFileSync(file, "utf8")),
             fixture: relative(root, file).replace(/\\/g, "/"),
             provenance: existsSync(readme) ? fixtureProvenance(readFileSync(readme, "utf8"), stem) : "unread",
-          },
-        ];
-      });
+          };
+        }),
+      );
+    }
+    return parsed.get(path);
+  };
+  return {
+    payloads(artifact, event, fieldPath) {
+      return fixtures(resolve(root, artifact))
+        .filter(({ content }) => content.event === event)
+        .filter(({ content }) => fieldPath === undefined || read(content, fieldPath) !== undefined)
+        .map(({ fixture, provenance }) => ({ fixture, provenance }));
     },
   };
 }
@@ -570,16 +703,31 @@ export async function driveSkips(source) {
   return skips;
 }
 
+/** A profile import that failed for want of a build says so. */
+export function explainImportFailure(lane, error) {
+  if (error?.code !== "ERR_MODULE_NOT_FOUND" || !/[\\/]dist[\\/]/.test(String(error.message))) return error;
+  return new Error(
+    `${lane}: ${error.message}\nThe ${lane} profile imports a workspace package that exports only its built dist ` +
+      "(@hooknostic/agent-plugin). Run `pnpm run bundle` (or `pnpm build`) first.",
+    { cause: error },
+  );
+}
+
 /** Every input the audit reads, from this checkout's sources. */
 export async function loadInputs(root = ROOT) {
   register(pathToFileURL(join(root, "scripts/ts-resolve-hook.mjs")).href);
   const scripts = pathToFileURL(join(root, "scripts/")).href;
   const families = [];
   for (const [lane, entry] of Object.entries(harnessLanes)) {
-    const profiles = (await import(new URL(entry.module, scripts).href))[entry.profileExport];
-    const harness = (await import(new URL(entry.module.replace("profile.ts", "harness.ts"), scripts).href))[
-      entry.harnessExport
-    ];
+    let profiles, harness;
+    try {
+      profiles = (await import(new URL(entry.module, scripts).href))[entry.profileExport];
+      harness = (await import(new URL(entry.module.replace("profile.ts", "harness.ts"), scripts).href))[
+        entry.harnessExport
+      ];
+    } catch (error) {
+      throw explainImportFailure(lane, error);
+    }
     const rolling = profiles
       .flatMap((profile) => profile.source.validatedOn)
       .filter((record) => record.what === ROLLING_WHAT);
