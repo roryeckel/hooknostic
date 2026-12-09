@@ -8,6 +8,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+/** Why Codex cannot apply a rewrite, read as plain JSON data, or undefined if it can. */
+function rewriteProblem(sent: unknown): string | undefined {
+  if (!isPlainRecord(sent)) return "Codex applies a rewrite only as a JSON object of tool arguments";
+  if (hasLoneSurrogate(sent)) {
+    return "Codex refuses a reply whose rewrite holds an unpaired UTF-16 surrogate (half a character)";
+  }
+  return undefined;
+}
+
 /**
  * Effects Codex cannot apply, refused at dispatch (HN401) so that
  * `runtime.onHookError` decides, as for any other effect the target cannot
@@ -26,13 +35,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * text is repaired at the encoder (`wellFormed`), but arguments are never
  * altered: a command with U+FFFD in it is not the command the hook wrote. An
  * `updateShell` reaches this check already lowered to its `replaceInput`.
+ *
+ * Both rules judge what will be sent. Dispatch hands this check its frozen
+ * copy of the rewrite (`copyJsonValue`: plain arrays and objects, every value a
+ * JSON value), not the hook's own value, which a Proxy can answer differently
+ * each time (an Array subclass, which can override its own methods, is refused
+ * by the SDK's JSON-value rules first), and the encoder sends that same copy.
  */
 export function validateCodexEffect(effect: Effect): string | undefined {
-  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
-    return "Codex applies a rewrite only as a JSON object of tool arguments";
-  }
-  if (effect.kind === "replaceInput" && hasLoneSurrogate(effect.input)) {
-    return "Codex refuses a reply whose rewrite holds an unpaired UTF-16 surrogate (half a character)";
-  }
-  return undefined;
+  if (effect.kind !== "replaceInput") return undefined;
+  return rewriteProblem(effect.input);
 }

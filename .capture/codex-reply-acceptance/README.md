@@ -121,7 +121,12 @@ rules to it.
   plain object, or that holds an unpaired surrogate in any key or string,
   nested ones included, so `runtime.onHookError` decides, as for any effect a
   target cannot apply. A rewrite is never altered: a command with U+FFFD in it
-  is not the command the hook wrote.
+  is not the command the hook wrote. Both rules judge the frozen copy
+  dispatch reads once, when it accepts the rewrite (ADR-0003, 2026-12-09
+  amendment), not the hook's object, which a Proxy can answer differently each
+  time. An Array subclass, which can override its own methods, never gets that
+  far: the SDK's JSON-value rules refuse it. Later hooks see that copy, cannot
+  edit it in place, and the encoder sends it unchanged.
 - `packages/adapter-codex/src/reply-acceptance.test.ts` feeds the built shim
   every effect a Codex-rated capability admits, under both policies, and
   requires each reply to pass the transcribed parser rules (unpaired

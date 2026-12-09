@@ -63,7 +63,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:ea3b980a732c03e536e7b94b23241564b91b8831c6b9ad9b9e9aebabf4c631b6",
+        "contentDigest": "sha256:7ed6f050607e656ebb34dd933ce6dcf7c1e773fb2eb672e2f15e2efc0fccbf14",
         "copiedFileCount": 3,
         "directories": [
           ".agents",

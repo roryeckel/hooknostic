@@ -8013,9 +8013,17 @@ function wellFormed(text) {
 }
 function hasLoneSurrogate(value) {
   if (typeof value === "string") return ANY_LONE_SURROGATE.test(value);
-  if (Array.isArray(value)) return value.some(hasLoneSurrogate);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      if (hasLoneSurrogate(value[index])) return true;
+    }
+    return false;
+  }
   if (value !== null && typeof value === "object") {
-    return Object.entries(value).some(([key, member]) => hasLoneSurrogate(key) || hasLoneSurrogate(member));
+    const record2 = value;
+    for (const key of Object.keys(record2)) {
+      if (ANY_LONE_SURROGATE.test(key) || hasLoneSurrogate(record2[key])) return true;
+    }
   }
   return false;
 }
@@ -8252,14 +8260,16 @@ function isPlainRecord(value) {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
-function validateCodexEffect(effect) {
-  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
-    return "Codex applies a rewrite only as a JSON object of tool arguments";
-  }
-  if (effect.kind === "replaceInput" && hasLoneSurrogate(effect.input)) {
+function rewriteProblem(sent) {
+  if (!isPlainRecord(sent)) return "Codex applies a rewrite only as a JSON object of tool arguments";
+  if (hasLoneSurrogate(sent)) {
     return "Codex refuses a reply whose rewrite holds an unpaired UTF-16 surrogate (half a character)";
   }
   return void 0;
+}
+function validateCodexEffect(effect) {
+  if (effect.kind !== "replaceInput") return void 0;
+  return rewriteProblem(effect.input);
 }
 async function readStdin() {
   let data = "";

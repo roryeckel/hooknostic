@@ -169,7 +169,13 @@ into the event's block (`.capture/hook-on-failure`).
    - it replaces an unpaired surrogate in context, a reason or a notification
      with U+FFFD, which Codex accepted;
    - a rewrite that is not a plain object, or holds an unpaired surrogate in a
-     key or a string, is refused at dispatch (HN401), never altered;
+     key or a string, is refused at dispatch (HN401), never altered. Both are
+     judged on the frozen copy dispatch reads once, when it accepts the
+     rewrite (ADR-0003, 2026-12-09 amendment), not on the hook's own value,
+     which a Proxy can answer differently each time; an Array subclass, which
+     can override its own methods, is refused by the SDK's JSON-value rules.
+     Later hooks see that copy and the encoder sends it, so Codex runs the
+     command they checked;
    - the runtime clips context and notifications at a character boundary;
    - a test feeds the built Codex shim every effect its capabilities admit and
      holds each reply to Codex's parser rules.

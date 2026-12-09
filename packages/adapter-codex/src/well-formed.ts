@@ -18,12 +18,26 @@ export function wellFormed(text: string): string {
   return text.replace(EVERY_LONE_SURROGATE, "�");
 }
 
-/** Whether any string in a JSON value, object keys included, holds an unpaired surrogate. */
+/**
+ * Whether any string in plain JSON data, object keys included, holds an
+ * unpaired surrogate. It walks arrays by index and objects by own keys, as
+ * JSON.stringify does, and never calls a method of the value. Give it plain
+ * data, such as dispatch's frozen copy of a rewrite (`copyJsonValue`): a hook's
+ * rewrite is judged by that copy, not by the hook's object.
+ */
 export function hasLoneSurrogate(value: unknown): boolean {
   if (typeof value === "string") return ANY_LONE_SURROGATE.test(value);
-  if (Array.isArray(value)) return value.some(hasLoneSurrogate);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      if (hasLoneSurrogate(value[index])) return true;
+    }
+    return false;
+  }
   if (value !== null && typeof value === "object") {
-    return Object.entries(value).some(([key, member]) => hasLoneSurrogate(key) || hasLoneSurrogate(member));
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (ANY_LONE_SURROGATE.test(key) || hasLoneSurrogate(record[key])) return true;
+    }
   }
   return false;
 }

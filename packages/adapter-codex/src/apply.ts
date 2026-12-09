@@ -46,7 +46,8 @@ function nonEmptyReason(reason: string | undefined, fallback: string): string {
  *
  * Every display string (context, reasons, notices) goes through `wellFormed`:
  * Codex refuses a whole reply with an unpaired surrogate in it. A rewrite is
- * never altered here; `validateCodexEffect` refuses a malformed one (HN401).
+ * never altered here; `validateCodexEffect` refuses a malformed one (HN401),
+ * and the rewrite sent is the copy dispatch recorded and validated.
  */
 export function applyCodex(
   result: HookResult,
@@ -89,6 +90,10 @@ export function applyCodex(
   }
   if (replacedInput !== undefined && result.event === "tool.before") {
     // 0.148.0 protocol: a rewrite is expressed as allow + updatedInput.
+    //
+    // Sent as recorded, never read again here: dispatch read the hook's value
+    // once into a frozen copy, and that copy is what validateCodexEffect
+    // judged and what every later hook saw as event.tool.input.
     hookSpecificOutput["permissionDecision"] = "allow";
     hookSpecificOutput["updatedInput"] = replacedInput.input;
     hasHookSpecific = true;

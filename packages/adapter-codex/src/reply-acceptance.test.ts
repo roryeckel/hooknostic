@@ -201,10 +201,72 @@ describe("the Codex reply oracle", () => {
  * HKN_EFFECTS names for its event (an effect or a list of them), or nothing.
  */
 const PLUGIN = `import { definePlugin, hook } from "@hooknostic/sdk";
-const chosen = (event) => JSON.parse(process.env.HKN_EFFECTS ?? "{}")[event];
+// Rewrites JSON cannot carry through HKN_EFFECTS, built here inside the hook.
+// An Array subclass can override its own methods, which is why nothing judges
+// a rewrite by them; the SDK's JSON-value rules now refuse such an array
+// outright (ADR-0003, 2026-12-09 amendment), so these cases stay refused.
+class Hidden extends Array { some() { return false; } every() { return true; } }
+let mutateTo;
+let blockAfter = false;
+let reportSeen = false;
+// A rewrite whose command is described as \`before\` until the nth look at its
+// descriptor, then as \`after\`; its get trap answers "via get", which nothing
+// may send. Each walk looks once (the SDK pins it): the effect check (1), then
+// dispatch's single copy (2). Nothing looks at the hook's object after the
+// copy: later hooks, the validator and the encoder all see the copy.
+const describedFrom = (n, before, after) => {
+  let looks = 0;
+  return new Proxy({ command: before }, {
+    get(target, key, receiver) {
+      return key === "command" ? "via get" : Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key !== "command" || descriptor === undefined) return descriptor;
+      return { ...descriptor, value: ++looks >= n ? after : before };
+    },
+  });
+};
+const MADE = {
+  // The effect check sees "ls"; the copy holds half a character, and Codex's rules refuse the copy.
+  "dirty-at-the-copy": () => ({ kind: "replaceInput", input: describedFrom(2, "ls", "ls \\ud83d") }),
+  // Dirty only after the copy: nothing looks again, so "ls" is sent.
+  "dirty-after-the-copy": () => ({ kind: "replaceInput", input: describedFrom(3, "ls", "ls \\ud83d") }),
+  // Valid both times: what later hooks checked must be what Codex runs.
+  "changes-at-the-copy": () => {
+    reportSeen = true;
+    return { kind: "replaceInput", input: describedFrom(2, "dir", "whoami") };
+  },
+  "changes-after-the-copy": () => {
+    reportSeen = true;
+    return { kind: "replaceInput", input: describedFrom(3, "dir", "whoami") };
+  },
+  "hidden-array": () => ({ kind: "replaceInput", input: { command: "ls", nested: Hidden.from(["\\ud83d"]) } }),
+  "hidden-array-key": () => ({ kind: "replaceInput", input: { command: "ls", nested: Hidden.from([{ ["k\\ud83d"]: 1 }]) } }),
+  // Accepted clean; the next hook then tries to edit it in place.
+  "edited-in-place-after-check": () => {
+    mutateTo = "ls \\ud83d";
+    return { kind: "replaceInput", input: { command: "ls" } };
+  },
+  // The same, and then the next hook blocks: the block must be sent.
+  "edited-then-blocked": () => {
+    mutateTo = "ls \\ud83d";
+    blockAfter = true;
+    return { kind: "replaceInput", input: { command: "ls" } };
+  },
+};
+const made = (value) => (value && typeof value === "object" && typeof value.$make === "string" ? MADE[value.$make]() : value);
+const chosen = (event) => made(JSON.parse(process.env.HKN_EFFECTS ?? "{}")[event]);
 const optional = (...ids) => Object.fromEntries(ids.map((id) => [id, "optional"]));
 export default definePlugin({ name: "reply-acceptance", hooks: [
   hook("tool.before", { id: "pre", capabilities: optional("tool.before.block", "tool.before.input.replace", "tool.before.context.add"), async run() { return chosen("tool.before"); } }),
+  hook("tool.before", { id: "later", capabilities: optional("tool.before.block", "tool.before.context.add"), async run(event) {
+    // An accepted rewrite is read-only; the edit is expected to fail.
+    if (mutateTo !== undefined) try { event.tool.input.command = mutateTo; } catch {}
+    if (blockAfter) return { kind: "block", reason: "no" };
+    if (reportSeen) return { kind: "addContext", context: "saw " + event.tool.input.command + " | " + event.tool.shell?.command };
+    return undefined;
+  } }),
   hook("prompt.before", { id: "prompt", capabilities: optional("prompt.before.block", "prompt.before.context.add"), async run() { return chosen("prompt.before"); } }),
   hook("tool.after", { id: "post", capabilities: optional("tool.after.blockContinuation", "tool.after.context.add"), async run() { return chosen("tool.after"); } }),
   hook("permission.request", { id: "perm", capabilities: optional("permission.request.block"), async run() { return chosen("permission.request"); } }),
@@ -236,7 +298,24 @@ const LOW = "\udc4b";
  * [event, effect(s), what the reply must still do, and the display text it must
  * carry where that is not the case's default].
  */
-const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "clipped" | "notify" | "refused", string?][] = [
+const CASES: [
+  string,
+  Json,
+  "deny" | "block" | "rewrite" | "context" | "clipped" | "notify" | "refused" | "consistent",
+  string?,
+][] = [
+  // Built inside the hook (see PLUGIN). Dispatch reads a rewrite once, into a
+  // frozen copy, and that one copy is what is validated, what later hooks see,
+  // and what is sent (ADR-0003, 2026-12-09 amendment).
+  ["tool.before", { $make: "hidden-array" }, "refused"],
+  ["tool.before", { $make: "hidden-array-key" }, "refused"],
+  ["tool.before", { $make: "dirty-at-the-copy" }, "refused"],
+  ["tool.before", { $make: "dirty-after-the-copy" }, "rewrite", "ls"],
+  ["tool.before", { $make: "changes-at-the-copy" }, "consistent", "whoami"],
+  ["tool.before", { $make: "changes-after-the-copy" }, "consistent", "dir"],
+  // A later hook cannot edit the accepted rewrite in place, and a later block still wins.
+  ["tool.before", { $make: "edited-in-place-after-check" }, "rewrite", "ls"],
+  ["tool.before", { $make: "edited-then-blocked" }, "deny", "no"],
   // Text a hook wrote with half a surrogate pair, not clipped by any budget.
   // Display text reaches Codex with U+FFFD in place of the half, and a reason
   // keeps its own words rather than the default; a rewrite is refused.
@@ -374,6 +453,13 @@ describe.each(["continue", "block"] as const)("the built Codex shim under onHook
         break;
       case "rewrite":
         expect(specific["permissionDecision"], stdout).toBe("allow");
+        if (text !== undefined) expect((specific["updatedInput"] as { command?: unknown }).command, stdout).toBe(text);
+        break;
+      case "consistent":
+        // Codex runs the command the later guard checked, raw and through the shell view.
+        expect(specific["permissionDecision"], stdout).toBe("allow");
+        expect((specific["updatedInput"] as { command?: unknown }).command, stdout).toBe(text);
+        expect(specific["additionalContext"], stdout).toBe(`saw ${text} | ${text}`);
         break;
       case "context":
         expect(specific["additionalContext"], stdout).toBe(text ?? "why");
