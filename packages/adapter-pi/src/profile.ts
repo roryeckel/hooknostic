@@ -105,7 +105,7 @@ function piMatrix(
     },
     "tool.error.observe": {
       level: "emulated",
-      rationale: `pi has no dedicated tool-error event; a failed tool surfaces through tool_result with isError: true (captured, fixtures/pi/${fixtureDir}/tool-result-error)`,
+      rationale: `pi has no dedicated tool-error event; a tool that ran and failed surfaces through tool_result with isError: true (captured, fixtures/pi/${fixtureDir}/tool-result-error). A call pi answers without running it -- arguments that fail schema validation, an unknown tool, a call a tool_call handler blocked, or a call in an aborted run -- fires no tool_result, only the observability event tool_execution_end, so tool.error never sees it (live-probe on ${version}, .capture/pi/README.md)`,
     },
     "context.compact.before.observe": {
       level: "exact",
@@ -232,6 +232,13 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/pi/README.md",
           what: "Halogen Qwen 3.8 Flash Next drove a real bash exchange in an isolated Pi session; both streaming requests succeeded, the command marker was observed in tool_result, and captured lifecycle/tool shapes matched the committed fixtures. This direct provider probe does not validate the scheduled llm transport or unexercised effects.",
         },
+        {
+          version: "0.84.4",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/README.md",
+          what: "Windows loopback tool-failure probe: calls failing schema validation or naming an unknown tool fired neither tool_call nor tool_result, a blocked call and the first call of an aborted batch fired tool_call only, and each ended at tool_execution_end with isError; truncated JSON arguments were repaired and the command ran",
+        },
       ],
       notes: [
         "https://pi.dev/ (fetched 2026-09-27); installed package dist type definitions are the schema-derived source",
@@ -320,9 +327,66 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/pi/README.md",
           what: "Session-start notice probe repeated on 1.4.0 with the same result as 1.3.0 for every surface and reason",
         },
+        {
+          version: "1.3.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/README.md",
+          what: "Windows loopback probes: a bash call that exited 7 fired tool_call and tool_result; calls failing schema validation, with unparseable arguments, or naming an unknown tool fired neither, a call another tool_call handler blocked and the first call of an aborted batch fired tool_call only, and each ended at tool_execution_end with isError; the aborted batch's second call never started. Closing the TUI's pseudoconsole exited pi with code 1 and no session_shutdown",
+        },
+        {
+          version: "1.3.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi-mcp/README.md",
+          what: "Windows loopback probe: an MCP call sending a numeric string for an integer and a single string for an array failed validation (tags: must be array), directly and from codemode, so it reached neither tool_call nor tool_result and the server received no call",
+        },
+        {
+          version: "1.5.2",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/README.md",
+          what: "Session-start notice probe on Windows: RPC new_session, switch_session, fork and clone each still fired session_start twice (ten starts for six steps), as on 1.3.0",
+        },
+        {
+          version: "1.6.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/README.md",
+          what: "Session-start notice probe on Windows: RPC fired session_start once per session replacement, and a sendMessage from the startup handler reached stdout (#10470). Closing the TUI's pseudoconsole exited pi with code 1 and no session_shutdown",
+        },
+        {
+          version: "1.6.1",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/README.md",
+          what: "Closing the TUI's pseudoconsole on Windows fired session_shutdown with reason quit, and pi exited 0",
+        },
+        {
+          version: "1.8.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/README.md",
+          what: "Windows loopback probes: tool failures behaved as on 1.3.0 except that both calls of the aborted batch started and ended with Operation aborted (#9986), still without tool_result; RPC fired session_start once per replacement and print and TUI matched 1.3.0; closing the TUI's pseudoconsole fired session_shutdown with reason quit and pi exited 0",
+        },
+        {
+          version: "1.8.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi-mcp/README.md",
+          what: 'Windows loopback probes: an MCP call sending {count: "42", tags: "one"} reached tool_call with the coerced input {count: 42, tags: ["one"]}, directly and as a codemode nested call, while the transcript kept the model\'s text; an in-place count mutation in tool_call reached the server; the extension-direct and codemode-nested tool_call and tool_result payloads matched fixtures/pi/1.3 apart from ctx.cwd',
+        },
+        {
+          version: "1.8.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/pi/FEATURES.md",
+          what: "The Windows default bash, and bash with SHELL naming Windows PowerShell, still ran Git Bash with the same process ancestry as 1.3.0",
+        },
       ],
       notes: [
         "Installed package CHANGELOG.md and dist/core/extensions/types.d.ts (read 2026-10-19) are the schema-derived source; 1.2.0 made before_agent_start a messageType union",
+        "From 1.5.0 pi coerces tool arguments against the tool's JSON Schema before tool_call (numeric strings to numbers, a single value to an array), MCP tools included: tool.input is the coerced value, not the model's text, and a call that 1.3.0 rejected in validation now reaches the hooks (.capture/pi-mcp/README.md)",
       ],
     },
     fields: piFields,
@@ -351,6 +415,16 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         level: "emulated",
         rationale:
           "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
+      },
+      "tool.error.observe": {
+        level: "emulated",
+        rationale:
+          "pi has no dedicated tool-error event; a tool that ran and failed surfaces through tool_result with isError: true (captured, fixtures/pi/1.3/tool-result-error). A call pi answers without running it -- arguments that fail schema validation or are not valid JSON, an unknown tool, a call a tool_call handler blocked, or a call in an aborted run -- fires no tool_result, only the observability event tool_execution_end, so tool.error never sees it (live-probe on 1.3.0 and 1.8.0, .capture/pi/README.md)",
+      },
+      "session.end.observe": {
+        level: "emulated",
+        rationale:
+          "session_shutdown fires before the extension runtime is torn down on quit, reload, or session replacement -- the closest pi channel to a session end, and per-reload rather than strictly per-session. On Windows, closing the terminal emitted it with reason quit on 1.6.1 and 1.8.0; 1.3.0 and 1.6.0 exited without it (live-probe, .capture/pi/README.md)",
       },
     }),
   },

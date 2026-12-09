@@ -40,6 +40,18 @@ The differences were additive: `tool_result` now carries `structuredContent`
 to Windows PowerShell; that is the host, not the harness. No adapter
 consequence above changed.
 
+## 1.8.0 Windows bash recheck (2026-12-08)
+
+Pi 1.6.1 changed how Windows finds Git Bash (`git var GIT_SHELL_PATH`), and
+1.8.0's changelog says the command now reaches Git Bash in an environment
+variable (`commandTransport: "env"`) rather than after its arguments. Only the
+`bash-default` and `bash-shell-env-powershell` shell sessions were repeated
+on 1.8.0 (`HKN_PI_EXPECTED_VERSION=1.8.0 probe-features.mjs shells <label>`).
+Both still ran Git Bash, with the same process ancestry as 1.3.0, so the
+"Windows, default `bash`" rows above hold on 1.8.0. The probe records
+executables, not command lines, so it does not show the transport itself.
+Nothing else in this file was repeated on 1.8.0.
+
 ## Interpreter evidence
 
 Every shell run used the same harmless command:

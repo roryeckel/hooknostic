@@ -33,6 +33,14 @@ contracts introduced on master after the original Pi adapter.
   `ctx.ui` notices from `session_start` reach the user and the model, across
   print, RPC, and TUI. It writes to ignored `captured-session-start/`. See
   [session-start notices](#session-start-notices-130-and-140-windows-2026-10-30).
+- `probe-tool-failures.mjs` — model-free probe of which events a failing
+  tool call reaches, with its own scripted chat server so a call can name a
+  tool pi does not have. It writes to ignored `captured-tool-failures/`. See
+  [tool failures](#tool-failures-before-execution-0844-130-and-180-windows-2026-12-08).
+- `probe-console-close.mjs` — Windows-only probe of whether closing the TUI's
+  console fires `session_shutdown`. It writes to ignored
+  `captured-console-close/`. See
+  [console close](#console-close-130-160-161-and-180-windows-2026-12-08).
 - `scratch/` — probe workspace (probe pi-package, scratch agent dirs);
   gitignored.
 
@@ -210,15 +218,17 @@ installed `dist/`, which is schema-derived:
   context reached the model. The other reasons occur only when a running
   process replaces its session. `reload` is TUI-only: RPC has no reload
   command.
-- **RPC fires `session_start` twice per session replacement.** `new_session`,
+- **RPC fires `session_start` twice per session replacement on 1.3.0 and
+  1.4.0.** `new_session`,
   `switch_session`, `fork`, and `clone` each logged two `session_start`
   events with the same reason. Each event produced its own UI requests and its
   own `sendMessage` entry, and both entries reached the model. Only the second
   entry produced `message_start`/`message_end` rows on stdout. Startup fired
   once. In `rpc-mode.js`, the runtime host's rebind callback and the
   command's explicit `rebindSession()` both rebind extensions. The TUI fired
-  once per replacement.
-- **RPC startup**: a `sendMessage` made at startup produced no stdout row. It
+  once per replacement. Pi 1.6.0 fixed this (#10470); see
+  [the 1.8.0 recheck](#session-start-notices-on-152-160-and-180-windows-2026-12-08).
+- **RPC startup** (1.3.0 and 1.4.0): a `sendMessage` made at startup produced no stdout row. It
   was still persisted and sent to the model. The UI requests for that start
   did arrive.
 - **The TUI drops some notify calls before they paint.** An `info` notify
@@ -250,6 +260,105 @@ node --experimental-strip-types .capture/pi/probe-session-start-notice.mjs <pi-1
 Each build's ignored `captured-session-start/<version>/` holds
 `summary.json` (per-start verdicts, every start event, RPC UI requests, and
 nonces per model request) and the TUI screens.
+
+### Session-start notices on 1.5.2, 1.6.0, and 1.8.0 (Windows, 2026-12-08)
+
+Pi's 1.6.0 changelog says RPC `new_session`, `switch_session`, `fork`, and
+`clone` no longer run `session_start` handlers twice (#10470). The same
+probe was run on 1.8.0, and on 1.5.2 and 1.6.0 to bracket the fix:
+
+| Build | RPC `session_start` events for six starts | Startup `sendMessage` on RPC stdout |
+|---|---|---|
+| 1.3.0, 1.4.0 (above) | ten: every replacement fired twice | none |
+| 1.5.2 | ten: every replacement fired twice | none |
+| 1.6.0 | six: one per start | `message_start`/`message_end` |
+| 1.8.0 | six: one per start | `message_start`/`message_end` |
+
+From 1.6.0 each replacement's single `sendMessage` entry reached the next
+model request once. On 1.8.0 the print and TUI rows matched the 1.3.0 table,
+and no notice nonce reached any model request. On 1.5.2 and 1.6.0 the fresh
+TUI start's `setTitle` sequence was not seen in this single run; that was
+not investigated, and those two builds are cited only for the RPC count.
+
+## Tool failures before execution (0.84.4, 1.3.0, and 1.8.0, Windows, 2026-12-08)
+
+Question: does every failed tool call reach `tool_result`, which the adapter
+decodes as `tool.error`? pi-agent-core's `prepareToolCall` (installed
+`dist/agent-loop.js`, schema-derived) answers some calls with an "immediate"
+result before the tool runs. That result goes to `tool_execution_end` without
+`finalizeExecutedToolCall`, which runs the `afterToolCall` hook that
+`AgentSession` turns into `tool_result`. Schema validation runs before the
+`beforeToolCall` hook that becomes `tool_call`.
+
+`probe-tool-failures.mjs` runs one print-mode session per case with the
+passive tee, a disposable home, agent directory, and project, and its own
+loopback chat server. The shared playback server refuses a tool name the
+request does not declare, and one assistant message here may carry two
+calls with raw argument text. The tee's `abort-on-tool-call` mode calls
+`ctx.abort()` from the first `tool_call`. The scripted calls are
+constructed; every event is pi's own.
+
+| Case | `tool_call` | `tool_result` | `tool_execution_end` |
+|---|---|---|---|
+| `executed-error`: bash `exit 7` (control) | yes | yes, `isError: true` | error |
+| `invalid-arguments`: bash with `cmd` instead of `command` | no | no | error: `Validation failed for tool "bash"` |
+| `malformed-arguments`: truncated JSON | no (1.3.0, 1.8.0); yes on 0.84.4 | no (1.3.0, 1.8.0); yes on 0.84.4 | error: `Invalid arguments for tool "bash"` (1.3.0, 1.8.0); 0.84.4 repaired the JSON and ran the command |
+| `unknown-tool`: `hkn_no_such_tool` | no | no | error: `Tool hkn_no_such_tool not found` |
+| `blocked`: the tee's `block-bash` probe | yes | no | error: the block reason |
+| `aborted`: two bash calls, abort from the first `tool_call` | first call only | no | 1.8.0: both calls, `Operation aborted`; 0.84.4 and 1.3.0: the first call only, and the second never started |
+
+Each error text also reached the next model request as the call's tool
+result. The aborted run exited 1 with `This operation was aborted`. 1.8.0
+checks the aborted signal before preparing a call and records a result for
+every call in the batch (#9986, pi 1.6.0).
+
+Consequence: `tool.error` sees a tool that ran and failed, but not a call pi
+answers without running it. The capability rationale now says so. The rating
+stays `emulated`: whether `tool.error` should cover calls that never ran is
+a portable-contract question. A shim that also read `tool_execution_end`
+would need the arguments from `tool_execution_start`, since the end event
+carries none. No decode or shim change follows.
+
+Reproduce from the repository root after `pnpm run bundle`, naming the build
+in `HKN_PI_BINARY` and, for a build other than the reference one, in
+`HKN_PI_EXPECTED_VERSION`:
+
+```sh
+node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
+```
+
+Each build's ignored `captured-tool-failures/<version>/<platform>/` holds a
+`summary.json` and, per case, the tee's events and an `observation.json`.
+
+## Console close (1.3.0, 1.6.0, 1.6.1, and 1.8.0, Windows, 2026-12-08)
+
+Pi's changelog says closing the console window or terminal tab on Windows
+skipped `session_shutdown` until 1.6.1, and that 1.8.0 also shuts down when
+the terminal goes away without SIGHUP. `probe-console-close.mjs` starts the
+interactive TUI as `node <package>/dist/bundle/cli.js` under a ConPTY with
+the passive tee, waits for `session_start`, then closes the pseudoconsole and
+nothing else. node-pty's `kill()` also terminates every console process,
+which no terminal does when a tab closes; closing the pseudoconsole is what a
+terminal host does. No prompt is sent.
+
+| Build | Exit after the close | `session_shutdown` |
+|---|---|---|
+| 1.3.0 | code 1, about 100 ms | none |
+| 1.6.0 | code 1, about 100 ms | none |
+| 1.6.1 | code 0, about 1 s | `{reason: "quit"}` |
+| 1.8.0 | code 0, about 150 ms | `{reason: "quit"}` |
+
+So `session.end` fires on a Windows terminal close from 1.6.1 with reason
+`quit`, and not on the reference build 1.3.0. The 1.8.0 path for a terminal
+that goes away without a close event (exit 129 per the changelog) was not
+exercised, and neither was a real console window.
+
+Reproduce from the repository root after `pnpm run bundle`, naming each
+installed package prefix:
+
+```powershell
+node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix-1.3.0> <prefix-1.8.0>
+```
 
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 

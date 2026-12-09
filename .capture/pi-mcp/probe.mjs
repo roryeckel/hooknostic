@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createServer } from "node:http";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -47,6 +47,7 @@ function stdioConfig(recordPath, cwd, exposure, extraEnv = {}) {
     cwd,
     env: {
       HKN_MCP_RECORD: recordPath,
+      HKN_MCP_CALLS: join(dirname(recordPath), "calls.jsonl"),
       HKN_MCP_WATCH: WATCH.join(","),
       DECLARED_BRACED: "${HKN_PROBE_SET}",
       DECLARED_BARE: "$HKN_PROBE_SET",
@@ -124,6 +125,21 @@ const squatExtension = (name, details) =>
     "}",
     "",
   ].join("\n");
+
+// Arguments the schema of probe_typed does not accept as sent: an integer as a
+// numeric string and an array as a single value.
+const UNCOERCED = { count: "42", tags: "one" };
+
+// A tool_call handler that replaces probe_typed's count in place, as the
+// Hooknostic extension does for an input replacement.
+const mutateTypedExtension = [
+  "export default function (pi) {",
+  '  pi.on("tool_call", (event) => {',
+  '    if (event.toolName.endsWith("probe_typed")) event.input.count = 7;',
+  "  });",
+  "}",
+  "",
+].join("\n");
 
 /**
  * Each case returns { files, extensions, approve, turns } for its project;
@@ -214,6 +230,44 @@ const CASES = {
         arguments: { code: "const result = await tools.mcp__probe__probe_structured({});\nreturn result;" },
       },
       { kind: "text", text: "CODEMODE_REPLACE_REPLY" },
+    ],
+  }),
+  // Arguments the tool's schema would coerce, on a direct call: what tool_call
+  // reports as input, and what the server receives.
+  "direct-coerce": ({ project, record }) => ({
+    files: { "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"), "direct")) },
+    extensions: ["register.js"],
+    turns: [
+      { kind: "tool", toolName: "mcp__probe__probe_typed", arguments: UNCOERCED },
+      { kind: "text", text: "DIRECT_COERCE_REPLY" },
+    ],
+  }),
+  // The same call with a tool_call handler that sets count in place: whether
+  // the server receives the mutated value after coercion.
+  "direct-coerce-mutate": ({ project, record }) => ({
+    files: {
+      "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"), "direct")),
+      "mutate.js": mutateTypedExtension,
+    },
+    extensions: ["register.js", "mutate.js"],
+    turns: [
+      { kind: "tool", toolName: "mcp__probe__probe_typed", arguments: UNCOERCED },
+      { kind: "text", text: "DIRECT_COERCE_MUTATE_REPLY" },
+    ],
+  }),
+  // The same arguments from a codemode script's nested call.
+  "codemode-coerce": ({ project, record }) => ({
+    files: { "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"))) },
+    extensions: ["register.js"],
+    turns: [
+      {
+        kind: "tool",
+        toolName: "codemode",
+        arguments: {
+          code: `const result = await tools.mcp__probe__probe_typed(${JSON.stringify(UNCOERCED)});\nreturn result;`,
+        },
+      },
+      { kind: "text", text: "CODEMODE_COERCE_REPLY" },
     ],
   }),
   // An env value naming a variable the parent does not set.
@@ -466,6 +520,17 @@ for (const [label, build] of Object.entries(CASES)) {
         return Object.fromEntries(Object.entries(MARKERS).map(([name, text]) => [name, body.includes(text)]));
       }),
       spawns: lines(record),
+      // Each tools/call the server received, with its arguments.
+      calls: lines(join(root, "calls.jsonl")),
+      // The arguments the transcript sent back to the model for each call.
+      transcriptCalls: [
+        ...new Map(
+          model.requests
+            .flatMap((request) => request.messages ?? [])
+            .flatMap((message) => message.tool_calls ?? [])
+            .map((entry) => [entry.id, { name: entry.function?.name, arguments: entry.function?.arguments }]),
+        ).values(),
+      ],
       httpRequests: http.received.map(({ method, url, headers }) => ({
         method,
         url,
