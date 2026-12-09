@@ -166,6 +166,10 @@ target — the package is for *shipping* a plugin, not for wiring up a repositor
 passes). Its `hooks/hooks.json` invokes the runtime through
 `${CLAUDE_PLUGIN_ROOT}`.
 
+**It needs Claude Code 2.1.139 or later.** Earlier builds drop the `args` of the
+generated hook entries and never run them; see
+[Claude Code before 2.1.139](getting-started.md#claude-code-before-21139).
+
 **That placeholder is substituted only when Claude Code loads the directory as a
 plugin.** It is *not* defined for hooks declared in `.claude/settings.json`, so
 copying the generated `hooks.json` into settings produces a hook that cannot

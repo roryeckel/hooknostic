@@ -42,6 +42,11 @@ export default defineConfig({
 });
 ```
 
+The Claude range starts at 2.1.139, the first Claude Code build that runs the generated
+hook entries. If an existing project's range starts lower, change it, upgrade Claude
+Code where needed, and rerun `sync`; see
+[Claude Code before 2.1.139](getting-started.md#claude-code-before-21139).
+
 `entry` is optional when components are present. Direct components accept skill
 collection directories and an MCP declaration file (`mcp: "./mcp.json"`).
 Alternatively use `components: { root: "./portable-package" }` to load an Agent

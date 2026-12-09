@@ -160,6 +160,34 @@ Delete any target you don't use. The `version` ranges pin which harness versions
 build is validated against — builds compile against these ranges, never against
 whatever happens to be installed, so they're reproducible on any machine.
 
+### Claude Code before 2.1.139
+
+Claude targets start at Claude Code 2.1.139. A Claude target whose `version` reaches
+below it, as the earlier recommended range did by starting at 2.1, fails `check` and
+`build` with HN203, and no setting accepts or downgrades that error.
+
+The reason: Claude Code before 2.1.139 drops the `args` of an exec-form hook entry
+(`"command": "node"` with `"args": [...]`), which is the only form Hooknostic generates.
+It runs `node` alone, which reads the hook's input as a script and fails, and the
+session carries on. So hooks built for those builds never ran there, and a guard
+allowed everything it was written to stop. The
+[capture](../.capture/claude-exec-form/README.md) shows this on 2.1.100 and 2.1.138,
+and the same entries running from 2.1.139.
+
+If your config has such a range:
+
+1. Change the Claude target's `version` to `">=2.1.139 <3"`, or a narrower range
+   inside it.
+2. Upgrade Claude Code to 2.1.139 or later wherever the hooks run. `npx hooknostic doctor`
+   shows each installed build and marks one below 2.1.139 `WARN`, outside the adapter's
+   validated range, exiting 2.
+3. Rebuild with `npx hooknostic build` and redeploy the package, or rerun
+   `npx hooknostic sync` for project delivery.
+
+Changing the config alone cannot make an older Claude Code run your hooks: the
+generated entries are the same exec form, and only Claude Code 2.1.139 or later runs
+them.
+
 ## 4. Check before you build
 
 ```bash

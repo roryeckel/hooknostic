@@ -1,6 +1,13 @@
 import type { CapabilityProfile } from "@hooknostic/core";
 
 /**
+ * The first Claude Code build that runs this adapter's exec-form entries
+ * (`command` plus `args`): the version of the `.capture/claude-exec-form`
+ * record below. Earlier builds drop the `args`, so no generated hook runs.
+ */
+export const CLAUDE_EXEC_FORM_FLOOR = "2.1.139";
+
+/**
  * Claude Code capability data. Non-exact levels carry rationale; per-fixture
  * provenance (captured vs doc-derived cells) lives in
  * fixtures/claude/2.1/README.md. Version facts live in `source.validatedOn`,
@@ -15,7 +22,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       date: "2026-08-29",
       validatedOn: [
         {
-          version: "2.1.139",
+          version: CLAUDE_EXEC_FORM_FLOOR,
           date: "2026-12-09",
           method: "live-probe",
           artifact: ".capture/claude-exec-form",
