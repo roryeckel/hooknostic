@@ -7918,6 +7918,20 @@ function describeHookResult(result) {
 function pluginRootFrom(moduleUrl, offset) {
   return pathResolve(pathDirname(urlToPath(moduleUrl)), offset);
 }
+var LONE_SURROGATE = "[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]";
+var EVERY_LONE_SURROGATE = new RegExp(LONE_SURROGATE, "g");
+var ANY_LONE_SURROGATE = new RegExp(LONE_SURROGATE);
+function wellFormed(text) {
+  return text.replace(EVERY_LONE_SURROGATE, "\uFFFD");
+}
+function hasLoneSurrogate(value) {
+  if (typeof value === "string") return ANY_LONE_SURROGATE.test(value);
+  if (Array.isArray(value)) return value.some(hasLoneSurrogate);
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).some(([key, member]) => hasLoneSurrogate(key) || hasLoneSurrogate(member));
+  }
+  return false;
+}
 var NATIVE_EVENT = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
@@ -7934,7 +7948,7 @@ var NATIVE_EVENT = {
 var CODEX_DEFAULT_BLOCK_REASON = "hooknostic: blocked by a hook";
 var CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
 function nonEmptyReason(reason, fallback) {
-  return reason !== void 0 && !new RegExp("^\\p{White_Space}*$", "u").test(reason) ? reason : fallback;
+  return reason !== void 0 && !new RegExp("^\\p{White_Space}*$", "u").test(reason) ? wellFormed(reason) : fallback;
 }
 function applyCodex(result, _nativeEvent, _invocation) {
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
@@ -7948,12 +7962,12 @@ function applyCodex(result, _nativeEvent, _invocation) {
   let hasHookSpecific = false;
   const stopFamily = result.event === "turn.stop" || result.event === "agent.stop";
   if (context.length > 0 && !stopFamily) {
-    hookSpecificOutput["additionalContext"] = context.join("\n");
+    hookSpecificOutput["additionalContext"] = wellFormed(context.join("\n"));
     hasHookSpecific = true;
   }
   if (result.event === "session.start") {
     const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
-    if (notices.length > 0) body["systemMessage"] = notices.join("\n");
+    if (notices.length > 0) body["systemMessage"] = wellFormed(notices.join("\n"));
   }
   if (replacedInput !== void 0 && result.event === "tool.before") {
     hookSpecificOutput["permissionDecision"] = "allow";
@@ -7972,7 +7986,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
         delete hookSpecificOutput["updatedInput"];
         hasHookSpecific = true;
       } else if (result.event === "permission.request") {
-        hookSpecificOutput["decision"] = { behavior: "deny", message: terminal.reason };
+        hookSpecificOutput["decision"] = { behavior: "deny", message: wellFormed(terminal.reason) };
         hasHookSpecific = true;
       } else {
         body["decision"] = "block";
@@ -7983,7 +7997,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
     case "requestApproval": {
       hookSpecificOutput["permissionDecision"] = "ask";
       if (terminal.reason !== void 0) {
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = wellFormed(terminal.reason);
       }
       hasHookSpecific = true;
       break;
@@ -8154,6 +8168,9 @@ function isPlainRecord(value) {
 function validateCodexEffect(effect) {
   if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
     return "Codex applies a rewrite only as a JSON object of tool arguments";
+  }
+  if (effect.kind === "replaceInput" && hasLoneSurrogate(effect.input)) {
+    return "Codex refuses a reply whose rewrite holds an unpaired UTF-16 surrogate (half a character)";
   }
   return void 0;
 }

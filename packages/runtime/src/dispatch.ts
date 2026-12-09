@@ -127,6 +127,10 @@ function setToolInput(
  * `onFailure: "block"` an ordinary clipped `addContext` denied the call
  * (.capture/codex-reply-acceptance). The result can be shorter than `limit`,
  * and empty when the first character alone does not fit.
+ *
+ * Text a hook wrote with half a pair already in it is not repaired here: Claude
+ * Code and Copilot accept it (.capture/reply-surrogates), so the Codex encoder
+ * repairs display text and its validator refuses such a rewrite.
  */
 function clipText(text: string, limit: number): string {
   const units = Math.max(0, Math.floor(limit));

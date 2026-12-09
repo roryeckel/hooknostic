@@ -227,10 +227,36 @@ const FIXTURE: Record<string, [string, string]> = {
 
 const ctx = (context: string) => ({ kind: "addContext", context });
 const block = (reason: string) => ({ kind: "block", reason });
-/** [event, effect(s), what the reply must still do]. */
 /** 15,999 characters and an emoji: the default 16,000 budget cuts inside the pair. */
 const PAST_BUDGET = "a".repeat(15_999) + "👋 and more";
-const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "clipped" | "notify" | "refused"][] = [
+/** Half an emoji, as `"👋".slice(0, 1)` leaves it: a lone high surrogate, and a lone low one. */
+const HIGH = "\ud83d";
+const LOW = "\udc4b";
+/**
+ * [event, effect(s), what the reply must still do, and the display text it must
+ * carry where that is not the case's default].
+ */
+const CASES: [string, Json, "deny" | "block" | "rewrite" | "context" | "clipped" | "notify" | "refused", string?][] = [
+  // Text a hook wrote with half a surrogate pair, not clipped by any budget.
+  // Display text reaches Codex with U+FFFD in place of the half, and a reason
+  // keeps its own words rather than the default; a rewrite is refused.
+  ["tool.before", ctx(`why${HIGH}`), "context", "why�"],
+  ["prompt.before", ctx(`why${LOW}`), "context", "why�"],
+  ["tool.after", ctx(`${LOW}why${HIGH}`), "context", "�why�"],
+  ["tool.before", block(`no${HIGH}`), "deny", "no�"],
+  ["prompt.before", block(`no${HIGH}`), "block", "no�"],
+  ["tool.after", { kind: "blockContinuation", reason: `stop${LOW}` }, "block", "stop�"],
+  ["permission.request", block(`no${HIGH}`), "deny", "no�"],
+  ["turn.stop", { kind: "preventStop", reason: `go on${HIGH}` }, "block", "go on�"],
+  ["agent.stop", { kind: "preventStop", reason: HIGH }, "block", "�"],
+  ["session.start", { kind: "notify", message: `hello${HIGH}` }, "notify", "hello�"],
+  ["session.start", ctx(`why${HIGH}`), "context", "why�"],
+  // A whole pair is left alone.
+  ["tool.before", ctx("why👋"), "context", "why👋"],
+  ["tool.before", { kind: "replaceInput", input: { command: `ls ${HIGH}` } }, "refused"],
+  ["tool.before", { kind: "replaceInput", input: { [`command${LOW}`]: "ls" } }, "refused"],
+  ["tool.before", { kind: "replaceInput", input: { command: "ls", nested: { list: [HIGH] } } }, "refused"],
+  ["tool.before", { kind: "updateShell", command: `ls ${HIGH}` }, "refused"],
   ["tool.before", block("not here"), "deny"],
   ["tool.before", block(""), "deny"],
   ["tool.before", block("   "), "deny"],
@@ -322,42 +348,42 @@ async function runShim(bundle: string, event: string, effects: Json) {
 
 describe.each(["continue", "block"] as const)("the built Codex shim under onHookError %s", (policy) => {
   // Titles show the effect with long text elided, so a budget case stays readable.
-  const titled = CASES.map(([event, effects, expected]) => ({
+  const titled = CASES.map(([event, effects, expected, text]) => ({
     event,
     effects,
     expected,
+    text,
     shown: JSON.stringify(effects).replace(/a{20,}/g, (run) => `a×${run.length}`),
   }));
-  it.each(titled)("$event $shown sends a reply Codex accepts", async ({ event, effects, expected }) => {
+  it.each(titled)("$event $shown sends a reply Codex accepts", async ({ event, effects, expected, text }) => {
     const nativeEvent = FIXTURE[event]![1];
     const { stdout, stderr, code } = await runShim(bundles[policy]!, event, effects);
     expect(code, stderr).toBe(0);
     expect(codexReplyProblem(nativeEvent, stdout), stdout).toBeUndefined();
     const reply = stdout.trim() === "" ? {} : (JSON.parse(stdout) as Record<string, Record<string, unknown>>);
     const specific = reply["hookSpecificOutput"] ?? {};
+    const decision = specific["decision"] as { behavior?: string; message?: string } | undefined;
     switch (expected) {
       case "deny":
-        expect(
-          specific["permissionDecision"] === "deny" ||
-            (specific["decision"] as { behavior?: string } | undefined)?.behavior === "deny",
-          stdout,
-        ).toBe(true);
+        expect(specific["permissionDecision"] === "deny" || decision?.behavior === "deny", stdout).toBe(true);
+        if (text !== undefined) expect(specific["permissionDecisionReason"] ?? decision?.message, stdout).toBe(text);
         break;
       case "block":
         expect(reply["decision"], stdout).toBe("block");
+        if (text !== undefined) expect(reply["reason"], stdout).toBe(text);
         break;
       case "rewrite":
         expect(specific["permissionDecision"], stdout).toBe("allow");
         break;
       case "context":
-        expect(specific["additionalContext"], stdout).toBe("why");
+        expect(specific["additionalContext"], stdout).toBe(text ?? "why");
         break;
       case "clipped":
         // Clipped to the budget, before the emoji rather than through it.
         expect(specific["additionalContext"]).toBe("a".repeat(15_999));
         break;
       case "notify":
-        expect(reply["systemMessage"], stdout).toBe("hello");
+        expect(reply["systemMessage"], stdout).toBe(text ?? "hello");
         break;
       case "refused":
         // Refused at dispatch: onHookError decides. Under "continue" nothing is

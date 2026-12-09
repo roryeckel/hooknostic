@@ -1,6 +1,8 @@
 import type { InvocationContext, NativeHookResult } from "@hooknostic/core";
 import type { HookResult } from "@hooknostic/sdk";
 
+import { wellFormed } from "./well-formed.js";
+
 const NATIVE_EVENT: Record<string, string> = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
@@ -34,13 +36,17 @@ function nonEmptyReason(reason: string | undefined, fallback: string): string {
   // property (char::is_whitespace). JavaScript's trim() is not that set: it
   // keeps U+0085 NEXT LINE, so a "\u0085" reason passed it and Codex still
   // dropped the block (.capture/codex-reply-acceptance).
-  return reason !== undefined && !/^\p{White_Space}*$/u.test(reason) ? reason : fallback;
+  return reason !== undefined && !/^\p{White_Space}*$/u.test(reason) ? wellFormed(reason) : fallback;
 }
 
 /**
  * Encode a composed HookResult into Codex's native control output, strictly
  * following the 0.148.0 wire schemas (which are additionalProperties:false —
  * unknown fields are hard errors on the vendor side).
+ *
+ * Every display string (context, reasons, notices) goes through `wellFormed`:
+ * Codex refuses a whole reply with an unpaired surrogate in it. A rewrite is
+ * never altered here; `validateCodexEffect` refuses a malformed one (HN401).
  */
 export function applyCodex(
   result: HookResult,
@@ -69,7 +75,7 @@ export function applyCodex(
   const stopFamily = result.event === "turn.stop" || result.event === "agent.stop";
 
   if (context.length > 0 && !stopFamily) {
-    hookSpecificOutput["additionalContext"] = context.join("\n");
+    hookSpecificOutput["additionalContext"] = wellFormed(context.join("\n"));
     hasHookSpecific = true;
   }
   // Only SessionStart: the stop family accepts systemMessage and discards it
@@ -79,7 +85,7 @@ export function applyCodex(
     const notices = result.effects
       .filter((e) => e.effect.kind === "notify")
       .map((e) => (e.effect as { message: string }).message);
-    if (notices.length > 0) body["systemMessage"] = notices.join("\n");
+    if (notices.length > 0) body["systemMessage"] = wellFormed(notices.join("\n"));
   }
   if (replacedInput !== undefined && result.event === "tool.before") {
     // 0.148.0 protocol: a rewrite is expressed as allow + updatedInput.
@@ -108,7 +114,7 @@ export function applyCodex(
       } else if (result.event === "permission.request") {
         // An empty message is accepted here: Codex substitutes its own
         // ("PermissionRequest hook denied approval").
-        hookSpecificOutput["decision"] = { behavior: "deny", message: terminal.reason };
+        hookSpecificOutput["decision"] = { behavior: "deny", message: wellFormed(terminal.reason) };
         hasHookSpecific = true;
       } else {
         // prompt.before: decision "block" + reason.
@@ -127,7 +133,7 @@ export function applyCodex(
       // sends it natively as an inverted watch.
       hookSpecificOutput["permissionDecision"] = "ask";
       if (terminal.reason !== undefined) {
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = wellFormed(terminal.reason);
       }
       hasHookSpecific = true;
       break;

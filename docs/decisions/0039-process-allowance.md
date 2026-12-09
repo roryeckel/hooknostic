@@ -160,13 +160,24 @@ into the event's block (`.capture/hook-on-failure`).
    without the switch it dropped them and let the action go ahead
    (`.capture/codex-reply-acceptance`). "Empty" is Rust's `trim`, so a reason
    of U+0085 alone counts. A reply carrying an unpaired surrogate is rejected
-   too (Codex parses with serde_json), and the runtime produced one whenever a
-   context budget cut through an emoji. The Codex encoder now sends a default
-   reason for one that is empty by Rust's rule, a rewrite that is not a plain
-   object is refused at dispatch (HN401), the runtime clips context and
-   notifications at a character boundary, and a test feeds the built Codex
-   shim every effect its capabilities admit and holds each reply to Codex's
-   parser rules. Claude Code's replies have not had the same audit.
+   too (Codex parses with serde_json): with one in a deny's reason the call
+   ran, and with one in a rewrite the original call ran. The runtime produced
+   one whenever a context budget cut through an emoji, and a hook can write one
+   itself (`"👋".slice(0, 1)`). The fixes:
+   - the Codex encoder sends a default reason for one that is empty by Rust's
+     rule;
+   - it replaces an unpaired surrogate in context, a reason or a notification
+     with U+FFFD, which Codex accepted;
+   - a rewrite that is not a plain object, or holds an unpaired surrogate in a
+     key or a string, is refused at dispatch (HN401), never altered;
+   - the runtime clips context and notifications at a character boundary;
+   - a test feeds the built Codex shim every effect its capabilities admit and
+     holds each reply to Codex's parser rules.
+
+   Claude Code's replies have not had the same audit. It and GitHub Copilot CLI
+   did accept an unpaired surrogate in context and in a deny's reason, and put
+   U+FFFD in its place (`.capture/reply-surrogates`), so the repair stays in the
+   Codex encoder.
 
 Consequences: a consumer who chose `"block"` gets a gate that holds when the
 gate's own process breaks. They also get the cost of that:
