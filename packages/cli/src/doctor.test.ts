@@ -11,8 +11,8 @@ import { opencodeAdapter, opencodeHarness, opencodeV2Harness } from "@hooknostic
 import { type HarnessAdapter, HOOKNOSTIC_VERSION, runProject } from "@hooknostic/core";
 import { makeFakeAdapter } from "@hooknostic/testkit";
 
+import { hermeticAdapterRegistry } from "../test/hermetic-harnesses.js";
 import { doctorVersionLine, resolveOnPath, runDoctor } from "./doctor.js";
-import { defaultAdapterRegistry } from "./registry.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 
@@ -184,7 +184,7 @@ describe("doctor version comparison", () => {
           `export default { entry: "./hooks.ts", targets: { claude: { adapter: ${JSON.stringify(adapter)}, version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "package", output: "dist" } } };`,
         );
         const { io, out } = fakeIO();
-        expect(await runDoctor({ config: configPath, json: true, registry: defaultAdapterRegistry(), io })).toBe(2);
+        expect(await runDoctor({ config: configPath, json: true, registry: hermeticAdapterRegistry(), io })).toBe(2);
         const payload = JSON.parse(out.join(""));
         expect(payload.configurationErrors).toContain('no adapter is registered for target "claude".');
         // The diagnostic itself too, remediation included (#260).
@@ -199,7 +199,7 @@ describe("doctor version comparison", () => {
 
         // Printed as `check` prints it (#260).
         const human = fakeIO();
-        expect(await runDoctor({ config: configPath, registry: defaultAdapterRegistry(), io: human.io })).toBe(2);
+        expect(await runDoctor({ config: configPath, registry: hermeticAdapterRegistry(), io: human.io })).toBe(2);
         const err = human.err.join("\n");
         expect(err).toMatch(/^HN501 invalid configuration \[error\]$/m);
         expect(err).toContain('\n  no adapter is registered for target "claude".\n');

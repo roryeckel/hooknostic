@@ -6,9 +6,9 @@ import { afterAll, expect, it } from "vitest";
 
 import { HOOKNOSTIC_VERSION } from "@hooknostic/core";
 
+import { hermeticAdapterRegistry } from "../test/hermetic-harnesses.js";
 import { runCli } from "./cli.js";
 import { runDoctor } from "./doctor.js";
-import { defaultAdapterRegistry } from "./registry.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const OTHER = "0.11.9";
@@ -79,9 +79,7 @@ it(
     expect(synced.code, synced.out + synced.err).toBe(0);
     // No harness detected, without spawning one: the harness entries alone fail
     // doctor, so `project.ok` is where HN110 could have failed it.
-    const registry = defaultAdapterRegistry();
-    for (const [id, adapter] of Object.entries(registry))
-      registry[id] = { ...adapter, detect: async () => ({ installed: false }) };
+    const registry = hermeticAdapterRegistry();
 
     const human = { out: [] as string[], err: [] as string[] };
     const code = await runDoctor({

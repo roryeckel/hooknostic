@@ -22,9 +22,10 @@ import { CODEX_PLUGIN_MODE_RANGE } from "@hooknostic/adapter-codex";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles, piHarness } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
-import { HOOKNOSTIC_VERSION, rangeCoversVersion } from "@hooknostic/core";
+import { type DetectionResult, type HarnessAdapter, HOOKNOSTIC_VERSION, rangeCoversVersion } from "@hooknostic/core";
 import { makeFakeAdapter, syntheticSource, writeSyntheticPnpProject } from "@hooknostic/testkit";
 
+import { hermeticAdapterRegistry } from "../test/hermetic-harnesses.js";
 import { describeMcpCommands, runBuild } from "./build.js";
 import { runCheck } from "./check.js";
 import { runCli } from "./cli.js";
@@ -3447,39 +3448,42 @@ describe("an undeclared --target names itself whether or not the config has an e
 });
 
 describe("hooknostic doctor", () => {
+  /** Each harness detected at its reference build, without launching one. */
+  const atReference = (adapter: HarnessAdapter): DetectionResult => ({
+    installed: true,
+    version: adapter.harness.referenceVersion,
+  });
+
   it("reports detection status per adapter", async () => {
+    // Stubbed, so no installed harness is launched: one missing, one without a
+    // version, one newer than any validated range, the rest at their reference.
+    const detections: Record<string, DetectionResult> = {
+      codex: { installed: false },
+      copilot: { installed: true, version: "999.0.0" },
+      pi: { installed: true },
+    };
+    const registry = hermeticAdapterRegistry(
+      (adapter) => detections[adapter.id] ?? { installed: true, version: adapter.harness.referenceVersion },
+    );
     const { io, out } = captureIO();
-    await runDoctor({ json: true, registry: defaultAdapterRegistry(), io });
+    expect(await runDoctor({ json: true, registry, io })).toBe(2);
     const report = JSON.parse(out());
     expect(report.command).toBe("doctor");
-    expect(report.harnesses.map((h: { adapter: string }) => h.adapter).sort()).toEqual([
-      "claude",
-      "codex",
-      "copilot",
-      "opencode",
-      "pi",
-    ]);
-    for (const harness of report.harnesses) {
-      expect([
-        "ok",
-        "newer-than-validated",
-        "outside-validated",
-        "outside-recommended",
-        "not-detected",
-        "unknown-version",
-      ]).toContain(harness.status);
-      expect(harness.validatedRanges.length).toBeGreaterThan(0);
-    }
-  }, 60_000);
+    expect(report.harnesses).toHaveLength(5);
+    expect(
+      Object.fromEntries(report.harnesses.map((h: { adapter: string; status: string }) => [h.adapter, h.status])),
+    ).toEqual({
+      claude: "ok",
+      codex: "not-detected",
+      copilot: "newer-than-validated",
+      opencode: "ok",
+      pi: "unknown-version",
+    });
+    for (const harness of report.harnesses) expect(harness.validatedRanges.length).toBeGreaterThan(0);
+  });
 
   it("skips provider validation, planning, postprocessing, and commands for package and project diagnostics", async () => {
-    const registry = defaultAdapterRegistry();
-    for (const [id, adapter] of Object.entries(registry)) {
-      registry[id] = {
-        ...adapter,
-        detect: async () => ({ installed: true, version: adapter.harness.referenceVersion }),
-      };
-    }
+    const registry = hermeticAdapterRegistry(atReference);
 
     for (const project of [false, true]) {
       const dir = await mkdtemp(join(tmpdir(), `hooknostic-doctor-materializer-${project ? "project" : "package"}-`));
@@ -3590,13 +3594,7 @@ describe("hooknostic doctor", () => {
         },
       };`,
     );
-    const registry = defaultAdapterRegistry();
-    for (const [id, adapter] of Object.entries(registry)) {
-      registry[id] = {
-        ...adapter,
-        detect: async () => ({ installed: true, version: adapter.harness.referenceVersion }),
-      };
-    }
+    const registry = hermeticAdapterRegistry(atReference);
 
     const capture = captureIO();
     expect(await runDoctor({ config: configPath, json: true, registry, io: capture.io })).toBe(2);
@@ -3647,13 +3645,7 @@ describe("hooknostic doctor", () => {
         },
       };`,
     );
-    const registry = defaultAdapterRegistry();
-    for (const [id, adapter] of Object.entries(registry)) {
-      registry[id] = {
-        ...adapter,
-        detect: async () => ({ installed: true, version: adapter.harness.referenceVersion }),
-      };
-    }
+    const registry = hermeticAdapterRegistry(atReference);
 
     const capture = captureIO();
     await runDoctor({ config: configPath, json: true, registry, io: capture.io });
@@ -3705,13 +3697,7 @@ describe("hooknostic doctor", () => {
         },
       };`,
     );
-    const registry = defaultAdapterRegistry();
-    for (const [id, adapter] of Object.entries(registry)) {
-      registry[id] = {
-        ...adapter,
-        detect: async () => ({ installed: true, version: adapter.harness.referenceVersion }),
-      };
-    }
+    const registry = hermeticAdapterRegistry(atReference);
 
     const capture = captureIO();
     await runDoctor({ config: configPath, json: true, registry, io: capture.io });
@@ -3729,12 +3715,8 @@ describe("hooknostic doctor", () => {
   it("reports both command resolutions and probes the PATH portion of ambient lookups", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-doctor-project-mcp-"));
     cleanupDirs.push(dir);
-    const registry = defaultAdapterRegistry();
+    const registry = hermeticAdapterRegistry(atReference);
     const codex = registry.codex!;
-    registry.codex = {
-      ...codex,
-      detect: async () => ({ installed: true, version: codex.harness.referenceVersion }),
-    };
     await writeFile(join(dir, "hooks.ts"), 'export default { name: "doctor-project", hooks: [] };');
     await writeFile(
       join(dir, "mcp.json"),
@@ -3807,13 +3789,7 @@ describe("hooknostic doctor", () => {
         mcpServers: { missing: { type: "stdio", command: "hooknostic-definitely-missing-runtime" } },
       }),
     );
-    const registry = defaultAdapterRegistry();
-    for (const [id, adapter] of Object.entries(registry)) {
-      registry[id] = {
-        ...adapter,
-        detect: async () => ({ installed: true, version: adapter.harness.referenceVersion }),
-      };
-    }
+    const registry = hermeticAdapterRegistry(atReference);
     const configPath = join(dir, "hooknostic.config.ts");
     await writeFile(
       configPath,

@@ -11,12 +11,17 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { buildProject, runProject } from "@hooknostic/core";
 
+import {
+  type HarnessStandIns,
+  harnessStandIns,
+  hermeticAdapterRegistry,
+  withFirstOnPath,
+} from "../test/hermetic-harnesses.js";
 import { runBuild } from "./build.js";
 import { runCheck } from "./check.js";
 import { runCli } from "./cli.js";
 import { dispatchEvents } from "./dispatch.js";
 import { runDoctor } from "./doctor.js";
-import { defaultAdapterRegistry } from "./registry.js";
 
 // #193: every command but dispatch evaluates the config and the hook source
 // under the command-shim guard. These spawn the built CLI, as a user runs it.
@@ -85,6 +90,15 @@ afterAll(async () => {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
+let harnesses: Promise<HarnessStandIns> | undefined;
+/** Stand-ins for the bundled harnesses, made once for every run. */
+const standIns = () =>
+  (harnesses ??= (async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-evalguard-harnesses-"));
+    tempDirs.push(dir);
+    return harnessStandIns(dir);
+  })());
+
 // Each run's temp directory: the CLI stages each module it evaluates in a
 // hooknostic-eval-* directory there, which must never outlive it.
 let evalDirsLeft: string[] = [];
@@ -108,13 +122,17 @@ async function run(args: string[], fixture: Fixture, options: RunOptions = {}): 
   const child = spawn(process.execPath, argv, {
     cwd: dir,
     timeout: SPAWN_TIMEOUT_MS,
-    env: {
-      ...process.env,
-      HOOKNOSTIC_DEBUG: options.debug ? "1" : "",
-      TEMP: temp,
-      TMP: temp,
-      TMPDIR: temp,
-    },
+    // Doctor detects the config's harnesses: stand-ins answer, not this machine's.
+    env: withFirstOnPath(
+      {
+        ...process.env,
+        HOOKNOSTIC_DEBUG: options.debug ? "1" : "",
+        TEMP: temp,
+        TMP: temp,
+        TMPDIR: temp,
+      },
+      (await standIns()).dir,
+    ),
   });
   child.stdin.end(options.input ?? "");
   let stdout = "";
@@ -569,7 +587,7 @@ describe("programmatic callers", () => {
       const exit = vi.fn() as unknown as typeof process.exit;
       process.exit = exit;
       try {
-        const registry = defaultAdapterRegistry();
+        const registry = hermeticAdapterRegistry();
         const io = { stdout: () => {}, stderr: () => {} };
         // Before build writes the artifacts sync would then find unowned.
         const synced = await runProject({ command: "sync", configPath, registry });
