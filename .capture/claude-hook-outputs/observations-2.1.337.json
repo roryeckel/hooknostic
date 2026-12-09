@@ -1,0 +1,274 @@
+{
+  "harness": "claude",
+  "version": "2.1.337",
+  "platform": "win32",
+  "probes": {
+    "tool-output": {
+      "bash-foreign-object": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "text": "HKN-REPLACED-29d8908d"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-from-response": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-27cb264f",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+            "noOutputExpected": false
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-27cb264f",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-mcp-field": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedMCPToolOutput": "HKN-REPLACED-c2f06796"
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-original": {
+        "tool": "Bash",
+        "emitted": null,
+        "toolResponse": {
+          "stdout": "hkn-original-output",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-shape": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-38d9abeb",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-38d9abeb",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-stdout-only": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-044c138b"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-string": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-8f1a074b"
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-blocks": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": [
+            {
+              "type": "text",
+              "text": "HKN-REPLACED-3dc2c42b"
+            }
+          ]
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": [
+            {
+              "type": "text",
+              "text": "HKN-REPLACED-3dc2c42b"
+            }
+          ],
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-legacy": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedMCPToolOutput": "HKN-REPLACED-3f36e7e3"
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-3f36e7e3",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-object": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "text": "HKN-REPLACED-935b3c09"
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "{\"text\":\"HKN-REPLACED-935b3c09\"}",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-original": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": null,
+        "toolResponse": [
+          {
+            "type": "text",
+            "text": "hooknostic-mcp-tool-output"
+          }
+        ],
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": [
+            {
+              "type": "text",
+              "text": "hooknostic-mcp-tool-output"
+            }
+          ],
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-string": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-01ac91a7"
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-01ac91a7",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "read-from-response": {
+        "tool": "Read",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "type": "text",
+            "file": {
+              "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-from-response-ugRvjU\\project\\seed.txt",
+              "content": "HKN-REPLACED-ffe9309a",
+              "numLines": 2,
+              "startLine": 1,
+              "totalLines": 2
+            }
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "1\tHKN-REPLACED-ffe9309a",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "read-original": {
+        "tool": "Read",
+        "emitted": null,
+        "toolResponse": {
+          "type": "text",
+          "file": {
+            "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt",
+            "content": "hkn-original-file\n",
+            "numLines": 2,
+            "startLine": 1,
+            "totalLines": 2
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "1\thkn-original-file\n2\t",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "read-string": {
+        "tool": "Read",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-2fa58511"
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "1\thkn-original-file\n2\t",
+          "isError": false
+        },
+        "exit": 0
+      }
+    }
+  }
+}

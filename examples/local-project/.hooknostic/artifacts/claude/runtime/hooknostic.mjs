@@ -7874,83 +7874,6 @@ function describeHookResult(result) {
   const errors = `${result.errors.length} error${result.errors.length === 1 ? "" : "s"}`;
   return `effects [${effects}]${terminated}, ${errors}`;
 }
-var NATIVE_EVENT = {
-  "session.start": "SessionStart",
-  "session.end": "SessionEnd",
-  "prompt.before": "UserPromptSubmit",
-  "tool.before": "PreToolUse",
-  "tool.after": "PostToolUse",
-  "tool.error": "PostToolUseFailure",
-  "permission.request": "PermissionRequest",
-  "context.compact.before": "PreCompact",
-  "context.compact.after": "PostCompact",
-  "agent.start": "SubagentStart",
-  "agent.stop": "SubagentStop",
-  "turn.stop": "Stop"
-};
-function applyClaude(result, _nativeEvent, _invocation) {
-  const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
-  const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
-  const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
-  const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
-  const body = {};
-  const hookSpecificOutput = {
-    hookEventName: NATIVE_EVENT[result.event] ?? result.event
-  };
-  let hasJsonOutput = false;
-  if (context.length > 0) {
-    hookSpecificOutput["additionalContext"] = context.join("\n");
-    hasJsonOutput = true;
-  }
-  if (replacedInput !== void 0) {
-    hookSpecificOutput["updatedInput"] = replacedInput.input;
-    hasJsonOutput = true;
-  }
-  if (notices.length > 0) body["systemMessage"] = notices.join("\n");
-  switch (terminal?.kind) {
-    case "block": {
-      if (result.event === "tool.before") {
-        hookSpecificOutput["permissionDecision"] = "deny";
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
-        delete hookSpecificOutput["updatedInput"];
-        hasJsonOutput = true;
-        break;
-      }
-      if (result.event === "permission.request") {
-        hookSpecificOutput["decision"] = {
-          behavior: "deny",
-          message: terminal.reason
-        };
-        hasJsonOutput = true;
-        break;
-      }
-      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
-    }
-    case "requestApproval": {
-      hookSpecificOutput["permissionDecision"] = "ask";
-      if (terminal.reason !== void 0) {
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
-      }
-      hasJsonOutput = true;
-      break;
-    }
-    case "preventStop": {
-      body["decision"] = "block";
-      body["reason"] = terminal.reason ?? "hooknostic: continue working";
-      break;
-    }
-    case "blockContinuation": {
-      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
-    }
-    default:
-      break;
-  }
-  if (hasJsonOutput) body["hookSpecificOutput"] = hookSpecificOutput;
-  if (Object.keys(body).length === 0) {
-    return Promise.resolve({ exitCode: 0 });
-  }
-  return Promise.resolve({ exitCode: 0, body });
-}
 var CLAUDE_TOOL_KINDS = {
   Bash: "shell",
   PowerShell: "shell",
@@ -8009,6 +7932,125 @@ function classifyClaudeTool(nativeName, input) {
     ...shell !== void 0 ? { shell } : {},
     ...file !== void 0 ? { file } : {}
   };
+}
+function isPlainObject4(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+function isContentBlocks(value) {
+  return Array.isArray(value) && value.every((block2) => isPlainObject4(block2) && typeof block2["type"] === "string");
+}
+var STRING_SHAPES = {
+  Bash: (response, text) => typeof response["stdout"] === "string" ? { ...response, stdout: text, stderr: "", ...response["isImage"] === true ? { isImage: false } : {} } : void 0,
+  Read: (response, text) => {
+    const file = response["file"];
+    return response["type"] === "text" && isPlainObject4(file) && typeof file["content"] === "string" ? { ...response, file: { ...file, content: text } } : void 0;
+  }
+};
+function encodeClaudeToolOutput(nativeEvent, value) {
+  const payload = isPlainObject4(nativeEvent) ? nativeEvent : {};
+  const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
+  if (CLAUDE_MCP_TOOL.test(tool)) {
+    if (typeof value === "string" || isContentBlocks(value)) return { output: value };
+    return { output: JSON.stringify(value) ?? "" };
+  }
+  if (isPlainObject4(value)) return { output: value };
+  const response = payload["tool_response"];
+  const shaped = typeof value === "string" && isPlainObject4(response) && Object.hasOwn(STRING_SHAPES, tool) ? STRING_SHAPES[tool](response, value) : void 0;
+  if (shaped !== void 0) return { output: shaped };
+  return {
+    undeliverable: `hooknostic: Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own output shape, which this replacement is not; it was not sent, so the original output reaches the model.`
+  };
+}
+var NATIVE_EVENT = {
+  "session.start": "SessionStart",
+  "session.end": "SessionEnd",
+  "prompt.before": "UserPromptSubmit",
+  "tool.before": "PreToolUse",
+  "tool.after": "PostToolUse",
+  "tool.error": "PostToolUseFailure",
+  "permission.request": "PermissionRequest",
+  "context.compact.before": "PreCompact",
+  "context.compact.after": "PostCompact",
+  "agent.start": "SubagentStart",
+  "agent.stop": "SubagentStop",
+  "turn.stop": "Stop"
+};
+function applyClaude(result, nativeEvent, _invocation) {
+  const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
+  const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
+  const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
+  const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
+  const body = {};
+  const hookSpecificOutput = {
+    hookEventName: NATIVE_EVENT[result.event] ?? result.event
+  };
+  let hasJsonOutput = false;
+  if (context.length > 0) {
+    hookSpecificOutput["additionalContext"] = context.join("\n");
+    hasJsonOutput = true;
+  }
+  if (replacedInput !== void 0) {
+    hookSpecificOutput["updatedInput"] = replacedInput.input;
+    hasJsonOutput = true;
+  }
+  const replacedOutput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceOutput")?.effect;
+  let undeliverable;
+  if (replacedOutput !== void 0 && result.event === "tool.after") {
+    const encoded = encodeClaudeToolOutput(nativeEvent, replacedOutput.output);
+    if ("output" in encoded) {
+      hookSpecificOutput["updatedToolOutput"] = encoded.output;
+      hasJsonOutput = true;
+    } else {
+      undeliverable = encoded.undeliverable;
+    }
+  }
+  if (notices.length > 0) body["systemMessage"] = notices.join("\n");
+  switch (terminal?.kind) {
+    case "block": {
+      if (result.event === "tool.before") {
+        hookSpecificOutput["permissionDecision"] = "deny";
+        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        delete hookSpecificOutput["updatedInput"];
+        hasJsonOutput = true;
+        break;
+      }
+      if (result.event === "permission.request") {
+        hookSpecificOutput["decision"] = {
+          behavior: "deny",
+          message: terminal.reason
+        };
+        hasJsonOutput = true;
+        break;
+      }
+      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
+    }
+    case "requestApproval": {
+      hookSpecificOutput["permissionDecision"] = "ask";
+      if (terminal.reason !== void 0) {
+        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+      }
+      hasJsonOutput = true;
+      break;
+    }
+    case "preventStop": {
+      body["decision"] = "block";
+      body["reason"] = terminal.reason ?? "hooknostic: continue working";
+      break;
+    }
+    case "blockContinuation": {
+      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
+    }
+    default:
+      break;
+  }
+  if (hasJsonOutput) body["hookSpecificOutput"] = hookSpecificOutput;
+  const stderr = undeliverable === void 0 ? {} : { stderr: undeliverable };
+  if (Object.keys(body).length === 0) {
+    return Promise.resolve({ exitCode: 0, ...stderr });
+  }
+  return Promise.resolve({ exitCode: 0, body, ...stderr });
 }
 var ClaudeDecodeError = class extends Error {
 };
@@ -8201,7 +8243,7 @@ async function runClaudeCommandShim(source, options) {
 // hooknostic-shim-entry.ts
 await runClaudeCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "claude",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "approximate", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "exact" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "approximate", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "exact" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
 });

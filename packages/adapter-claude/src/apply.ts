@@ -1,6 +1,8 @@
 import type { InvocationContext, NativeHookResult } from "@hooknostic/core";
 import type { HookResult } from "@hooknostic/sdk";
 
+import { encodeClaudeToolOutput } from "./output.js";
+
 const NATIVE_EVENT: Record<string, string> = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
@@ -25,7 +27,7 @@ const NATIVE_EVENT: Record<string, string> = {
  */
 export function applyClaude(
   result: HookResult,
-  _nativeEvent: unknown,
+  nativeEvent: unknown,
   _invocation: InvocationContext,
 ): Promise<NativeHookResult> {
   const context = result.effects
@@ -57,6 +59,20 @@ export function applyClaude(
   if (replacedInput !== undefined) {
     hookSpecificOutput["updatedInput"] = replacedInput.input;
     hasJsonOutput = true;
+  }
+  // PostToolUse only takes a replacement in the tool's own output shape;
+  // output.ts lowers the portable value onto it, or says why it cannot.
+  const replacedOutput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceOutput")?.effect as
+    { output: unknown } | undefined;
+  let undeliverable: string | undefined;
+  if (replacedOutput !== undefined && result.event === "tool.after") {
+    const encoded = encodeClaudeToolOutput(nativeEvent, replacedOutput.output);
+    if ("output" in encoded) {
+      hookSpecificOutput["updatedToolOutput"] = encoded.output;
+      hasJsonOutput = true;
+    } else {
+      undeliverable = encoded.undeliverable;
+    }
   }
   if (notices.length > 0) body["systemMessage"] = notices.join("\n");
 
@@ -122,8 +138,9 @@ export function applyClaude(
   }
 
   if (hasJsonOutput) body["hookSpecificOutput"] = hookSpecificOutput;
+  const stderr = undeliverable === undefined ? {} : { stderr: undeliverable };
   if (Object.keys(body).length === 0) {
-    return Promise.resolve({ exitCode: 0 });
+    return Promise.resolve({ exitCode: 0, ...stderr });
   }
-  return Promise.resolve({ exitCode: 0, body });
+  return Promise.resolve({ exitCode: 0, body, ...stderr });
 }

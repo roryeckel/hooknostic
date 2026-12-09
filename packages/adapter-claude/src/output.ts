@@ -1,0 +1,69 @@
+import { CLAUDE_MCP_TOOL } from "./toolmap.js";
+
+/**
+ * Lowering a portable `replaceOutput` onto PostToolUse's
+ * `hookSpecificOutput.updatedToolOutput`.
+ *
+ * Claude Code gives the model a replacement only in the tool's own output
+ * shape. Anything else it ignores without a word and gives the model the
+ * original (.capture/claude-hook-outputs, 2.1.238 and 2.1.337): for Bash a
+ * bare string, `{stdout}` alone, a foreign object and the MCP-only
+ * `updatedMCPToolOutput` all left the original in place; for Read a string
+ * did. An MCP tool takes a string or content blocks; an object reached the
+ * model JSON-encoded on 2.1.337 and failed the call on 2.1.238.
+ */
+export type ClaudeOutputEncoding = { output: unknown } | { undeliverable: string };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+function isContentBlocks(value: unknown): boolean {
+  return Array.isArray(value) && value.every((block) => isPlainObject(block) && typeof block["type"] === "string");
+}
+
+/**
+ * Where a string replacement lands in a built-in tool's captured output shape,
+ * read from the live `tool_response` so no key is invented. Bash: `stdout`,
+ * with `stderr` emptied, so the model reads only the replacement. Read: a text
+ * file's `file.content` (its line counts stay the original's, as they did in
+ * the capture that reached the model). A tool not listed here is uncaptured,
+ * and a string for it is declined rather than guessed into a shape.
+ */
+const STRING_SHAPES: Readonly<Record<string, (response: Record<string, unknown>, text: string) => unknown>> = {
+  Bash: (response, text) =>
+    typeof response["stdout"] === "string"
+      ? { ...response, stdout: text, stderr: "", ...(response["isImage"] === true ? { isImage: false } : {}) }
+      : undefined,
+  Read: (response, text) => {
+    const file = response["file"];
+    return response["type"] === "text" && isPlainObject(file) && typeof file["content"] === "string"
+      ? { ...response, file: { ...file, content: text } }
+      : undefined;
+  },
+};
+
+export function encodeClaudeToolOutput(nativeEvent: unknown, value: unknown): ClaudeOutputEncoding {
+  const payload = isPlainObject(nativeEvent) ? nativeEvent : {};
+  const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
+  if (CLAUDE_MCP_TOOL.test(tool)) {
+    if (typeof value === "string" || isContentBlocks(value)) return { output: value };
+    // The text other adapters send for a non-string (Copilot, OpenCode).
+    return { output: JSON.stringify(value) ?? "" };
+  }
+  // The author's own native shape; Claude decides whether it matches.
+  if (isPlainObject(value)) return { output: value };
+  const response = payload["tool_response"];
+  const shaped =
+    typeof value === "string" && isPlainObject(response) && Object.hasOwn(STRING_SHAPES, tool)
+      ? STRING_SHAPES[tool]!(response, value)
+      : undefined;
+  if (shaped !== undefined) return { output: shaped };
+  return {
+    undeliverable:
+      `hooknostic: Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own ` +
+      "output shape, which this replacement is not; it was not sent, so the original output reaches the model.",
+  };
+}

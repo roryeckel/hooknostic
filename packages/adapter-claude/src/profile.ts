@@ -289,6 +289,27 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-auto-mode-rewrite",
           what: "Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record (that command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit): in one interactive auto-mode session on the real API (Haiku 5.5, direct connection, feature-flag fetching off, project settings only) a project-settings command hook's bare updatedInput on Bash was denied with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), so the rewrite never ran. Whether either setting removed the exemption is not established. The MCP rewrite the run also aimed at was not reached.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "PostToolUse updatedToolOutput over the loopback model, by what the next model request carried: Bash took a replacement only as {stdout, stderr, interrupted, isImage} (or its own tool_response with stdout changed) and kept the original for a bare string, {stdout} alone, a foreign object and updatedMCPToolOutput; Read took its own tool_response with file.content changed and kept the original for a string; the MCP fixture tool took a string, content blocks, updatedMCPToolOutput and an object, which reached the model JSON-encoded. No rejection was reported anywhere.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same updatedToolOutput probe on the reference build, with the same results except one: an object replacement for the MCP fixture tool failed the call, and the model read 'e.reduce is not a function' as an error result.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "PostToolUse payloads for the MCP fixture tool (post-tool-mcp: tool_response a content-block array) and Read (post-tool-read: tool_response {type text, file {filePath, content, numLines, startLine, totalLines}}), the shapes a replacement has to keep.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -369,8 +390,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.context.add": { level: "exact" },
 
       "tool.after.observe": { level: "exact" },
-      // No documented tool_response replacement channel on PostToolUse.
-      // (tool.after.output.replace intentionally absent → unsupported.)
+      "tool.after.output.replace": {
+        level: "approximate",
+        rationale:
+          "hookSpecificOutput.updatedToolOutput, which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or content blocks; the adapter JSON-encodes any other value. For a built-in tool an object passes through as the author's native shape, and a string lands only where the tool's shape is captured: Bash's stdout (stderr emptied) and a text Read's file content. A string for any other built-in tool is not sent; the original reaches the model and the shim says so on stderr.",
+      },
       "tool.after.blockContinuation": {
         level: "approximate",
         rationale:

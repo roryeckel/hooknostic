@@ -1,0 +1,25 @@
+{
+  "session_id": "0520907e-3028-4baf-a4ee-f9543b0537d5",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-mcp-original-788Erp\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-claude-68fc637b90ef8598-9829135b-47f9-4c9e-854e-4ab5ddd337c4-scratchpad-claude-r2-runs-tool-output-mcp-original-788Erp-project\\0520907e-3028-4baf-a4ee-f9543b0537d5.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-mcp-original-788Erp\\project",
+  "prompt_id": "deb4743b-5e58-4277-9e89-ad79f17062e4",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+  "tool_input": {},
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "hooknostic-mcp-tool-output"
+    }
+  ],
+  "tool_use_id": "toolu_playback_2",
+  "duration_ms": 6,
+  "mcp_server": {
+    "name": "hooknostic_fixture",
+    "source": "dynamic"
+  }
+}

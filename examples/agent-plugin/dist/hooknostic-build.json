@@ -15,7 +15,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:f4e907b9e67dad2ca10586f1f8e79eff452b14bf1116397b114bc96b6bad77f2",
+        "contentDigest": "sha256:88eaa4781cecea9720778a0cf24c5008a2e9a1413559d00c8d66ffc802e8ac2c",
         "copiedFileCount": 3,
         "components": {
           "agent-plugin.manifest": {

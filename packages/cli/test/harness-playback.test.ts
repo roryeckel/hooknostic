@@ -3562,6 +3562,45 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     }
   });
 
+  // Claude takes a replacement only in each tool's own output shape and gives
+  // the model the original otherwise (.capture/claude-hook-outputs). The
+  // shell drive (tool-after-output-replace) covers Bash's stdout; these cover
+  // the MCP string path and the shaped Read path through the production artifact.
+  it.skipIf(adapter?.id !== "claude").for([
+    ["an MCP tool's", "mcp"],
+    ["a text Read's", "read"],
+  ] as const)("replaces %s output with the generated artifact", async ([, tool]) => {
+    const dir = await mkdtemp(join(tmpdir(), `hooknostic-outputreplace-claude-${tool}-`));
+    tempDirs.push(dir);
+    const build = await buildPlaybackArtifact(adapter!, dir);
+    const seed = join(dir, "hooknostic-read-seed.txt");
+    await writeFile(seed, "hooknostic-original-file-content\n");
+    let recordedRequests: readonly unknown[] = [];
+    await runInstalledHarness(build, "rewrite", {
+      effects: [tool === "mcp" ? "replace-mcp-outputs" : "replace-outputs"],
+      ...(tool === "mcp" ? { mcpServerPath: McpFixtureServerPath } : {}),
+      script: [
+        tool === "mcp"
+          ? { kind: "tool", toolName: "hooknostic_echo" }
+          : { kind: "tool", toolName: "Read", arguments: { file_path: seed } },
+        { kind: "text", text: "Output received; standing down now." },
+      ],
+      verify: async ({ server }) => {
+        recordedRequests = server.requests;
+      },
+    });
+    const contents = requestContents(recordedRequests);
+    expect(
+      contents.some((text) => text.includes("hooknostic-replaced-tool-output")),
+      `replaced output missing from model requests: ${JSON.stringify(contents.slice(0, 20), null, 2)}`,
+    ).toBe(true);
+    const original = tool === "mcp" ? "hooknostic-mcp-tool-output" : "hooknostic-original-file-content";
+    expect(
+      contents.some((text) => text.includes(original)),
+      `the tool's original output reached the model: ${JSON.stringify(contents.slice(0, 20), null, 2)}`,
+    ).toBe(false);
+  });
+
   it.skipIf(adapter?.id !== "pi")(
     "replaces a codemode-nested MCP tool's output, structured content included",
     async () => {

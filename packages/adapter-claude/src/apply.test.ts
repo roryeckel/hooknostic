@@ -273,6 +273,86 @@ describe("applyClaude", () => {
     });
   });
 
+  describe("tool.after output replacement (updatedToolOutput)", () => {
+    // .capture/claude-hook-outputs: Claude gives the model a replacement only
+    // in the tool's own output shape and silently keeps the original otherwise.
+    const replace = (output: unknown, nativeEvent: unknown) =>
+      applyClaude(
+        result({ event: "tool.after", effects: [{ hookId: "redact", effect: { kind: "replaceOutput", output } }] }),
+        nativeEvent,
+        INVOCATION,
+      );
+
+    it("puts a string into Bash's stdout, in the shape that reached the model", async () => {
+      const native = await replace("[redacted]", loadFixture("claude", "2.1", "post-tool-bash.input.json"));
+      expect(native).toEqual(loadFixture("claude", "2.1", "post-tool-replace-bash.output.json"));
+    });
+
+    it("puts a string into a text Read's file content", async () => {
+      const native = await replace("[redacted]", loadFixture("claude", "2.1", "post-tool-read.input.json"));
+      expect(native).toEqual(loadFixture("claude", "2.1", "post-tool-replace-read.output.json"));
+    });
+
+    it("sends an MCP tool a string or content blocks as they are, and JSON-encodes anything else", async () => {
+      const mcp = loadFixture("claude", "2.1", "post-tool-mcp.input.json");
+      const field = async (output: unknown) =>
+        ((await replace(output, mcp)).body as { hookSpecificOutput: Record<string, unknown> }).hookSpecificOutput[
+          "updatedToolOutput"
+        ];
+      expect(await field("[redacted]")).toBe("[redacted]");
+      const blocks = [{ type: "text", text: "[redacted]" }];
+      expect(await field(blocks)).toEqual(blocks);
+      // 2.1.238 failed the call on an object; a string reaches every build.
+      expect(await replace({ redacted: true, items: 2 }, mcp)).toEqual(
+        loadFixture("claude", "2.1", "post-tool-replace-mcp.output.json"),
+      );
+      expect(await field(["not", "blocks"])).toBe('["not","blocks"]');
+    });
+
+    it("passes an object through for a built-in tool: it is the author's native shape", async () => {
+      const shaped = { stdout: "x", stderr: "", interrupted: false, isImage: false };
+      const native = await replace(shaped, loadFixture("claude", "2.1", "post-tool-bash.input.json"));
+      expect(native).toEqual({
+        exitCode: 0,
+        body: { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: shaped } },
+      });
+    });
+
+    it("sends nothing it cannot shape, and says so on stderr instead of letting it vanish", async () => {
+      const write = { tool_name: "Write", tool_response: { type: "create", filePath: "C:\\x.txt" } };
+      const image = {
+        tool_name: "Read",
+        tool_response: { type: "image", file: { base64: "AAAA", type: "image/png" } },
+      };
+      for (const [output, nativeEvent] of [
+        ["[redacted]", write],
+        ["[redacted]", image],
+        [42, loadFixture("claude", "2.1", "post-tool-bash.input.json")],
+      ] as const) {
+        const native = await replace(output, nativeEvent);
+        expect(native.body).toBeUndefined();
+        expect(native.exitCode).toBe(0);
+        expect(native.stderr).toMatch(
+          /^hooknostic: Claude Code replaces \w+'s output only with a value in that tool's own output shape/,
+        );
+      }
+    });
+
+    it("drops an image flag when a string replaces Bash output", async () => {
+      const bash = {
+        tool_name: "Bash",
+        tool_response: { stdout: "AAAA", stderr: "", interrupted: false, isImage: true },
+      };
+      const native = await replace("[redacted]", bash);
+      expect(native.body).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+        },
+      });
+    });
+  });
+
   it("emits a clean exit 0 with no body when there are no effects", async () => {
     const native = await applyClaude(result({ event: "session.end" }), {}, INVOCATION);
     expect(native).toEqual({ exitCode: 0 });

@@ -30,9 +30,10 @@ export interface ReplaceInputEffect {
 /**
  * Deliberately has no portable counterpart the way `replaceInput` has {@link
  * UpdateShellEffect}: there is no captured cross-harness output shape to build
- * one on. Claude exposes no replacement channel at all, Codex can replace only
- * MCP tool outputs, and OpenCode string-coerces on the way out -- normalizing
- * over that three-way divergence would be a guess, and this project doesn't.
+ * one on. Claude takes a replacement only in each tool's own output shape,
+ * Codex's hooks cannot replace output at all, and OpenCode string-coerces on
+ * the way out -- normalizing over that divergence would be a guess, and this
+ * project doesn't.
  */
 export interface ReplaceOutputEffect {
   readonly kind: "replaceOutput";
