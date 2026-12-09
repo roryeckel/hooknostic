@@ -75,3 +75,34 @@ than exact because:
 The generated shim is checked end to end by `../opencode-v2/drive.mjs
 approval` (README, "Approval from a tool.before hook") and its fixtures in
 `fixtures/opencode/2.0/approval/`. The profile splits at 2.0.29.
+
+## `experimental.idle`: `turn.stop.prevent`
+
+**Question.** Can the idle hook replace the continuation that
+`session.synthetic` starts after an execution ends? Is it one execution or
+two? Is it called after a failure or an interrupt? Does it loop without a
+guard? What does `background` hold?
+
+**Availability.** On 2.0.17, 2.0.28 and 2.0.29 the hook registered without an
+error and was never called. It was called on 2.2.4 and 2.4.6.
+
+The probe (`drive.mjs route-idle`) records every call and, when the scenario
+says so, admits `hooknostic-idle-continue #n` with `session.synthetic`, up to
+a budget per session:
+
+| Scenario | 2.4.6 | 2.2.4 |
+| --- | --- | --- |
+| No admission | One call, `background: []`, then the execution ended | Same |
+| Admit once (`resume: true`) | One execution, one `succeeded`. The third model request of that execution had the text as a user-role message, and the hook was called again before the end | Same |
+| Admit once with `resume: false` | The same as `resume: true` | Same |
+| Admit up to 5 | Five continuations in one execution: seven agent requests and one `succeeded` | Same |
+| Model failure (HTTP 400) | Not called; `failed` | Same |
+| User interrupt | Not called; `interrupted` (`user`) | Same |
+| Background child, reply 4 s late | Called with `background: [{ kind: "subagent", sessionID, childSessionID, agent: "General", description }]`, then the execution ended. The child's `<background-result>` started a second execution, whose call had `background: []` | The child ran in the foreground: one execution, one call with `background: []` |
+| The same, admitting once | The admission continued the parent while the child still ran, before its result; the result then started a second execution | Admission was on for every session, the child included. The parent had not finished after 20 s (one run, not investigated) |
+
+**Outcome.** Not implemented. Dispatching `turn.stop` from this hook would
+change when and how often it fires on v2, so
+[ADR-0046](../../docs/decisions/0046-opencode-v2-idle-stop.md) proposes the
+options. It recommends a smaller first step: use the hook only to see a
+background child, and let a prevention wait for the child's result.
