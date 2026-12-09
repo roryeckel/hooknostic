@@ -43,6 +43,13 @@ async function fire(
   return handler(payload, ctx);
 }
 
+/** Every handler subscribed to `event`, in order; none is a no-op, as in pi. */
+async function emit(pi: ReturnType<typeof fakePi>, event: string, payload: unknown, ctx?: unknown): Promise<void> {
+  for (const handler of pi.subscriptions.get(event) ?? []) {
+    await (handler as (e: unknown, c: unknown) => unknown)(payload, ctx ?? { cwd: "C:/project" });
+  }
+}
+
 describe("createHooknosticExtension", () => {
   // Internal-error reports gain a stack under HOOKNOSTIC_DEBUG; the lines asserted here have none.
   beforeEach(() => {
@@ -646,13 +653,6 @@ describe("createHooknosticExtension", () => {
       return { pi, seen };
     }
 
-    /** Every handler subscribed to `event`, in order; none is a no-op, as in pi. */
-    async function emit(pi: ReturnType<typeof fakePi>, event: string, payload: unknown, ctx?: unknown) {
-      for (const handler of pi.subscriptions.get(event) ?? []) {
-        await (handler as (e: unknown, c: unknown) => unknown)(payload, ctx ?? { cwd: "C:/project" });
-      }
-    }
-
     /**
      * A shell result queued during the run (RPC `bash`, the TUI's `!`), which
      * pi appended to the branch after the run's last message and before
@@ -762,6 +762,108 @@ describe("createHooknosticExtension", () => {
       expect([...observing.subscriptions.keys()]).toEqual(["agent_settled"]);
       const { pi } = preventing();
       expect([...pi.subscriptions.keys()].sort()).toEqual(["agent_settled", "agent_start", "message_end"]);
+    });
+  });
+
+  describe("preventStop after pi moved on while the stop hooks ran", () => {
+    /** A session double the test changes while the hook waits. A stale ctx throws, as pi's does. */
+    function liveSession() {
+      const state = {
+        sessionId: "session-1",
+        entries: [
+          { type: "message", id: "user-1" },
+          { type: "message", id: "assistant-1" },
+        ],
+        idle: true,
+        stale: false,
+      };
+      const read = <T>(value: () => T): T => {
+        if (state.stale) throw new Error("This extension ctx is stale");
+        return value();
+      };
+      const ctx = {
+        cwd: "C:/project",
+        isIdle: () => read(() => state.idle),
+        sessionManager: {
+          getSessionId: () => read(() => state.sessionId),
+          getLeafId: () => read(() => state.entries.at(-1)?.id ?? null),
+          getBranch: () => read(() => [...state.entries]),
+        },
+      };
+      return { state, ctx };
+    }
+
+    /** A turn.stop hook that prevents once released, so the test can act while it awaits. */
+    function waiting() {
+      let release = (): void => {};
+      const gate = new Promise<void>((done) => (release = done));
+      let started = (): void => {};
+      const running = new Promise<void>((done) => (started = done));
+      const pi = fakePi();
+      createHooknosticExtension(
+        pluginWith([
+          hook("turn.stop", {
+            id: "p",
+            capabilities: { "turn.stop.prevent": "required" },
+            async run() {
+              started();
+              await gate;
+              return { kind: "preventStop" as const, reason: "keep going" };
+            },
+          }),
+        ]),
+        { ...INVOCATION, capabilities: LEVELS },
+      )(pi);
+      return { pi, release, running };
+    }
+
+    type Live = ReturnType<typeof liveSession>;
+    // Each change is one pi made while a stop hook awaited, captured by effect
+    // (.capture/pi/README.md, stale-*) or, for idle and a stale ctx, read from
+    // pi's ExtensionContext and the captured "ctx is stale" error.
+    it.each([
+      { why: "nothing changed", change: async () => {}, posts: 1 },
+      {
+        why: "an entry was appended after the run",
+        change: async ({ state }: Live) => void state.entries.push({ type: "message", id: "shell-1" }),
+        posts: 1,
+      },
+      {
+        why: "a new run started (0.84.4 ran a prompt sent meanwhile)",
+        change: async (_live: Live, pi: ReturnType<typeof fakePi>) => emit(pi, "agent_start", { type: "agent_start" }),
+        posts: 0,
+      },
+      { why: "pi is no longer idle", change: async ({ state }: Live) => void (state.idle = false), posts: 0 },
+      {
+        why: "tree navigation moved the leaf back (0.84.4 navigated meanwhile)",
+        change: async ({ state }: Live) => void state.entries.splice(1),
+        posts: 0,
+      },
+      {
+        why: "tree navigation moved the leaf to another branch",
+        change: async ({ state }: Live) => void state.entries.splice(1, 1, { type: "message", id: "assistant-2" }),
+        posts: 0,
+      },
+      {
+        why: "a new session replaced it (new_session ran meanwhile)",
+        change: async ({ state }: Live) => {
+          state.sessionId = "session-2";
+          state.entries = [];
+        },
+        posts: 0,
+      },
+      { why: "its ctx went stale", change: async ({ state }: Live) => void (state.stale = true), posts: 0 },
+    ])("posts $posts continuation(s) when $why", async ({ change, posts }) => {
+      const live = liveSession();
+      const { pi, release, running } = waiting();
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      const settling = emit(pi, "agent_settled", { type: "agent_settled", aborted: false }, live.ctx);
+      await running;
+      await change(live, pi);
+      release();
+      await settling;
+      expect(pi.sendMessage).toHaveBeenCalledTimes(posts);
     });
   });
 

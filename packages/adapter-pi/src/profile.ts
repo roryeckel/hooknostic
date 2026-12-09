@@ -138,7 +138,7 @@ function piMatrix(
     },
     "turn.stop.prevent": {
       level: "emulated",
-      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). It is withheld when the run's last assistant message, from its own message_end events, stopped on aborted or error, where pi would restart a run the user cancelled or a request that failed; the branch is not read for this, since a shell result queued during the run follows that message (verified by effect on ${version}); turn.stop is still observed`,
+      rationale: `no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent turn (verified by effect on ${version}). It is withheld when the run's last assistant message, from its own message_end events, stopped on aborted or error, where pi would restart a run the user cancelled or a request that failed; the branch is not read for this, since a shell result queued during the run follows that message. It is also withheld when, by the time the stop hooks return, a newer run started, pi is busy, the session changed, or the settled leaf left the branch (a prompt, new_session or tree navigation during the hooks, verified by effect) (verified by effect on ${version}); turn.stop is still observed`,
     },
     "session.end.observe": {
       level: "emulated",
@@ -374,7 +374,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       "turn.stop.prevent": {
         level: "emulated",
         rationale:
-          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. It is withheld when agent_settled.aborted is true or the run's last assistant message, from its own message_end events, stopped on aborted or error (an abort, a failed request, exhausted retries, or a retry cancelled in its backoff, which settles with aborted false), where pi would restart the run; the branch is not read for this, since a shell result queued during the run follows that message (verified by effect on 1.3.0 and 1.8.0); turn.stop is still observed",
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. It is withheld when agent_settled.aborted is true or the run's last assistant message, from its own message_end events, stopped on aborted or error (an abort, a failed request, exhausted retries, or a retry cancelled in its backoff, which settles with aborted false), where pi would restart the run; the branch is not read for this, since a shell result queued during the run follows that message. It is also withheld when, by the time the stop hooks return, a newer run started, pi is busy, the session changed, or the settled leaf left the branch (a prompt, new_session or tree navigation during the hooks, verified by effect); pi 1.x runs a prompt or command queued during the hooks after the continuation is posted, which the shim cannot see (verified by effect on 1.3.0 and 1.8.0); turn.stop is still observed",
       },
     }),
   },

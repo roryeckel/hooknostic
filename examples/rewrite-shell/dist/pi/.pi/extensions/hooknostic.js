@@ -7820,8 +7820,10 @@ function record22(value) {
 }
 var PiRunTracker = class {
   #stopReason;
+  #generation = 0;
   /** `agent_start`: a run, or a retry of one, begins; an earlier attempt's outcome no longer stands. */
   runStarted() {
+    this.#generation += 1;
     this.#stopReason = void 0;
   }
   /** `message_end`: an assistant message is the run's outcome so far; other roles are not the run's. */
@@ -7833,12 +7835,45 @@ var PiRunTracker = class {
    * `agent_settled`, before any hook runs. The outcome is consumed, so a later
    * settle with no run of its own is judged by its flag alone.
    */
-  settled(event) {
+  settled(event, ctx) {
     const stopReason = this.#stopReason;
     this.#stopReason = void 0;
+    let place;
+    try {
+      const manager = ctx?.sessionManager;
+      place = { sessionId: manager?.getSessionId?.(), leafId: manager?.getLeafId?.() };
+    } catch {
+      place = void 0;
+    }
     return {
-      incomplete: record22(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error"
+      incomplete: record22(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error",
+      generation: this.#generation,
+      place
     };
+  }
+  /**
+   * Whether pi still holds the settled run, now that its hooks have run: no
+   * run started since (pi 0.84.4 started a prompt sent while a stop hook
+   * awaited), pi is idle, the session is the one it settled in (`new_session`
+   * ran during the hook on every build), and its leaf is still on the
+   * session's branch. An append after it keeps the leaf there; tree
+   * navigation moves off it (0.84.4 navigated during the hook). A read that
+   * fails is a change. What pi 1.x queues behind the settle (a prompt, an
+   * extension command) is not visible here: it runs after the hooks.
+   */
+  stillCurrent(run, ctx) {
+    if (run.place === void 0 || this.#generation !== run.generation) return false;
+    try {
+      const context = ctx;
+      if (context?.isIdle?.() === false) return false;
+      const manager = context?.sessionManager;
+      if (manager?.getSessionId?.() !== run.place.sessionId) return false;
+      if (run.place.leafId === void 0) return true;
+      const branch = manager?.getBranch?.();
+      return Array.isArray(branch) && branch.some((entry) => record22(entry)["id"] === run.place?.leafId);
+    } catch {
+      return false;
+    }
   }
 };
 function isPlainRecord(value) {
@@ -7974,7 +8009,7 @@ function createHooknosticExtension(plugin, options) {
       let settledRun;
       if (name === "agent_settled" && mayPreventStop) {
         try {
-          settledRun = runs.settled(event);
+          settledRun = runs.settled(event, ctx);
         } catch (error2) {
           reportInternalError(error2, name);
         }
@@ -8012,7 +8047,7 @@ function createHooknosticExtension(plugin, options) {
           }
         }
       }
-      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.incomplete === false) {
+      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.incomplete === false && runs.stillCurrent(settledRun, ctx)) {
         for (const message of application.sendMessage) {
           try {
             pi.sendMessage?.(

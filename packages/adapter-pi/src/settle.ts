@@ -1,5 +1,6 @@
 /**
- * How a settled pi run ended, read from the run's own events.
+ * How a settled pi run ended, read from the run's own events, and whether pi
+ * still holds that run when a stop prevention would post.
  *
  * pi's `agent_settled` (the portable turn.stop) ends a run however it ended,
  * and carries only `aborted` (1.x; nothing on 0.84.4). The session branch is
@@ -11,12 +12,23 @@
  *
  * So the tracker follows the run itself: each `agent_start` (a run, or a retry
  * of one) clears the outcome, each assistant `message_end` replaces it, and
- * `agent_settled` takes it. The state is the adapter's reading of the harness,
- * never shown to a hook (ADR-0002), and it holds no ctx.
+ * `agent_settled` takes it, with the session and leaf it settled in. The state
+ * is the adapter's reading of the harness, never shown to a hook (ADR-0002),
+ * and it holds no ctx.
  */
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** The parts of pi's ExtensionContext the tracker reads (all builds' types: 0.84.4, 1.3.0, 1.8.0). */
+interface PiSettleContext {
+  isIdle?: () => unknown;
+  sessionManager?: {
+    getSessionId?: () => unknown;
+    getLeafId?: () => unknown;
+    getBranch?: () => unknown;
+  };
 }
 
 /** A settled run, as judged when `agent_settled` arrives and before any hook runs. */
@@ -28,13 +40,19 @@ export interface PiSettledRun {
    * abort on 0.84.4 and 1.3.0, all settled with aborted false or no flag).
    */
   incomplete: boolean;
+  /** Runs started before this settle. */
+  generation: number;
+  /** The session and leaf the run settled in; undefined when ctx could not give them. */
+  place: { sessionId: unknown; leafId: unknown } | undefined;
 }
 
 export class PiRunTracker {
   #stopReason: unknown;
+  #generation = 0;
 
   /** `agent_start`: a run, or a retry of one, begins; an earlier attempt's outcome no longer stands. */
   runStarted(): void {
+    this.#generation += 1;
     this.#stopReason = undefined;
   }
 
@@ -48,11 +66,46 @@ export class PiRunTracker {
    * `agent_settled`, before any hook runs. The outcome is consumed, so a later
    * settle with no run of its own is judged by its flag alone.
    */
-  settled(event: unknown): PiSettledRun {
+  settled(event: unknown, ctx: unknown): PiSettledRun {
     const stopReason = this.#stopReason;
     this.#stopReason = undefined;
+    let place: PiSettledRun["place"];
+    try {
+      const manager = (ctx as PiSettleContext | undefined)?.sessionManager;
+      place = { sessionId: manager?.getSessionId?.(), leafId: manager?.getLeafId?.() };
+    } catch {
+      place = undefined;
+    }
     return {
       incomplete: record(event)["aborted"] === true || stopReason === "aborted" || stopReason === "error",
+      generation: this.#generation,
+      place,
     };
+  }
+
+  /**
+   * Whether pi still holds the settled run, now that its hooks have run: no
+   * run started since (pi 0.84.4 started a prompt sent while a stop hook
+   * awaited), pi is idle, the session is the one it settled in (`new_session`
+   * ran during the hook on every build), and its leaf is still on the
+   * session's branch. An append after it keeps the leaf there; tree
+   * navigation moves off it (0.84.4 navigated during the hook). A read that
+   * fails is a change. What pi 1.x queues behind the settle (a prompt, an
+   * extension command) is not visible here: it runs after the hooks.
+   */
+  stillCurrent(run: PiSettledRun, ctx: unknown): boolean {
+    if (run.place === undefined || this.#generation !== run.generation) return false;
+    try {
+      const context = ctx as PiSettleContext | undefined;
+      if (context?.isIdle?.() === false) return false;
+      const manager = context?.sessionManager;
+      if (manager?.getSessionId?.() !== run.place.sessionId) return false;
+      // No leaf to look for: ctx has no session manager (not pi's).
+      if (run.place.leafId === undefined) return true;
+      const branch = manager?.getBranch?.();
+      return Array.isArray(branch) && branch.some((entry) => record(entry)["id"] === run.place?.leafId);
+    } catch {
+      return false;
+    }
   }
 }

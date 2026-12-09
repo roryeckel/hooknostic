@@ -252,7 +252,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         let settledRun: PiSettledRun | undefined;
         if (name === "agent_settled" && mayPreventStop) {
           try {
-            settledRun = runs.settled(event);
+            settledRun = runs.settled(event, ctx);
           } catch (error) {
             reportInternalError(error, name);
           }
@@ -313,7 +313,15 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         // would restart work the user cancelled or a request that failed, as
         // it did by effect on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md).
         // The hooks still observe the stop; only the prevention is withheld.
-        if (name === "agent_settled" && application.sendMessage !== undefined && settledRun?.incomplete === false) {
+        // And only while pi still holds that run: the hooks awaited, and pi
+        // had already marked it idle, so a newer run, session or branch would
+        // otherwise get a stale continuation (settle.ts, stillCurrent).
+        if (
+          name === "agent_settled" &&
+          application.sendMessage !== undefined &&
+          settledRun?.incomplete === false &&
+          runs.stillCurrent(settledRun, ctx)
+        ) {
           for (const message of application.sendMessage) {
             try {
               pi.sendMessage?.(
