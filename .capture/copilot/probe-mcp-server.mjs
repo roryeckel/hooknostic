@@ -1,3 +1,7 @@
+// The probe's stdio MCP server (probe.mjs writes it into each plugin). A legacy
+// (MCP 2025-11-25 or earlier) server: a request it does not serve,
+// `server/discover` included, gets JSON-RPC error -32601, so a client that
+// probes for MCP 2026-07-28 falls back to `initialize`.
 import { createInterface } from "node:readline";
 import { appendFileSync } from "node:fs";
 const logAt = process.argv.indexOf("--startup-log");
@@ -23,7 +27,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (request.method === "tools/call") {
     const message = request.params?.arguments?.message ?? "(none)";
     send({ jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "mcp-echo:" + message + "|cwd=" + process.cwd() + "|argv=" + process.argv.slice(2).join(",") + "|root=" + (process.env.PLUGIN_ROOT ?? "") + "|data=" + (process.env.PLUGIN_DATA ?? "") + "|root_copy=" + (process.env.ROOT_COPY ?? "") + "|data_copy=" + (process.env.DATA_COPY ?? "") + "|ambient_copy=" + (process.env.AMBIENT_COPY ?? "") }] } });
-  } else if (request.id !== undefined) {
+  } else if (request.method === "ping") {
     send({ jsonrpc: "2.0", id: request.id, result: {} });
+  } else if (request.id !== undefined) {
+    send({ jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } });
   }
 });

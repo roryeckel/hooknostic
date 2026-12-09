@@ -6,6 +6,9 @@
 // failing tools: `probe_fail` returns an MCP tool error result (isError) and
 // `probe_throw` answers with a JSON-RPC error. The recording is evidence of
 // what pi passed to the child; the server itself is test infrastructure.
+// It is a legacy (MCP 2025-11-25 or earlier) server: a request it does not
+// serve, `server/discover` included, gets JSON-RPC error -32601, so a client
+// that probes for MCP 2026-07-28 falls back to `initialize`.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -80,7 +83,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
   } else if (request.method === "tools/call") {
     respond(request.id, { content: [{ type: "text", text: "pi-mcp-probe-output" }] });
-  } else {
+  } else if (request.method === "ping") {
     respond(request.id, {});
+  } else {
+    process.stdout.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } })}\n`,
+    );
   }
 });

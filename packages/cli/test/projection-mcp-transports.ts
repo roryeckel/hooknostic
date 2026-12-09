@@ -4,6 +4,11 @@
  * `/sse/messages`), each serving one marker tool. Loopback only. It counts
  * and records what arrives so a scenario can assert which transport a
  * harness used and which headers it sent.
+ *
+ * Both endpoints are legacy (MCP 2025-11-25 or earlier) servers. A request
+ * they do not serve gets JSON-RPC error -32601, MCP 2026-07-28's
+ * `server/discover` included, so a client that probes for the newer protocol
+ * falls back to `initialize`. Only the answer to `initialize` names a session.
  */
 import { createServer, type ServerResponse } from "node:http";
 
@@ -22,7 +27,7 @@ export async function startProjectionMcpTransports(): Promise<{
   };
   let baseUrl = "";
   let sse: ServerResponse | undefined;
-  const responseFor = (request: Record<string, unknown>, toolName: string) => {
+  const result = (request: Record<string, unknown>, toolName: string) => {
     if (request.method === "initialize") {
       const parameters = request.params as { protocolVersion?: string } | undefined;
       return {
@@ -42,8 +47,15 @@ export async function startProjectionMcpTransports(): Promise<{
         ],
       };
     }
+    if (request.method === "tools/call") return { content: [{ type: "text", text: `${toolName}-marker` }] };
     if (request.method === "ping") return {};
-    return { content: [{ type: "text", text: `${toolName}-marker` }] };
+    return undefined;
+  };
+  const answerFor = (request: Record<string, unknown>, toolName: string) => {
+    const served = result(request, toolName);
+    return served === undefined
+      ? { jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } }
+      : { jsonrpc: "2.0", id: request.id, result: served };
   };
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/sse") {
@@ -74,9 +86,9 @@ export async function startProjectionMcpTransports(): Promise<{
       } else {
         response.writeHead(200, {
           "content-type": "application/json",
-          "mcp-session-id": "hooknostic-http-session",
+          ...(rpc.method === "initialize" ? { "mcp-session-id": "hooknostic-http-session" } : {}),
         });
-        response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: responseFor(rpc, "http_probe") }));
+        response.end(JSON.stringify(answerFor(rpc, "http_probe")));
       }
       return;
     }
@@ -84,9 +96,7 @@ export async function startProjectionMcpTransports(): Promise<{
       counts.ssePost += 1;
       response.writeHead(202).end();
       if (rpc.id !== undefined) {
-        sse?.write(
-          `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: responseFor(rpc, "sse_probe") })}\n\n`,
-        );
+        sse?.write(`event: message\ndata: ${JSON.stringify(answerFor(rpc, "sse_probe"))}\n\n`);
       }
       return;
     }

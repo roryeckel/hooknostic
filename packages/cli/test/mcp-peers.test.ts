@@ -1,0 +1,495 @@
+/**
+ * The repository's hand-written MCP servers and peers, each sent requests on
+ * its own transport (stdio, Streamable HTTP, legacy HTTP+SSE) or through its
+ * answer function.
+ *
+ * Every one of them is a legacy server: MCP 2025-11-25 or earlier, which opens
+ * with an `initialize` handshake. MCP 2026-07-28 removes that handshake and
+ * makes `server/discover` mandatory; a client that speaks both eras probes
+ * with `server/discover` and falls back to `initialize` on any error that is
+ * not a recognized modern one, or on no answer (basic/versioning,
+ * "Backward Compatibility"). A legacy server must therefore answer what it
+ * does not serve with an error. A success-shaped answer to `server/discover`
+ * is a malformed DiscoverResult, and silence costs the client its timeout.
+ * The fixtures these servers back model legacy servers, so each answers
+ * `server/discover` like any other unserved method: JSON-RPC error -32601.
+ *
+ * The one exception is the OpenCode v2 remote peer's "modern" era, a
+ * 2026-07-28 server for the discovery re-probe (.capture/opencode-v2/README.md,
+ * "MCP 2026-07-28 discovery").
+ */
+import { spawn } from "node:child_process";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { answer as placeholderAnswer } from "../../../.capture/agent-plugin-mcp-placeholders/mcp-answer.mjs";
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { answer as claudeProbeAnswer } from "../../../.capture/claude-project-mcp-environment/mcp-answer.mjs";
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { answer as codexProbeAnswer } from "../../../.capture/codex-project-mcp/mcp-answer.mjs";
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { startMcpTransports } from "../../../.capture/copilot/mcp-transport-server.mjs";
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { startOAuthMcp } from "../../../.capture/opencode-v2/oauth-mcp.mjs";
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { startRemoteMcp } from "../../../.capture/opencode-v2/remote-mcp.mjs";
+// @ts-expect-error Capture-project helpers are plain JavaScript.
+import { startHttpEndpoint } from "../../../.capture/pi-mcp/http-endpoint.mjs";
+import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
+
+type Message = {
+  jsonrpc: "2.0";
+  id?: unknown;
+  method?: string;
+  params?: unknown;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+};
+/** One JSON-RPC exchange; undefined when nothing came back (a notification). */
+type Send = (message: Message) => Promise<Message | undefined>;
+
+const ANSWER_TIMEOUT_MS = 5000;
+const METHOD_NOT_FOUND = -32601;
+const MODERN_META = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { name: "hooknostic-peer-test", version: "1.0.0" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+/** OpenCode 2.4's probe (fixtures/opencode/2.0/remote/observations-server-discover.json), meta trimmed. */
+const DISCOVER: Message = {
+  jsonrpc: "2.0",
+  id: "server-discover-probe-1",
+  method: "server/discover",
+  params: { _meta: MODERN_META },
+};
+/** Methods no legacy peer here serves; each was answered with a success-shaped result before. */
+const NOT_SERVED = ["resources/list", "prompts/list", "logging/setLevel", "hooknostic/not-a-method"];
+
+function request(method: string, id: number, tool?: string): Message {
+  const params =
+    method === "initialize"
+      ? {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "hooknostic-peer-test", version: "1.0.0" },
+        }
+      : method === "tools/call"
+        ? { name: tool, arguments: {} }
+        : {};
+  return { jsonrpc: "2.0", id, method, params };
+}
+
+/**
+ * The legacy contract: each served method gets a result, a notification gets
+ * nothing, and `server/discover` and every other request get -32601.
+ */
+async function expectLegacyPeer(send: Send, spec: { serves: readonly string[]; tool?: string }): Promise<void> {
+  // A notification is never answered; a stray answer would also arrive in
+  // place of the next request's on an ordered transport.
+  expect(await send({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeUndefined();
+  let id = 1;
+  for (const method of spec.serves) {
+    const reply = await send(request(method, id, spec.tool));
+    expect(reply, method).toMatchObject({ jsonrpc: "2.0", id });
+    expect(reply?.error, method).toBeUndefined();
+    expect(reply?.result, method).toBeTypeOf("object");
+    if (method === "initialize") {
+      expect(reply?.result).toMatchObject({ protocolVersion: expect.any(String), serverInfo: expect.any(Object) });
+    }
+    if (method === "ping") expect(reply?.result).toEqual({});
+    id += 1;
+  }
+  const unserved = [DISCOVER, ...NOT_SERVED.map((method) => request(method, (id += 1)))];
+  for (const message of unserved) {
+    expect(await send(message), message.method).toEqual({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code: METHOD_NOT_FOUND, message: expect.any(String) },
+    });
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer to ${what}`)), ANSWER_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+const tempDirs: string[] = [];
+afterAll(async () => {
+  for (const dir of tempDirs) await rm(dir, { recursive: true, force: true });
+});
+
+/**
+ * A stdio server started from a copy in a fresh directory, so a recorder that
+ * writes beside itself or under the temp directory writes there.
+ */
+async function stdioPeer(file: string, args: string[] = []): Promise<{ send: Send; close(): void }> {
+  const dir = await mkdtemp(join(tmpdir(), "hooknostic-mcp-peer-"));
+  tempDirs.push(dir);
+  const copy = join(dir, basename(file));
+  await copyFile(fileURLToPath(new URL(file, import.meta.url)), copy);
+  const child = spawn(process.execPath, [copy, ...args], {
+    cwd: dir,
+    env: { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir, PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl") },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const lines: string[] = [];
+  const waiting: ((line: string) => void)[] = [];
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const next = waiting.shift();
+    if (next === undefined) lines.push(line);
+    else next(line);
+  });
+  const nextLine = () =>
+    new Promise<string>((resolve) => {
+      const line = lines.shift();
+      if (line === undefined) waiting.push(resolve);
+      else resolve(line);
+    });
+  return {
+    async send(message) {
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+      if (message.id === undefined) return undefined;
+      return JSON.parse(await withTimeout(nextLine(), String(message.method))) as Message;
+    },
+    close: () => child.kill(),
+  };
+}
+
+/** Streamable HTTP as a legacy server does it: 200 and a JSON body, 202 for a notification. */
+function httpPeer(url: string, headers: Record<string, string> = {}): Send {
+  return async (message) => {
+    const response = await withTimeout(
+      fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+        body: JSON.stringify(message),
+      }),
+      String(message.method),
+    );
+    const text = await response.text();
+    if (message.id === undefined) {
+      expect(response.status, "notification").toBe(202);
+      return text === "" ? undefined : (JSON.parse(text) as Message);
+    }
+    expect(response.status, String(message.method)).toBe(200);
+    return JSON.parse(text) as Message;
+  };
+}
+
+/** Legacy HTTP+SSE: answers arrive as `message` events on the stream opened by GET. */
+async function ssePeer(streamUrl: string): Promise<{ send: Send; close(): void }> {
+  const controller = new AbortController();
+  const response = await fetch(streamUrl, { headers: { accept: "text/event-stream" }, signal: controller.signal });
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const nextEvent = async (): Promise<{ event: string; data: string }> => {
+    for (;;) {
+      const end = buffer.indexOf("\n\n");
+      if (end !== -1) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const field = (name: string) =>
+          block
+            .split("\n")
+            .find((line) => line.startsWith(`${name}: `))
+            ?.slice(name.length + 2) ?? "";
+        return { event: field("event"), data: field("data") };
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error("the SSE stream ended");
+      buffer += value;
+    }
+  };
+  const endpoint = await withTimeout(nextEvent(), "the SSE endpoint event");
+  expect(endpoint.event).toBe("endpoint");
+  const postUrl = new URL(endpoint.data, streamUrl).href;
+  return {
+    async send(message) {
+      const post = await fetch(postUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(message),
+      });
+      expect(post.status, String(message.method)).toBe(202);
+      if (message.id === undefined) return undefined;
+      const event = await withTimeout(nextEvent(), String(message.method));
+      expect(event.event).toBe("message");
+      return JSON.parse(event.data) as Message;
+    },
+    close: () => controller.abort(),
+  };
+}
+
+/** An answer function as the capture probes serve it, over a JSON round trip. */
+function answerPeer(answer: (rpc: Message) => Message | undefined): Send {
+  return async (message) => {
+    if (message.id === undefined) return undefined;
+    return JSON.parse(JSON.stringify(answer(JSON.parse(JSON.stringify(message)) as Message))) as Message;
+  };
+}
+
+describe("hand-written stdio MCP servers are legacy servers", () => {
+  it.each([
+    ["examples/local-project/sample-server.mjs", "../../../examples/local-project/sample-server.mjs", "sample_message"],
+    ["packages/cli/test/mcp-fixture-server.mjs", "./mcp-fixture-server.mjs", "hooknostic_echo"],
+    ["packages/cli/test/plugin-mcp-env-fixture.mjs", "./plugin-mcp-env-fixture.mjs", "projection_echo"],
+    ["pi-mcp/recording-server.mjs", "../../../.capture/pi-mcp/recording-server.mjs", "probe_echo"],
+    ["copilot/probe-mcp-server.mjs", "../../../.capture/copilot/probe-mcp-server.mjs", "probe_echo"],
+  ])("%s serves its tool and nothing else", async (_name, file, tool) => {
+    const peer = await stdioPeer(file);
+    try {
+      await expectLegacyPeer(peer.send, { serves: ["initialize", "ping", "tools/list", "tools/call"], tool });
+    } finally {
+      peer.close();
+    }
+  });
+
+  it.each([
+    ["claude-project-mcp-environment/recorder.mjs", "../../../.capture/claude-project-mcp-environment/recorder.mjs"],
+    [
+      "agent-plugin-mcp-placeholders/record-server.mjs",
+      "../../../.capture/agent-plugin-mcp-placeholders/record-server.mjs",
+    ],
+    ["mcp-child-path/probe/record.mjs", "../../../.capture/mcp-child-path/probe/record.mjs"],
+  ])("%s lists no tools and serves nothing else", async (_name, file) => {
+    const peer = await stdioPeer(file, ["label"]);
+    try {
+      await expectLegacyPeer(peer.send, { serves: ["initialize", "ping", "tools/list"] });
+    } finally {
+      peer.close();
+    }
+  });
+});
+
+describe("hand-written HTTP MCP peers are legacy servers", () => {
+  it("the Agent Plugin projection peer, on Streamable HTTP and legacy SSE", async () => {
+    const transports = await startProjectionMcpTransports();
+    try {
+      await expectLegacyPeer(httpPeer(transports.httpUrl), {
+        serves: ["initialize", "ping", "tools/list", "tools/call"],
+        tool: "http_probe",
+      });
+      const sse = await ssePeer(transports.sseUrl);
+      try {
+        await expectLegacyPeer(sse.send, {
+          serves: ["initialize", "ping", "tools/list", "tools/call"],
+          tool: "sse_probe",
+        });
+      } finally {
+        sse.close();
+      }
+    } finally {
+      await transports.close();
+    }
+  });
+
+  it("the Agent Plugin projection peer names a session only when it answers initialize", async () => {
+    const transports = await startProjectionMcpTransports();
+    try {
+      const sessionFor = async (message: Message) =>
+        (
+          await fetch(transports.httpUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(message),
+          })
+        ).headers.get("mcp-session-id");
+      expect(await sessionFor(DISCOVER)).toBeNull();
+      expect(await sessionFor(request("initialize", 1))).toBe("hooknostic-http-session");
+      expect(await sessionFor(request("tools/list", 2))).toBeNull();
+    } finally {
+      await transports.close();
+    }
+  });
+
+  it("the OpenCode v2 remote peer, on Streamable HTTP and legacy SSE", async () => {
+    const peer = await startRemoteMcp();
+    try {
+      await expectLegacyPeer(httpPeer(`${peer.url}/http`), {
+        serves: ["initialize", "ping", "tools/list", "tools/call"],
+        tool: "hooknostic_echo",
+      });
+      const sse = await ssePeer(`${peer.url}/sse`);
+      try {
+        await expectLegacyPeer(sse.send, {
+          serves: ["initialize", "ping", "tools/list", "tools/call"],
+          tool: "hooknostic_echo",
+        });
+      } finally {
+        sse.close();
+      }
+    } finally {
+      await peer.close();
+    }
+  });
+
+  it("the OpenCode v2 OAuth-protected peer, once authorized", async () => {
+    const peer = await startOAuthMcp();
+    try {
+      const token = await fetch(`${peer.url}/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "grant_type=refresh_token&refresh_token=hooknostic-local-refresh",
+      });
+      const { access_token: accessToken } = (await token.json()) as { access_token: string };
+      await expectLegacyPeer(httpPeer(`${peer.url}/http`, { authorization: `Bearer ${accessToken}` }), {
+        serves: ["initialize", "ping", "tools/list", "tools/call"],
+        tool: "hooknostic_echo",
+      });
+    } finally {
+      await peer.close();
+    }
+  });
+
+  it("the Copilot capture's Streamable HTTP transport", async () => {
+    const transports = await startMcpTransports();
+    try {
+      // It never served ping: an unserved method, like the rest.
+      await expectLegacyPeer(httpPeer(`http://127.0.0.1:${transports.port}/mcp`), {
+        serves: ["initialize", "tools/list", "tools/call"],
+        tool: "probe_echo",
+      });
+    } finally {
+      await transports.close();
+    }
+  });
+
+  it("the pi MCP capture's Streamable HTTP endpoint", async () => {
+    const endpoint = await startHttpEndpoint();
+    try {
+      await expectLegacyPeer(httpPeer(endpoint.url), {
+        serves: ["initialize", "ping", "tools/list", "tools/call"],
+        tool: "http_echo",
+      });
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  it.each([
+    ["claude-project-mcp-environment", (rpc: Message) => claudeProbeAnswer(rpc)],
+    ["agent-plugin-mcp-placeholders", (rpc: Message) => placeholderAnswer(rpc, "placeholder-remote")],
+    ["codex-project-mcp", (rpc: Message) => codexProbeAnswer(rpc)],
+  ])("the %s probe's Streamable HTTP answers list no tools and serve nothing else", async (_name, answer) => {
+    await expectLegacyPeer(answerPeer(answer as (rpc: Message) => Message), {
+      serves: ["initialize", "ping", "tools/list"],
+    });
+  });
+});
+
+describe("the OpenCode v2 remote peer as a 2026-07-28 server", () => {
+  const SERVER_META = { "io.modelcontextprotocol/serverInfo": { name: "hooknostic-remote", version: "1.0.0" } };
+  async function post(url: string, message: Message, method = message.method) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2026-07-28",
+        ...(method === undefined ? {} : { "mcp-method": method }),
+      },
+      body: JSON.stringify(message),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? undefined : (JSON.parse(text) as Message) };
+  }
+
+  it("answers discovery and serves its tool without a handshake", async () => {
+    const peer = await startRemoteMcp({ era: "modern" });
+    const url = `${peer.url}/http`;
+    try {
+      expect(await post(url, DISCOVER)).toEqual({
+        status: 200,
+        body: {
+          jsonrpc: "2.0",
+          id: DISCOVER.id,
+          result: {
+            resultType: "complete",
+            supportedVersions: ["2026-07-28"],
+            capabilities: { tools: {} },
+            ttlMs: 0,
+            cacheScope: "private",
+            _meta: SERVER_META,
+          },
+        },
+      });
+      const list = await post(url, { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: MODERN_META } });
+      expect(list).toMatchObject({
+        status: 200,
+        body: { id: 2, result: { resultType: "complete", ttlMs: 0, cacheScope: "private", _meta: SERVER_META } },
+      });
+      expect((list.body?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)).toEqual([
+        "hooknostic_echo",
+      ]);
+      expect(
+        await post(url, {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "hooknostic_echo", arguments: {}, _meta: MODERN_META },
+        }),
+      ).toEqual({
+        status: 200,
+        body: {
+          jsonrpc: "2.0",
+          id: 3,
+          result: {
+            resultType: "complete",
+            content: [{ type: "text", text: "hooknostic-remote-output" }],
+            _meta: SERVER_META,
+          },
+        },
+      });
+    } finally {
+      await peer.close();
+    }
+  });
+
+  it("refuses the legacy handshake and unknown methods as a modern server does", async () => {
+    const peer = await startRemoteMcp({ era: "modern" });
+    const url = `${peer.url}/http`;
+    try {
+      // initialize names the versions it supports (basic/versioning, "Legacy | Modern").
+      expect(await post(url, request("initialize", 1), undefined)).toEqual({
+        status: 400,
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32022,
+            message: "Unsupported protocol version",
+            data: { supported: ["2026-07-28"], requested: "2025-11-25" },
+          },
+        },
+      });
+      // ping is gone in 2026-07-28; an unimplemented method is 404 with -32601.
+      for (const method of ["ping", "resources/list"]) {
+        expect(await post(url, { jsonrpc: "2.0", id: 2, method, params: { _meta: MODERN_META } })).toEqual({
+          status: 404,
+          body: { jsonrpc: "2.0", id: 2, error: { code: METHOD_NOT_FOUND, message: "Method not found" } },
+        });
+      }
+      expect((await fetch(url)).status).toBe(405);
+    } finally {
+      await peer.close();
+    }
+  });
+});

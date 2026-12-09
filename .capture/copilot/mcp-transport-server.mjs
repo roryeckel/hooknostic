@@ -43,7 +43,10 @@ function reply(request, transport, headers) {
       },
     };
   }
-  // notifications/initialized and anything else the client sends.
+  // notifications/initialized and anything else the client sends. A legacy
+  // (MCP 2025-11-25 or earlier) server: a request it does not serve,
+  // `server/discover` included, gets -32601, so a client that probes for
+  // MCP 2026-07-28 falls back to `initialize`.
   if (request.id === undefined) return undefined;
   return { jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } };
 }

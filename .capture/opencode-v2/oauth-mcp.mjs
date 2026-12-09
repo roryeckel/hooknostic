@@ -1,4 +1,7 @@
 // Constructed OAuth issuer + protected MCP resource. Every endpoint is loopback.
+// The resource is a legacy (MCP 2025-11-25 or earlier) Streamable HTTP server:
+// a request it does not serve, `server/discover` included, gets JSON-RPC error
+// -32601, so a client that probes for MCP 2026-07-28 falls back to `initialize`.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
@@ -45,8 +48,11 @@ export async function startOAuthMcp() {
     if (body.id === undefined) { res.writeHead(202); res.end(); return; }
     const result = body.method === "initialize" ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "hooknostic-oauth", version: "1.0.0" } }
       : body.method === "tools/list" ? { tools: [{ name: "hooknostic_echo", description: "Offline protected echo", inputSchema: { type: "object", properties: {} } }] }
-      : body.method === "tools/call" ? { content: [{ type: "text", text: "hooknostic-oauth-output" }] } : {};
-    json(200, { jsonrpc: "2.0", id: body.id, result });
+      : body.method === "tools/call" ? { content: [{ type: "text", text: "hooknostic-oauth-output" }] }
+      : body.method === "ping" ? {} : undefined;
+    json(200, result === undefined
+      ? { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } }
+      : { jsonrpc: "2.0", id: body.id, result });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${server.address().port}`;

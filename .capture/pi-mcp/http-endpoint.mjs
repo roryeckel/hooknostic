@@ -1,6 +1,11 @@
 import { createServer } from "node:http";
 
-/** A minimal streamable-HTTP MCP endpoint that records each request's headers. */
+/**
+ * A minimal streamable-HTTP MCP endpoint that records each request's headers.
+ * A legacy (MCP 2025-11-25 or earlier) server: a request it does not serve,
+ * `server/discover` included, gets JSON-RPC error -32601, so a client that
+ * probes for MCP 2026-07-28 falls back to `initialize`.
+ */
 export async function startHttpEndpoint() {
   const received = [];
   const server = createServer(async (request, response) => {
@@ -31,9 +36,17 @@ export async function startHttpEndpoint() {
             }
           : rpc.method === "tools/call"
             ? { content: [{ type: "text", text: "pi-mcp-http-output" }] }
-            : {};
+            : rpc.method === "ping"
+              ? {}
+              : undefined;
     response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "hkn-pi-mcp" });
-    response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+    response.end(
+      JSON.stringify(
+        result === undefined
+          ? { jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Method not found" } }
+          : { jsonrpc: "2.0", id: rpc.id, result },
+      ),
+    );
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address();

@@ -21,9 +21,15 @@ process.stdin.on("data", (chunk) => {
     let message;
     try { message = JSON.parse(line); } catch { continue; }
     if (message.id === undefined) continue;
+    // A legacy (MCP 2025-11-25 or earlier) server: a request it does not
+    // serve, `server/discover` included, gets JSON-RPC error -32601, so a
+    // client that probes for MCP 2026-07-28 falls back to `initialize`.
     const result = message.method === "initialize"
       ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "placeholder-recorder", version: "1.0.0" } }
-      : message.method === "tools/list" ? { tools: [] } : {};
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\n");
+      : message.method === "tools/list" ? { tools: [] }
+      : message.method === "ping" ? {} : undefined;
+    process.stdout.write(JSON.stringify(result === undefined
+      ? { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } }
+      : { jsonrpc: "2.0", id: message.id, result }) + "\n");
   }
 });
