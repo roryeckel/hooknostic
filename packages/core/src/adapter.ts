@@ -131,6 +131,18 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 }
 
 /**
+ * What establishes one rating (ADR-0043, proposed). A record names one of the
+ * same profile's `validatedOn` records by its artifact and version; a scenario
+ * names an entry of the scenario registry whose drive exercises the cell on
+ * this harness. When present, `describeAdapterContract` checks the record
+ * exists, its artifact exists, and its version is inside the profile's range,
+ * or that the scenario exists, covers the cell, and is not declared
+ * inconclusive for this harness.
+ */
+export type CapabilityEvidence =
+  { readonly artifact: string; readonly version: string } | { readonly scenario: string };
+
+/**
  * One capability's support on a target range. Non-exact levels must carry a
  * rationale, enforced by `describeAdapterContract` in `@hooknostic/testkit` --
  * which every shipped adapter runs, and which a third-party adapter should.
@@ -138,6 +150,8 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 export interface CapabilityEntry {
   level: SupportLevel;
   rationale?: string;
+  /** What establishes this rating (ADR-0043, proposed). Optional while the policy is proposed. */
+  evidence?: readonly CapabilityEvidence[];
 }
 
 /** Capabilities absent from the matrix are `unsupported`. */

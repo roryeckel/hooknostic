@@ -18,6 +18,7 @@ import {
   SHELL_DIALECTS,
 } from "@hooknostic/sdk";
 
+import { assertCapabilityEvidence } from "./capability-evidence.js";
 import { assertComponentShortfalls } from "./component-shortfalls.js";
 import { loadFixtureFrom } from "./fixtures.js";
 
@@ -32,6 +33,12 @@ export interface AdapterContractOptions {
    * `harness.recommendedRange`; pass explicitly to audit another range. */
   version?: string;
   delivery?: "package" | "project";
+  /**
+   * What the artifact paths of `evidence` references are relative to
+   * (ADR-0043). By default, the nearest ancestor of `fixturesDir` holding the
+   * artifact.
+   */
+  repositoryRoot?: string;
 }
 
 /**
@@ -134,6 +141,15 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
           `profile ${profile.range} needs at least one captured record`,
         ).toBe(true);
       }
+    });
+
+    // ADR-0043 (proposed): a rating that names its evidence names evidence
+    // that exists. Nothing requires a rating to name any yet.
+    it("resolves every evidence reference a rating declares", () => {
+      assertCapabilityEvidence(adapter, {
+        fixturesDir: options.fixturesDir,
+        ...(options.repositoryRoot === undefined ? {} : { repositoryRoot: options.repositoryRoot }),
+      });
     });
 
     it("rates only registered capability ids", () => {

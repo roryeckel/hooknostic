@@ -236,7 +236,15 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
+      // ADR-0043 (proposed) worked examples: what establishes a rating, here
+      // and on prompt.before.block and turn.stop.prevent below.
+      "session.start.context.add": {
+        level: "exact",
+        evidence: [
+          { artifact: ".capture/claude-output", version: "2.1.312" },
+          { scenario: "session-start-context-add" },
+        ],
+      },
       "session.start.notify": {
         level: "approximate",
         rationale:
@@ -246,7 +254,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "session.end.observe": { level: "exact" },
 
       "prompt.before.observe": { level: "exact" },
-      "prompt.before.block": { level: "exact" },
+      "prompt.before.block": { level: "exact", evidence: [{ scenario: "prompt-before-block" }] },
       "prompt.before.context.add": { level: "exact" },
 
       // Claude Code exposes no per-model-request lifecycle point: no hook sits
@@ -295,7 +303,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.stop.notify": { level: "exact" },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
+      "turn.stop.prevent": { level: "exact", evidence: [{ scenario: "stop-prevent" }] },
       "turn.stop.notify": { level: "exact" },
     },
   },
