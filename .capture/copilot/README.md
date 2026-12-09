@@ -57,6 +57,7 @@ node --experimental-strip-types .capture/copilot/session-start-notify.mjs [varia
 node --experimental-strip-types .capture/copilot/session-start-notify-pty.mjs [variant...]
 node .capture/copilot/make-fixtures.mjs
 node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.0.123 re-probe, loopback model
+node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   # its TUI half
 ```
 
 ## Layout
@@ -113,7 +114,8 @@ node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.
 - `surface-probe.mjs` — the 1.0.123 re-probe against a loopback model, one
   mode per question ([Re-probe on 1.0.123](#re-probe-on-10123)); its
   `promote` mode writes the reviewed 1.0.123 fixtures, redacted the same way,
-  without touching the 1.0.101 ones.
+  without touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
+  (node-pty, an `@xterm/headless` screen sampled while hooks run).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -151,7 +153,7 @@ node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.
 | `sessionStart` context | `{additionalContext}` was injected verbatim; the model quoted the token. | `session.start.context.add` exact. |
 | `agentStop` prevent | `{decision:"block",reason}` forced another turn. The harness stopped after eight consecutive blocks; later calls had `stop_hook_active:true`. | `turn.stop.prevent` exact. |
 | `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
-| User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. | `*.notify` unsupported. |
+| User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. 1.0.123's progress lines show only from a shell-form entry ([Hook progress lines](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `*.notify` unsupported. |
 | User-facing notice at session start | `{systemMessage}` on `sessionStart` was shown nowhere and never reached the model. A `type:"prompt"` entry is an auto-submitted user turn, not a notice. See [Session-start notice](#session-start-notice). | No `session.start.notify` channel. |
 
 ## Session-start notice
@@ -428,6 +430,45 @@ Consequences:
 - On `permission.request` every file write is `edit` with `file_path`, so
   the `edit` entry (`path`) gives no view there, and a create classifies as
   `file.edit` because that is the name the event states.
+
+### Hook progress lines (`progress`, `surface-probe-pty.mjs progress`)
+
+Question: the hooks reference documents `{"type":"progress","message",
+"temporary"?}` stdout lines as display-only timeline status, stripped before
+the final answer is parsed. Is that a user-only notice channel for
+`session.start.notify`, `turn.stop.notify` and `agent.stop.notify`?
+
+Method: hooks on `sessionStart`, `preToolUse`, `subagentStop` and `agentStop`
+print one kept and one temporary progress line, each carrying a nonce and
+the hook's name, then a final answer; `sessionStart`'s carries an
+`additionalContext` marker, so a run also shows whether that answer was
+parsed. The first prompt runs an `explore` subagent through `task`. Headless
+(`-p`, camelCase and PascalCase) and in the TUI (node-pty, the screen sampled
+every 120 ms while each hook held its answer back for 2.5 s); each marker was
+searched in stdout and stderr, on every sampled screen and the raw terminal
+stream, in every file under `COPILOT_HOME`, and in every model request. The
+hook ran in the form Hooknostic generates (`exec` + `args`, Node writing LF),
+in that form with CRLF, and as a shell-form control (`powershell: & "node"
+...`), the same command through the entry's shell string.
+
+| Entry form | Progress lines | Model requests, session log | Final answer after them |
+| --- | --- | --- | --- |
+| `powershell` (shell form) | shown: TUI timeline as `● <message>`, `-p` stdout | absent | applied (`additionalContext` reached the model) |
+| `exec`, LF | shown nowhere | absent | dropped: no `hook.end` output, no context |
+| `exec`, CRLF | shown nowhere | absent | dropped |
+| `exec`, answer alone (control) | — | — | applied |
+
+The same held for every event and in both spellings. Kept lines stayed in
+the timeline after the turn; the temporary ones from different hooks did too,
+except that `sessionStart`'s temporary line was replaced.
+
+Consequence: the channel is user-only, but on 1.0.123 Copilot strips progress
+lines only from a shell-form entry. Hooknostic generates `exec` entries, where
+a progress line is never shown and costs the hook its answer, so the three
+`*.notify` cells stay `unsupported`, now with explicit rationales. Using the
+channel would mean generating a shell-form entry for those events, which the
+1.0.101 quoting failure of the `command` form argued against; that is a
+decision for the owner, not a change here. Linux was not probed.
 
 ## Declined events
 

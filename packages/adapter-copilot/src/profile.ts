@@ -8,6 +8,14 @@ const CAPTURE = ".capture/copilot/README.md";
 const FIXTURES = "fixtures/copilot/1.0";
 
 /**
+ * Why the hooks reference's progress lines are no notify channel for
+ * Hooknostic, shared by the three *.notify cells (1.0.123, surface-probe.mjs
+ * progress and surface-probe-pty.mjs progress).
+ */
+const PROGRESS_NOTICE =
+  'On 1.0.123 a {"type":"progress"} stdout line from a shell-form (powershell/bash) entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere and Copilot drops the hook\'s final answer with it, on sessionStart, agentStop and subagentStop alike (.capture/copilot/README.md).';
+
+/**
  * Facts every Copilot profile and Agent Plugin projection may cite. One home
  * for the capture record, so a projection cannot claim a session the adapter
  * profile does not name.
@@ -154,6 +162,13 @@ export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: FIXTURES,
     what: "Tool sets per model id over the loopback model: GPT-5 ids get rg instead of grep and lose create/edit, and on the Responses wire a freeform apply_patch edits files. apply_patch's hook input is the bare patch string (PascalCase name Edit), rg's is grep's (PascalCase Grep), and permissionRequest reports every file write, create included, as edit with {file_path, diff}; fixtures tool-before-apply-patch, tool-before-rg and permission-request-create.",
   },
+  {
+    version: "1.0.123",
+    date: "2026-12-08",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: 'Hook progress lines over the loopback model, headless and in the TUI, camelCase and PascalCase, on sessionStart, preToolUse, subagentStop and agentStop: from a powershell-form entry each {"type":"progress"} line was shown (TUI timeline, -p stdout) and reached no model request or session log, and the final answer after it still applied; from an exec entry, LF or CRLF, the lines were shown nowhere and the final answer was dropped, while the same answer alone applied.',
+  },
 ];
 
 /**
@@ -218,8 +233,7 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       "session.start.context.add": { level: "exact" },
       "session.start.notify": {
         level: "unsupported",
-        rationale:
-          'No user-only channel at session start: a sessionStart systemMessage is dropped at parse, headless and in the TUI, additionalContext reaches the model, and a type:"prompt" entry is an auto-submitted user turn the model answers (.capture/copilot/README.md).',
+        rationale: `No user-only channel a generated hook can use at session start: a sessionStart systemMessage is dropped at parse, headless and in the TUI, additionalContext reaches the model, and a type:"prompt" entry is an auto-submitted user turn the model answers. ${PROGRESS_NOTICE}`,
       },
 
       "session.end.observe": { level: "exact" },
@@ -303,8 +317,14 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
         rationale:
           'decision "block" with a reason forces another turn; the harness stopped after eight consecutive blocks and set stop_hook_active.',
       },
-      // systemMessage on agentStop and subagentStop, and decision "allow" with a
-      // reason, showed the user nothing (captured) -> *.notify unsupported.
+      "turn.stop.notify": {
+        level: "unsupported",
+        rationale: `systemMessage on agentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
+      },
+      "agent.stop.notify": {
+        level: "unsupported",
+        rationale: `systemMessage on subagentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
+      },
     },
   },
 ];

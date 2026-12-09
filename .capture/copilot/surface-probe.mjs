@@ -12,16 +12,11 @@
 //                           and wire API (completions, responses)
 //   tools                   camelCase and PascalCase tool-event payloads for the
 //                           tools discovery found that the adapter does not map
-//   progress                hook progress lines on sessionStart, agentStop and
-//                           subagentStop: -p stdout/stderr, the events log and
-//                           every model request (the TUI half is
+//   progress [exec|shell]   hook progress lines on sessionStart, preToolUse,
+//                           subagentStop and agentStop: -p stdout/stderr, the
+//                           events log and every model request (the TUI half is
 //                           surface-probe-pty.mjs)
-//   prompt-context          userPromptSubmitted additionalContext, beside and
-//                           without modifiedPrompt, and two hooks' context
-//   subagent-stop           how many consecutive subagentStop blocks run
-//   subagent-response       subagentStop modifiedResponse: does the parent see it
-//   plugin-env              a --plugin-dir hook's environment and data-directory
-//                           writes, with and without the sandbox flag
+//   promote                 reviewed captures -> fixtures/copilot/1.0
 //
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
 // sets COPILOT_AUTO_UPDATE=false and records `--version` under it.
@@ -97,9 +92,64 @@ export function tee(captured, label, output, exitCode = 0) {
   };
 }
 
-/** An entry running a hook script with node, its environment carrying the probe's variables. */
-export function script(path, env = {}) {
-  return { type: "command", exec: process.execPath, args: [path], env, timeoutSec: 30 };
+/**
+ * The answering hook. `node answer.mjs <log> <label> <specs.json>` appends
+ * {label, received, env?, writes?} to <log>, then prints the label's lines and
+ * exits with its code. A spec: { lines: [string|object], exit, env: [names to
+ * record], writes: {name: path with ${VAR}}, firstN, then: [lines after N] }.
+ */
+const ANSWER = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const [log, label, specPath] = process.argv.slice(2);
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+const spec = JSON.parse(readFileSync(specPath, "utf8"))[label] ?? {};
+let received;
+try { received = JSON.parse(raw); } catch { received = raw; }
+const record = { label, at: new Date().toISOString(), cwd: process.cwd(), received };
+if (spec.env) record.env = Object.fromEntries(spec.env.map((name) => [name, process.env[name] ?? null]));
+if (spec.writes) {
+  record.writes = {};
+  for (const [name, template] of Object.entries(spec.writes)) {
+    const path = template.replace(/\\$\\{([A-Z_]+)\\}/g, (_, v) => process.env[v] ?? "<unset:" + v + ">");
+    try { writeFileSync(path, "written by " + label + "\\n"); record.writes[name] = { path, ok: true }; }
+    catch (error) { record.writes[name] = { path, ok: false, error: String(error.code ?? error.message) }; }
+  }
+}
+const seen = existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter((line) => line.includes('"label":' + JSON.stringify(label))).length : 0;
+appendFileSync(log, JSON.stringify(record) + "\\n");
+const lines = (spec.firstN !== undefined && seen >= spec.firstN ? (spec.then ?? []) : (spec.lines ?? [])).map((line) =>
+  typeof line === "string" ? line : JSON.stringify(line),
+);
+// sleepMs holds the final answer back, so lines printed before it (progress)
+// stay on a live screen long enough to be seen. eol picks the line ending.
+const eol = spec.eol ?? "\\n";
+if (spec.sleepMs && lines.length > 1) {
+  process.stdout.write(lines.slice(0, -1).join(eol) + eol);
+  await new Promise((done) => setTimeout(done, spec.sleepMs));
+  process.stdout.write(lines.at(-1) + eol);
+} else if (lines.length > 0) process.stdout.write(lines.join(eol) + eol);
+process.exit(spec.exit ?? 0);
+`;
+
+/** Write the answering hook and its specs into a project root; returns the entry for a label. */
+export function answering(root, specs) {
+  const hook = join(root, "answer.mjs");
+  const specPath = join(root, "answer-specs.json");
+  const log = join(root, "answer-log.jsonl");
+  writeFileSync(hook, ANSWER, "utf8");
+  writeFileSync(specPath, JSON.stringify(specs, null, 2), "utf8");
+  return {
+    log,
+    entry: (label, extra = {}) => ({ type: "command", exec: process.execPath, args: [hook, log, label, specPath], timeoutSec: 30, ...extra }),
+    read: () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+        : [],
+  };
 }
 
 /** A disposable git project with a hook file, a private COPILOT_HOME and a capture directory. */
@@ -473,6 +523,101 @@ async function tools(argv) {
   save("tools", "summary.json", { build: BUILD, summary });
 }
 
+// ---------------------------------------------------------------- progress
+
+/** Where a marker appears across the surfaces a headless run has. */
+export function surfaces(marker, { stdout = "", stderr = "", home, requests = [] }) {
+  return {
+    stdout: stdout.split(/\r?\n/).filter((line) => line.includes(marker)).map((line) => line.slice(0, 300)),
+    stderr: stderr.split(/\r?\n/).filter((line) => line.includes(marker)).map((line) => line.slice(0, 300)),
+    home: home === undefined ? [] : inHome(home, marker),
+    requests: inRequests(requests, marker),
+  };
+}
+
+export function brief(found) {
+  const parts = [
+    found.stdout.length ? "stdout" : "",
+    found.stderr.length ? "stderr" : "",
+    found.home.length ? `home(${[...new Set(found.home.map((h) => `${h.file.split(/[\\/]/).at(-1)}:${h.type ?? "-"}`))].join("+")})` : "",
+    found.requests.length ? `model(${[...new Set(found.requests.flatMap((r) => r.where))].join("+")})` : "",
+    found.screen?.length ? "screen" : "",
+  ].filter(Boolean);
+  return parts.join(",") || "nowhere";
+}
+
+/** The progress lines a label prints: one kept, one temporary, then an empty answer. */
+export function progressLines(label, final = {}) {
+  return [
+    { type: "progress", message: `HKN-PROG-${NONCE}-${label}-keep` },
+    { type: "progress", message: `HKN-PROG-${NONCE}-${label}-temp`, temporary: true },
+    final,
+  ];
+}
+
+export const PROGRESS_LABELS = ["sessionStart", "preToolUse", "subagentStop", "agentStop"];
+
+/** A parent turn that runs an explore subagent (which answers with text), then completes. */
+export const SUBAGENT_SCRIPT = [
+  {
+    kind: "tool",
+    toolName: "task",
+    arguments: { name: "probe", agent_type: "explore", description: "Probe subagent run", prompt: "Reply with the word ready.", mode: "sync" },
+  },
+  { kind: "text", text: "subagent ready" },
+  { kind: "text", text: "done" },
+];
+
+/** An exec entry rewritten to the shell form: the same command through `powershell`/`bash`. */
+export function shellForm(entry) {
+  const quoted = [entry.exec, ...entry.args].map((part) => `"${part}"`).join(" ");
+  return { type: "command", powershell: `& ${quoted}`, bash: quoted, timeoutSec: entry.timeoutSec };
+}
+
+/**
+ * `progress [exec|shell]`: camelCase and PascalCase runs, in the generated
+ * `exec` form or the shell-form control. sessionStart's final answer carries
+ * an additionalContext marker after the progress lines.
+ */
+async function progress([form = "exec"] = []) {
+  const summary = {};
+  for (const variant of ["camel", "pascal"]) {
+    const names = variant === "camel" ? PROGRESS_LABELS : ["SessionStart", "PreToolUse", "SubagentStop", "Stop"];
+    let hooks;
+    const paths = prepareProject(`progress-${variant}`, {
+      hooks: ({ root }) => {
+        hooks = answering(
+          root,
+          Object.fromEntries(
+            names.map((name) => [
+              name,
+              { lines: progressLines(name, /^[sS]essionStart$/.test(name) ? { additionalContext: `HKN-PCTX-${NONCE}` } : {}) },
+            ]),
+          ),
+        );
+        return Object.fromEntries(names.map((name) => [name, [form === "shell" ? shellForm(hooks.entry(name)) : hooks.entry(name)]]));
+      },
+    });
+    const run = await headless(paths, { script: SUBAGENT_SCRIPT, modelId: "claude-sonnet-4.5" });
+    const found = {};
+    for (const name of names) {
+      for (const kind of ["keep", "temp"]) {
+        found[`${name}-${kind}`] = surfaces(`HKN-PROG-${NONCE}-${name}-${kind}`, { ...run.result, home: paths.home, requests: run.requests });
+      }
+    }
+    found["sessionStart-final-additionalContext"] = surfaces(`HKN-PCTX-${NONCE}`, { ...run.result, home: paths.home, requests: run.requests });
+    const fired = hooks.read().map((record) => record.label);
+    const mode = form === "exec" ? "progress" : `progress-${form}`;
+    summary[variant] = { exit: run.result.code, errors: run.errors, fired, found };
+    save(mode, `${variant}.stdout.txt`, run.result.stdout);
+    save(mode, `${variant}.stderr.txt`, run.result.stderr);
+    save(mode, `${variant}.requests.json`, run.requests);
+    console.log(`[${mode} ${variant}] exit=${run.result.code} errors=${run.errors.length} fired=${fired.join(",")}`);
+    for (const [key, where] of Object.entries(found)) console.log(`  ${key}: ${brief(where)}`);
+    if (variant === "pascal") save(mode, "summary.json", { build: BUILD, nonce: NONCE, form, summary });
+  }
+}
+
 // ---------------------------------------------------------------- promote
 
 /** The account segment to redact, and nothing else about a path (as make-fixtures.mjs). */
@@ -519,7 +664,12 @@ function promote(argv) {
 
 // ---------------------------------------------------------------- main
 
-const MODES = { discover, tools, promote };
+const MODES = {
+  discover,
+  tools,
+  progress,
+  promote,
+};
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);
