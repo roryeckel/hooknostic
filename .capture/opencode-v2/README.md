@@ -866,47 +866,84 @@ POSTs, one failed `initialize` and no GET.
 ## MCP 2026-07-28 discovery (2.4.6)
 
 Question: MCP 2026-07-28 drops the `initialize` handshake and requires
-`server/discover`. A client that also speaks the older protocol probes with
-`server/discover` and falls back to `initialize` on an error that is not a
-recognized modern one, or on no answer (specification, "Versioning",
-"Backward Compatibility"). The remote peer used to answer an unknown method
-with an empty result, which is a malformed DiscoverResult and not an error.
-What does OpenCode do with a proper legacy error, and with a real discovery
+`server/discover`. A client that also speaks the older protocol detects the
+server's era before falling back to `initialize`. What does OpenCode do
+against a legacy peer that refuses its probe, and against a real discovery
 answer? Do hooked MCP tool calls still work either way?
 
-Method: Windows, 2026-12-08, `@opencode/cli` 2.4.6 in a scratch prefix,
-through `HKN_OPENCODE_BINARY` with `HOOKNOSTIC_PLAYBACK_VERSION=2.4.6`. The
-drive isolates HOME and the XDG homes and uses the loopback model only.
-`drive.mjs remote` and `drive.mjs project-remote` each ran once per peer era:
+What the specification requires (Streamable HTTP, which these peers serve):
 
-- `HKN_REMOTE_MCP_ERA=legacy`, the default and what the remote fixtures
-  model. `/http` is an MCP 2025-11-25-or-earlier server. It answers
-  `server/discover`, like every method it does not serve, with JSON-RPC error
-  -32601 in a 200 response. The 2025-11-25 Streamable HTTP binding sets no
-  status for a JSON-RPC error.
-- `HKN_REMOTE_MCP_ERA=modern`. `/http` is a 2026-07-28 server
-  (`remote-mcp.mjs`). It answers `server/discover` with `supportedVersions`
-  `["2026-07-28"]`, `capabilities`, `resultType`, `ttlMs`, `cacheScope` and
-  `_meta` server info. Every result carries `resultType`. An unimplemented
-  method is 404 with -32601, and `initialize` is 400 with
-  UnsupportedProtocolVersion (-32022) naming the supported version.
+- A dual-era client sends a modern request first. On `400 Bad Request` it
+  inspects the body. An empty body, or one that is not a recognized modern
+  error, means a legacy server, and the client falls back to `initialize`
+  (2026-07-28 Streamable HTTP binding, "Backward Compatibility"). The
+  binding names no fallback on a 200 answer.
+- The probe carries `MCP-Protocol-Version: 2026-07-28`. A legacy server
+  MUST answer a request whose `MCP-Protocol-Version` it does not support
+  with 400 Bad Request (2025-11-25 binding, "Protocol Version Header").
+- So a spec-following legacy peer answers the probe with a plain 400. At a
+  version it supports, or with no header, an unserved method is an ordinary
+  200 with JSON-RPC error -32601.
+- On stdio there is no status code: the client falls back on any error
+  that is not a recognized modern one, or on no answer.
 
-`/sse` is the legacy HTTP+SSE server in both eras.
+Method: Windows, `@opencode/cli` 2.4.6 in a scratch prefix, through
+`HKN_OPENCODE_BINARY` with `HOOKNOSTIC_PLAYBACK_VERSION=2.4.6`. The drive
+isolates HOME and the XDG homes and uses the loopback model only.
+`drive.mjs remote` and `drive.mjs project-remote` ran against each peer:
+
+1. 2026-12-08, legacy peer answering the probe with 200 and -32601: not
+   what the binding prescribes, kept as a record of OpenCode's tolerance.
+2. 2026-12-09, `HKN_REMOTE_MCP_ERA=legacy`, the default and what the remote
+   fixtures model: the plain 400 above
+   (`packages/cli/test/mcp-legacy-http.mjs`). Its `initialize` answers the
+   version asked for when it supports it. `drive.mjs project-oauth` also ran
+   against the OAuth peer, which applies the same rule once authorized.
+3. 2026-12-08 and, against the validating peer, 2026-12-09:
+   `HKN_REMOTE_MCP_ERA=modern`, a 2026-07-28 server (`remote-mcp.mjs`).
+   - It answers `server/discover` with `supportedVersions` `["2026-07-28"]`,
+     `capabilities`, `resultType`, `ttlMs`, `cacheScope` and `_meta` server
+     info. Every result carries `resultType`.
+   - It validates each request (Server Validation). A missing or
+     mismatched `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` is 400
+     HeaderMismatch (-32020), with `Mcp-Name` decoded from its Base64
+     sentinel form first.
+   - Missing `_meta` protocol version or client capabilities is 400 Invalid
+     params (-32602).
+   - An unsupported version is 400 UnsupportedProtocolVersion (-32022),
+     with `supported` and the `requested` string.
+   - An unimplemented method, `ping` and `initialize` included, is 404 with
+     -32601. A legacy client's headerless `initialize` fails header
+     validation, and the error names `2026-07-28`.
+
+`/sse` is the legacy HTTP+SSE server in every run.
 
 Observations:
 
-- **-32601: fallback.** The sequence was the same as with the empty result on
-  2.4.0 and on 2.4.6: `server/discover` (`mcp-protocol-version: 2026-07-28`),
-  then `initialize`, `notifications/initialized`, a GET, `tools/list` and
-  `tools/call`, all at the peer's `2024-11-05`.
+- **400 (the spec's rule): fallback.** `server/discover`
+  (`mcp-protocol-version: 2026-07-28`) got the plain 400. OpenCode then sent
+  `initialize`, `notifications/initialized`, a GET, `tools/list` and
+  `tools/call`, at `2025-11-25`, the version it asked for and the peer now
+  echoes.
+- **200 with -32601 (tolerated, not prescribed): the same fallback.** Run 1
+  produced the same sequence, at the `2024-11-05` that peer answered with.
+  2.4.0 behaved the same after an empty 200 result. So OpenCode 2.4.6 also
+  falls back on a 200 answer that is not a DiscoverResult. That is its own
+  tolerance, not something the specification promises, and the fixtures no
+  longer rely on it.
+- **OAuth.** The unauthorized probe got 401, and OpenCode still sent
+  `initialize` (also 401) before it ran OAuth. Authorized, the probe got the
+  plain 400, and OpenCode fell back to `initialize` at `2025-11-25`. It did
+  so again when it reconnected, then called the tool.
 - **DiscoverResult: stateless.** After discovery OpenCode sent no
   `initialize`, no `notifications/initialized` and no GET. `tools/list` and
   `tools/call` went straight to `/http`. Each carried
-  `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method`, and the call also
-  carried `Mcp-Name: hooknostic_echo`. In `_meta` they carried the protocol
-  version, client info (`opencode` 2.4.6) and client capabilities. No session
-  header was sent.
-- **Hooked calls work in both eras.** Each drive's tool call returned
+  `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method` matching the body, and
+  the call also carried `Mcp-Name: hooknostic_echo`. In `_meta` they carried
+  the protocol version, client info (`opencode` 2.4.6) and client
+  capabilities, so every request passed the validating peer's checks. No
+  session header was sent.
+- **Hooked calls work in every run.** Each drive's tool call returned
   `hooknostic-remote-output` with no recorded errors. The capture plugin's
   `execute.before`/`execute.after` saw `hooknostic_echo`. In
   `project-remote` the compiled hooks traced `tool.before` and `tool.after`
@@ -914,10 +951,16 @@ Observations:
 - The legacy SSE server again got `server/discover` and `initialize` POSTs,
   answered both 405, and received no fallback GET.
 
-Consequence: no decoder, shim or capability change. The playback lane keeps the
-legacy peer, so its assertions are unchanged: discovery POSTs, then one failed
-`initialize` on `/sse`. Every hand-written MCP server and peer in the
-repository now answers a method it does not serve with -32601
-(`packages/cli/test/mcp-peers.test.ts`). The modern era is reachable for
-re-probing. Not observed: an HTTP 400 or 404 answer from a legacy peer, a
-modern server that also serves `initialize`, and Linux or macOS.
+Consequence: no decoder, shim or capability change. The playback lane keeps
+the legacy peer, whose answer to the probe is now the plain 400 the
+specification prescribes. Its assertions are unchanged: discovery POSTs, then
+one failed `initialize` on `/sse`.
+
+Every hand-written legacy MCP server and peer in the repository now refuses
+the probe as its transport requires
+(`packages/cli/test/mcp-peers.test.ts`). Streamable HTTP peers answer a plain
+400 for an unsupported `MCP-Protocol-Version`. Stdio and HTTP+SSE servers
+answer -32601. The modern era is reachable for re-probing.
+
+Not observed: a modern server that also serves `initialize`, and Linux or
+macOS.
