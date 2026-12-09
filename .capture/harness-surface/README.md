@@ -22,21 +22,32 @@ additions into issues.
 ```bash
 node scripts/harness-surface.mjs <lane> --version <version> \
   [--out <file>] [--compare .capture/harness-surface/<lane>.json] \
-  [--diff-out <file>] [--work <dir>]
+  [--diff-out <file>] [--entries-out <file>] [--work <dir>]
+node scripts/harness-surface.mjs --matrix [<lane>] [--version <version>]
 ```
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | extracted; with `--compare`, equal to the committed snapshot |
-| 4 | extracted; differs from the committed snapshot (the diff is printed and written to `--diff-out`) |
-| 6 | extraction failed: a fetch, an unpack, or an expected declaration missing |
+| 4 | extracted; differs from the committed snapshot |
+| 6 | extraction failed: a fetch, an unpack, a limit, a registry check, or an expected declaration missing |
 | 2 | usage error |
 
-No harness code runs. Packages are fetched with `npm pack` or
-`npm install --ignore-scripts --omit=optional`, and one Git directory with a
+With `--compare`, `--entries-out` writes the complete diff as structured
+JSON with its fingerprint (a SHA-256 of the canonical entries), and
+`--diff-out` writes a Markdown rendering of it. The rendering is bounded at
+40,000 characters, and package text appears in it only inside code spans.
+`--matrix` prints the lanes to check (see "Which builds are checked").
+
+No harness code runs. Packages are fetched with `npm pack` or a checked
+`npm ci --ignore-scripts --omit=optional`, and one Git directory with a
 shallow, blob-less sparse fetch. The TypeScript checker reads declaration
 files without emitting or executing anything. JSON is found by scanning
-tarball and binary bytes. `--work` keeps the downloads for inspection.
+tarball and binary bytes. `--work` names a parent directory to keep the
+downloads in: each run unpacks into a fresh private child of it
+(`run-XXXXXX`, mode 0700 on POSIX), so a reused directory cannot hold a link
+that a run would follow. Each run logs
+`surface metrics: fetched <bytes> bytes in <ms> ms` to stderr.
 
 Normalization, so that formatting-only upstream changes do not fire:
 
@@ -62,8 +73,52 @@ Normalization, so that formatting-only upstream changes do not fire:
   union members by a literal discriminant both sides share (`role=assistant`),
   so a field added to one member is reported as that field.
 
-Only `surface` is compared. `version` and `sources` describe where a snapshot
-came from.
+Only `surface` is compared. `version`, `sources` and `toolchain` describe
+where a snapshot came from. `toolchain.typescript` is the checker that read
+the declarations; it is `null` for Codex, whose sources are schemas.
+`toolchain.declarationPackages` is the name and version of every installed
+package whose declarations the checker loaded. When a snapshot changes but
+the harness did not, these two say whether a dependency or a TypeScript
+upgrade moved it.
+
+## Fetching and unpacking
+
+Every archive is untrusted input, and its handling is bounded:
+
+- **Exact registry coordinates.** `npm pack` must report exactly the package
+  and version requested. A launcher's platform package is accepted only in
+  the exact form each launcher has used: Codex's
+  `npm:@openai/codex@<v>-linux-x64` and Copilot's `<v>`. A range, a tag, a
+  URL, git or a file source fails. Installs (OpenCode, pi) resolve a
+  lockfile first. Every entry must be a `sha512`-checked tarball from the
+  configured https registry, at an exact version, and the requested package
+  must be the requested version. A link, git, file or URL source, or another
+  host, fails before anything is installed, and `npm ci` then installs from
+  that lockfile.
+- **Streaming with limits.** Tarballs stream through gunzip and a tar reader
+  and are never held whole. The reader verifies each header's checksum,
+  requires the ustar magic and an octal size, and rejects input that ends
+  inside a header or an entry. The limits are below. Exceeding one fails the
+  extraction.
+
+  | Limit | Value | Largest seen (2026-12-08) |
+  | --- | --- | --- |
+  | Compressed tarball | 512 MiB | 168 MiB (Copilot linux-x64) |
+  | Expanded archive | 1 GiB | 391 MiB (Codex linux-x64) |
+  | One entry | 640 MiB | 279 MiB (Codex `bin/codex`) |
+  | Pax header or long name | 1 MiB | |
+  | One kept file | 64 MiB | 4.3 MiB (Copilot `api.schema.json`) |
+  | Copilot SEA asset | 384 MiB | 130 MiB, which expands to 353 MiB |
+
+  The Codex binary is scanned as it streams. The Copilot binary is held in
+  memory, up to the entry limit, while the SEA asset is located. Every
+  candidate SEA entry is checked, and exactly one must be a gzip stream.
+- **A fresh directory per run.** Kept files are written only under a
+  directory the run created empty. Names must stay under it, and a second
+  entry with the same name fails rather than overwriting the first.
+- **Retries.** npm and git fetches are tried three times, 5 s and then 20 s
+  apart. A malformed archive or a missing declaration fails at once. The
+  workflow makes a second whole attempt a minute after a failed one.
 
 ## Sources
 
@@ -72,7 +127,7 @@ came from.
 | `claude` | `@anthropic-ai/claude-agent-sdk` `sdk.d.ts`, from the SDK release whose `package.json` names this build as `claudeCodeVersion` | type-derived | `HOOK_EVENTS`; per event, `<Event>HookInput` (without the `BaseHookInput` fields) and `<Event>HookSpecificOutput`; `BaseHookInput`, `SyncHookJSONOutput`, `AsyncHookJSONOutput`, `HookCallbackMatcher`; referenced types; hook types no event names; `BUILTIN_TOOL_NAMES` |
 | `claude` | `@anthropic-ai/claude-code` `sdk-tools.d.ts` | type-derived | every `*Input` tool interface |
 | `codex` | `@openai/codex@<v>-linux-x64`: `bin/codex`, draft-07 `<event>.command.input`/`.output` schemas embedded in the binary | schema-derived | per event, input and output schema |
-| `codex` | `github.com/openai/codex` at tag `rust-v<v>`: `codex-rs/hooks/schema/generated/` | schema-derived (release-tag source) | only what differs from the binary: `sourceOnly` (generated but not embedded) and `sourceDiffers` |
+| `codex` | `github.com/openai/codex` at tag `rust-v<v>`: `codex-rs/hooks/schema/generated/` | schema-derived (release-tag source) | only what differs from the binary: `sourceOnly`, schemas generated but not embedded, by event; `sourceDiffers`, the tag's descriptor for each schema whose descriptor differs from the binary's, by title |
 | `copilot` | `@github/copilot-linux-x64`: the Node SEA asset `copilot.tgz` inside the binary, then `schemas/api.schema.json` | schema-derived | `HookType` enum, whose description says discovery emits the file-configurable subset |
 | `copilot` | the same asset, `copilot-sdk/types.d.ts` | type-derived | `SessionHooks` handlers' input (without `BaseHookInput`) and output; referenced types |
 | `opencode-v1` | `@opencode-ai/plugin` `dist/index.d.ts`, with the `@opencode-ai/sdk` npm resolves | type-derived | every `Hooks` member's input and output (`config` by name only: its payload is configuration); bus events from the `event` hook's `Event` union; `PluginInput` |
@@ -87,20 +142,35 @@ Sources considered and rejected:
 - **Claude: the hooks reference page.** It is doc-derived and unversioned,
   while the Agent SDK declarations are published per build. The CLI package
   itself ships only `sdk-tools.d.ts`, which has tool inputs but no hook types.
-  The SDK lookup trusts the SDK's own `claudeCodeVersion` field. It checks only
-  SDK releases whose patch number matches the build's (0.3.337 and 2.1.337),
-  because no single field lists the mapping. A build without such an SDK
-  release fails extraction; nothing is guessed.
+  The SDK lookup trusts the SDK's own `claudeCodeVersion` field. No single
+  registry query lists that mapping: an x-range `npm view` drops custom
+  fields. So the lookup checks at most three SDK releases whose patch number
+  matches the build's (0.3.337 for 2.1.337, the scheme so far), newest
+  first. Then it checks at most twelve other releases, published from two
+  days before to thirty days after the CLI build, nearest first. This finds
+  an SDK published later or outside the scheme. A build with no such release
+  fails extraction; nothing is guessed.
 - **Codex: schema files in npm.** Neither the launcher package
   (`bin/codex.js`) nor the platform package ships schema files. The binary
-  embeds them verbatim, and the scan finds every object whose first key is
-  `$schema` and whose title matches `<event>.command.(input|output)`. On
-  0.174.0 all 23 embedded schemas (twelve events) equal the tag's generated
-  files once parsed and key-sorted. The tag alone is a weaker link to
-  the published build. It is kept as a second source because 0.174.0
-  generates `model-request.command.input` (PreModelRequest, PostModelRequest)
-  without embedding it: the binary embeds only the schemas it validates
-  against.
+  embeds them verbatim. On 0.174.0 all 23 embedded schemas (twelve events)
+  equal the tag's generated files once parsed and key-sorted. The tag alone
+  is a weaker link to the published build. It is kept as a second source
+  because 0.174.0 generates `model-request.command.input` (PreModelRequest,
+  PostModelRequest) without embedding it: the binary embeds only the schemas
+  it validates against.
+
+  The binary scan is deliberately narrow. It finds an object only if its
+  first key is `$schema`, with at most 64 bytes of whitespace after the `{`,
+  the object is at most 1 MiB, it parses, and its title matches
+  `<event>.command.(input|output)`. A schema embedded any other way is not
+  found. If an upstream build changed how it serializes some schemas, a
+  partial match would look like a legitimate removal under `events`. The
+  tag cross-check is the guard: such a schema reappears under `sourceOnly`
+  in the same diff. Read a removal from `events` together with
+  `sourceOnly` before believing it. The two sources are compared as
+  descriptors, so a description-only edit at the tag changes nothing, while
+  any change to a schema that already differs is a change to its recorded
+  descriptor.
 - **Copilot: `@github/copilot-sdk` and the hooks reference page.** The SDK
   package versions independently of the CLI (1.0.34 against CLI 1.0.122), so
   it cannot be matched to a build. The reference page is doc-derived and
@@ -129,7 +199,59 @@ Each lane's current playback baseline build:
 
 Runs on Windows (Node 24.20.0) and in `node:24.23.0-bookworm` (the CI Node
 version) produced byte-identical files for all six lanes. A second Windows
-run matched too.
+run matched too. The same builds were extracted again through the bounded
+readers and the registry checks. Every `surface` was unchanged; the
+snapshots gained `toolchain`, and Codex's `sourceDiffers` became an empty
+map.
+
+## Which builds are checked, and how they are reported
+
+`--matrix` (the `surface-detect` job) checks a lane while npm's `latest` is
+newer than the version of its committed snapshot. It does not consult the
+playback baseline. A version that playback has already recorded stays
+eligible until a human refreshes the snapshot, so a failed or skipped
+surface check is retried on the next run. A pinned dispatch, and a lane with
+no snapshot yet, are always checked. The cost of this choice is a repeated
+check while a snapshot is behind; an unchanged result writes no issue.
+
+`report-surface` keeps at most one open issue of each kind per lane:
+
+- `harness-watch: <lane> hook surface changed`. It is opened for the first
+  changed verdict. A later build adds a comment only when the fingerprint of
+  its findings differs from the last one this workflow recorded in the
+  issue. Fingerprints are read only from text the workflow wrote. A human
+  closes the issue with the snapshot refresh.
+- `harness-watch: <lane> hook surface extraction failing`. This incident is
+  opened when an extraction still failed after its retries and the
+  workflow's second attempt, or when a leg produced no verdict at all
+  (timeout, crash). Neither case is ever read as unchanged. A newer failing
+  version adds a comment, and the next run that extracts the lane closes it.
+
+Every lane's verdict and action also go to the step summary. The reporter
+treats the downloaded artifacts as untrusted. It checks the lane, version
+and verdict enum, the fingerprint's form, and the rendered diff's line
+grammar. It caps each body below GitHub's 65,536-character limit and points
+to the complete `surface-entries-<lane>.json` in the artifact.
+
+## Cost (measured 2026-12-08)
+
+One run per lane on Windows, with a warm npm cache. "Fetched" counts packed
+tarballs, installed `node_modules` and the sparse Git directory:
+
+| Lane | Fetched | Wall time |
+| --- | --- | --- |
+| `claude` | 1.6 MB | 7 s |
+| `codex` | 154.9 MB | 11 s |
+| `copilot` | 176.6 MB | 9 s |
+| `opencode-v1` | 55.5 MB | 17 s |
+| `opencode-v2` | 119.7 MB | 32 s |
+| `pi` | 125.5 MB | 22 s |
+
+A hosted runner's time was not measured: no hosted run was authorized for
+this work. Each surface leg also installs the workspace (about 20 s with
+the pnpm cache), and a cold npm cache adds download time. A week in which
+every lane is checked fetches about 630 MB. There is no caching
+infrastructure.
 
 The same day, the newest builds compared against these snapshots as follows.
 These results show what the lane reports. They are not evidence about the
@@ -162,11 +284,12 @@ behaviour.** In particular:
   not in `sdk.d.ts`. `HookCallbackMatcher` is the SDK-side matcher.
 - npm resolves the OpenCode and pi packages' dependencies afresh on every
   install, and a newer TypeScript can print a type differently. Either can
-  change a snapshot when the harness did not change. Refresh the snapshots
-  in the same PR as a TypeScript upgrade.
-- The lane runs only for builds `detect` reports, against the committed
-  snapshot. Until a snapshot is refreshed, every newer build's issue repeats
-  the earlier changes.
+  change a snapshot when the harness did not change. `toolchain` records
+  both, so a diff can be checked against them. Refresh the snapshots in the
+  same PR as a TypeScript upgrade.
+- Until a snapshot is refreshed, every newer build is compared with the old
+  one, so findings accumulate. The lane's single issue gains a comment only
+  when they change.
 
 ## Provenance boundary
 
