@@ -1679,6 +1679,32 @@ describe("v2 captured boundary", () => {
       });
     });
 
+    // Written in place, an array into an object input would leave it "0" keys,
+    // and an object into an array input would keep the array: both are refused
+    // at dispatch (HN401) before the approval, so the call is asked about, and
+    // runs, as it stands, never in another shape.
+    it.each([
+      ["an array replacing an object input", ["echo rewritten"], { command: "echo original" }],
+      ["an object replacing an array input", { command: "echo rewritten" }, ["echo original"]],
+    ] as const)("asks about the call as it stands when its rewrite is %s", async (_name, replacement, input) => {
+      await quietly(async (reports) => {
+        const shaped = hook("tool.before", {
+          id: "shaped-rewrite",
+          capabilities: { "tool.before.input.replace": "required" },
+          run: () => replaceInput(structuredClone(replacement)),
+        });
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([shaped, asking], { assert: mock.assert });
+        const native = { ...call(), input: structuredClone(input) as unknown };
+        await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+        await cleanup();
+        expect(mock.calls).toHaveLength(1);
+        expect(native.input).toEqual(input);
+        expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic HN401 \[shaped-rewrite\]: /));
+        expect(reports().filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      });
+    });
+
     it("rethrows the host's answer as it came, and reports no internal error", async () => {
       // The rejection 2.0.29 and 2.4.6 raised when the user rejected the request.
       const declined = Object.assign(new Error(""), { _tag: "Permission.DeclinedError" });

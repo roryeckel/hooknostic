@@ -592,8 +592,9 @@ export async function setupOpenCodeV2(
     // With an approval due, a rewrite that is not applied would have the user
     // approve, and the host run, the original call: a write that fails is
     // reported and blocks the call instead. A replacement the shim cannot
-    // write in place (replaceInput(null) included) never gets here: dispatch
-    // refuses it first (HN401), and the call is asked about as it stands.
+    // write in place (replaceInput(null), a string, an array, or anything for
+    // an input that is not a plain object) never gets here: dispatch refuses
+    // it first (HN401), and the call is asked about as it stands.
     const approvalDue = application.approval !== undefined && hook === "execute.before";
     const unapplied = () =>
       new HooknosticBlock(

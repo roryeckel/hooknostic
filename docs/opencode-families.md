@@ -105,13 +105,14 @@ the API get it in `metadata.reason`.
   `permission.asked` for that very request: matched by the request id the shim
   puts in its metadata, the same session and action, and the same tool call
   (the event's `source`: message id and call id). A call without those ids is
-  blocked without asking. On 2.0.29 and 2.4.6
-  that event came before `assert` settled whenever OpenCode asked; the shim
-  waits at most 2 s more for it. The call is also blocked when an earlier
-  hook's rewrite of the call could not be written, since the original call
-  would run. A rewrite the shim cannot write in place, such as
-  `replaceInput(null)`, is refused before that (HN401), so the user is asked
-  about the call as it stands, which is the call that runs.
+  blocked without asking. On 2.0.29 and 2.4.6 that event came before `assert`
+  settled whenever OpenCode asked; the shim waits at most 2 s more for it.
+- **When an earlier hook's rewrite could not be written**, the call is blocked
+  too, since the original call would run. A rewrite the shim cannot write in
+  place is refused before that, with HN401: only an object replacing an object
+  input is written, and `replaceInput(null)`, a string or an array is refused.
+  The user is then asked about the call as it stands, which is the call that
+  runs.
 
 No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 [Capture](../.capture/opencode-v2-routes/README.md).
