@@ -298,7 +298,9 @@ cannot each remove the other's new one.
 The age of a lock never counts, so a suspended or slow bundle keeps its
 lock. The next bundle or suite waits up to five minutes; set
 `HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS` to wait longer, for example on slow CI.
-It then fails, naming the file. A dead owner whose process ID has already
+The value must be more than 0 and at most 86400 seconds (a day); anything
+else is refused before any wait. After the wait, the bundle fails, naming
+the file. A dead owner whose process ID has already
 been reused ends here too: a clear error, never two writers.
 
 The limit is one deadline on a monotonic clock. Every attempt after the

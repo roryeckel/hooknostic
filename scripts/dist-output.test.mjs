@@ -339,19 +339,53 @@ describe("the build lock", () => {
     expect(readFileSync(lockOf(root), "utf8")).toBe(content);
   });
 
-  it(`waits as long as ${WAIT_ENV} says, and refuses a value that is not a number of seconds`, () => {
-    const root = scratch();
-    plant(root, { pid: process.pid, token: "live" });
+  /** Run `fn` with the wait override set to `value`, then restore it. */
+  function withWaitEnv(value, fn) {
     const saved = process.env[WAIT_ENV];
     try {
-      process.env[WAIT_ENV] = "0.2";
-      expect(thrown(() => acquireLock(root))).toBe(live(lockOf(root), { pid: process.pid }, 0.2));
-      process.env[WAIT_ENV] = "soon";
-      expect(thrown(() => acquireLock(root))).toBe(`${WAIT_ENV} must be a number of seconds, not "soon"`);
+      process.env[WAIT_ENV] = value;
+      return fn();
     } finally {
       if (saved === undefined) delete process.env[WAIT_ENV];
       else process.env[WAIT_ENV] = saved;
     }
+  }
+
+  it(`waits as long as ${WAIT_ENV} says, up to a day`, () => {
+    const root = scratch();
+    plant(root, { pid: process.pid, token: "live" });
+    expect(withWaitEnv("0.2", () => thrown(() => acquireLock(root)))).toBe(
+      live(lockOf(root), { pid: process.pid }, 0.2),
+    );
+    // A day is allowed; with the lock free, nothing waits.
+    const free = scratch();
+    withWaitEnv("86400", () => acquireLock(free)).release();
+  });
+
+  it.each(["soon", "1e308", "Infinity", "NaN", "0", "-1", "86400.001"])(
+    `refuses ${WAIT_ENV}=%s before any wait`,
+    (value) => {
+      const root = scratch();
+      plant(root, { pid: process.pid, token: "live" });
+      // A wait that starts fails the test at once, rather than running as long as the value says.
+      const began = () => {
+        throw new Error("began to wait");
+      };
+      expect(withWaitEnv(value, () => thrown(() => acquireLock(root, { hooks: { wait: began } })))).toBe(
+        `${WAIT_ENV} must be a number of seconds above 0 and at most 86400 (a day), not ${JSON.stringify(value)}`,
+      );
+    },
+  );
+
+  it.each([Infinity, NaN, -1, 86_400_001])("refuses a wait limit of %s milliseconds before any wait", (waitLimitMs) => {
+    const root = scratch();
+    plant(root, { pid: process.pid, token: "live" });
+    const began = () => {
+      throw new Error("began to wait");
+    };
+    expect(thrown(() => acquireLock(root, { waitLimitMs, hooks: { wait: began } }))).toBe(
+      `waitLimitMs must be a number of milliseconds from 0 to 86400000 (a day), not ${waitLimitMs}`,
+    );
   });
 
   it("lets only one of two contenders reclaim a dead owner's lock", async () => {

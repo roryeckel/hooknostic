@@ -193,15 +193,22 @@ function exited(owner) {
   return scope !== null && owner.scope === scope && pidGone(owner.pid);
 }
 
+/** The longest wait allowed, whether set in the environment or passed in: a day. */
+const MAX_WAIT_MS = 24 * 60 * 60 * 1000;
+
 /** How long a contender waits for a live lock: HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS, or five minutes. */
 function defaultWaitLimitMs() {
   const raw = process.env[WAIT_ENV];
   if (raw === undefined || raw.trim() === "") return DEFAULT_WAIT_SECONDS * 1000;
-  const seconds = Number(raw);
-  if (!Number.isFinite(seconds) || seconds < 0) {
-    throw new Error(`${WAIT_ENV} must be a number of seconds, not ${JSON.stringify(raw)}`);
+  // Checked once converted: 1e308 seconds is a finite number, but not in
+  // milliseconds. Zero would mean a single attempt, which no one sets on purpose.
+  const ms = Number(raw) * 1000;
+  if (!(Number.isFinite(ms) && ms > 0 && ms <= MAX_WAIT_MS)) {
+    throw new Error(
+      `${WAIT_ENV} must be a number of seconds above 0 and at most ${MAX_WAIT_MS / 1000} (a day), not ${JSON.stringify(raw)}`,
+    );
   }
-  return seconds * 1000;
+  return ms;
 }
 
 /**
@@ -462,6 +469,12 @@ function sweepBreak(packageDir, hooks) {
  * failures.
  */
 export function acquireLock(packageDir, { waitLimitMs = defaultWaitLimitMs(), hooks = {} } = {}) {
+  // Zero is allowed here: a single attempt.
+  if (!(Number.isFinite(waitLimitMs) && waitLimitMs >= 0 && waitLimitMs <= MAX_WAIT_MS)) {
+    throw new Error(
+      `waitLimitMs must be a number of milliseconds from 0 to ${MAX_WAIT_MS} (a day), not ${String(waitLimitMs)}`,
+    );
+  }
   const path = join(packageDir, LOCK);
   const token = randomBytes(12).toString("hex");
   const content = ownerRecord(token);
