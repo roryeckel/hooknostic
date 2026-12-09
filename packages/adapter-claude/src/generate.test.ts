@@ -199,6 +199,76 @@ describe("Claude native tool matchers", () => {
     expect(matcher(["Bash", "Monitor"])).toBe("Bash|Monitor");
   });
 
+  describe("a Bash-only guard beside a hook that admits Monitor", () => {
+    // Review finding: one matcher serves every hook on the event. A shell
+    // observer widens it to `Bash|Monitor|PowerShell`, Claude then sends a
+    // Monitor command as Monitor's own input, and the exact Bash guard no longer
+    // matches it: its deny would silently stop applying to Monitor commands
+    // (.capture/claude-hook-surface, 2.1.337). The build must refuse it.
+    const guard = (nativeName: string | string[] = "Bash") =>
+      hook("tool.before", {
+        id: "bash-guard",
+        match: { nativeName },
+        capabilities: { "tool.before.block": "required" },
+        async run() {
+          return block("no");
+        },
+      });
+    const build = (...hooks: ReturnType<typeof hook>[]) => {
+      const { ir, diagnostics } = buildPluginIR(definePlugin({ name: "mixed", hooks }));
+      expect(diagnostics).toEqual([]);
+      return () => generateClaudeArtifacts(ir!, TARGET, BUNDLE, OPTIONS);
+    };
+    const shellObserver = hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} });
+
+    it("fails the build for a Bash guard and a shell observer together, naming the fix", () => {
+      const generate = build(guard(), shellObserver);
+      expect(generate).toThrow(/hook "bash-guard" select Bash by nativeName and can block on PreToolUse/);
+      expect(generate).toThrow(/match: \{ kind: "shell" \}.*or add "Monitor"/);
+    });
+
+    it("fails it too when the other hook matches every tool (no native matcher at all)", () => {
+      const asker = hook("tool.before", {
+        id: "bash-asker",
+        match: { nativeName: ["Bash", "PowerShell"] },
+        capabilities: { "tool.before.requestApproval": "optional" },
+        async run() {},
+      });
+      const generate = build(asker, hook("tool.before", { id: "every-tool", async run() {} }));
+      expect(generate).toThrow(/hook "bash-asker".*matches every tool, so the event gets no native matcher/);
+    });
+
+    it("guards PermissionRequest the same way", () => {
+      const generate = build(
+        hook("permission.request", {
+          id: "bash-guard",
+          match: { nativeName: "Bash" },
+          capabilities: { "permission.request.block": "required" },
+          async run() {
+            return block("no");
+          },
+        }),
+        hook("permission.request", { id: "shell-observer", match: { kind: "shell" }, async run() {} }),
+      );
+      expect(generate).toThrow(/can block on PermissionRequest/);
+    });
+
+    it("builds what keeps the deny: the guard alone, the guard naming Monitor, or a guard that cannot block", () => {
+      const matcher = (generate: () => ReturnType<typeof generateClaudeArtifacts>) =>
+        JSON.parse(generate()[1]!.contents as string).hooks.PreToolUse[0].matcher;
+      expect(matcher(build(guard()))).toBe("Bash");
+      expect(matcher(build(guard(["Bash", "Monitor"]), shellObserver))).toBe("Bash|Monitor|PowerShell");
+      expect(
+        matcher(
+          build(
+            hook("tool.before", { id: "bash-observer", match: { nativeName: "Bash" }, async run() {} }),
+            shellObserver,
+          ),
+        ),
+      ).toBe("Bash|Monitor|PowerShell");
+    });
+  });
+
   it("anchors a selection that needs a pattern or a non-word name", () => {
     const hooks = hooksFor(
       { id: "a", match: { kind: "mcp" }, async run() {} },

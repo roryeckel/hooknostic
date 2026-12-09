@@ -223,6 +223,15 @@ honouring a deny. To rewrite Monitor commands, select `kind: "shell"` or name
 ([capture](../.capture/claude-hook-surface/README.md)). A handwritten native
 `Bash` matcher in your own Claude settings has the same gap.
 
+A Bash-only selection also depends on its neighbours. Claude gets one native
+matcher per event, covering every hook on it. If another hook on the same event
+selects `kind: "shell"` or `Monitor`, or matches every tool, that matcher lets
+Monitor's own input through, and an exact `Bash` selection no longer matches a
+Monitor command at all. Its deny would silently stop applying. So a Claude build
+that pairs a Bash-only hook able to block (`block`, or `requestApproval` before a
+tool runs) with such a hook fails with HN301 and names the hook; select
+`kind: "shell"` in it, or add `Monitor` to its `nativeName` list.
+
 Applying is not the same as running, though. In auto mode Claude Code can refuse
 rewritten calls, including documented-exempt tools: a Bash rewrite was refused in
 one paid run with feature flags off and project-only settings, and whether either

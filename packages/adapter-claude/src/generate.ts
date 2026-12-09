@@ -1,6 +1,8 @@
 import type {
   AdapterCompileOptions,
   GeneratedArtifact,
+  HookIR,
+  NativeToolSelection,
   NativeToolVocabulary,
   PluginIR,
   RuntimeBundle,
@@ -14,7 +16,7 @@ import {
   nativeToolSelection,
   wordListOrAnchoredMatcher,
 } from "@hooknostic/core";
-import type { HookEventName } from "@hooknostic/sdk";
+import type { CapabilityId, HookEventName } from "@hooknostic/sdk";
 import { isToolScopedEvent } from "@hooknostic/sdk";
 
 import { CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolmap.js";
@@ -69,6 +71,69 @@ const CLAUDE_TOOL_VOCABULARY: NativeToolVocabulary = {
  * dispatcher (ADR-0003). A tool event's native matcher only skips tools no
  * hook can match, so the dispatcher is not started for them.
  */
+/**
+ * Native events where Claude hands a `Bash` matcher's hooks a Bash-named copy
+ * of a Monitor command, and the capabilities by which a hook there decides
+ * whether a call runs (.capture/claude-hook-surface, 2.1.337: PreToolUse and
+ * PermissionRequest; PostToolUse sends `Bash` matchers nothing for Monitor).
+ */
+const MONITOR_COPY_GATES: Record<string, readonly CapabilityId[] | undefined> = {
+  PreToolUse: ["tool.before.block", "tool.before.requestApproval"],
+  PermissionRequest: ["permission.request.block"],
+};
+
+/** Whether a native matcher lets Monitor's own input through: no matcher, or one naming Monitor. */
+function admitsMonitor(selection: NativeToolSelection | undefined): boolean {
+  if (selection === undefined) return true;
+  return (
+    selection.names.includes("Monitor") ||
+    selection.patterns.some((pattern) => new RegExp(`^(?:${pattern})$`).test("Monitor"))
+  );
+}
+
+/**
+ * Refuse an event whose one native matcher would strand a Bash-only guard.
+ *
+ * A hook that selects `Bash` by `nativeName` without `Monitor` meets a Monitor
+ * command only as the Bash-named copy Claude sends a `Bash` matcher, and its
+ * deny holds there. The event has one matcher, the union of every hook's
+ * selection (ADR-0003: one dispatcher per event). When another hook needs
+ * Monitor's own input (`kind: "shell"`, `Monitor` by name, or no tool match at
+ * all), Claude sends that instead, and the exact `Bash` name no longer matches
+ * it: the guard's deny silently stops applying to Monitor commands. Covering
+ * Monitor from a `Bash` selection would change what a name match means
+ * (proposed, pending an ADR); until then the build fails rather than ship it.
+ */
+function assertBashGuardsSeeMonitor(
+  nativeEvent: string,
+  reaching: readonly HookIR[],
+  selection: NativeToolSelection | undefined,
+): void {
+  const gates = MONITOR_COPY_GATES[nativeEvent];
+  if (gates === undefined || !admitsMonitor(selection)) return;
+  const stranded = reaching.filter((hook) => {
+    const names = hook.match?.nativeName === undefined ? [] : [hook.match.nativeName].flat();
+    return (
+      names.includes("Bash") &&
+      !names.includes("Monitor") &&
+      gates.some((gate) => hook.capabilities[gate] !== undefined)
+    );
+  });
+  if (stranded.length === 0) return;
+  const ids = stranded.map((hook) => `"${hook.id}"`).join(", ");
+  const why =
+    selection === undefined
+      ? "another hook on that event matches every tool, so the event gets no native matcher"
+      : "another hook on that event selects Monitor, so the event's native matcher names it";
+  throw new Error(
+    `${stranded.length === 1 ? "hook" : "hooks"} ${ids} select Bash by nativeName and can block on ${nativeEvent}, ` +
+      `but ${why}; Claude Code then sends a Monitor command as Monitor's own input instead of the Bash-named copy ` +
+      `an exact "Bash" matches, and the deny would not apply to Monitor commands. ` +
+      `Select match: { kind: "shell" } in ${stranded.length === 1 ? "that hook" : "those hooks"}, or add "Monitor" ` +
+      `to the nativeName list (.capture/claude-hook-surface).`,
+  );
+}
+
 function claudeNativeTimeout(
   nativeEvent: string,
   reaching: Parameters<typeof nativeTimeoutSeconds>[0],
@@ -95,9 +160,9 @@ export function generateClaudeArtifacts(
     description: plugin.description ?? `Hooknostic-generated hooks for ${plugin.name}`,
     hooks: Object.fromEntries(
       [...byNativeEvent].map(([nativeEvent, reaching]) => {
-        const selection = isToolScopedEvent(reaching[0]!.event)
-          ? nativeToolSelection(reaching, CLAUDE_TOOL_VOCABULARY)
-          : undefined;
+        const toolScoped = isToolScopedEvent(reaching[0]!.event);
+        const selection = toolScoped ? nativeToolSelection(reaching, CLAUDE_TOOL_VOCABULARY) : undefined;
+        if (toolScoped) assertBashGuardsSeeMonitor(nativeEvent, reaching, selection);
         return [
           nativeEvent,
           [

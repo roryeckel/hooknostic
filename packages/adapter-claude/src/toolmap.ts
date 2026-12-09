@@ -56,7 +56,9 @@ export const CLAUDE_TOOL_KINDS: Record<string, ToolKind> = {
  * shell guards the command. A hook that names `Bash` by `nativeName` gets
  * Claude's Bash-named copy, as Claude's own `Bash` matcher does: its deny holds
  * and its rewrite is still ignored (the `tool.before.input.replace` rationale
- * says so). A WebSocket watch is no shell command: see `claudeToolKind`. No
+ * says so). That holds only while the event's one matcher leaves Monitor out;
+ * the generator refuses a blocking Bash-only hook beside one that admits it
+ * (`assertBashGuardsSeeMonitor`). A WebSocket watch is no shell command: see `claudeToolKind`. No
  * dialect: no capture has established which interpreter runs a Monitor
  * command, so it stays absent (ADR-0029).
  */

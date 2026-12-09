@@ -288,6 +288,53 @@ describe("MCP command descriptions", () => {
   });
 });
 
+describe("a Claude Bash-only guard beside a shell observer", () => {
+  it("fails the Claude target with HN301 and writes nothing, rather than ship a guard Monitor bypasses", async () => {
+    // The two hooks together widen PreToolUse's one matcher to name Monitor,
+    // which hands the guard Monitor's own input: its exact Bash selection
+    // misses it and the deny stops applying (.capture/claude-hook-surface).
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-bash-guard-monitor-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "mixed", hooks: [
+         hook("tool.before", { id: "bash-guard", match: { nativeName: "Bash" },
+           capabilities: { block: "required" }, async run() { return block("no"); } }),
+         hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} }),
+       ] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default { entry: "./hooks.ts", targets: { claude: { version: ${JSON.stringify(
+        claudeHarness.recommendedRange,
+      )}, delivery: "package", output: "./dist/claude" } } };`,
+    );
+    const capture = captureIO();
+    expect(
+      await runBuild({
+        config: join(dir, "hooknostic.config.ts"),
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: capture.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      }),
+      capture.out(),
+    ).toBe(2);
+    const report = JSON.parse(capture.out());
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN301",
+        severity: "error",
+        target: "claude",
+        message: expect.stringMatching(/hook "bash-guard" select Bash by nativeName and can block on PreToolUse/),
+      }),
+    );
+    expect(report.targets.claude.status).toBe("failed");
+    expect(existsSync(join(dir, "dist/claude"))).toBe(false);
+  });
+});
+
 describe("hooknostic build end-to-end", () => {
   it("rejects an invalid materialization destination before invoking its provider", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-materialize-destination-"));
