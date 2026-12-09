@@ -326,10 +326,13 @@ export async function setupOpenCodeV2(
   ) => {
     let event: HookEvent;
     // The input object the host handed a tool call. Read once, before
-    // decoding and only for a tool call: a rewrite is checked against this
-    // object and written into it, and checking any other effect reads nothing,
-    // whatever a hook has since put in the slot.
-    const handedInput = hook === "execute.before" ? native.input : undefined;
+    // decoding and only for a tool call, and decoded from this read: hooks see
+    // a copy of this very object, a rewrite is checked against it and written
+    // into it, and checking any other effect reads nothing, whatever a hook has
+    // since put in the slot. An input the decoder cannot clone (a proxy) ends
+    // the call here, reported, before any write.
+    const toolCall = hook === "execute.before";
+    const handedInput = toolCall ? native.input : undefined;
     const shell = typeof native.sessionID === "string" ? statedShells.get(native.sessionID) : undefined;
     // Also given to dispatch, which re-derives the view after a rewrite and
     // could not otherwise know a dialect the first input had no view to carry.
@@ -343,6 +346,7 @@ export async function setupOpenCodeV2(
           ...(shell !== undefined ? { shell } : {}),
           ...(child ? { child } : {}),
           ...(subagent ? { subagent } : {}),
+          ...(toolCall ? { toolInput: { value: handedInput } } : {}),
         },
       );
     } catch (error) {

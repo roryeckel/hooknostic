@@ -40,6 +40,12 @@ export interface OpenCodeEnrichment {
    * interpreter, so this is the only source of `tool.shell.dialect` here.
    */
   shell?: unknown;
+  /**
+   * A tool call's `output.args`, as the shim read them: the one read of the
+   * slot, so the canonical input is a copy of the very object a rewrite is
+   * written into. Without it the decoder reads the slot itself.
+   */
+  toolInput?: { value: unknown };
 }
 
 interface ToolCallbackInput {
@@ -146,7 +152,11 @@ export function decodeOpenCode(
       return {
         ...base,
         event: "tool.before",
-        tool: classifyOpenCodeTool(input.tool, snapshotOpenCodeArgs(output["args"]), reported),
+        tool: classifyOpenCodeTool(
+          input.tool,
+          snapshotOpenCodeArgs(enrichment.toolInput !== undefined ? enrichment.toolInput.value : output["args"]),
+          reported,
+        ),
       };
     }
     case "tool.execute.after": {

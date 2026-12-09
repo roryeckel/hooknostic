@@ -168,6 +168,10 @@ describe("createHooknosticHooks", () => {
          * rewrite), and block.
          */
         later?: (holder: Record<string, unknown>, seen: unknown) => ReturnType<typeof block> | undefined;
+        /** Replaces the host's args slot before the call, such as with an accessor. */
+        defineSlot?: (holder: Record<string, unknown>) => void;
+        /** Run as soon as the callback settles, before anything else: undoes what `later` polluted. */
+        settled?: () => void;
       } = {},
     ) {
       const seen: unknown[] = [];
@@ -207,9 +211,10 @@ describe("createHooknosticHooks", () => {
         );
         const live: unknown = typeof args === "function" ? (args as () => unknown)() : structuredClone(args);
         const output = { args: live };
+        options.defineSlot?.(output);
         const outcome = await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output).then(
-          () => "ran",
-          (thrown: Error) => thrown.message,
+          () => (options.settled?.(), "ran"),
+          (thrown: Error) => (options.settled?.(), thrown.message),
         );
         return { outcome, output, live, seen, reports: error.mock.calls.map((call) => String(call[0])) };
       } finally {
@@ -355,6 +360,77 @@ describe("createHooknosticHooks", () => {
         expect(reports.filter(internal(report))).toHaveLength(1);
       },
     );
+
+    // The write reads nothing a polluted prototype can supply: its property
+    // descriptors have no prototype, and it walks the keys by index, with no
+    // array method or iterator. So pollution added by a later hook leaves the
+    // args either fully rewritten, or whole with the failure reported.
+    it("writes the whole rewrite though Object.prototype carries a descriptor field", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: () => {
+          (Object.prototype as Record<string, unknown>)["get"] = () => "polluted";
+          return undefined;
+        },
+        settled: () => {
+          delete (Object.prototype as Record<string, unknown>)["get"];
+        },
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // Wakes on a walk over the args' own keys, as the write's checks and deletions
+    // used to: through an iterator, or an array method, a hook can replace.
+    it.each([
+      ["iterator", Symbol.iterator],
+      ["some", "some"],
+    ] as const)("runs no code from a polluted array %s between its checks and its write", async (_name, member) => {
+      const builtIn = Array.prototype[member] as (...args: unknown[]) => unknown;
+      let target: object | undefined;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => {
+          target = holder.args as object;
+          (Array.prototype as unknown as Record<PropertyKey, unknown>)[member] = function (
+            this: unknown[],
+            ...args: unknown[]
+          ) {
+            if (this.length === 1 && this[0] === "command" && target !== undefined) Object.preventExtensions(target);
+            return builtIn.apply(this, args);
+          };
+          return undefined;
+        },
+        settled: () => void ((Array.prototype as unknown as Record<PropertyKey, unknown>)[member] = builtIn),
+      });
+      expect(outcome).toBe("ran");
+      // Never half written: the rewrite, or the args as they were with the failure reported.
+      if (JSON.stringify(live) === JSON.stringify(original))
+        expect(reports.filter(internal("the tool input cannot be rewritten in place"))).toHaveLength(1);
+      else expect(live).toEqual({ command: "echo rewritten" });
+    });
+
+    // The slot is read once: the decoder clones the very args the write goes
+    // into, so args that cannot be cloned (a proxy) never reach it. The v1
+    // decoder drops such a call as not its own, and it runs unhooked.
+    it("decodes the args it writes, so a slot that answers twice cannot pass it a proxy", async () => {
+      const target = { command: "echo original", workdir: "." };
+      let deletions = 0;
+      const proxy = new Proxy(target, {
+        deleteProperty: (object, key) => (deletions++ === 0 ? Reflect.deleteProperty(object, key) : false),
+      });
+      let reads = 0;
+      const { outcome } = await drive({ command: "echo rewritten" }, original, {
+        // The proxy, but a plain copy on the second read (where the decoder read).
+        defineSlot: (holder) =>
+          void Object.defineProperty(holder, "args", {
+            configurable: true,
+            enumerable: true,
+            get: () => (++reads === 2 ? { ...target } : proxy),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(target).toEqual({ command: "echo original", workdir: "." });
+    });
   });
 
   it("registers only the callbacks the plugin needs", () => {

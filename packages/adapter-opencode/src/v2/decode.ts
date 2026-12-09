@@ -44,6 +44,12 @@ export interface OpenCodeV2Enrichment {
    * reached this plugin instance.
    */
   subagent?: OpenCodeV2Child;
+  /**
+   * An execute.before's `input`, as the shim read it: the one read of the
+   * slot, so the canonical input is a copy of the very object a rewrite is
+   * written into. Without it the decoder reads the slot itself.
+   */
+  toolInput?: { value: unknown };
 }
 
 export interface OpenCodeV2Child {
@@ -110,9 +116,10 @@ export function decodeOpenCodeV2(
   if (native.hook === "execute.before" || native.hook === "execute.after") {
     if (typeof event.tool !== "string") throw new OpenCodeV2DecodeError("v2 tool event has no tool name");
     const shellDialect = dialectOfStatedShell(enrichment.shell);
+    const pinned = native.hook === "execute.before" ? enrichment.toolInput : undefined;
     const tool = classifyOpenCodeV2Tool(
       event.tool,
-      structuredClone(event.input),
+      structuredClone(pinned !== undefined ? pinned.value : event.input),
       shellDialect !== undefined ? { shellDialect } : undefined,
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };

@@ -1,10 +1,17 @@
 import type { Effect, HookEvent } from "@hooknostic/sdk";
 
+// The built-ins the write uses, taken once when the shim loads, so a hook that
+// later replaces one of them on Object, Reflect or Array cannot run code there.
+const { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, isExtensible, keys } = Object;
+const objectPrototype = Object.prototype;
+const { ownKeys } = Reflect;
+const { isArray } = Array;
+
 /** An object, not an array, with the plain prototype or none: what a tool input is, and all a rewrite can be. */
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  if (value === null || typeof value !== "object" || isArray(value)) return false;
+  const prototype: unknown = getPrototypeOf(value);
+  return prototype === objectPrototype || prototype === null;
 }
 
 /**
@@ -53,10 +60,19 @@ export function validateOpenCodeDispatchEffect(effect: Effect, event: HookEvent)
  * so a getter a later hook added to it runs, and so does one put on the slot,
  * which `readSlot` reads. Both happen first. Only then is everything that
  * could stop the write checked, and the write follows at once, with nothing in
- * between that can run code: `entry` is an ordinary object (the decoder cloned
- * it, which a proxy fails), whose prototype, extensibility and descriptors are
- * read without calling into it, the snapshot is the shim's own copy, and
- * deleting and defining data properties call no getter or setter. The checks:
+ * between that can run code or read what a hook can change:
+ *
+ * - `entry` is an ordinary object: the shim read the slot once and the decoder
+ *   cloned that very object, which a proxy fails. Its prototype,
+ *   extensibility and descriptors are read without calling into it.
+ * - The snapshot is the shim's own copy, of own data properties only.
+ * - The built-ins were taken when the shim loaded, and keys are walked by
+ *   index: no array method or iterator, which a hook could replace.
+ * - Every descriptor is built before anything is deleted, with no prototype,
+ *   so no field (`get`, `set`, ...) is read from a polluted Object.prototype,
+ *   and deleting and defining data properties call no getter or setter.
+ *
+ * The checks:
  *
  * - the slot must still hold `entry`: a hook that put another object there
  *   through event.raw would have the rewrite written where the host does not
@@ -72,12 +88,25 @@ export function writeRewrite(entry: unknown, readSlot: () => unknown, replacemen
   if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
   if (!isPlainRecord(entry) || !isPlainRecord(snapshot))
     throw new Error("the rewritten tool input could not be written in place");
-  if (
-    !Object.isExtensible(entry) ||
-    Reflect.ownKeys(entry).some((key) => Object.getOwnPropertyDescriptor(entry, key)?.configurable !== true)
-  )
-    throw new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
-  for (const key of Object.keys(entry)) delete entry[key];
+  const fixed = () =>
+    new Error("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed");
+  if (!isExtensible(entry)) throw fixed();
+  const own = ownKeys(entry);
+  for (let index = 0; index < own.length; index += 1)
+    if (getOwnPropertyDescriptor(entry, own[index]!)?.configurable !== true) throw fixed();
+  const names = keys(snapshot);
+  const descriptors = create(null) as Record<string, PropertyDescriptor>;
+  for (let index = 0; index < names.length; index += 1) {
+    const descriptor = create(null) as PropertyDescriptor;
+    descriptor.value = snapshot[names[index]!];
+    descriptor.writable = true;
+    descriptor.enumerable = true;
+    descriptor.configurable = true;
+    descriptors[names[index]!] = descriptor;
+  }
+  const old = keys(entry);
+  for (let index = 0; index < old.length; index += 1) delete entry[old[index]!];
   // Data properties, so an inherited setter (notably __proto__) is never called.
-  Object.defineProperties(entry, Object.getOwnPropertyDescriptors(snapshot));
+  for (let index = 0; index < names.length; index += 1)
+    defineProperty(entry, names[index]!, descriptors[names[index]!]!);
 }

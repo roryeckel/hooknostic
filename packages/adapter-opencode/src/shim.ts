@@ -197,16 +197,17 @@ export function createHooknosticHooks(
   const run = async (native: OpenCodeNativeEvent): Promise<void> => {
     // The args object the host handed a tool call, which is the one it runs
     // (a reassigned output.args is ignored, verified on 1.18.18). Read once,
-    // before anything else and only for a tool call: a rewrite is checked
-    // against these args and written into them, and checking any other effect
-    // reads nothing, whatever a hook has since put in the slot.
-    const handedArgs =
-      native.hook === "tool.execute.before"
-        ? (native.output as Record<string, unknown> | undefined)?.["args"]
-        : undefined;
+    // before anything else and only for a tool call, and decoded from this
+    // read: hooks see a copy of these very args, a rewrite is checked against
+    // them and written into them, and checking any other effect reads nothing,
+    // whatever a hook has since put in the slot. Args the decoder cannot clone
+    // (a proxy) end the call here, unhooked, before any write.
+    const toolCall = native.hook === "tool.execute.before";
+    const handedArgs = toolCall ? (native.output as Record<string, unknown> | undefined)?.["args"] : undefined;
     const enrichment: OpenCodeEnrichment = {
       ...(await enrich(native)),
       ...(statedShell !== undefined ? { shell: statedShell } : {}),
+      ...(toolCall ? { toolInput: { value: handedArgs } } : {}),
     };
     // Also given to dispatch, which re-derives the view after a rewrite and
     // could not otherwise know a dialect the first input had no view to carry.
