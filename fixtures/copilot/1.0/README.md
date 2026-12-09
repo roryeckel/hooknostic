@@ -2,8 +2,8 @@
 
 Captured from a real **GitHub Copilot CLI 1.0.101** session on 2026-10-20 via
 stdin-teeing command hooks, on Windows except `tool-before-bash`, which is from a
-Debian container. Rows marked 1.0.123 were captured from that build on
-2026-12-08. See [`.capture/copilot/README.md`](../../../.capture/copilot/README.md)
+Debian container. Rows naming another build were captured from that build on
+the date given. See [`.capture/copilot/README.md`](../../../.capture/copilot/README.md)
 for the procedure and the effect probes.
 
 - `*.input.json` — native hook stdin payload, verbatim as captured.
@@ -47,6 +47,7 @@ path, and every other path shape stay as captured, because the shape is evidence
 | tool-after-rg, tool-after-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg`, the same session as tool-before-rg: `postToolUse` carries `toolCallId` and `PostToolUse` `tool_use_id`, the same id as that call's `preToolUse`, beside `toolResult` / `tool_result` |
 | tool-before-view, tool-after-view | **captured** 1.0.110 (2026-12-09), Windows, `surface-probe.mjs tools` case `call-ids`: the first of two `view` calls in one turn, its `preToolUse` and `postToolUse` both carrying `toolCallId: "call_hkn_first"`, the id the model gave it |
 | tool-before-rg, tool-before-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg` (`gpt-5.4`, completions, scripted call): `rg` replaces `grep` under GPT-5 ids with the same `{pattern, paths, output_mode}` input; PascalCase name `Grep`; `file.read`, no file view |
+| tool-before-watch-linux, tool-after-watch-linux, tool-before-pascal-watch-linux, tool-after-pascal-watch-linux | **captured** 1.0.123 (2026-12-09), Debian `node:24.23.0-bookworm` container as the drift job runs it, the session under `--network none`: the drift lane's own session (`drift-session-probe.mjs`, the driver's `rewrite` playback) with PascalCase entries beside its camelCase ones. The `bash` call's `preToolUse` and `postToolUse` carry `toolCallId`, and `PreToolUse` and `PostToolUse` `tool_use_id`, all `call_playback`, the playback model's id; `cwd` is the container's scratch. The camelCase pair is the Linux exchange the drift lane compares, beside its 1.0.101 shapes `tool-before-bash` and `tool-after-bash` |
 
 `tool.shell.dialect` is not in any payload. The decoder derives it from the
 runtime tool name (ADR-0029): `powershell` ran Windows PowerShell 5.1, `bash`
@@ -55,6 +56,12 @@ runtime tools, so its shape entry carries no dialect.
 
 The `permissionRequest` payload is the one camelCase shape with `toolInput`
 instead of `toolArgs`, and it omits the shell `description` sibling.
+
+The harness-watch drift lane compares a capture with every `*.input.json` in
+this directory (the adapter's `fixtureDir`) of the same variant, the event and
+tool name, whatever build it came from. A captured payload is clean when its
+shape matches any of them, so a newer build's shape joins the older one
+rather than replacing it.
 
 From 1.0.106 the tool payloads carry `toolCallId` (camelCase) or
 `tool_use_id` (PascalCase); 1.0.101's do not (`.capture/copilot/README.md`,

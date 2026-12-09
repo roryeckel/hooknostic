@@ -1,0 +1,80 @@
+// The drift lane's own Copilot session, in both spellings.
+//
+// usage, inside the drift job's phase-2 container (README, "The drift session
+// in both spellings"):
+//   node --experimental-strip-types .capture/copilot/drift-session-probe.mjs <scratch>
+//
+// Drives the session scripts/drive-capture-session.mjs drives for copilot (its
+// prepareScratch, the "rewrite" playback on openai-chat, and driveCopilot) and
+// adds a PascalCase tee entry beside its camelCase ones, so one session yields
+// both spellings of the payloads the lane compares. Writes the tees to
+// <scratch>/captured/ and, in surface-probe.mjs's readCaptured shape,
+// <scratch>/captured.json, which `surface-probe.mjs promote` reads once copied
+// to captured/surface/<build>/drift-session/.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scratchArg = process.argv[2];
+if (scratchArg === undefined) {
+  console.error("usage: drift-session-probe.mjs <scratch>");
+  process.exit(2);
+}
+const drive = await import(new URL("../../scripts/drive-capture-session.mjs", import.meta.url).href);
+const { startModelPlayback } = await import(
+  new URL("../../packages/cli/test/harness-playback.ts", import.meta.url).href
+);
+
+const scratch = drive.prepareScratch(fileURLToPath(new URL("../..", import.meta.url)), "copilot", scratchArg);
+const hooksPath = join(scratch, ".github", "hooks", "drift.json");
+const config = JSON.parse(readFileSync(hooksPath, "utf8"));
+const tee = (label) => ({
+  type: "command",
+  exec: "node",
+  args: [join(scratch, "capture-tee.mjs"), join(scratch, "captured"), label, "", "0"],
+  timeoutSec: 30,
+});
+for (const event of [
+  "SessionStart",
+  "SessionEnd",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PermissionRequest",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Stop",
+]) {
+  config.hooks[event] = [tee(`pascal-${event}`)];
+}
+writeFileSync(hooksPath, `${JSON.stringify(config, null, 2)}\n`);
+
+const server = await startModelPlayback("openai-chat", "rewrite");
+let result;
+try {
+  result = await drive.driveCopilot(scratch, { baseUrl: server.baseUrl, name: "hooknostic-playback", key: "playback" });
+} finally {
+  await server.close();
+}
+console.log(`harness exit ${result.code}`);
+if (result.code !== 0) {
+  console.log((result.stdout + result.stderr).slice(-1500));
+  process.exit(result.code);
+}
+
+const captured = join(scratch, "captured");
+const records = Object.fromEntries(
+  readdirSync(captured)
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => [
+      name.slice(0, -".jsonl".length),
+      readFileSync(join(captured, name), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const record = JSON.parse(line);
+          return { at: record.at, input: JSON.parse(record.input) };
+        }),
+    ]),
+);
+writeFileSync(join(scratch, "captured.json"), `${JSON.stringify(records, null, 2)}\n`);
+console.log(`labels: ${Object.keys(records).sort().join(", ")}`);

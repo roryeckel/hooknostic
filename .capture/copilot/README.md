@@ -130,6 +130,11 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
   touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
   (node-pty, an `@xterm/headless` screen sampled while hooks run; modes
   `progress` and `session-end`).
+- `drift-session-probe.mjs` — the harness-watch drift lane's own Copilot
+  session (the driver's `prepareScratch`, `rewrite` playback and
+  `driveCopilot`) with a PascalCase entry beside each camelCase one, run inside
+  the drift job's phase-2 container; it writes `captured.json` for `promote`
+  ([The drift session in both spellings](#the-drift-session-in-both-spellings-drift-session-probemjs)).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -505,6 +510,50 @@ Consequences:
   session as `tool-before-rg`) and `tool-before-view` and `tool-after-view`
   (1.0.110, the first call of `call-ids`) pin the payloads. The playback lane
   repeats this two-call drive on any build whose profile rates the field.
+
+### The drift session in both spellings (`drift-session-probe.mjs`)
+
+Question: what does the harness-watch drift lane see from Copilot on Linux
+now that tool events carry an id? The lane drives one session through
+`scripts/drive-capture-session.mjs copilot`: camelCase tees, and the `rewrite`
+playback, which makes one `bash` call. It compares each payload with every
+committed fixture of the same variant (event and tool name) in
+`fixtures/copilot/1.0`, the adapter's `fixtureDir`, whatever build the
+fixture came from.
+
+Procedure (2026-12-09, 1.0.123): the drift job's playback step as committed.
+It ran on Docker Desktop's Linux engine with the job's `node:24.23.0-bookworm`
+image, as the job's user, capabilities and mounts:
+- a workspace built in a Linux container from the branch
+  (`pnpm install --frozen-lockfile`, `pnpm run bundle`), mounted read-only;
+- phase 1, with network: `npm install --global --ignore-scripts
+  @github/copilot@1.0.123` into `/drift/prefix`, then
+  `prepare-offline-playback.mjs copilot --version 1.0.123 --check-online`;
+- phase 2, with `--network none`: `assert-no-network.mjs --offline`, then the
+  driver. For the fixtures it ran `drift-session-probe.mjs /drift/drift-session`
+  instead, which drives the same session with PascalCase entries added and
+  writes `captured.json`. That file was copied to
+  `captured/surface/1.0.123/drift-session/` for `surface-probe.mjs promote`.
+
+Results:
+- **Before**, against the fixtures then committed: drift (exit 4).
+  `preToolUse+bash` and `postToolUse+bash` each had `$.toolCallId` NEW.
+  `postToolUse+bash`'s `toolResult.textResultForLlm` also compared as a string
+  against `<volatile>` in `tool-after-bash`, whose command printed
+  `/usr/bin/bash`, a path-shaped value. sessionStart, userPromptSubmitted,
+  permissionRequest, agentStop and sessionEnd matched their 1.0.101 fixtures.
+- **The probe's session**: harness exit 0, both spellings of every event. The
+  `bash` call's `preToolUse` and `postToolUse` carried
+  `toolCallId: "call_playback"`, and `PreToolUse` and `PostToolUse`
+  `tool_use_id` the same, the playback model's id. `captured.json` SHA-256:
+  `d6059d23cea72fee15d0b45194c0d95e296a34e7d78f4cd5257b3856d2c211cb`.
+- **After** promoting `tool-before-watch-linux`, `tool-after-watch-linux` and
+  their PascalCase pair: clean (exit 0) on 1.0.123, the same seven payloads.
+
+Consequence: the four fixtures join `tool-before-bash` and `tool-after-bash`,
+which stay. They pin the `posix` dialect by effect and the reference build's
+shape. A Copilot record PR now needs the lane clean, and the Linux shell
+exchange is.
 
 ### Hook progress lines (`progress`, `surface-probe-pty.mjs progress`)
 

@@ -1020,6 +1020,11 @@ const PROMOTIONS = {
   // The first of two calls in one turn on 1.0.110, each with its own call id.
   "tool-before-view": { build: "1.0.110", from: "tools/call-ids", label: "camel-preToolUse", hint: "preToolUse" },
   "tool-after-view": { build: "1.0.110", from: "tools/call-ids", label: "camel-postToolUse", hint: "postToolUse" },
+  // The drift lane's own session on Linux (drift-session-probe.mjs), both spellings.
+  "tool-before-watch-linux": { build: "1.0.123", from: "drift-session", label: "preToolUse", hint: "preToolUse" },
+  "tool-after-watch-linux": { build: "1.0.123", from: "drift-session", label: "postToolUse", hint: "postToolUse" },
+  "tool-before-pascal-watch-linux": { build: "1.0.123", from: "drift-session", label: "pascal-PreToolUse" },
+  "tool-after-pascal-watch-linux": { build: "1.0.123", from: "drift-session", label: "pascal-PostToolUse" },
 };
 
 function promote(argv) {

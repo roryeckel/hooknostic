@@ -1,0 +1,16 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "547cf2ae-1ebd-4584-a82f-3916d78fc155",
+  "timestamp": "2026-12-09T18:23:40.063Z",
+  "cwd": "/drift/drift-session",
+  "tool_use_id": "call_playback",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "node -e \"require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')\"",
+    "description": "Playback probe command"
+  },
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "\n<shellId: 0 completed with exit code 0>"
+  }
+}

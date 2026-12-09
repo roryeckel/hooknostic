@@ -285,6 +285,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   },
   {
     version: "1.0.123",
+    date: "2026-12-09",
+    method: "captured",
+    artifact: FIXTURES,
+    what: "tool-before-watch-linux and tool-after-watch-linux, and their PascalCase pair: the harness-watch drift lane's own session in a Debian container under --network none (drift-session-probe.mjs), whose bash call's preToolUse and postToolUse carried toolCallId, and PreToolUse and PostToolUse tool_use_id, the model's call id on both. The lane's comparison drifted on the new toolCallId against the 1.0.101 bash fixtures and was clean with these beside them.",
+  },
+  {
+    version: "1.0.123",
     date: "2026-12-08",
     method: "live-probe",
     artifact: CAPTURE,
