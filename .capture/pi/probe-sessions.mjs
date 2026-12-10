@@ -48,13 +48,14 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 // and with a disposable home (isolated-pi.mjs). Neither module loads the
 // bundler: harness-playback.ts and the adapter load below, once the runner
 // knows its scratch folder.
-const { caseRoot, isolatedPiVersion, removeCaseRoot, scratchPiBinary } = await import("./isolated-pi.mjs");
+const { caseRoot, removeCaseRoot, scratchPiBinary } = await import("./isolated-pi.mjs");
 const {
   assertInside,
   checkoutState,
   childEnvironment,
   loadInFolder,
   parseSessionArguments,
+  piVersion,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
@@ -210,9 +211,16 @@ function cleanRevision() {
 const revision = writeEvidence ? cleanRevision() : undefined;
 
 mkdirSync(out, { recursive: true });
-// isolatedPiVersion runs `--version` in a case folder under --scratch, in
-// isolatedPiEnvironment (isolated-pi.mjs).
-const version = await isolatedPiVersion(runProcess, pi, baseEnv, scratch);
+// `--version` in its own case folder, in the environment a session gets
+// (piVersion): pi reads settings and runs install cleanup before it prints.
+const version = (() => {
+  const { root } = childRoot("version", "hkn-pi-sessions-version-");
+  try {
+    return piVersion(pi, { root, baseEnv });
+  } finally {
+    removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });
+  }
+})();
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const evidencePath = join(repo, ".capture/pi/stop-prevent-evidence", `${version}.json`);

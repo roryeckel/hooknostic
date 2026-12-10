@@ -18,24 +18,50 @@ import { isolatedPiEnvironment, scratchOption, within } from "./isolated-pi.mjs"
  * Node child (NODE_OPTIONS --require/--import, NODE_PATH, NODE_REPL_EXTERNAL_
  * MODULE), change what it trusts (NODE_EXTRA_CA_CERTS) or write outside scratch
  * (NODE_COMPILE_CACHE, NODE_V8_COVERAGE). No child needs one: pi runs offline
- * against loopback HTTP, and git and esbuild are not Node. PI_* goes in
+ * against loopback HTTP, and git and esbuild are not Node. Also proxies, in
+ * both spellings on POSIX, where `http_proxy` and `HTTP_PROXY` are two
+ * variables and clients read both: an inherited one can send loopback
+ * traffic elsewhere. And the XDG base directories, which the defaults below
+ * set inside the case folder: git reads `$XDG_CONFIG_HOME/git/ignore`,
+ * `attributes` and `config` whatever GIT_CONFIG_GLOBAL says. PI_* goes in
  * isolatedPiEnvironment.
  */
-const RUNNER_FAMILIES = [/^HKN_/, /^HOOKNOSTIC_/, /^GIT_/, /^NODE_/];
+const RUNNER_FAMILIES = [
+  /^HKN_/,
+  /^HOOKNOSTIC_/,
+  /^GIT_/,
+  /^NODE_/,
+  /^(?:HTTPS?|ALL|NO|FTP)_PROXY$/i,
+  /^XDG_/,
+];
 
 /**
- * What every session sets besides isolatedPiEnvironment's home: AppData in the
- * case folder (on Windows, google-auth-library looks for application default
- * credentials under %APPDATA%\gcloud, which the scratch home does not move),
- * and no instance-metadata lookups (AWS SDK v3's IMDS provider and
- * gcp-metadata), which no home can hide.
+ * What every session, and every other child, sets besides
+ * isolatedPiEnvironment's home:
+ * - AppData in the case folder: on Windows, google-auth-library looks for
+ *   application default credentials under %APPDATA%\gcloud, which the scratch
+ *   home does not move.
+ * - The XDG base directories in the case folder (git's ignore, attributes and
+ *   config files among what they hold).
+ * - No instance-metadata lookups (AWS SDK v3's IMDS provider and
+ *   gcp-metadata), which no home can hide.
+ * - NODE_V8_COVERAGE empty. Removing it is not enough: when a child's `env`
+ *   has no own key of exactly that name, child_process copies the parent's
+ *   value back in at spawn (lib/child_process.js, copyProcessEnvToEnv, in
+ *   Node 22.22.2, 24.23.0 and 26.0.0). An own empty key stops the copy, and
+ *   Node writes coverage only for a non-empty directory.
  */
 function sessionDefaults(root) {
   return {
     APPDATA: resolve(root, "AppData", "Roaming"),
     LOCALAPPDATA: resolve(root, "AppData", "Local"),
+    XDG_CONFIG_HOME: resolve(root, "xdg", "config"),
+    XDG_DATA_HOME: resolve(root, "xdg", "data"),
+    XDG_STATE_HOME: resolve(root, "xdg", "state"),
+    XDG_CACHE_HOME: resolve(root, "xdg", "cache"),
     AWS_EC2_METADATA_DISABLED: "true",
     METADATA_SERVER_DETECTION: "none",
+    NODE_V8_COVERAGE: "",
   };
 }
 
@@ -114,6 +140,10 @@ const LOCATIONS = [
   "GIT_INDEX_FILE",
   "APPDATA",
   "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
 ];
 
 /** `path` made comparable: the nearest existing ancestor's real path, case folded on Windows. */
@@ -353,16 +383,41 @@ export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
 }
 
 /**
- * Runs `fn` with `process.env` replaced by `env`, for children a library
- * starts with the process environment (esbuild's service, started by the
- * generated extension's build).
+ * Runs `fn` with this process's environment set to `env`, for children a
+ * library starts without an `env` of its own (esbuild's service, started by the
+ * generated extension's build), then puts the environment back.
+ *
+ * It changes the real environment, not just the `process.env` object: from
+ * Node 24.23.0, a child spawned without `env` gets the process's environment
+ * block (getEnvPairs() in lib/child_process.js), so replacing the object would
+ * not reach it, as it did through Node 24.20.0. Assigning and deleting
+ * `process.env` keys changes the block on every version.
  */
 export async function withProcessEnvironment(env, fn) {
-  const saved = process.env;
-  process.env = { ...env };
+  const saved = { ...process.env };
+  const replace = (next) => {
+    for (const name of Object.keys(process.env)) delete process.env[name];
+    for (const [name, value] of Object.entries(next)) if (value !== undefined) process.env[name] = value;
+  };
+  replace(env);
   try {
     return await fn();
   } finally {
-    process.env = saved;
+    replace(saved);
   }
+}
+
+/**
+ * `pi --version` for a scratch build `pi` ({ command, args }), in `root` and
+ * in the environment a session gets ({@link sessionEnvironment}: scratch
+ * home, AppData and XDG folders, no instance metadata, no secrets, no
+ * inherited NODE_*, proxy or capture names). Before it prints, pi reads
+ * settings and runs install cleanup, so it is a session's child like any
+ * other. isolated-pi.mjs's isolatedPiVersion, which other probes share, is
+ * left as it is.
+ */
+export function piVersion(pi, { root, baseEnv, platform = process.platform, exec = execFileSync }) {
+  const env = sessionEnvironment(baseEnv, root, {}, { platform });
+  assertInside(root, env, [root], { platform });
+  return String(exec(pi.command, [...pi.args, "--version"], { cwd: root, env, encoding: "utf8", timeout: 30000 })).trim();
 }

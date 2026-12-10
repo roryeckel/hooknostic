@@ -34,6 +34,7 @@ import {
   childEnvironment,
   loadInFolder,
   parseSessionArguments,
+  piVersion,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
@@ -518,12 +519,16 @@ describe("Node's own variables", () => {
 
   it("reach no child of the runner, in any Windows spelling", () => {
     const inherited = Object.fromEntries(NODE_NAMES.map((name) => [mixed(name), "/inherited"]));
+    const base = runnerBaseEnvironment(inherited, { platform: "win32" });
+    expect(Object.keys(base).filter((name) => /^NODE_/i.test(name))).toEqual([]);
+    // A child's only NODE_* name is NODE_V8_COVERAGE, empty, set so that Node
+    // copies no parent value in.
     for (const env of [
-      runnerBaseEnvironment(inherited, { platform: "win32" }),
       sessionEnvironment(inherited, "/scratch/case", {}, { platform: "win32" }),
       childEnvironment(inherited, "/scratch/case", { platform: "win32" }),
     ]) {
-      expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual([]);
+      expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual(["NODE_V8_COVERAGE"]);
+      expect(env.NODE_V8_COVERAGE).toBe("");
     }
   });
 
@@ -627,5 +632,154 @@ describe("credential selectors", () => {
       "OPENROUTER_API_KEY",
       "HARNESS_LLM_API_KEY",
     ]);
+  });
+});
+
+describe("piVersion", () => {
+  it("runs pi --version in the environment a session gets: scratch AppData and XDG, no instance metadata", () => {
+    const root = tempDir("hkn-pi-version-test-");
+    const fake = join(tempDir("hkn-pi-version-bin-"), "fake-pi.cjs");
+    const record = join(root, "seen.json");
+    writeFileSync(
+      fake,
+      `const pick = (name) => Object.entries(process.env).find(([key]) => key.toUpperCase() === name)?.[1] ?? null;
+require("node:fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify({ cwd: process.cwd(), APPDATA: pick("APPDATA"), LOCALAPPDATA: pick("LOCALAPPDATA"), XDG_CONFIG_HOME: pick("XDG_CONFIG_HOME"), AWS_EC2_METADATA_DISABLED: pick("AWS_EC2_METADATA_DISABLED"), METADATA_SERVER_DETECTION: pick("METADATA_SERVER_DETECTION") }));
+process.stdout.write(process.argv.includes("--version") ? "9.9.9\\n" : "");`,
+    );
+    const inherited = { ...process.env, APPDATA: "C:/real/AppData/Roaming", LOCALAPPDATA: "C:/real/AppData/Local" };
+    const version = piVersion({ command: process.execPath, args: [fake] }, { root, baseEnv: inherited });
+    expect(version).toBe("9.9.9");
+    const seen = JSON.parse(readFileSync(record, "utf8"));
+    expect(realpathSync.native(seen.cwd)).toBe(realpathSync.native(root));
+    for (const name of ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"]) {
+      expect(resolve(seen[name]).startsWith(resolve(root)), name).toBe(true);
+    }
+    expect(seen).toMatchObject({ AWS_EC2_METADATA_DISABLED: "true", METADATA_SERVER_DETECTION: "none" });
+  });
+});
+
+describe("proxies", () => {
+  it("reach no child under POSIX rules, in either spelling", () => {
+    const names = ["http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy"];
+    const inherited = {
+      PATH: "/bin",
+      PROXY_PAC_NOTE: "kept",
+      ...Object.fromEntries(
+        names.flatMap((name) => [
+          [name, "http://proxy.example"],
+          [name.toUpperCase(), "http://proxy.example"],
+        ]),
+      ),
+    };
+    for (const env of [
+      runnerBaseEnvironment(inherited, { platform: "linux" }),
+      sessionEnvironment(inherited, "/scratch/case", {}, { platform: "linux" }),
+      childEnvironment(inherited, "/scratch/case", { platform: "linux" }),
+    ]) {
+      expect(Object.keys(env).filter((name) => /_proxy$/i.test(name))).toEqual([]);
+      expect(env.PROXY_PAC_NOTE).toBe("kept");
+    }
+  });
+});
+
+describe("NODE_V8_COVERAGE", () => {
+  it("is set empty for every child, so Node does not copy the parent's value back in", () => {
+    const env = sessionEnvironment(
+      { Node_V8_Coverage: "/inherited/coverage" },
+      "/scratch/case",
+      {},
+      { platform: "win32" },
+    );
+    expect(Object.keys(env).filter((name) => name.toUpperCase() === "NODE_V8_COVERAGE")).toEqual(["NODE_V8_COVERAGE"]);
+    expect(env.NODE_V8_COVERAGE).toBe("");
+  });
+
+  it("writes no coverage from a real child of a parent that has it set", () => {
+    const dir = tempDir("hkn-pi-coverage-test-");
+    const coverage = join(dir, "coverage");
+    mkdirSync(coverage);
+    const child = join(dir, "child.cjs");
+    writeFileSync(
+      child,
+      `process.stdout.write(JSON.stringify({ pid: process.pid, coverage: process.env.NODE_V8_COVERAGE ?? null }));`,
+    );
+    // The parent builds the child's environment as the runner does, from its own.
+    const parent = join(dir, "parent.mjs");
+    const runner = new URL("../.capture/pi/probe-sessions-runner.mjs", import.meta.url).href;
+    writeFileSync(
+      parent,
+      `import { spawnSync } from "node:child_process";
+const { sessionEnvironment } = await import(${JSON.stringify(runner)});
+const env = sessionEnvironment(process.env, ${JSON.stringify(join(dir, "case"))}, {});
+const run = spawnSync(process.execPath, [${JSON.stringify(child)}], { env, encoding: "utf8" });
+process.stdout.write(run.stdout);`,
+    );
+    const run = spawnSync(process.execPath, [parent], {
+      env: { ...process.env, NODE_V8_COVERAGE: coverage },
+      encoding: "utf8",
+    });
+    expect(run.status, run.stderr).toBe(0);
+    const seen = JSON.parse(run.stdout);
+    expect(seen.coverage ?? "").toBe("");
+    // The parent writes its own coverage file; the child writes none.
+    expect(readdirSync(coverage).filter((file) => file.includes(`-${seen.pid}-`))).toEqual([]);
+  });
+});
+
+describe("XDG base directories", () => {
+  it("move into the case folder, and no inherited XDG name survives, in any Windows spelling", () => {
+    const inherited = {
+      Xdg_Config_Home: "/real/.config",
+      XDG_CONFIG_DIRS: "/etc/xdg",
+      Xdg_Data_Dirs: "/usr/share",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+    };
+    const env = sessionEnvironment(inherited, "/scratch/case", {}, { platform: "win32" });
+    expect(
+      Object.keys(env)
+        .filter((name) => /^XDG_/i.test(name))
+        .sort(),
+    ).toEqual(["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]);
+    expect(env.XDG_CONFIG_HOME).toBe(resolve("/scratch/case", "xdg", "config"));
+  });
+
+  it("keep an inherited git/ignore from hiding an untracked source from the evidence check", () => {
+    const repo = tempDir("hkn-pi-xdg-repo-");
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitattributes"), "* text=auto eol=lf\n");
+    mkdirSync(join(repo, "packages", "a", "src"), { recursive: true });
+    writeFileSync(join(repo, "packages", "a", "src", "tracked.ts"), "export {};\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "c");
+    writeFileSync(join(repo, "packages", "a", "src", "hidden.ts"), "export {};\n");
+    // An inherited XDG_CONFIG_HOME whose git/ignore hides it.
+    const xdg = tempDir("hkn-pi-xdg-home-");
+    mkdirSync(join(xdg, "git"));
+    writeFileSync(join(xdg, "git", "ignore"), "packages/a/src/hidden.ts\n");
+    const name = process.platform === "win32" ? "Xdg_Config_Home" : "XDG_CONFIG_HOME";
+    const state = checkoutState(repo, [":(glob)packages/*/src/**"], {
+      root: tempDir("hkn-pi-xdg-root-"),
+      baseEnv: { ...process.env, [name]: xdg },
+    });
+    expect(state.differing).toEqual(["?? packages/a/src/hidden.ts"]);
+  });
+});
+
+describe("withProcessEnvironment changes the real environment", () => {
+  it("keeps the process.env object, so a child spawned from the environment block sees the change too", async () => {
+    const saved = process.env;
+    const home = tempDir("hkn-pi-env-block-test-");
+    let inside;
+    await withProcessEnvironment(childEnvironment(process.env, home), () => {
+      inside = process.env;
+    });
+    // Replacing the object would not reach Node 24.23's getEnvPairs() path.
+    expect(inside).toBe(saved);
+    expect(process.env).toBe(saved);
   });
 });

@@ -311,7 +311,30 @@ re-run:
   `%APPDATA%\gcloud`. Instance metadata cannot be hidden by a home, so every
   session sets `AWS_EC2_METADATA_DISABLED=true` and
   `METADATA_SERVER_DETECTION=none`. The sessions select only the loopback
-  provider, so these chains are not expected to run. esbuild fixes its service's folder when it loads
+  provider, so these chains are not expected to run.
+- `pi --version` gets the same environment as a session (`piVersion`), in a
+  case folder of its own. `isolated-pi.mjs`'s `isolatedPiVersion`, which other
+  probes use, is unchanged.
+- Proxy variables (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`,
+  `ftp_proxy`, in both spellings on POSIX) and every inherited `XDG_*` name
+  are removed. Each child gets `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_STATE_HOME` and `XDG_CACHE_HOME` in its case folder: git reads
+  `$XDG_CONFIG_HOME/git/ignore`, `attributes` and `config` whatever
+  `GIT_CONFIG_GLOBAL` says.
+- `NODE_V8_COVERAGE` is set empty, not only removed. When a child's
+  environment has no key of exactly that name, Node copies the parent's value
+  back in at spawn (`lib/child_process.js`, `copyProcessEnvToEnv`, in 22.22.2,
+  24.23.0 and 26.0.0). Node writes no coverage for an empty value.
+- The bundler's environment is swapped into the process's real environment
+  for the build, then restored: from Node 24.23.0 a child spawned without
+  `env` gets the process's environment block, which replacing the
+  `process.env` object does not change.
+- The scratch-root check's `npm prefix -g` is shared by every probe that calls
+  `scratchRoot()`, so they all now run it without secrets, credential
+  selectors, or `NODE_*` names, and with `NODE_V8_COVERAGE` empty. npm keeps
+  its own configuration, proxies included. `npm prefix -g` makes no network
+  call, and on Windows it printed the same prefix with and without those
+  names. `scripts/pi-isolated-environment.test.mjs` pins what it removes. esbuild fixes its service's folder when it loads
   (0.28.2 `lib/main.js`, `defaultWD = process.cwd()`), so the runner loads the
   bundler from the template's scratch folder.
 - The location check resolves real paths (junctions, symlinks, 8.3 names)

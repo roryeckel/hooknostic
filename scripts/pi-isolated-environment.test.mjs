@@ -173,6 +173,30 @@ describe("npm prefix -g", () => {
       USERPROFILE: "/real/profile",
       npm_config_prefix: "/real/npm-prefix",
       npm_config_userconfig: "/real/profile/.npmrc",
+      NODE_V8_COVERAGE: "",
+    });
+  });
+
+  // Shared by every probe that calls scratchRoot(): what the call removes, and
+  // what npm keeps to find the real prefix.
+  it("removes selectors and NODE_* for every caller, and keeps npm's proxies and configuration", () => {
+    const env = npmPrefixEnvironment(
+      {
+        ...inherited,
+        Aws_Profile: "someone",
+        Aws_Config_File: "/real/.aws/config",
+        Node_Extra_Ca_Certs: "/real/ca.pem",
+        Node_V8_Coverage: "/real/coverage",
+        HTTPS_PROXY: "http://proxy.example:8080",
+        npm_config_proxy: "http://proxy.example:8080",
+      },
+      { platform: "win32" },
+    );
+    expect(Object.keys(env).filter((name) => /^(AWS_|NODE_)/i.test(name))).toEqual(["NODE_V8_COVERAGE"]);
+    expect(env.NODE_V8_COVERAGE).toBe("");
+    expect(env).toMatchObject({
+      HTTPS_PROXY: "http://proxy.example:8080",
+      npm_config_proxy: "http://proxy.example:8080",
     });
   });
 
@@ -187,7 +211,7 @@ describe("npm prefix -g", () => {
       },
       { platform: "win32" },
     );
-    expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual([]);
+    expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual(["NODE_V8_COVERAGE"]);
     expect(env.npm_config_prefix).toBe("/real/npm-prefix");
   });
 
