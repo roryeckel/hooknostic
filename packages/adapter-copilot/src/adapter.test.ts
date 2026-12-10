@@ -1,10 +1,17 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { describeAdapterContract, loadFixtureFrom } from "@hooknostic/testkit";
+import {
+  batchFile,
+  batchWord,
+  describeAdapterContract,
+  loadFixtureFrom,
+  shellWord,
+  stubCommandLookupIn,
+} from "@hooknostic/testkit";
 
 import { copilotHarness } from "./harness.js";
 import { copilotAdapter } from "./index.js";
@@ -40,13 +47,20 @@ describe("Copilot detection", () => {
         'console.log(process.argv.includes("--no-auto-update") ? "GitHub Copilot CLI 1.0.101." : "GitHub Copilot CLI 1.0.102.");\n',
       );
       if (process.platform === "win32") {
-        await writeFile(join(dir, "copilot.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
+        await writeFile(join(dir, "copilot.cmd"), batchFile(`@${batchWord(process.execPath)} ${batchWord(script)} %*`));
       } else {
-        await writeFile(join(dir, "copilot"), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, {
-          mode: 0o755,
-        });
+        await writeFile(
+          join(dir, "copilot"),
+          `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(script)} "$@"\n`,
+          {
+            mode: 0o755,
+          },
+        );
       }
-      vi.stubEnv("PATH", `${dir}${delimiter}${process.env["PATH"] ?? ""}`);
+      // Its stand-in alone: prepended to the host's PATH, a lookup that skips
+      // it (a PATHEXT without .CMD, a copilot in the working directory) runs
+      // the installed Copilot instead.
+      stubCommandLookupIn(dir);
       const detection = await copilotAdapter().detect!();
       expect(detection).toMatchObject({ installed: true, version: "1.0.101" });
     } finally {

@@ -1,6 +1,6 @@
 ---
 name: harness-capture
-description: Capture real harness behavior before implementing against it. Use when adding or changing any claim about a harness (Claude Code, Codex, OpenCode, Pi, GitHub Copilot CLI, or any other) — hook payload fields, tool argument shapes (ShellShapes, FileShapes, toolmap, tool.shell, tool.file), which tools a harness advertises, whether a wire channel (updatedInput, systemMessage) is honoured, which interpreter or shell dialect a shell tool runs (.capture/shell-dialects), whether a harness loads another harness's files (`.claude/settings.json`, `.claude/skills`, `.mcp.json`) — or when adding fixtures under fixtures/<harness>/, editing a provenance README, working in .capture/ (including .capture/file-tools), or verifying an adapter claim live.
+description: Capture real harness behavior before implementing against it. Use when adding or changing any claim about a harness (Claude Code, Codex, OpenCode, Pi, GitHub Copilot CLI, or any other) — hook payload fields, tool argument shapes (ShellShapes, FileShapes, toolmap, tool.shell, tool.file), which tools a harness advertises, whether a wire channel (updatedInput, systemMessage) is honoured, which interpreter or shell dialect a shell tool runs (.capture/shell-dialects), whether a harness loads another harness's files (`.claude/settings.json`, `.claude/skills`, `.mcp.json`) — or when adding fixtures under fixtures/<harness>/, editing a provenance README, working in .capture/ (including .capture/file-tools), writing or changing a capture runner, tee, or drive script (--scratch, HKN_CAPTURE_DIR, driveEnvironment, .capture/README.md), or verifying an adapter claim live.
 ---
 
 # Harness capture
@@ -23,6 +23,17 @@ guard that compiled clean and silently allowed a whole harness's shell calls.
 Upgrading a claim's provenance (doc-derived → captured) is always worth a
 commit. Downgrading one honestly (a "capture" that turns out constructed) is
 worth more.
+
+## Shared conventions
+
+Write capture runners and tees to the conventions in `.capture/README.md`,
+whatever harness they drive. Don't copy a neighbour's one-off. A runner's
+`--scratch <dir>` names the folder the harness runs in. `HKN_CAPTURE_DIR` names
+the folder a tee writes its records to:
+- A tee with no runner reads it, with its own default.
+- A runner that owns its run decides it for its tee, replacing any inherited
+  value: it sets the variable, or clears it with the drift driver's
+  `driveEnvironment()`.
 
 ## Per-harness recipes
 
