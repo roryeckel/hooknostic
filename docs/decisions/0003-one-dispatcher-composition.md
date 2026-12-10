@@ -113,7 +113,7 @@ Consequences:
   `structuredClone`, which keeps `-0` but not a null prototype; it is unchanged here.
 - `copyJsonValue` is a new SDK export, beside `findNonJsonPath` and `isJsonValue`.
 
-## Note — 2026-12-10: an object with an internal slot is not a JSON value
+## Note â€” 2026-12-10: an object with an internal slot is not a JSON value
 
 The 2026-12-09 amendment's walk judged an object by its own keys, its prototype and its
 own descriptors. An object whose meaning lives in an internal slot (a typed array, a
