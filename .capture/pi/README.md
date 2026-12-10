@@ -594,7 +594,7 @@ Reproduce from the repository root after `pnpm run bundle`, with
 naming a scratch build:
 
 ```sh
-node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs --phase <phase> [--revision <rev>] [case...]
+node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs --phase <phase> [--revision <rev>] [case...] [--scratch <dir>]
 ```
 
 The probe refuses to run unless the extension's sources in the working tree
@@ -603,6 +603,18 @@ revision's `packages/*/src` files (removing files it lacks), bundle, and pass
 `--revision`. A run of every case writes a redacted summary to
 `abort-prevent-evidence/<phase>-<rev>/<version>.json` and will not replace
 one. A run of named cases only prints its records.
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). The version check, the extension build
+and each case then run in a new subdirectory of their own there, which the
+probe leaves in place. Without it, each runs in a temporary directory that is
+removed afterwards. The probe also now sets every variable it gives pi
+(`HKN_CAPTURE_DIR`, `HKN_PI_PROBE`, `HKN_OBSERVE_FILE`, `HKN_HOLDS` and the
+`HOOKNOSTIC_PLAYBACK_*` settings) through `isolatedPiEnvironment`, which
+first removes every inherited spelling of each, where it used to spread the
+environment and set them after it. Both changes came after the runs above,
+which ran without the option and with the earlier environment. They were not
+repeated.
 
 ## Settle delivery and held continuations (0.84.4, 1.3.0, 1.8.0, Windows, 2026-12-09)
 
@@ -669,11 +681,21 @@ Reproduce from the repository root after `pnpm run bundle`, with the
 scratch-build variables above:
 
 ```sh
-node --experimental-strip-types .capture/pi/probe-settle-delivery.mjs [case...]
+node --experimental-strip-types .capture/pi/probe-settle-delivery.mjs [case...] [--scratch <dir>]
 ```
 
 A run of every case writes `settle-delivery-evidence/<version>.json` and will
 not replace one. A run of named cases only prints.
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). The version check and each case then
+run in a new subdirectory of their own there, which the probe leaves in
+place. Without it, each runs in a temporary directory that is removed
+afterwards. The probe also now sets `HKN_LOG`, `HKN_MODE` and `HKN_HOLDS`
+through `isolatedPiEnvironment`, which first removes every inherited spelling
+of each, where it used to spread the environment and set them after it. Both
+changes came after the runs above, which ran without the option and with the
+earlier environment. They were not repeated.
 
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 

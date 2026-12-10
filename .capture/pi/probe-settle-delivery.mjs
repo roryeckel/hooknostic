@@ -37,14 +37,15 @@
 //
 // After `pnpm run bundle`, with HKN_PI_SCRATCH_ROOT and HKN_PI_BINARY naming a
 // scratch install (isolated-pi.mjs) and HKN_PI_EXPECTED_VERSION:
-//   node --experimental-strip-types .capture/pi/probe-settle-delivery.mjs [case...]
+//   node --experimental-strip-types .capture/pi/probe-settle-delivery.mjs [case...] [--scratch <dir>]
 // A run of every case writes a redacted summary to
 // .capture/pi/settle-delivery-evidence/<version>.json, refusing to replace
-// one; a run of named cases only prints.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// one; a run of named cases only prints. `--scratch <dir>` (.capture/README.md)
+// runs the version check and each case in a new subdirectory of it, left in
+// place; without it, each runs in a temporary directory removed afterwards.
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { register } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -53,12 +54,13 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, spawnIntact, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
-const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("./isolated-pi.mjs");
+const { caseRoot, isolatedPiEnvironment, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary } =
+  await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 
-const named = process.argv.slice(2);
+const { scratch, rest: named } = scratchOption(process.argv.slice(2));
 const pi = scratchPiBinary();
-const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials(), scratch);
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const evidence =
@@ -260,7 +262,7 @@ function sessionMessages(root) {
 
 async function run(mode) {
   const model = await startModel(mode === "none-fail" ? 1 : -1);
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-settle-"));
+  const root = caseRoot(scratch, "hkn-pi-settle-", mode);
   const project = join(root, "project");
   for (const path of [project, join(project, ".git"), join(root, "agent")]) mkdirSync(path, { recursive: true });
   // Delivery cases: extensions in load order, and the settles the holding one holds.
@@ -295,12 +297,11 @@ async function run(mode) {
     ],
     {
       cwd: project,
-      env: {
-        ...isolatedPiEnvironment(withoutCredentials(), root),
-        HKN_LOG: log,
-        HKN_MODE: mode,
-        HKN_HOLDS: delivery?.holds ?? "",
-      },
+      // Every name the probe sets goes through `set`, so no inherited
+      // spelling of it sits beside the probe's value (.capture/README.md).
+      env: isolatedPiEnvironment(withoutCredentials(), root, {
+        set: { HKN_LOG: log, HKN_MODE: mode, HKN_HOLDS: delivery?.holds ?? "" },
+      }),
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
@@ -368,7 +369,7 @@ async function run(mode) {
     child.stdin.end();
     await until(() => closed, "rpc exit", 5000).catch(() => child.kill());
     await model.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });
   }
 }
 

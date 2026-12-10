@@ -34,7 +34,10 @@
 // naming a scratch install (isolated-pi.mjs) and HKN_PI_EXPECTED_VERSION when it
 // is not the reference build:
 //   node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs \
-//     --phase <before|reviewed|after> [--revision <rev>] [case...]
+//     --phase <before|reviewed|after> [--revision <rev>] [case...] [--scratch <dir>]
+// `--scratch <dir>` (.capture/README.md) runs the version check, the
+// extension build and each case in a new subdirectory of it, left in place;
+// without it, each runs in a temporary directory removed afterwards.
 // The probe refuses to run unless the extension's sources in the working tree
 // equal <rev> (default HEAD). A run of every case writes one redacted summary to
 // .capture/pi/abort-prevent-evidence/<phase>-<rev>/<version>.json and refuses to
@@ -45,7 +48,7 @@
 // HOOKNOSTIC_PLAYBACK_VERSION, and writes every record to <file>.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire, register } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -59,10 +62,11 @@ const { buildPlaybackArtifact, runProcess, spawnIntact, writePiProviderExtension
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piAdapter } = await import("../../packages/adapter-pi/src/index.ts");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
-const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("./isolated-pi.mjs");
+const { caseRoot, isolatedPiEnvironment, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary } =
+  await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 
-const argv = process.argv.slice(2);
+const { scratch, rest: argv } = scratchOption(process.argv.slice(2));
 const VALUED = new Set(["--output", "--phase", "--revision"]);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const named = argv.filter((value, index) => !value.startsWith("--") && !VALUED.has(argv[index - 1]));
@@ -90,7 +94,7 @@ const revision = playback ? undefined : checkedRevision(option("--revision") ?? 
 // Playback drives the lane's own pi, as probe-completion does; a capture
 // drives only a scratch build (isolated-pi.mjs).
 const pi = playback ? { command: process.env.HKN_PI_BINARY ?? "pi", args: [] } : scratchPiBinary();
-const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials(), scratch);
 const expected =
   (playback ? process.env.HOOKNOSTIC_PLAYBACK_VERSION : process.env.HKN_PI_EXPECTED_VERSION) ??
   piHarness.referenceVersion;
@@ -277,7 +281,7 @@ function extensionDigest(project) {
  * The generated extension, built once per run: every case copies it, and the
  * digest each case records shows they ran the same files.
  */
-const templateRoot = mkdtempSync(join(tmpdir(), "hkn-pi-abort-template-"));
+const templateRoot = caseRoot(scratch, "hkn-pi-abort-template-", "template");
 const template = await buildPlaybackArtifact(piAdapter(), join(templateRoot, "project"));
 
 /**
@@ -304,8 +308,8 @@ export default function (pi) {
 `;
 
 /** A project holding the generated extension, the provider, the tee, the observer and the wait tool. */
-async function workspace(model, { settings = {}, effects = ["prevent-stop-once"], holds } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-abort-"));
+async function workspace(label, model, { settings = {}, effects = ["prevent-stop-once"], holds } = {}) {
+  const root = caseRoot(scratch, "hkn-pi-abort-", label);
   const project = join(root, "project");
   cpSync(template.artifactDir, project, { recursive: true });
   const build = { tracePath: join(project, "hook-trace.jsonl") };
@@ -322,16 +326,20 @@ async function workspace(model, { settings = {}, effects = ["prevent-stop-once"]
   writeFileSync(join(project, "wait-tool.js"), waitToolExtension);
   writeFileSync(join(project, "observer.js"), observerExtension);
   const provider = await writePiProviderExtension(project, model.baseUrl);
-  const env = {
-    ...isolatedPiEnvironment(withoutCredentials(), root),
-    HKN_CAPTURE_DIR: capture,
-    HKN_PI_PROBE: "tee",
-    HKN_OBSERVE_FILE: join(root, "observed.jsonl"),
-    HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
-    HOOKNOSTIC_PLAYBACK_EFFECTS: effects.join(","),
-    HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS: String(STOP_DELAY_MS),
-    HKN_HOLDS: holds ?? "",
-  };
+  // The tee's folder and mode and every other name the probe sets go through
+  // `set`, so no inherited spelling of one sits beside the probe's value
+  // (.capture/README.md).
+  const env = isolatedPiEnvironment(withoutCredentials(), root, {
+    set: {
+      HKN_CAPTURE_DIR: capture,
+      HKN_PI_PROBE: "tee",
+      HKN_OBSERVE_FILE: join(root, "observed.jsonl"),
+      HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
+      HOOKNOSTIC_PLAYBACK_EFFECTS: effects.join(","),
+      HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS: String(STOP_DELAY_MS),
+      HKN_HOLDS: holds ?? "",
+    },
+  });
   const args = ["--provider", "hooknostic-playback", "--model", "hooknostic-playback", "-e", provider];
   for (const extension of ["capture.ts", "observer.js", "wait-tool.js"]) args.push("-e", join(project, extension));
   args.push("--no-skills", "--approve");
@@ -480,7 +488,7 @@ function rpc(ws) {
  */
 async function rpcCase(label, { plan, settings, effects, holds, during } = {}) {
   const model = await startModel(plan);
-  const ws = await workspace(model, { settings, effects, holds });
+  const ws = await workspace(label, model, { settings, effects, holds });
   const client = rpc(ws);
   try {
     await client.command("prompt", { message: "Reply once." });
@@ -507,7 +515,7 @@ async function rpcCase(label, { plan, settings, effects, holds, during } = {}) {
   } finally {
     await client.stop();
     await model.close();
-    rmSync(ws.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeCaseRoot(scratch, ws.root, { maxRetries: 10, retryDelay: 200 });
   }
 }
 
@@ -624,7 +632,7 @@ const CASES = {
     if (playback) return undefined;
     const pty = createRequire(join(repo, "packages/cli/package.json"))("node-pty");
     const model = await startModel(["hold"]);
-    const ws = await workspace(model);
+    const ws = await workspace("tui-esc", model);
     const child = pty.spawn(pi.command, [...pi.args, ...ws.args], {
       name: "xterm-256color",
       cols: 120,
@@ -652,7 +660,7 @@ const CASES = {
       await model.close();
       await delay(500);
       try {
-        rmSync(ws.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+        removeCaseRoot(scratch, ws.root, { maxRetries: 20, retryDelay: 250 });
       } catch (error) {
         console.warn(`Left ${ws.root}: ${error.code}`);
       }
@@ -678,7 +686,7 @@ const worker = async () => {
 try {
   await Promise.all(Array.from({ length: playback ? 3 : 1 }, worker));
 } finally {
-  rmSync(templateRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  removeCaseRoot(scratch, templateRoot, { maxRetries: 10, retryDelay: 200 });
 }
 const ordered = Object.fromEntries(selected.filter(([label]) => label in records).map(([label]) => [label, records[label]]));
 const digests = new Set(Object.values(ordered).map((record) => record.extensionSha256));
