@@ -47,6 +47,34 @@ each child starts, the drive checks that:
 - the child has a working folder inside the scratch folder. `codex --version`,
   the `where`/`which` lookup and `git init` each get one of their own.
 
+`runner.mjs` also removes inherited families, in every spelling on Windows,
+before it sets the case's own values:
+
+- `GIT_*`, then sets `GIT_CONFIG_NOSYSTEM=1` and an empty `GIT_CONFIG_GLOBAL`
+  file in the case folder;
+- `NODE_*`, then sets `NODE_V8_COVERAGE` to the empty string. Node copies a
+  parent's value into a child whose environment lacks that exact key, and an
+  empty value turns coverage off;
+- the proxy variables, in any letter case on every platform;
+- the cloud credential selectors and the provider settings Codex's binary
+  names: `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_*`,
+  `CLOUDSDK_*`, `AZURE_*` and `OTEL_*`;
+- every `XDG_*` name, then points the four XDG base folders into the case
+  folder.
+
+Before each launch it requires the values it sets, and refuses an environment
+holding anything from those families or a credential.
+
+**The Windows limit.** On Windows, Codex reads `~/.agents/skills` from the real
+profile folder, whatever `HOME` and `USERPROFILE` say, so the isolation does
+not cover it. The 2026-12-10 `precompact-*` runs show this. The real profile's
+`.agents\skills` existed and held skills: two skill folders and 13 files, the
+same before and after the run. Every one of the 14 arms' model requests carried
+a skills section naming them. Nothing under that folder changed. This limits
+the isolation without invalidating the controlled result: every arm read the
+same skills, and the arms differ only in the PreCompact hook and its
+`onFailure`.
+
 The
 project has a `.codex/hooks.json` of teeing hooks, and the scenario runs one
 `codex exec` with `--dangerously-bypass-hook-trust`. Every hook logs its label

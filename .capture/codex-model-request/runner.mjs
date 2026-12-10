@@ -3,7 +3,7 @@
 // the environment they start Codex in, and their --scratch option
 // (.capture/README.md). Plain JavaScript with no side effects, so a test can
 // load it without starting Codex.
-import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
@@ -22,19 +22,35 @@ export const ISOLATED_NAMES = [
   "TMP",
   "CODEX_HOME",
   "CODEX_SQLITE_HOME",
+  "GIT_CONFIG_GLOBAL",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
 ];
 
 /**
- * A home, temp folder and Codex state folder inside `root`, created, as the
- * variables in {@link ISOLATED_NAMES}. Pass the result as `extra` to
- * {@link probeEnvironment}, which removes every inherited spelling first.
+ * Values every case sets, not paths. NODE_V8_COVERAGE is set empty, never left
+ * out: Node copies its parent's value into a child whose environment lacks
+ * that exact key, and an empty value turns coverage off. GIT_CONFIG_NOSYSTEM
+ * keeps git from reading the machine's system config.
+ */
+export const REQUIRED_VALUES = { NODE_V8_COVERAGE: "", GIT_CONFIG_NOSYSTEM: "1" };
+
+/**
+ * A case's environment settings, with every folder inside `root` created:
+ * the home, temp and Codex folders in {@link ISOLATED_NAMES}, git's global
+ * config file (empty), the four XDG base folders, and {@link REQUIRED_VALUES}.
+ * Pass the result as `extra` to {@link probeEnvironment}, which removes every
+ * inherited spelling first, and as `expected` to {@link assertIsolated}.
  *
  * @param {string} root an absolute folder inside the run's scratch folder
  * @returns {Record<string, string>}
  */
 export function isolatedHome(root) {
   const home = join(root, "home");
-  const env = {
+  const xdg = join(root, "xdg");
+  const folders = {
     HOME: home,
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
@@ -43,9 +59,15 @@ export function isolatedHome(root) {
     TMP: join(root, "tmp"),
     CODEX_HOME: join(root, "codex-home"),
     CODEX_SQLITE_HOME: join(root, "codex-sqlite"),
+    XDG_CONFIG_HOME: join(xdg, "config"),
+    XDG_DATA_HOME: join(xdg, "data"),
+    XDG_CACHE_HOME: join(xdg, "cache"),
+    XDG_STATE_HOME: join(xdg, "state"),
   };
-  for (const folder of Object.values(env)) mkdirSync(folder, { recursive: true });
-  return env;
+  for (const folder of Object.values(folders)) mkdirSync(folder, { recursive: true });
+  const gitConfig = join(root, "gitconfig");
+  writeFileSync(gitConfig, "", { flag: "a" });
+  return { ...folders, GIT_CONFIG_GLOBAL: gitConfig, ...REQUIRED_VALUES };
 }
 
 /**
@@ -100,6 +122,19 @@ export function assertIsolated(env, scratch, expected) {
   for (const name of ISOLATED_NAMES) {
     if (typeof expected[name] !== "string") throw new Error(`the expected values name no ${name}`);
   }
+  for (const [name, value] of Object.entries(REQUIRED_VALUES)) {
+    if (expected[name] !== value) throw new Error(`the expected values must set ${name}=${JSON.stringify(value)}`);
+  }
+  // Nothing inherited from a removed family or a credential, in any spelling,
+  // other than the names the case sets itself.
+  const own = new Set(Object.keys(expected).map((name) => name.toUpperCase()));
+  for (const name of Object.keys(env)) {
+    if (own.has(name.toUpperCase())) continue;
+    const removed =
+      [...CREDENTIALS, ...INHERITED_FAMILIES].some((pattern) => pattern.test(name)) ||
+      (STRIPPED.some((pattern) => pattern.test(name)) && !KEPT.some((pattern) => pattern.test(name)));
+    if (removed) throw new Error(`${name} is inherited from a family the runner removes`);
+  }
   for (const [name, value] of Object.entries(expected)) {
     const spellings = Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
     if (spellings.length !== 1 || spellings[0] !== name) {
@@ -136,6 +171,37 @@ export function assertLaunch({ cwd, env, scratch, expected }) {
 const CREDENTIALS = [/API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i];
 
 /**
+ * Inherited families that would steer a child away from the case, removed
+ * like credentials, with no exception. A case sets its own GIT_CONFIG_*,
+ * NODE_V8_COVERAGE and XDG base folders afterwards ({@link isolatedHome}).
+ *
+ * - GIT_*: git's own settings, from config locations to the repository it
+ *   works on.
+ * - NODE_*: NODE_OPTIONS can preload code into every Node child, the hooks
+ *   included.
+ * - Proxies, in any letter case on every platform: curl-style tools read the
+ *   lower-case names, others the upper-case ones.
+ * - Cloud credential selectors and locators, and the provider settings
+ *   Codex's binary names (0.175.0): AWS_* (Bedrock: profile, region, role and
+ *   metadata endpoints), GOOGLE_CLOUD_* (Vertex), CLOUDSDK_*, AZURE_*, and
+ *   OTEL_* (its telemetry exporter's endpoint). OPENAI_* and CODEX_* are
+ *   removed below.
+ * - XDG_*: every base folder and the runtime folder.
+ */
+const INHERITED_FAMILIES = [
+  /^GIT_/i,
+  /^NODE_/i,
+  /^(?:http|https|all|no|ftp)_proxy$/i,
+  /^AWS_/i,
+  /^GOOGLE_APPLICATION_CREDENTIALS$/i,
+  /^GOOGLE_CLOUD_/i,
+  /^CLOUDSDK_/i,
+  /^AZURE_/i,
+  /^OTEL_/i,
+  /^XDG_/i,
+];
+
+/**
  * Inherited settings a probe must not hand Codex or the hooks it starts: other
  * harnesses' configuration, an enclosing agent session's markers, and every
  * CODEX_* name (the probe sets CODEX_HOME itself).
@@ -169,7 +235,8 @@ const KEPT = [/^(?:HKN|HOOKNOSTIC)_/i];
  * @returns {Record<string, string | undefined>}
  */
 export function probeEnvironment(env, extra, { platform = process.platform } = {}) {
-  const kept = withoutNames(withoutNames(env, CREDENTIALS, { platform }), STRIPPED, { except: KEPT, platform });
+  const scrubbed = withoutNames(env, [...CREDENTIALS, ...INHERITED_FAMILIES], { platform });
+  const kept = withoutNames(scrubbed, STRIPPED, { except: KEPT, platform });
   return { ...withoutNames(kept, ["HKN_CAPTURE_DIR", ...Object.keys(extra)], { platform }), ...extra };
 }
 

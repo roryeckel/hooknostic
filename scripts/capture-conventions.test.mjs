@@ -270,11 +270,11 @@ describe("Codex model-request and Stop-notice runners", () => {
   });
 
   it("isolates every home, temp and Codex state variable inside the scratch folder", async () => {
-    const { ISOLATED_NAMES, assertIsolated, isolatedHome, probeEnvironment } = await runner();
+    const { ISOLATED_NAMES, REQUIRED_VALUES, assertIsolated, isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-isolated-");
     const isolated = isolatedHome(join(scratch, "case"));
-    expect(Object.keys(isolated).sort()).toEqual([...ISOLATED_NAMES].sort());
-    for (const folder of Object.values(isolated)) expect(existsSync(folder), folder).toBe(true);
+    expect(Object.keys(isolated).sort()).toEqual([...ISOLATED_NAMES, ...Object.keys(REQUIRED_VALUES)].sort());
+    for (const name of ISOLATED_NAMES) expect(existsSync(isolated[name]), name).toBe(true);
     // The real home, in another spelling, is replaced rather than kept beside it.
     const env = probeEnvironment({ UserProfile: "C:\\Users\\someone", Home: "/home/someone", PATH: "path" }, isolated, {
       platform: "win32",
@@ -295,6 +295,112 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(() => assertIsolated({ ...env, TEMP: tmpdir() }, scratch, { ...isolated, TEMP: tmpdir() })).toThrow(
       /TEMP=.* is not inside/,
     );
+  });
+
+  it.each([
+    ["git", { Git_Dir: "C:\\repo\\.git", GIT_CONFIG_SYSTEM: "x", git_exec_path: "x" }],
+    ["node", { Node_Options: "--require evil.js", NODE_PATH: "x", node_extra_ca_certs: "x" }],
+    ["proxy", { Http_Proxy: "h", HTTPS_PROXY: "h", all_proxy: "h", No_Proxy: "h", ftp_proxy: "h" }],
+    [
+      "cloud selectors",
+      {
+        Aws_Profile: "p",
+        AWS_DEFAULT_PROFILE: "p",
+        aws_config_file: "f",
+        AWS_SHARED_CREDENTIALS_FILE: "f",
+        Aws_Role_Arn: "a",
+        AWS_WEB_IDENTITY_TOKEN_FILE: "f",
+        Aws_Container_Credentials_Full_Uri: "u",
+        AWS_EC2_METADATA_SERVICE_ENDPOINT: "u",
+        Aws_Region: "r",
+        Google_Application_Credentials: "f",
+        Google_Cloud_Project: "p",
+        Cloudsdk_Config: "c",
+        Azure_Config_Dir: "c",
+        Otel_Exporter_Otlp_Endpoint: "u",
+      },
+    ],
+    ["xdg", { Xdg_Config_Home: "c", XDG_RUNTIME_DIR: "r", xdg_data_dirs: "d" }],
+  ])("removes the inherited %s family in any spelling, and sets the case's own", async (_family, inherited) => {
+    const { isolatedHome, probeEnvironment } = await runner();
+    const scratch = tempDir("hooknostic-families-");
+    const isolated = isolatedHome(join(scratch, "case"));
+    for (const platform of ["win32", "linux"]) {
+      expect(probeEnvironment({ ...inherited, PATH: "path" }, isolated, { platform }), platform).toEqual({
+        PATH: "path",
+        ...isolated,
+      });
+    }
+    expect(isolated).toMatchObject({
+      NODE_V8_COVERAGE: "",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(scratch, "case", "gitconfig"),
+      XDG_CONFIG_HOME: join(scratch, "case", "xdg", "config"),
+    });
+  });
+
+  it("refuses a launch missing a value the runner sets, or carrying an inherited one", async () => {
+    const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
+    const scratch = tempDir("hooknostic-required-");
+    const expected = isolatedHome(join(scratch, "case"));
+    const env = probeEnvironment({ PATH: "path" }, expected);
+    expect(() => assertIsolated(env, scratch, expected)).not.toThrow();
+    for (const name of ["NODE_V8_COVERAGE", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "XDG_STATE_HOME", "HOME"]) {
+      const { [name]: _dropped, ...missing } = env;
+      expect(() => assertIsolated(missing, scratch, expected), name).toThrow(new RegExp(`${name} must be set once`));
+    }
+    // The expected values themselves must carry the required ones.
+    const { NODE_V8_COVERAGE: _coverage, ...lax } = expected;
+    expect(() => assertIsolated(env, scratch, lax)).toThrow(/must set NODE_V8_COVERAGE=""/);
+    for (const [name, value] of [
+      ["Node_Options", "--require x"],
+      ["Git_Dir", "x"],
+      ["https_proxy", "x"],
+      ["Aws_Profile", "x"],
+      ["Xdg_Runtime_Dir", "x"],
+      ["Openai_Api_Key", "x"],
+    ]) {
+      expect(() => assertIsolated({ ...env, [name]: value }, scratch, expected), name).toThrow(
+        new RegExp(`${name} is inherited`),
+      );
+    }
+  });
+
+  it("keeps a parent's NODE_V8_COVERAGE from reaching a child it starts", async () => {
+    const scratch = tempDir("hooknostic-coverage-");
+    const coverage = join(scratch, "coverage");
+    mkdirSync(coverage);
+    // A parent with coverage on starts a child in the runner's environment; the
+    // child prints its pid. Node writes coverage-<pid>-... for each process.
+    const parent = join(scratch, "parent.mjs");
+    writeFileSync(
+      parent,
+      [
+        'import { execFileSync } from "node:child_process";',
+        'import { join } from "node:path";',
+        `const { isolatedHome, probeEnvironment } = await import(${JSON.stringify(
+          pathToFileURL(join(repo, ".capture/codex-model-request/runner.mjs")).href,
+        )});`,
+        `const root = ${JSON.stringify(join(scratch, "case"))};`,
+        "const env = probeEnvironment(process.env, isolatedHome(root));",
+        'const child = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { cwd: root, env, encoding: "utf8" });',
+        "process.stdout.write(JSON.stringify({ parent: process.pid, child: Number(child) }));",
+      ].join("\n"),
+    );
+    const result = spawnSync(process.execPath, [parent], {
+      env: { ...withoutNames(process.env, ["NODE_V8_COVERAGE"]), NODE_V8_COVERAGE: coverage },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const pids = JSON.parse(result.stdout);
+    const files = readdirSync(coverage);
+    // Coverage was on: the parent wrote its own file.
+    expect(
+      files.some((name) => name.startsWith(`coverage-${pids.parent}-`)),
+      files.join(", "),
+    ).toBe(true);
+    expect(files.filter((name) => name.startsWith(`coverage-${pids.child}-`))).toEqual([]);
   });
 
   it("refuses a .. segment, which text normalization would hide", async () => {
