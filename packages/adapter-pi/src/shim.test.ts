@@ -43,6 +43,13 @@ async function fire(
   return handler(payload, ctx);
 }
 
+/** Every handler subscribed to `event`, in order; none is a no-op, as in pi. */
+async function emit(pi: ReturnType<typeof fakePi>, event: string, payload: unknown, ctx?: unknown): Promise<void> {
+  for (const handler of pi.subscriptions.get(event) ?? []) {
+    await (handler as (e: unknown, c: unknown) => unknown)(payload, ctx ?? { cwd: "C:/project" });
+  }
+}
+
 describe("createHooknosticExtension", () => {
   // Internal-error reports gain a stack under HOOKNOSTIC_DEBUG; the lines asserted here have none.
   beforeEach(() => {
@@ -715,12 +722,359 @@ describe("createHooknosticExtension", () => {
       { ...INVOCATION, capabilities: LEVELS },
     );
     extension(pi);
+    // A completed run, as pi emits it: a stop with no run of its own is refused.
+    await emit(pi, "agent_start", { type: "agent_start" });
+    await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
     await fire(pi, "agent_settled", { type: "agent_settled" });
     expect(pi.sendMessage).toHaveBeenCalledTimes(1);
     expect(pi.sendMessage).toHaveBeenCalledWith(
       { customType: "hooknostic", content: "run the tests", display: false },
       { triggerTurn: true },
     );
+  });
+
+  describe("preventStop after a run that did not complete", () => {
+    /** A turn.stop hook that always prevents, and the settles it saw. */
+    function preventing() {
+      const seen: unknown[] = [];
+      const extension = createHooknosticExtension(
+        pluginWith([
+          hook("turn.stop", {
+            id: "p",
+            capabilities: { "turn.stop.prevent": "required" },
+            async run(event) {
+              seen.push(event.raw);
+              return { kind: "preventStop" as const, reason: "keep going" };
+            },
+          }),
+        ]),
+        { ...INVOCATION, capabilities: LEVELS },
+      );
+      const pi = fakePi();
+      extension(pi);
+      return { pi, seen };
+    }
+
+    /**
+     * A shell result queued during the run (RPC `bash`, the TUI's `!`), which
+     * pi appended to the branch after the run's last message and before
+     * agent_settled on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md,
+     * queued-bash-*). The role is what pi gave it; the other fields are
+     * constructed and do not reach the shim's decision.
+     */
+    const QUEUED_SHELL = {
+      type: "message",
+      id: "queued-shell",
+      message: { role: "bashExecution", command: "echo hkn-queued-bash", output: "hkn-queued-bash\n", exitCode: 0 },
+    };
+
+    /**
+     * A captured settled run replayed as pi emits it: agent_start, a
+     * message_end for each message the run added (from its user prompt on),
+     * then the captured agent_settled with the session's branch, which
+     * `queued` extends as a queued shell result does.
+     */
+    async function settle(pi: ReturnType<typeof fakePi>, dir: string, fixture: string, queued: unknown[] = []) {
+      const input = loadFixture<PiNativeEvent>("pi", dir, `${fixture}.input.json`);
+      const branch = loadFixture<PiEnrichment>("pi", dir, `${fixture}.enrichment.json`).branch as {
+        type: string;
+        message?: { role?: string };
+      }[];
+      let prompt = 0;
+      branch.forEach((entry, index) => {
+        if (entry.type === "message" && entry.message?.role === "user") prompt = index;
+      });
+      await emit(pi, "before_agent_start", { type: "before_agent_start", prompt: "captured" });
+      await emit(pi, "agent_start", { type: "agent_start" });
+      for (const entry of branch.slice(prompt)) {
+        if (entry.type === "message") await emit(pi, "message_end", { type: "message_end", message: entry.message });
+      }
+      await emit(pi, "agent_settled", input.event, {
+        ...input.ctx,
+        sessionManager: { getBranch: () => [...branch, ...queued] },
+      });
+    }
+
+    // Captured by effect: without this, pi started another run after each of
+    // these outcomes (.capture/pi/README.md, on 0.84.4, 1.3.0 and 1.8.0). A
+    // tool aborted mid-run settles like the error fixtures on 0.84.4 and
+    // 1.3.0, and with aborted on 1.8.0.
+    it.each([
+      { dir: piHarness.fixtureDir, fixture: "agent-settled-aborted", queued: [], why: "aborted in flight" },
+      { dir: piHarness.fixtureDir, fixture: "agent-settled-error", queued: [], why: "a failed request" },
+      {
+        dir: piHarness.fixtureDir,
+        fixture: "agent-settled-retry-aborted",
+        queued: [],
+        why: "a retry cancelled in its backoff (aborted: false)",
+      },
+      { dir: "0.84", fixture: "agent-settled-aborted", queued: [], why: "a 0.84.4 abort (no flag)" },
+      { dir: "0.84", fixture: "agent-settled-error", queued: [], why: "a 0.84.4 failed request (no flag)" },
+      {
+        dir: piHarness.fixtureDir,
+        fixture: "agent-settled-error",
+        queued: [QUEUED_SHELL],
+        why: "a failed request with a queued shell result",
+      },
+      {
+        dir: "0.84",
+        fixture: "agent-settled-aborted",
+        queued: [QUEUED_SHELL],
+        why: "a 0.84.4 abort with a queued shell result",
+      },
+    ])("still dispatches turn.stop but posts nothing after $why", async ({ dir, fixture, queued }) => {
+      const { pi, seen } = preventing();
+      await settle(pi, dir, fixture, queued);
+      expect(seen).toHaveLength(1);
+      expect(pi.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { fixture: "agent-settled-with-message", queued: [] },
+      { fixture: "agent-settled-retry", queued: [] },
+      { fixture: "agent-settled-resumed", queued: [] },
+      { fixture: "agent-settled-with-message", queued: [QUEUED_SHELL] },
+    ])("still prevents after a completed run: $fixture, $queued.length queued", async ({ fixture, queued }) => {
+      const { pi } = preventing();
+      await settle(pi, piHarness.fixtureDir, fixture, queued);
+      expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses preventStop on such a run before it ends dispatch, so the hooks after it still run", async () => {
+      const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const ran: string[] = [];
+        const extension = createHooknosticExtension(
+          pluginWith([
+            hook("turn.stop", {
+              id: "p",
+              capabilities: { "turn.stop.prevent": "required" },
+              async run() {
+                ran.push("p");
+                return { kind: "preventStop" as const, reason: "keep going" };
+              },
+            }),
+            hook("turn.stop", {
+              id: "o",
+              async run() {
+                ran.push("o");
+              },
+            }),
+          ]),
+          { ...INVOCATION, capabilities: LEVELS },
+        );
+        const failed = fakePi();
+        extension(failed);
+        await settle(failed, piHarness.fixtureDir, "agent-settled-error");
+        expect(ran).toEqual(["p", "o"]);
+        expect(failed.sendMessage).not.toHaveBeenCalled();
+        expect(reported.mock.calls.flat().join("\n")).toContain(
+          'hook "p" returned "preventStop" that target "pi" cannot apply: the run did not complete',
+        );
+        // A completed run's prevention still ends the dispatch, as on every target.
+        ran.length = 0;
+        const completed = fakePi();
+        extension(completed);
+        await settle(completed, piHarness.fixtureDir, "agent-settled-with-message");
+        expect(ran).toEqual(["p"]);
+        expect(completed.sendMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        reported.mockRestore();
+      }
+    });
+
+    it("judges each run by its own messages", async () => {
+      const { pi } = preventing();
+      await settle(pi, piHarness.fixtureDir, "agent-settled-error");
+      await settle(pi, piHarness.fixtureDir, "agent-settled-with-message");
+      expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses preventStop on a stop with no run of its own, whatever its flag", async () => {
+      const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        for (const aborted of [true, false, undefined]) {
+          const { pi, seen } = preventing();
+          await settle(pi, piHarness.fixtureDir, "agent-settled-with-message");
+          await emit(pi, "agent_settled", { type: "agent_settled", ...(aborted === undefined ? {} : { aborted }) });
+          expect(seen).toHaveLength(2);
+          expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+        }
+        expect(reported.mock.calls.flat().join("\n")).toContain("the shim cannot tell which run this stop ends");
+      } finally {
+        reported.mockRestore();
+      }
+    });
+
+    /** pi's events for a prompt run, as the later extension received them on 0.84.4. */
+    const prompted = async (pi: ReturnType<typeof fakePi>, stopReason: string) => {
+      await emit(pi, "before_agent_start", { type: "before_agent_start", prompt: "a prompt" });
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason } });
+    };
+
+    // Orders pi 0.84.4 handed a later extension while an earlier one held its
+    // settles and a second prompt ran (.capture/pi/README.md, late-settle and
+    // held-both). Either settle may be either run's: both are refused.
+    it.each([
+      { order: "late-settle: run 2's settle, then the held run 1's", first: "stop" },
+      { order: "held-both: the held run 1's settle, after run 2's reply", first: "error" },
+    ])("refuses both stops when two runs are open: $order", async ({ first }) => {
+      const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const { pi, seen } = preventing();
+        await prompted(pi, first);
+        await prompted(pi, "stop");
+        await emit(pi, "agent_settled", { type: "agent_settled" });
+        await emit(pi, "agent_settled", { type: "agent_settled" });
+        expect(seen).toHaveLength(2);
+        expect(pi.sendMessage).not.toHaveBeenCalled();
+        expect(reported.mock.calls.flat().join("\n")).toContain("the shim cannot tell which run this stop ends");
+        // Once both have settled, the next run is judged on its own.
+        await prompted(pi, "stop");
+        await emit(pi, "agent_settled", { type: "agent_settled" });
+        expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        reported.mockRestore();
+      }
+    });
+
+    it("judges a retried run by its last attempt, not as a second run", async () => {
+      const { pi } = preventing();
+      await prompted(pi, "error");
+      // pi 0.84.4 has no retry event: a retry is an agent_start with no before_agent_start.
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      await emit(pi, "agent_settled", { type: "agent_settled" });
+      expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("judges a run started without before_agent_start, as 0.84.4's continuations are, when none is open", async () => {
+      const { pi } = preventing();
+      await prompted(pi, "stop");
+      await emit(pi, "agent_settled", { type: "agent_settled" });
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      await emit(pi, "agent_settled", { type: "agent_settled" });
+      expect(pi.sendMessage).toHaveBeenCalledTimes(2);
+    });
+    it("follows pi's runs only when a turn.stop hook can prevent", () => {
+      const observing = fakePi();
+      createHooknosticExtension(pluginWith([hook("turn.stop", { id: "o", async run() {} })]), {
+        ...INVOCATION,
+        capabilities: LEVELS,
+      })(observing);
+      expect([...observing.subscriptions.keys()]).toEqual(["agent_settled"]);
+      const { pi } = preventing();
+      expect([...pi.subscriptions.keys()].sort()).toEqual([
+        "agent_settled",
+        "agent_start",
+        "before_agent_start",
+        "message_end",
+      ]);
+    });
+  });
+
+  describe("preventStop after pi moved on while the stop hooks ran", () => {
+    /** A session double the test changes while the hook waits. A stale ctx throws, as pi's does. */
+    function liveSession() {
+      const state = {
+        sessionId: "session-1",
+        entries: [
+          { type: "message", id: "user-1" },
+          { type: "message", id: "assistant-1" },
+        ],
+        idle: true,
+        stale: false,
+      };
+      const read = <T>(value: () => T): T => {
+        if (state.stale) throw new Error("This extension ctx is stale");
+        return value();
+      };
+      const ctx = {
+        cwd: "C:/project",
+        isIdle: () => read(() => state.idle),
+        sessionManager: {
+          getSessionId: () => read(() => state.sessionId),
+          getLeafId: () => read(() => state.entries.at(-1)?.id ?? null),
+          getBranch: () => read(() => [...state.entries]),
+        },
+      };
+      return { state, ctx };
+    }
+
+    /** A turn.stop hook that prevents once released, so the test can act while it awaits. */
+    function waiting() {
+      let release = (): void => {};
+      const gate = new Promise<void>((done) => (release = done));
+      let started = (): void => {};
+      const running = new Promise<void>((done) => (started = done));
+      const pi = fakePi();
+      createHooknosticExtension(
+        pluginWith([
+          hook("turn.stop", {
+            id: "p",
+            capabilities: { "turn.stop.prevent": "required" },
+            async run() {
+              started();
+              await gate;
+              return { kind: "preventStop" as const, reason: "keep going" };
+            },
+          }),
+        ]),
+        { ...INVOCATION, capabilities: LEVELS },
+      )(pi);
+      return { pi, release, running };
+    }
+
+    type Live = ReturnType<typeof liveSession>;
+    // Each change is one pi made while a stop hook awaited, captured by effect
+    // (.capture/pi/README.md, stale-*) or, for idle and a stale ctx, read from
+    // pi's ExtensionContext and the captured "ctx is stale" error.
+    it.each([
+      { why: "nothing changed", change: async () => {}, posts: 1 },
+      {
+        why: "an entry was appended after the run",
+        change: async ({ state }: Live) => void state.entries.push({ type: "message", id: "shell-1" }),
+        posts: 1,
+      },
+      {
+        why: "a new run started (0.84.4 ran a prompt sent meanwhile)",
+        change: async (_live: Live, pi: ReturnType<typeof fakePi>) => emit(pi, "agent_start", { type: "agent_start" }),
+        posts: 0,
+      },
+      { why: "pi is no longer idle", change: async ({ state }: Live) => void (state.idle = false), posts: 0 },
+      {
+        why: "tree navigation moved the leaf back (0.84.4 navigated meanwhile)",
+        change: async ({ state }: Live) => void state.entries.splice(1),
+        posts: 0,
+      },
+      {
+        why: "tree navigation moved the leaf to another branch",
+        change: async ({ state }: Live) => void state.entries.splice(1, 1, { type: "message", id: "assistant-2" }),
+        posts: 0,
+      },
+      {
+        why: "a new session replaced it (new_session ran meanwhile)",
+        change: async ({ state }: Live) => {
+          state.sessionId = "session-2";
+          state.entries = [];
+        },
+        posts: 0,
+      },
+      { why: "its ctx went stale", change: async ({ state }: Live) => void (state.stale = true), posts: 0 },
+    ])("posts $posts continuation(s) when $why", async ({ change, posts }) => {
+      const live = liveSession();
+      const { pi, release, running } = waiting();
+      await emit(pi, "agent_start", { type: "agent_start" });
+      await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      const settling = emit(pi, "agent_settled", { type: "agent_settled", aborted: false }, live.ctx);
+      await running;
+      await change(live, pi);
+      release();
+      await settling;
+      expect(pi.sendMessage).toHaveBeenCalledTimes(posts);
+    });
   });
 
   describe("session.start notify", () => {

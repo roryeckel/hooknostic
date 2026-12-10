@@ -167,16 +167,21 @@ export type PlaybackEffect =
   | "replace-outputs" // tool.after.output.replace
   | "replace-mcp-outputs" // tool.after.output.replace, on MCP tools only
   | "handler-error" // tool.before throws, before any effect, so the shim must report it
-  | "internal-error"; // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
+  | "internal-error" // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
+  | "slow-stop"; // stop hooks wait HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS (default 3000) before any effect
 
 /**
  * Every effect that can be driven together. `handler-error` is left out: its
  * throw comes before every other branch of the tool.before hook, so enabling
  * it would silently disable every other tool.before behaviour driven beside
  * it: context-add, request-approval and the marker-driven block and rewrite.
- * `internal-error` is left out because it makes the rewrite fail.
+ * `internal-error` is left out because it makes the rewrite fail. `slow-stop`
+ * only delays, to let a drive act while a stop hook is still running.
  */
-export const ALL_PLAYBACK_EFFECTS: readonly Exclude<PlaybackEffect, "handler-error" | "internal-error">[] = [
+export const ALL_PLAYBACK_EFFECTS: readonly Exclude<
+  PlaybackEffect,
+  "handler-error" | "internal-error" | "slow-stop"
+>[] = [
   "context-add",
   "block-prompt",
   "prevent-stop-once",
@@ -302,6 +307,11 @@ function playbackPluginSource(
         }
         if (effects.includes("permission-deny") && "${event}" === "permission.request") {
           return block("permission denied by harness playback");
+        }
+        if (effects.includes("slow-stop") && ("${event}" === "turn.stop" || "${event}" === "agent.stop")) {
+          const delayMs = Number(process.env["HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS"] ?? "3000");
+          await new Promise((done) => setTimeout(done, delayMs));
+          appendFileSync(tracePath, JSON.stringify({ event: "slow-stop.resumed", at: Date.now() }) + "\\n");
         }
         if (effects.includes("prevent-stop-once") && ("${event}" === "turn.stop" || "${event}" === "agent.stop") &&
             (event.raw?.stop_hook_active ?? false) !== true && !preventedSessions.has("${event}:" + (event.session.id ?? ""))) {
@@ -1838,7 +1848,12 @@ export async function replayPiFixtures(build: PlaybackBuild, fixturesDir: string
       expect(typeof type, `${fixture.name}: fixture has no event type`).toBe("string");
       const handlers = subscriptions.get(type as string);
       expect(handlers, `${fixture.name}: generated extension did not register ${type}`).toBeDefined();
-      await handlers![0]!(native.event, { cwd: native.ctx.cwd, ...(native.ctx.mode ? { mode: native.ctx.mode } : {}) });
+      // Every handler the extension registered for the event, in order, as
+      // pi's ExtensionRunner calls them: the shim registers run tracking
+      // beside its dispatch handler for before_agent_start.
+      for (const handler of handlers!) {
+        await handler(native.event, { cwd: native.ctx.cwd, ...(native.ctx.mode ? { mode: native.ctx.mode } : {}) });
+      }
     }
   } finally {
     if (previousTrace === undefined) delete process.env["HOOKNOSTIC_PLAYBACK_TRACE"];
