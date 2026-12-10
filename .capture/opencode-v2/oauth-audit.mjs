@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { outputPath } from "./run-files.mjs";
+import { writeOutput } from "./run-files.mjs";
 
 export async function auditOAuth({ api, wait, records, model, remote, project, root }) {
   const listed = () => remote.requests.some(row => row.body.method === "tools/list" && row.headers.authorization === "Bearer hooknostic-refreshed-access");
@@ -40,5 +40,5 @@ export async function auditOAuth({ api, wait, records, model, remote, project, r
     const last = model.requests.at(-1)?.messages?.slice(-2);
     throw new Error("MCP tools/call never reached the protected server\n" + JSON.stringify({ last, records: (await records()).map(row => row.event?.type ?? row.hook) }));
   }
-  await writeFile(outputPath(root, "oauth.json"), JSON.stringify({ server, integration, attempt, status, requests: model.requests, errors: model.errors }, null, 2));
+  writeOutput(root, "oauth.json", JSON.stringify({ server, integration, attempt, status, requests: model.requests, errors: model.errors }, null, 2));
 }

@@ -27,11 +27,14 @@ assertNoOutwardLinks(root);
 // Then what the previous run recorded creating goes, and a file this run would
 // write that no run of this drive created is refused (run-files.mjs). Anything
 // else in the root, such as what a caller placed there, is left as it is.
-const { CAPTURE_DIR, OUTPUT_PHASES, outputPath, SINKS, startRun } = await import("./run-files.mjs");
-const { own } = startRun(root);
+const { appendOutput, CAPTURE_DIR, OUTPUT_PHASES, SINKS, startRun, tarballFiles, writeOutput, writeOwned } = await import("./run-files.mjs");
+const { ownFolder, establish, listing } = startRun(root);
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
-const diagnostics = createPlaybackDiagnostics(root, effect, (name) => outputPath(root, name));
+const diagnostics = createPlaybackDiagnostics(root, effect, {
+  write: (name, data) => writeOutput(root, name, data),
+  append: (name, data) => appendOutput(root, name, data),
+});
 process.on("uncaughtExceptionMonitor", error => diagnostics.fail(error));
 const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExecutable, openCodeV2PlaybackEnv } = await diagnostics.run(
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
@@ -133,7 +136,7 @@ if (
     npmName: "@hooknostic-probe/v2",
   };
   const adapter = resolveTargetAdapter(opencodeAdapter(), target).adapter;
-  const output = effect.startsWith("package") ? own("package-source") : project;
+  const output = effect.startsWith("package") ? ownFolder("package-source") : project;
   diagnostics.complete("resolve-adapter");
   let components;
   if (effect === "project-components" || twoServers || (effect === "project-remote" || effect === "project-oauth")) {
@@ -229,25 +232,38 @@ if (
   if (effect.startsWith("package")) {
     // Into a folder this run creates, so the archive is the one it packed,
     // never another in the root.
-    const packed = own(`packed-${randomUUID()}`);
-    await mkdir(packed);
+    const packedName = `packed-${randomUUID()}`;
+    const packed = ownFolder(packedName);
     await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", packed], { cwd: output, env: process.env });
     const archives = (await readdir(packed)).filter((name) => name.endsWith(".tgz"));
     if (archives.length !== 1) throw new Error(`pnpm pack left ${archives.length} archives in ${packed}, not one`);
     const tarball = join(packed, archives[0]);
+    // What each folder's writer reported: pnpm pack, its one archive; the
+    // drive, package-source as its own writes and pnpm's left it.
+    establish(packedName, new Map([[archives[0], listing(packedName).get(archives[0])]]), "pnpm pack");
+    establish("package-source", listing("package-source"), "the drive's build");
     const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
     if (effect === "package-registry") {
       registry = await (await import("./registry.mjs")).startRegistry(manifest, await readFile(tarball));
       packagePath = `${manifest.name}@${manifest.version}`;
     } else {
-      const installed = own("relocated");
-      await mkdir(installed);
+      const installed = ownFolder("relocated");
       await writeFile(join(installed, "package.json"), JSON.stringify({ private: true }));
       await runCaptureProcess(
         "npm-install",
         "npm",
         ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", tarball],
         { cwd: installed, env: process.env },
+      );
+      // What npm installs: the archive's files, as the archive lists them, and
+      // its own three files, whose bytes are npm's to choose (by name only).
+      establish(
+        "relocated",
+        new Map([
+          ...["package.json", "package-lock.json", "node_modules/.package-lock.json"].map((file) => [file, null]),
+          ...[...tarballFiles(tarball)].map(([file, sha256]) => [`node_modules/${manifest.name}/${file}`, sha256]),
+        ]),
+        "npm install",
       );
       packagePath = join(installed, "node_modules", manifest.name);
     }
@@ -326,7 +342,7 @@ const env = openCodeV2PlaybackEnv({
   XDG_STATE_HOME: join(root, "state"),
 });
 if (registry) {
-  await writeFile(own(".npmrc"), `registry=${registry.baseUrl}/\n`);
+  writeOwned(root, ".npmrc", `registry=${registry.baseUrl}/\n`);
   env.npm_config_registry = registry.baseUrl + "/";
   env.NPM_CONFIG_REGISTRY = registry.baseUrl + "/";
   env.npm_config_userconfig = join(root, ".npmrc");
@@ -425,7 +441,7 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
     clearInterval(snapshotTimer);
     snapshotRequests();
     await model.close();
-    if (remote) await writeFile(outputPath(root, "remote.json"), JSON.stringify({ requests: remote.requests, errors: remote.errors }, null, 2));
+    if (remote) writeOutput(root, "remote.json", JSON.stringify({ requests: remote.requests, errors: remote.errors }, null, 2));
     await remote?.close();
   }
   process.exit(0);
@@ -469,14 +485,11 @@ try {
       ? join(packagePath, "package/src/startup.json")
       : join(project, "portable/startup.json");
     // Written, not copied: into the file the run created, which keeps its id.
-    await writeFile(outputPath(root, "mcp-startup.json"), await readFile(startup));
+    writeOutput(root, "mcp-startup.json", await readFile(startup));
   }
-  await writeFile(
-    outputPath(root, "result.json"),
-    JSON.stringify({ code, stdout, stderr, requests: model.requests, errors: model.errors }, null, 2),
-  );
-  if (registry) await writeFile(outputPath(root, "registry.json"), JSON.stringify(registry.requests, null, 2));
-  if (remote) await writeFile(outputPath(root, "remote.json"), JSON.stringify(remote.requests, null, 2));
+  writeOutput(root, "result.json", JSON.stringify({ code, stdout, stderr, requests: model.requests, errors: model.errors }, null, 2));
+  if (registry) writeOutput(root, "registry.json", JSON.stringify(registry.requests, null, 2));
+  if (remote) writeOutput(root, "remote.json", JSON.stringify(remote.requests, null, 2));
   const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8").catch(() => ""))
     .trim()
     .split("\n")
@@ -485,7 +498,7 @@ try {
   if (registry) {
     const skill = captured.find(row => row.hook === "skills")?.event.find(skill => skill.id === "combined-example/greet");
     if (!skill) throw new Error("Registry package skill was not registered");
-    await writeFile(outputPath(root, "mcp-startup.json"), await readFile(join(skill.path, "../../../src/startup.json")));
+    writeOutput(root, "mcp-startup.json", await readFile(join(skill.path, "../../../src/startup.json")));
   }
   console.log(
     JSON.stringify({

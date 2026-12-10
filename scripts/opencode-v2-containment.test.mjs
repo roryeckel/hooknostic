@@ -48,6 +48,35 @@ writeFileSync(
 const stand = writeStandIns(join(root, "stand-ins"), recorder, { names: ["opencode"] });
 const opencode = join(stand, process.platform === "win32" ? "opencode.cmd" : "opencode");
 
+/**
+ * A caller acting during a run, preloaded into the drive's process: it polls
+ * the case root, and the first time `when` (relative to the root) exists it
+ * runs `act` (a function body given fs, path and the root) once.
+ */
+function callerWhen(name, when, act) {
+  const file = join(root, `caller-${name}.mjs`);
+  writeFileSync(
+    file,
+    [
+      'import * as fs from "node:fs";',
+      'import * as path from "node:path";',
+      "const root = process.env.HKN_CAPTURE_ROOT;",
+      "let done = false;",
+      "const timer = setInterval(() => {",
+      `  if (done || !fs.existsSync(path.join(root, ${JSON.stringify(when)}))) return;`,
+      "  done = true;",
+      `  ((fs, path, root) => { ${act} })(fs, path, root);`,
+      "}, 1);",
+      "timer.unref();",
+      "",
+    ].join("\n"),
+  );
+  return file;
+}
+/** A caller's replacement of `target`: a new file of the same name, with the caller's bytes. */
+const replaceWith = (target) =>
+  `fs.rmSync(path.join(root, ${JSON.stringify(target)})); fs.writeFileSync(path.join(root, ${JSON.stringify(target)}), "the caller's\\n");`;
+
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
 async function runDrive(name, caseRoot, effect = "observe", { preload } = {}) {
   const record = join(root, `${name}.record`);
@@ -114,7 +143,7 @@ describe("OpenCode v2's drive in a reused case root", () => {
 
   // This reads the sources for names written as string literals. It cannot
   // see a computed name (a template literal, a variable): those are the pack
-  // folder, packed-<uuid>, claimed through own() at run time, and are covered
+  // folder, packed-<uuid>, claimed through ownFolder() at run time, and are covered
   // by behaviour below (package mode in a root holding another archive).
   it("lists every file the drive and its modes write in the root by literal name", () => {
     const folder = join(REPO, ".capture/opencode-v2");
@@ -135,12 +164,13 @@ describe("OpenCode v2's drive in a reused case root", () => {
       for (const match of source.matchAll(/(?:writeFile|appendFile|copyFile)(?:Sync)?\([^)]*?join\(root, "([^"]+)"\)/g))
         written.add(match[1]);
       for (const match of source.matchAll(/diagnostics\.snapshot\("([^"]+)"/g)) written.add(match[1]);
-      // A file the run creates as it first writes it (run-files.mjs).
-      for (const match of source.matchAll(/\boutputPath\(root, "([^"]+)"\)/g)) written.add(match[1]);
+      // An output the run creates as it first writes it, and checks before every later write (run-files.mjs).
+      for (const match of source.matchAll(/\b(?:writeOutput|appendOutput)\(root, "([^"]+)"/g)) written.add(match[1]);
       // The permission probe's appends, in the project.
       for (const match of source.matchAll(/appendFileSync\('([^']+)'/g)) written.add(`project/${match[1]}`);
       // What the run claims as it creates it.
-      for (const match of source.matchAll(/\bown\("([^"]+)"\)/g)) claimed.add(match[1]);
+      for (const match of source.matchAll(/\bownFolder\("([^"]+)"\)/g)) claimed.add(match[1]);
+      for (const match of source.matchAll(/\bwriteOwned\(root, "([^"]+)"/g)) claimed.add(match[1]);
       // Each phase whose output is logged.
       for (const match of source.matchAll(/runCaptureProcess\(\s*"([^"]+)"/g)) phases.add(match[1]);
       for (const match of source.matchAll(/diagnostics\.output\("([^"]+)"/g)) phases.add(match[1]);
@@ -217,6 +247,23 @@ describe("OpenCode v2's drive in a reused case root", () => {
     expect(archive).not.toMatch(/aaa-stale/);
     expect(archive).toMatch(/packed-[0-9a-f-]{36}[\\/][^\\/]+\.tgz$/);
     expect(readFileSync(join(caseRoot, "aaa-stale.tgz"), "utf8")).toBe("not a package\n");
+    // The positive control for the claimed folders: a genuine run establishes
+    // each (what its writer reported is what it holds), leaves none, and
+    // records their files.
+    const manifest = JSON.parse(readFileSync(join(caseRoot, MANIFEST), "utf8"));
+    expect(manifest.left).toEqual([]);
+    const recorded = manifest.files.map((file) => file.path);
+    for (const expected of [
+      /^package-source\/package\.json$/,
+      /^packed-[0-9a-f-]{36}\/[^/]+\.tgz$/,
+      /^relocated\/package-lock\.json$/,
+      /^relocated\/node_modules\/@hooknostic-probe\/v2\/package\.json$/,
+    ]) {
+      expect(
+        recorded.some((file) => expected.test(file)),
+        String(expected),
+      ).toBe(true);
+    }
   }, 400_000);
 
   // A manifest is evidence only of what it recorded, in the root it names, as
@@ -238,7 +285,7 @@ describe("OpenCode v2's drive in a reused case root", () => {
         // its only fault is that it describes another root.
         "other-root",
         JSON.stringify({
-          version: 1,
+          version: 2,
           runId: "copied",
           root: join(root, "somewhere-else"),
           files: [
@@ -250,6 +297,7 @@ describe("OpenCode v2's drive in a reused case root", () => {
             },
           ],
           folders: [],
+          left: [],
         }),
       ],
     ]) {
@@ -343,4 +391,50 @@ describe("OpenCode v2's drive in a reused case root", () => {
       expect(readdirSync(caseRoot, { recursive: true }).sort(), label).toEqual(before);
     }
   }, 600_000);
+
+  // What these cannot show: each caller acts inside the drive's own process,
+  // between two of its steps, where a real caller is another process acting at
+  // any instant; and they show the checks the run makes, not that no window is
+  // left between a check and the write after it (the identity check is made on
+  // the open file, which closes that window for the drive's own writes only).
+  it("keeps a note a caller added under relocated/ during installation, and the next run refuses", async () => {
+    const caseRoot = join(root, "case-install-note");
+    // While npm installs: node_modules exists, so npm has started writing.
+    const caller = callerWhen(
+      "install-note",
+      join("relocated", "node_modules"),
+      'fs.writeFileSync(path.join(root, "relocated", "caller-note.txt"), "the caller\'s\\n");',
+    );
+    await runDrive("install-note-first", caseRoot, "package", { preload: caller });
+    const note = join(caseRoot, "relocated", "caller-note.txt");
+    expect(readFileSync(note, "utf8"), "the caller's note, written during installation").toBe("the caller's\n");
+    const manifest = JSON.parse(readFileSync(join(caseRoot, MANIFEST), "utf8"));
+    expect(manifest.files.map((file) => file.path).filter((file) => file.startsWith("relocated/"))).toEqual([]);
+    const result = await runDrive("install-note-second", caseRoot, "package");
+    refusedLeavingAll(result);
+    expect(result.output).toMatch(/relocated was left by the run that created it/);
+    expect(readFileSync(note, "utf8")).toBe("the caller's\n");
+  }, 600_000);
+
+  it("keeps a caller's replacement of the run's .npmrc, and the next run refuses", async () => {
+    const caseRoot = join(root, "case-npmrc-replaced");
+    const caller = callerWhen("npmrc", ".npmrc", replaceWith(".npmrc"));
+    await runDrive("npmrc-first", caseRoot, "package-registry", { preload: caller });
+    const npmrc = join(caseRoot, ".npmrc");
+    expect(readFileSync(npmrc, "utf8"), "the caller's replacement").toBe("the caller's\n");
+    const result = await runDrive("npmrc-second", caseRoot);
+    refusedLeavingAll(result);
+    expect(result.output).toMatch(/\.npmrc was left by the run that created it/);
+    expect(readFileSync(npmrc, "utf8")).toBe("the caller's\n");
+  }, 600_000);
+
+  it("stops rather than overwrite a caller's replacement of model.json between two snapshots", async () => {
+    const caseRoot = join(root, "case-model-replaced");
+    // After the first snapshot; the drive writes another before it ends.
+    const caller = callerWhen("model", "model.json", replaceWith("model.json"));
+    const result = await runDrive("model-replaced", caseRoot, "observe", { preload: caller });
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toMatch(/Refusing to write model\.json .*no longer the file this run created/);
+    expect(readFileSync(join(caseRoot, "model.json"), "utf8")).toBe("the caller's\n");
+  }, 400_000);
 });

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { outputPath } from "./run-files.mjs";
+import { writeOutput } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 // Two checkouts with generated project wiring, one nested inside the other as
@@ -55,7 +55,7 @@ export async function driveNested({ executable, root, project, env, build }) {
         dispatches: (await trace()).slice(before).map((row) => `${row.label}:${row.event}`),
       };
     }
-    await writeFile(outputPath(root, "nested.json"), JSON.stringify(result, null, 2));
+    writeOutput(root, "nested.json", JSON.stringify(result, null, 2));
   } finally {
     server.kill();
     await done;
