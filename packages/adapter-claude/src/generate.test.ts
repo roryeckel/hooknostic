@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
@@ -22,6 +26,19 @@ const TARGET = {
   output: "./dist/claude",
 };
 const BUNDLE = { code: "// bundled runtime placeholder\n" };
+
+/**
+ * The build the paid auto-mode probes ran, from their committed observations
+ * (.capture/claude-auto-mode-rewrite/observations-<build>.json, whose
+ * `version` the promotion wrote), so the build is not repeated here.
+ */
+function autoModeProbeBuild(): string {
+  const dir = fileURLToPath(new URL("../../../.capture/claude-auto-mode-rewrite/", import.meta.url));
+  const files = readdirSync(dir).filter((name) => /^observations-.+\.json$/.test(name));
+  expect(files, "one observations file").toHaveLength(1);
+  const { version } = JSON.parse(readFileSync(join(dir, files[0]!), "utf8")) as { version: string };
+  return version;
+}
 const OPTIONS = {
   runtime: {
     onHookError: "continue" as const,
@@ -421,9 +438,10 @@ describe("claudeAdapter capability data", () => {
   describe("a required input rewrite", () => {
     // Owner decision 2026-12-08: approximate, on the documented auto-mode review
     // of rewritten calls (.capture/claude-hook-surface), which the 2026-12-09
-    // paid live probe saw refuse even a Bash rewrite
-    // (.capture/claude-auto-mode-rewrite). Under the default floor a hook that
-    // requires it no longer builds for Claude until the target accepts the level.
+    // paid live probes on 2.1.337 saw refuse a Bash rewrite in the first run and
+    // an MCP rewrite in the second (.capture/claude-auto-mode-rewrite). Under
+    // the default floor a hook that requires it no longer builds for Claude
+    // until the target accepts the level.
     const rewrite = () => {
       const { ir, diagnostics } = buildPluginIR(
         definePlugin({
@@ -477,14 +495,33 @@ describe("claudeAdapter capability data", () => {
       expect(reported?.rationale).toContain("name Monitor too");
     });
 
-    it("tells the author an exempt-tool rewrite can be refused too, as the live probe saw", () => {
-      // The doc-derived rationale called Bash rewrites exempt from the denial;
-      // the paid run refused one. The diagnostic must not promise the exemption.
+    it("tells the author what each live probe observed, and nothing about why they differed", () => {
+      // The doc-derived rationale called Bash rewrites exempt from the denial.
+      // The first paid run refused one with CLAUDE_CODE_DISABLE_FEATURE_FLAGS
+      // set; the second, with it unset, ran it and refused an MCP rewrite.
+      // ADR-0043: a rating states observed behaviour, so the diagnostic names
+      // what each run observed, on which build, and neither promises the
+      // exemption nor offers a cause for the difference.
       const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
       const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
       expect(reported?.rationale).toContain("including documented-exempt tools");
-      expect(reported?.rationale).toContain("a Bash rewrite was refused in one paid run");
-      expect(reported?.rationale).not.toContain("are exempt from that denial");
+      expect(reported?.rationale).toContain(`Observed on ${autoModeProbeBuild()} in two paid interactive sessions`);
+      expect(reported?.rationale).toContain(
+        "in the first, with CLAUDE_CODE_DISABLE_FEATURE_FLAGS set, a command hook's rewrite of a Bash call was refused",
+      );
+      expect(reported?.rationale).toContain(
+        "in the second, with it unset, the same Bash rewrite ran, and the hook's rewrite of an MCP tool call was refused",
+      );
+      for (const speculation of [
+        "are exempt from that denial",
+        "consistent with",
+        /\bcause\b/,
+        "made the runs differ",
+        "turn fetching off",
+        "the exempt Bash rewrite",
+      ]) {
+        expect(reported?.rationale, String(speculation)).not.toMatch(speculation);
+      }
     });
 
     it("builds once the target accepts approximate, and still says so", () => {
@@ -514,6 +551,30 @@ describe("claudeAdapter capability data", () => {
     const live = records.find((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
     expect(live?.what).toMatch(/^Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record/);
     expect(live?.what).toContain("exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit");
+  });
+
+  it("records what the second live auto-mode run observed, and nothing about why it differed", () => {
+    // The first paid run left open whether flags off or project-only settings
+    // removed the exemption. The second, with CLAUDE_CODE_DISABLE_FEATURE_FLAGS
+    // unset, observed the Bash rewrite run and the MCP rewrite refused. Its
+    // record says that, and no cause for the difference (ADR-0043).
+    const live = claudeAdapter()
+      .capabilities(TARGET)
+      .profilesUsed.flatMap((profile) => profile.source.validatedOn)
+      .filter((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
+    expect(live.map((record) => record.method)).toEqual(["live-probe", "live-probe"]);
+    expect(live[1]?.version).toBe(autoModeProbeBuild());
+    expect(live[1]?.what).toContain("with CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset");
+    expect(live[1]?.what).toContain("The project-settings command hook's bare updatedInput on Bash ran");
+    expect(live[1]?.what).toContain("Its rewrite of an MCP tool call was refused");
+    for (const speculation of [
+      "removed the documented exemption",
+      "consistent with",
+      /\bcause\b/,
+      "the exempt Bash rewrite",
+    ]) {
+      expect(live[1]?.what, String(speculation)).not.toMatch(speculation);
+    }
   });
 
   it("rates the output channels captured in .capture/claude-hook-outputs", () => {

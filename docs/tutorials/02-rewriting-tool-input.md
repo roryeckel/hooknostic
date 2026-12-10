@@ -109,9 +109,9 @@ capabilities, but not equally. `tool.before.input.replace` is `exact` on Codex
 (`allow` + `updatedInput`), OpenCode and Pi (in-place args mutation), and
 `approximate` on Claude Code: there `updatedInput` rewrites the call, but in auto
 mode Claude Code can refuse rewritten calls instead of running them, including
-documented-exempt tools: a Bash rewrite was refused in one paid run with feature
-flags off and project-only settings, and whether either setting removed the
-exemption is not established
+documented-exempt tools: on 2.1.337, a paid run with
+`CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set refused a Bash rewrite, and one with it
+unset ran the Bash rewrite and refused an MCP rewrite
 ([capture](../../.capture/claude-auto-mode-rewrite/README.md)). A refused call
 does not run, so the rewrite fails closed. Under the default floor (`minimum: "emulated"`)
 an approximate capability is unavailable, so the example's Claude target accepts

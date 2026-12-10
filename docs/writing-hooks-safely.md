@@ -248,13 +248,13 @@ skip every `kind: "shell"` guard. The Claude target refuses such a replacement
 with HN401, handled by your `onHookError` policy.
 
 Applying is not the same as running, though. In auto mode Claude Code can refuse
-rewritten calls, including documented-exempt tools: a Bash rewrite was refused in
-one paid run with feature flags off and project-only settings, and whether either
-setting removed the exemption is not established
-([capture](../.capture/claude-auto-mode-rewrite/README.md)). A refused call does not
-run, so a rewrite that makes a command safe fails closed there; what it can cost is
-the call itself, which runs only if Claude issues the rewritten input again for
-review.
+rewritten calls, including documented-exempt tools. On 2.1.337, a paid run with
+`CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set refused a Bash rewrite, and a paid run
+with it unset ran the Bash rewrite and refused an MCP rewrite
+([capture](../.capture/claude-auto-mode-rewrite/README.md)). A refused call
+does not run, so a rewrite that makes a command safe fails closed there; what it
+can cost is the call itself, which runs only if Claude issues the rewritten input
+again for review.
 
 ## Decide what happens when a tool view is absent
 

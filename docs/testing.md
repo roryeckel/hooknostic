@@ -285,7 +285,11 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
   host's module evaluates and does not replay a `disconnect` that fired
   meanwhile, so a caller that died while the host was loading is seen only by
   that check: the host exits without starting anything. Anything that can
-  start a terminal or wait on the caller stays behind it. On
+  start a terminal or wait on the caller stays behind it, the
+  private-environment handshake included: a host that asks for its private
+  values does so only after that check, and a caller that goes before
+  answering is a `disconnect` like any other, so the host starts nothing and
+  ends itself. On
   `disconnect` it calls node-pty's kill once (a terminal that has already
   exited is left alone), then exits 6 s after that kill, or 250 ms after the
   `disconnect` if there was nothing to kill. 6 s is node-pty's 5 s
@@ -311,6 +315,21 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
     host's module until the `disconnect` has fired. No program is started,
     and the host ends. Without the `process.connected` check it failed 5 of
     5: the host started a terminal and never ended.
+  - A caller that dies during the private-environment handshake, after the
+    host has asked and before the caller answers, and the same caller dying
+    while a private-environment host is loading. No program is started, and
+    the host is gone within 15 s. Here the preload also keeps a timer
+    pending in the host: with no terminal and a closed channel, the host
+    would otherwise exit once its event loop is empty, and the test could not
+    tell that from the host ending itself. With the `disconnect` handling
+    skipped while no terminal exists, the first failed 3 of 3; with the
+    `process.connected` check moved past the handshake, the second failed 3
+    of 3.
+  - A caller that stays connected and never answers the request: the host
+    refuses after its 10 s wait (`PRIVATE_ENV_WAIT_MS`), reports that through
+    the caller's error path, starts nothing, and exits with code 1 within
+    15 s of asking. With the wait unbounded it failed 3 of 3: the host was
+    still waiting when the test's caller timed out at 30 s.
 
 **What a detached host changes on a desktop.** A detached host has no
 console, so node-pty's console-list agent, which node-pty forks without
@@ -686,7 +705,19 @@ runner a test names, and their imports), each `checked`, `runner` or
   purpose (its README). Nothing about it is isolated.
 - **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
   pass on their own environment, which is the checked one their parent started
-  them with.
+  them with. The one addition is `scripts/pty-host.mjs`'s opt-in private
+  environment: when its caller passes `privateEnv` (only the paid
+  auto-mode probe does, for its session token), the host asks for those values
+  over IPC and merges them into the terminal's launch only. The host's own
+  environment stays credential-free. Once it has them, the host's memory can
+  hold them until it exits. The host can outlive its caller, on Windows too
+  now that it is detached ("The shared PTY host"); the 6 s there is a cleanup
+  timer set after its kill, not a deadline on how long the values stay in
+  memory, and a wedged host can keep them longer. A caller that goes before
+  answering never sends them. A caller that sends them and then dies can be
+  outrun: the terminal may start with them before the host sees the
+  `disconnect`, and is killed when it does. A caller that stays connected
+  but never answers is refused after 10 s, with nothing started.
 
 **A stand-in harness's recorder is the stand-in's own.** A launch never
 inherits `NODE_OPTIONS` and never sets it, so no preload reaches a harness,
