@@ -226,8 +226,12 @@ through.
   "AttachConsole failed". The record had already been written.
 
 Consequence: `turn.stop.prevent` on `>=0.84 <1` is rated `approximate` by
-this record (ADR-0043). The prevention continues the session over RPC and in
-the TUI, and has no effect in print mode. Under the default minimum
+this record (ADR-0043, amended 2026-12-10). The prevention continues the
+session over RPC and in the TUI, and has no effect in print mode. The rating
+also cites the abort-prevent and settle-delivery probes on 0.84.4 ("Prevention
+after an incomplete or stale run", "Settle delivery and held continuations"):
+0.84.4 cannot always say which run a stop ends, and the shim refuses or skips
+the stops it can recognize as incomplete, unattributed or stale. Under the default minimum
 (`emulated`), a hook that requires it fails the build with HN201, and
 `targets.pi.compatibility: { minimum: "approximate" }` accepts the gap. The
 1.x line is unchanged: 1.3.0 completed the continuation in print mode ("pi
