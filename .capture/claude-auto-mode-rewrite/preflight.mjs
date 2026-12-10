@@ -188,7 +188,7 @@ export function namesHolding(env, token, except = [], { platform = process.platf
  */
 const MACH_O_MAGICS = ["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"];
 
-/** The native executable format a paid run launches on `platform`, and how to recognise it. */
+/** The header signatures recognised for `platform`'s native executable format: a match says what the first bytes are, no more. */
 const NATIVE_FORMATS = {
   // A PE image: the DOS header's "MZ", and the "PE\0\0" signature at the
   // offset the DOS header gives at 0x3C (e_lfanew).
@@ -207,15 +207,17 @@ const NATIVE_FORMATS = {
 };
 
 /**
- * Why `path` is not a native executable a paid run may launch, or undefined.
+ * Why a paid run may not launch `path`, or undefined when its header matches a
+ * recognised signature for the runner's platform's native executable format.
  * The pty host gives the terminal's program the token, so anything else would
  * hand it to another program first: on Windows the host runs a `.cmd` or
  * `.bat` through cmd.exe (scripts/pty-process.mjs); on POSIX the kernel runs
  * a `#!` script's interpreter, and node-pty's execvp falls back to /bin/sh for
- * an executable file the kernel cannot run (ENOEXEC). So the file must be the
- * runner's platform's own format, checked positively by its magic number: PE
- * on Windows, ELF on Linux, Mach-O on macOS. Any other platform is refused.
- * The format is not authentication: a native launcher stub passes too (see
+ * an executable file the kernel cannot run (ENOEXEC). So the file's header must
+ * match a recognised signature for the runner's platform's native format: PE
+ * on Windows, ELF on Linux, Mach-O on macOS (a Java class file's CAFEBABE
+ * matches too). Any other platform is refused.
+ * A header match is not authentication: a native launcher stub passes too (see
  * the README). `readBytes(path, offset, count)` reads the file; `platform` is
  * the runner's; a test can give others.
  */
@@ -230,7 +232,7 @@ export function wrapperProblem(path, { platform = process.platform, readBytes = 
   const format = Object.hasOwn(NATIVE_FORMATS, platform) ? NATIVE_FORMATS[platform] : undefined;
   if (format === undefined) return `no native executable format is known for ${platform}, so a paid run cannot check ${path}`;
   if (!format.matches((offset, count) => readBytes(path, offset, count))) {
-    return `${path} is not ${format.name}, the native executable format here, so another program (an interpreter, cmd.exe or /bin/sh) could get the token first: ${how}`;
+    return `${path}'s header does not match a recognised signature for ${format.name}, the native executable format here, so another program (an interpreter, cmd.exe or /bin/sh) could get the token first: ${how}`;
   }
   return undefined;
 }
@@ -298,7 +300,7 @@ export function preflight({ argv, env, terminal, platform = process.platform, re
   if (within(scratch, join(realHome, ".claude"), { platform })) throw new Error(`the scratch folder is inside the real ~/.claude: ${scratch}`);
   if (within(realHome, scratch, { platform })) throw new Error(`the scratch folder holds the real home: ${scratch}`);
   if (!existsSync(args.claude)) throw new Error(`--claude names no file: ${args.claude}`);
-  // A paid run launches a native executable only; the dry run, which holds
+  // A paid run launches only a file whose header matches the native format; the dry run, which holds
   // no credential, takes a wrapper as before.
   if (args.paid) {
     const problem = wrapperProblem(args.claude, { platform });

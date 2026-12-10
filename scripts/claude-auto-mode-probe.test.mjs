@@ -109,7 +109,7 @@ const NATIVE_STAND_INS = {
 
 /**
  * A file to name as --claude: by default a stand-in in this host's native
- * format, so a paid run's native-executable check passes; nothing runs it.
+ * format, so a paid run's header check passes; nothing runs it.
  */
 function binaryIn(dir, name = "claude-binary", content = NATIVE_STAND_INS[process.platform] ?? NATIVE_STAND_INS.linux) {
   const path = join(dir, name);
@@ -237,7 +237,7 @@ describe("preflight", () => {
     expect(namesHolding(env, TOKEN, ["HKN_CLAUDE_OAUTH_TOKEN"], { platform: "win32" })).toEqual([]);
     withScratch((scratch) => {
       const folder = join(scratch, "runs");
-      // A PE stand-in, so the Windows run below passes the format check on any host.
+      // A PE stand-in, so the Windows run below passes the header check on any host.
       const argv = paidArgs(binaryIn(scratch, "claude-binary", NATIVE_STAND_INS.win32), "--scratch", folder);
       // POSIX: the twin is refused, before anything exists.
       expect(() => run({ argv, env: { ...quiet, hkn_claude_oauth_token: TOKEN }, platform: "linux" })).toThrow(
@@ -278,7 +278,7 @@ describe("preflight", () => {
   });
 
   // Review finding: on Windows the pty host runs a .cmd or .bat through
-  // cmd.exe, which would then hold the token. A paid run takes a native
+  // cmd.exe, which would then hold the token. A paid run takes only a file whose header matches a native
   // executable only; the dry run, which holds no credential, takes a wrapper.
   it("refuses a .cmd or .bat binary for a paid run, before anything starts, and lets the dry run use one", () => {
     withScratch((scratch) => {
@@ -304,7 +304,7 @@ describe("preflight", () => {
   // text with no shebang passed, and node-pty's execvp would hand it, with the
   // token, to /bin/sh. The runner's platform's own format is now required,
   // recognised by its magic number.
-  describe("a paid run's binary is the runner's platform's native format", () => {
+  describe("a paid run's binary has a header matching the runner's platform's native format", () => {
     const hex = (text, length = 64) => Buffer.concat([Buffer.from(text, "hex"), Buffer.alloc(length)]);
     const machO = ["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"];
     const accepted = {
@@ -347,7 +347,7 @@ describe("preflight", () => {
       });
 
     for (const platform of ["win32", "linux", "darwin"]) {
-      it(`accepts each native format on ${platform}`, () => {
+      it(`accepts each recognised header signature on ${platform}`, () => {
         withScratch((scratch) => {
           for (const [what, content] of Object.entries(accepted[platform])) {
             expect(paid(scratch, content, platform).paid, what).toBe(true);
@@ -360,7 +360,7 @@ describe("preflight", () => {
         withScratch((scratch) => {
           for (const [what, content] of Object.entries(refusedOn[platform])) {
             expect(() => paid(scratch, content, platform), what).toThrow(
-              /is not (a PE image|an ELF image|a Mach-O image)/,
+              /header does not match a recognised signature for (a PE image|an ELF image|a Mach-O image)/,
             );
           }
           expect(existsSync(join(scratch, "runs"))).toBe(false);

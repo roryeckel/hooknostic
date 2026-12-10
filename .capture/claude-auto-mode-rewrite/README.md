@@ -170,17 +170,23 @@ HKN_CLAUDE_OAUTH_TOKEN=<token> probe.mjs [--scratch <dir>] --paid --spend-model-
 - The binary is pinned: `--claude` names it by absolute path, and its
   `--version` must report `--claude-version`. If it does not, the run stops
   before its project exists.
-- A paid run launches a file in the runner's platform's native executable
-  format only, and preflight refuses anything else before any folder or child.
-  Anything else would hand the token to another program before Claude Code.
+- A paid run launches only a file whose header matches a recognised
+  signature for the runner's platform's native executable format, and
+  preflight refuses any other file before any folder or child. A wrapper or
+  script would hand the token to another program before Claude Code.
   On Windows the pty host runs a `.cmd` or `.bat` through `cmd.exe`. On POSIX
   the kernel runs a `#!` script's interpreter, and node-pty's `execvp` hands an
-  executable file the kernel cannot run to `/bin/sh`. So the format is
-  checked positively, by its magic number:
+  executable file the kernel cannot run to `/bin/sh`. So the header is
+  checked positively, against the platform's recognised signatures. A match
+  says what the first bytes are, not that the file is a valid executable of
+  that format:
   - Windows: a PE image, meaning `MZ`, then `PE\0\0` at the offset the header
     gives. A `.cmd` or `.bat` is also refused by its extension.
   - Linux: ELF (`\x7fELF`).
-  - macOS: Mach-O, thin or universal, in either byte order.
+  - macOS: a Mach-O magic number, thin or universal, in either byte order.
+    A Java class file also starts with `CAFEBABE`, as universal Mach-O
+    does, so it passes this check; it is not rejected specially. What macOS
+    would then do when node-pty starts such a file is not established here.
   - Any other platform: refused.
 
   The pinned `~/.local/share/claude/versions/<version>` has no extension and
@@ -189,13 +195,14 @@ HKN_CLAUDE_OAUTH_TOKEN=<token> probe.mjs [--scratch <dir>] --paid --spend-model-
   its links), or the pinned file under `~/.local/share/claude/versions`.
   Nothing here needs a wrapper for a paid run: run 2 launched the pinned
   file. The dry run holds no credential and still accepts a wrapper.
-- The format is not authentication. A native launcher stub (an npm or shim
-  `.exe`, a small ELF or Mach-O wrapper) passes the format check, and passes
+- The header check is not authentication. A native launcher stub (an npm or
+  shim `.exe`, a small ELF or Mach-O wrapper) passes the header check, and passes
   the version check too if it reports the pinned version. The stub then
   receives the token before whatever it starts. The runner establishes only
   four things:
   - the file is the path the operator named;
-  - the file is in the native format;
+  - the file's header matches a recognised signature for the platform's
+    native executable format;
   - its `--version` reports the pinned version;
   - whether its SHA-256 changed during the session. The runner computes the
     hash before and after and records only whether the two match, not the
@@ -230,8 +237,9 @@ its project is a scratch folder too. Its config starts as
   for the whole run, to redact by it. The IPC message is plaintext: a memory
   dump of the runner or the host can hold the token.
 - **node-pty's spawn path**, which differs by platform. These hold for a file
-  in the native format, the only kind a paid run launches (above); "Claude
-  Code" below means that file, whatever it is. In node-pty 1.1.0's
+  the kernel runs directly, which is what a paid run's header check (above)
+  is meant to admit but does not prove; "Claude Code" below means that file,
+  whatever it is. In node-pty 1.1.0's
   source (`src/win/conpty.cc`, `src/unix/pty.cc`, `src/unix/spawn-helper.cc`):
   - Windows: the host builds the environment block and calls `CreateProcessW`
     for Claude Code itself; no helper process receives the block. This
@@ -247,8 +255,10 @@ its project is a scratch folder too. Its config starts as
     it runs, `spawn-helper` holds the token in its environment. Established
     from the source only; not run on macOS here.
 - **Claude Code**, in its environment. More exactly: the file `--claude`
-  names. The runner checks its native format and version and records
-  whether its hash changed, but cannot authenticate it. If that file is a native launcher
+  names. The runner checks that its header matches a recognised
+  signature for the platform's native executable format and that it reports
+  the pinned version, and records whether its hash changed, but cannot
+  authenticate it. If that file is a native launcher
   stub, the stub holds the token, and so does whatever it starts.
 - **Whatever Claude Code starts**, the hooks and the MCP server included: they
   get whatever environment Claude Code passes them, which may include the
