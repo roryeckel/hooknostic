@@ -24,9 +24,35 @@ const loads = (() => {
 })();
 
 const made = [];
-afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-});
+const started = [];
+/** Whether process `pid` is still running. */
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+};
+afterEach(async () => {
+  // Whatever a failing test left running.
+  for (const pid of started.splice(0)) if (pid !== undefined && alive(pid)) process.kill(pid);
+  // Windows can hold a folder a pseudo-console worked in for a few seconds
+  // after every process in it has gone (checked by hand: none was left, and the
+  // folder went within 3 s). rmSync's own retries do not cover that here.
+  for (const dir of made.splice(0)) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (error.code !== "EPERM" && error.code !== "EBUSY") throw error;
+        if (attempt >= 75) throw error;
+        await delay(200);
+      }
+    }
+  }
+}, 30_000);
 
 const until = async (condition, ms, what) => {
   const end = Date.now() + ms;
@@ -103,6 +129,80 @@ describe.runIf(loads)("startPtyHost", () => {
     }
     // The caller's own folder is not the one they ran in.
     expect(real(process.cwd())).not.toBe(real(project));
+  }, 60_000);
+
+  // Every way a session ends leaves neither the host nor the terminal's
+  // program running, and the caller's wait for the exit settles.
+  const session = (args) => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-end-"));
+    made.push(scratch);
+    const term = startPtyHost(process.execPath, args, { env: process.env, cwd: scratch, cols: 120, rows: 30 });
+    started.push(term.hostPid);
+    let screen = "";
+    term.onData((data) => (screen += data));
+    const exited = new Promise((resolve) => term.onExit(resolve));
+    return { scratch, term, exited, screen: () => screen };
+  };
+  const settles = (promise, ms) =>
+    Promise.race([promise, delay(ms).then(() => Promise.reject(new Error(`no exit within ${ms} ms`)))]);
+  const LONG = ["-e", "process.stdout.write('hkn-pty-up'); setInterval(() => {}, 1000)"];
+
+  it("ends the host after the terminal's program exits by itself, with no kill", async () => {
+    // Review finding: the host reported a natural exit but kept its IPC
+    // channel open, so a runner that never killed (session-end's /exit) hung.
+    const { term, exited } = session(["-e", "process.stdout.write('hkn-pty-done')"]);
+    await until(() => term.pid !== undefined, 20_000, "the terminal's program");
+    started.push(term.pid);
+    const exit = await settles(exited, 20_000);
+    expect(exit.exitCode).toBe(0);
+    await until(() => !alive(term.hostPid), 5_000, "the host to end");
+    expect(alive(term.pid)).toBe(false);
+  }, 40_000);
+
+  it("ends the terminal's program and the host when the caller dies first", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-orphan-"));
+    made.push(scratch);
+    const caller = join(scratch, "caller.mjs");
+    // A caller that starts a long-running terminal, says which processes it
+    // started, then exits without killing or disconnecting.
+    writeFileSync(
+      caller,
+      `const { startPtyHost } = await import(${JSON.stringify(new URL("./pty-process.mjs", import.meta.url).href)});
+const term = startPtyHost(process.execPath, ${JSON.stringify(LONG)}, { env: process.env, cwd: ${JSON.stringify(scratch)} });
+const wait = () => (term.pid === undefined ? setTimeout(wait, 50) : (console.log(JSON.stringify({ host: term.hostPid, program: term.pid })), process.exit(0)));
+wait();
+`,
+    );
+    const { execFileSync } = await import("node:child_process");
+    const pids = JSON.parse(
+      execFileSync(process.execPath, [caller], { encoding: "utf8", timeout: 30_000 }).trim().split("\n").at(-1),
+    );
+    started.push(pids.host, pids.program);
+    await until(() => !alive(pids.program), 15_000, "the terminal's program to be stopped");
+    await until(() => !alive(pids.host), 15_000, "the host to end");
+  }, 60_000);
+
+  it("ends the host when the terminal's program cannot start", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-missing-"));
+    made.push(scratch);
+    const term = startPtyHost(join(scratch, "no-such-program.exe"), [], { env: process.env, cwd: scratch });
+    started.push(term.hostPid);
+    await settles(new Promise((resolve) => term.onExit(resolve)), 20_000);
+    await until(() => !alive(term.hostPid), 10_000, "the host to end");
+  }, 40_000);
+
+  it("ends the terminal's program and the host once when killed twice", async () => {
+    const { term, exited, screen } = session(LONG);
+    await until(() => screen().includes("hkn-pty-up"), 20_000, "the terminal's program");
+    started.push(term.pid);
+    const exits = [];
+    term.onExit((exit) => exits.push(exit));
+    term.kill();
+    term.kill();
+    await settles(exited, 20_000);
+    await until(() => !alive(term.pid), 15_000, "the terminal's program to be stopped");
+    await until(() => !alive(term.hostPid), 15_000, "the host to end");
+    expect(exits).toHaveLength(1);
   }, 60_000);
 
   it("refuses to start without an environment or a working folder", () => {

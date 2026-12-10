@@ -68,8 +68,11 @@ export function startPtyHost(file, args, options) {
   host.on("message", (message) => {
     if (message?.type === "ready") pid = message.pid;
     else if (message?.type === "data") for (const listener of dataListeners) listener(message.data);
-    else if (message?.type === "exit") exited({ exitCode: message.exitCode, signal: message.signal });
-    else if (message?.type === "error") process.stderr.write(`pty host: ${message.message}\n`);
+    else if (message?.type === "exit") {
+      exited({ exitCode: message.exitCode, signal: message.signal });
+      // The host ends by itself now; the caller need not wait for it.
+      host.unref?.();
+    } else if (message?.type === "error") process.stderr.write(`pty host: ${message.message}\n`);
   });
   // A host that ends before its terminal reports an exit (it failed to start
   // the terminal, or crashed) ends the terminal as far as the caller can tell.

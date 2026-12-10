@@ -51,8 +51,9 @@ try {
 
 if (term !== undefined) {
   let killedAt;
+  let ended = false;
   const kill = () => {
-    if (killedAt !== undefined) return;
+    if (killedAt !== undefined || ended) return;
     killedAt = Date.now();
     try {
       term.kill();
@@ -61,19 +62,36 @@ if (term !== undefined) {
       send({ type: "error", message: `kill: ${error instanceof Error ? error.message : String(error)}` });
     }
   };
+  // This process ends once its terminal has: shortly, for output still in
+  // flight, or, after a kill, once node-pty's own cleanup can have finished
+  // (on Windows its console-list agent takes up to 5 s).
+  const endSoon = () => {
+    const wait = killedAt === undefined ? 250 : Math.max(250, killedAt + 6_000 - Date.now());
+    setTimeout(() => process.exit(0), wait);
+  };
   send({ type: "ready", pid: term.pid });
   term.onData((data) => send({ type: "data", data }));
-  term.onExit(({ exitCode, signal }) => send({ type: "exit", exitCode, signal }));
+  // However the terminal ends (its program exited by itself, or was killed),
+  // report it, then let the caller go: the channel closes once the report is
+  // delivered, so a caller that never kills is not held open.
+  term.onExit(({ exitCode, signal }) => {
+    ended = true;
+    const release = () => {
+      if (process.connected) process.disconnect();
+      endSoon();
+    };
+    if (process.connected) process.send({ type: "exit", exitCode, signal }, release);
+    else release();
+  });
   process.on("message", (message) => {
     if (message?.type === "write") term.write(message.data);
     else if (message?.type === "resize") term.resize(message.cols, message.rows);
     else if (message?.type === "kill") kill();
   });
-  // The caller is done (or gone). A terminal still running is killed, from
-  // here; node-pty finishes a Windows kill after kill() returns, its
-  // console-list agent taking up to 5 s, so this process waits that long.
+  // The caller is done (or gone) first: a terminal still running is killed,
+  // from here, and this process ends after node-pty's cleanup.
   process.on("disconnect", () => {
-    kill();
-    setTimeout(() => process.exit(0), Math.max(0, killedAt + 6_000 - Date.now()));
+    if (!ended) kill();
+    endSoon();
   });
 }
