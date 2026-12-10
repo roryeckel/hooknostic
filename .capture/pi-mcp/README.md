@@ -73,6 +73,14 @@ node --experimental-strip-types .capture/pi/make-canonical.mjs
 Raw results stay in ignored `captured/<platform>/`. `promote.mjs` reads this
 platform's directory, or the one `HKN_PI_MCP_PLATFORM` names.
 
+The probe's servers have changed their replies since these observations were
+recorded. `recording-server.mjs` and `http-endpoint.mjs` now answer a
+method they do not serve with JSON-RPC error -32601 where they returned an
+empty success, and the HTTP endpoint answers an unsupported
+`MCP-Protocol-Version` with a plain 400. The observations below predate that
+change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
 ## Observations
 
 - **Routes.** An extension's `pi.registerMcpServer`, a pi package's manifest

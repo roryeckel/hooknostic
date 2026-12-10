@@ -555,6 +555,40 @@ describe("the drive table", () => {
     expect(declared).toEqual([{ cell: "tool.error.observe", kind: "effect" }]);
   });
 
+  it("credits the OpenCode v2 repair, decline and Code Mode drives with what each checks at every build", () => {
+    // The bash-repair drive checks the rewrite and the block only from 2.2.5;
+    // at the reference build the host refuses the call, so neither is decided
+    // there. The decline drive checks that a posted notice exists, not that it
+    // reaches the model, and that a prevention's reason is enqueued, not that
+    // the continuation's request carries it. The Code Mode drive requires one
+    // non-empty id per hook.
+    const declared = (title) => {
+      const entry = OPENCODE_V2_ASSERTIONS.find((test) => test.test.startsWith(title));
+      expect(entry, title).toBeDefined();
+      return entry;
+    };
+    const kinds = (entry) => Object.fromEntries(entry.asserts.map((row) => [row.cell, row.kind]));
+    expect(kinds(declared("%s: a model's bash call runs only as a shell call the hooks saw"))).toEqual({
+      "tool.before.observe": "effect",
+      "tool.before.input.replace": "partial",
+      "tool.before.block": "partial",
+    });
+    expect(kinds(declared("%s: a denied ask fails only its call"))).toMatchObject({
+      "permission.request.block": "effect",
+      "turn.stop.prevent": "partial",
+      "turn.stop.notify": "partial",
+    });
+    expect(declared("keeps a Code Mode prompt on the program's call id").fields).toEqual([
+      "tool.before.correlation.toolCallId",
+      "tool.after.correlation.toolCallId",
+      "permission.request.correlation.toolCallId",
+    ]);
+    expect(declared("reports a backgrounded shell command's launch notice").fields).toEqual([
+      "prompt.before.correlation.turnId",
+      "turn.stop.correlation.turnId",
+    ]);
+  });
+
   it("gives every partial assertion a note saying what it does not check", () => {
     const entries = [
       ...Object.values(SCENARIO_ASSERTIONS).flatMap((entry) => [entry.default, ...Object.values(entry.lanes ?? {})]),

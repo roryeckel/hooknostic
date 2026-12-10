@@ -205,7 +205,7 @@ limits: `.capture/opencode-v2-audit`.
 | Case | Provenance | Observation |
 | --- | --- | --- |
 | subagent-background/inbox-background-result.json | captured | 2.4.0, Windows, `drive.mjs subagent`: the parent's `session.inbox.enqueued` item carrying the background child's result, now wrapped as `<background-result kind="subagent" ...>`. Same `metadata.source: subagent` and `childID` as the 2.3.0 item. Promoted with `promote-audits.mjs background-result` |
-| remote/observations-server-discover.json | captured + constructed scenario label | 2.4.0, Windows, `drive.mjs remote`: a `server/discover` POST precedes `initialize` on each remote server; the legacy SSE endpoint gets two 405 POSTs and no GET. The peer's replies are constructed (`remote-mcp.mjs`). Promoted with `promote-remote.mjs --as` |
+| remote/observations-server-discover.json | captured + constructed scenario label | 2.4.0, Windows, `drive.mjs remote`: a `server/discover` POST precedes `initialize` on each remote server; the legacy SSE endpoint gets two 405 POSTs and no GET. The peer's replies are constructed (`remote-mcp.mjs`); it answered discovery with an empty result then, and now answers the plain 400 the Streamable HTTP binding requires for the probe's unsupported `MCP-Protocol-Version`; 2.4.6 fell back to `initialize` after a 200 and after the 400 alike (`.capture/opencode-v2/README.md`, "MCP 2026-07-28 discovery (2.4.6)"). Promoted with `promote-remote.mjs --as` |
 | context-watch-linux, tool-before-watch-linux, tool-after-watch-linux | captured | 2.4.1, Linux, harness-watch run 45213265898, artifact `drift-verdict-opencode-v2`, `captured-opencode-v2/events.jsonl` (SHA-256 `e5a9ce66503cde97dc25cdabf294eb7b06b9bef6faf6035af26e3052a543d93d`): the first snapshot of each new context, shell `execute.before` and shell `execute.after` shape. Promoted with `promote-audits.mjs watch-variants` |
 
 The 2.4.0 drives used a native scratch install on 2026-11-23, isolated state
@@ -216,6 +216,75 @@ files are redacted as above. As elsewhere in this directory, the canonical
 intact: both shapes of each variant are accepted, and the saved 2.4.1 drift
 session compares clean with these added. Procedure and limits:
 `.capture/opencode-v2`, "2.4.0 and 2.4.1".
+
+## bash and cwd repair (Windows, 2026-12-08)
+
+Captured with `drive.mjs alias` against native scratch installs, isolated
+state and the loopback model; the model's calls and their argument values
+were scripted, the envelopes are the harness's own. Promoted with
+`promote-audits.mjs alias <version>=<root> ...`, which redacts the capturing
+account's home-directory segment to `user`, as above. The scratch roots lived
+in a per-session scratch directory under the account's temporary directory,
+whose path the fixtures keep. Procedure: `.capture/opencode-v2`, "bash and cwd
+repair".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| tool-bash-before | captured | 2.0.17: the model's `bash` call reaches `execute.before` unrepaired, so it decodes as `kind: other` with no shell view. The host then refused it; nothing ran (2.2.4 the same) |
+| tool-bash-repaired-after | captured | 2.2.5: the same call, repaired to `shell` before the generated hook (project wiring; the capture plugin was the only other plugin), completed. Its input carries the playback hook's in-place rewrite, and `result.content` the harness's note that it ran as `shell` |
+| tool-shell-cwd-dropped-before | captured | 2.0.17: a shell call the model sent with `cwd` reaches the hook without it; the command ran in the session directory (likewise through 2.4.4) |
+| tool-shell-cwd-renamed-before | captured | 2.4.5: the same call reaches the hook with `cwd` renamed to `workdir`, and ran there |
+| alias/events-&lt;version&gt;.jsonl | captured | 2.0.17, 2.2.4, 2.2.5, 2.4.4, 2.4.5 and 2.4.6: each drive's `execute.before`/`after` rows and `session.tool.*` events, in capture order. The bus events keep what the model sent (`bash`, `cwd`) |
+
+The sequences are unmapped bus events beside the hooks, kept in a
+subdirectory and not named `*.input.json`. As elsewhere in this directory, the
+canonical `harness.version` is the adapter's reference build.
+
+## Permission decline and siblings (Windows, 2026-12-08)
+
+Captured with `drive.mjs decline` and `decline-reply` over `serve`, against
+native scratch installs of 2.0.17, 2.4.4, 2.4.5 and 2.4.6, isolated state and
+the loopback model; the model's calls, the session permission rules and the
+user's reject were scripted. Promoted with
+`promote-audits.mjs decline <version>=<root> ...`, which redacts as above.
+Procedure: `.capture/opencode-v2`, "Permission decline and siblings".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| decline/decline-&lt;version&gt;.json | captured, reduced, + constructed labels | Per scenario (`single`, `siblings`): the execution terminals, `evaluate` payloads and tool hooks whole; bus tool and inbox events reduced to type, call id, error and inbox text; the generated hooks' trace; marker files. The hook's `permission.request` block denies the ask |
+| decline/decline-reply-&lt;version&gt;.json | captured, reduced, + constructed labels | The same with the user rejecting the ask through the API |
+| execution-interrupted-decline | captured | 2.4.5: the declined execution's `session.execution.interrupted`, now with `reason: "user"` (`shutdown` through 2.4.4) |
+| tool-shell-denied-after | captured | 2.4.6: `execute.after` for the call the hook's block denied, a Tool.Error wrapping `Permission.BlockedError` with the hook's message |
+
+## Code Mode call ids and permission prompts (Windows, 2026-12-08)
+
+Captured with `drive.mjs codemode-ask` over `serve`, against native scratch
+installs of 2.0.17, 2.3.0, 2.3.1 and 2.4.6, isolated state and the loopback
+model; the Code Mode program, the session permission rule and the `once`
+replies were scripted. Promoted with
+`promote-audits.mjs codemode <version>=<root> ...`, which redacts as above.
+Procedure: `.capture/opencode-v2`, "Code Mode call ids and permission prompts".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| codemode/codemode-&lt;version&gt;.json | captured, reduced, + constructed labels | The `evaluate` payloads, pending permissions, tool hooks (call id, tool, status), the generated hooks' trace with `correlation.toolCallId`, and the execution terminals |
+| permission-ask-codemode | captured | 2.3.1: the inner MCP call's permission evaluation, whose `source.id` is the outer `execute` call's id |
+| tool-mcp-inner-own-id-before | captured | 2.3.1: the same inner call's `execute.before`, with an id of its own (2.0.17's `tool-mcp-inner-before` carries the outer id) |
+
+## Shell timeouts and background commands (Windows, 2026-12-08)
+
+Captured with `drive.mjs shell-background` against native scratch installs of
+2.3.0, 2.3.1 and 2.4.6, isolated state and the loopback model; the commands
+and their `timeout` and `background` arguments were scripted. Promoted with
+`promote-audits.mjs shell-background <version>=<root> ...`, which redacts as
+above. Procedure: `.capture/opencode-v2`, "Shell timeouts and background
+commands".
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| tool-shell-timeout-after | captured | 2.3.0: `execute.after` for a command that outlived its 1 s timeout: killed, with a timeout notice as its content |
+| tool-shell-timeout-background-after | captured | 2.3.1: the same call moved to the background instead: a launch notice as its content, `result.output` with the `shellID` and a null `exitCode` |
+| shell-background/inbox-&lt;version&gt;.json | captured | Each build's synthetic `session.inbox.enqueued` item carrying a background command's result: `<shell …>` on 2.3.0 and 2.3.1, `<background-result kind="shell" …>` on 2.4.6 |
 
 ## 2.5.0
 

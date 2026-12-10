@@ -367,10 +367,108 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
         {
           version: "2.4.6",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: "MCP 2026-07-28 discovery re-probe, Windows loopback remote and project-remote drives. With server/discover answered by JSON-RPC error -32601 in a 200 response (tolerated by OpenCode; the Streamable HTTP binding prescribes a 400, see the next record), OpenCode fell back to initialize, negotiated 2024-11-05 and listed and called the tool, as it did after the earlier empty result. With a valid DiscoverResult (HKN_REMOTE_MCP_ERA=modern) it sent no initialize, no notifications/initialized and no GET: tools/list and tools/call carried MCP-Protocol-Version 2026-07-28, Mcp-Method, Mcp-Name on the call, and _meta protocol version, client info and capabilities. Either way the call returned hooknostic-remote-output and the capture plugin's execute.before and execute.after saw it; in project-remote the compiled tool.before and tool.after hooks traced it (bare remote installs the capture plugin alone and builds no compiled hooks). The legacy SSE endpoint still failed with no fallback GET.",
+        },
+        {
+          version: "2.4.6",
           date: "2026-12-09",
           method: "live-probe",
           artifact: "packages/cli/test/opencode-v2-playback.test.ts",
           what: "The 2.0.17 replaceInput(null) playback repeated, with the same results before and after the shim refused the rewrite.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: "MCP discovery re-probe against spec-following peers, Windows loopback remote, project-remote and project-oauth drives. The legacy Streamable HTTP peer answered the server/discover probe (MCP-Protocol-Version 2026-07-28) with the plain 400 the 2025-11-25 binding requires for an unsupported version, the answer the 2026-07-28 binding falls back on; OpenCode fell back to initialize at 2025-11-25 and listed and called the tool, as it had after a 200. Unauthorized, the OAuth peer's probe got 401 and OpenCode sent initialize before running OAuth; authorized, the probe got 400 and it fell back. A 2026-07-28 peer validating MCP-Protocol-Version, Mcp-Method, Mcp-Name (strict Base64), and _meta with object client capabilities accepted every OpenCode request, and the tool was called without initialize. Each call returned its peer's marker (hooknostic-remote-output; hooknostic-oauth-output in project-oauth), and the capture plugin saw it in every run. Compiled tool.before and tool.after hooks traced it in project-remote and project-oauth; bare remote installs the capture plugin alone and builds none.",
+        },
+        {
+          version: "2.0.17",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-bash-before.input.json",
+          what: 'Windows loopback alias drive, isolated state (.capture/opencode-v2, "bash and cwd repair"): a scripted model call to `bash`, which no build advertises, reached execute.before as `bash`, so tool.before reported kind other with no shell view; the host then refused it (`No tool named "bash"`) and nothing ran. A shell call\'s `cwd` reached the hook dropped (tool-shell-cwd-dropped-before) and the command ran in the session directory, which tool.shell.cwd, absent, does not contradict. 2.2.4 the same (alias/events-2.2.4.jsonl).',
+        },
+        {
+          version: "2.2.5",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-bash-repaired-after.input.json",
+          what: "The alias drive, project wiring: OpenCode's built-in input repair now runs a model's `bash` call, with no tool of that name, as the built-in `shell`, ahead of the generated plugin's execute.before (and the capture plugin's, the only other plugin loaded). The generated hook saw `shell` (kind shell), its rewrite ran and its block held, and execute.after's content gained the harness's note that the call ran as shell. 2.2.4 still refused the call. Other plugin orderings were not probed.",
+        },
+        {
+          version: "2.4.5",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-shell-cwd-renamed-before.input.json",
+          what: "The alias drive: a model's shell call with `cwd` reaches execute.before renamed to `workdir`, so tool.shell.cwd names the directory the command ran in. 2.4.4 still dropped it before the hook, and the command ran in the session directory (alias/events-2.4.4.jsonl). Either way no hook sees the raw `cwd`.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: 'The alias drive through project wiring, a `kind: "shell"` matcher and a packed hooks-only package (alias, alias-match, package-hooks-alias): in each, the hooks saw a model\'s `bash` call as `shell`, the rewrite ran, the block held, and a `cwd` call arrived as `workdir` and ran there (alias/events-2.4.6.jsonl). With a plugin\'s own `bash` tool registered (alias-plugin-bash), the repair left the call alone: the hooks saw `bash`, kind other, so a `kind: "shell"` hook would not guard it, and that tool ran.',
+        },
+        {
+          version: "2.0.17",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/decline/decline-2.0.17.json",
+          what: 'Windows loopback decline drives over serve, isolated state (.capture/opencode-v2, "Permission decline and siblings"), with stop prevention and notices on. A permission.request block failed the asking call with a tool error (tool.error), the execution succeeded, prevention posted and its continuation ran, and a parallel allowed call ran to the end. A user rejecting the same ask through the API ended the execution interrupted with reason shutdown: turn.stop once, nothing posted, no execute.after for the declined call, and the parallel call ran to the end (decline-reply-2.0.17.json). 2.4.4 the same.',
+        },
+        {
+          version: "2.4.5",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/execution-interrupted-decline.input.json",
+          what: "The decline drives: a user's rejected ask now ends the execution interrupted with reason user, and stops a parallel allowed call before it completes (session.tool.failed `Tool execution interrupted`); neither call reaches execute.after, so neither tool.after nor tool.error dispatches. turn.stop still dispatches once and nothing is posted. A permission.request block is unchanged (decline-2.4.5.json). 2.4.4 still reported shutdown and let the parallel call finish.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-shell-denied-after.input.json",
+          what: "The decline drives repeated with the 2.4.5 results. The call a permission.request block denies completes execute.after with status error, a Tool.Error wrapping Permission.BlockedError carrying the hook's message, which tool.error reports; on 2.0.17 the same error's message read `Unable to execute command: …`.",
+        },
+        {
+          version: "2.3.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/codemode/codemode-2.3.0.json",
+          what: 'Windows loopback codemode-ask drive over serve, isolated state (.capture/opencode-v2, "Code Mode call ids and permission prompts"): one Code Mode program calling an MCP tool and a custom tool together, every permission asking, answered once through the API. The outer execute call and both inner calls carried one id at execute.before/after, and the MCP call\'s permission evaluation carried it as source.id. 2.0.17 the same.',
+        },
+        {
+          version: "2.3.1",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/permission-ask-codemode.input.json",
+          what: "The codemode-ask drive: each inner call now carries an id of its own at execute.before and execute.after (tool-mcp-inner-own-id-before), but the MCP call's permission evaluation still carries the outer execute call's id as source.id, so permission.request.correlation.toolCallId matches the outer call's tool.before and no inner call's. 2.3.0 still shared one id. 2.4.6 the same as 2.3.1.",
+        },
+        {
+          version: "2.3.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-shell-timeout-after.input.json",
+          what: 'Windows loopback shell-background drive, isolated state (.capture/opencode-v2, "Shell timeouts and background commands"): a shell command that outlived its 1 s timeout argument was killed (exit 143), and execute.after completed with a timeout notice; the command never finished. A command given the tool\'s background argument completed execute.after at once with a launch notice, and its result later reached the inbox as a synthetic `<shell ...>` message that started another execution, which dispatched turn.stop without a turn id. 2.0.17 also killed the first command (`Command exceeded timeout of 1000 ms`) and gave the second the launch notice, but its run --standalone exited before that command finished, and no result arrived.',
+        },
+        {
+          version: "2.3.1",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-shell-timeout-background-after.input.json",
+          what: "The shell-background drive: a command that outlives its timeout now moves to the background. execute.after completes with a launch notice (result.output carries the shellID and a null exitCode), so tool.after reports the notice, not the command's output; the command finishes later and its result, a synthetic inbox message, starts another execution, as the background argument's does. 2.3.0 killed the command. On 2.4.6 the same, the message now wrapped as `<background-result kind=\"shell\" ...>`.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: "lifecycle drive: manual compaction through the API is queued as a compaction inbox item and runs as its own execution; the compaction callback ran before summary generation, the summary request carried its context.compact.before marker, and session.compaction.ended followed. tools drive: glob and grep ran ripgrep 16.0.0, which the executable embeds and writes to $XDG_CACHE_HOME/opencode/bin/ripgrep/<version>-<hash>/; the drive's pre-seed at bin/rg.exe, which this build never looks up, went unused, and no download was logged.",
         },
         {
           version: "2.5.0",
@@ -384,11 +482,27 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18
     // capture in .capture/opencode-v2 (observe drive, event subscription).
     fields: {
-      "tool.before.correlation.toolCallId": { level: "exact" },
-      "tool.after.correlation.toolCallId": { level: "exact" },
-      "tool.error.correlation.toolCallId": { level: "exact" },
+      "tool.before.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the call id execute.before carries. Inside a Code Mode program each inner call carries its own id from 2.3.1; up to 2.3.0 every inner call carried the program's (the outer execute call's) id, so a program's calls shared one.",
+      },
+      "tool.after.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId.",
+      },
+      "tool.error.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId.",
+      },
       "tool.error.error.message": { level: "exact" },
-      "permission.request.correlation.toolCallId": { level: "exact" },
+      "permission.request.correlation.toolCallId": {
+        level: "exact",
+        rationale:
+          "the evaluation's source.id. For a call inside a Code Mode program that is the program's id: it joins to the outer execute call's tool.before.correlation.toolCallId, not to a unique inner call. From 2.3.1 it matches no inner call's id; up to 2.3.0 every inner call carried that id too, so it matched them all. The evaluation's action names the inner tool, but which inner call asked must not be inferred from it: nothing in the evaluation tells two concurrent calls of one tool apart.",
+      },
       "agent.stop.agent.id": {
         level: "exact",
         rationale: "the child's session id, which its execution completion carries.",
@@ -450,7 +564,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "turn.stop.correlation.turnId": {
         level: "emulated",
         rationale:
-          "the messageID of the prompt that started the execution, remembered from the prompt hook: the id prompt.before reports. Absent for an execution no prompt hook started, such as a stop-prevention continuation (session.synthetic) or one a background subagent's result starts in its idle parent (observed on 2.3.0, where every subagent runs in the background, and on 2.0.17 and 2.2.6 for a child given the tool's opt-in background argument; before 2.3.0 a subagent runs in the foreground by default), and when the instance that reports the stop neither took the prompt nor got the execution from the instance that did (after a plugin reload, a session the new instance knows only from its session.created, whose prompt the old instance took). An execution still running across a plugin reload keeps the id of the prompt that started it, whether the new instance takes it over at a steered prompt or from the handover; where the old instance's hooks read no turn id, it is missing. After a reload that adds the first subscribing hook, the old instance tracked no execution, and a prompt steered into one can lend its id to a later execution: wrong, as before #236 (see turn.stop.observe). A prompt admitted while an execution runs changes nothing and is handed to no later execution, which then reports none; that includes a prompt the new instance took while the old one still ran the execution, or after it handed that execution over. If a handed-over execution had in fact ended unheard (see turn.stop.observe on the order of disposal), the next prompt's execution reports no id: missing, never wrong.",
+          "the messageID of the prompt that started the execution, remembered from the prompt hook: the id prompt.before reports. Absent for an execution no prompt hook started, such as a stop-prevention continuation (session.synthetic), one a background shell command's result starts (see tool.after.observe), or one a background subagent's result starts in its idle parent (observed on 2.3.0, where every subagent runs in the background, and on 2.0.17 and 2.2.6 for a child given the tool's opt-in background argument; before 2.3.0 a subagent runs in the foreground by default), and when the instance that reports the stop neither took the prompt nor got the execution from the instance that did (after a plugin reload, a session the new instance knows only from its session.created, whose prompt the old instance took). An execution still running across a plugin reload keeps the id of the prompt that started it, whether the new instance takes it over at a steered prompt or from the handover; where the old instance's hooks read no turn id, it is missing. After a reload that adds the first subscribing hook, the old instance tracked no execution, and a prompt steered into one can lend its id to a later execution: wrong, as before #236 (see turn.stop.observe). A prompt admitted while an execution runs changes nothing and is handed to no later execution, which then reports none; that includes a prompt the new instance took while the old one still ran the execution, or after it handed that execution over. If a handed-over execution had in fact ended unheard (see turn.stop.observe on the order of disposal), the next prompt's execution reports no id: missing, never wrong.",
       },
     },
     matrix: {
@@ -482,12 +596,12 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "tool.after.observe": {
         level: "exact",
         rationale:
-          "Via execute.after, with the tool's own result. For a subagent call (kind agent) that is the child's final response when the child runs in the foreground, the default up to 2.2.7. For a background child it is the launch notice, with raw result.output.status running: every child from 2.3.0, and one given the tool's opt-in background argument on 2.0.17 and 2.2.6, the earlier builds where that argument was probed. The child's result then reaches the parent as a user-role `<subagent>` message (`<background-result kind=\"subagent\">` from 2.4.0) that no tool hook sees; agent.stop reports the child's completion, with its last message as lastMessage when declared.",
+          "Via execute.after, with the tool's own result. For a subagent call (kind agent) that is the child's final response when the child runs in the foreground, the default up to 2.2.7. For a background child it is the launch notice, with raw result.output.status running: every child from 2.3.0, and one given the tool's opt-in background argument on 2.0.17 and 2.2.6, the earlier builds where that argument was probed. The child's result then reaches the parent as a user-role `<subagent>` message (`<background-result kind=\"subagent\">` from 2.4.0) that no tool hook sees; agent.stop reports the child's completion, with its last message as lastMessage when declared. A shell call works the same way when it runs in the background: given the tool's background argument (probed on 2.0.17, 2.3.0, 2.3.1 and 2.4.6), or, from 2.3.1, when it outlives its timeout, which up to 2.3.0 killed it and reported the timeout instead. tool.after then carries the launch notice (raw result.output has the shellID), and the command's result reaches the session later as a synthetic `<shell ...>` message (`<background-result kind=\"shell\">` on 2.4.6) that no tool hook sees.",
       },
       "tool.error.observe": {
         level: "approximate",
         rationale:
-          "Via execute.after status error, captured for a missing-file read. Plain custom exceptions bypassed this callback in the initial capture and were wrapped as Tool.Error in a later recapture, so error coverage varies across validated builds; shell nonzero exits are completed results.",
+          "Via execute.after status error, captured for a missing-file read and for a call a permission.request block denied. Plain custom exceptions bypassed this callback in the initial capture and were wrapped as Tool.Error in a later recapture, so error coverage varies across validated builds; shell nonzero exits are completed results. A call the user declines reaches no execute.after, so it dispatches no tool.error; from 2.4.5 the decline also interrupts the step's parallel calls, which then dispatch neither tool.after nor tool.error (through 2.4.4 they ran to the end and dispatched tool.after).",
       },
       "tool.after.output.replace": {
         level: "approximate",
@@ -507,12 +621,12 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "turn.stop.observe": {
         level: "approximate",
         rationale:
-          "Via execution succeeded, failed and interrupted events. These report execution completion, including manual compaction; they are asynchronous observations and cannot prevent completion. The subscription delivers every location's sessions, so only sessions created in or prompted through the plugin's location dispatch; a session first seen after a plugin reload is attributed at its next prompt, unless the plugin's previous instance in this server process handed it over when disposed (below). That prompt, like the first prompt of any session whose session.created the plugin did not see (a top-level serve session created before lazy setup included), starts a session.get lookup (see agent.stop.observe), and a completion arriving while it is pending waits for it in that session's own queue, at most 2 s (about 0.5 ms measured). The completion carries only the session id; lastMessage and correlation.turnId are assembled from earlier events, see the field ratings. Hooks run in the server process: through the background service a hook still running when `opencode run` exits completes there, but `run --standalone` terminates its private server without calling plugin cleanup, so such a hook is cut off. Up to 2.2.7 a subagent runs in the foreground by default; from 2.3.0 it always runs in the background, as one given the tool's opt-in background argument did on 2.0.17 and 2.2.6. With a background child one prompt can end in several top-level completions (observed on 2.3.0, and with an opt-in child on 2.0.17 and 2.2.6): the parent's execution can end before its child, and the child's result then starts another, which dispatches its own turn.stop. A subagent child's own completion dispatches turn.stop under the child's session id, carrying the child as correlation.agentId and its parent as correlation.parentAgentId, and a succeeded or failed one then also dispatches agent.stop under the parent's (see agent.stop.observe, which says which children are recognized). After a plugin reload while an execution runs, OpenCode keeps the old plugin instance until that execution ends (2.2.6, 2.3.0) or for good (2.0.17), and both receive every event with the same event id. Each start, stop and compaction event then dispatches once, keyed by that id: from the newest instance that knows the session, which runs the hooks as last loaded; prompts reach the new instance, and one steered into an execution the old instance still runs makes the new instance take over that execution's text and prompt id (observed on all three builds; before, the new instance reported such a stop without them on 2.0.17 and 2.2.6, and a later stop of the session could carry the steered prompt's id, observed on 2.0.17 and 2.3.0). Every instance tracks the executions it sees start, whatever its hooks declare, so this holds when the reload added hooks that read the turn's fields: the text and prompt id are then missing, never wrong (unit-tested). An old instance with no subscribing hook tracks nothing, so a reload that adds the first subscribing hook can still leave a steered prompt's id to a later execution, as before #236. Any newer instance with a subscribing hook counts, whatever its own hooks; a newer instance with none is not counted, so the old one keeps dispatching with the old hooks. A disposed instance hands the sessions it knew, with their running executions, to the newest live instance of the same plugin, location and plugin root in the server process (at most 256; running executions are kept before others). Observed on 2.3.0: the old instance is disposed before a running child's completion reaches the new one, in every capture. In the worst case, a build that delivers the completion first: if the old instance still receives it, it dispatches it, and the claim keeps that to one dispatch; it is missed only when the host stops delivering events to the old instance before calling its cleanup, and then the new instance skips it because it does not know the session yet, not because of the claim. An accepted, documented limit (#238 records the reasoning): a second reload while the newer instance still has a hook running, or an event queued or pending, can drop an event that the older instance would have reported (a stop, or a session.start, agent.start or context.compact.after), since the older one yielded. Narrower: an older instance disposed with an event it claimed still queued drops it, and a newer instance that learned the session from a prompt only after that claim does not report it either, where before this it did. Not across a server restart or between two Hooknostic releases, where each instance dispatches as before.",
+          "Via execution succeeded, failed and interrupted events. These report execution completion, including manual compaction; they are asynchronous observations and cannot prevent completion. A user's declined permission ends the execution as interrupted, with reason shutdown up to 2.4.4 and user from 2.4.5, and dispatches turn.stop once; from 2.4.5 the decline also stops the step's parallel calls, which, like the declined call, reach no execute.after. A permission.request block does not end the execution (see permission.request.block). The subscription delivers every location's sessions, so only sessions created in or prompted through the plugin's location dispatch; a session first seen after a plugin reload is attributed at its next prompt, unless the plugin's previous instance in this server process handed it over when disposed (below). That prompt, like the first prompt of any session whose session.created the plugin did not see (a top-level serve session created before lazy setup included), starts a session.get lookup (see agent.stop.observe), and a completion arriving while it is pending waits for it in that session's own queue, at most 2 s (about 0.5 ms measured). The completion carries only the session id; lastMessage and correlation.turnId are assembled from earlier events, see the field ratings. Hooks run in the server process: through the background service a hook still running when `opencode run` exits completes there, but `run --standalone` terminates its private server without calling plugin cleanup, so such a hook is cut off. Up to 2.2.7 a subagent runs in the foreground by default; from 2.3.0 it always runs in the background, as one given the tool's opt-in background argument did on 2.0.17 and 2.2.6. With a background child one prompt can end in several top-level completions (observed on 2.3.0, and with an opt-in child on 2.0.17 and 2.2.6): the parent's execution can end before its child, and the child's result then starts another, which dispatches its own turn.stop. A background shell command's result does the same (see tool.after.observe; observed on 2.3.0, 2.3.1 and 2.4.6). A subagent child's own completion dispatches turn.stop under the child's session id, carrying the child as correlation.agentId and its parent as correlation.parentAgentId, and a succeeded or failed one then also dispatches agent.stop under the parent's (see agent.stop.observe, which says which children are recognized). After a plugin reload while an execution runs, OpenCode keeps the old plugin instance until that execution ends (2.2.6, 2.3.0) or for good (2.0.17), and both receive every event with the same event id. Each start, stop and compaction event then dispatches once, keyed by that id: from the newest instance that knows the session, which runs the hooks as last loaded; prompts reach the new instance, and one steered into an execution the old instance still runs makes the new instance take over that execution's text and prompt id (observed on all three builds; before, the new instance reported such a stop without them on 2.0.17 and 2.2.6, and a later stop of the session could carry the steered prompt's id, observed on 2.0.17 and 2.3.0). Every instance tracks the executions it sees start, whatever its hooks declare, so this holds when the reload added hooks that read the turn's fields: the text and prompt id are then missing, never wrong (unit-tested). An old instance with no subscribing hook tracks nothing, so a reload that adds the first subscribing hook can still leave a steered prompt's id to a later execution, as before #236. Any newer instance with a subscribing hook counts, whatever its own hooks; a newer instance with none is not counted, so the old one keeps dispatching with the old hooks. A disposed instance hands the sessions it knew, with their running executions, to the newest live instance of the same plugin, location and plugin root in the server process (at most 256; running executions are kept before others). Observed on 2.3.0: the old instance is disposed before a running child's completion reaches the new one, in every capture. In the worst case, a build that delivers the completion first: if the old instance still receives it, it dispatches it, and the claim keeps that to one dispatch; it is missed only when the host stops delivering events to the old instance before calling its cleanup, and then the new instance skips it because it does not know the session yet, not because of the claim. An accepted, documented limit (#238 records the reasoning): a second reload while the newer instance still has a hook running, or an event queued or pending, can drop an event that the older instance would have reported (a stop, or a session.start, agent.start or context.compact.after), since the older one yielded. Narrower: an older instance disposed with an event it claimed still queued drops it, and a newer instance that learned the session from a prompt only after that claim does not report it either, where before this it did. Not across a server restart or between two Hooknostic releases, where each instance dispatches as before.",
       },
       "turn.stop.prevent": {
         level: "approximate",
         rationale:
-          "No native stop hook. After a succeeded execution, the reason is admitted with session.synthetic and resume, which starts a new execution carrying it as a user-role message; the first execution has already completed. Failed and interrupted executions and child sessions (session.created parentID) post nothing, so an interrupt is never overridden. There is no stop_hook_active flag or block cap: a hook that always prevents loops. Requires a session that outlives the event. A child is recognized as agent.stop.observe says: one whose session.created the plugin did not see is recognized once its prompt reaches this plugin instance, and then posts nothing either, and so is a background child still running across a plugin reload, handed to the plugin's new instance (observed on 2.3.0). A stop is prevented at most once while a reloaded plugin's old instance still runs: the instance that dispatches it posts (observed on all three; twice before). Best-effort: a silent no-op without a session id or if the post fails. Prevention does not wait for a background subagent: the continuation can run and stop again before the child's result arrives and starts another execution (observed on 2.3.0, where every subagent runs in the background). Earlier builds run a subagent in the foreground by default. A child given their opt-in background argument, probed on 2.0.17 and 2.2.6 for agent.stop and the run cut-off, started another parent execution there too when it finished after its parent; prevention timing with such a child was not probed.",
+          "No native stop hook. After a succeeded execution, the reason is admitted with session.synthetic and resume, which starts a new execution carrying it as a user-role message; the first execution has already completed. Failed and interrupted executions and child sessions (session.created parentID) post nothing, so an interrupt is never overridden; that includes an execution a user's declined permission ends (observed 2.0.17 to 2.4.6). After a permission.request block the execution succeeds, so prevention applies. There is no stop_hook_active flag or block cap: a hook that always prevents loops. Requires a session that outlives the event. A child is recognized as agent.stop.observe says: one whose session.created the plugin did not see is recognized once its prompt reaches this plugin instance, and then posts nothing either, and so is a background child still running across a plugin reload, handed to the plugin's new instance (observed on 2.3.0). A stop is prevented at most once while a reloaded plugin's old instance still runs: the instance that dispatches it posts (observed on all three; twice before). Best-effort: a silent no-op without a session id or if the post fails. Prevention does not wait for a background subagent: the continuation can run and stop again before the child's result arrives and starts another execution (observed on 2.3.0, where every subagent runs in the background). Earlier builds run a subagent in the foreground by default. A child given their opt-in background argument, probed on 2.0.17 and 2.2.6 for agent.stop and the run cut-off, started another parent execution there too when it finished after its parent; prevention timing with such a child was not probed.",
       },
       "turn.stop.notify": {
         level: "approximate",
@@ -541,16 +655,18 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       },
       "context.compact.before.observe": {
         level: "exact",
-        rationale: "Via the captured compaction callback before summary generation.",
+        rationale:
+          "Exact on the manual route, the one verified: via the compaction callback before summary generation, for compaction requested through the API (captured on 2.0.17 and again on 2.4.6, where the request is queued and runs as an execution of its own). Automatic compaction, which upstream's 2.3.1 release runs in the background by default (compaction.background), was not driven and is inconclusive: the free lane cannot fill a context deterministically, and no live capture of it exists.",
       },
       "context.compact.before.context.add": {
         level: "exact",
-        rationale: "Added system text reaches the summary request and compaction completes successfully.",
+        rationale:
+          "Exact on the manual route only: added system text reaches the summary request and compaction completes successfully (compaction requested through the API, 2.0.17 and 2.4.6). Automatic background compaction is inconclusive (see context.compact.before.observe).",
       },
       "context.compact.after.observe": {
         level: "emulated",
         rationale:
-          "Via session.compaction.ended on the event subscription after a successful summary, for sessions of the plugin's location; failures are excluded. Once while a reloaded plugin's old instance still runs, by the same rule as turn.stop.observe (unit-tested; not captured during a reload).",
+          "Via session.compaction.ended on the event subscription after a successful summary, for sessions of the plugin's location; failures are excluded. Verified for compaction requested through the API; automatic background compaction is inconclusive (see context.compact.before.observe). Once while a reloaded plugin's old instance still runs, by the same rule as turn.stop.observe (unit-tested; not captured during a reload).",
       },
       "permission.request.observe": {
         level: "approximate",
@@ -560,7 +676,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       "permission.request.block": {
         level: "approximate",
         rationale:
-          "Changing an ask evaluation to deny prevents execution without showing approval. Applies only to pending ask decisions, with the same missing tool identity as observation.",
+          "Changing an ask evaluation to deny prevents execution without showing approval. Applies only to pending ask decisions, with the same missing tool identity as observation. The denied call fails as an ordinary tool error (Permission.BlockedError), which tool.error reports: the model continues, the execution succeeds, so turn.stop prevention and notices apply, and parallel calls in the same step run to the end (2.0.17, 2.4.4, 2.4.5 and 2.4.6). A user's decline of the same ask is different: it ends the execution as interrupted, and from 2.4.5 also stops the step's parallel calls (see turn.stop.observe).",
       },
     },
   },

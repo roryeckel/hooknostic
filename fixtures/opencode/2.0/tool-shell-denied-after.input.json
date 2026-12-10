@@ -1,0 +1,48 @@
+{
+  "hook": "execute.after",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-3lqHff\\project",
+  "event": {
+    "tool": "shell",
+    "info": {
+      "name": "shell",
+      "options": {
+        "codemode": false
+      },
+      "description": "Execute a shell command and return its output. Commands run on Windows using powershell. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
+      "id": "shell"
+    },
+    "codemode": false,
+    "sessionID": "ses_da7698fdcffejUqoHccYFd0XfJ",
+    "agent": "build",
+    "messageID": "msg_258967431001mnGdPO9Mttrv1z",
+    "id": "call_session_probe",
+    "input": {
+      "command": "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\""
+    },
+    "status": "error",
+    "error": {
+      "_tag": "Tool.Error",
+      "message": "permission denied by harness playback",
+      "error": {
+        "_tag": "Permission.BlockedError",
+        "rules": [
+          {
+            "action": "*",
+            "resource": "*",
+            "effect": "allow"
+          },
+          {
+            "action": "*",
+            "resource": "*",
+            "effect": "ask"
+          }
+        ],
+        "permission": "shell",
+        "resources": [
+          "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\""
+        ],
+        "reason": "permission denied by harness playback"
+      }
+    }
+  }
+}

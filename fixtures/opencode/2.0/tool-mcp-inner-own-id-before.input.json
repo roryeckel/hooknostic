@@ -1,0 +1,12 @@
+{
+  "hook": "execute.before",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-BMF6lB\\project",
+  "event": {
+    "tool": "hooknostic_hooknostic_echo",
+    "sessionID": "ses_da75bd987ffe06ARHU3XcYLC7g",
+    "agent": "build",
+    "messageID": "msg_258a42bdd001oNZeMr6Jq2ioar",
+    "id": "call_258a42c710025Oqw7wvVm0kWgS",
+    "input": {}
+  }
+}
