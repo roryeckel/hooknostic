@@ -35,6 +35,11 @@ its own working folder, then passes absolute paths to anything that runs
 somewhere else. A relative path read in the scratch folder, or by a child in
 the checkout, would name a different folder.
 
+A runner that starts OpenCode also points its data, state and cache homes into
+the scratch folder, not just its config home (`openCodePlaybackHomes()` in
+`packages/cli/test/harness-playback.ts`), because OpenCode otherwise keeps each
+session in the store of the user running it.
+
 The folder matters on Windows. There, `cross-spawn` looks a command up in the
 working folder before `PATH`, and it ignores
 `NoDefaultCurrentDirectoryInExePath`, which `cmd.exe` honours

@@ -26,7 +26,7 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -55,7 +55,7 @@ const hookUrl = new URL("ts-resolve-hook.mjs", import.meta.url).href;
 register(hookUrl);
 
 const {
-  openCodePlaybackConfigHome,
+  openCodePlaybackHomes,
   prepareOpenCodePluginDependency,
   startModelPlayback,
   runProcess,
@@ -408,7 +408,8 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
   // The PWD-precedence trap: OpenCode trusts inherited PWD over the spawn cwd,
   // so plugins/config resolve against the scratch dir only if PWD says so.
   await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
-  return runProcess(
+  const homes = openCodePlaybackHomes(scratch);
+  const result = await runProcess(
     "opencode",
     ["run", prompt, "--model", `drift/${modelLabel}`, "--print-logs", "--log-level", "DEBUG"],
     {
@@ -417,10 +418,14 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
       env: {
         ...driveEnvironment(),
         PWD: scratch,
-        XDG_CONFIG_HOME: openCodePlaybackConfigHome(scratch),
+        ...homes,
       },
     },
   );
+  // Otherwise the session went into another store, by default the user's own.
+  const store = join(homes.XDG_DATA_HOME, "opencode", "opencode.db");
+  if (!existsSync(store)) throw new Error(`OpenCode kept no session store at ${store}, so it used another data home`);
+  return result;
 }
 
 export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {

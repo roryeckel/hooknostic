@@ -40,8 +40,11 @@ directory and a redirected scratch config directory, while setting
 `XDG_CONFIG_HOME` to the latter. OpenCode waits for dependency preparation
 across both config directories before loading a project plugin; leaving the
 fresh global-config directory unresolved can exceed the playback timeout.
-Both installs are scratch-local and disposable. This is execution-environment
-provenance only and does not upgrade any captured payload claim.
+Both installs are scratch-local and disposable. The driver points the data,
+state and cache homes into the scratch too, and fails unless OpenCode kept its
+session store (`opencode.db`) there rather than in the user's own. This is
+execution-environment provenance only and does not upgrade any captured
+payload claim.
 
 `HKN_CAPTURE_DIR` replaces `captured/` beside the plugin
 ([capture conventions](../README.md)). The drift driver clears it, so the

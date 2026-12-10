@@ -77,6 +77,7 @@ describe("drift driver sessions", () => {
   // A stand-in harness fires one hook, loading the tee from the scratch folder
   // the way the real harness does, in the environment the driver gave it.
   const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
@@ -84,6 +85,11 @@ if (name === "opencode") {
   const plugin = await import(pathToFileURL(join(process.cwd(), ".opencode", "plugins", "hooknostic-capture.js")).href);
   const hooks = await plugin.default({ directory: process.cwd() });
   await hooks["chat.message"]({}, {});
+  // The session store, where OpenCode keeps it and the driver looks for it.
+  if (process.env.XDG_DATA_HOME) {
+    mkdirSync(join(process.env.XDG_DATA_HOME, "opencode"), { recursive: true });
+    writeFileSync(join(process.env.XDG_DATA_HOME, "opencode", "opencode.db"), "");
+  }
 } else if (name !== "git") {
   const tee = spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "Stop"], { input: "{}" });
   process.exit(tee.status ?? 1);

@@ -784,6 +784,29 @@ export function openCodePlaybackConfigHome(projectDir: string): string {
 }
 
 /**
+ * Every XDG root an OpenCode drive runs under, all inside its throwaway
+ * project. OpenCode reads them on every platform, Windows included, and falls
+ * back to the user's own (`~/.local/share/opencode` and so on). The data root
+ * holds the session store: a drive that set only the config home wrote each
+ * playback session into the store of the user who ran the lane, and so into
+ * the session lists of every OpenCode client they use.
+ */
+export function openCodePlaybackHomes(projectDir: string): {
+  XDG_CONFIG_HOME: string;
+  XDG_DATA_HOME: string;
+  XDG_STATE_HOME: string;
+  XDG_CACHE_HOME: string;
+} {
+  const home = join(projectDir, ".opencode-home");
+  return {
+    XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
+    XDG_DATA_HOME: join(home, "data"),
+    XDG_STATE_HOME: join(home, "state"),
+    XDG_CACHE_HOME: join(home, "cache"),
+  };
+}
+
+/**
  * Settings that stop each harness's avoidable network calls during playback.
  * Each one was captured removing its destination, and none changes what a
  * drive asserts (.capture/network-egress). On Linux CI the lanes run without

@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } fr
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, normalize } from "node:path";
+import { basename, isAbsolute, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
@@ -42,7 +42,7 @@ import {
   hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
-  openCodePlaybackConfigHome,
+  openCodePlaybackHomes,
   openCodeShellDialectExpectation,
   playbackModelInfo,
   playbackQuiet,
@@ -459,6 +459,23 @@ describe("model playback cleanup", () => {
     socket.destroy();
     await close;
     expect(result).toBe(true);
+  });
+});
+
+describe("OpenCode playback homes", () => {
+  it("put every XDG root OpenCode keeps state under inside the drive's project", () => {
+    // A drive that set only the config home left the data home at the user's
+    // own, so every v1 playback session went into their OpenCode session store.
+    const project = join(tmpdir(), "hooknostic-opencode-homes");
+    const homes = openCodePlaybackHomes(project);
+    expect(Object.keys(homes).sort()).toEqual(["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]);
+    for (const [name, dir] of Object.entries(homes)) {
+      const inside = relative(project, dir);
+      expect({ name, inside: inside !== "" && !inside.startsWith("..") && !isAbsolute(inside) }).toEqual({
+        name,
+        inside: true,
+      });
+    }
   });
 });
 
@@ -882,6 +899,18 @@ async function runCodexPlaybackDrive(
   await options.verify?.({ server, dir: build.artifactDir });
 }
 
+/**
+ * The drive's OpenCode kept its session store in the project's own data home
+ * (openCodePlaybackHomes), so not in the store of the user running the lane.
+ */
+async function expectIsolatedOpenCodeStore(projectDir: string): Promise<void> {
+  const store = join(openCodePlaybackHomes(projectDir).XDG_DATA_HOME, "opencode");
+  expect(
+    await readdir(store).catch(() => []),
+    `OpenCode kept no session store in ${store}, so it used another data home`,
+  ).toContain("opencode.db");
+}
+
 async function runOpenCodePlayback(
   build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
   scenario: PlaybackScenario,
@@ -922,7 +951,7 @@ async function runOpenCodePlayback(
             ...withoutCredentials(),
             ...playbackQuiet.opencodeV1Env,
             PWD: build.artifactDir,
-            XDG_CONFIG_HOME: openCodePlaybackConfigHome(build.artifactDir),
+            ...openCodePlaybackHomes(build.artifactDir),
             HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
             ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
             ...options.extraEnv,
@@ -941,6 +970,7 @@ async function runOpenCodePlayback(
     ).toContain(result.code);
     options.capture?.({ stdout: result.stdout, stderr: result.stderr, code: result.code });
     expect(server.errors).toEqual([]);
+    await expectIsolatedOpenCodeStore(build.artifactDir);
     if (options.requireAgentRequest === false) {
       await options.verify?.({ server, dir: build.artifactDir });
       return;
@@ -1253,7 +1283,7 @@ async function runOpenCodeServePlayback(
     ...withoutCredentials(),
     ...playbackQuiet.opencodeV1Env,
     PWD: build.artifactDir,
-    XDG_CONFIG_HOME: openCodePlaybackConfigHome(build.artifactDir),
+    ...openCodePlaybackHomes(build.artifactDir),
     // Same env contract as the `opencode run` drive: the generated plugin
     // traces to this file and gates its effects on this list.
     HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
@@ -1348,6 +1378,7 @@ async function runOpenCodeServePlayback(
         signal: AbortSignal.timeout(10_000),
       })
     ).json()) as { id: string };
+    await expectIsolatedOpenCodeStore(build.artifactDir);
 
     // OpenCode's documented async endpoint acknowledges acceptance with 204;
     // completion is observed independently below. This avoids treating the
@@ -2815,19 +2846,20 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           // launcher derives PLUGIN_DATA from it, and a test must not leave a
           // directory in the contributor's real home.
           // The isolation every other OpenCode drive uses: real credentials
-          // stripped, and an XDG config home inside the project. Without it
-          // the run links to whatever OpenCode launched the test.
+          // stripped, and every XDG home inside the project. Without it the
+          // run links to whatever OpenCode launched the test.
           env: {
             ...withoutCredentials(),
             ...playbackQuiet.opencodeV1Env,
             PWD: projectDir,
-            XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
+            ...openCodePlaybackHomes(projectDir),
             USERPROFILE: homeDir,
             HOME: homeDir,
           },
         });
         expect(result.code, result.stdout + result.stderr).toBe(0);
         expect(server.errors).toEqual([]);
+        await expectIsolatedOpenCodeStore(projectDir);
       } finally {
         await server.close();
       }

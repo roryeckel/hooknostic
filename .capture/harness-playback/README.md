@@ -69,11 +69,15 @@ For one harness at a time, CI:
    the project; pointing the entry somewhere the package is not loads nothing
    while OpenCode still exits `0`, which is what the mutant check flips.
 
-For OpenCode, the driver also redirects `XDG_CONFIG_HOME` into the scratch
-project and preinstalls the harness-matched `@opencode-ai/plugin` dependency
-in both `.opencode/` and the redirected config directory. This is constructed
-playback bootstrap, not hook-payload evidence, and it never writes the user's
-global OpenCode installation or config.
+For OpenCode, the driver also redirects every XDG home (config, data, state
+and cache) into the scratch project and preinstalls the harness-matched
+`@opencode-ai/plugin` dependency in both `.opencode/` and the redirected config
+directory. This is constructed playback bootstrap, not hook-payload evidence,
+and it never writes the user's global OpenCode installation, config or session
+store. Each drive fails unless OpenCode kept its session store
+(`opencode.db`) in the redirected data home. Until it redirected more than the
+config home, every v1 drive's session went into the store of whoever ran the
+lane, with a session-snapshot repository for each scratch project.
 
 OpenCode's serve-backed scenarios start the main turn through the documented
 `POST /session/:id/prompt_async` endpoint and require its `204` acceptance
