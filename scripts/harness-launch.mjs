@@ -15,11 +15,19 @@
 //
 // Plain JavaScript with no side effects, so tests and plain-Node drivers alike
 // load it.
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
-import { liveStandInRun, registeredStandIn, replacedStandIn, standInEntry } from "./stand-in-run.mjs";
+import { fileIdentity, liveStandInRun, replacedStandIn, sameIdentity, standInEntry } from "./stand-in-run.mjs";
+
+/**
+ * What checkHarnessLaunch approved, by the exact path it returned: a
+ * registered stand-in (with the identity and prefix recorded for it then), or
+ * a real harness the case granted. launchHarness decides from this, never by
+ * looking the path up again. Per process: the drive checks and starts in one.
+ */
+const approvals = new Map();
 
 /**
  * A stand-in is a file the live run registered (scripts/stand-in-run.mjs), by
@@ -141,8 +149,11 @@ export function checkHarnessLaunch(
     throw new Error(`Refusing to start ${harness}: ${command} resolves to no file from ${cwd}.`);
   }
   if (!underTestRunner(self, platform)) return file;
-  const standIn = registeredStandIn(file, self, { platform });
-  if (standIn !== undefined) return standIn;
+  const entry = standInEntry(file, self, platform);
+  if (entry?.same) {
+    approvals.set(entry.real, { kind: "stand-in", identity: entry.identity, prefix: entry.prefix });
+    return entry.real;
+  }
   // Registered by path, but another file is there now: never started, as the
   // stand-in or with its prefix.
   if (replacedStandIn(file, self, { platform })) {
@@ -152,7 +163,10 @@ export function checkHarnessLaunch(
     );
   }
   const granted = valueOf(self, REAL_HARNESS_GRANT, platform) === harness;
-  if (granted && laneSelects(harness, self, platform)) return file;
+  if (granted && laneSelects(harness, self, platform)) {
+    approvals.set(file, { kind: "real harness" });
+    return file;
+  }
   const { problem } = liveStandInRun(self, { platform });
   throw new Error(
     `Refusing to start ${file} for ${harness} under the test runner: it is not a stand-in ` +
@@ -169,12 +183,17 @@ export function checkHarnessLaunch(
  * launch whose own arguments are `args`: { command, args }. Call it
  * immediately before each spawn and spawn exactly what it returns.
  *
- * Under the test runner a registered stand-in's identity is read again here
- * (stand-in-run.mjs, standInEntry): if the file at its path is no longer the
- * one registered, the launch is refused, never started with or without its
- * prefix. A registered stand-in starts at its real path, with its prefix
- * first: how a native stand-in, a copy of Node, reaches its script. Anything
- * else, a real harness above all, starts as given, with `args` unchanged.
+ * Under the test runner it decides from what checkHarnessLaunch approved for
+ * that exact path (approvals), never from the registry or the path again:
+ * - a real harness the case granted starts as given, `args` unchanged;
+ * - a stand-in must still be the file approved: no link at its path, its real
+ *   location the approved path itself (no link or junction above it), and
+ *   its identity, read now in one open, the one recorded at approval. It then
+ *   starts with its prefix first: how a native stand-in, a copy of Node,
+ *   reaches its script. Otherwise the launch is refused, never started, with
+ *   or without its prefix, and never as if it were a real harness;
+ * - a path no check approved is refused.
+ * Outside the test runner there are no stand-ins: every launch is as given.
  *
  * What remains: between this check and the operating system's exec of the
  * path there is a gap, the rest of the caller's synchronous code before its
@@ -183,15 +202,29 @@ export function checkHarnessLaunch(
  */
 export function launchHarness(file, args, { self = process.env, platform = process.platform } = {}) {
   if (!underTestRunner(self, platform)) return { command: file, args };
-  const entry = standInEntry(file, self, platform);
-  if (entry === undefined) return { command: file, args };
-  if (!entry.same) {
+  const approval = approvals.get(file);
+  if (approval === undefined) {
     throw new Error(
-      `Refusing to start ${file}: it is registered as a stand-in, but it is not the file that was registered ` +
-        "(its file id, size or bytes have changed since it was checked).",
+      `Refusing to start ${file}: no launch check approved it (scripts/harness-launch.mjs, checkHarnessLaunch).`,
     );
   }
-  return { command: entry.real, args: entry.prefix.length > 0 ? [...entry.prefix, ...args] : args };
+  if (approval.kind === "real harness") return { command: file, args };
+  let still = false;
+  try {
+    still =
+      !lstatSync(file).isSymbolicLink() &&
+      realpathSync.native(file) === file &&
+      sameIdentity(approval.identity, fileIdentity(file));
+  } catch {
+    still = false;
+  }
+  if (!still) {
+    throw new Error(
+      `Refusing to start ${file}: it was approved as a stand-in, but it is no longer the file that was approved ` +
+        "(a link now leads elsewhere, or its file id, size or bytes have changed).",
+    );
+  }
+  return { command: file, args: approval.prefix.length > 0 ? [...approval.prefix, ...args] : args };
 }
 
 /**

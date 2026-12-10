@@ -28,9 +28,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -246,17 +249,35 @@ export function standInTemp(prefix, env = process.env) {
 
 /**
  * What a registered stand-in is, beyond its path: its device and inode, its
- * size, and the SHA-256 of its bytes. A launch reads the file again to check
- * it (a few milliseconds for a script; about 60 ms for a copy of node.exe).
+ * size, and the SHA-256 of its bytes, all from one open of the file (the
+ * descriptor's fstat and the bytes read through it), so they describe one
+ * file. A launch reads the file again to check it (a few milliseconds for a
+ * script; about 60 ms for a copy of node.exe). `bytes` keeps what was read.
  */
-function fileIdentity(path) {
-  const { dev, ino, size } = statSync(path, { bigint: true });
-  return {
-    dev: String(dev),
-    ino: String(ino),
-    size: String(size),
-    sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),
-  };
+export function fileIdentity(path, { bytes = false } = {}) {
+  const fd = openSync(path, "r");
+  try {
+    const { dev, ino, size, mode } = fstatSync(fd, { bigint: true });
+    const content = readFileSync(fd);
+    return {
+      dev: String(dev),
+      ino: String(ino),
+      size: String(size),
+      sha256: createHash("sha256").update(content).digest("hex"),
+      ...(bytes ? { bytes: content, mode: Number(mode & 0o777n) } : {}),
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether two identities (fileIdentity) are of the same file and bytes. */
+export function sameIdentity(left, right) {
+  return (
+    left !== undefined &&
+    right !== undefined &&
+    ["dev", "ino", "size", "sha256"].every((key) => left[key] === right[key])
+  );
 }
 
 /**
@@ -328,9 +349,7 @@ export function standInEntry(file, env = process.env, platform = process.platfor
   const entry = registryEntries(env, platform).findLast(({ path }) => fold(path, platform) === fold(real, platform));
   if (entry === undefined) return undefined;
   const now = fileIdentity(real);
-  const same =
-    entry.identity !== undefined && ["dev", "ino", "size", "sha256"].every((key) => entry.identity[key] === now[key]);
-  return { real, prefix: entry.prefix, same };
+  return { real, prefix: entry.prefix, identity: entry.identity, same: sameIdentity(entry.identity, now) };
 }
 
 /**

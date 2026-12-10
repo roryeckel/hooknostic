@@ -571,7 +571,7 @@ describe("OpenCode v2's drive and its case root", () => {
     const caseRoot = join(root, "case-replaced-stand-in");
     const result = await runDrive("replaced-stand-in", caseRoot, "observe", { preload: caller, binary });
     expect(result.code, result.output).not.toBe(0);
-    expect(result.output).toMatch(/it is registered as a stand-in, but it is not the file that was registered/);
+    expect(result.output).toMatch(/it was approved as a stand-in, but it is no longer the file that was approved/);
     const phases = readFileSync(join(caseRoot, "phases.jsonl"), "utf8");
     expect(phases).toContain('"phase":"native-run","status":"started"');
     expect(phases, "the replacement ran").not.toContain('"phase":"native-run","status":"completed"');

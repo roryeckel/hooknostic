@@ -11,7 +11,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -339,7 +341,7 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     );
   });
 
-  it("puts a registered stand-in's prefix before a launch's arguments, and nothing before anything else's", () => {
+  it("starts what the launch check approved: a stand-in with its prefix, a granted real harness as given, nothing else", () => {
     const run = liveRunFolder("prefix-run");
     const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
     const folder = join(run, "bin");
@@ -352,16 +354,22 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     // A real harness: a path the run never registered, outside its folder.
     const real = mentioningLauncher(join(root, "installed"), "opencode");
     const args = ["run", "--format", "json"];
-    expect(launchHarness(withPrefix, args, { self })).toEqual({
+    // Nothing the launch check did not approve starts, a registered stand-in included.
+    expect(() => launchHarness(realpathSync.native(withPrefix), args, { self })).toThrow(/no launch check approved it/);
+    const approvedWith = checkHarnessLaunch("opencode", withPrefix, { cwd: root, self });
+    const approvedWithout = checkHarnessLaunch("claude", without, { cwd: root, self });
+    expect(launchHarness(approvedWith, args, { self })).toEqual({
       command: realpathSync.native(withPrefix),
       args: ["recorder.mjs", ...args],
     });
-    expect(launchHarness(without, args, { self }).args).toBe(args);
-    // A real harness: as given, the same arguments.
-    const realLaunch = launchHarness(real, args, { self });
+    expect(launchHarness(approvedWithout, args, { self }).args).toBe(args);
+    // A real harness the case granted, with its lane selected: as given, the same arguments.
+    const granted = { ...self, HKN_REAL_HARNESS: "opencode", HOOKNOSTIC_PLAYBACK: "opencode-v2" };
+    const approvedReal = checkHarnessLaunch("opencode", real, { cwd: root, self: granted });
+    const realLaunch = launchHarness(approvedReal, args, { self: granted });
     expect(realLaunch.command).toBe(real);
     expect(realLaunch.args).toBe(args);
-    // Outside the test runner no registry is read: every launch is as given.
+    // Outside the test runner there are no stand-ins: every launch is as given.
     expect(launchHarness(withPrefix, args, { self: { HKN_STAND_IN_RUN: run } })).toEqual({ command: withPrefix, args });
   });
 
@@ -383,7 +391,7 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       /registered as a stand-in, but it is not the file that was registered/,
     );
     // And at the spawn: refused, never started without its prefix.
-    expect(() => launchHarness(file, ["run"], { self })).toThrow(/not the file that was registered/);
+    expect(() => launchHarness(file, ["run"], { self })).toThrow(/approved as a stand-in, but it is no longer/);
   });
 
   it("refuses to copy a registered stand-in whose file changed since, for a case that asks for a real harness", () => {
@@ -398,4 +406,41 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(() => withRealHarness("claude", { PATH: folder })).toThrow(/not the file that was registered/);
     expect(existsSync(`${folder}-without-claude`) ? readdirSync(`${folder}-without-claude`) : []).toEqual([]);
   });
+
+  // What the launch check approved as a stand-in must still be that stand-in
+  // when it starts: a path now leading to an unregistered executable (a link
+  // where the file was, or a junction where its folder was) is refused, never
+  // started as if it were a real harness.
+  it.for(["symbolic link", "junction"])(
+    "refuses an approved stand-in that a %s now leads away from, to an unregistered executable",
+    (kind, ctx) => {
+      const run = liveRunFolder(`approved-${kind.replace(" ", "-")}`);
+      const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
+      const bin = join(run, "bin");
+      mkdirSync(bin, { recursive: true });
+      const file = join(bin, cmd("opencode"));
+      writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      registerStandIn(file, self);
+      const approved = checkHarnessLaunch("opencode", file, { cwd: root, self });
+      // An executable no run registered, outside the run's folder.
+      const elsewhere = join(root, `unregistered-${kind.replace(" ", "-")}`);
+      mkdirSync(elsewhere);
+      const target = join(elsewhere, cmd("opencode"));
+      writeFileSync(target, process.platform === "win32" ? "@echo real\r\n" : "#!/bin/sh\necho real\n", {
+        mode: 0o755,
+      });
+      try {
+        if (kind === "symbolic link") {
+          renameSync(approved, `${approved}.aside`);
+          symlinkSync(target, approved, "file");
+        } else {
+          renameSync(bin, `${bin}-aside`);
+          symlinkSync(elsewhere, bin, "junction");
+        }
+      } catch (error) {
+        ctx.skip(`this host cannot create a ${kind} (${error.code})`);
+      }
+      expect(() => launchHarness(approved, ["run"], { self })).toThrow(/approved as a stand-in, but it is no longer/);
+    },
+  );
 });
