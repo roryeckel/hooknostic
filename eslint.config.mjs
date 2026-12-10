@@ -6,6 +6,8 @@ export default tseslint.config(
   {
     ignores: [
       "**/dist/**",
+      // a package build's staging directory (scripts/dist-output.mjs)
+      "**/.dist-staging-*/**",
       "examples/local-project/.hooknostic/artifacts/**",
       "**/node_modules/**",
       "**/*.snap.*",
