@@ -808,14 +808,29 @@ export function openCodePlaybackHomeRoot(projectDir: string): string {
  * the store of the user who ran the lane, and so into the session lists of
  * every OpenCode client they use.
  */
-export function openCodePlaybackHomes(projectDir: string): {
+export function openCodePlaybackHomes(
+  projectDir: string,
+  platform: NodeJS.Platform = process.platform,
+): {
   XDG_CONFIG_HOME: string;
   XDG_DATA_HOME: string;
   XDG_STATE_HOME: string;
   XDG_CACHE_HOME: string;
+  HOME: string;
+  USERPROFILE: string;
+  HOMEDRIVE?: string;
+  HOMEPATH?: string;
 } {
   const home = openCodePlaybackHomeRoot(projectDir);
+  // The home folder too: OpenCode reads the account's skills and instructions
+  // from it (~/.claude, ~/.agents), and Bun keeps its install cache there
+  // (~/.bun). Every caller that spreads these after its environment replaces
+  // the account's; HOMEDRIVE and HOMEPATH name the same folder on Windows.
+  const own = join(home, "home");
   return {
+    HOME: own,
+    USERPROFILE: own,
+    ...(platform === "win32" ? { HOMEDRIVE: own.slice(0, 2), HOMEPATH: own.slice(2) } : {}),
     XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
     XDG_DATA_HOME: join(home, "data"),
     XDG_STATE_HOME: join(home, "state"),

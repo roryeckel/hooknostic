@@ -475,9 +475,30 @@ describe("OpenCode playback homes", () => {
     // A drive that set only the config home left the data home at the user's
     // own, so every v1 playback session went into their OpenCode session store.
     const project = join(tmpdir(), "hooknostic-opencode-homes", "project");
-    const homes = openCodePlaybackHomes(project);
-    expect(Object.keys(homes).sort()).toEqual(["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]);
+    const homes = openCodePlaybackHomes(project, "linux");
+    expect(Object.keys(homes).sort()).toEqual([
+      "HOME",
+      "USERPROFILE",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+    ]);
     expect(within(project, homes.XDG_CONFIG_HOME)).toBe(true);
+  });
+
+  it("give a drive a home folder of its own, where OpenCode reads account skills and Bun caches", () => {
+    // Inherited, the account's: its ~/.claude and ~/.agents skills and
+    // instructions reached the model, and Bun's ~/.bun cache was written there.
+    const project = join("C:\\", "scratch", "hooknostic-opencode-homes", "project");
+    const homes = openCodePlaybackHomes(project, "win32");
+    const root = openCodePlaybackHomeRoot(project);
+    expect(homes.HOME).toBe(homes.USERPROFILE);
+    expect({ inRoot: within(root, homes.HOME), inProject: within(project, homes.HOME) }).toEqual({
+      inRoot: true,
+      inProject: false,
+    });
+    expect(`${homes.HOMEDRIVE}${homes.HOMEPATH}`).toBe(homes.HOME);
   });
 
   it("keep the data, state and cache homes beside the project, out of its work tree", () => {
@@ -1068,6 +1089,7 @@ async function runOpenCodePlayback(
     options.capture?.({ stdout: result.stdout, stderr: result.stderr, code: result.code });
     expect(server.errors).toEqual([]);
     await expectIsolatedOpenCodeStore(build.artifactDir);
+    expectNoAccountState(server);
     if (options.requireAgentRequest === false) {
       await options.verify?.({ server, dir: build.artifactDir });
       return;
@@ -1478,6 +1500,7 @@ async function runOpenCodeServePlayback(
       })
     ).json()) as { id: string };
     await expectIsolatedOpenCodeStore(build.artifactDir);
+    expectNoAccountState(server);
 
     // OpenCode's documented async endpoint acknowledges acceptance with 204;
     // completion is observed independently below. This avoids treating the
@@ -1576,20 +1599,51 @@ function scenarioSkipReason(scenario: (typeof SCENARIOS)[number], entry: { skip:
 // starts, drive or probe, runs in homes of its own, so OpenCode makes nothing in
 // these: one that inherited them wrote its sessions or folders into the real
 // homes of whoever ran the lane.
+// The host's home is one too, holding account skills and instructions that
+// carry OPENCODE_ACCOUNT_MARKER where OpenCode looks for them: no drive's model
+// request may carry it, and no drive may write into that home (Bun's ~/.bun
+// cache among others). npm keeps the cache it had: the offline lanes install
+// the plugin dependency from it.
 let openCodeHost: string | undefined;
+const OPENCODE_ACCOUNT_MARKER = "HKN_OPENCODE_ACCOUNT_MARKER";
 const openCodeHostHomes = (host: string) => ({
   XDG_CONFIG_HOME: join(host, "config"),
   XDG_DATA_HOME: join(host, "data"),
   XDG_STATE_HOME: join(host, "state"),
   XDG_CACHE_HOME: join(host, "cache"),
 });
+const openCodeAccountFiles = [
+  [".claude/skills/hkn-account-claude/SKILL.md", "hkn-account-claude"],
+  [".agents/skills/hkn-account-agents/SKILL.md", "hkn-account-agents"],
+  [".opencode/skills/hkn-account-opencode/SKILL.md", "hkn-account-opencode"],
+  [".claude/CLAUDE.md", undefined],
+  [".config/opencode/AGENTS.md", undefined],
+] as const;
 beforeAll(async () => {
   if (selected !== "opencode" && selected !== "opencode-v1") return;
   openCodeHost = await mkdtemp(join(tmpdir(), "hooknostic-opencode-host-"));
   const config = join(openCodeHost, "opencode.managed.json");
   await writeFile(config, JSON.stringify({ skills: [join(openCodeHost, "skills")] }));
+  const home = join(openCodeHost, "home");
+  for (const [path, skill] of openCodeAccountFiles) {
+    await mkdir(dirname(join(home, path)), { recursive: true });
+    await writeFile(
+      join(home, path),
+      skill === undefined
+        ? `${OPENCODE_ACCOUNT_MARKER} account instructions.\n`
+        : `---\nname: ${skill}\ndescription: ${OPENCODE_ACCOUNT_MARKER} account skill.\n---\n${OPENCODE_ACCOUNT_MARKER}\n`,
+    );
+  }
+  const npmCache = execSync("npm config get cache", { encoding: "utf8" }).trim();
+  vi.stubEnv("npm_config_cache", npmCache);
   vi.stubEnv("OPENCODE_CONFIG", config);
   for (const [name, dir] of Object.entries(openCodeHostHomes(openCodeHost))) vi.stubEnv(name, dir);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  if (process.platform === "win32") {
+    vi.stubEnv("HOMEDRIVE", home.slice(0, 2));
+    vi.stubEnv("HOMEPATH", home.slice(2));
+  }
 });
 afterAll(async () => {
   vi.unstubAllEnvs();
@@ -1598,9 +1652,24 @@ afterAll(async () => {
   for (const home of Object.values(openCodeHostHomes(openCodeHost))) {
     if ((await readdir(home).catch((): string[] => [])).includes("opencode")) made.push(join(home, "opencode"));
   }
+  const home = join(openCodeHost, "home");
+  const planted = new Set(openCodeAccountFiles.map(([path]) => normalize(path)));
+  const written = (await readdir(home, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(home, join(entry.parentPath, entry.name)))
+    .filter((path) => !planted.has(normalize(path)));
   await rm(openCodeHost, { recursive: true, force: true });
   expect(made, "OpenCode folders the lane made in its host's own homes").toEqual([]);
+  expect(written, "files the lane's OpenCode wrote into its host's home").toEqual([]);
 });
+
+/** Throws if a request `server` received carries the host's account skills or instructions. */
+function expectNoAccountState(server: { requests: unknown[] }): void {
+  if (openCodeHost === undefined) return;
+  expect(JSON.stringify(server.requests), "the host's account skills or instructions reached the model").not.toContain(
+    OPENCODE_ACCOUNT_MARKER,
+  );
+}
 
 afterAll(async () => {
   // Windows: a pty-killed harness releases its CWD asynchronously, so an
