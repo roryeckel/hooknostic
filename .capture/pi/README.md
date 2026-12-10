@@ -31,6 +31,10 @@ contracts introduced on master after the original Pi adapter.
   compaction, and a stop-prevention continuation), writing to ignored
   `captured-sessions/<platform>/`. `promote-sessions.mjs` curates them into
   the reference fixture directory. See [pi 1.3.0 recapture](#pi-130-recapture-windows-and-linux-2026-10-19).
+  Its `stop-prevent-*` sessions, run only when named, drive the generated
+  extension's stop prevention in print mode, over RPC, and in the TUI, and
+  write `stop-prevent-evidence/<version>.json`. See
+  [Stop prevention on 0.84.4](#stop-prevention-on-0844-windows-2026-12-09).
 - `probe-session-start-notice.mjs` — model-free probe that tests whether
   `ctx.ui` notices from `session_start` reach the user and the model, across
   print, RPC, and TUI. It writes to ignored `captured-session-start/`. See
@@ -114,6 +118,112 @@ it through `-e`, and `hooknostic-capture.ts` ran through a second `-e` with
 `HKN_PI_PROBE` set to the probe name. Pi received `--approve --no-session -p`
 with the complete prompt as one argument. The tee records and loopback request
 count established the observations above; no model provider was contacted.
+
+## Stop prevention on 0.84.4 (Windows, 2026-12-09)
+
+Question: when a `turn.stop` hook prevents the stop of a run that finished
+normally, does pi 0.84.4 continue the session? Does the hook's reason reach a
+later model request? The original claim ("Captured facts", preventStop
+channel) counted two `agent_start` events from the shell-splitting launcher
+above. The 1.3.0 recapture saw 0.84.4 exit after one request in print mode.
+Neither settled it.
+
+`probe-sessions.mjs` has three sessions for this, run only when named. Each
+builds the generated extension for the detected build, so the shim carries the
+`>=0.84 <1` profile, with Pi playback's hook. It loads as project delivery,
+beside the passive tee. The hook prevents the session's first stop with
+`preventStop("stop prevented once by harness playback")`. The loopback model
+answers every request with text, so the run finishes normally. The prompt,
+`Reply once, then stop.`, reaches pi whole: one argument, one RPC command, or
+typed once.
+
+- `stop-prevent-print`: `--no-session -p "<prompt>"`.
+- `stop-prevent-rpc`: `--mode rpc` and one `prompt` command.
+- `stop-prevent-tui`: the interactive TUI under node-pty (ConPTY). The prompt
+  is typed once `session_start` fires, and the process tree is killed after
+  the watch.
+
+After the first `agent_settled`, the RPC and TUI sessions watch 8 s more. The
+probe searches each model request's body for the reason, and records which
+message roles carry it, the playback trace's `turn.stop` dispatches, and the
+tee's event counts. Each run used a disposable home, agent directory, and
+project, with no inherited `PI_*` variable and with `PI_OFFLINE` and
+`PI_SKIP_VERSION_CHECK` set. The loopback server was its only traffic, and no
+model provider was contacted. The build was the global 0.84.4 install.
+
+Five runs per surface, with the extension built at `d8380edb`, gave the same
+result every time:
+
+| Surface | Model requests | Reason in a later request | `turn.stop` dispatches | Tee events |
+|---|---|---|---|---|
+| print | 1 | no | 1 | 2 `agent_start` and 2 `turn_start`, but 1 `context` and 1 `agent_settled`. The posted `custom` message reached `message_start` and not `message_end`. Stdout was the first reply; exit 0 |
+| rpc | 2 | yes, in the second, as a `user`-role message | 2 | 2 each of `agent_start`, `context`, and `agent_settled`, and 1 `before_agent_start`: 0.84.4 fires none for the continuation. On the RPC stream the continuation's `agent_start` came 0 ms after the first settle |
+| tui | 2 | yes, in the second, as a `user`-role message | 2 | As rpc |
+
+The second `turn.stop` is the continuation's own stop, which the hook lets
+through.
+
+- **Print mode takes the prevention and drops it.** The shim posted the
+  message and pi started its run. pi then printed the first reply and exited
+  before that run's `context` event or model request. The installed
+  `dist/modes/print-mode.js` prints the last assistant message and disposes
+  the runtime once `session.prompt()` resolves (schema-derived).
+- **A second `agent_start` shows no continuation.** Print mode fires one for
+  a run that sends no request. Only a model request carrying the reason
+  tells the outcomes apart.
+- **RPC and the TUI continue.** The continuation's request carried the reason
+  as a user-role message, which is how pi sends a `custom` message.
+- After each TUI run was killed, node-pty's console-list helper printed
+  "AttachConsole failed". The record had already been written.
+
+Consequence: `turn.stop.prevent` on `>=0.84 <1` is rated `approximate` by
+this record (ADR-0043). The prevention continues the session over RPC and in
+the TUI, and has no effect in print mode. Under the default minimum
+(`emulated`), a hook that requires it fails the build with HN201, and
+`targets.pi.compatibility: { minimum: "approximate" }` accepts the gap. The
+1.x line is unchanged: 1.3.0 completed the continuation in print mode ("pi
+1.3.0 recapture"). Runs that were cancelled or failed were not part of this
+capture. Linux was not run.
+
+The evidence is `stop-prevent-evidence/0.84.4.json`: one redacted record per
+run, the revision the extension was built from, and the extension's digest.
+The profile cites it through `piLegacyStopPreventValidation`
+(`packages/adapter-pi/src/profile.ts`).
+
+The committed runs detected the build with a `pi --version` that ran in the
+checkout with the real home. Before it prints, 0.84.4 reads global settings
+from its agent directory and project settings from its working folder
+(installed `dist/main.js`, schema-derived), so that check read the user's
+live settings. Detection now runs isolated, as the sessions do. Every pi
+start also clears a quarantine folder in the `node_modules` above its own
+install on Windows (installed `dist/utils/windows-self-update.js`,
+schema-derived). The committed runs therefore cleared it in the global
+install's folder. Nothing was there to remove: that `node_modules` was last
+written on 2026-11-26. A run that must leave the global install alone names a scratch
+install, as below. One such run on 2026-12-09 used a scratch 0.84.4 whose
+`dist` matched the global install's file for file. It detected 0.84.4, and
+each surface matched the table above. A canary in the scratch quarantine
+folder was removed, and the global install and the real `~/.pi` were left
+unchanged.
+
+Reproduce from the repository root after `pnpm run bundle`, with the build
+under test installed into a scratch prefix, outside the checkout:
+
+```sh
+npm install --prefix <scratch> --ignore-scripts @earendil-works/pi-coding-agent@0.84.4
+HKN_PI_BINARY=<scratch>/node_modules/.bin/pi HKN_PI_EXPECTED_VERSION=0.84.4 \
+  node --experimental-strip-types .capture/pi/probe-sessions.mjs \
+  stop-prevent-print stop-prevent-rpc stop-prevent-tui --runs 5
+```
+
+On Windows, name `pi.cmd`. This prints one line per run and writes ignored
+`captured-sessions/`; the committed record is not touched. `--evidence`
+records a build that has no record yet: it writes
+`stop-prevent-evidence/<version>.json`, refuses while that file exists, and
+refuses a working tree whose extension sources differ from HEAD. The
+generated extension carries the profile's rating, and playback builds accept
+`approximate`. A revision that rated the cell `unsupported` would refuse the
+prevention in the shim, and a rerun there would not measure pi.
 
 ## pi 1.3.0 recapture (Windows and Linux, 2026-10-19)
 
@@ -274,7 +384,7 @@ behavior or session artifacts, never by absence of harness errors.
 | `session_before_compact` | rich payload `{preparation, branchEntries, customInstructions?, reason, willRetry, signal}`; result `{cancel: true}` verified to suppress compaction (following event was `session_compact_failed` with `aborted: true`) | captured + verified by effect |
 | `session_compact_failed` | `{reason, errorMessage?, aborted, willRetry, fromExtension}` | captured |
 | `session_shutdown` | `{reason: "quit"\|"reload"\|"new"\|"resume"\|"fork", targetSessionFile?}` | captured |
-| preventStop channel | `pi.sendMessage({...}, {triggerTurn: true})` from `agent_settled` starts another agent turn (2× `agent_start`) — the turn.stop posting equivalent | verified by effect |
+| preventStop channel | `pi.sendMessage({...}, {triggerTurn: true})` from `agent_settled` is the turn.stop posting equivalent. This row first cited two `agent_start` events, which came from the shell-split launcher and show no continuation. With the prompt intact, the continuation's request carried the reason over RPC and in the TUI, and print mode exited first ([Stop prevention on 0.84.4](#stop-prevention-on-0844-windows-2026-12-09)) | verified by effect (2026-12-09) |
 | notify channel | `ctx.ui.notify` is TUI/RPC-only; in print mode (`hasUI: false`) it is a safe no-op (verified: session ran clean, no artifact) | captured + verified by effect |
 | Tool shapes | `bash`/`powershell` `{command, timeout?}` (no cwd key); `read` `{path, offset?, limit?}`; `write` `{path, content}`; `edit` `{path, edits: [{oldText, newText}]}`; `grep` `{pattern, path?, glob?, ignoreCase?, literal?, context?, limit?}`; `find` `{pattern, path?, limit?}`; `ls` `{path?, limit?}` | schema-derived (tools type defs) + captured (bash, powershell, write) |
 | Stale ctx | after compaction reload/session replacement, captured `ctx` is **stale** — using it logs "Extension error … ctx is stale". The shim must never cache ctx across such boundaries | captured (twice) |

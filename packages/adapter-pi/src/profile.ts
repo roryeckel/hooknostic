@@ -26,6 +26,19 @@ const piLegacyCompletionEdgesValidation = {
   what: "Credential-free RPC probes on Windows reused one session across HTTP errors, in-flight cancellation, a successful retry, retry cancellation and subsequent successful turns, then reopened it from disk. Settled branch tips carried current success ids or unsuccessful messages; generated-extension playback verifies final fields and avoids stale responses.",
 };
 
+/**
+ * The 0.84.4 stop-prevention capture (`.capture/pi/README.md`, "Stop
+ * prevention on 0.84.4"): what the `>=0.84 <1` rating of turn.stop.prevent
+ * rests on.
+ */
+export const piLegacyStopPreventValidation = {
+  version: piLegacyFeatureValidation.version,
+  date: "2026-12-09",
+  method: "live-probe" as const,
+  artifact: ".capture/pi/stop-prevent-evidence",
+  what: "probe-sessions stop-prevent-* on Windows, five runs per surface, prompt intact: the generated extension's turn.stop hook prevented the stop of a run that finished normally. Over RPC and in the interactive TUI, pi started another agent run, and its model request carried the hook's reason as a user-role message. In print mode, pi took the posted message and fired that run's agent_start, then printed the first reply and exited 0 with one model request.",
+};
+
 /** The reference build's feature probes (`.capture/pi/feature-evidence/1.3.0`). */
 export const piFeatureValidation = {
   version: "1.3.0",
@@ -232,13 +245,24 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/pi/README.md",
           what: "Halogen Qwen 3.8 Flash Next drove a real bash exchange in an isolated Pi session; both streaming requests succeeded, the command marker was observed in tool_result, and captured lifecycle/tool shapes matched the committed fixtures. This direct provider probe does not validate the scheduled llm transport or unexercised effects.",
         },
+        piLegacyStopPreventValidation,
       ],
       notes: [
         "https://pi.dev/ (fetched 2026-09-27); installed package dist type definitions are the schema-derived source",
       ],
     },
     fields: piFields,
-    matrix: piMatrix("0.84.4", "0.84"),
+    matrix: piMatrix("0.84.4", "0.84", {
+      // Rated by the 2026-12-09 capture (piLegacyStopPreventValidation). The
+      // 2026-09-27 probe counted two agent_start events from a launcher that
+      // split the prompt, and a second agent_start shows no continuation:
+      // print mode fires one for a run that never sends a request.
+      "turn.stop.prevent": {
+        level: "approximate",
+        rationale:
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled. Over RPC and in the interactive TUI, pi then starts another agent run, and its model request carries the reason as a user-role message (verified by effect on 0.84.4, .capture/pi/stop-prevent-evidence). Approximate because print mode (-p) does not continue: pi takes the message and starts the run, then prints the first reply and exits before that run's model request, so there the prevention has no effect (verified by effect on 0.84.4).",
+      },
+    }),
   },
   {
     range: PI_RANGE,
