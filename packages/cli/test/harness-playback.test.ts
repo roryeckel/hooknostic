@@ -2136,27 +2136,21 @@ describe("harness process environment", () => {
       CODEX_HOME: "codex-home",
       HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
     };
-    // Windows names are case-insensitive, so an inherited spelling that differs
-    // from the drive's must go too, and the Git Bash locator stays in any.
-    expect(withoutCredentials(host, { platform: "win32" })).toEqual({
-      PATH: "/bin",
-      Claude_Code_Git_Bash_Path: "C:\\bash.exe",
-      CODEX_HOME: "codex-home",
-      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
-    });
-    // Elsewhere another spelling is another variable, which no harness reads.
-    expect(withoutCredentials(host, { platform: "linux" })).toEqual({
-      PATH: "/bin",
-      copilot_provider_api_key_command: "run-me",
-      Copilot_Model: "inherited-model",
-      Claude_Code_Shell_Prefix: "inherited-prefix",
-      Gh_Token: "inherited-token",
-      Opencode_Config_Content: "{}",
-      harness_llm_proxy_key: "inherited-proxy-key",
-      Claude_Code_Git_Bash_Path: "C:\\bash.exe",
-      CODEX_HOME: "codex-home",
-      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
-    });
+    // Every spelling of a stripped name goes, on every platform: a Windows
+    // child reads it as the drive's name, and on POSIX it is a variable no
+    // harness needs. The Git Bash locator stays in any spelling.
+    for (const platform of ["win32", "linux", "darwin"] as const) {
+      expect(withoutCredentials(host, { platform }), platform).toEqual({
+        PATH: "/bin",
+        Claude_Code_Git_Bash_Path: "C:\\bash.exe",
+        CODEX_HOME: "codex-home",
+        HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+      });
+    }
+    // A caller can still ask for the child's own rule: exact names on POSIX.
+    expect(Object.keys(withoutCredentials(host, { platform: "linux", caseInsensitive: false }))).toContain(
+      "Copilot_Model",
+    );
   });
 
   it("refuses a harness environment whose home or state location leaves the scratch folder", () => {
@@ -2365,6 +2359,31 @@ describe("harness process environment", () => {
         // The exact key, held empty, so Node's spawn does not copy a parent's in.
         expect(Object.hasOwn(env, "NODE_V8_COVERAGE")).toBe(true);
         expect(env["NODE_V8_COVERAGE"]).toBe("");
+      },
+    );
+
+    // The surface probe's own case (scripts/copilot-surface-probe-environment.test.mjs),
+    // whose child runs under this host's rules only: an account location in a
+    // mixed-case spelling, under each platform's rules.
+    it.for(["win32", "linux"] as const)(
+      "names nothing in the account's home, in any spelling of an account location, under %s name rules",
+      (platform) => {
+        const dir = account();
+        const { env } = build(
+          {
+            PATH: process.env["PATH"],
+            HOME: dir,
+            UserProfile: dir,
+            AppData: join(dir, "AppData", "Roaming"),
+            LocalAppData: join(dir, "AppData", "Local"),
+            XDG_CONFIG_HOME: join(dir, ".config"),
+            Xdg_State_Home: join(dir, ".local", "state"),
+            Codex_Home: join(dir, ".codex"),
+            Copilot_Home: join(dir, ".copilot"),
+          },
+          platform,
+        );
+        expect(Object.entries(env).filter(([, value]) => value?.startsWith(dir))).toEqual([]);
       },
     );
 
@@ -2711,16 +2730,11 @@ if (process.argv.includes("--version")) process.stdout.write(versions[process.ar
       HKN_PLAYBACK_KEY: "loopback",
       HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
     };
-    // Any spelling on Windows: the mixed-case credentials go, the mixed-case selector stays.
-    expect(withoutCredentials(host, { platform: "win32" })).toEqual({ ...selectors, Hkn_Ripgrep_Dir: "ripgrep" });
-    // The exact names elsewhere: a mixed-case spelling is another variable, which
-    // neither rule names, so it stays as it is.
-    expect(withoutCredentials(host, { platform: "linux" })).toEqual({
-      ...selectors,
-      Hkn_Private_Token: "planted",
-      Hooknostic_Api_Key: "planted",
-      Hkn_Ripgrep_Dir: "ripgrep",
-    });
+    // Any spelling, on every platform: the mixed-case credentials go, and the
+    // mixed-case selector, which no rule names, stays.
+    for (const platform of ["win32", "linux", "darwin"] as const) {
+      expect(withoutCredentials(host, { platform }), platform).toEqual({ ...selectors, Hkn_Ripgrep_Dir: "ripgrep" });
+    }
   });
 
   it("keeps a Copilot drive out of the account's home, XDG and application-data directories", async () => {

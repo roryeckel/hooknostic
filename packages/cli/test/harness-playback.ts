@@ -727,15 +727,23 @@ const KEPT_INHERITED: readonly (string | RegExp)[] = [/^(?:HOOKNOSTIC|HKN)_/, "C
 /**
  * Inherited variables that configure a harness a drive starts, or that a hook
  * or tool process below it would inherit: each can run a command, redirect the
- * model or its endpoint, or carry a credential. Names are compared as the child
- * reads them (scripts/environment-names.mjs): on Windows in any case, since an
- * inherited `Copilot_Model` beside the drive's own `COPILOT_MODEL` leaves the
- * harness to pick one; elsewhere exactly, since another spelling is another
- * variable. The names are from each harness's own build (`copilot help
+ * model or its endpoint, or carry a credential. Names are compared ignoring
+ * case on every platform (EVERY_SPELLING): on Windows a child reads an
+ * inherited `Copilot_Model` as COPILOT_MODEL, beside the drive's own, and
+ * leaves the harness to pick one; on POSIX another spelling is another
+ * variable, which no harness needs, and a strip that behaves the same on every
+ * platform removes more, never less. The names are from each harness's own build (`copilot help
  * environment` on 1.0.123; the strings of Claude Code 2.1.337, Codex 0.169.0
  * and OpenCode 2.4.5; Pi's package source), and every drive sets what it needs
  * after this strip.
  */
+/**
+ * Every strip in this module matches names ignoring case, whatever the
+ * platform (scripts/environment-names.mjs, caseInsensitive): the Windows rule,
+ * where a child reads every spelling as one name, applied everywhere.
+ */
+const EVERY_SPELLING = { caseInsensitive: true } as const;
+
 const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   // Copilot CLI: the BYOK provider and model (COPILOT_MODEL wins over a drive's
   // COPILOT_PROVIDER_MODEL_ID), COPILOT_PROVIDER_API_KEY_COMMAND (run per
@@ -788,8 +796,9 @@ const INHERITED_CREDENTIALS: readonly RegExp[] = [
  * The inherited environment every harness process a drive or capture probe
  * starts begins from: `base` (default this process's) without any
  * INHERITED_HARNESS_SETTINGS name but those KEPT_INHERITED keeps, and then
- * without any INHERITED_CREDENTIALS name at all, each in every spelling a child
- * on `platform` reads (withoutNames, scripts/environment-names.mjs). A developer's own
+ * without any INHERITED_CREDENTIALS name at all, each in every spelling on
+ * every platform (EVERY_SPELLING; `caseInsensitive: false` gives the child's
+ * own rule on `platform`, exact names on POSIX). A developer's own
  * harness configuration -- a model, a provider, a key command, a token -- must
  * never run or override anything in a loopback session; the drive then sets
  * the harness's own variables. The name predates the wider strip.
@@ -798,10 +807,10 @@ export function withoutCredentials(
   base: NodeJS.ProcessEnv = process.env,
   {
     platform = process.platform,
-    caseInsensitive,
+    caseInsensitive = EVERY_SPELLING.caseInsensitive,
   }: {
     platform?: NodeJS.Platform;
-    /** Every spelling of each name, on every platform (by default on Windows only). */
+    /** Every spelling of each name on every platform (the default), or false for exact names on POSIX. */
     caseInsensitive?: boolean;
   } = {},
 ): NodeJS.ProcessEnv {
@@ -815,17 +824,18 @@ export function withoutCredentials(
 }
 
 /**
- * `base` with `own` set over it: every spelling of an `own` name that a child
- * reads as that name is removed first (deleteNames, scripts/environment-names.mjs),
- * so an inherited `LocalAppData` or `Home` on Windows cannot stand beside the
- * drive's value and leave the child to pick one. A setting whose value is
+ * `base` with `own` set over it: every spelling of an `own` name is removed
+ * first, on every platform (deleteNames with EVERY_SPELLING), so an inherited
+ * `LocalAppData` or `Home` cannot stand beside the drive's value: on Windows
+ * the child would pick one, and on POSIX the twin would carry the account's
+ * path into the child. A setting whose value is
  * `null` or `undefined` unsets the name: every spelling goes and nothing is
  * set, as a capture case that runs without a variable needs.
  */
 export type OwnSettings = Record<string, string | null | undefined>;
 export function withOwnSettings(base: NodeJS.ProcessEnv, ...own: OwnSettings[]): NodeJS.ProcessEnv {
   const settings: OwnSettings = Object.assign({}, ...own);
-  const env = deleteNames({ ...base }, Object.keys(settings)) as NodeJS.ProcessEnv;
+  const env = deleteNames({ ...base }, Object.keys(settings), EVERY_SPELLING) as NodeJS.ProcessEnv;
   for (const [name, value] of Object.entries(settings)) if (typeof value === "string") env[name] = value;
   return env;
 }
@@ -1071,13 +1081,11 @@ export function copilotAccountEnv(options: {
     // or the like another harness's run left set. Every family this strips
     // (Git, Node, proxies, cloud selectors, XDG and account locations, and the
     // credentials of the default base) goes in every spelling on every
-    // platform: on POSIX a mixed-case twin is another variable no harness
-    // needs, and a strip that behaves the same everywhere removes more, never
-    // less.
+    // platform (EVERY_SPELLING).
     withoutNames(
-      options.base ?? withoutCredentials(process.env, { platform, caseInsensitive: true }),
+      options.base ?? withoutCredentials(process.env, { platform }),
       [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED],
-      { platform, caseInsensitive: true },
+      { platform, ...EVERY_SPELLING },
     ) as NodeJS.ProcessEnv,
     scratchHomeEnv(options.accountHome, { create: false }),
     copilotCacheEnv(options.accountHome, { create: false }),
@@ -1125,11 +1133,11 @@ export function helperProcessEnv(options: {
   const first = typeof options.scratch === "string" ? options.scratch : options.scratch[0]!;
   const home = options.home ?? join(first, ".hooknostic-helper-home");
   const env = withOwnSettings(
-    withoutNames(options.base ?? withoutCredentials(), [
-      /^XDG_/,
-      ...ACCOUNT_LOCATIONS,
-      ...HARNESS_CHILD_REMOVED,
-    ]) as NodeJS.ProcessEnv,
+    withoutNames(
+      options.base ?? withoutCredentials(),
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED],
+      EVERY_SPELLING,
+    ) as NodeJS.ProcessEnv,
     scratchHomeEnv(home, { create: false }),
     copilotCacheEnv(home, { create: false }),
     harnessChildSettings(home),
@@ -1503,7 +1511,11 @@ export function codexPlaybackEnv(
   const env = withOwnSettings(
     // No inherited account location, XDG_* among them: each would name the
     // account's (or another run's) folder.
-    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/, ...ACCOUNT_LOCATIONS]) as NodeJS.ProcessEnv,
+    withoutNames(
+      options.base ?? withoutCredentials(),
+      [/^XDG_/, ...ACCOUNT_LOCATIONS],
+      EVERY_SPELLING,
+    ) as NodeJS.ProcessEnv,
     scratchHomeEnv(options.home, { create: false }),
     // The Windows application-data folders move into the scratch home too, as
     // Windows CI's lane wrapper moves them (scripts/without-network.ps1).

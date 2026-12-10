@@ -288,10 +288,12 @@ export async function startModelPlayback() {
 
 describe("the drift driver's withoutCredentials", () => {
   const driver = pathToFileURL(fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url))).href;
-  // Prints which of the planted names withoutCredentials() keeps: names only.
+  // Prints which of the planted names withoutCredentials() keeps, under the
+  // name rules of the platform it is given: names only.
   const KEPT = `const { withoutCredentials } = await import(process.argv[1]);
 const planted = JSON.parse(process.argv[2]);
-process.stdout.write(JSON.stringify(Object.keys(withoutCredentials()).filter((name) => planted.includes(name)).sort()));
+const kept = Object.keys(withoutCredentials({ platform: process.argv[3] }));
+process.stdout.write(JSON.stringify(kept.filter((name) => planted.includes(name)).sort()));
 `;
   const planted = {
     Openai_Api_Key: "synthetic-mixed",
@@ -301,7 +303,7 @@ process.stdout.write(JSON.stringify(Object.keys(withoutCredentials()).filter((na
   };
 
   /** The planted names withoutCredentials() keeps, run in a Node child that inherits them. */
-  function keptByDriver() {
+  function keptByDriver(platform) {
     // None of the host's credential-shaped variables reaches the child, in any
     // spelling: Windows hands a child one value per name, so a host's
     // OPENAI_API_KEY would stand in for the planted `Openai_Api_Key`.
@@ -312,21 +314,25 @@ process.stdout.write(JSON.stringify(Object.keys(withoutCredentials()).filter((na
     );
     const result = spawnSync(
       process.execPath,
-      ["--experimental-strip-types", "--input-type=module", "-e", KEPT, driver, JSON.stringify(Object.keys(planted))],
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        KEPT,
+        driver,
+        JSON.stringify(Object.keys(planted)),
+        platform,
+      ],
       { env: { ...host, ...planted }, encoding: "utf8", timeout: 60_000 },
     );
     expect(result.status, result.stderr).toBe(0);
     return JSON.parse(result.stdout);
   }
 
-  it.runIf(process.platform === "win32")("removes a credential in any spelling on Windows", () => {
-    expect(keptByDriver()).toEqual(["Hkn_Unrelated_Name"]);
+  // The same on every platform: a Windows child reads every spelling as one
+  // name, and on POSIX the other spellings are variables no harness needs.
+  // Each platform's rules run on every host.
+  it.for(["win32", "linux", "darwin"])("removes a credential in any spelling, under %s name rules", (platform) => {
+    expect(keptByDriver(platform)).toEqual(["Hkn_Unrelated_Name"]);
   });
-
-  it.skipIf(process.platform === "win32")(
-    "removes the exact name elsewhere, and leaves the other spellings, which are other variables",
-    () => {
-      expect(keptByDriver()).toEqual(["Hkn_Unrelated_Name", "Openai_Api_Key", "anthropic_auth_token"].sort());
-    },
-  );
 });

@@ -88,17 +88,22 @@ const DRIVE_TIMEOUT_MS = 120_000;
  * strip (packages/cli/test/harness-playback.ts), so no inherited harness
  * configuration -- a model, a provider, a key command, a token, the llm
  * transport's HARNESS_LLM_API_KEY and HARNESS_LLM_PROXY_KEY -- reaches a
- * harness. On Windows every spelling goes, since a child reads an inherited
- * `Openai_Api_Key` as OPENAI_API_KEY (the strip is withoutNames, from
- * ./environment-names.mjs). Each drive then sets what it needs: the Codex llm
+ * harness. Every spelling goes, on every platform: a Windows child reads an
+ * inherited `Openai_Api_Key` as OPENAI_API_KEY, and on POSIX the twin is a
+ * variable no harness needs (withoutNames, ./environment-names.mjs, with
+ * caseInsensitive). `base` and `platform` are this process's unless a test
+ * gives others. Each drive then sets what it needs: the Codex llm
  * drive restores the proxy credential for its provider, and the Claude drive
  * names a scratch CLAUDE_CONFIG_DIR, since without one Claude reads the
  * account's ~/.claude.
  */
-export function withoutCredentials() {
+export function withoutCredentials({ base = process.env, platform = process.platform } = {}) {
   // CREDENTIAL_NAMES too, which the playback strip's patterns already cover,
   // so that list stays this function's own (scripts/environment-names.mjs).
-  return withoutNames(playbackWithoutCredentials(), CREDENTIAL_NAMES);
+  return withoutNames(playbackWithoutCredentials(base, { platform }), CREDENTIAL_NAMES, {
+    platform,
+    caseInsensitive: true,
+  });
 }
 
 /**
@@ -108,10 +113,13 @@ export function withoutCredentials() {
  * inherited value would move their records (.capture/README.md). Clearing
  * rather than setting it leaves a default session's environment as it was.
  */
-export function driveEnvironment() {
-  // Every spelling on Windows, whose names are case-insensitive: a child would
-  // read `hkn_capture_dir` as HKN_CAPTURE_DIR.
-  return deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR"]);
+export function driveEnvironment(options = {}) {
+  // Every spelling, on every platform: a Windows child would read
+  // `hkn_capture_dir` as HKN_CAPTURE_DIR.
+  return deleteNames(withoutCredentials(options), ["HKN_CAPTURE_DIR"], {
+    platform: options.platform ?? process.platform,
+    caseInsensitive: true,
+  });
 }
 
 /**

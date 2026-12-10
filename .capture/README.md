@@ -90,7 +90,9 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   `except` option keeps a name that a pattern would remove.
 - On Windows a child reads a name in any case, so an inherited
   `Openai_Api_Key` reaches it as `OPENAI_API_KEY`. There, both functions
-  remove every spelling, and a pattern ignores case. Elsewhere, names are exact.
+  remove every spelling, and a pattern ignores case. Elsewhere, names are exact
+  unless the caller passes `caseInsensitive: true`, which removes every
+  spelling on every platform.
 - For an enclosing Claude Code session's variables, use one of the two shared
   filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
   TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`
@@ -98,9 +100,11 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
   because it is the host's shell configuration, not session state. Elsewhere,
   `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
-- The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
-  so a runner that reuses either one follows the same rule. Its credential
-  list is `CREDENTIAL_NAMES` there.
+- The drift driver's `withoutCredentials()` and `driveEnvironment()` use them
+  with `caseInsensitive: true`, as the playback lane's strip
+  (`packages/cli/test/harness-playback.ts`) does: every spelling of a stripped
+  name goes, on every platform. A runner that reuses either one follows that
+  rule. Its credential list is `CREDENTIAL_NAMES` there.
 - A child that needs no secret gets `withoutSecrets(env)`: `CREDENTIAL_NAMES`,
   every name `CREDENTIAL_SHAPE` matches (key, token, secret, password,
   credential, `_AUTH`), `CREDENTIAL_SELECTORS` (names that select or locate

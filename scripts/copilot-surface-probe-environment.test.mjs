@@ -68,17 +68,16 @@ it("drops a Claude session's variables and replaces LOCALAPPDATA in every spelli
   );
   const spellings = (name) => loaded.names.filter((key) => key.toUpperCase() === name);
   expect(spellings("CLAUDE_CODE_SESSION_ID")).toEqual([]);
+  // Every spelling, on every platform: the Copilot strip ignores case
+  // (copilotAccountEnv, packages/cli/test/harness-playback.ts).
+  expect(spellings("CLAUDE_CODE_ENTRYPOINT")).toEqual([]);
   if (process.platform === "win32") {
-    // A Windows child reads Claude_Code_Entrypoint as CLAUDE_CODE_ENTRYPOINT.
-    expect(spellings("CLAUDE_CODE_ENTRYPOINT")).toEqual([]);
     expect(spellings("AI_AGENT")).toEqual([]);
     // One LOCALAPPDATA, the probe's own, in the scratch folder.
     const local = Object.keys(loaded.env).filter((key) => key.toUpperCase() === "LOCALAPPDATA");
     expect(local).toEqual(["LOCALAPPDATA"]);
     expect(loaded.env.LOCALAPPDATA.startsWith(scratch)).toBe(true);
   } else {
-    // Elsewhere another spelling is another variable, which no harness reads.
-    expect(spellings("CLAUDE_CODE_ENTRYPOINT")).toEqual(["Claude_Code_Entrypoint"]);
     expect(loaded.env.LOCALAPPDATA).toBeUndefined();
   }
   // --scratch is the probe's, not a mode argument, and each case gets its own folder in it.

@@ -558,7 +558,7 @@ and case is ignored on Windows), and it refuses a location containing `..`.
 The Copilot and Codex playback lanes and drift drives run the same check
 before they create a folder. A Copilot child, and every helper a Copilot run
 starts (Git setup, `--version`, the binary lookup's npm, a loopback server),
-also inherits none of these, in every spelling on Windows: the `GIT_*` and
+also inherits none of these, in any spelling on any platform: the `GIT_*` and
 `NODE_*` families, proxy variables in both cases, cloud-credential selectors
 and locators, and `GH_*`. Git reads no system configuration and a scratch
 global one, the XDG base directories are the scratch account's, and

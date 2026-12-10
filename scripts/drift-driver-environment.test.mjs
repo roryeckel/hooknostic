@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -370,6 +371,47 @@ it("gives the Claude drive its own config directory, never the inherited one or 
 // On Windows a Codex drive starts only as CI's disposable lane account
 // (scripts/without-network.ps1), which this test does not run as: there the
 // drive refuses, which the test below checks instead.
+// What every drive starts from (driveEnvironment), under each platform's name
+// rules, whichever host runs it: the drives above run under this host's only.
+// A mixed-case twin of a stripped name goes on POSIX as well as on Windows.
+it.for(["win32", "linux", "darwin"])(
+  "starts every drive without any spelling of an inherited setting or credential, under %s name rules",
+  (platform) => {
+    const script = `const { driveEnvironment } = await import(process.argv[1]);
+const base = JSON.parse(process.argv[2]);
+process.stdout.write(JSON.stringify(Object.keys(driveEnvironment({ base, platform: process.argv[3] }))));
+`;
+    const base = { ...inherited, PATH: process.env.PATH ?? "", Hkn_Capture_Dir: "inherited-capture" };
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        script,
+        pathToFileURL(driver).href,
+        JSON.stringify(base),
+        platform,
+      ],
+      { encoding: "utf8", timeout: 60_000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const kept = new Set(JSON.parse(result.stdout).map((name) => name.toUpperCase()));
+    for (const name of [
+      "CLAUDE_CODE_SHELL_PREFIX",
+      "HARNESS_LLM_PROXY_KEY",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCHAMBER_RUNTIME",
+      "CODEX_SQLITE_HOME",
+      "ANTHROPIC_MODEL",
+      "OPENAI_BASE_URL",
+      "HKN_CAPTURE_DIR",
+    ]) {
+      expect(kept.has(name), name).toBe(false);
+    }
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "keeps the drift proxy credential from a Codex drive that does not use the proxy",
   async () => {
@@ -386,8 +428,8 @@ it.skipIf(process.platform === "win32")(
     const proxy = await startModelPlayback("openai-responses", "rewrite");
     try {
       // The canonical name, as the drift workflow sets it: the driver reads
-      // exactly HARNESS_LLM_PROXY_KEY, and on POSIX a differently cased name is
-      // another variable. The stripping tests above keep the mixed-case spelling.
+      // exactly HARNESS_LLM_PROXY_KEY. An inherited spelling of it goes in the
+      // strip, on every platform, before the drive sets this one.
       const { env } = await drive("codex", ["--transport", "llm"], {
         HARNESS_LLM_MODEL: "hooknostic-drift-test",
         HARNESS_LLM_PROXY_URL: proxy.baseUrl,
