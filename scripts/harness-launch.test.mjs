@@ -10,7 +10,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { runProcess } from "../packages/cli/test/harness-playback.js";
-import { launchCommand } from "./harness-launch.mjs";
 import { DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
 import { standInTemp } from "./stand-in-run.mjs";
 
@@ -296,30 +295,4 @@ syncBuiltinESMExports();
     const drive = await drivePi("granted-lane", { HKN_REAL_HARNESS: "pi", HOOKNOSTIC_PLAYBACK: "pi" });
     expect(drive.ran, drive.output).toEqual(["installed"]);
   }, 150_000);
-
-  it("starts a Windows batch file through cmd.exe by its absolute path, each argument quoted, and anything else as itself", () => {
-    const env = { SystemRoot: "C:\\Windows" };
-    expect(
-      launchCommand("C:\\bin\\opencode.cmd", ["run", "a prompt, with words."], { platform: "win32", env }),
-    ).toEqual({
-      command: "C:\\Windows\\System32\\cmd.exe",
-      args: ["/d", "/s", "/c", '""C:\\bin\\opencode.cmd" "run" "a prompt, with words.""'],
-      options: { windowsVerbatimArguments: true },
-    });
-    expect(launchCommand("C:\\bin\\opencode.exe", ["run"], { platform: "win32", env })).toEqual({
-      command: "C:\\bin\\opencode.exe",
-      args: ["run"],
-      options: {},
-    });
-    expect(launchCommand("/bin/opencode.cmd", ["run"], { platform: "linux", env })).toEqual({
-      command: "/bin/opencode.cmd",
-      args: ["run"],
-      options: {},
-    });
-    for (const word of ["100%", 'say "hi"', "two\nlines"]) {
-      expect(() => launchCommand("C:\\bin\\opencode.cmd", [word], { platform: "win32", env })).toThrow(
-        /cmd\.exe would expand/,
-      );
-    }
-  });
 });

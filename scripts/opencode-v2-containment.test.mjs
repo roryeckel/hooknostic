@@ -4,6 +4,7 @@
 // started, and the records an earlier run appended do not carry into a new one.
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -21,7 +22,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { claimable, MANIFEST, OUTPUT_PHASES, outputFiles } from "../.capture/opencode-v2/run-files.mjs";
 import { runProcess } from "../packages/cli/test/harness-playback.js";
-import { writeStandIns } from "./harness-stand-ins.mjs";
+import { registerStandIns, writeStandIns } from "./harness-stand-ins.mjs";
 import { standInTemp } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
@@ -30,11 +31,27 @@ const drive = join(REPO, ".capture/opencode-v2/drive.mjs");
 const root = standInTemp("v2-containment-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// A stand-in OpenCode that records each start and fails.
+// A stand-in OpenCode that records each start and fails. It is one module
+// with two ways in: run as a script (a POSIX launcher runs `node recorder.mjs`),
+// or preloaded into the Windows stand-in below. Preloaded, it also loads into
+// every other Node process the drive starts (the drive itself, pnpm, npm), and
+// does nothing there: it acts only in the process it stands in for.
 const recorder = join(root, "recorder.mjs");
 writeFileSync(
   recorder,
-  'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.HKN_LAUNCH_RECORD, "started\\n");\nprocess.exit(1);\n',
+  [
+    'import { appendFileSync, realpathSync } from "node:fs";',
+    'import { basename } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+    "const real = (file) => { try { return realpathSync(file); } catch { return undefined; } };",
+    "const asScript = process.argv[1] !== undefined && real(process.argv[1]) === real(fileURLToPath(import.meta.url));",
+    "const asOpenCode = /^opencode(\\.exe)?$/i.test(basename(process.execPath));",
+    "if (asScript || asOpenCode) {",
+    '  appendFileSync(process.env.HKN_LAUNCH_RECORD, "started\\n");',
+    "  process.exit(1);",
+    "}",
+    "",
+  ].join("\n"),
 );
 // A caller acting during a run: preloaded into the drive's process, its exit
 // listener comes before the run's, so it creates oauth.json (an output name
@@ -45,8 +62,25 @@ writeFileSync(
   'import { writeFileSync } from "node:fs";\nimport { join } from "node:path";\n' +
     'process.on("exit", () => writeFileSync(join(process.env.HKN_CAPTURE_ROOT, "oauth.json"), "the caller\'s\\n"));\n',
 );
-const stand = writeStandIns(join(root, "stand-ins"), recorder, { names: ["opencode"] });
-const opencode = join(stand, process.platform === "win32" ? "opencode.cmd" : "opencode");
+// The stand-in the drive starts, directly, as it starts OpenCode. On POSIX a
+// launcher script. On Windows a .cmd cannot be spawned without a shell (Node
+// refuses it, EINVAL), so the stand-in is native: a copy of this Node,
+// registered as opencode.exe, told to run the recorder by a NODE_OPTIONS
+// preload in the drive's environment (runDrive), which the drive passes on.
+let opencode;
+let preloadRecorder = {};
+if (process.platform === "win32") {
+  const folder = join(root, "native-stand-ins");
+  mkdirSync(folder);
+  opencode = join(folder, "opencode.exe");
+  copyFileSync(process.execPath, opencode);
+  registerStandIns(opencode);
+  const inherited = process.env.NODE_OPTIONS;
+  const preload = `--import=${pathToFileURL(recorder).href}`;
+  preloadRecorder = { NODE_OPTIONS: inherited ? `${inherited} ${preload}` : preload };
+} else {
+  opencode = join(writeStandIns(join(root, "stand-ins"), recorder, { names: ["opencode"] }), "opencode");
+}
 
 /**
  * A caller acting during a run, preloaded into the drive's process: it polls
@@ -90,6 +124,7 @@ async function runDrive(name, caseRoot, effect = "observe", { preload } = {}) {
       HKN_PLAYBACK_ARTIFACT_DIR: join(root, "artifacts"),
       HKN_OPENCODE_BINARY: opencode,
       HKN_LAUNCH_RECORD: record,
+      ...preloadRecorder,
     },
   });
   return { ...result, output: result.stdout + result.stderr, started: existsSync(record) };

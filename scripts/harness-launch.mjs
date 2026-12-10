@@ -157,33 +157,6 @@ export function checkHarnessLaunch(
 }
 
 /**
- * How to start `file` (as checkHarnessLaunch returned it) with `args`: the
- * command, its arguments, and the spawn options that go with them. A Windows
- * batch file (.cmd, .bat; a registered stand-in is one) cannot be spawned
- * directly (Node refuses it, EINVAL), so it runs through cmd.exe, named by its
- * absolute path under SystemRoot, with each argument quoted. cmd.exe expands
- * % and gives " its own meaning even inside quotes, so an argument holding
- * either, or a line break, is refused rather than passed altered. Anything
- * else starts as itself.
- */
-export function launchCommand(file, args, { platform = process.platform, env = process.env } = {}) {
-  if (platform !== "win32" || !/\.(cmd|bat)$/i.test(file)) return { command: file, args, options: {} };
-  const unsafe = [file, ...args].find((word) => /["%\r\n]/.test(word));
-  if (unsafe !== undefined) {
-    throw new Error(
-      `Refusing to start ${file} through cmd.exe: ${JSON.stringify(unsafe)} holds a character cmd.exe would expand or end on.`,
-    );
-  }
-  const systemRoot = Object.entries(env).find(([name]) => name.toUpperCase() === "SYSTEMROOT")?.[1] ?? "C:\\Windows";
-  const line = [file, ...args].map((word) => `"${word}"`).join(" ");
-  return {
-    command: join(systemRoot, "System32", "cmd.exe"),
-    args: ["/d", "/s", "/c", `"${line}"`],
-    options: { windowsVerbatimArguments: true },
-  };
-}
-
-/**
  * `env` for a case that asks for the real `harness` by name: the grant
  * checkHarnessLaunch honours while HOOKNOSTIC_PLAYBACK selects that harness's
  * lane. Only a case may add it.
