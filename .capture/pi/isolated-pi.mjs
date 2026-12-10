@@ -12,9 +12,11 @@
 // package's own entry rather than through any launcher.
 //
 // Covered: probe-sessions, probe-features, probe-session-start-notice,
-// probe-tool-failures, probe-console-close, and ../pi-mcp/probe.mjs.
-// probe-completion is driven by Pi playback against the lane's installed pi
-// and is not covered.
+// probe-tool-failures, probe-console-close, probe-abort-prevent,
+// probe-settle-delivery, and ../pi-mcp/probe.mjs. probe-abort-prevent's
+// playback mode, like probe-completion, drives the lane's installed pi rather
+// than a scratch build, though still in isolatedPiEnvironment.
+// probe-completion is not covered.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

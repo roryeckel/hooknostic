@@ -7940,6 +7940,76 @@ function decodePi(nativeEvent, invocation, enrichment = {}, options = {}) {
       throw new PiDecodeError(`unmapped pi event "${type}"`);
   }
 }
+function record22(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+var PiRunTracker = class {
+  /** Runs started and not yet settled, oldest first. */
+  #runs = [];
+  #runRequested = false;
+  /** More than one run was open at a settle, and runs from then are still open. */
+  #ambiguous = false;
+  #generation = 0;
+  /** `before_agent_start`: the next `agent_start` begins a new run, not a retry. */
+  runRequested() {
+    this.#runRequested = true;
+  }
+  /** `agent_start`: a new run, or a retry or continuation of the newest open one, whose earlier outcome no longer stands. */
+  runStarted() {
+    this.#generation += 1;
+    const newest = this.#runs.at(-1);
+    if (this.#runRequested || newest === void 0) this.#runs.push({ stopReason: void 0 });
+    else newest.stopReason = void 0;
+    this.#runRequested = false;
+  }
+  /** `message_end`: an assistant message is the newest open run's outcome so far; other roles are not a run's. */
+  messageEnded(event) {
+    const message = record22(record22(event)["message"]);
+    const newest = this.#runs.at(-1);
+    if (newest !== void 0 && message["role"] === "assistant") newest.stopReason = message["stopReason"];
+  }
+  /** `agent_settled`, before any hook runs: it claims the oldest open run. */
+  settled(event, ctx) {
+    const open2 = this.#runs.length;
+    const run = this.#runs.shift();
+    const ambiguous = open2 > 1 || this.#ambiguous;
+    this.#ambiguous = ambiguous && this.#runs.length > 0;
+    let place;
+    try {
+      const manager = ctx?.sessionManager;
+      place = { sessionId: manager?.getSessionId?.(), leafId: manager?.getLeafId?.() };
+    } catch {
+      place = void 0;
+    }
+    const stopReason = run?.stopReason;
+    const outcome = record22(event)["aborted"] === true ? "incomplete" : run === void 0 || ambiguous || stopReason === void 0 ? "unattributed" : stopReason === "aborted" || stopReason === "error" ? "incomplete" : "completed";
+    return { outcome, generation: this.#generation, place };
+  }
+  /**
+   * Whether pi still holds the settled run, now that its hooks have run: no
+   * run started since (pi 0.84.4 started a prompt sent while a stop hook
+   * awaited), pi is idle, the session is the one it settled in (`new_session`
+   * ran during the hook on every build), and its leaf is still on the
+   * session's branch. An append after it keeps the leaf there; tree
+   * navigation moves off it (0.84.4 navigated during the hook). A read that
+   * fails is a change. What pi 1.x queues behind the settle (a prompt, an
+   * extension command) is not visible here: it runs after the hooks.
+   */
+  stillCurrent(run, ctx) {
+    if (run.place === void 0 || this.#generation !== run.generation) return false;
+    try {
+      const context = ctx;
+      if (context?.isIdle?.() === false) return false;
+      const manager = context?.sessionManager;
+      if (manager?.getSessionId?.() !== run.place.sessionId) return false;
+      if (run.place.leafId === void 0) return true;
+      const branch = manager?.getBranch?.();
+      return Array.isArray(branch) && branch.some((entry) => record22(entry)["id"] === run.place?.leafId);
+    } catch {
+      return false;
+    }
+  }
+};
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -7957,6 +8027,13 @@ function registeredToolSource(pi, name) {
   const registered = tools.find((tool) => isPlainRecord(tool) && tool["name"] === name);
   return isPlainRecord(registered) ? registered["sourceInfo"] : void 0;
 }
+function settledBranch(ctx) {
+  try {
+    return ctx?.sessionManager?.getBranch?.();
+  } catch {
+    return void 0;
+  }
+}
 function isMutablePlainRecord(value) {
   return isPlainRecord(value) && Object.isExtensible(value) && Reflect.ownKeys(value).every((key) => Object.getOwnPropertyDescriptor(value, key)?.configurable === true);
 }
@@ -7972,7 +8049,10 @@ function createHooknosticExtension(plugin, options) {
   const readsTurnFields = plugin.hooks.some(
     (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.fields?.some((field) => field === "turn.stop.lastMessage" || field === "turn.stop.correlation.turnId")
   );
-  const run = async (native, enrichment) => {
+  const mayPreventStop = plugin.hooks.some(
+    (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.capabilities["turn.stop.prevent"] !== void 0
+  );
+  const run = async (native, enrichment, settledRun) => {
     let event;
     try {
       event = decodePi(
@@ -7996,6 +8076,12 @@ function createHooknosticExtension(plugin, options) {
       validateEffect(effect) {
         if (effect.kind === "replaceInput" && !isMutablePlainRecord(native.event["input"])) {
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
+        }
+        if (effect.kind === "preventStop" && settledRun?.outcome === "incomplete") {
+          return "the run did not complete (it was aborted or failed), and continuing would restart it";
+        }
+        if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
+          return "the shim cannot tell which run this stop ends (pi 0.84 delivers stops late and out of order behind a slower extension), so continuing could restart a run that did not complete";
         }
         return validatePiEffect(effect);
       },
@@ -8039,45 +8125,62 @@ function createHooknosticExtension(plugin, options) {
     }
     return { result: Object.keys(result).length > 0 ? result : void 0, application };
   };
-  const runFailingOpen = async (name, prepare) => {
+  const runFailingOpen = async (name, prepare, settledRun) => {
     try {
       const { native, enrichment } = prepare();
-      return await run(native, enrichment);
+      return await run(native, enrichment, settledRun);
     } catch (error2) {
       reportInternalError(error2, name);
       return { result: void 0, application: {} };
     }
   };
   return (pi) => {
+    const runs = new PiRunTracker();
+    const tracking = (update) => (event) => {
+      try {
+        update(event);
+      } catch (error2) {
+        reportInternalError(error2, "run tracking");
+      }
+      return void 0;
+    };
     const handler = (name) => async (event, ctx) => {
-      const { result, application } = await runFailingOpen(name, () => {
-        const ctxCwd = ctx?.cwd;
-        const ctxMode = ctx?.mode;
-        const eventCwd = event.cwd;
-        const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
-        const native = {
-          event,
-          ctx: { cwd, ...typeof ctxMode === "string" ? { mode: ctxMode } : {} }
-        };
-        const enrichment = {};
-        if (name === "agent_settled" && readsTurnFields) {
-          try {
-            const manager = ctx?.sessionManager;
-            const branch = manager?.getBranch?.();
+      let settledRun;
+      if (name === "agent_settled" && mayPreventStop) {
+        try {
+          settledRun = runs.settled(event, ctx);
+        } catch (error2) {
+          reportInternalError(error2, name);
+        }
+      }
+      const { result, application } = await runFailingOpen(
+        name,
+        () => {
+          const ctxCwd = ctx?.cwd;
+          const ctxMode = ctx?.mode;
+          const eventCwd = event.cwd;
+          const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
+          const native = {
+            event,
+            ctx: { cwd, ...typeof ctxMode === "string" ? { mode: ctxMode } : {} }
+          };
+          const enrichment = {};
+          if (name === "agent_settled" && readsTurnFields) {
+            const branch = settledBranch(ctx);
             if (branch !== void 0) enrichment.branch = branch;
-          } catch {
           }
-        }
-        const toolName = event.toolName;
-        if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
-          try {
-            const source = registeredToolSource(pi, toolName);
-            if (source !== void 0) enrichment.toolSource = source;
-          } catch {
+          const toolName = event.toolName;
+          if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
+            try {
+              const source = registeredToolSource(pi, toolName);
+              if (source !== void 0) enrichment.toolSource = source;
+            } catch {
+            }
           }
-        }
-        return { native, enrichment };
-      });
+          return { native, enrichment };
+        },
+        settledRun
+      );
       if (name === "session_start" && application.notices !== void 0) {
         for (const message of application.notices) {
           try {
@@ -8087,7 +8190,7 @@ function createHooknosticExtension(plugin, options) {
           }
         }
       }
-      if (name === "agent_settled" && application.sendMessage !== void 0) {
+      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.outcome === "completed" && runs.stillCurrent(settledRun, ctx)) {
         for (const message of application.sendMessage) {
           try {
             pi.sendMessage?.(
@@ -8104,6 +8207,20 @@ function createHooknosticExtension(plugin, options) {
       }
       return result;
     };
+    if (events.has("turn.stop") && mayPreventStop) {
+      pi.on?.(
+        "before_agent_start",
+        tracking(() => runs.runRequested())
+      );
+      pi.on?.(
+        "agent_start",
+        tracking(() => runs.runStarted())
+      );
+      pi.on?.(
+        "message_end",
+        tracking((event) => runs.messageEnded(event))
+      );
+    }
     if (events.has("session.start")) pi.on?.("session_start", handler("session_start"));
     if (events.has("session.end")) pi.on?.("session_shutdown", handler("session_shutdown"));
     if (events.has("prompt.before")) pi.on?.("before_agent_start", handler("before_agent_start"));
@@ -8122,7 +8239,7 @@ function createHooknosticExtension(plugin, options) {
 // hooknostic-shim-entry.ts
 var extension = createHooknosticExtension(hooks_default, {
   targetId: "pi",
-  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "emulated", "session.end.observe": "emulated", "session.start.notify": "approximate" },
+  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate", "session.end.observe": "emulated", "session.start.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, "package")

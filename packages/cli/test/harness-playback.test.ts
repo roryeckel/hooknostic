@@ -78,6 +78,7 @@ const McpFixtureServerPath = fileURLToPath(new URL("./mcp-fixture-server.mjs", i
 const StdinEofFixturePath = fileURLToPath(new URL("./stdin-eof-fixture.mjs", import.meta.url));
 const PluginMcpEnvFixturePath = fileURLToPath(new URL("./plugin-mcp-env-fixture.mjs", import.meta.url));
 const PiCompletionProbePath = fileURLToPath(new URL("../../../.capture/pi/probe-completion.mjs", import.meta.url));
+const PiAbortPreventProbePath = fileURLToPath(new URL("../../../.capture/pi/probe-abort-prevent.mjs", import.meta.url));
 const PiInterpreterProbePath = fileURLToPath(
   new URL("../../../.capture/shell-dialects/interpreter.cjs", import.meta.url),
 );
@@ -1989,6 +1990,60 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       expect(stops.at(-1)).toMatchObject({ lastMessage: "COMPLETION_RESUMED" });
     },
     120_000,
+  );
+
+  // The generated extension's turn.stop hook prevents every first stop. pi
+  // honours that after a completed run (control) and must not after a run
+  // that was cancelled or failed, or for a stale stop: before the fix pi
+  // started another run in each case (.capture/pi/README.md, "Prevention
+  // after an incomplete or stale run"; abort-prevent-evidence).
+  it.skipIf(adapter?.id !== "pi")(
+    "prevents the stop of a completed run but never restarts an aborted or failed one",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-pi-abort-prevent-playback-"));
+      tempDirs.push(dir);
+      const output = join(dir, "abort-prevent.json");
+      const result = await runProcess(
+        process.execPath,
+        ["--experimental-strip-types", PiAbortPreventProbePath, "--playback", "--output", output],
+        { cwd: dir, env: withoutCredentials(), timeoutMs: 180_000 },
+      );
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      const { cases } = JSON.parse(await readFile(output, "utf8")) as {
+        cases: Record<string, { agentRequests: number; turnStopDispatches: number; assistantStopReasons: string[] }>;
+      };
+      expect(cases["control"]).toMatchObject({
+        agentRequests: 2,
+        turnStopDispatches: 2,
+        assistantStopReasons: ["stop", "stop"],
+      });
+      // The model requests each incomplete run makes itself: the retry case
+      // one more, the tool case none after the call. A continuation adds one
+      // request and a stop. Soft, so a regression names every case.
+      for (const [label, agentRequests] of [
+        ["rpc-abort", 1],
+        ["rpc-error", 1],
+        ["rpc-retry-abort", 1],
+        ["rpc-retry-exhausted", 2],
+        ["rpc-abort-tool", 1],
+        // A shell result queued during the run follows its outcome.
+        ["queued-bash-abort", 1],
+        ["queued-bash-error", 1],
+      ] as const) {
+        // turn.stop is still dispatched once; only the prevention is withheld.
+        expect.soft(cases[label], label).toMatchObject({ agentRequests, turnStopDispatches: 1 });
+        expect.soft(cases[label]?.assistantStopReasons, label).not.toContain("stop");
+      }
+      // A stale stop: a failed run's prevention is refused before the second
+      // prompt runs, so there are two runs and no continuation. The other
+      // stale cases are recorded, not asserted: pi 1.x holds a prompt or
+      // command sent during the stop hooks until they return and runs it
+      // before the continuation, which no extension sees (stale-prompt,
+      // stale-tree; on 0.84.4 the shim skips the post), and no phase saw a
+      // continuation after new_session (README, abort-prevent-evidence).
+      expect.soft(cases["stale-error"], "stale-error").toMatchObject({ agentRequests: 2, turnStopDispatches: 2 });
+    },
+    210_000,
   );
 
   it.skipIf(adapter?.id !== "pi" || process.platform !== "win32")(

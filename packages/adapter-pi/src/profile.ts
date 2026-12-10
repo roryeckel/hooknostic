@@ -57,6 +57,39 @@ const piCompletionEdgesValidation = {
   what: "The nine-run RPC completion probe repeated on Windows: every branch tip kept its stopReason, the successful retry still settled once, and the reopened session appended its reply. agent_settled now also carries aborted, true only after in-flight cancellation.",
 };
 
+/**
+ * probe-abort-prevent: a turn.stop hook preventing the first stop, against runs
+ * that did not complete and stops that went stale while the hook ran. One
+ * redacted summary per build and phase (before, reviewed, after). `stale` says
+ * what that line did with a prompt, a command or new_session during the hook.
+ * Its `control` case saw the continuation by effect: a second model request,
+ * after the posted custom message (ADR-0043).
+ */
+function piAbortPreventValidation(version: string, stale: string) {
+  return {
+    id: `pi-abort-prevent-${version}`,
+    version,
+    date: "2026-12-09",
+    method: "live-probe" as const,
+    artifact: ".capture/pi/abort-prevent-evidence",
+    what: `probe-abort-prevent on Windows, with a turn.stop hook preventing the first stop. Before the fix, every abort (RPC, TUI Esc, during a tool), failed request, cancelled or exhausted retry, and queued shell result after an abort or failure got another run; after it none did, turn.stop was still dispatched once, and a completed run still continued. ${stale}`,
+  };
+}
+
+/**
+ * probe-settle-delivery: how plain pi hands agent_settled to extensions, and
+ * whether an extension can withdraw a continuation pi holds behind a prompt.
+ */
+function piSettleDeliveryValidation(version: string, what: string) {
+  return {
+    id: `pi-settle-delivery-${version}`,
+    version,
+    date: "2026-12-09",
+    method: "live-probe" as const,
+    artifact: ".capture/pi/settle-delivery-evidence",
+    what: `probe-settle-delivery on Windows, plain pi against the loopback model: ${what}`,
+  };
+}
 // The capability matrix both profiles rate, with rationales citing the build
 // and fixture directory each profile's evidence comes from. `overrides`
 // replaces a cell whose rationale differs on that line.
@@ -204,6 +237,14 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: [
         piLegacyFeatureValidation,
         piLegacyCompletionEdgesValidation,
+        piAbortPreventValidation(
+          piLegacyFeatureValidation.version,
+          "A prompt, tree navigation or new_session while the stop hook waited ran at once, and no continuation followed. With an earlier extension holding both stops while a second prompt ran, the failed first run was continued at 5e47d9ef and not once each stop was attributed to its run (held-settles).",
+        ),
+        piSettleDeliveryValidation(
+          piLegacyFeatureValidation.version,
+          "with an earlier extension holding settles while a second prompt ran, a later extension was handed them late and out of order: the second run's first (late-settle), or the first run's after the second run's reply (held-both); a run another extension started with sendMessage({triggerTurn: true}) fired no before_agent_start, as a retry does, and its settle came before the held one (held-triggered); a continuation posted from a held settle ran after the second prompt's run, and no before_agent_start fired for it",
+        ),
         {
           version: "0.84.4",
           date: "2026-09-27",
@@ -269,19 +310,22 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
     fields: piFields,
     // Playback runs no 0.84 build, so these rest on the 0.84.4 probes alone
     // (.capture/pi/README.md, "Captured facts": each "verified by effect").
-    // turn.stop.prevent cites nothing. The probe's only discriminator was two
+    // turn.stop.prevent cites nothing and stays emulated: ADR-0043 gives its
+    // rating to a scoped 0.84.4 capture of the continuation, in a separate
+    // change. The original effect probe's only discriminator was two
     // agent_start events, from a launcher that split multiword prompts into
-    // separate submissions, which invalidates cadence conclusions. With the
-    // prompt intact, 0.84.4 printed the first reply and exited after one
-    // request (.capture/pi/README.md, "Playback-era findings" and "Print-mode
-    // continuation"). No other 0.84.4 run shows the continuation.
+    // separate submissions, which invalidates cadence conclusions
+    // (.capture/pi/README.md, "Playback-era findings"). The abort-prevent and
+    // settle-delivery probes are recorded above: their RPC control continued,
+    // and print mode exited after one request.
     matrix: citing(
       piMatrix("0.84.4", "0.84", {
         "turn.stop.prevent": {
-          // emulated pending the owner's decision; nothing verifies it on 0.84.
+          // emulated and uncited here: ADR-0043 gives this cell's rating to a
+          // scoped 0.84.4 capture of the continuation, in a separate change.
           level: "emulated",
           rationale:
-            "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which is meant to start another agent turn. On 0.84.4 the continuation is unverified: the original probe's two agent_start events came from a launcher that split the prompt into separate submissions, and with the prompt intact 0.84.4 printed the first reply and exited after one request (print mode, .capture/pi/README.md). No 0.84 run has shown a second turn.",
+            "The shim requests a continuation with sendMessage({triggerTurn: true}). It refuses prevention for recognized incomplete or unattributed runs and skips stale stops. A triggered run can look like a retry. The RPC control continued; print mode exited after one request. The cross-mode rating awaits scoped verification.",
         },
       }),
       [{ record: "pi-effect-probes-0.84.4" }],
@@ -302,6 +346,23 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: [
         piFeatureValidation,
         piCompletionEdgesValidation,
+        ...[piFeatureValidation.version, "1.8.0"].map((version) =>
+          piAbortPreventValidation(
+            version,
+            "A prompt or extension command sent while the stop hook waited ran after it and before the posted continuation, which the shim cannot see; new_session ran during it, and no continuation followed. With an earlier extension holding both stops, pi held the second prompt, and the failed first run was not continued (held-settles).",
+          ),
+        ),
+        ...(
+          [
+            [piFeatureValidation.version, "error"],
+            ["1.8.0", "aborted"],
+          ] as const
+        ).map(([version, stopReason]) =>
+          piSettleDeliveryValidation(
+            version,
+            `a prompt sent while an extension held agent_settled waited for it, so settles reached a later extension in order, and a run another extension started fired before_agent_start (custom) after the held settle; a continuation posted from the held settle ran after that prompt's run, also after a failed one; a throw from its before_agent_start was reported and ignored, and ctx.abort() there or at agent_start skipped its model request but recorded an ${stopReason} assistant message and left the hidden continuation in the next prompt's request`,
+          ),
+        ),
         // scheduled-playback:begin
         {
           version: "1.8.0",
@@ -466,12 +527,20 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
             "context result {messages} replaces the message array, from which pi withholds system messages since 0.87: injected context rides as a custom message the model sees verbatim (verified by effect on 1.3.0)",
         },
         "turn.stop.prevent": {
-          level: "emulated",
+          level: "approximate",
           rationale:
-            "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
+            "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines. Approximate because the continuation can run after another run: pi 1.x holds a prompt or extension command sent while agent_settled handlers run, and the continuation posted from them, and runs both afterwards in arrival order, so the continuation follows that prompt's run even when it was cancelled or failed. Nothing can withdraw it then: before_agent_start cannot cancel a run and a throw there is ignored, and ctx.abort() replaces the run with an aborted one whose hidden message still reaches the model in the next turn (verified by effect on 1.3.0 and 1.8.0). Otherwise the shim guards it. On a run that did not complete, flagged agent_settled.aborted or whose last assistant message (from the run's own message_end events) stopped on aborted or error (failed, exhausted and cancelled retries settle with aborted false), or on a stop whose run the shim cannot tell (none open, or more than one open when it arrives), preventStop is refused in dispatch with an HN401 before it ends the dispatch, so the hooks after it still run, and nothing is posted; the branch is not read for this, since a shell result queued during the run follows that message. Nor is a prevention posted when, once the stop hooks return, a newer run started, pi is busy, the session changed (new_session during the hooks), or the settled leaf left the branch (verified by effect on 1.3.0 and 1.8.0)",
           // The captured second before_agent_start, carrying the posted message:
           // the stop-prevent drive accepts two requests here, so it cannot show it.
-          evidence: [{ record: "pi-custom-continuation-1.3.0" }],
+          // The abort-prevent and settle-delivery probes observed the guards
+          // and the held continuation that make it approximate.
+          evidence: [
+            { record: "pi-custom-continuation-1.3.0" },
+            ...[piFeatureValidation.version, "1.8.0"].flatMap((version) => [
+              { record: `pi-abort-prevent-${version}` },
+              { record: `pi-settle-delivery-${version}` },
+            ]),
+          ],
         },
         "tool.error.observe": {
           level: "emulated",
