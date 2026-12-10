@@ -8,9 +8,15 @@ behind the file `runProcess("opencode")` launches, found by cross-spawn's PATH
 lookup (`resolveNativeExecutable` in `packages/cli/test/harness-playback.ts`): a
 native `.exe` runs directly, and an npm (`%dp0%`) or pnpm (`%~dp0`) `.cmd` shim
 runs the one `.exe` it names. Any other first match, such as a `.bat` or a
-Node-script shim, fails rather than being skipped. Only when PATH has no
-`opencode` does it fall back to the npm global root; `HKN_OPENCODE_BINARY`
-overrides all of this. Under
+Node-script shim, fails rather than being skipped. When PATH has no
+`opencode` the driver fails: it used to fall back to npm's global root, but
+inside the drive's launch npm names that root from the launch's own `APPDATA`.
+`HKN_OPENCODE_BINARY` overrides all of this. The drive's environment is a
+launch's (`playbackLaunch` in `packages/cli/test/harness-playback.ts`, over
+`scripts/isolated-launch.mjs`): HOME and the XDG folders in its root,
+application data, temp and git's global config in `<root>/project.homes`,
+and credentials, host and harness settings, `GIT_*`, `NODE_*`, `XDG_*` and
+proxies removed before its own settings go in. Under
 `HOOKNOSTIC_PLAYBACK=opencode-v2` the driver fails with "opencode-v2 playback
 binary mismatch" unless that binary reports the expected build
 (`HOOKNOSTIC_PLAYBACK_VERSION` or `referenceVersion`): a global 2.2.5 once
@@ -101,7 +107,10 @@ snapshotted once per second while the harness runs.
 Set `HKN_PLAYBACK_ARTIFACT_DIR` to collect each drive's fresh scratch directory
 under one parent. CI does this for playback and uploads phase logs, subprocess
 output, generated package inputs and capture observations when either OpenCode
-v2 lane fails. Dependency trees and isolated user homes are excluded. An
+v2 lane fails. Dependency trees and isolated user homes are excluded. Unset,
+the playback suite gives its drives and effect runs a parent of its own and
+removes it when the suite ends; set, the parent is left for collection. The
+driver run by hand keeps its root in the system temp directory. An
 unfinished `started` phase identifies where an externally killed driver stopped;
 an ordinary exception records `failure.json` with that phase and its stack.
 
@@ -1464,31 +1473,15 @@ drives ask the harness is unchanged:
   `tool-each-turn`, `slow`, `approval`). Its default replies are unchanged.
 - `lifecycle.mjs` gives the `approval` drive the `request-approval` playback
   effect. Every other drive's effects are unchanged.
-- The modes added for plugin routes (`approval`, `prompt-context` and every
-  `route-*` mode) now run with scratch folders and a scrubbed environment
-  (`isolation.mjs`, the approach of `.capture/codex-model-request/runner.mjs`):
-  a home with its own `AppData\Roaming` and `AppData\Local`, a temp folder,
-  an empty git global config, and OpenCode's XDG config, data, state and
-  cache folders beside the project, each checked inside the case's root by
-  real location before any is created. Credentials by name and shape,
-  credential selectors, an enclosing agent session's variables, the host's
-  `OPENCODE*`, `GIT_*`, `NODE_*`, `XDG_*`, proxy and `npm_*` variables are
-  removed in every spelling, and every child is checked against exactly the
-  case's values, with the project as its working folder, before it starts.
-  A link anywhere in the case root (a symbolic link, or a junction on
-  Windows) that leads outside it, or does not resolve, is refused before the
-  drive writes there and again before each child starts, so a reused root
-  cannot send the plugins, the tee's records or anything else elsewhere. So
-  is a regular file with more than one hard link: every write into the root
-  goes to a name in place, and would reach the file's other name too.
-  On Windows, when `PATH` has no `opencode`, the drive asks `npm root --global`
-  with the host's `npm_config_prefix` (or npm's default under the host's
-  `APPDATA`), so that prefix decides which `opencode` executable runs, and the
-  playback version check confirms only the version it reports, not where the
-  binary came from.
+- Every mode now runs through the drive's launch (`scripts/isolated-launch.mjs`,
+  `playbackLaunch`), from a fresh run folder under the caller's root, which
+  replaced this branch's own `isolation.mjs` when the two were merged. The modes
+  added for plugin routes (`approval`, `prompt-context` and every `route-*`
+  mode) also drop an enclosing session's `AGENT` and npm's settings, and check
+  each child against the launch, with what that start adds, before it starts.
   Their committed observations were recorded before this, with the drive's
   earlier environment: `HOME`, `USERPROFILE` and the XDG folders redirected,
-  everything else inherited. The other modes are unchanged.
+  everything else inherited.
 - `promote-audits.mjs approval` and `prompt-context` write through
   `promote-files.mjs`: all of a promotion's files or none, under a lock, each
   by rename, never replacing another record. The files they promoted were

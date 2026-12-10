@@ -38,6 +38,11 @@ import {
   startModelPlayback,
   writeJson,
 } from "./common.mjs";
+import { parseRunnerArgs } from "./args.mjs";
+
+// Read before anything starts Claude: the version probe below comes first.
+const VARIANT_NAMES = ["allow-context", "deny-context", "context-only"];
+const { scratch, cases: variants } = parseRunnerArgs(process.argv.slice(2), VARIANT_NAMES);
 
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 const pty = requireCli("node-pty");
@@ -70,8 +75,7 @@ const VARIANTS = {
     hookSpecificOutput: { hookEventName: "PermissionRequest", additionalContext: `HKN-PR-CONTEXT-${n}` },
   }),
 };
-const selected = process.argv.slice(2).filter((arg) => arg in VARIANTS);
-const variants = selected.length > 0 ? selected : Object.keys(VARIANTS);
+if (JSON.stringify(Object.keys(VARIANTS)) !== JSON.stringify(VARIANT_NAMES)) throw new Error("VARIANT_NAMES must list VARIANTS");
 
 function createScreen() {
   const terminal = new Terminal({ cols: 110, rows: 34, allowProposedApi: true });
@@ -144,7 +148,7 @@ async function run(variant) {
     PreToolUse: { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: `HKN-PTU-CONTEXT-${nonce}` } },
   };
   const r = prepareRun(
-    scratchRoot(),
+    scratchRoot(scratch),
     `pty-${variant}`,
     {
       UserPromptSubmit: [{ label: "UserPromptSubmit" }],
@@ -161,7 +165,7 @@ async function run(variant) {
   ]);
   const screen = createScreen();
   const argv = ["--permission-mode", "manual", "--model", "hooknostic-playback"];
-  const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: probeEnv(server.baseUrl, r.configDir) };
+  const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: probeEnv(server.baseUrl, r) };
   const term =
     process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary)
       ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, ...argv], options)

@@ -51,8 +51,15 @@ node --experimental-strip-types .capture/claude-hook-surface/permission-context-
 node --experimental-strip-types .capture/claude-hook-surface/permission-headless.mjs
 node --experimental-strip-types .capture/claude-hook-surface/monitor.mjs
 node --experimental-strip-types .capture/claude-hook-surface/mcp.mjs
-node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--fixtures]
+node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--into <dir>] [--fixtures]
 ```
+
+`permission-context-pty.mjs`, `permission-headless.mjs` and `monitor.mjs` take
+`[--scratch <dir>] [case ...]` (`args.mjs`). `--scratch` names the runs folder
+and wins over `HKN_PROBE_SCRATCH`; it and its operand are read before the case
+names, so a folder named like a case is never run as one. A runner refuses an
+argument that is neither, before it starts Claude
+(`scripts/claude-hook-surface-args.test.mjs`).
 
 - **`permission-context-pty.mjs`** starts the interactive TUI under node-pty
   with `--permission-mode manual` (as the playback pty lane does), walks the
@@ -84,9 +91,13 @@ node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--fixt
 - **`mcp.mjs`** calls the playback lane's stdio MCP fixture server
   (`--strict-mcp-config --mcp-config`), under `--dangerously-skip-permissions`
   and under `manual`.
-- **`promote.mjs`** writes `observations-<version>.json` (compact facts, the
+- **`promote.mjs`** reads `HKN_PROBE_OUT` as the probes left it and writes
+  `observations-<version>.json` (here, or in `--into <dir>`; compact facts, the
   account name redacted through `scripts/redact-capture.mjs`) and, with
   `--fixtures`, the fixtures named below with canonicals from today's decoder.
+  Each probe, by contrast, claims its own case folder under `HKN_PROBE_OUT`,
+  `<probe>/<version>/<case>`, new or empty, and refuses one an earlier run
+  filled rather than overwrite it.
 
 ## Observations
 
@@ -287,3 +298,10 @@ and [errors, `a hook changed this call's input after auto mode reviewed it`](htt
   *Superseded in part 2026-12-09:* `.capture/claude-auto-mode-rewrite` observed
   it once on the real API.
 - What a WebSocket watch does with a hook's answer; macOS and Linux.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. `monitor.mjs`, `permission-headless.mjs` and `permission-context-pty.mjs`
+now read `--scratch <dir>` and refuse an unknown argument before they start
+Claude (`args.mjs`). What a case does is unchanged.

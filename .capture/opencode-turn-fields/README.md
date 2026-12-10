@@ -58,3 +58,9 @@ client's answer are the harness's own.
 Promoted to `fixtures/opencode/1.18` as `session-idle-with-messages` (its read in
 `session-idle-with-messages.enrichment.json`) and `chat-message-without-message-id`,
 with the account name redacted.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. The version probe now runs in the drive's own homes. The sessions it drives
+are unchanged.

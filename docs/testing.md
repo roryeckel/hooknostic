@@ -222,6 +222,127 @@ runners) does the same with `scripts/pty-helper.mjs`, and the tests that open
 a real terminal through it (`scripts/pty-process.test.mjs`, and the coverage
 test in `scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
 
+### The shared PTY host
+
+`startPtyHost` (`scripts/pty-process.mjs`) starts `scripts/pty-host.mjs` with
+the caller's explicit environment and working folder. The host owns the
+terminal, and node-pty's own children inherit both from it.
+
+**When the caller dies first on Windows.** CI job 149233997275 (run
+48569691458) failed `pty-process.test.mjs` on Windows: 15 s after a caller
+exited without killing or disconnecting, the terminal's program was still
+running. The cause is how Node starts children on Windows. libuv
+(`src/win/process.c`) assigns every child it does not start detached to a
+caller-held libuv job: a job object, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+and `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, whose only handle the parent
+process holds. When the caller exits, that handle closes and Windows ends the
+host outright. The host's own children break away from the job silently, so
+the terminal's program and the ConPTY's conhost are not in it and survive the
+host. A detached child skips the assignment, though it may remain in an
+enclosing job, depending on its breakaway policy.
+
+What was established, locally and without a harness, with Node as the
+terminal's program:
+
+- The host ran none of its teardown. It was gone 7 ms after the caller
+  exited, and a preload in it recorded neither `disconnect` nor `exit`.
+- After the program's first output, conhost ended it when the host died:
+  conhost sends `CTRL_CLOSE_EVENT` and ends a program that is still running
+  5 s later.
+- When the host died at the instant it reported `ready`, the program
+  survived: 20 of 20 runs with the host terminated directly, and 7 of 10
+  with a real caller exiting at `ready`. The survivors were the program
+  itself (its own image, the dead host as parent), not reused pids.
+
+Inferred, not established: that the program escapes because it had not yet
+attached to the console when conhost ran down. CI's own path was not
+recorded either: the orphan test's host wrote to a stderr pipe the test
+discarded.
+
+The `AttachConsole failed` lines node-pty's console-list agent prints are
+not this failure. On a kill, node-pty forks the agent and then closes the
+pseudo-console at once, which ends the program. The agent then attaches to a
+pid that has gone, throws and exits, and five seconds later node-pty kills
+the shell pid it already had (its own retry by pid). An explicit kill ended
+the program within about 20 ms every time, agent error or not.
+
+node-pty does not keep a handle to the program open for the host. Once the
+program exits, its exit thread waits on the process handle, reads the exit
+code and closes the handle, and only then calls JavaScript (node-pty 1.1.0,
+`src/win/conpty.cc`, `SetupExitCallback`). So neither `onExit` nor a check
+that the process is alive keeps its pid from being reused. The host adds no
+kill by pid of its own; node-pty keeps its retry by pid after five seconds.
+
+**What the host does now.**
+
+- On Windows only, `startPtyHost` starts the host `detached`, so it is not in
+  the caller's job. A caller that dies is then a `disconnect` in the host.
+  POSIX is unchanged: there the host already outlives its caller and handles
+  the loss of IPC, and closing the pty master can send `SIGHUP` to the
+  terminal's foreground group.
+- The host arms its `disconnect` handling before it starts the terminal,
+  then checks `process.connected`. Node reads the IPC channel before the
+  host's module evaluates and does not replay a `disconnect` that fired
+  meanwhile, so a caller that died while the host was loading is seen only by
+  that check: the host exits without starting anything. Anything that can
+  start a terminal or wait on the caller stays behind it. On
+  `disconnect` it calls node-pty's kill once (a terminal that has already
+  exited is left alone), then exits 6 s after that kill, or 250 ms after the
+  `disconnect` if there was nothing to kill. 6 s is node-pty's 5 s
+  console-list timeout plus a margin, so node-pty's own kill of the listed
+  processes still runs from a live host.
+- That exit is a timer started in the host's `disconnect` handling, and it
+  does not wait for node-pty to report the program's exit. It is not an
+  operating-system deadline: a wedged host is no longer ended with its
+  caller.
+- A message sent to a caller that has gone is dropped, not thrown.
+- `pty-process.test.mjs` pins this from outside the host. A test-only
+  `--import` preload, carried in the environment the test's caller hands
+  `startPtyHost` (`NODE_OPTIONS`), records every Node process the host starts.
+  - A caller that exits the instant the host reports `ready`: the program is
+    gone within 10 s, and the host within 15 s. With the detachment
+    reverted, this failed 10 of 10, with the program outliving the host
+    every time.
+  - A caller that exits as soon as the host process exists: the host is gone
+    within 15 s, and so is any program it started. It passed with the
+    detachment reverted, because the job then ends the host before it starts
+    anything, so it covers the path rather than pinning the defect.
+  - A caller that dies while the host is loading: the preload holds the
+    host's module until the `disconnect` has fired. No program is started,
+    and the host ends. Without the `process.connected` check it failed 5 of
+    5: the host started a terminal and never ended.
+
+**What a detached host changes on a desktop.** A detached host has no
+console, so node-pty's console-list agent, which node-pty forks without
+`windowsHide`, gets a console of its own on every kill. `startPtyHost`
+already starts the host with `windowsHide`, which does not prevent this:
+detachment gives the host no console, hidden or otherwise, for the agent to
+inherit.
+
+- Where Windows Terminal is the default terminal, each teardown started a
+  Windows Terminal process. With the agent held alive for 2.5 s, its window
+  became visible every time (4 of 4).
+- At the agent's own speed, about 25 ms window sampling saw no visible window
+  in 6 teardowns, which can miss a brief one, and the windows closed when the
+  agent exited.
+- With the host not detached, the agent had no console and no new window
+  appeared.
+- CI runners have no interactive desktop.
+
+**Where the host's errors go.** The host's own reports (a refused or failed
+spawn, a failed kill) travel over IPC to `onError`, detached or not. What
+goes to the stderr it inherits, such as the agent's `AttachConsole failed`
+text, still reaches a pipe or a file. A console it cannot reach: with the
+caller's stderr on a console, the detached host's writes failed with
+`EBADF`, while `onError` still received its spawn failure.
+
+`.capture/pi/pty-host.mjs`, the pi capture runner's own PTY host, is started
+with a non-detached `fork`, so on Windows it has the same exposure: it is
+ended with its caller, and a terminal program it has just started can
+outlive it. A follow-up tracks converging pi's probe onto the shared host,
+keeping its separate host and program folders and its readiness and error
+reporting. Its host is unchanged here.
+
 ## Version pinning
 
 CI does not copy harness patch versions into workflow YAML.
@@ -241,6 +362,12 @@ version:
 The playback test also calls the adapter's normal detector and fails unless the
 installed binary reports the expected version — `referenceVersion`, or the build
 named in `HOOKNOSTIC_PLAYBACK_VERSION` when harness-watch verifies a newer one.
+For OpenCode it runs the detector with the test's environment set as a drive's:
+homes of its own and no inherited `OPENCODE*` variable. `opencode --version`
+alone makes OpenCode's folders in whatever homes it is given, so the detector
+run as `hooknostic doctor` runs it would make them in the real home of whoever
+ran the lane. The v1 lane points its host's XDG homes at a folder of its own and
+fails if any OpenCode it started made a folder there.
 
 The model-side request inspection and scripted response envelopes are test
 infrastructure, not harness fixtures. Their constructed provenance, the exact
@@ -250,6 +377,50 @@ run to validation evidence are recorded in
 
 ## Local execution
 
+### Before you run a lane: what a launch cannot redirect
+
+Some harnesses read the account's profile folder, or folders above the
+project, whatever the environment says. A run is not refused or skipped for
+this. Instead, just before the session starts, the drive prints a line naming
+each folder it found that the session could read (`[playback] limit:`,
+`[drift] limit:` or `[launch] limit:`; `profileReadLimit` and
+`reportProfileLimit` in `scripts/isolated-launch.mjs`). A line appears only
+when such a folder exists. The check walks the project's real location, with
+links, junctions and short names followed. The project's own folders are the
+drive's and count for none. Where it shows: a playback suite's own sessions
+write `[playback] limit:` to the test worker's stderr, which reaches the step
+log; `.capture/opencode-v2/drive.mjs`, started by the v2 suite, writes it into
+output the suite captures and shows only in a failing test's message; the
+drift driver's lines are in its report log.
+
+- **Codex on Windows** reads `.agents\skills` from the account's profile
+  folder as the OS names it, whatever `HOME` or `USERPROFILE` says. A Codex
+  drive on Windows prints the limit when that folder exists.
+- **OpenCode 1.x** reads every `.opencode` folder from the project up to its
+  worktree's root, and installs `@opencode-ai/plugin` into each. The worktree
+  is the project's own repository, or the repository it sits inside. With no
+  repository the walk goes up to the filesystem root
+  (`ConfigPaths.directories`, read from the 1.18.18 binary; observed on
+  Windows whatever `HOME`, `USERPROFILE` or `OPENCODE_TEST_HOME` said). The
+  drives make their project a repository first, so the walk usually stops
+  there.
+- **OpenCode 2.x** walks from the session's folder to the filesystem root with
+  no stop (`ConfigDiscovery.discover`). It reads `.claude`, `.agents`,
+  `.opencode` and `opencode.json(c)` in each ancestor as project
+  configuration, repository or not. Only the global folders it resolves from
+  its own config home and home are excluded from that walk. This was read
+  from the 2.0.17 binary, not captured: no run has shown it.
+  - **Windows:** the system temporary folder is under the profile
+    (`%LOCALAPPDATA%\Temp`). A local Windows v2 run therefore reaches the
+    account's `~/.claude`, `~/.agents` and `~/.opencode` and prints the
+    limit, unless `HKN_PLAYBACK_ARTIFACT_DIR` names a folder outside the
+    profile.
+  - **The one setting found:** 2.0.17 reads `OPENCODE_DISABLE_PROJECT_CONFIG`
+    (or `OPENCODE_CONFIG_PROJECT_DISABLE`) into its config's `project`
+    switch, and `discover` skips the whole walk when its `project` option is
+    false. Whether that switch reaches `discover` is not established without
+    running it. It would also drop the project's own configuration, which
+    every drive depends on, so the drives do not set it.
 Install the exact reference build of one harness, bundle the compiler and its dependencies, and
 run:
 
@@ -431,10 +602,111 @@ Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The his
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see
 [OpenCode families](opencode-families.md) for its independently verified
-capabilities and limits. The test removes common model credential
-variables from the spawned process and supplies only a dummy credential where
-the harness requires a non-empty value. Model requests are served on
-`127.0.0.1` and never forwarded.
+capabilities and limits. Model requests are served on `127.0.0.1` and never
+forwarded; a harness gets only a dummy credential where it requires a
+non-empty value.
+
+### How a launch is isolated
+
+Every harness process a lane, the drift driver
+(`scripts/drive-capture-session.mjs`) or a capture runner the suites start
+launches, with the `--version` probes and `git init` runs around it, runs in a
+launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
+`packages/cli/test/harness-playback.ts` for the lanes and the driver). The
+exceptions are pinned by `scripts/launch-inventory.test.mjs` and listed below,
+under "What the launch inventory excepts"; `skill-directory`'s paid claude
+mode is one. A launch gives its child:
+
+- **Its own folders.** A home (`HOME`, `USERPROFILE`, and on Windows
+  `HOMEDRIVE`, `HOMEPATH`, `APPDATA` and `LOCALAPPDATA` inside it), `TEMP` and
+  `TMP`, git's global config (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM`),
+  the four XDG folders, and the harness's own state folders (`CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `CODEX_SQLITE_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR`)
+  in `<project>.homes/<harness>/`, beside the project. Each is checked to
+  resolve there, links, junctions and short names followed, before anything
+  is created, and a `<project>.homes` that is itself a link is refused.
+  OpenCode keeps its config home in the project; a prepared state folder (a
+  capture's own `CODEX_HOME`) is allowed where the caller made it.
+- **Nothing inherited that steers it.** Credentials by name, shape and
+  selector (`scripts/environment-names.mjs`); every harness's and host's
+  settings (`CLAUDE*`, `CODEX_*`, `OPENCODE*`, `OPENCHAMBER*`, `PI_*`,
+  `COPILOT_*` and the rest), apart from names a launch keeps on purpose such
+  as `CLAUDE_CODE_GIT_BASH_PATH`; `GIT_*`, `NODE_*`, `XDG_*` and proxies; and
+  the record locations `HKN_CAPTURE_DIR`, `HKN_CAPTURE_ROOT` and
+  `HKN_PLAYBACK_ARTIFACT_DIR`, so a run started inside another records in its
+  own folder. All of these go in every spelling a Windows child reads.
+  `NODE_V8_COVERAGE` is set empty, not removed: Node copies its parent's value
+  into a child that lacks the key.
+- **A working folder of its own.** The project or a folder in the case, never
+  the checkout or the folder the test runs from.
+
+The child is refused before it starts if its working folder or any of these
+names is not the launch's.
+
+**The runner itself.** A process that starts a runner (the v2 lane starting
+`.capture/opencode-v2/drive.mjs`, the drift driver starting it, the hosted
+runners suite starting each `.capture/` runner) builds the runner's own
+environment before it starts, with `runnerEnvironment`: the same scrub, less
+every inherited `HKN_*`, `HOOKNOSTIC_*`, `npm_config_*`, `pnpm_*` and
+`COREPACK_*` name. The caller then hands it, by name, `RUNNER_SETTINGS`
+(`HOOKNOSTIC_PLAYBACK`, `HOOKNOSTIC_PLAYBACK_VERSION`,
+`HOOKNOSTIC_PLAYBACK_NETWORK`, `HKN_OPENCODE_BINARY`, `HKN_RIPGREP_DIR`),
+`npm_config_cache` (the cache the outer environment names, or npm's default),
+and the output locations it owns. A host `NODE_OPTIONS` preload therefore never
+runs in a runner, and an inherited `HKN_RAW_DIR` or other record folder never
+reaches one. The manual-capture knobs (`HKN_MODEL_ID`, `HKN_MCP_*` and the
+like) still work when you start a runner yourself; a caller that starts one
+does not forward them.
+
+**What the launch inventory excepts.** `scripts/launch-inventory.test.mjs`
+lists every raw process start and every hand-off of this process's whole
+environment in the files it pins (the playback suites, the drift driver, every
+runner a test names, and their imports), each `checked`, `runner` or
+`excepted`. What is excepted, and what it gets instead of a launch:
+
+- **Lookup and process-control tools**: `where`/`which claude`, `reg query`,
+  `taskkill`, `tar` (a test archive, and the pinned ripgrep's unpacking),
+  ripgrep's own `--version`, and `git -C <checkout>` in the Pi abort-prevent
+  probe. They get `toolEnvironment()`: `PATH`, `PATHEXT` and the Windows
+  system names, `NODE_V8_COVERAGE` empty and `GIT_CONFIG_NOSYSTEM=1`, from a
+  scratch folder (`toolFolder()`), except where a test archive is built in its
+  own temporary folder. `npm prefix -g` (`.capture/pi/isolated-pi.mjs`) gets
+  the inherited environment less credentials and `NODE_*`.
+- **`runProcess`'s own tests** in `harness-playback.test.ts`: Node and fixture
+  scripts, or a stand-in on `PATH`, with this process's environment.
+- **Repository tooling that starts no harness**, with this process's
+  environment: `scripts/harness-surface.mjs`'s npm and git, lane preparation's
+  network control and version read (`prepare-offline-playback.mjs`),
+  `dist-output.mjs`'s syntax check, the vitest runs `verify-code-mode.mjs`
+  and `verify-marketplaces.mjs` start as command-line tools (the lanes inside
+  them build their own launches), `merge-harness-watch.mjs`'s `gh` with its
+  token, and the MCP probes' own `hooknostic build` of their artifacts.
+- **`.capture/skill-directory/drive.mjs claude`**, the paid mode: it runs the
+  account's Claude Code, with the account's environment, against Sonnet on
+  purpose (its README). Nothing about it is isolated.
+- **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
+  pass on their own environment, which is the checked one their parent started
+  them with.
+
+**A stand-in harness's recorder is the stand-in's own.** A launch never
+inherits `NODE_OPTIONS` and never sets it, so no preload reaches a harness,
+a package tool or any other child a launch starts. A test that needs to
+record what a stand-in harness was given puts the recording in the stand-in.
+A stand-in script imports its recorder. A native stand-in (a copy of
+`node.exe` named after the harness) is started by the test's own wrapper
+with the recorder as its first argument. Or the test preloads a recorder into
+the runner's own process (`node --import <recorder> <runner>`), which then
+sees every start the runner makes, as `scripts/runner-launches.test.mjs` does.
+
+The capture runners under `.capture/` that start OpenCode against the loopback
+model have their own check, run the same way for an OpenCode lane. With
+`HKN_OPENCODE_BINARY` naming the native binary of the build under test (and,
+for `opencode-v1`, that build first on `PATH`),
+`pnpm exec vitest run scripts/opencode-capture-runners.test.mjs` runs each one
+as an OpenCode host would start it. The host passes an `OPENCODE_CONFIG` that
+OpenCode v1 rejects, and points `HOME`, `USERPROFILE` and every XDG home at a
+sentinel folder. A case fails if the runner fails, or if OpenCode reports that
+configuration or makes a folder in the sentinel.
 
 OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise
 download from GitHub into each run's fresh cache. The `tools` drive instead
@@ -610,6 +882,20 @@ on), not by CI.
     proven by a second, `--offline` install through the test's own helper.
     Inside the namespace that helper installs with `--offline`, so a gap fails
     at once with `ENOTCACHED`. Outside it, it resolves online as before.
+
+    **Registry settings do not reach it.** The helper runs npm in a package
+    step's launch (`packageToolLaunch`), which drops every inherited
+    `npm_config_*`, `pnpm_*`, `NPM_TOKEN` and `COREPACK_*` name and gives npm a
+    home of its own, so neither `npm_config_registry` nor the registry in your
+    `~/.npmrc` applies. It keeps only npm's cache folder (`npm_config_cache` if
+    you set one, otherwise npm's default). The online install therefore
+    always asks registry.npmjs.org. CI reaches it. A machine that reaches npm
+    only through a mirror fails here, in preparation or in a local
+    `opencode-v1` run outside the namespace. Filling the cache from the mirror
+    does not help: npm files package metadata under the registry's URL, so
+    the `--offline` install, which looks under registry.npmjs.org's, finds
+    none. Nothing you can set changes this today. Run the lane where
+    registry.npmjs.org is reachable, or let CI run it.
 - **What the harnesses no longer try.** The `playbackQuiet` settings in
   `packages/cli/test/harness-playback.ts`:
   - Codex `analytics.enabled=false`;

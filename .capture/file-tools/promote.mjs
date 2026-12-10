@@ -5,8 +5,9 @@
 //
 //   node --experimental-strip-types .capture/file-tools/promote.mjs [<opencode-v2 capture root>]
 //
-// The optional argument is an HKN_CAPTURE_ROOT from
-// `HKN_MODEL_ID=gpt-5-playback .capture/opencode-v2/drive.mjs tools-patch`.
+// The optional argument is the run root that
+// `HKN_MODEL_ID=gpt-5-playback .capture/opencode-v2/drive.mjs tools-patch`
+// printed ({"root": ...}): a fresh folder under its HKN_CAPTURE_ROOT.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";

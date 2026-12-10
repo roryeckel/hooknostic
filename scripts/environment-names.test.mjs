@@ -249,12 +249,9 @@ export async function startModelPlayback() {
         env: { ...host, HKN_REPO: older, TEMP: temp, TMP: temp, TMPDIR: temp, Hkn_Planted_Token: "synthetic" },
       });
       expect(result.status, result.stderr).toBe(0);
-      // A Windows child reads Hkn_Planted_Token as HKN_PLANTED_TOKEN, which the
-      // runner's /TOKEN/ removes; elsewhere it is another name, and stays.
-      expect(JSON.parse(result.stdout.trim().split("\n").at(-1))).toEqual({
-        args: ["--version"],
-        kept: process.platform === "win32" ? [] : ["Hkn_Planted_Token"],
-      });
+      // The runner's launch (scripts/isolated-launch.mjs) removes a
+      // credential-shaped name in any spelling, on every platform.
+      expect(JSON.parse(result.stdout.trim().split("\n").at(-1))).toEqual({ args: ["--version"], kept: [] });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -177,6 +177,8 @@ function peerEnvironment(
     TMP: dir,
     TMPDIR: dir,
     PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl"),
+    // agent-plugin-mcp-placeholders' record-server.mjs writes only there.
+    PLACEHOLDER_RECORDER_OUT: join(dir, "placeholder-recorder.jsonl"),
     // The capture tee convention (.capture/README.md): claude-mcp-env-spelling's record.mjs writes there.
     HKN_CAPTURE_DIR: join(dir, "captured"),
   };

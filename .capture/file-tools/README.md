@@ -27,6 +27,11 @@ per-harness drives in fresh scratch directories.
 5. `promote.mjs` writes the reviewed payloads to `fixtures/` with the account
    name redacted, together with today's decoder output.
 
+`--out <dir>` sends the records to `<dir>/<harness>/` instead of the
+git-ignored `captured/`. That folder is the caller's, so it must be new or
+empty: one an earlier run filled is refused before anything runs. In
+`captured/`, a rerun (`--only <case>`) still replaces its own case folders.
+
 ```text
 node --experimental-strip-types .capture/file-tools/drive.mjs claude
 node --experimental-strip-types .capture/file-tools/drive.mjs codex
@@ -36,7 +41,8 @@ PATH=<scratch>/opencode-v1/node_modules/.bin:$PATH HOOKNOSTIC_PLAYBACK_VERSION=1
   node --experimental-strip-types .capture/file-tools/drive.mjs opencode-v1
 HKN_CAPTURE_ROOT=<dir> HKN_MODEL_ID=gpt-5-playback \
   node --experimental-strip-types .capture/opencode-v2/drive.mjs tools-patch
-node --experimental-strip-types .capture/file-tools/promote.mjs <dir>
+# The drive works in a fresh folder under <dir> and prints it: {"root": "<run>", ...}
+node --experimental-strip-types .capture/file-tools/promote.mjs <run>
 ```
 
 **Provenance.** The hook payloads are captured: the harness produced them at its

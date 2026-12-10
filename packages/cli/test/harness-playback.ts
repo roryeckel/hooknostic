@@ -1,9 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdirSync, realpathSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -19,6 +21,26 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 // The fixtures entry, not the package index: the capture drivers import this
 // module under plain Node, where the contract suite's vitest import fails.
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
+
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { withoutNames } from "../../../scripts/environment-names.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { accountProfile, profileReadLimit as sharedProfileReadLimit } from "../../../scripts/isolated-launch.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { toolEnvironment as sharedToolEnv, toolFolder as sharedToolDir } from "../../../scripts/isolated-launch.mjs";
+
+/**
+ * The working folder and environment for a lookup or process-control tool a
+ * test starts itself (`where`/`which`, `taskkill`, `tar`): a scratch
+ * folder and only what the tool needs to run (scripts/isolated-launch.mjs).
+ */
+export function toolOptions(): { cwd: string; env: Record<string, string> } {
+  return { cwd: sharedToolDir() as string, env: sharedToolEnv() as Record<string, string> };
+}
 
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
@@ -789,6 +811,232 @@ export function openCodePlaybackConfigHome(projectDir: string): string {
 }
 
 /**
+ * The folder beside a launch's project that holds every home it runs in:
+ * `<project>.homes`, with one case folder per harness (playbackLaunch). Beside
+ * the project, not in it: OpenCode snapshots the project's work tree into a git
+ * repository in its data home, and with that home inside the project one drift
+ * drive's snapshot held 943 paths, 936 of them OpenCode's own state, the
+ * snapshot repository included (1.18.18). A caller whose project is its own
+ * temporary folder removes this one with it.
+ */
+export function playbackHomesRoot(projectDir: string): string {
+  return join(dirname(projectDir), `${basename(projectDir)}.homes`);
+}
+
+/**
+ * A new project folder under the system temporary folder, registered in
+ * `registry` for removal together with its {@link playbackHomesRoot}, which
+ * any launch in it (a replay's included) makes beside it.
+ */
+export async function playbackProjectDir(prefix: string, registry: string[]): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  registry.push(dir, playbackHomesRoot(dir));
+  return dir;
+}
+
+/** OpenCode's homes' root: the shared {@link playbackHomesRoot}. */
+export function openCodePlaybackHomeRoot(projectDir: string): string {
+  return playbackHomesRoot(projectDir);
+}
+
+/**
+ * Where an OpenCode launch's homes are ({@link openCodeLaunch} makes them): the
+ * config home inside its throwaway project, the others in its case folder
+ * beside it. OpenCode reads them on every platform, Windows included, and falls
+ * back to the user's own (`~/.local/share/opencode` and so on). The data root
+ * holds the session store: a drive that set only the config home wrote each
+ * playback session into the store of the user who ran the lane. The home holds
+ * the account skills and instructions OpenCode reads (~/.claude, ~/.agents) and
+ * Bun's install cache (~/.bun); HOMEDRIVE and HOMEPATH name it on Windows.
+ * Paths only: nothing is created.
+ */
+export function openCodePlaybackHomes(
+  projectDir: string,
+  platform: NodeJS.Platform = process.platform,
+): {
+  XDG_CONFIG_HOME: string;
+  XDG_DATA_HOME: string;
+  XDG_STATE_HOME: string;
+  XDG_CACHE_HOME: string;
+  HOME: string;
+  USERPROFILE: string;
+  HOMEDRIVE?: string;
+  HOMEPATH?: string;
+} {
+  const caseRoot = join(playbackHomesRoot(projectDir), "opencode");
+  const own = join(caseRoot, "home");
+  const xdg = join(caseRoot, "xdg");
+  return {
+    HOME: own,
+    USERPROFILE: own,
+    ...(platform === "win32" ? { HOMEDRIVE: own.slice(0, 2), HOMEPATH: own.slice(2) } : {}),
+    XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
+    XDG_DATA_HOME: join(xdg, "data"),
+    XDG_STATE_HOME: join(xdg, "state"),
+    XDG_CACHE_HOME: join(xdg, "cache"),
+  };
+}
+
+/**
+ * One harness launch's isolation (scripts/isolated-launch.mjs), for the lanes
+ * and the drift driver: the case's folders in `<project>.homes/<harness>`
+ * (home, application data, temp, git's global config, the XDG base folders and
+ * the harness's `own` state folders), `set` values, where each location name may
+ * be (`roots`), and the inherited names it keeps (`keep`).
+ */
+export interface PlaybackLaunch {
+  harness: string;
+  project: string;
+  /** `<project>.homes`, the launch's scratch folder (caseLaunch). */
+  root: string;
+  scratch: string;
+  caseRoot: string;
+  values: Record<string, string>;
+  names: string[];
+  roots: string[];
+  keep: (string | RegExp)[];
+  drop: (string | RegExp)[];
+  platform: NodeJS.Platform;
+}
+
+/**
+ * Makes a launch's folders: `<project>.homes` (refused if it is a link or a
+ * junction leading elsewhere) and its case folder for `harness`, every
+ * destination checked to resolve inside it before anything is created
+ * (caseFolders). `own` names harness-state folders relative to the case
+ * folder (CODEX_HOME: "codex-home"); `set` adds values, such as a prepared home
+ * or OpenCode's config home in the project, whose folder then goes in `roots`.
+ */
+export function playbackLaunch(
+  projectDir: string,
+  harness: string,
+  options: {
+    own?: Record<string, string>;
+    set?: Record<string, string>;
+    roots?: string[];
+    keep?: (string | RegExp)[];
+    drop?: (string | RegExp)[];
+    platform?: NodeJS.Platform;
+  } = {},
+): PlaybackLaunch {
+  const { own = {}, set = {}, roots = [], keep = [], drop = [], platform = process.platform } = options;
+  const root = playbackHomesRoot(projectDir);
+  mkdirSync(root, { recursive: true });
+  if (realpathSync.native(root) !== join(realpathSync.native(dirname(root)), basename(root))) {
+    throw new Error(`${root} is a link or junction; a launch's homes must be a folder of its own`);
+  }
+  const launch = caseLaunch({ scratch: root, caseRoot: join(root, harness), own, set, roots, keep, drop, platform });
+  return { harness, project: projectDir, root, ...launch } as PlaybackLaunch;
+}
+
+/**
+ * A package step's launch (npm or pnpm, run by a drive itself, not by a
+ * harness): {@link playbackLaunch}'s folders in `<project>.homes/<tool>`, and
+ * every inherited npm and pnpm setting dropped (PACKAGE_TOOL_SETTINGS in
+ * scripts/isolated-launch.mjs), so the account's .npmrc, registry, token or
+ * prefix reaches no step. `roots` names further folders the step may work in.
+ */
+export function packageToolLaunch(projectDir: string, tool: "npm" | "pnpm", roots: string[] = []): PlaybackLaunch {
+  return playbackLaunch(projectDir, tool, { roots, drop: [...PACKAGE_TOOL_SETTINGS] });
+}
+
+/**
+ * The settings a package step sets back after its launch dropped the
+ * inherited ones: for npm, only `npm_config_cache`, the cache the outer
+ * environment names (npmCache in scripts/isolated-launch.mjs), which the
+ * offline lanes fill and install from; for pnpm, none (`pnpm pack` reads no
+ * cache).
+ */
+export function packageToolSettings(
+  tool: "npm" | "pnpm",
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  return tool === "npm" ? { npm_config_cache: npmCache(env, { home: REAL_PROFILE }) as string } : {};
+}
+
+/**
+ * The account's profile folder as the OS names it, whatever HOME or USERPROFILE
+ * say (os.userInfo reads the account, os.homedir the environment, which a lane
+ * or a sentinel run may have stubbed): where a harness that resolves a folder
+ * from the OS, or walks a project's ancestors, reaches the account.
+ */
+const REAL_PROFILE: string = accountProfile();
+
+/**
+ * What a launch cannot redirect with environment variables, for `harness` run
+ * in `project`: scripts/isolated-launch.mjs profileReadLimit, which fires only
+ * when a folder the harness would read exists in the account's profile or an
+ * ancestor of the project's real location (docs/testing.md, "What a launch
+ * cannot redirect").
+ */
+export function profileReadLimit(
+  harness: string,
+  project?: string,
+  options: { platform?: NodeJS.Platform; profile?: string; top?: string } = {},
+): string | undefined {
+  return sharedProfileReadLimit(harness, project, options) as string | undefined;
+}
+/** OpenCode's launch: {@link playbackLaunch} with its config home in the project, as {@link openCodePlaybackHomes} names. */
+export function openCodeLaunch(projectDir: string, { keep = [] }: { keep?: (string | RegExp)[] } = {}): PlaybackLaunch {
+  return playbackLaunch(projectDir, "opencode", {
+    set: { XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir) },
+    roots: [projectDir],
+    keep,
+  });
+}
+
+/**
+ * The environment a launch's child gets, from this process's: credentials,
+ * the inherited families and every harness's settings removed in every
+ * spelling, then the launch's values and `extra` (isolatedEnvironment), with
+ * what the child must then see (`expected`).
+ */
+export function launchEnvironment(
+  launch: PlaybackLaunch,
+  extra: Record<string, string | undefined> = {},
+): { env: NodeJS.ProcessEnv; expected: Record<string, string> } {
+  return caseEnvironment(launch, extra) as { env: NodeJS.ProcessEnv; expected: Record<string, string> };
+}
+
+/**
+ * Throws unless a child of `launch` may start in `cwd` with `env`: its working
+ * folder is the project or inside it (`workRoot`, the project by default), and
+ * its environment is exactly the launch's (assertLaunch).
+ */
+export function assertPlaybackLaunch(
+  launch: PlaybackLaunch,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  expected: Record<string, string>,
+  workRoot: string = launch.project,
+): void {
+  assertCaseLaunch(launch, cwd, env, expected, workRoot);
+}
+
+/** runProcess for a child of `launch`: its environment built and checked first, in the project unless `cwd` names a folder in it. */
+export async function runLaunched(
+  launch: PlaybackLaunch,
+  command: string,
+  args: string[],
+  options: {
+    cwd?: string;
+    input?: string;
+    timeoutMs?: number;
+    extra?: Record<string, string | undefined>;
+    workRoot?: string;
+  } = {},
+): Promise<Awaited<ReturnType<typeof runProcess>>> {
+  const cwd = options.cwd ?? launch.project;
+  const { env, expected } = launchEnvironment(launch, options.extra);
+  assertPlaybackLaunch(launch, cwd, env, expected, options.workRoot);
+  return runProcess(command, args, {
+    cwd,
+    env,
+    ...(options.input === undefined ? {} : { input: options.input }),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  });
+}
+/**
  * Settings that stop each harness's avoidable network calls during playback.
  * Each one was captured removing its destination, and none changes what a
  * drive asserts (.capture/network-egress). On Linux CI the lanes run without
@@ -808,7 +1056,58 @@ export const playbackQuiet = {
   opencodeV2Env: { OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1" },
 } as const;
 
+/**
+ * `env` without the variables a host passes down to configure OpenCode: every
+ * name that starts with OPENCODE, and on Windows every spelling of one, since a
+ * child there reads `opencode_config` as OPENCODE_CONFIG. An OpenCode host
+ * exports them to whatever runs inside it. OpenChamber sets OPENCODE_CONFIG to
+ * its own managed configuration, which OpenCode v1 rejects, along with
+ * OPENCODE=1, OPENCODE_SESSION_ID and paths to its own binaries
+ * (OPENCODE_PTY_BIN and others). A drive removes them all, then sets the
+ * OpenCode variables it means to (playbackQuiet, the serve drive's credential),
+ * so the harness runs on the drive's settings alone. Anchored: HKN_OPENCODE_BINARY
+ * and other names of the drive's own stay.
+ */
+export function withoutOpenCodeHostConfig(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  return withoutNames(env, [/^OPENCODE/], { platform });
+}
+
 /** A free TCP port the OS is not holding (bind-and-close race is acceptable here). */
+/**
+ * Removes each of `dirs`, retrying `attempts` times `delayMs` apart while a
+ * harness that just exited still holds a file in one, and returns the folders
+ * still there, each with the last error. A lane reports them rather than fail a
+ * passing suite on cleanup, and rather than drop them silently.
+ */
+export async function removeScratchDirs(
+  dirs: readonly string[],
+  {
+    attempts = 5,
+    delayMs = 1_000,
+    remove = (dir: string) => rm(dir, { recursive: true, force: true }),
+  }: { attempts?: number; delayMs?: number; remove?: (dir: string) => Promise<void> } = {},
+): Promise<{ dir: string; error: unknown }[]> {
+  const left = await Promise.all(
+    dirs.map(async (dir) => {
+      let error: unknown;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          await remove(dir);
+          return undefined;
+        } catch (caught) {
+          error = caught;
+          if (attempt + 1 < attempts) await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+      return { dir, error };
+    }),
+  );
+  return left.filter((entry) => entry !== undefined);
+}
+
 export async function freePort(): Promise<number> {
   const net = await import("node:net");
   return new Promise((resolvePromise, rejectPromise) => {
@@ -823,8 +1122,10 @@ export async function freePort(): Promise<number> {
 
 export async function prepareOpenCodePluginDependency(projectDir: string, harnessVersion: string): Promise<void> {
   const dependencyDirs = [join(projectDir, ".opencode"), join(openCodePlaybackConfigHome(projectDir), "opencode")];
+  const launch = packageToolLaunch(projectDir, "npm");
   for (const dependencyDir of dependencyDirs) {
-    const result = await runProcess(
+    const result = await runLaunched(
+      launch,
       "npm",
       [
         "install",
@@ -842,7 +1143,9 @@ export async function prepareOpenCodePluginDependency(projectDir: string, harnes
         ...(process.env["HOOKNOSTIC_PLAYBACK_NETWORK"] === "none" ? ["--offline"] : []),
         `@opencode-ai/plugin@${harnessVersion}`,
       ],
-      { cwd: projectDir, env: process.env, timeoutMs: 60_000 },
+      // A launch of its own with npm's settings dropped, and npm's cache, which
+      // the offline lanes fill, set back by name (packageToolSettings).
+      { cwd: projectDir, timeoutMs: 60_000, extra: packageToolSettings("npm") },
     );
     if (result.code !== 0) {
       throw new Error(
@@ -1843,11 +2146,16 @@ function canonicalEvents(pairs: readonly { canonical: { event: HookEventName } |
 
 export async function replayCommandFixtures(build: PlaybackBuild, fixturesDir: string): Promise<void> {
   const pairs = await fixturePairs(fixturesDir);
+  // The hook runtime runs as a harness would start it, in a checked launch:
+  // no host NODE_OPTIONS preload, credential or harness setting reaches it.
+  const launch = playbackLaunch(build.artifactDir, "replay");
+  const { env, expected } = launchEnvironment(launch, { HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath });
+  assertPlaybackLaunch(launch, build.artifactDir, env, expected);
   for (const fixture of pairs) {
     const result = await runNode([build.runtimePath, ...(fixture.hint === undefined ? [] : [fixture.hint])], {
       cwd: build.artifactDir,
       input: JSON.stringify(fixture.input),
-      env: { ...process.env, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath },
+      env,
     });
     expect(result.code, `${fixture.name}: ${result.stderr}`).toBe(0);
   }
