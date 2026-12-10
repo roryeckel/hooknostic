@@ -226,9 +226,10 @@ async function session(label, script, configuration = {}) {
         XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data"),
         XDG_CACHE_HOME: join(root, "cache"), XDG_STATE_HOME: join(root, "state"),
       };
-      const executable = process.env.HKN_OPENCODE_BINARY;
-      if (!executable) throw new Error("HKN_OPENCODE_BINARY is required for v2");
-      result = await runProcess(executable, ["run", "--standalone", "--auto", "--format", "json", prompt],
+      // The file the version check resolved and checked (scripts/harness-launch.mjs),
+      // never HKN_OPENCODE_BINARY read again: a case's host configuration may
+      // have changed it since.
+      result = await runProcess(versionFile, ["run", "--standalone", "--auto", "--format", "json", prompt],
         { cwd: scratch, env, timeoutMs: 120000 });
     }
   } finally {

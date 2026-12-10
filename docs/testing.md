@@ -289,6 +289,16 @@ selects that harness's lane. `vitest.config.ts` removes an inherited
 harness covers no other. Anything else, or a name that resolves to nothing, is
 refused.
 
+Every candidate is made absolute first, a relative `PATH` folder from the
+child's working folder, and the launch starts that absolute path, so what is
+checked is what runs. A stand-in carries its mark (`hooknostic:stand-in`) in
+its own content, and the check reads the file at its real location
+(`realpathSync.native`): a link, or a folder reached through a junction, that
+leads to an installed harness finds no mark there. A Windows `.cmd` shim is
+itself the file started, so the shim must carry the mark, and what a marked
+shim starts in turn is outside the check. A `.ps1` shim is never resolved,
+since `cmd` does not run one.
+
 The cases that grant one are `scripts/pi-drift-driver.test.mjs`'s three pi
 playback cases and the OpenCode v2 lane's drive cases in
 `packages/cli/test/opencode-v2-playback.test.ts`. They run wherever their lane

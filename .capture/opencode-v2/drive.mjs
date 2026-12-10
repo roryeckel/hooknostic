@@ -12,7 +12,9 @@ const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
 const effect = process.argv[2] ?? "observe";
 // An override is a file to start: checked as every harness launch is
 // (scripts/harness-launch.mjs) before anything is written or started.
-if (process.env.HKN_OPENCODE_BINARY) checkHarnessLaunch("opencode", process.env.HKN_OPENCODE_BINARY);
+const checkedOverride = process.env.HKN_OPENCODE_BINARY
+  ? checkHarnessLaunch("opencode", process.env.HKN_OPENCODE_BINARY)
+  : undefined;
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
 const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
@@ -363,8 +365,9 @@ snapshotRequests();
 const snapshotTimer = setInterval(snapshotRequests, 1000);
 snapshotTimer.unref();
 diagnostics.start("resolve-native-binary");
-let executable = process.env.HKN_OPENCODE_BINARY ?? "opencode";
-if (process.platform === "win32" && !process.env.HKN_OPENCODE_BINARY) {
+// The override as resolved and checked above, never read again.
+let executable = checkedOverride ?? "opencode";
+if (process.platform === "win32" && checkedOverride === undefined) {
   // Run the build the playback test's own `opencode --version` check sees: the
   // native executable behind what runProcess("opencode") launches. The npm
   // global root can hold a different build than an isolated install earlier
@@ -378,7 +381,7 @@ if (process.platform === "win32" && !process.env.HKN_OPENCODE_BINARY) {
 }
 // The exact file every launch below starts, checked before the first of them
 // (scripts/harness-launch.mjs): its --version, and every mode's sessions.
-executable = checkHarnessLaunch("opencode", executable, { env, cwd: project });
+executable = checkedOverride ?? checkHarnessLaunch("opencode", executable, { env, cwd: project });
 if (process.env.HOOKNOSTIC_PLAYBACK === "opencode-v2") {
   // Playback assertions are keyed to one build; a different binary must fail
   // here rather than as a misleading behavior assertion (issue #151).

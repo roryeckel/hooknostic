@@ -496,7 +496,6 @@ it("asks Copilot for its version in a checked environment and a scratch folder, 
   // A stand-in Copilot that appends each start: its folder, homes and arguments.
   const standIn = join(root, "dialect-copilot-bin");
   mkdirSync(standIn, { recursive: true });
-  markStandIns(standIn);
   writeFileSync(
     join(standIn, "record-copilot.mjs"),
     'import { appendFileSync } from "node:fs"; appendFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME ?? null, gitDir: process.env.GIT_DIR ?? null, autoUpdate: process.env.COPILOT_AUTO_UPDATE ?? null }) + "\\n"); if (process.argv.includes("--version")) process.stdout.write("GitHub Copilot CLI 1.0.123.\\n");\n',
@@ -507,6 +506,8 @@ it("asks Copilot for its version in a checked environment and a scratch folder, 
     writeFileSync(join(standIn, "copilot"), '#!/bin/sh\nexec node "$(dirname "$0")/record-copilot.mjs" "$@"\n');
     chmodSync(join(standIn, "copilot"), 0o755);
   }
+  // The launcher written above, marked as a stand-in in its own content.
+  markStandIns(standIn);
   const record = join(root, "dialect-copilot-starts.jsonl");
   const temp = join(root, "dialect-copilot-temp");
   mkdirSync(temp, { recursive: true });
@@ -556,12 +557,13 @@ it.runIf(process.platform === "win32")(
     // A stand-in Claude Code that reports a version and records each start.
     const standIn = join(root, "dialect-bin");
     mkdirSync(standIn, { recursive: true });
-    markStandIns(standIn);
     writeFileSync(
       join(standIn, "record-claude.mjs"),
       'import { writeFileSync } from "node:fs"; if (process.argv.includes("--version")) { process.stdout.write("2.1.337 (Claude Code)\\n"); } else { writeFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ env: process.env, argv: process.argv.slice(2) })); }\n',
     );
     writeFileSync(join(standIn, "claude.cmd"), '@node "%~dp0\\record-claude.mjs" %*\r\n');
+    // The launcher written above, marked as a stand-in in its own content.
+    markStandIns(standIn);
     const record = join(root, "dialect-discovery.json");
     const temp = join(root, "dialect-temp");
     mkdirSync(temp, { recursive: true });

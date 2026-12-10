@@ -3,7 +3,7 @@
 // by name while HOOKNOSTIC_PLAYBACK selects its lane (scripts/harness-launch.mjs).
 // The check is at the launch itself: the file the launch would start, however
 // the drive is reached and wherever the name resolves.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -23,20 +23,18 @@ const sep = process.platform === "win32" ? ";" : ":";
 const recorder = join(root, "recorder.mjs");
 writeFileSync(
   recorder,
-  'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.HKN_LAUNCH_RECORD, process.argv[2] + "\\n");\nif (process.argv.includes("--version")) process.stdout.write("9.9.9\\n");\nprocess.exit(1);\n',
+  'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.HKN_LAUNCH_RECORD, process.argv[2] + "\\n");\nif (process.argv.includes("--version")) process.stdout.write("9.9.9\\n");\nprocess.exit(process.argv.includes("--version") ? 0 : 1);\n',
 );
 
 /**
- * Launchers for every harness, each recording `label`: marked as stand-ins,
- * or, with `marked: false`, as an installed harness would be, unmarked.
+ * Launchers in `folder` for `names` (every harness by default), each
+ * recording `label`: marked as stand-ins, or, with `marked: false`, as an
+ * installed harness would be, unmarked.
  */
-function launchers(label, { marked }) {
-  const folder = join(root, label);
-  writeStandIns(folder, recorder, { names: DRIFT_HARNESS_BINARIES, withName: false });
-  // writeStandIns marks its folder; an installed harness's folder has no mark.
-  if (!marked) rmSync(join(folder, ".hooknostic-stand-ins"));
+function launchersIn(folder, label, { marked, names = DRIFT_HARNESS_BINARIES }) {
+  writeStandIns(folder, recorder, { names, withName: false, mark: marked });
   // The label, as the launcher's first argument.
-  for (const name of DRIFT_HARNESS_BINARIES) {
+  for (const name of names) {
     const file = join(folder, process.platform === "win32" ? `${name}.cmd` : name);
     const text = readFileSync(file, "utf8");
     writeFileSync(
@@ -49,8 +47,20 @@ function launchers(label, { marked }) {
   }
   return folder;
 }
+const launchers = (label, options) => launchersIn(join(root, label), label, options);
 const real = launchers("installed", { marked: false });
 const stand = launchers("stand-in", { marked: true });
+const launcherName = (name) => (process.platform === "win32" ? `${name}.cmd` : name);
+
+/** Runs driveClaude in `scratch` from a process whose working folder is `cwd`. */
+async function driveClaudeFrom(cwd, scratch, env) {
+  const call = join(root, "drive-claude-from.mjs");
+  writeFileSync(
+    call,
+    'const { driveClaude } = await import(process.argv[2]);\nawait driveClaude(process.argv[3], { url: "http://127.0.0.1:9" }, "Reply.", { scratchRoot: process.argv[3] });\n',
+  );
+  return run([call, pathToFileURL(driver).href, scratch], env, cwd);
+}
 
 const record = (name) => join(root, `${name}.record`);
 const ran = (name) => (existsSync(record(name)) ? readFileSync(record(name), "utf8").trim().split("\n") : []);
@@ -78,8 +88,7 @@ describe("a harness launch under a test runner", () => {
     const project = join(requested, "project");
     mkdirSync(project, { recursive: true });
     // An unmarked copilot in the folder the session starts in.
-    writeStandIns(project, recorder, { names: ["copilot"] });
-    rmSync(join(project, ".hooknostic-stand-ins"));
+    writeStandIns(project, recorder, { names: ["copilot"], mark: false });
     const file = join(project, process.platform === "win32" ? "copilot.cmd" : "copilot");
     writeFileSync(
       file,
@@ -173,6 +182,91 @@ describe("a harness launch under a test runner", () => {
     const drive = await drivePi("granted-other-harness", { HKN_REAL_HARNESS: "claude", HOOKNOSTIC_PLAYBACK: "pi" });
     expect(drive.output).toMatch(/Refusing to start .*pi/);
     expect(drive.ran).toEqual([]);
+  }, 150_000);
+
+  it("resolves a relative PATH entry from the child's working folder, and starts the file it checked", async () => {
+    // The driver runs in one folder and the child in another, each with a "rel"
+    // folder: a stand-in in the driver's, an unmarked claude in the child's.
+    const driverCwd = join(root, "relative-driver");
+    const scratch = join(root, "relative-scratch");
+    launchersIn(join(driverCwd, "rel"), "driver-folder", { marked: true, names: ["claude"] });
+    launchersIn(join(scratch, "rel"), "child-folder", { marked: false, names: ["claude"] });
+    const result = await driveClaudeFrom(driverCwd, scratch, envWith("relative", ["rel", stand]));
+    // The child would have run its own rel/claude: that is what is checked, and refused.
+    expect(ran("relative")).not.toContain("child-folder");
+    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+  }, 150_000);
+
+  it("refuses a link in a marked folder that leads to an unmarked program", async (ctx) => {
+    const folder = launchersIn(join(root, "linked-stand-ins"), "linked-stand-in", {
+      marked: true,
+      names: DRIFT_HARNESS_BINARIES.filter((name) => name !== "claude"),
+    });
+    try {
+      symlinkSync(join(real, launcherName("claude")), join(folder, launcherName("claude")), "file");
+    } catch (error) {
+      ctx.skip(
+        `this host cannot create a file symbolic link (${error.code}); on Windows that takes Developer Mode or an administrator`,
+      );
+    }
+    const scratch = join(root, "linked-scratch");
+    mkdirSync(scratch, { recursive: true });
+    const result = await driveClaudeFrom(REPO, scratch, envWith("linked", [folder, stand]));
+    expect(ran("linked")).toEqual([]);
+    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+  }, 150_000);
+
+  it.runIf(process.platform === "win32")(
+    "refuses an unmarked program reached through a junction in a marked folder",
+    async (ctx) => {
+      const folder = launchersIn(join(root, "junction-stand-ins"), "junction-stand-in", {
+        marked: true,
+        names: ["codex"],
+      });
+      const junction = join(folder, "installed-bin");
+      try {
+        symlinkSync(real, junction, "junction");
+      } catch (error) {
+        ctx.skip(`this host cannot create a junction (${error.code})`);
+      }
+      const scratch = join(root, "junction-scratch");
+      mkdirSync(scratch, { recursive: true });
+      const result = await driveClaudeFrom(REPO, scratch, envWith("junction", [junction, stand]));
+      expect(ran("junction")).toEqual([]);
+      expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+    },
+    150_000,
+  );
+
+  it("starts shell-dialects' OpenCode v2 sessions from the file it checked, though HKN_OPENCODE_BINARY changes after", async () => {
+    // A preload that, once the version check has started, points
+    // HKN_OPENCODE_BINARY at an unmarked program, as a case's host
+    // configuration could before a session.
+    const preload = join(root, "swap-binary.mjs");
+    writeFileSync(
+      preload,
+      `import { createRequire, syncBuiltinESMExports } from "node:module";
+const childProcess = createRequire(import.meta.url)("node:child_process");
+const spawn = childProcess.spawn;
+childProcess.spawn = function (...args) {
+  const child = spawn.apply(this, args);
+  if (JSON.stringify(args.slice(0, 2)).includes("--version")) process.env.HKN_OPENCODE_BINARY = process.env.HKN_SWAP_BINARY;
+  return child;
+};
+syncBuiltinESMExports();
+`,
+    );
+    const result = await run(
+      ["--import", pathToFileURL(preload).href, join(REPO, ".capture/shell-dialects/drive.mjs"), "opencode-v2"],
+      envWith("v2-session", [stand], {
+        HKN_OPENCODE_BINARY: join(stand, launcherName("opencode")),
+        HKN_SWAP_BINARY: join(real, launcherName("opencode")),
+        HKN_CAPTURE_ROOT: join(root, "v2-session-captured"),
+      }),
+    );
+    // The version check and the session both ran the checked stand-in.
+    expect(ran("v2-session"), result.stdout + result.stderr).not.toContain("installed");
+    expect(ran("v2-session")).toContain("stand-in");
   }, 150_000);
 
   it("starts the real harness a case granted while its lane is selected, with no offline wrapper", async () => {

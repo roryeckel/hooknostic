@@ -3,11 +3,11 @@
 // first on PATH would start whatever harness is installed: a real one, on a real
 // account. scripts/harness-stand-ins.test.mjs pins that every such test file
 // uses this module, and that its list is the driver's.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command-lookup.js";
-import { grantRealHarness, STAND_IN_MARKER } from "./harness-launch.mjs";
+import { grantRealHarness, isStandIn, STAND_IN_MARK } from "./harness-launch.mjs";
 
 /**
  * Every harness binary scripts/drive-capture-session.mjs can start, its own
@@ -16,8 +16,8 @@ import { grantRealHarness, STAND_IN_MARKER } from "./harness-launch.mjs";
  */
 export const DRIFT_HARNESS_BINARIES = Object.freeze(["claude", "codex", "copilot", "opencode", "pi"]);
 
-/** The file that marks a folder of stand-ins written here (harness-launch.mjs). */
-const MARKER = STAND_IN_MARKER;
+/** The mark line a launcher carries, as a comment in its own language (harness-launch.mjs). */
+const markLine = (platform) => (platform === "win32" ? `@rem ${STAND_IN_MARK}\r\n` : `# ${STAND_IN_MARK}\n`);
 
 /**
  * Writes into `folder` a launcher for each of `names` (every harness the driver
@@ -32,22 +32,24 @@ const MARKER = STAND_IN_MARKER;
 export function writeStandIns(
   folder,
   script,
-  { names = DRIFT_HARNESS_BINARIES, withName = false, platform = process.platform } = {},
+  { names = DRIFT_HARNESS_BINARIES, withName = false, mark = true, platform = process.platform } = {},
 ) {
   mkdirSync(folder, { recursive: true });
   for (const name of names) {
     // Quoted as the testkit's command lookup quotes a launcher, so any path works.
     if (platform === "win32") {
       const words = [process.execPath, script, ...(withName ? [name] : [])].map(batchWord).join(" ");
-      writeFileSync(join(folder, `${name}.cmd`), batchFile(`@${words} %*`));
+      writeFileSync(
+        join(folder, `${name}.cmd`),
+        `${batchFile(`@${words} %*`).replace(/\r?\n?$/, "\r\n")}${mark ? markLine(platform) : ""}`,
+      );
     } else {
       const words = [process.execPath, script, ...(withName ? [name] : [])].map(shellWord).join(" ");
       const launcher = join(folder, name);
-      writeFileSync(launcher, `#!/bin/sh\nexec ${words} "$@"\n`);
+      writeFileSync(launcher, `#!/bin/sh\nexec ${words} "$@"\n${mark ? markLine(platform) : ""}`);
       chmodSync(launcher, 0o755);
     }
   }
-  writeFileSync(join(folder, MARKER), "");
   return folder;
 }
 
@@ -97,7 +99,7 @@ export function assertHarnessesShadowed(
     if (except.includes(name)) continue;
     const found = resolveOnPath(name, env, { platform });
     if (found === undefined) problems.push(`${name} resolves to nothing`);
-    else if (!existsSync(join(found.folder, MARKER))) problems.push(`${name} resolves to ${found.file}`);
+    else if (!isStandIn(found.file)) problems.push(`${name} resolves to ${found.file}`);
   }
   if (problems.length > 0) {
     throw new Error(
@@ -136,7 +138,8 @@ export function withRealHarness(harness, env = process.env, { platform = process
   const pathName = Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
   const separator = platform === "win32" ? ";" : delimiter;
   const folders = (env[pathName] ?? "").split(separator).map((folder) => {
-    if (folder === "" || !existsSync(join(folder, MARKER))) return folder;
+    if (folder === "" || !existsSync(folder) || !readdirSync(folder).some((name) => isStandIn(join(folder, name))))
+      return folder;
     const without = `${folder}-without-${harness}`;
     mkdirSync(without, { recursive: true });
     for (const name of readdirSync(folder)) {
@@ -148,8 +151,19 @@ export function withRealHarness(harness, env = process.env, { platform = process
   return grantRealHarness(harness, { ...env, [pathName]: folders.join(separator) });
 }
 
-/** Marks `folder`, whose launchers a test wrote itself, as one of stand-ins. */
-export function markStandIns(folder) {
-  writeFileSync(join(folder, MARKER), "");
+/**
+ * Marks the launchers a test wrote itself in `folder` (each `.cmd` file on
+ * Windows, each file with no extension elsewhere) as stand-ins: the mark goes
+ * into each file's own content.
+ */
+export function markStandIns(folder, { platform = process.platform } = {}) {
+  for (const name of readdirSync(folder)) {
+    const isLauncher = platform === "win32" ? /\.cmd$/i.test(name) : !name.includes(".");
+    if (!isLauncher) continue;
+    const file = join(folder, name);
+    const text = readFileSync(file, "utf8");
+    if (!text.includes(STAND_IN_MARK))
+      writeFileSync(file, `${text.replace(/\r?\n?$/, platform === "win32" ? "\r\n" : "\n")}${markLine(platform)}`);
+  }
   return folder;
 }

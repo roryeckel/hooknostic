@@ -14,13 +14,35 @@
 //
 // Plain JavaScript with no side effects, so tests and plain-Node drivers alike
 // load it.
-import { existsSync, statSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
 
-/** The file that marks a folder of stand-ins (scripts/harness-stand-ins.mjs). */
-export const STAND_IN_MARKER = ".hooknostic-stand-ins";
+/**
+ * The mark a stand-in carries in its own content (scripts/harness-stand-ins.mjs
+ * writes it as a comment line). The mark is read from the file at its real
+ * location, so a link, a .cmd shim or a junctioned folder that leads to an
+ * installed harness never borrows it: the installed file has none. A Windows
+ * .cmd shim is itself the file started, so the shim is what must carry it;
+ * what a marked shim starts in turn is outside this check. A .ps1 shim is
+ * never resolved: cmd does not run one, and PATHEXT does not name it.
+ */
+export const STAND_IN_MARK = "hooknostic:stand-in";
+
+/** The largest file read for the mark: a stand-in launcher is a few lines. */
+const MARK_READ_LIMIT = 64 * 1024;
+
+/** Whether `file`, at its real location, is a stand-in: it carries the mark. */
+export function isStandIn(file) {
+  try {
+    const real = realpathSync.native(file);
+    if (statSync(real).size > MARK_READ_LIMIT) return false;
+    return readFileSync(real, "utf8").includes(STAND_IN_MARK);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The variable in which a case grants one real harness, by name, to the
@@ -68,11 +90,14 @@ const isFile = (path) => {
 };
 
 /**
- * The file a launch of `command` with `env` in `cwd` starts, or undefined. A
- * path (absolute, or with a separator) is that file. A bare name is looked up
- * as the launch would: on Windows in the working folder first, as cmd.exe does,
- * then each PATH folder, each with every PATHEXT extension; elsewhere each PATH
- * folder.
+ * The absolute file a launch of `command` with `env` in `cwd` starts, or
+ * undefined. A path (absolute, or with a separator) is that file, from `cwd`.
+ * A bare name is looked up as the launch would: on Windows in the working
+ * folder first, as cmd.exe does, then each PATH folder, each with every
+ * PATHEXT extension; elsewhere each PATH folder. A relative PATH folder is
+ * taken from `cwd`, the child's working folder, as the child would take it.
+ * The caller starts the absolute path returned, so what is checked is what
+ * runs.
  */
 export function resolveExecutable(
   command,
@@ -91,7 +116,7 @@ export function resolveExecutable(
   }
   const folders = (valueOf(env, "PATH", platform) ?? "").split(platform === "win32" ? ";" : delimiter).filter(Boolean);
   for (const folder of [...(platform === "win32" ? [cwd] : []), ...folders]) {
-    const found = candidates(join(folder, command)).find(isFile);
+    const found = candidates(join(resolve(cwd, folder), command)).find(isFile);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -115,7 +140,7 @@ export function checkHarnessLaunch(
     throw new Error(`Refusing to start ${harness}: ${command} resolves to no file from ${cwd}.`);
   }
   if (!underTestRunner(self, platform)) return file;
-  if (existsSync(join(dirname(file), STAND_IN_MARKER))) return file;
+  if (isStandIn(file)) return file;
   const granted = valueOf(self, REAL_HARNESS_GRANT, platform) === harness;
   if (granted && laneSelects(harness, self, platform)) return file;
   throw new Error(
