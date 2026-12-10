@@ -31,10 +31,7 @@ import { npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launc
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { accountProfile, profileReadLimit as sharedProfileReadLimit } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
-import {
-  toolEnvironment as sharedToolEnvironment,
-  toolFolder as sharedToolFolder,
-} from "../../../scripts/isolated-launch.mjs";
+import { toolEnvironment as sharedToolEnv, toolFolder as sharedToolDir } from "../../../scripts/isolated-launch.mjs";
 
 /**
  * The working folder and environment for a lookup or process-control tool a
@@ -42,7 +39,7 @@ import {
  * folder and only what the tool needs to run (scripts/isolated-launch.mjs).
  */
 export function toolOptions(): { cwd: string; env: Record<string, string> } {
-  return { cwd: sharedToolFolder() as string, env: sharedToolEnvironment() as Record<string, string> };
+  return { cwd: sharedToolDir() as string, env: sharedToolEnv() as Record<string, string> };
 }
 
 // The product defaults, spread rather than copied: a lane that restated them
