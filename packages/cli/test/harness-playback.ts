@@ -655,10 +655,12 @@ export function spawnIntact(
 }
 
 /**
- * Inherited names a rule below matches but a drive needs: the suite's own
- * variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, ...), passed on
- * deliberately, and the shell Claude Code needs on Windows, which is the
- * host's configuration, not a setting of the run.
+ * Inherited names a harness-setting rule below matches but a drive needs: the
+ * suite's own variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, the
+ * HKN_OPENCODE_BINARY runner selector, ...), passed on deliberately, and the
+ * shell Claude Code needs on Windows, which is the host's configuration, not a
+ * setting of the run. Never a credential: INHERITED_CREDENTIALS applies after
+ * this, with no exception.
  */
 const KEPT_INHERITED: readonly (string | RegExp)[] = [/^(?:HOOKNOSTIC|HKN)_/, "CLAUDE_CODE_GIT_BASH_PATH"];
 
@@ -706,21 +708,28 @@ const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   // config setting names one (sqlite_home, codex-rs/config/src/config_toml.rs,
   // rust-v0.148.0 and rust-v0.175.0). An inherited one is the account's.
   /^CODEX_SQLITE_HOME$/,
-  // Any credential, for any harness or the processes it starts: CODEX_API_KEY,
-  // GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
-  // keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS.
+];
+
+/**
+ * Any credential, for any harness or the processes it starts: CODEX_API_KEY,
+ * GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
+ * keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS, and the drift
+ * workflow's disposable proxy credential (docs/harness-watch.md), which the
+ * Codex llm drive restores for its own provider
+ * (scripts/drive-capture-session.mjs). No kept prefix exempts one: an
+ * inherited HKN_PRIVATE_TOKEN or HOOKNOSTIC_API_KEY goes too.
+ */
+const INHERITED_CREDENTIALS: readonly RegExp[] = [
   /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/,
-  // The drift workflow's disposable proxy credential (docs/harness-watch.md),
-  // which no rule above names. The Codex llm drive restores it for its own
-  // provider (scripts/drive-capture-session.mjs); nothing else receives it.
   /^HARNESS_LLM_PROXY_KEY$/,
 ];
 
 /**
  * The inherited environment every harness process a drive or capture probe
  * starts begins from: `base` (default this process's) without any
- * INHERITED_HARNESS_SETTINGS name, in every spelling a child on `platform`
- * reads (withoutNames, scripts/environment-names.mjs). A developer's own
+ * INHERITED_HARNESS_SETTINGS name but those KEPT_INHERITED keeps, and then
+ * without any INHERITED_CREDENTIALS name at all, each in every spelling a child
+ * on `platform` reads (withoutNames, scripts/environment-names.mjs). A developer's own
  * harness configuration -- a model, a provider, a key command, a token -- must
  * never run or override anything in a loopback session; the drive then sets
  * the harness's own variables. The name predates the wider strip.
@@ -729,7 +738,9 @@ export function withoutCredentials(
   base: NodeJS.ProcessEnv = process.env,
   { platform = process.platform }: { platform?: NodeJS.Platform } = {},
 ): NodeJS.ProcessEnv {
-  return withoutNames(base, INHERITED_HARNESS_SETTINGS, { except: KEPT_INHERITED, platform }) as NodeJS.ProcessEnv;
+  const settings = withoutNames(base, INHERITED_HARNESS_SETTINGS, { except: KEPT_INHERITED, platform });
+  // Credentials last, with no exception, so a kept prefix never shelters one.
+  return withoutNames(settings, INHERITED_CREDENTIALS, { platform }) as NodeJS.ProcessEnv;
 }
 
 /**

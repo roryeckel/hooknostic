@@ -2136,6 +2136,42 @@ describe("harness process environment", () => {
     });
   });
 
+  it("removes a credential-shaped name under the suite's own prefixes, and keeps the runner selectors", () => {
+    const host = {
+      PATH: "/bin",
+      HKN_API_KEY: "planted",
+      HKN_PRIVATE_TOKEN: "planted",
+      HKN_DB_PASSWORD: "planted",
+      HKN_CLIENT_SECRET: "planted",
+      HKN_SERVICE_CREDENTIALS: "planted",
+      HKN_AWS_ACCESS_KEY_ID: "planted",
+      HOOKNOSTIC_PROJECT_TOKEN: "planted",
+      HOOKNOSTIC_API_KEY: "planted",
+      Hkn_Private_Token: "planted",
+      Hooknostic_Api_Key: "planted",
+      HKN_OPENCODE_BINARY: "opencode-2.4.6",
+      HKN_PLAYBACK_KEY: "loopback",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+      Hkn_Ripgrep_Dir: "ripgrep",
+    };
+    const selectors = {
+      PATH: "/bin",
+      HKN_OPENCODE_BINARY: "opencode-2.4.6",
+      HKN_PLAYBACK_KEY: "loopback",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+    };
+    // Any spelling on Windows: the mixed-case credentials go, the mixed-case selector stays.
+    expect(withoutCredentials(host, { platform: "win32" })).toEqual({ ...selectors, Hkn_Ripgrep_Dir: "ripgrep" });
+    // The exact names elsewhere: a mixed-case spelling is another variable, which
+    // neither rule names, so it stays as it is.
+    expect(withoutCredentials(host, { platform: "linux" })).toEqual({
+      ...selectors,
+      Hkn_Private_Token: "planted",
+      Hooknostic_Api_Key: "planted",
+      Hkn_Ripgrep_Dir: "ripgrep",
+    });
+  });
+
   it("keeps a Copilot drive out of the account's home, XDG and application-data directories", async () => {
     // The account's directories as a host may spell them. On Windows a child
     // reads each spelling as the canonical name, so each must go before the

@@ -415,8 +415,10 @@ endpoint, or carry a credential: every `COPILOT_*`, `ANTHROPIC_*`, `CLAUDE*`,
 `OPENAI_*`, `OPENCODE*`, `OPENCHAMBER_*` and `PI_*` name, Codex's
 `CODEX_SQLITE_HOME` (its state databases, ahead of `CODEX_HOME`), and any name
 containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or
-`ACCESS_KEY`, and the drift workflow's `HARNESS_LLM_PROXY_KEY`, except the
-suite's own `HOOKNOSTIC_*`/`HKN_*` and `CLAUDE_CODE_GIT_BASH_PATH`;
+`ACCESS_KEY`, and the drift workflow's `HARNESS_LLM_PROXY_KEY`. It keeps the
+suite's own `HOOKNOSTIC_*`/`HKN_*` names, such as the `HKN_OPENCODE_BINARY`
+selector, and `CLAUDE_CODE_GIT_BASH_PATH`, unless the name is
+credential-shaped: an inherited `HKN_PRIVATE_TOKEN` goes too;
 `CODEX_HOME` passes, as the Windows CI scratch home for a `--version` probe,
 and every Codex drive names its own. A developer's `COPILOT_PROVIDER_API_KEY_COMMAND`
 or `COPILOT_MODEL`, for one, never reaches Copilot. The drive then sets each
