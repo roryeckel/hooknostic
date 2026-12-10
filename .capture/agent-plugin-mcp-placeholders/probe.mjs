@@ -15,6 +15,7 @@ import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 import { answer } from "./mcp-answer.mjs";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 // `--out <dir>`: where the observations go. Without it they replace the
 // committed observations.json, as a capture that promotes does.
@@ -440,6 +441,7 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
       2,
     )}\n`,
   );
+  reportProfileLimit("opencode", project);
   checked("opencode", ["mcp", "list"], { cwd: project, env, timeout: 90_000 });
   results.push({
     harness: "opencode-projected",
@@ -479,6 +481,7 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
     join(home, "config.toml"),
     `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${modelBase}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n[windows]\nsandbox = "unelevated"\n`,
   );
+  reportProfileLimit("codex", project);
   checked("codex", ["plugin", "marketplace", "add", market], { cwd: project, env });
   checked("codex", ["plugin", "add", "placeholder-probe@placeholder-probe-market"], { cwd: project, env });
   const execution = await asyncRun(

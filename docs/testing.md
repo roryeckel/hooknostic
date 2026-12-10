@@ -256,6 +256,46 @@ run to validation evidence are recorded in
 
 ## Local execution
 
+### Before you run a lane: what a launch cannot redirect
+
+Some harnesses read the account's profile folder, or folders above the
+project, whatever the environment says. A run is not refused or skipped for
+this. Instead, just before the session starts, the drive prints a line naming
+each folder it found that the session could read (`[playback] limit:`,
+`[drift] limit:` or `[launch] limit:`; `profileReadLimit` and
+`reportProfileLimit` in `scripts/isolated-launch.mjs`). A line appears only
+when such a folder exists. The check walks the project's real location, with
+links, junctions and short names followed. The project's own folders are the
+drive's and count for none.
+
+- **Codex on Windows** reads `.agents\skills` from the account's profile
+  folder as the OS names it, whatever `HOME` or `USERPROFILE` says. A Codex
+  drive on Windows prints the limit when that folder exists.
+- **OpenCode 1.x** reads every `.opencode` folder from the project up to its
+  worktree's root, and installs `@opencode-ai/plugin` into each. The worktree
+  is the project's own repository, or the repository it sits inside. With no
+  repository the walk goes up to the filesystem root
+  (`ConfigPaths.directories`, read from the 1.18.18 binary; observed on
+  Windows whatever `HOME`, `USERPROFILE` or `OPENCODE_TEST_HOME` said). The
+  drives make their project a repository first, so the walk usually stops
+  there.
+- **OpenCode 2.x** walks from the session's folder to the filesystem root with
+  no stop (`ConfigDiscovery.discover`). It reads `.claude`, `.agents`,
+  `.opencode` and `opencode.json(c)` in each ancestor as project
+  configuration, repository or not. Only the global folders it resolves from
+  its own config home and home are excluded from that walk. This was read
+  from the 2.0.17 binary, not captured: no run has shown it.
+  - **Windows:** the system temporary folder is under the profile
+    (`%LOCALAPPDATA%\Temp`). A local Windows v2 run therefore reaches the
+    account's `~/.claude`, `~/.agents` and `~/.opencode` and prints the
+    limit, unless `HKN_PLAYBACK_ARTIFACT_DIR` names a folder outside the
+    profile.
+  - **The one setting found:** 2.0.17 reads `OPENCODE_DISABLE_PROJECT_CONFIG`
+    (or `OPENCODE_CONFIG_PROJECT_DISABLE`) into its config's `project`
+    switch, and `discover` skips the whole walk when its `project` option is
+    false. Whether that switch reaches `discover` is not established without
+    running it. It would also drop the project's own configuration, which
+    every drive depends on, so the drives do not set it.
 Install the exact reference build of one harness, bundle the compiler and its dependencies, and
 run:
 
@@ -473,41 +513,6 @@ runs in a launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
 
 The child is refused before it starts if its working folder or any of these
 names is not the launch's.
-
-### What a launch cannot redirect
-
-Some harnesses read the account's profile folder whatever the environment
-says. A run is not refused or skipped for this; the drive prints a line
-beginning `limit:` so its own output records that it ran with one:
-
-- **Codex on Windows** reads `~/.agents/skills` from the real profile folder,
-  whatever `HOME` or `USERPROFILE` names. Every Codex drive on Windows prints
-  the limit.
-- **OpenCode 1.x** reads every `.opencode` folder from the project up to its
-  git worktree's root, and up to the filesystem root for a project that is no
-  git repository, and installs `@opencode-ai/plugin` into each
-  (`ConfigPaths.directories`, read from the 1.18.18 binary; observed on
-  Windows whatever `HOME`, `USERPROFILE` or `OPENCODE_TEST_HOME` said). A
-  project under the profile folder that is not its own git root reaches the
-  account's `~/.opencode`. The drives make their project a git repository
-  first; one that runs without one under the profile prints the limit.
-- **OpenCode 2.x**, from the 2.0.17 binary (read, not run): its config
-  discovery (`ConfigDiscovery.discover`) walks from the session's folder to
-  the filesystem root with no stop, reading `.claude`, `.agents`, `.opencode`
-  and `opencode.json(c)` in each ancestor as project configuration, git
-  repository or not; only the global folders it resolves from its config
-  home and `home` are excluded from that walk. A project under the profile
-  folder therefore reaches the account's `~/.claude`, `~/.agents` and
-  `~/.opencode`, and every v2 drive whose project is there prints the limit.
-  On Windows the system temporary folder is under the profile
-  (`%LOCALAPPDATA%\Temp`), so a local Windows v2 run has this limit unless
-  `HKN_PLAYBACK_ARTIFACT_DIR` names a folder outside the profile. The only
-  setting found is `OPENCODE_DISABLE_PROJECT_CONFIG` (or
-  `OPENCODE_CONFIG_PROJECT_DISABLE`), which 2.0.17 reads into its config's
-  `project` switch; `discover` skips the whole walk when its `project` option
-  is false. Whether that switch reaches `discover` is not established without
-  running it, and either way it would also drop the project's own
-  configuration, which every drive depends on, so the drives do not set it.
 
 The capture runners under `.capture/` that start OpenCode against the loopback
 model have their own check, run the same way for an OpenCode lane. With

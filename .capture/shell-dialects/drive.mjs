@@ -7,6 +7,7 @@ import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, openCodeLaunch, playbackLaunch, prepareOpenCodePluginDependency, runLaunched, startModelPlayback } =
@@ -221,6 +222,7 @@ async function session(label, script, configuration = {}) {
       });
       const executable = process.env.HKN_OPENCODE_BINARY;
       if (!executable) throw new Error("HKN_OPENCODE_BINARY is required for v2");
+      reportProfileLimit("opencode-v2", scratch);
       result = await runLaunched(launch, executable, ["run", "--standalone", "--auto", "--format", "json", prompt], {
         timeoutMs: 120000,
         extra: { PWD: scratch, HKN_CAPTURE_DIR: join(root, "captured"), HKN_PROBE_EFFECT: "observe", HKN_PLAYBACK_KEY: "local-playback" },

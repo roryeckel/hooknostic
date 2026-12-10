@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 // `--out <dir>`: where the observations go. Without it they replace the
 // committed environment-observations.json, as a capture that promotes does.
@@ -219,6 +220,7 @@ function captureOpenCode(results, scratch) {
       `${JSON.stringify({ plugin: [join(probeRoot, "dist", variant, "opencode")] }, null, 2)}\n`,
     );
     const observed = runRecorded(() => {
+      reportProfileLimit("opencode", project);
       checked("opencode", ["mcp", "list"], { cwd: project, env: launch.env });
     });
     results.push(summarize("opencode", harnessVersion, variant, observed));
@@ -285,6 +287,7 @@ async function captureCodex(results, scratch, command, loopbackBase) {
       join(home, "config.toml"),
       `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${loopbackBase}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n[windows]\nsandbox = "unelevated"\n`,
     );
+    reportProfileLimit("codex", project);
     checked(command, ["plugin", "marketplace", "add", market], { cwd: project, env });
     checked(command, ["plugin", "add", "path-recorder@path-probe-market"], { cwd: project, env });
     rmSync(recordPath, { force: true });

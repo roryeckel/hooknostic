@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const {
   describeTools,
@@ -114,6 +115,7 @@ async function session(label, gated, prompt, action) {
     runLaunched(launch, command, args, { cwd: project, ...options, extra: { PWD: project, ...extra } });
   const git = await run(process.env.HKN_SKILL_GIT_BINARY ?? "git", ["init"], { timeoutMs: 30000 });
   if (git.code !== 0) throw new Error(`Could not initialize isolated project: ${git.stderr}`);
+  if (harness !== "claude") reportProfileLimit(harness === "codex" ? "codex" : harness, project);
   if (harness === "opencode-v1") await prepareOpenCodePluginDependency(project, version);
   if (packaged && harness === "claude") {
     mkdirSync(join(plugin, ".claude-plugin"));

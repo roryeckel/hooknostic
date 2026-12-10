@@ -11,6 +11,7 @@ import { join } from "node:path";
 
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const what = process.argv[2] ?? "shape";
 const layer = process.argv[3] ?? "content";
 const binary = process.env.HKN_OPENCODE_BINARY ?? "opencode";
@@ -108,6 +109,7 @@ async function shape() {
     await mkdir(join(root, "config/opencode"), { recursive: true });
     await writeFile(join(root, "config/opencode/opencode.json"), hostConfig);
   }
+  reportProfileLimit("opencode-v2", project);
   const port = 47800 + Math.floor(Math.random() * 180);
   const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: project,
@@ -208,6 +210,7 @@ async function v1() {
             }),
           }),
     });
+    reportProfileLimit("opencode-v1", project);
     const result = spawnSync(binary, ["debug", "config"], {
       cwd: project,
       env,

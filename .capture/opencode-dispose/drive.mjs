@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { prepareOpenCodePluginDependency, playbackLaunch, runLaunched, startModelPlayback, openCodePlaybackConfigHome } =
@@ -110,6 +111,7 @@ for (const mode of modes) {
   try {
     writeOpencodeConfig(scratch, server.baseUrl, "hooknostic-playback", "hooknostic-playback");
     await runLaunched(launch, "git", ["init"], { cwd: scratch, timeoutMs: 30_000 });
+    reportProfileLimit("opencode-v1", scratch);
     const started = Date.now();
     const result = await runLaunched(
       launch,

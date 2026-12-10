@@ -17,7 +17,8 @@
 // Moved from .capture/codex-model-request/runner.mjs (#352), which re-exports
 // its Codex-specific forms. Plain JavaScript with no side effects, so tests and
 // runners load it without a build step.
-import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, CREDENTIAL_SHAPE, withoutNames } from "./environment-names.mjs";
@@ -440,4 +441,109 @@ export function assertCaseLaunch(launch, cwd, env, expected, workRoot) {
     keep: launch.keep,
     drop: launch.drop ?? [],
   });
+}
+
+/** The account's profile folder as the OS names it, whatever HOME or USERPROFILE say. */
+export function accountProfile() {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir();
+  }
+}
+
+/** What OpenCode 2.x reads in every ancestor as project configuration (ConfigDiscovery.discover, 2.0.17). */
+const OPENCODE_V2_PROJECT_NAMES = Object.freeze([".claude", ".agents", ".opencode", "opencode.json", "opencode.jsonc"]);
+
+/**
+ * `path`'s real location and each of its ancestors, nearest first, junctions,
+ * links and short names followed (canonicalPath): a session folder reached
+ * through a junction or a linked temp folder walks the real tree. `top`, for
+ * tests, stands for the filesystem root.
+ */
+function realAncestors(path, top) {
+  const stop = top === undefined ? undefined : canonicalPath(top);
+  const chain = [];
+  for (let dir = canonicalPath(path); ; dir = dirname(dir)) {
+    chain.push(dir);
+    if (dir === stop || dirname(dir) === dir) return chain;
+  }
+}
+
+/**
+ * What a launch cannot redirect with environment variables, for `harness`
+ * run in `project` (docs/testing.md, "What a launch cannot redirect"): the
+ * lines a drive prints so its own output says it ran with that limit, or
+ * undefined. Each fires only when the folders it names exist; nothing refuses
+ * or skips such a run. The project's own folders are the drive's and count
+ * for none.
+ *
+ * - "codex": on Windows Codex reads `.agents/skills` from the account's
+ *   profile folder whatever HOME says (found on #351 and #352).
+ * - "opencode-v1": OpenCode 1.18.18 reads every `.opencode` folder from the
+ *   project up to its worktree's root, its own or an enclosing repository's,
+ *   and up to the filesystem root when there is none (ConfigPaths.directories,
+ *   read from the 1.18.18 binary), and installs @opencode-ai/plugin into each.
+ * - "opencode-v2": OpenCode 2.0.17 reads `.claude`, `.agents`, `.opencode` and
+ *   `opencode.json(c)` in every ancestor of the session's folder as project
+ *   configuration, with no stop (ConfigDiscovery.discover, read from the 2.0.17
+ *   binary, not captured).
+ * - "opencode": a build of either family, so both checks.
+ *
+ * @param {string} harness
+ * @param {string} [project]
+ * @param {{ platform?: string, profile?: string, top?: string }} [options]
+ * @returns {string | undefined}
+ */
+export function profileReadLimit(
+  harness,
+  project,
+  { platform = process.platform, profile = accountProfile(), top } = {},
+) {
+  const lines = [];
+  if (harness === "codex" && platform === "win32") {
+    const skills = join(profile, ".agents", "skills");
+    if (existsSync(skills)) {
+      lines.push(
+        `limit: on Windows Codex reads ${skills} from the account's profile whatever HOME says; this run could read the skills there`,
+      );
+    }
+  }
+  if (project !== undefined && (harness === "opencode-v1" || harness === "opencode")) {
+    const chain = realAncestors(project, top);
+    const root = chain.findIndex((dir) => existsSync(join(dir, ".git")));
+    const walked = (root === -1 ? chain : chain.slice(0, root + 1)).slice(1);
+    const found = walked.map((dir) => join(dir, ".opencode")).filter((path) => existsSync(path));
+    if (found.length > 0) {
+      lines.push(
+        `limit: OpenCode 1.x reads every .opencode folder from ${project} up to ${root === -1 ? "the filesystem root (no worktree)" : `its worktree's root ${chain[root]}`}, and installs into each; this run could read ${found.join(", ")}`,
+      );
+    }
+  }
+  if (project !== undefined && (harness === "opencode-v2" || harness === "opencode")) {
+    const found = realAncestors(project, top)
+      .slice(1)
+      .flatMap((dir) => OPENCODE_V2_PROJECT_NAMES.map((name) => join(dir, name)))
+      .filter((path) => existsSync(path));
+    if (found.length > 0) {
+      lines.push(
+        `limit: OpenCode 2.x reads .claude, .agents, .opencode and opencode.json(c) in every folder above ${project} as project configuration (read from the 2.0.17 binary, not captured); this run could read ${found.join(", ")}`,
+      );
+    }
+  }
+  return lines.length > 0 ? lines.join("\n") : undefined;
+}
+
+/**
+ * Prints profileReadLimit's lines for a session about to start in `project`,
+ * so the run's own output says it ran with that limit. Returns them.
+ *
+ * @param {string} harness
+ * @param {string} project
+ * @param {(line: string) => void} [print]
+ */
+export function reportProfileLimit(harness, project, print = (line) => console.log(line)) {
+  const limit = profileReadLimit(harness, project);
+  if (limit !== undefined) for (const line of limit.split("\n")) print(`[launch] ${line}`);
+  return limit;
 }

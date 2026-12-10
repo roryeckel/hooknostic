@@ -331,6 +331,32 @@ describe("the launch inventory", () => {
     },
   );
 
+  // Each file that starts an OpenCode or Codex session reports what its launch
+  // cannot redirect (docs/testing.md), before the session starts.
+  it.each([
+    "packages/cli/test/harness-playback.test.ts",
+    "packages/cli/test/opencode-v2-playback.test.ts",
+    "scripts/drive-capture-session.mjs",
+    ".capture/opencode-v2/drive.mjs",
+    ".capture/shell-dialects/drive.mjs",
+    ".capture/skill-invocation/drive.mjs",
+    ".capture/skill-invocation/permission-preservation.mjs",
+    ".capture/skill-directory/drive.mjs",
+    ".capture/opencode-dispose/drive.mjs",
+    ".capture/opencode-turn-fields/drive.mjs",
+    ".capture/opencode-notice/drive.mjs",
+    ".capture/opencode-permission/run-capture.mjs",
+    ".capture/opencode-disabled-mcp/drive.mjs",
+    ".capture/mcp-child-path/probe.mjs",
+    ".capture/agent-plugin-mcp-placeholders/probe.mjs",
+    ".capture/codex-model-request/drive.mjs",
+  ])("reports the profile-read limit in %s", (file) => {
+    const calls = lines(file).filter(({ text }) =>
+      /\b(?:reportProfileLimit|recordProfileLimit|reportLimit|profileReadLimit)\(/.test(text),
+    );
+    expect(calls.length, `${file} starts OpenCode or Codex without reporting its limit`).toBeGreaterThan(0);
+  });
+
   it("names a route for every entry", () => {
     for (const entries of Object.values(INVENTORY)) {
       for (const [, , route] of entries) expect(route).toMatch(/^(?:checked|excepted|runner): /);

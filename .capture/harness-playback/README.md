@@ -85,9 +85,12 @@ reads `~/.agents/skills` from the real profile folder, OpenCode 1.x reads
 `.opencode` folders above a project that is not its own git root, and
 OpenCode 2.x reads `.claude`, `.agents`, `.opencode` and `opencode.json(c)` in
 every folder above its project, so a project under the profile reaches the
-account's. A drive with such a limit prints a `[playback] limit:` line naming
-it (`profileReadLimit`; the details are in `docs/testing.md`, "What a launch
-cannot redirect").
+account's. Before its session starts, a drive prints a `limit:` line naming
+each such folder that exists, walking the project's real location and its
+enclosing worktree (`profileReadLimit` and `reportProfileLimit` in
+`scripts/isolated-launch.mjs`; the details, including that the 2.x walk was
+read from the 2.0.17 binary and not captured, are in `docs/testing.md`,
+"Before you run a lane: what a launch cannot redirect").
 
 For OpenCode, the config home is in the scratch project and the data, state
 and cache homes in the launch's folder beside it (`<project>.homes/opencode/`),

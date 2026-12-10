@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const {
@@ -93,6 +94,7 @@ if (harness === "opencode-v1") {
   try {
     writeOpencodeConfig(project, server.baseUrl, "hooknostic-playback", "hooknostic-playback");
     await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30_000 });
+    reportProfileLimit("opencode-v1", project);
     const result = await runLaunched(
       launch,
       "opencode",
@@ -138,6 +140,7 @@ if (harness === "opencode-v1") {
     const { env, expected } = launchEnvironment(launch, { ...settings, HKN_PLAYBACK_KEY: "local" });
     assertPlaybackLaunch(launch, project, env, expected);
     const code = await new Promise((resolvePromise, rejectPromise) => {
+      reportProfileLimit("opencode-v2", project);
       const child = spawn(executable, ["run", "--standalone", "--auto", "--format", "json", "Load the where skill."], {
         cwd: project,
         env,
@@ -167,6 +170,7 @@ if (harness === "opencode-v1") {
     mkdirSync(join(root, "codex-home"), { recursive: true });
     const launch = rootedLaunch("codex", { CODEX_HOME: join(root, "codex-home") }, { CODEX_SQLITE_HOME: "codex-sqlite" });
     await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30_000 });
+    reportProfileLimit("codex", project);
     const result = await runLaunched(
       launch,
       "codex",

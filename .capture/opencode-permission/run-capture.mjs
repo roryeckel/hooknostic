@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 
 import { reapAll, reapOnExit, spawnOwned } from "./process-tree.mjs";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { assertPlaybackLaunch, launchEnvironment, openCodeLaunch, prepareOpenCodePluginDependency, runLaunched } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -110,6 +111,7 @@ const settings = {
 };
 const { env, expected } = launchEnvironment(launch, settings);
 assertPlaybackLaunch(launch, scratch, env, expected);
+reportProfileLimit("opencode", scratch);
 // A fresh config home leaves OpenCode waiting on its own plugin dependency
 // install, so prepare it first, for the version the binary reports in this
 // environment (.capture/opencode-capture/README.md).

@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const {
@@ -98,11 +99,13 @@ const VERSION = execFileSync(BINARY, ["--version"], { cwd: project, encoding: "u
   .trim()
   .replace(/^opencode v/, "");
 if (!VERSION.startsWith(family === "v1" ? "1." : "2.")) throw new Error(`${BINARY} is ${VERSION}, not ${family}`);
+if (family === "v2") reportProfileLimit("opencode-v2", project);
 
 // Every config pins a top-level model at the loopback: a v2 config without one
 // silently falls back to OpenCode's hosted provider.
 if (family === "v1") {
   execFileSync("git", ["init", "-q"], { cwd: project, env });
+  reportProfileLimit("opencode-v1", project);
   await prepareOpenCodePluginDependency(project, VERSION);
   writeFileSync(
     join(project, "opencode.json"),

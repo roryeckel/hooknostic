@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const {
   openCodeLaunch,
@@ -77,6 +78,7 @@ for (const input of inputs) {
     });
     const git = await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30000 });
     if (git.code !== 0) throw new Error("Could not initialize isolated project");
+    reportProfileLimit("opencode-v1", project);
     await prepareOpenCodePluginDependency(project, version);
     const server = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "capture complete" }]);
     let result;

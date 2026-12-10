@@ -128,6 +128,7 @@ const OUT = join(resolve(OUT_OPTION ?? join(REPO, ".capture/codex-model-request/
 /** The teeing hook: `node tee.mjs <label>` logs its stdin, then answers as answers.json says for the label. */
 const TEE = `import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const label = process.argv[2];
 let raw = "";
 process.stdin.setEncoding("utf8");
@@ -391,6 +392,7 @@ async function run(name) {
     // Refuse to start Codex unless each entry under test carries the
     // onFailure value its case names, and the home is still the scratch one.
     assertOnFailure(join(scratch.project, ".codex", "hooks.json"), scenario);
+    reportProfileLimit("codex", scratch.project);
     assertLaunch({ cwd: scratch.project, env: scratch.env, scratch: PARENT, expected: scratch.expected });
     result = await runProcess(
       BIN,

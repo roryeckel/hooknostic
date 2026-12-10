@@ -3,7 +3,7 @@ import { readFileSync, symlinkSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -2248,17 +2248,89 @@ describe("playback launches", () => {
     expect(nodeOptions).not.toContain("host-preload");
     expect(nodeOptions).toContain("hook-process-recorder");
   });
+});
 
-  it("names what each harness reads from the profile whatever its environment says", () => {
-    // The account's profile as the OS names it: a stubbed USERPROFILE moves no limit.
-    const profile = userInfo().homedir;
-    // Codex on Windows, wherever the project is.
-    expect(profileReadLimit("codex", join(tmpdir(), "project"), "win32")).toContain(".agents");
-    expect(profileReadLimit("codex", join(tmpdir(), "project"), "linux")).toBeUndefined();
-    // OpenCode 2.x walks every ancestor: a project under the profile reaches it.
-    expect(profileReadLimit("opencode-v2", join(profile, "scratch", "project"))).toContain("~/.claude");
-    // OpenCode 1.x stops at the project's git root: a project with none reaches it.
-    expect(profileReadLimit("opencode-v1", join(profile, "hooknostic-no-such-project"))).toContain("~/.opencode");
+/**
+ * The limit warning against fake folder trees: no harness runs. `top` stands
+ * for the filesystem root, so the real folders above the temporary one (the
+ * account's own ~/.claude and ~/.opencode among them) play no part.
+ */
+describe("the profile-read limit", () => {
+  /** Makes `paths` (folders, relative to a new temporary tree) and returns the tree's real root. */
+  async function tree(...paths: string[]): Promise<string> {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "hooknostic-limit-tree-")));
+    tempDirs.push(root);
+    for (const path of paths) await mkdir(join(root, path), { recursive: true });
+    return root;
+  }
+  const limit = (harness: string, project: string, top: string) => profileReadLimit(harness, project, { top });
+
+  it("fires for OpenCode 1.x on an ancestor's .opencode when no worktree stops the walk", async () => {
+    const top = await tree("a/.opencode", "a/b/project");
+    expect(limit("opencode-v1", join(top, "a/b/project"), top)).toContain(join(top, "a", ".opencode"));
+  });
+
+  it("stops OpenCode 1.x's walk at an enclosing repository's worktree, and reports what is inside it", async () => {
+    const outside = await tree(".opencode", "repo/.git", "repo/x/project");
+    expect(limit("opencode-v1", join(outside, "repo/x/project"), outside)).toBeUndefined();
+    const inside = await tree("repo/.git", "repo/x/.opencode", "repo/x/y/project");
+    expect(limit("opencode-v1", join(inside, "repo/x/y/project"), inside)).toContain(
+      join(inside, "repo", "x", ".opencode"),
+    );
+  });
+
+  it("stops OpenCode 1.x's walk at the project's own worktree, and never counts the project's own folders", async () => {
+    const top = await tree(".opencode", "project/.git", "project/.opencode");
+    expect(limit("opencode-v1", join(top, "project"), top)).toBeUndefined();
+    const bare = await tree("project/.opencode");
+    expect(limit("opencode-v1", join(bare, "project"), bare)).toBeUndefined();
+  });
+
+  it("fires for OpenCode 2.x on any ancestor's folder, worktree or not, and not otherwise", async () => {
+    const top = await tree("repo/.git", ".agents", "repo/project");
+    expect(limit("opencode-v2", join(top, "repo/project"), top)).toContain(join(top, ".agents"));
+    const clean = await tree("repo/.git", "repo/project/.claude");
+    expect(limit("opencode-v2", join(clean, "repo/project"), clean)).toBeUndefined();
+  });
+
+  it("walks the real tree, through a junction or symbolic link, not the path's text", async (context) => {
+    // real/held/.claude is an ancestor of the project's real location; the
+    // link path's own ancestors hold nothing. And the reverse: a link under a
+    // folder holding .claude, to a real location whose ancestors hold none.
+    const top = await tree(
+      "real/held/.claude",
+      "real/held/inner/project",
+      "links",
+      "decoy/.claude",
+      "clean/inner/project",
+    );
+    try {
+      symlinkSync(
+        join(top, "real/held/inner"),
+        join(top, "links/held"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      symlinkSync(
+        join(top, "clean/inner"),
+        join(top, "decoy/clean"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    } catch (error) {
+      context.skip(`this host cannot create a link: ${(error as NodeJS.ErrnoException).code}`);
+    }
+    expect(limit("opencode-v2", join(top, "links/held/project"), top)).toContain(join(top, "real", "held", ".claude"));
+    expect(limit("opencode-v2", join(top, "decoy/clean/project"), top)).toBeUndefined();
+  });
+
+  it("fires for Codex on Windows when the account's profile holds .agents/skills, and only then", async () => {
+    const withSkills = await tree(".agents/skills");
+    const without = await tree(".agents");
+    const project = join(withSkills, "project");
+    expect(profileReadLimit("codex", project, { platform: "win32", profile: withSkills })).toContain(
+      join(withSkills, ".agents", "skills"),
+    );
+    expect(profileReadLimit("codex", project, { platform: "win32", profile: without })).toBeUndefined();
+    expect(profileReadLimit("codex", project, { platform: "linux", profile: withSkills })).toBeUndefined();
   });
 });
 

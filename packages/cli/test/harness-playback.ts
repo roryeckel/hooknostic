@@ -1,12 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
-import { homedir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { basename, dirname, join, normalize, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
@@ -28,6 +27,8 @@ import { withoutNames } from "../../../scripts/environment-names.mjs";
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { accountProfile, profileReadLimit as sharedProfileReadLimit } from "../../../scripts/isolated-launch.mjs";
 
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
@@ -931,59 +932,22 @@ export function packageToolSettings(
  * or a sentinel run may have stubbed): where a harness that resolves a folder
  * from the OS, or walks a project's ancestors, reaches the account.
  */
-const REAL_PROFILE = (() => {
-  try {
-    return userInfo().homedir;
-  } catch {
-    return homedir();
-  }
-})();
+const REAL_PROFILE: string = accountProfile();
 
 /**
  * What a launch cannot redirect with environment variables, for `harness` run
- * in `project` (docs/testing.md, "What a launch cannot redirect"): a line a
- * drive prints so its own output says it ran with that limit, or undefined
- * when the run is not affected. Nothing refuses or skips such a run.
- *
- * - "codex": on Windows Codex reads ~/.agents/skills from the real profile
- *   folder whatever HOME says (found on #351 and #352).
- * - "opencode-v1": OpenCode 1.18.18 reads every `.opencode` folder from the
- *   project up to its worktree, and up to the filesystem root for a project
- *   that is no git repository (ConfigPaths.directories, read from the 1.18.18
- *   binary), and installs @opencode-ai/plugin into each. A project under the
- *   profile that is not its own git root reaches the account's ~/.opencode
- *   that way, whatever HOME, USERPROFILE or OPENCODE_TEST_HOME say (observed).
- * - "opencode-v2": OpenCode 2.0.17 walks from the session's directory to the
- *   filesystem root with no stop, reading `.claude`, `.agents`, `.opencode` and
- *   `opencode.json(c)` in every ancestor as project configuration
- *   (ConfigDiscovery.discover, read from the 2.0.17 binary; not run). A project
- *   under the profile reaches the account's ~/.claude, ~/.agents and ~/.opencode,
- *   git repository or not. On Windows the temporary folder is under the profile.
+ * in `project`: scripts/isolated-launch.mjs profileReadLimit, which fires only
+ * when a folder the harness would read exists in the account's profile or an
+ * ancestor of the project's real location (docs/testing.md, "What a launch
+ * cannot redirect").
  */
 export function profileReadLimit(
   harness: string,
   project?: string,
-  platform: NodeJS.Platform = process.platform,
+  options: { platform?: NodeJS.Platform; profile?: string; top?: string } = {},
 ): string | undefined {
-  const underProfile = project !== undefined && isWithin(REAL_PROFILE, project);
-  if (harness === "codex" && platform === "win32") {
-    return `limit: on Windows Codex reads ~/.agents/skills from the real profile folder (${join(REAL_PROFILE, ".agents", "skills")}) whatever HOME says; this run could read the account's skills there`;
-  }
-  if (harness === "opencode-v2" && underProfile) {
-    return `limit: OpenCode 2.x reads .claude, .agents, .opencode and opencode.json(c) in every folder above ${project}, which is under the profile ${REAL_PROFILE}; this run could read the account's ~/.claude, ~/.agents and ~/.opencode as project configuration`;
-  }
-  if (harness === "opencode-v1" && underProfile && !existsSync(join(project!, ".git"))) {
-    return `limit: OpenCode 1.x reads every .opencode folder above ${project}, which is under the profile ${REAL_PROFILE} and no git repository's root; this run could read the account's ~/.opencode and install into it`;
-  }
-  return undefined;
+  return sharedProfileReadLimit(harness, project, options) as string | undefined;
 }
-
-/** Whether `path` is `root` or inside it, by text, compared as the platform names paths. */
-function isWithin(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 /** OpenCode's launch: {@link playbackLaunch} with its config home in the project, as {@link openCodePlaybackHomes} names. */
 export function openCodeLaunch(projectDir: string, { keep = [] }: { keep?: (string | RegExp)[] } = {}): PlaybackLaunch {
   return playbackLaunch(projectDir, "opencode", {
