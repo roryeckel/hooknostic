@@ -23,6 +23,7 @@ import {
   assertCaseLaunch,
   caseEnvironment,
   caseLaunch,
+  npmCache,
   RECORD_LOCATIONS,
   runnerEnvironment,
 } from "./isolated-launch.mjs";
@@ -386,6 +387,22 @@ describe("a runner's environment and the stand-in recorder", () => {
       ].sort(),
     );
     expect(env.npm_config_cache).toBe("/host/npm-cache");
+  });
+
+  // npm reads HOME by its exact name on POSIX: a `Home` listed first is another
+  // variable there. Windows names are one variable in any spelling.
+  it.each([
+    ["linux", join("/home/real", ".npm")],
+    ["darwin", join("/home/real", ".npm")],
+    ["win32", join("C:\\Users\\real\\AppData\\Local", "npm-cache")],
+  ])("finds npm's default cache by %s's reading of HOME", (platform, expected) => {
+    const env =
+      platform === "win32"
+        ? { Localappdata: "C:\\Users\\real\\AppData\\Local", HOME: "/home/other" }
+        : { Home: "/home/other", HOME: "/home/real" };
+    expect(npmCache(env, { platform })).toBe(expected);
+    // An inherited npm_config_cache still wins, in any spelling: npm's own lookup.
+    expect(npmCache({ ...env, Npm_Config_Cache: "/ci/npm-cache" }, { platform })).toBe("/ci/npm-cache");
   });
 
   it("drops an inherited HKN_STAND_IN_PRELOAD like any other HKN_ name", () => {

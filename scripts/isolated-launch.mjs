@@ -260,7 +260,9 @@ export const PACKAGE_TOOL_SETTINGS = Object.freeze([/^npm_config_/i, /^pnpm_/i, 
 export function npmCache(env, { platform = process.platform, home } = {}) {
   const spelled = Object.keys(env).find((name) => name.toUpperCase() === "NPM_CONFIG_CACHE");
   if (spelled !== undefined && env[spelled]) return env[spelled];
-  const read = (name) => env[Object.keys(env).find((key) => key.toUpperCase() === name) ?? name];
+  // A setting is read as the platform reads it: in any spelling on Windows,
+  // by its exact name elsewhere (a POSIX `Home` is not npm's HOME).
+  const read = (name) => readSetting(env, name, platform);
   if (platform === "win32") {
     const local = read("LOCALAPPDATA") ?? join(read("USERPROFILE") ?? home ?? "", "AppData", "Local");
     return join(local, "npm-cache");
