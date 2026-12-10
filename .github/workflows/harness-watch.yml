@@ -1052,8 +1052,10 @@ jobs:
           # staging folder under /drift, with no network; the run id is checked
           # there before anything is made. Only a stage that succeeded is
           # collected: a failed or refused one is no evidence, whatever is on
-          # disk. The collected folder is uploaded only if the collector made
-          # it (exit 2: refused or failed, so none of it is this run's).
+          # disk. The collector copies into a hidden sibling and renames it into
+          # place as its last act, so the folder exists only once the copy
+          # finished; it is published for upload only on the collector's exit
+          # 0 (evidence found), never after a refusal, a failure or a kill.
           # Still under set +e: whatever the copy finds, an install, prepare or
           # drive failure keeps its own code and phase.
           docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec '
@@ -1065,7 +1067,7 @@ jobs:
           if [ "$STAGE" = 0 ]; then
             node scripts/collect-drift-capture.mjs "${{ matrix.harness }}" "$SCRATCH_ROOT/$STAGED" "./$UPLOAD"
             RECORDS=$?
-            if [ "$RECORDS" != 2 ]; then echo "upload=$UPLOAD" >> "$GITHUB_OUTPUT"; fi
+            if [ "$RECORDS" = 0 ] && [ -d "./$UPLOAD" ]; then echo "upload=$UPLOAD" >> "$GITHUB_OUTPUT"; fi
           else
             echo "drift ${{ matrix.harness }}: staging failed (exit $STAGE); no record counts as evidence"
           fi
@@ -1110,10 +1112,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: drift-verdict-${{ matrix.harness }}
+          # The captures only when the drive step published a finished
+          # collection; otherwise the expression is an empty line, which names
+          # no path at all.
           path: |
             drift-verdict-${{ matrix.harness }}.json
             drift-report-${{ matrix.harness }}.log
-            ${{ steps.drive.outputs.upload || 'no-drift-captures-this-run' }}/**
+            ${{ steps.drive.outputs.upload && format('{0}/**', steps.drive.outputs.upload) || '' }}
           retention-days: 7
 
   publish-verdict:

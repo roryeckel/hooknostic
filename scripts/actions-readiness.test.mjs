@@ -380,6 +380,7 @@ function runDriftStep({
   stageExit,
   oldStage = false,
   takenUpload = false,
+  collectorKilled = false,
 }) {
   const { label, sink, record } = LAYOUT[harness];
   // OpenCode v1's plugin writes plugin-load.jsonl when it loads, before any hook: no evidence of one.
@@ -436,8 +437,16 @@ function runDriftStep({
         : ""
     }
     GITHUB_WORKSPACE="$PWD"
+    # A collector killed by the runner after its first copy (the preload ends
+    # its own process, as a cancelled job or an out-of-memory kill would).
+    ${
+      collectorKilled
+        ? `echo 'import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; const copy = fs.copyFileSync; fs.copyFileSync = (...args) => { copy(...args); process.kill(process.pid, "SIGKILL"); }; syncBuiltinESMExports();' > kill-after-copy.mjs`
+        : ""
+    }
     node() {
       case "$1" in
+        ${collectorKilled ? `scripts/collect-drift-capture.mjs) script="$1"; shift; command node --import ./kill-after-copy.mjs "${SCRIPTS}\${script#scripts/}" "$@" ;;` : ""}
         scripts/*) script="$1"; shift; command node "${SCRIPTS}\${script#scripts/}" "$@" ;;
         *) command node "$@" ;;
       esac
@@ -468,7 +477,7 @@ function runDriftStep({
           return ${none} ;;
       esac
     }
-    trap '{ cat calls.txt "$GITHUB_OUTPUT"; } || true; { find . -path "./captured-*" -type f 2>/dev/null | sort; } || true; chmod -R 755 drift 2>/dev/null || true' EXIT`,
+    trap '{ cat calls.txt "$GITHUB_OUTPUT"; } || true; { find . \\( -path "./captured-*" -o -path "./.captured-*" \\) -type f 2>/dev/null | sort; } || true; chmod -R 755 drift 2>/dev/null || true' EXIT`,
   );
   const lines = result.stdout.split(/\r?\n/);
   // The folder the upload step names (steps.drive.outputs.upload), and what is in it.
@@ -483,6 +492,8 @@ function runDriftStep({
         ? []
         : files.filter((file) => file.startsWith(`${upload}/`)).map((file) => file.slice(upload.length + 1)),
     files,
+    // A collector's unfinished copy, in its hidden sibling.
+    partial: lines.filter((line) => line.startsWith("./.captured-")).map((line) => line.slice(2)),
   };
 }
 
@@ -569,6 +580,16 @@ describe.each(Object.keys(LAYOUT))("the %s drift step's records", (harness) => {
     expect(run.files).toEqual([expect.stringMatching(new RegExp(`^captured-${harness}-\\d+-\\d+-\\d+/stale-`))]);
   });
 
+  it("publishes no upload when the collector is killed mid-copy, and leaves nothing partial where the upload looks", () => {
+    const run = runDriftStep({ harness, records: "present", collectorKilled: true });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.errors).toEqual([`::error::drift ${harness}: the drive exited 0, but no non-empty record was copied`]);
+    expect(run.upload).toBeUndefined();
+    expect(run.files).toEqual([]);
+    // It was killed after copying one file, which stays in its hidden sibling.
+    expect(run.partial).toEqual([expect.stringMatching(new RegExp(`^\\.captured-${harness}-[\\d-]+\\.partial-\\d+/`))]);
+  });
+
   it("keeps a failed drive's own code and phase, with records or without", () => {
     expect(runDriftStep({ harness, none: 4, records: "present" }).calls.slice(-2)).toEqual(["code=4", "failed_phase="]);
     expect(runDriftStep({ harness, none: 6 }).calls.slice(-2)).toEqual(["code=6", "failed_phase="]);
@@ -577,6 +598,40 @@ describe.each(Object.keys(LAYOUT))("the %s drift step's records", (harness) => {
       "failed_phase=prepare",
     ]);
   });
+});
+
+/**
+ * The upload step's `path:` patterns as upload-artifact reads them
+ * (@actions/glob: one pattern a line, trimmed, empty lines and # comments
+ * skipped), with its expressions evaluated for `upload` (an unset step output
+ * is "").
+ */
+function uploadPatterns(upload) {
+  const source = readFileSync(new URL("../.github/workflows/harness-watch.yml", import.meta.url), "utf8");
+  const step = source
+    .split(/\r?\n {6}- /)
+    .find((body) => /^name: Upload verdict, report, and raw captures\r?$/m.test(body));
+  const block = step.split(/\r?\n {10}path: \|\r?\n/)[1].split(/\r?\n(?! {12})/)[0];
+  const context = {
+    matrix: { harness: "claude" },
+    steps: { drive: { outputs: { upload } } },
+    format: (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)])),
+  };
+  return block
+    .replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression) => String(new Script(expression).runInNewContext(context)))
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+}
+
+it("names the captures in the upload step only when the drive step published a finished collection", () => {
+  expect(uploadPatterns("captured-claude-1700000000-42-7")).toEqual([
+    "drift-verdict-claude.json",
+    "drift-report-claude.log",
+    "captured-claude-1700000000-42-7/**",
+  ]);
+  // Unset: no capture pattern at all, not one that merely matches nothing today.
+  expect(uploadPatterns("")).toEqual(["drift-verdict-claude.json", "drift-report-claude.log"]);
 });
 
 it.each([

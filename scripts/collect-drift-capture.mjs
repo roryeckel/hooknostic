@@ -4,12 +4,24 @@
 //
 //   node scripts/collect-drift-capture.mjs <harness> <staging> <destination>
 //
-// Copies the regular files of <staging> (stage-drift-capture.mjs) into a new
-// <destination>, then looks for evidence there (recordEvidence). Exit 0 when
-// there is evidence; 1 when there is none (no staging, nothing staged, only
-// empty or synthetic files); 2 when refused (an existing <destination>).
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+// Copies the regular files of <staging> (stage-drift-capture.mjs) into a
+// hidden sibling of <destination>, looks for evidence there (recordEvidence),
+// and renames it to <destination> as its last act, so <destination> exists only
+// once the copy finished. Exit 0 when there is evidence; 1 when there is none
+// (no staging, nothing staged, only empty or synthetic files); 2 when refused
+// (an existing <destination>) or failed. Only exit 0 makes an upload.
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { isMainModule } from "./is-main-module.mjs";
 
@@ -62,14 +74,27 @@ export function recordEvidence(harness, dir) {
 export function collectDriftCapture(harness, staging, destination) {
   if (existsSync(destination)) throw new Error(`${destination} exists; it would mix in files from elsewhere`);
   if (!existsSync(staging)) return { copied: [], evidence: [] };
-  mkdirSync(destination, { recursive: true });
+  // Copied into a sibling the upload never names, and renamed into place as
+  // the last act: a collector stopped part-way leaves no `destination`.
+  mkdirSync(dirname(destination), { recursive: true });
+  const partial = join(dirname(destination), `.${basename(destination)}.partial-${process.pid}`);
+  mkdirSync(partial);
   const copied = [];
-  for (const name of readdirSync(staging).sort()) {
-    if (!lstatSync(join(staging, name)).isFile()) continue;
-    copyFileSync(join(staging, name), join(destination, name));
-    copied.push(name);
+  try {
+    for (const name of readdirSync(staging).sort()) {
+      if (!lstatSync(join(staging, name)).isFile()) continue;
+      copyFileSync(join(staging, name), join(partial, name), constants.COPYFILE_EXCL);
+      copied.push(name);
+    }
+    const evidence = recordEvidence(harness, partial);
+    if (existsSync(destination))
+      throw new Error(`${destination} appeared during the copy; it would mix in files from elsewhere`);
+    renameSync(partial, destination);
+    return { copied, evidence };
+  } catch (error) {
+    rmSync(partial, { recursive: true, force: true });
+    throw error;
   }
-  return { copied, evidence: recordEvidence(harness, destination) };
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {
