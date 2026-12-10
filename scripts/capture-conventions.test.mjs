@@ -23,6 +23,7 @@ import { readProjectToml } from "../packages/core/src/project-toml.js";
 import { withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { withoutNames } from "./environment-names.mjs";
 import { assertHarnessesShadowed, DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const tempDirs = [];
@@ -116,7 +117,8 @@ process.exit(result.code ?? 1);
   const cases = spellings.flatMap((spelling) => harnesses.map((harness) => [spelling, ...harness]));
 
   it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
-    const root = tempDir("hooknostic-drift-records-");
+    // Inside the live run's folder, where the stand-ins written here are registered.
+    const root = standInTemp("drift-records-");
     const bin = join(root, "bin");
     const scratch = join(root, "scratch");
     const inherited = join(root, "inherited");

@@ -1,0 +1,139 @@
+// What makes a file a stand-in under the test runner: the live run's registry
+// (scripts/stand-in-run.mjs), never a name, a folder or a string in the file.
+// Each case injects the launching process's environment (`self`) and, where a
+// rule is platform-specific, the platform, so both rule sets run on any host.
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { checkHarnessLaunch, resolveExecutable } from "./harness-launch.mjs";
+import { withRealHarness } from "./harness-stand-ins.mjs";
+import { registerStandIn, startStandInRun } from "./stand-in-run.mjs";
+
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-registry-")));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const cmd = (name) => (process.platform === "win32" ? `${name}.cmd` : name);
+const sep = process.platform === "win32" ? ";" : ":";
+
+/** A launcher that mentions the old content mark, as any file might. */
+function mentioningLauncher(folder, name) {
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, cmd(name));
+  writeFileSync(
+    file,
+    process.platform === "win32"
+      ? "@exit /b 1\r\n@rem hooknostic:stand-in\r\n"
+      : "#!/bin/sh\nexit 1\n# hooknostic:stand-in\n",
+    { mode: 0o755 },
+  );
+  return file;
+}
+/** A process that has ended, for a leftover run's recorded owner. */
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+describe("the stand-in registry", () => {
+  it("refuses a file that merely contains the mark string, on PATH or named outright", () => {
+    const folder = join(root, "mentions");
+    mentioningLauncher(folder, "claude");
+    const self = { VITEST: "true" };
+    expect(() => checkHarnessLaunch("claude", "claude", { env: { PATH: folder }, cwd: root, self })).toThrow(
+      /Refusing/,
+    );
+    // This repository's own docs name the string too.
+    expect(() => checkHarnessLaunch("claude", join(REPO, "docs", "testing.md"), { cwd: root, self })).toThrow(
+      /Refusing/,
+    );
+  });
+
+  it("never copies a PATH folder it did not create, whatever its files say", () => {
+    const folder = join(root, "not-ours");
+    mentioningLauncher(folder, "claude");
+    writeFileSync(join(folder, "notes.md"), "hooknostic:stand-in\n");
+    const env = withRealHarness("claude", { PATH: folder });
+    const pathName = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
+    expect(env[pathName]).toBe(folder);
+    expect(existsSync(`${folder}-without-claude`)).toBe(false);
+  });
+
+  it("refuses a leftover run's registry, whose process is gone", () => {
+    const leftover = join(root, "leftover-run");
+    const file = mentioningLauncher(join(leftover, "bin"), "claude");
+    writeFileSync(join(leftover, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
+    writeFileSync(join(leftover, "run.json"), JSON.stringify({ pid: deadPid() }));
+    const self = { VITEST: "true", HKN_STAND_IN_RUN: leftover };
+    expect(() => checkHarnessLaunch("claude", file, { cwd: root, self })).toThrow(/Refusing/);
+  });
+
+  it("replaces a stale run variable inherited from the shell when a run starts", () => {
+    const env = { HKN_STAND_IN_RUN: join(root, "leftover-run"), Hkn_Stand_In_Run: "also-stale" };
+    const fresh = startStandInRun(env, { base: root, platform: "win32" });
+    expect(fresh).not.toBe(join(root, "leftover-run"));
+    expect(Object.keys(env).filter((name) => name.toUpperCase() === "HKN_STAND_IN_RUN")).toEqual(["HKN_STAND_IN_RUN"]);
+    expect(env.HKN_STAND_IN_RUN).toBe(fresh);
+  });
+
+  it("refuses a registered path outside the run's folder", () => {
+    const run = join(root, "live-run");
+    mkdirSync(run);
+    const outside = mentioningLauncher(join(root, "outside-run"), "claude");
+    writeFileSync(join(run, "stand-ins.txt"), `${realpathSync.native(outside)}\n`);
+    writeFileSync(join(run, "run.json"), JSON.stringify({ pid: process.pid }));
+    const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
+    expect(() => checkHarnessLaunch("claude", outside, { cwd: root, self })).toThrow(/Refusing/);
+  });
+
+  it("accepts a launcher the helper registered in a live run, and starts it at its real path", () => {
+    const env = {};
+    const run = startStandInRun(env, { base: root });
+    const folder = join(run, "bin");
+    mkdirSync(folder);
+    const file = join(folder, cmd("claude"));
+    writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    registerStandIn(file, env);
+    const self = { VITEST: "true", ...env };
+    expect(checkHarnessLaunch("claude", "claude", { env: { PATH: folder }, cwd: root, self })).toBe(
+      realpathSync.native(file),
+    );
+  });
+
+  it("refuses an explicit .ps1 override under Windows rules, with the reason", () => {
+    const script = join(root, "opencode.ps1");
+    writeFileSync(script, "# hooknostic:stand-in\n");
+    expect(() => checkHarnessLaunch("opencode", script, { cwd: root, platform: "win32", self: {} })).toThrow(/\.ps1/);
+  });
+
+  it("skips a candidate that is not executable under POSIX rules, as the shell would", () => {
+    const base = join(root, "posix-rules");
+    for (const folder of ["a", "b"]) {
+      mkdirSync(join(base, folder), { recursive: true });
+      writeFileSync(join(base, folder, "claude"), "#!/bin/sh\n");
+    }
+    const found = resolveExecutable("claude", {
+      env: { PATH: "a:b" },
+      cwd: base,
+      platform: "linux",
+      isExecutable: (path) => !path.startsWith(join(base, "a")),
+    });
+    expect(found).toBe(join(base, "b", "claude"));
+  });
+
+  it.runIf(process.platform !== "win32")("skips a real file without the execute bit earlier on PATH", () => {
+    const base = join(root, "posix-real");
+    for (const [folder, mode] of [
+      ["a", 0o644],
+      ["b", 0o755],
+    ]) {
+      mkdirSync(join(base, folder), { recursive: true });
+      writeFileSync(join(base, folder, "claude"), "#!/bin/sh\n");
+      chmodSync(join(base, folder, "claude"), mode);
+    }
+    expect(
+      resolveExecutable("claude", { env: { PATH: `${join(base, "a")}${sep}${join(base, "b")}` }, cwd: base }),
+    ).toBe(join(base, "b", "claude"));
+  });
+});

@@ -3,8 +3,7 @@
 // by name while HOOKNOSTIC_PLAYBACK selects its lane (scripts/harness-launch.mjs).
 // The check is at the launch itself: the file the launch would start, however
 // the drive is reached and wherever the name resolves.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -12,10 +11,12 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { runProcess } from "../packages/cli/test/harness-playback.js";
 import { DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
-const root = mkdtempSync(join(tmpdir(), "hooknostic-harness-launch-"));
+// Inside the live run's folder, where the stand-ins written here are registered.
+const root = standInTemp("harness-launch-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const sep = process.platform === "win32" ? ";" : ":";
 
@@ -32,7 +33,7 @@ writeFileSync(
  * installed harness would be, unmarked.
  */
 function launchersIn(folder, label, { marked, names = DRIFT_HARNESS_BINARIES }) {
-  writeStandIns(folder, recorder, { names, withName: false, mark: marked });
+  writeStandIns(folder, recorder, { names, withName: false, register: marked });
   // The label, as the launcher's first argument.
   for (const name of names) {
     const file = join(folder, process.platform === "win32" ? `${name}.cmd` : name);
@@ -88,7 +89,7 @@ describe("a harness launch under a test runner", () => {
     const project = join(requested, "project");
     mkdirSync(project, { recursive: true });
     // An unmarked copilot in the folder the session starts in.
-    writeStandIns(project, recorder, { names: ["copilot"], mark: false });
+    writeStandIns(project, recorder, { names: ["copilot"], register: false });
     const file = join(project, process.platform === "win32" ? "copilot.cmd" : "copilot");
     writeFileSync(
       file,

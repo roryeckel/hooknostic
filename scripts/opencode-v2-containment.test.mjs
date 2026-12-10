@@ -2,17 +2,7 @@
 // a file it writes, in place or by append, that is a link out of the root or
 // a hard link to a file outside it is refused before anything is written or
 // started, and the records an earlier run appended do not carry into a new one.
-import {
-  existsSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,10 +11,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { OUTPUT_PHASES, runFiles } from "../.capture/opencode-v2/run-files.mjs";
 import { runProcess } from "../packages/cli/test/harness-playback.js";
 import { writeStandIns } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const drive = join(REPO, ".capture/opencode-v2/drive.mjs");
-const root = mkdtempSync(join(tmpdir(), "hooknostic-v2-containment-"));
+// Inside the live run's folder, where the stand-in written here is registered.
+const root = standInTemp("v2-containment-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 // A stand-in OpenCode that records each start and fails.

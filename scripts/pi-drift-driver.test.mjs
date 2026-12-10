@@ -10,13 +10,14 @@ import { runCaptureArgs } from "../.capture/pi/run-capture-args.mjs";
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { shadowHarnesses, withRealHarness } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 // Every harness the driver can start has a stand-in first on this process's
 // PATH, which every drive here inherits (scripts/harness-stand-ins.mjs). Pi
 // runs for real only in the three playback cases, each of which grants it by
 // name (withRealHarness); the launch check allows that while HOOKNOSTIC_PLAYBACK
 // selects the pi lane (scripts/harness-launch.mjs).
-const standIns = mkdtempSync(join(tmpdir(), "hooknostic-pi-drift-stand-ins-"));
+const standIns = standInTemp("pi-drift-stand-ins-");
 writeFileSync(
   join(standIns, "stand-in.mjs"),
   'process.stderr.write("a harness stand-in: no real harness runs here\\n");\nprocess.exit(1);\n',

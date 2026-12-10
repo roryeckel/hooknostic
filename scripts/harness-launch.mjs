@@ -4,8 +4,9 @@
 // resolves the exact file the launch would start, and the launch then starts
 // that file.
 //
-// Under a test runner, that file must be a stand-in written by
-// scripts/harness-stand-ins.mjs (its folder is marked), or the real harness in
+// Under a test runner, that file must be a stand-in the helper
+// (scripts/harness-stand-ins.mjs) wrote and registered in the live run
+// (scripts/stand-in-run.mjs), or the real harness in
 // a case that granted that harness by name (grantRealHarness) while
 // HOOKNOSTIC_PLAYBACK selects that harness's lane. Anything else, or a name
 // that resolves to nothing, is refused, never passed through. Outside a test runner (a capture
@@ -14,37 +15,20 @@
 //
 // Plain JavaScript with no side effects, so tests and plain-Node drivers alike
 // load it.
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
+import { registeredStandIn } from "./stand-in-run.mjs";
 
 /**
- * The mark a stand-in carries in its own content (scripts/harness-stand-ins.mjs
- * writes it as a comment line). The mark is read from the file at its real
- * location, so a link, a .cmd shim or a junctioned folder that leads to an
- * installed harness never borrows it: the installed file has none. A Windows
- * .cmd shim is itself the file started, so the shim is what must carry it;
- * what a marked shim starts in turn is outside this check. A .ps1 shim is
- * never resolved: cmd does not run one, and PATHEXT does not name it.
- */
-export const STAND_IN_MARK = "hooknostic:stand-in";
-
-/** The largest file read for the mark: a stand-in launcher is a few lines. */
-const MARK_READ_LIMIT = 64 * 1024;
-
-/** Whether `file`, at its real location, is a stand-in: it carries the mark. */
-export function isStandIn(file) {
-  try {
-    const real = realpathSync.native(file);
-    if (statSync(real).size > MARK_READ_LIMIT) return false;
-    return readFileSync(real, "utf8").includes(STAND_IN_MARK);
-  } catch {
-    return false;
-  }
-}
-
-/**
+ * A stand-in is a file the live run registered (scripts/stand-in-run.mjs), by
+ * real path, inside the run's folder: never one recognised by its name, its
+ * folder or its content. A Windows .cmd shim is itself the file started, so a
+ * shim is a stand-in only if registered, and what a registered shim starts in
+ * turn is outside this check. A .ps1 is never started: an override naming one
+ * is refused, and PATHEXT does not name one for a bare name.
+ *
  * The variable in which a case grants one real harness, by name, to the
  * launches below it. vitest.config.ts removes an inherited one, so only a case
  * that sets it in a child's environment grants anything.
@@ -89,6 +73,16 @@ const isFile = (path) => {
   }
 };
 
+/** Whether a POSIX shell would run `path`: it has an execute bit this user may use. */
+const executableHere = (path) => {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * The absolute file a launch of `command` with `env` in `cwd` starts, or
  * undefined. A path (absolute, or with a separator) is that file, from `cwd`.
@@ -101,8 +95,15 @@ const isFile = (path) => {
  */
 export function resolveExecutable(
   command,
-  { env = process.env, cwd = process.cwd(), platform = process.platform } = {},
+  { env = process.env, cwd = process.cwd(), platform = process.platform, isExecutable = executableHere } = {},
 ) {
+  if (platform === "win32" && /\.ps1$/i.test(command)) {
+    throw new Error(
+      `Refusing to start ${command}: cmd does not run a PowerShell script; name the .cmd or .exe beside it.`,
+    );
+  }
+  // As the shell would: on POSIX a file without an execute bit is passed over.
+  const runnable = (path) => isFile(path) && (platform === "win32" || isExecutable(path));
   const extensions =
     platform === "win32"
       ? ["", ...(valueOf(env, "PATHEXT", platform) ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)]
@@ -112,11 +113,11 @@ export function resolveExecutable(
       .map((extension) => `${base}${extension}`)
       .filter((path) => platform !== "win32" || path !== base || /\.[^\\/.]+$/.test(base));
   if (isAbsolute(command) || /[\\/]/.test(command)) {
-    return candidates(resolve(cwd, command)).find(isFile);
+    return candidates(resolve(cwd, command)).find(runnable);
   }
-  const folders = (valueOf(env, "PATH", platform) ?? "").split(platform === "win32" ? ";" : delimiter).filter(Boolean);
+  const folders = (valueOf(env, "PATH", platform) ?? "").split(platform === "win32" ? ";" : ":").filter(Boolean);
   for (const folder of [...(platform === "win32" ? [cwd] : []), ...folders]) {
-    const found = candidates(join(resolve(cwd, folder), command)).find(isFile);
+    const found = candidates(join(resolve(cwd, folder), command)).find(runnable);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -128,24 +129,25 @@ export function resolveExecutable(
  * with `env` in `cwd`. Throws if it resolves to nothing, and under a test
  * runner unless that file is a marked stand-in, or the case granted `harness`
  * (REAL_HARNESS_GRANT) while HOOKNOSTIC_PLAYBACK selects its lane. The caller
- * starts exactly the file returned.
+ * starts exactly the file returned: a stand-in's registered real path.
  */
 export function checkHarnessLaunch(
   harness,
   command,
-  { env = process.env, cwd = process.cwd(), platform = process.platform, self = process.env } = {},
+  { env = process.env, cwd = process.cwd(), platform = process.platform, self = process.env, isExecutable } = {},
 ) {
-  const file = resolveExecutable(command, { env, cwd, platform });
+  const file = resolveExecutable(command, { env, cwd, platform, ...(isExecutable ? { isExecutable } : {}) });
   if (file === undefined) {
     throw new Error(`Refusing to start ${harness}: ${command} resolves to no file from ${cwd}.`);
   }
   if (!underTestRunner(self, platform)) return file;
-  if (isStandIn(file)) return file;
+  const standIn = registeredStandIn(file, self, { platform });
+  if (standIn !== undefined) return standIn;
   const granted = valueOf(self, REAL_HARNESS_GRANT, platform) === harness;
   if (granted && laneSelects(harness, self, platform)) return file;
   throw new Error(
     `Refusing to start ${file} for ${harness} under the test runner: it is not a stand-in ` +
-      "(scripts/harness-stand-ins.mjs)" +
+      "registered in the live run (scripts/harness-stand-ins.mjs, scripts/stand-in-run.mjs)" +
       (granted
         ? `, and HOOKNOSTIC_PLAYBACK does not select the ${harness} lane, though the case granted it.`
         : `, and no case granted the real ${harness} (${REAL_HARNESS_GRANT}, grantRealHarness).`),

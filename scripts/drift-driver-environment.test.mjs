@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -23,10 +23,12 @@ import {
   runProcess,
   startModelPlayback,
 } from "../packages/cli/test/harness-playback.js";
-import { markStandIns, shadowHarnesses } from "./harness-stand-ins.mjs";
+import { registerStandIns, shadowHarnesses } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
-const root = mkdtempSync(join(tmpdir(), "hooknostic-drift-env-"));
+// Inside the live run's folder, where the stand-ins written here are registered.
+const root = standInTemp("drift-env-");
 const bin = join(root, "bin");
 // The developer's account home, as the driver inherits it.
 const account = join(root, "account");
@@ -506,8 +508,8 @@ it("asks Copilot for its version in a checked environment and a scratch folder, 
     writeFileSync(join(standIn, "copilot"), '#!/bin/sh\nexec node "$(dirname "$0")/record-copilot.mjs" "$@"\n');
     chmodSync(join(standIn, "copilot"), 0o755);
   }
-  // The launcher written above, marked as a stand-in in its own content.
-  markStandIns(standIn);
+  // The launcher written above, registered as a stand-in.
+  registerStandIns(join(standIn, process.platform === "win32" ? "copilot.cmd" : "copilot"));
   const record = join(root, "dialect-copilot-starts.jsonl");
   const temp = join(root, "dialect-copilot-temp");
   mkdirSync(temp, { recursive: true });
@@ -562,8 +564,8 @@ it.runIf(process.platform === "win32")(
       'import { writeFileSync } from "node:fs"; if (process.argv.includes("--version")) { process.stdout.write("2.1.337 (Claude Code)\\n"); } else { writeFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ env: process.env, argv: process.argv.slice(2) })); }\n',
     );
     writeFileSync(join(standIn, "claude.cmd"), '@node "%~dp0\\record-claude.mjs" %*\r\n');
-    // The launcher written above, marked as a stand-in in its own content.
-    markStandIns(standIn);
+    // The launcher written above, registered as a stand-in.
+    registerStandIns(join(standIn, "claude.cmd"));
     const record = join(root, "dialect-discovery.json");
     const temp = join(root, "dialect-temp");
     mkdirSync(temp, { recursive: true });

@@ -291,13 +291,19 @@ refused.
 
 Every candidate is made absolute first, a relative `PATH` folder from the
 child's working folder, and the launch starts that absolute path, so what is
-checked is what runs. A stand-in carries its mark (`hooknostic:stand-in`) in
-its own content, and the check reads the file at its real location
-(`realpathSync.native`): a link, or a folder reached through a junction, that
-leads to an installed harness finds no mark there. A Windows `.cmd` shim is
-itself the file started, so the shim must carry the mark, and what a marked
-shim starts in turn is outside the check. A `.ps1` shim is never resolved,
-since `cmd` does not run one.
+checked is what runs. A stand-in is registered, never recognised: each run
+(`vitest.config.ts`, `scripts/stand-in-run.mjs`) creates a fresh folder,
+replacing any inherited `HKN_STAND_IN_RUN`, with a registry and the main
+process's pid. The helper writes each launcher inside it and registers its real
+path. The check accepts only a resolved file whose real location
+(`realpathSync.native`) is registered there, inside that folder, while that
+process lives, and the launch starts that real path. A link, or a folder
+reached through a junction, that leads to an installed harness is not
+registered. A child without a live run, and a leftover run from a crashed
+process, have no stand-ins. A Windows `.cmd` shim is itself the file started,
+so a shim must be registered, and what a registered shim starts in turn is
+outside the check. A `.ps1` override is refused, since `cmd` does not run one.
+On POSIX a candidate without an execute bit is passed over, as the shell does.
 
 The cases that grant one are `scripts/pi-drift-driver.test.mjs`'s three pi
 playback cases and the OpenCode v2 lane's drive cases in

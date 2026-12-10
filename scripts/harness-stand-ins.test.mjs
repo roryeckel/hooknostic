@@ -1,17 +1,18 @@
 // No test may start a real harness: every test file that runs a drift drive
 // puts a stand-in for every harness the driver can start first on PATH
 // (scripts/harness-stand-ins.mjs) before any drive runs.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { assertHarnessesShadowed, DRIFT_HARNESS_BINARIES, resolveOnPath, writeStandIns } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const root = mkdtempSync(join(tmpdir(), "hooknostic-stand-ins-"));
+// Inside the live run's folder, where the stand-ins written here are registered.
+const root = standInTemp("stand-ins-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the harness stand-ins", () => {
