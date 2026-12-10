@@ -206,6 +206,65 @@ describe("model playback auxiliary requests", () => {
   });
 });
 
+describe("model playback steps resolved per request", () => {
+  // .capture/codex-tool-cwd's background drive: write_stdin needs the
+  // session_id the harness reported in the previous call's output.
+  it("names each call by its callId and builds a step from the request it answers", async () => {
+    const tools = [
+      { type: "function", name: "exec_command", parameters: { type: "object", properties: { cmd: {} } } },
+      { type: "function", name: "write_stdin", parameters: { type: "object", properties: { session_id: {} } } },
+    ];
+    const server = await startModelPlayback("openai-responses", "rewrite", [
+      { kind: "tool", toolName: "exec_command", arguments: { cmd: "probe" }, callId: "call_exec" },
+      {
+        kind: "tool",
+        resolve: (request) => {
+          const output = JSON.stringify(request["input"]).match(/session ID (\d+)/);
+          return output === null
+            ? { kind: "text", text: "no session" }
+            : {
+                kind: "tool",
+                toolName: "write_stdin",
+                arguments: { session_id: Number(output[1]) },
+                callId: "call_poll",
+              };
+        },
+      },
+      { kind: "text", text: "done" },
+    ]);
+    const send = async (input: unknown[]) =>
+      (
+        await fetch(`${server.baseUrl}/v1/responses`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tools, input }),
+        })
+      ).text();
+    const calls = (stream: string) =>
+      stream
+        .split("\n")
+        .filter((line) => line.startsWith("data: {"))
+        .map((line) => JSON.parse(line.slice("data: ".length)) as { type: string; item?: Record<string, unknown> })
+        .filter((event) => event.type === "response.output_item.done" && event.item?.["type"] === "function_call")
+        .map((event) => event.item!);
+    try {
+      const [exec] = calls(await send([]));
+      expect(exec).toMatchObject({ name: "exec_command", call_id: "call_exec", id: "fc_call_exec" });
+      const output = {
+        type: "function_call_output",
+        call_id: "call_exec",
+        output: "Process running with session ID 4242",
+      };
+      const [poll] = calls(await send([output]));
+      expect(poll).toMatchObject({ name: "write_stdin", call_id: "call_poll" });
+      expect(JSON.parse(String(poll!["arguments"]))).toEqual({ session_id: 4242 });
+      expect(server.errors).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
 // ToolSearch's schema and the post-search deferred tool come from the processed
 // request capture in .capture/harness-playback/claude-tool-search-306.json.
 const TOOL_SEARCH = (

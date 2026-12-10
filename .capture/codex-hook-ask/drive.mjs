@@ -4,7 +4,8 @@
 // call that writes a marker file, and a project PreToolUse hook answers it.
 //
 //   node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-//     --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [--call shell|patch] [variant...]
+//     --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [--call shell|patch|background]
+//     [--workdir sub|omit|empty] [variant...]
 //   variant: ask | deny | none | native   (default: all four)
 //
 //   ask    -- hookSpecificOutput.permissionDecision "ask" + a reason (the question)
@@ -60,8 +61,17 @@ const SURFACE = option("--surface") ?? "all";
 // `shell` (default): a node command writing the marker. `patch`: the same
 // exec_command carrying an `apply_patch <<'EOF'` heredoc that adds the marker,
 // which Codex intercepts and runs as a nested apply_patch (.capture/codex-tool-cwd).
+// `background` (exec surface only): the node command waits before writing the
+// marker, so exec_command returns a running session, and scripted write_stdin
+// polls see it finish (.capture/codex-tool-cwd, 2026-12-10).
 const CALL = option("--call") ?? "shell";
-const flagValues = new Set([option("--bin"), option("--out"), option("--surface"), option("--call")]);
+// The call's workdir: `sub` (default) the project's sub/ directory, `omit` no
+// workdir key, `empty` the key with "" (.capture/codex-tool-cwd).
+const WORKDIR = option("--workdir") ?? "sub";
+if (!["shell", "patch", "background"].includes(CALL)) throw new Error(`unknown --call ${CALL}`);
+if (!["sub", "omit", "empty"].includes(WORKDIR)) throw new Error(`unknown --workdir ${WORKDIR}`);
+if (CALL === "background" && SURFACE !== "exec") throw new Error("--call background runs on --surface exec only");
+const flagValues = new Set([option("--bin"), option("--out"), option("--surface"), option("--call"), option("--workdir")]);
 const VARIANTS = argv.filter((arg) => !arg.startsWith("--") && !flagValues.has(arg));
 const NONCE = randomBytes(4).toString("hex");
 const MARKER = "hkn-ask-marker.txt";
@@ -179,7 +189,8 @@ async function discover() {
   const commandKey = ["cmd", "command"].find((key) => shell.properties.includes(key));
   const workdirKey = ["workdir", "cwd"].find((key) => shell.properties.includes(key));
   if (commandKey === undefined) throw new Error(`${shell.name} declares no command key: ${shell.properties}`);
-  return { tools, shell, commandKey, workdirKey };
+  const stdin = tools.find((tool) => tool.name === "write_stdin");
+  return { tools, shell, commandKey, workdirKey, stdin };
 }
 
 /**
@@ -188,18 +199,81 @@ async function discover() {
  * how a model makes Codex prompt under on-request.
  */
 function script(found, scratch, variant) {
+  if (CALL === "background") return backgroundScript(found, scratch);
   const command =
     CALL === "patch"
       ? `apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ${MARKER}\n+hkn-patched\n*** End Patch\nEOF\n`
       : `node -e "require('node:fs').writeFileSync('${MARKER}', process.cwd())"`;
   const args = { [found.commandKey]: found.shell.name === "shell" ? ["node", "-e", `require('node:fs').writeFileSync('${MARKER}', process.cwd())`] : command };
-  if (found.workdirKey !== undefined) args[found.workdirKey] = join(scratch.project, "sub");
+  setWorkdir(found, scratch, args);
   if (variant === "native") {
     if (!found.shell.properties.includes("sandbox_permissions")) throw new Error(`${found.shell.name} has no sandbox_permissions`);
     args["sandbox_permissions"] = "require_escalated";
     if (found.shell.properties.includes("justification")) args["justification"] = "HKN native approval control";
   }
   return [{ kind: "tool", toolName: found.shell.name, arguments: args }, { kind: "text", text: "done" }];
+}
+
+function setWorkdir(found, scratch, args) {
+  if (WORKDIR === "omit") return;
+  if (found.workdirKey === undefined) throw new Error(`${found.shell.name} declares no workdir key: ${found.shell.properties}`);
+  args[found.workdirKey] = WORKDIR === "empty" ? "" : join(scratch.project, "sub");
+}
+
+/** How long the background command waits before writing the marker. */
+const BACKGROUND_DELAY_MS = 15_000;
+/** write_stdin polls scripted before the drive gives up on the command finishing. */
+const BACKGROUND_POLLS = 4;
+
+/** The text of each function_call_output a Responses request carries, oldest first. */
+function toolOutputs(request) {
+  const input = Array.isArray(request["input"]) ? request["input"] : [];
+  return input
+    .filter((item) => item?.["type"] === "function_call_output")
+    .map((item) => ({ callId: item["call_id"], output: typeof item["output"] === "string" ? item["output"] : JSON.stringify(item["output"]) }));
+}
+
+/**
+ * A command that outlives exec_command's first yield (on Windows 0.175.0
+ * floors it at 10 s, `WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS`), then empty
+ * write_stdin polls. The session id comes from the harness's own output: 0.175.0
+ * draws it at random. A poll step turns into the closing text once the latest
+ * output reports the process exited.
+ */
+function backgroundScript(found, scratch) {
+  if (found.shell.name !== "exec_command") throw new Error(`background needs exec_command, not ${found.shell.name}`);
+  for (const key of ["yield_time_ms"]) {
+    if (!found.shell.properties.includes(key)) throw new Error(`exec_command declares no ${key}: ${found.shell.properties}`);
+  }
+  if (found.stdin === undefined) throw new Error("no write_stdin advertised");
+  for (const key of ["session_id", "chars", "yield_time_ms"]) {
+    if (!found.stdin.properties.includes(key)) throw new Error(`write_stdin declares no ${key}: ${found.stdin.properties}`);
+  }
+  const args = {
+    [found.commandKey]: `node -e "setTimeout(() => require('node:fs').writeFileSync('${MARKER}', process.cwd()), ${BACKGROUND_DELAY_MS})"`,
+    yield_time_ms: 1_000,
+  };
+  setWorkdir(found, scratch, args);
+  const poll = (index) => ({
+    kind: "tool",
+    resolve(request) {
+      const outputs = toolOutputs(request);
+      const latest = outputs.at(-1)?.output ?? "";
+      const session = outputs.map((entry) => entry.output.match(/session ID (\d+)/)).findLast(Boolean);
+      if (/Process exited with code/.test(latest) || session === undefined) return { kind: "text", text: "done" };
+      return {
+        kind: "tool",
+        toolName: "write_stdin",
+        callId: `call_poll_${index}`,
+        arguments: { session_id: Number(session[1]), chars: "", yield_time_ms: 30_000 },
+      };
+    },
+  });
+  return [
+    { kind: "tool", toolName: found.shell.name, callId: "call_exec", arguments: args },
+    ...Array.from({ length: BACKGROUND_POLLS }, (_, index) => poll(index + 1)),
+    { kind: "text", text: "done" },
+  ];
 }
 
 function markers(scratch) {
@@ -217,6 +291,7 @@ function summarize(scratch, playback) {
     permissionRequests: log.filter((entry) => entry.event === "PermissionRequest").length,
     agentRequests: playback.requests.filter((entry) => describeTools(entry).length > 0).length,
     reasonInRequests: playback.requests.some((entry) => JSON.stringify(entry).includes(`HKN-ASK-${NONCE}`)),
+    toolOutputs: toolOutputs(playback.requests.findLast((entry) => describeTools(entry).length > 0) ?? {}),
   };
 }
 
@@ -417,7 +492,7 @@ const found = await discover();
 writeFileSync(join(OUT, "discovery.json"), JSON.stringify(found, null, 2) + "\n");
 console.log(`[${VERSION}] shell tool ${found.shell.name} {${found.commandKey}${found.workdirKey ? `, ${found.workdirKey}` : ""}}`);
 const variants = VARIANTS.length > 0 ? VARIANTS : ["ask", "deny", "none", "native"];
-const suffix = CALL === "shell" ? "" : `-${CALL}`;
+const suffix = `${CALL === "shell" ? "" : `-${CALL}`}${WORKDIR === "sub" ? "" : `-workdir-${WORKDIR}`}`;
 for (const variant of variants) {
   if ((SURFACE === "exec" || SURFACE === "all") && variant !== "native") save(`exec-${variant}${suffix}`, await execSurface(found, variant));
   if (SURFACE === "tui" || SURFACE === "all") save(`tui-${variant}${suffix}`, await tuiSurface(found, variant));

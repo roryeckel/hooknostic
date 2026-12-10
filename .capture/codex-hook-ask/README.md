@@ -75,8 +75,8 @@ wording). The `ask` reason never
 reached the model or either output stream; with `ask` the turn continued
 exactly as with `none`.
 
-The drive's `--call patch` option belongs to `.capture/codex-tool-cwd`; it does
-not change this probe.
+The drive's `--call patch|background` and `--workdir sub|omit|empty` options
+belong to `.capture/codex-tool-cwd`; they do not change this probe.
 
 Upstream source agrees at every tag checked (`rust-v0.148.0`, `0.165.0`,
 `0.166.0`, `0.174.0`): `codex-rs/hooks/src/engine/output_parser.rs` maps

@@ -1435,6 +1435,19 @@ export interface TurnAction {
   reportedInputTokens?: number;
   /** Extra nested `exec_command` arguments beside `cmd`; only for `kind: "code"`. */
   codeArgs?: Record<string, unknown>;
+  /**
+   * The Responses `call_id` of a scripted `function_call` (default
+   * `call_playback`). A drive that makes several calls in one session sets it
+   * so each tool output and hook payload names its own call.
+   */
+  callId?: string;
+  /**
+   * Decide the step from the request it answers, for arguments only the
+   * harness knows: Codex's `write_stdin` takes the `session_id` its
+   * `exec_command` reported, which 0.175.0 draws at random. The returned action
+   * replaces this one for that request.
+   */
+  resolve?: (request: Record<string, unknown>) => TurnAction;
 }
 
 /**
@@ -1587,8 +1600,8 @@ function responsesTurn(
       action.arguments,
     );
     const item = {
-      id: "fc_playback",
-      call_id: "call_playback",
+      id: action.callId === undefined ? "fc_playback" : `fc_${action.callId}`,
+      call_id: action.callId ?? "call_playback",
       type: "function_call",
       name: tool.name,
       ...(tool.namespace !== undefined ? { namespace: tool.namespace } : {}),
@@ -1834,7 +1847,8 @@ export async function startModelPlayback(
         // Past the script's last turn the model keeps completing with text:
         // a harness that re-prompts (stop prevention) or retries gets a
         // defined response, never a 500.
-        const scripted = isAgentTurn ? (turns[Math.min(turn, turns.length) - 1] ?? auxiliaryAction) : auxiliaryAction;
+        const step = isAgentTurn ? (turns[Math.min(turn, turns.length) - 1] ?? auxiliaryAction) : auxiliaryAction;
+        const scripted = step.resolve === undefined ? step : step.resolve(parsed);
         // Discovery is a turn to the harness, not to the script. Keep the
         // named call pending, with a bounded budget even if discovery tools
         // change between requests. Auxiliary requests do not reset the budget.
