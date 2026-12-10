@@ -16,15 +16,23 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { checkHarnessLaunch, launchHarness, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
-import { processStartTime, registerStandIn, registryLine, standInTemp, startStandInRun } from "./stand-in-run.mjs";
+import {
+  processStartTime,
+  registeredStandIns,
+  registerStandIn,
+  registryLine,
+  standInTemp,
+  startStandInRun,
+} from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-registry-")));
@@ -62,6 +70,8 @@ function liveRunFolder(name) {
 // The launch check's words for "not registered", and for "no live run".
 const UNREGISTERED = /it is not a stand-in registered in the live run/;
 const NO_LIVE_RUN = /no live run/;
+
+const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
 
 describe("the stand-in registry", () => {
   it("refuses a file that merely contains the mark string, on PATH or named outright", () => {
@@ -404,7 +414,11 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       mode: 0o755,
     });
     expect(() => withRealHarness("claude", { PATH: folder })).toThrow(/not the file that was registered/);
-    expect(existsSync(`${folder}-without-claude`) ? readdirSync(`${folder}-without-claude`) : []).toEqual([]);
+    expect(
+      registeredStandIns().filter((registered) =>
+        fold(registered).startsWith(fold(`${realpathSync.native(folder)}-without-claude`)),
+      ),
+    ).toEqual([]);
   });
 
   // What the launch check approved as a stand-in must still be that stand-in
@@ -443,4 +457,48 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       expect(() => launchHarness(approved, ["run"], { self })).toThrow(/approved as a stand-in, but it is no longer/);
     },
   );
+
+  it("registers no copy of a stand-in whose source was swapped between its verification and its copy", () => {
+    const folder = standInTemp("swapped-before-copy-");
+    const file = join(folder, cmd("codex"));
+    writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    registerStandIn(file);
+    const source = fold(realpathSync.native(file));
+    // The seam: this worker's fs, synced into every module's bindings. Before
+    // the second top-level open, read or copy of the source (the first is
+    // its verification), its bytes are swapped.
+    const fs = createRequire(import.meta.url)("node:fs");
+    const originals = { openSync: fs.openSync, readFileSync: fs.readFileSync, copyFileSync: fs.copyFileSync };
+    let inside = false;
+    let accesses = 0;
+    const hook = (name) =>
+      function (target, ...rest) {
+        if (!inside && typeof target === "string" && fold(resolve(target)) === source && ++accesses === 2) {
+          inside = true;
+          try {
+            originals.copyFileSync.call(fs, join(REPO, "package.json"), target);
+          } finally {
+            inside = false;
+          }
+        }
+        return originals[name].call(this, target, ...rest);
+      };
+    for (const name of Object.keys(originals)) fs[name] = hook(name);
+    syncBuiltinESMExports();
+    let thrown;
+    try {
+      withRealHarness("claude", { PATH: folder });
+    } catch (error) {
+      thrown = error;
+    } finally {
+      Object.assign(fs, originals);
+      syncBuiltinESMExports();
+    }
+    expect(accesses, "the seam was reached").toBeGreaterThanOrEqual(2);
+    expect(thrown?.message).toMatch(/not the file that was registered/);
+    const copies = registeredStandIns().filter((registered) =>
+      fold(registered).startsWith(fold(`${realpathSync.native(folder)}-without-claude`)),
+    );
+    expect(copies).toEqual([]);
+  });
 });

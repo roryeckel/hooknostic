@@ -285,12 +285,13 @@ export function sameIdentity(left, right) {
  * (fileIdentity) and its `prefix`, arguments every launch of it puts before
  * its own. A test that builds a registry by hand writes these.
  */
-export function registryLine(file, { prefix = [] } = {}) {
+export function registryLine(file, { prefix = [], identity } = {}) {
   if (!Array.isArray(prefix) || prefix.some((word) => typeof word !== "string")) {
     throw new Error(`A stand-in's prefix is a list of arguments: ${JSON.stringify(prefix)}`);
   }
   const real = realpathSync.native(file);
-  return `${real}\t${JSON.stringify({ prefix, ...fileIdentity(real) })}\n`;
+  const { dev, ino, size, sha256 } = identity ?? fileIdentity(real);
+  return `${real}\t${JSON.stringify({ prefix, dev, ino, size, sha256 })}\n`;
 }
 
 /**
@@ -302,12 +303,12 @@ export function registryLine(file, { prefix = [] } = {}) {
  * prefix (harness-launch.mjs's launchHarness). Only a registered stand-in, still
  * the file that was registered, has one.
  */
-export function registerStandIn(file, env = process.env, { platform = process.platform, prefix = [] } = {}) {
+export function registerStandIn(file, env = process.env, { platform = process.platform, prefix = [], identity } = {}) {
   const { folder: run, problem } = liveStandInRun(env, { platform });
   if (run === undefined) throw new Error(`No live stand-in run (${STAND_IN_RUN}): ${problem}.`);
   const real = realpathSync.native(file);
   if (!inside(real, run, platform)) throw new Error(`A stand-in must lie inside the run's folder ${run}: ${real}`);
-  appendFileSync(join(run, REGISTRY), registryLine(real, { prefix }));
+  appendFileSync(join(run, REGISTRY), registryLine(real, { prefix, identity }));
   return real;
 }
 

@@ -3,16 +3,30 @@
 // wrote inside the live run's folder and registered there by its real path
 // (scripts/stand-in-run.mjs): the launch check (scripts/harness-launch.mjs)
 // accepts nothing else, whatever a file is called or says.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 
 import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command-lookup.js";
 import { grantRealHarness } from "./harness-launch.mjs";
 import {
+  fileIdentity,
   registeredFolders,
   registeredStandIn,
   registeredStandIns,
   registerStandIn,
+  sameIdentity,
   standInEntry,
 } from "./stand-in-run.mjs";
 
@@ -161,25 +175,49 @@ export function withRealHarness(harness, env = process.env, { platform = process
     }
     const folder = real === undefined ? undefined : ours.get(fold(real, platform));
     if (folder === undefined) return entry;
-    const without = `${folder}-without-${harness}`;
-    mkdirSync(without, { recursive: true });
+    // A fresh folder for each call: every copy in it is created exclusively,
+    // and a copy an earlier call registered is never overwritten.
+    const without = mkdtempSync(`${folder}-without-${harness}-`);
     for (const file of registered.filter(
       (path) => fold(join(folder, basename(path)), platform) === fold(path, platform),
     )) {
       const name = basename(file);
       if (name === harness || name.toLowerCase().startsWith(`${harness.toLowerCase()}.`)) continue;
-      // Only a stand-in still the file that was registered is copied; the copy
-      // is registered with its own identity, taken from the copy, and the
-      // source's prefix.
-      const entry = standInEntry(file);
-      if (!entry?.same) {
-        throw new Error(
+      // Only a stand-in still the file that was registered is copied. The
+      // source is read once, through one descriptor: those bytes are checked
+      // against its registered identity, and exactly those bytes are written,
+      // through the copy's own new descriptor, whose identity (from fstat, and
+      // the digest of the bytes written) is what the copy is registered with,
+      // with the source's prefix. Nothing is read twice between the check and
+      // the copy.
+      const refuse = () =>
+        new Error(
           `Refusing to copy ${file} for a case that asks for the real ${harness}: it is registered as a stand-in, ` +
             "but it is not the file that was registered.",
         );
+      const entry = standInEntry(file);
+      if (!entry?.same) throw refuse();
+      const source = fileIdentity(entry.real, { bytes: true });
+      if (!sameIdentity(entry.identity, source)) throw refuse();
+      const copy = join(without, name);
+      const fd = openSync(copy, "wx", source.mode);
+      let written;
+      try {
+        let offset = 0;
+        while (offset < source.bytes.length)
+          offset += writeSync(fd, source.bytes, offset, source.bytes.length - offset);
+        written = fstatSync(fd, { bigint: true });
+      } finally {
+        closeSync(fd);
       }
-      copyFileSync(entry.real, join(without, name));
-      registerStandIn(join(without, name), process.env, { prefix: entry.prefix });
+      if (String(written.size) !== source.size) {
+        rmSync(copy, { force: true });
+        throw refuse();
+      }
+      registerStandIn(copy, process.env, {
+        prefix: entry.prefix,
+        identity: { dev: String(written.dev), ino: String(written.ino), size: source.size, sha256: source.sha256 },
+      });
     }
     return without;
   });
