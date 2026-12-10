@@ -8,6 +8,7 @@ import { expect, test } from "vitest";
 
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
 import { withoutNames } from "../../scripts/environment-names.mjs";
+import { answer } from "./mcp-answer.mjs";
 
 /** Without model credentials, in every spelling a Windows child reads. */
 function withoutCredentials(): NodeJS.ProcessEnv {
@@ -45,22 +46,13 @@ test("captures Claude package remote MCP placeholder expansion", async () => {
       ...(Object.keys(probeHeaders).length === 0 ? {} : { probeHeaders }),
     });
     const rpc = body === "" ? {} : (JSON.parse(body) as { id?: unknown; method?: string; params?: { protocolVersion?: string } });
-    if (rpc.id === undefined) {
-      response.writeHead(202).end();
+    const reply = answer(rpc, request.headers, "hooknostic-package-environment-probe");
+    if (reply.message === undefined) {
+      response.writeHead(reply.status).end();
       return;
     }
-    const result =
-      rpc.method === "initialize"
-        ? {
-            protocolVersion: rpc.params?.protocolVersion ?? "2024-11-05",
-            capabilities: { tools: {} },
-            serverInfo: { name: "hooknostic-package-environment-probe", version: "1.0.0" },
-          }
-        : rpc.method === "tools/list"
-          ? { tools: [] }
-          : {};
     response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "hooknostic-package-environment-probe" });
-    response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+    response.end(JSON.stringify(reply.message));
   });
   transport.on("connection", (socket) => {
     sockets.add(socket);

@@ -35,7 +35,8 @@ async function runCaptureProcess(phase, command, args, options) {
 const modelId = process.env.HKN_MODEL_ID ?? "hooknostic-playback";
 const project = join(root, "project");
 diagnostics.start("prepare-project");
-const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp() : undefined;
+// HKN_REMOTE_MCP_ERA=modern makes the remote peer a 2026-07-28 server (remote-mcp.mjs).
+const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp({ era: process.env.HKN_REMOTE_MCP_ERA ?? "legacy" }) : undefined;
 const remoteServers = remote ? Object.fromEntries(["http"].map(type => [type, {
   type: type === "http" ? "streamable-http" : "sse",
   url: remote.url + "/" + ((effect === "project-remote" || effect === "project-oauth") ? "${HKN_REMOTE_PATH:-http}" : type),
