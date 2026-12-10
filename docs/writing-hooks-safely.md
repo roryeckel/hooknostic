@@ -8,8 +8,12 @@ ship a hook that other people will run.
 ## Keep stdout for the harness
 
 Claude Code and Codex run your artifact as a command and read its **stdout as the
-hook's reply**, parsed as JSON. Anything else written there stops the reply parsing, so
-the `block` or rewrite it carried cannot be relied on.
+hook's reply**. Almost always that is a structured reply, a JSON object; anything else
+written there stops it parsing, so the `block` or rewrite it carried cannot be relied
+on. One reply is plain text by design: context for Claude Code's PreCompact, which it
+adds to the compaction instructions, and which succeeds on exit 0
+([capture](../.capture/claude-hook-outputs/README.md)). Stray output there would land
+in those instructions.
 
 The generated command shims claim stdout before your plugin's modules even load:
 `process.stdout` and the global `console` are pointed at a stream that forwards to
@@ -394,7 +398,12 @@ timeout, or have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (millisecon
 wherever the target can block that event. The dispatcher can only do that while its
 process runs. When the process itself fails, only the harness sees it. That happens
 when Node cannot start it, the bundle cannot load, the harness kills it at the native
-deadline, it crashes, or its reply on stdout is not valid JSON.
+deadline, it crashes, or its structured reply on stdout is malformed: Claude Code
+reports output that "looks like a JSON object but is not valid JSON". Plain
+PreCompact instructions are not a structured reply, and succeed on exit 0 (above).
+The Claude adapter prefixes any that would start with `{` or `[`, so they never
+look like one. Their success was captured without the switch below; the two
+together have not been run.
 
 Claude Code 2.1.295 and later, and Codex 0.173.0 and later, let a hook entry say what
 happens then. Under `onHookError: "block"` the generated entries ask them to block, on
