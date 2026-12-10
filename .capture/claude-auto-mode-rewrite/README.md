@@ -180,22 +180,51 @@ the real account. The session's `HOME`, `USERPROFILE`, `APPDATA`,
 its project is a scratch folder too. Its config starts as
 `{ "hasCompletedOnboarding": true }`, with no flag cache.
 
-**Where the token goes.** Only into Claude Code's own launch. The pty host
-starts with an environment that holds no credential, and so does everything it
-starts, which on Windows includes node-pty's console-list agent. The runner
-then passes `CLAUDE_CODE_OAUTH_TOKEN` over the host's IPC channel
-(`startPtyHost`'s `privateEnv`), and the host merges it into the one
-environment it hands node-pty's spawn of Claude Code, never into its own
-`process.env` or onto a command line. The same holds under
-`NODE_DEBUG=child_process`, which prints every spawn's whole environment. The
-hooks and the MCP server are Claude Code's own children, so they get whatever
-Claude Code passes them, which may include the token.
+**Who can hold the token.** These, and no claim is made beyond them:
+
+- **The runner process**, in memory: it reads `HKN_CLAUDE_OAUTH_TOKEN`. Before
+  it starts any child, preflight refuses a run whose environment holds the
+  token's value under any other name, so `--version`, `git init` and the pty
+  host start from an environment without it.
+- **The pty host process**, in memory, never in its environment or on its
+  command line. The runner sends `CLAUDE_CODE_OAUTH_TOKEN` over the host's IPC
+  channel once, when the host asks (`startPtyHost`'s `privateEnv`). The
+  client in the runner then drops its copy; the runner itself keeps the token
+  for the whole run, to redact by it. The IPC message is plaintext: a memory
+  dump of the runner or the host can hold the token.
+- **node-pty's spawn path**, which differs by platform. In node-pty 1.1.0's
+  source (`src/win/conpty.cc`, `src/unix/pty.cc`, `src/unix/spawn-helper.cc`):
+  - Windows: the host builds the environment block and calls `CreateProcessW`
+    for Claude Code itself; no helper process receives the block. This
+    repository's tests run there and show the host's own environment, its
+    threads, and node-pty's console-list agent never hold the value
+    (`scripts/pty-process.test.mjs`). The console host that ConPTY starts was
+    not examined.
+  - Linux: the host calls `forkpty`, and the forked child, a copy of the host,
+    sets the environment and execs Claude Code. Established from the source
+    only; not run on Linux here.
+  - macOS: the host starts node-pty's native `spawn-helper` with the whole
+    environment, token included, and `spawn-helper` execs Claude Code. While
+    it runs, `spawn-helper` holds the token in its environment. Established
+    from the source only; not run on macOS here.
+- **Claude Code**, in its environment.
+- **Whatever Claude Code starts**, the hooks and the MCP server included: they
+  get whatever environment Claude Code passes them, which may include the
+  token.
+
+`NODE_DEBUG=child_process` prints the environment of every spawn made through
+Node's `child_process`. That covers the runner's children and the pty host,
+none of which gets the token. node-pty's spawn of Claude Code does not go
+through `child_process`.
 
 **What is redacted, and what is not.** Every record the runner owns is
 redacted at its first write:
 
 - The runner's own files (`summary.raw.json`, `screen-*.txt`, its copy of the
   transcript) and console summary: it holds the token and replaces it exactly.
+  A screen is read as logical lines, with the rows the terminal soft-wrapped
+  joined, before it is redacted (`screen-capture.mjs`). So a token wider than
+  the terminal is replaced whole, and the program's own newlines stay.
 - The hook's records (`captured/<event>.jsonl`) and the MCP server's log
   (`echo-calls.jsonl`). Neither is handed the token. Each gets its SHA-256
   digest and length as arguments, written into the scratch project's
@@ -206,6 +235,11 @@ redacted at its first write:
   summary (never the token), and promotion (`promote-run.mjs`) redacts the
   run's entry by them once more before it reaches
   `observations-<version>.json`.
+
+Redaction finds the token's exact characters, in one run: whole, or split
+only at a soft wrap the screen capture joined. A value that was encoded
+(JSON-escaped, base64, URL-encoded), truncated, split by the program's own
+newline, or otherwise transformed is outside this guarantee.
 
 Claude Code's own files are not the runner's and are not redacted: its
 transcript under `<run>/claude-config/projects/`, and its state in

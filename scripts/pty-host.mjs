@@ -34,10 +34,13 @@
 // the terminal's program may hold, such as a credential. The host asks for them
 // over its IPC channel ({ type: "private-env-request" } out, { type:
 // "private-env", env } in) and merges them into the one environment it gives
-// node-pty's spawn. They never enter this process's own environment, so
-// nothing else the host or node-pty starts (on Windows, the console-list
-// agent it forks to kill a terminal) inherits them, and they are never on a
-// command line. Messages that arrive before the terminal starts are kept and
+// node-pty's spawn. They never enter this process's own environment, so a
+// process the host starts from that environment (on Windows, the console-list
+// agent node-pty forks to kill a terminal) does not inherit them, and they are
+// never on a command line. node-pty's spawn path itself receives them: on
+// macOS its native spawn-helper gets the program's whole environment before
+// it execs the program, and on Linux the forked child sets it before exec.
+// The IPC message is plaintext in this process's memory and the caller's. Messages that arrive before the terminal starts are kept and
 // handled once it has. Without the flag nothing is asked for and the terminal
 // starts at once, as it always has.
 import { createRequire } from "node:module";
