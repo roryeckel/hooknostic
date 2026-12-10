@@ -194,8 +194,10 @@ export const REFUSED_ENGINE_CLASSES_BY_BUN: Readonly<Record<string, readonly str
 export const ORDINARY_ENGINE_CLASS_NAMES: readonly string[] = Object.freeze(["Object", "ProxyObject", "Array"]);
 
 /**
- * The names the engine-class check refuses on any Bun: every build's, so a
- * build not observed here refuses what an observed one did.
+ * The names the engine-class check refuses on any Bun: every build's. On a
+ * build not observed here, that union applies only once the check has passed
+ * its load-time check there; a name on no list refuses nothing, so a kind
+ * that build names differently is accepted until it is observed and listed.
  */
 export const REFUSED_ENGINE_CLASSES: readonly string[] = Object.freeze(
   [...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort(),

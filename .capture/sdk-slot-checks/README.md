@@ -55,10 +55,14 @@ and, separately, null, adds an enumerable `command`, and records:
 - whether `findNonJsonPath` refuses it;
 - `engineClass`: the engine's class for it, read straight from `bun:jsc`'s `jscDescribe`
   with the pattern `slots.ts` parses (null on Node), whatever the SDK's list holds;
-- `refusedWithoutEngineBy`: what refuses it without the engine-class check
-  (`ArrayBuffer.isView`, a `node:util` predicate, an own symbol-keyed, non-enumerable or
-  accessor property, which rules (c) and (e) refuse, or an own value that is itself
-  refused), or null when only that check could;
+- `refusedWithoutEngineBy`: what refuses it when the engine-class check is left out of
+  the SDK's walk at every depth, or null when only that check could. The verdict comes
+  from that engine-free walk (`findNonJsonPathWithSlotChecks` in `json.ts`, given this
+  runtime's slot checks without the engine check), and `classify.mjs` labels it:
+  `ArrayBuffer.isView`, a `node:util` predicate, an own symbol-keyed, non-enumerable
+  or accessor property, which rules (c) and (e) refuse, or a nested value refused
+  deeper. `packages/sdk/src/slots-probe.test.ts` checks that a kind only the engine
+  check refuses, nested one level down, is reported as not refused without it;
 - if refused, `by`: that same reason, or the engine class that refused it;
 - if not refused, the copy `copyJsonValue` makes.
 
@@ -171,13 +175,16 @@ prototype is that realm's `Object.prototype`. That is rule (a), unchanged since 
   a `DOMException` as a native error, and a `MessageChannel` by its own `port1`.
 - **Node cannot detect the rest without breaking the walk's rules.** `URL`,
   `URLSearchParams`, `Headers`, `AbortController`, `WeakRef`, `FinalizationRegistry`,
-  the array and string iterators, `Intl`, and `WebAssembly` objects keep their state in
-  private fields or in internal slots no `node:util` predicate names. The only other
+  the array and string iterators, the `WebAssembly` objects tested, and
+  the `Intl` kinds tested (`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`,
+  `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.Locale`,
+  `Intl.Segmenter` and `Intl.DisplayNames`) keep their state in private fields or in internal slots no `node:util` predicate names. The only other
   ways to tell them call a brand-checking method that throws for every other object, or
   read properties.
 - **Bun** refuses every T2 kind through the engine-class check. It refuses an `Event`
-  without it, by its own `isTrusted` accessor (rule (e)). `Intl` and `Temporal` objects
-  read `Object` there, like a plain record, and are not detected.
+  without it, by its own `isTrusted` accessor (rule (e)). The `Intl` kinds tested, and
+  `Temporal.Instant` on Bun 1.4.2 and 1.4.4 (the only runtimes here that have it), read
+  `Object` there, like a plain record, and are not detected.
 
 **On Bun 1.3.14**, `node:util`'s `isBoxedPrimitive`, `isBigIntObject` and
 `isSymbolObject` all answer false for a boxed BigInt or Symbol whose prototype changed,
@@ -289,7 +296,10 @@ are `observations/shim-fixed.txt` (with the list) and `observations/shim-31f363b
 - `packages/sdk/src/json.test.ts` pins the guarantee for each host kind: refused, or
   copied as exactly its own enumerable data.
 - This record is the evidence for the Bun rows.
-- A newer Bun whose `jscDescribe` line changes form fails the load-time check, and one
-  that renames a kind leaves that kind unlisted. Either way the kind is accepted there,
-  rather than any record being refused. Re-run both scripts, and update the list from
+- On a Bun build nobody has observed, the engine-class check uses the union of the
+  observed builds' lists, and only once it has passed its load-time check there. A
+  class name on no list refuses nothing, so a kind that build names differently is
+  accepted until it is observed and listed. A build whose `jscDescribe` line changes
+  form fails the load-time check, and the T2 kinds are accepted there. Either way, no
+  record is refused for a name nobody observed. Re-run both scripts, and update the list from
   the new observation file, when OpenCode moves to a Bun build not listed here.

@@ -7,6 +7,7 @@
  * (`bigint`, cycles), or changes type (`Date`, `Map`, class instances) on the
  * way out. The dispatcher rejects non-JSON payloads as HN401 instead.
  */
+import type { SlotCheck } from "./slots.js";
 import { RUNTIME_SLOT_CHECKS } from "./slots.js";
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -24,9 +25,8 @@ const STOP = new Error("not a canonical JSON value");
 type Stop = (path: string) => never;
 
 /** Whether `current` has an internal slot one of this runtime's slot checks tells (slots.ts). */
-function hasSlot(current: object): boolean {
-  for (let index = 0; index < RUNTIME_SLOT_CHECKS.length; index += 1)
-    if (RUNTIME_SLOT_CHECKS[index]!(current)) return true;
+function hasSlot(current: object, checks: readonly SlotCheck[]): boolean {
+  for (let index = 0; index < checks.length; index += 1) if (checks[index]!(current)) return true;
   return false;
 }
 
@@ -130,19 +130,26 @@ interface Inspected {
  *       fails or is missing, or a Bun build names one of these kinds
  *       differently, they are accepted on that build, as their own
  *       enumerable data.
- *     - Not detected anywhere: Intl objects (Bun names their class Object).
- *       Temporal objects were observed only where the runtime has them, Bun
- *       1.4.2 and 1.4.4, and are not detected there.
+ *     - On a Bun build not observed here, the engine-class check uses the
+ *       union of the observed builds' lists, and only once it has passed its
+ *       load-time check there; a class name on no list refuses nothing, so a
+ *       kind that build names differently is accepted until it is observed
+ *       and listed.
+ *     - Not detected on any runtime where tested: the Intl kinds tested
+ *       (Intl.DateTimeFormat, NumberFormat, Collator, PluralRules,
+ *       RelativeTimeFormat, ListFormat, Locale, Segmenter and DisplayNames),
+ *       which Bun names Object. Temporal.Instant was tested only where the
+ *       runtime has it, Bun 1.4.2 and 1.4.4, and is not detected there.
  *     For anything not refused, the copy, and so what an adapter writes, is
  *     only the object's own enumerable data properties, each a JSON value by
  *     these same rules.
  */
-function inspect(current: object, path: string, stop: Stop): Inspected {
+function inspect(current: object, path: string, stop: Stop, checks: readonly SlotCheck[]): Inspected {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current) as object | null;
   const array = Array.isArray(current);
   if (array ? prototype !== Array.prototype : !isPlainPrototype(prototype)) return stop(path);
-  if (!array && hasSlot(current)) return stop(path);
+  if (!array && hasSlot(current, checks)) return stop(path);
   if (inheritsToJson(prototype, current)) return stop(path);
   if (array) {
     // "length" is one of the keys, so this is its one look.
@@ -188,7 +195,12 @@ function inspect(current: object, path: string, stop: Stop): Inspected {
  * copy's prototype chain is the one whose `toJSON` was checked. Throws only
  * `STOP`, after recording in `state` the path where the walk stopped.
  */
-function walk(value: unknown, copy: { freeze: boolean } | undefined, state: { stoppedAt?: string }): unknown {
+function walk(
+  value: unknown,
+  copy: { freeze: boolean } | undefined,
+  state: { stoppedAt?: string },
+  checks: readonly SlotCheck[],
+): unknown {
   const stop: Stop = (path) => {
     state.stoppedAt = path;
     throw STOP;
@@ -209,7 +221,7 @@ function walk(value: unknown, copy: { freeze: boolean } | undefined, state: { st
     if (current === null) return null;
     if (ancestors.has(current)) return stop(path); // cycle
     try {
-      const inspected = inspect(current, path, stop);
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
       const childPath = (key: string) => (inspected.array ? `${path}[${key}]` : `${path}.${key}`);
       let result: unknown;
@@ -246,15 +258,27 @@ function walk(value: unknown, copy: { freeze: boolean } | undefined, state: { st
 
 /**
  * Locate the first value that is not a canonical JSON value (null, boolean,
- * finite number, string, array, plain object â€” acyclic, data properties only).
+ * finite number, string, array, plain object — acyclic, data properties only).
  * Returns a path such as `$`, `$.tool.args[2]` or `undefined` when the whole
  * value is JSON. Observes each object's keys, prototype and own descriptors
  * once: no getter runs. Never throws, whatever a Proxy trap does.
  */
 export function findNonJsonPath(value: unknown): string | undefined {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+
+/**
+ * `findNonJsonPath` with the given slot checks in place of this runtime's
+ * own, for every object the walk visits. Not part of the SDK's public API
+ * (index.ts re-exports this module by name, without it): .capture/sdk-slot-checks
+ * uses it to judge a value with Bun's engine-class check left out.
+ *
+ * @internal
+ */
+export function findNonJsonPathWithSlotChecks(value: unknown, checks: readonly SlotCheck[]): string | undefined {
   const state: { stoppedAt?: string } = {};
   try {
-    walk(value, undefined, state);
+    walk(value, undefined, state, checks);
     return undefined;
   } catch {
     // Only STOP leaves a walk; the thrown value is not inspected regardless.
@@ -288,7 +312,7 @@ export function isJsonValue(value: unknown): value is JsonValue {
 export function copyJsonValue(value: unknown, options: { freeze: boolean }): unknown {
   const state: { stoppedAt?: string } = {};
   try {
-    return walk(value, options, state);
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
   } catch {
     // Only STOP leaves a walk; the thrown value is not inspected regardless.
     throw new TypeError(

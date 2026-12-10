@@ -115,28 +115,18 @@ const engineClassOf = (value) => {
   return slots.JSC_CLASS.exec(String(jsc.jscDescribe(value)))?.[1] ?? null;
 };
 
-/**
- * What refuses `value` without the engine-class check, asked in the walk's
- * order, or null when only that check could: `ArrayBuffer.isView`, a
- * `node:util` predicate, an own key rules (c) or (e) refuse, or an own value
- * that is itself refused.
- */
-function refusedWithoutEngineBy(value) {
-  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return "rule (a)";
-  if (ArrayBuffer.isView(value)) return "ArrayBuffer.isView";
-  const predicate = present.find((name) => types[name](value));
-  if (predicate !== undefined) return `node:util ${predicate}`;
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (typeof key === "symbol") return `rule (c): own symbol key ${key.toString()}`;
-    if (!descriptor.enumerable) return `rule (c): own non-enumerable key ${key}`;
-    if (!("value" in descriptor)) return `rule (e): own accessor ${key}`;
-    const nested = sdk.findNonJsonPath(descriptor.value);
-    if (nested !== undefined) return `nested value at $.${key}`;
-  }
-  return null;
-}
-
+// The SDK's walk run with this runtime's slot checks minus the engine-class
+// check, for every object it visits, so nothing nested is judged with it.
+const json = await import(new URL("json.js", dist).href);
+const { refusedWithoutEngineBy: classify } = await import(new URL("./classify.mjs", import.meta.url).href);
+const checksWithoutEngine = slots.slotChecksFor({ isView: ArrayBuffer.isView, types, jsc: undefined });
+const refusedWithoutEngineBy = (value) =>
+  classify(value, {
+    findPath: sdk.findNonJsonPath,
+    findPathWithoutEngine: (candidate) => json.findNonJsonPathWithSlotChecks(candidate, checksWithoutEngine),
+    types,
+    present,
+  });
 const judge = (make, prototype) => {
   const value = Object.setPrototypeOf(make(), prototype);
   try {

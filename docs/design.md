@@ -909,9 +909,13 @@ composed HookResult
    checks, but on Bun only while its engine-class check passes its load-time check
    and lists the class: `Blob`, `File`, web streams and event and encoding objects.
    On Bun only, under that same condition: `URL`, `Headers`, `WeakRef` and other
-   natively implemented objects. ADR-0003's 2026-12-10 note lists each kind per
-   runtime. For any other object the copy, and so what an adapter writes, is only its
-   own enumerable JSON data.
+   natively implemented objects. On a Bun build nobody has observed, the union of the
+   observed builds' lists applies once the load-time check passes there, an unlisted
+   class refuses nothing, and a kind that build names differently is accepted until
+   it is observed and listed. ADR-0003's 2026-12-10 note lists each kind tested per
+   runtime, and the ones not detected (the `Intl` kinds tested, and `Temporal.Instant`
+   on Bun 1.4.2 and 1.4.4). For any other object the copy, and so what an adapter
+   writes, is only its own enumerable JSON data.
 3. Context additions and notifications accumulate in declaration order, each under
    its own conservative configurable size cap.
 4. `block`, `requestApproval`, `preventStop` and `blockContinuation` are terminal;

@@ -167,13 +167,18 @@ their `packageManager` (`.capture/sdk-slot-checks`, which has the table):
   on Bun 1.3.14 a BigInt or Symbol wrapper, which its `node:util` cannot tell once the
   prototype changed. Node keeps these kinds' state in private fields or internal slots
   that only a throwing brand check or a property read could see.
-- **Not detected:** `Intl` objects on every runtime, since Bun names their class
-  `Object`. `Temporal` objects were observed only where the runtime has them, on Bun
-  1.4.2 and 1.4.4, and are not detected there.
+- **Not detected on any runtime where tested:** the `Intl` kinds tested
+  (`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`, `Intl.PluralRules`,
+  `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.Locale`, `Intl.Segmenter` and
+  `Intl.DisplayNames`), which Bun names `Object`. `Temporal.Instant` was tested only
+  where the runtime has it, on Bun 1.4.2 and 1.4.4, and is not detected there.
 
 A refusal on Bun by the engine-class check holds only while it passes its load-time
 check and for the names on its list. If the check is disabled, or a Bun build names one
-of these kinds differently, the kind is accepted on that build as below.
+of these kinds differently, the kind is accepted on that build as below. On a Bun build
+nobody has observed, the check uses the union of the observed builds' lists, and only
+after passing its load-time check there; a class name on no list refuses nothing, so a
+kind that build names differently is accepted until it is observed and listed.
 For anything not refused, the copy, and so what an adapter writes, is only the object's
 own enumerable data properties, each a JSON value by the walk's rules.
 

@@ -413,9 +413,9 @@ var RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
 
 // ../../packages/sdk/dist/json.js
 var STOP = new Error("not a canonical JSON value");
-function hasSlot(current) {
-  for (let index = 0; index < RUNTIME_SLOT_CHECKS.length; index += 1)
-    if (RUNTIME_SLOT_CHECKS[index](current))
+function hasSlot(current, checks) {
+  for (let index = 0; index < checks.length; index += 1)
+    if (checks[index](current))
       return true;
   return false;
 }
@@ -436,13 +436,13 @@ function inheritsToJson(prototype, origin) {
 function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function inspect(current, path, stop) {
+function inspect(current, path, stop, checks) {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current);
   const array2 = Array.isArray(current);
   if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
     return stop(path);
-  if (!array2 && hasSlot(current))
+  if (!array2 && hasSlot(current, checks))
     return stop(path);
   if (inheritsToJson(prototype, current))
     return stop(path);
@@ -486,7 +486,7 @@ function inspect(current, path, stop) {
   }
   return { array: false, prototype, children };
 }
-function walk(value, copy, state) {
+function walk(value, copy, state, checks) {
   const stop = (path) => {
     state.stoppedAt = path;
     throw STOP;
@@ -509,7 +509,7 @@ function walk(value, copy, state) {
     if (ancestors.has(current))
       return stop(path);
     try {
-      const inspected = inspect(current, path, stop);
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
       const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
       let result;
@@ -541,9 +541,12 @@ function walk(value, copy, state) {
   return visit(value, "$");
 }
 function findNonJsonPath(value) {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+function findNonJsonPathWithSlotChecks(value, checks) {
   const state = {};
   try {
-    walk(value, void 0, state);
+    walk(value, void 0, state, checks);
     return void 0;
   } catch {
     return state.stoppedAt ?? "$";
@@ -552,7 +555,7 @@ function findNonJsonPath(value) {
 function copyJsonValue(value, options) {
   const state = {};
   try {
-    return walk(value, options, state);
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
   } catch {
     throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
