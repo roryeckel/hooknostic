@@ -48,7 +48,9 @@ describe("applyCodex", () => {
     expect(native).toEqual(loadFixture("codex", "0.148", "pre-tool-rewrite.output.json"));
   });
 
-  it("encodes requestApproval as permissionDecision ask", async () => {
+  // Defensive wire only: the engine rejects "ask" and the cell is unsupported
+  // (.capture/codex-hook-ask). The playback watch sends this same fixture.
+  it("encodes requestApproval as the schema's permissionDecision ask", async () => {
     const native = await applyCodex(
       result({
         event: "tool.before",

@@ -1,0 +1,92 @@
+{
+  "0.148.0": {
+    "lane-never-then-on-request": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "on-request-only": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "config-toml-on-request": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "unset": {
+      "exit": 0,
+      "headerApproval": "never"
+    }
+  },
+  "0.172.0": {
+    "lane-never-then-on-request": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "on-request-only": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "config-toml-on-request": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "unset": {
+      "exit": 0,
+      "headerApproval": "never"
+    }
+  },
+  "0.173.0": {
+    "lane-never-then-on-request": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "on-request-only": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "config-toml-on-request": {
+      "exit": 0,
+      "headerApproval": "never"
+    },
+    "unset": {
+      "exit": 0,
+      "headerApproval": "never"
+    }
+  },
+  "0.174.0": {
+    "lane-never-then-on-request": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    },
+    "on-request-only": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    },
+    "config-toml-on-request": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    },
+    "unset": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    }
+  },
+  "0.175.0": {
+    "lane-never-then-on-request": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    },
+    "on-request-only": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    },
+    "config-toml-on-request": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    },
+    "unset": {
+      "exit": 0,
+      "headerApproval": "on-request"
+    }
+  }
+}

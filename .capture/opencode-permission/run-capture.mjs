@@ -8,6 +8,8 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 const mode = process.argv[2] ?? "observe";
 const waitMs = Number(process.argv[3] ?? "60000");
 const here = resolve(import.meta.dirname);
@@ -95,10 +97,7 @@ const env = {
   OPENCODE_SERVER_PASSWORD: "hkn-capture",
   OPENCODE_SERVER_USERNAME: "hooknostic",
 };
-delete env.OPENCODE;
-delete env.OPENCODE_PID;
-delete env.OPENCODE_BINARY;
-delete env.OPENCODE_CONFIG_CONTENT;
+deleteNames(env, ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"]);
 
 const auth = { authorization: `Basic ${Buffer.from("hooknostic:hkn-capture").toString("base64")}` };
 const servePort = 47461 + Number(process.pid % 100);

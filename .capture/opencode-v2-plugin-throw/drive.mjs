@@ -21,6 +21,9 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// From the checkout this runner lives in, not HKN_REPO's, which may predate it.
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 const repo = process.env.HKN_REPO ? pathToFileURL(process.env.HKN_REPO.replace(/[\\/]?$/, "/")) : new URL("../../", import.meta.url);
 register(new URL("scripts/ts-resolve-hook.mjs", repo).href);
 const { runProcess, startModelPlayback } = await import(new URL("packages/cli/test/harness-playback.ts", repo).href);
@@ -180,7 +183,7 @@ for (const name of cases) {
     HKN_THROW: domain,
     HKN_THROW_TRACE: trace,
   };
-  for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE|^HOOKNOSTIC/.test(key)) delete env[key];
+  deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE|^HOOKNOSTIC/]);
   const version = (await runProcess(binary, ["--version"], { cwd: root, env })).stdout.trim().replace(/^opencode v/, "");
   const model = await startModelPlayback("openai-chat", "rewrite", [{ kind: "tool", disposition: "rewrite" }, { kind: "text", text: SUMMARY }]);
   let record = { case: name, version, platform: process.platform };

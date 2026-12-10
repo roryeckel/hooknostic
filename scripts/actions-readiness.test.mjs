@@ -667,7 +667,8 @@ it.each([
       printf '{"verdict":"drift"}' > drift-verdict-codex.json
       jq() {
         echo ARTIFACT_READ >&2
-        if [[ "$1" == "-r" ]]; then echo install-failure; fi
+        # The drift gate reads the playback step's own outcome: one that ran.
+        if [[ "$1" == "-r" && "$2" == ".stepOutcome" ]]; then echo failure; elif [[ "$1" == "-r" ]]; then echo install-failure; fi
       }
       gh() { echo EXTERNAL_CALL >&2; }
       trap 'if [[ -f "$GITHUB_OUTPUT" ]]; then cat "$GITHUB_OUTPUT"; fi' EXIT`,
@@ -680,5 +681,105 @@ it.each([
       expect(result.stderr).toContain("ARTIFACT_READ");
       if (accepted) expect(result.stdout).toContain(accepted);
     }
+  }
+});
+
+// verify uploads an outcome for every leg, install and prepare failures
+// included, so the drift gate keys on the playback step's own outcome: drift
+// runs after a playback that ran, passed or failed, and not after one that
+// never started.
+it.each([
+  ["success", "run=true"],
+  ["failure", "run=true"],
+  ["skipped", "run=false"],
+  ["", "run=false"],
+])("Gate on drift relevance runs drift only after a playback step that ran (%j)", (stepOutcome, expected) => {
+  const result = runWatchStep(
+    "Gate on drift relevance",
+    {
+      "steps.artifact.outcome": "success",
+      "matrix.harness": "codex",
+      "inputs.force_llm": "false",
+      "inputs.dry_run": "false",
+    },
+    `printf '{}' > watch-outcome-codex.json
+    jq() { [[ "$*" == "-r .stepOutcome watch-outcome-codex.json" ]] && echo "${stepOutcome}"; }
+    trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+  );
+  expect(result.stdout.split("\n")).toContain(expected);
+});
+
+// A passing lane can open its record PR and then lose its drift artifact to a
+// timeout, a cancellation or an upload failure. The coordinator holds the PR
+// without a verdict, so publish-verdict names the hold, but only after this
+// run's matching passing playback.
+it.each([
+  [0, true],
+  [1, false],
+])(
+  "Resolve verdict marks a missing verdict only for this run's matching passing playback (jq -e exits %i)",
+  (status, missing) => {
+    const result = runWatchStep(
+      "Resolve verdict",
+      {
+        "steps.verdict.outcome": "failure",
+        "steps.outcome.outcome": "success",
+        "matrix.harness": "codex",
+        "matrix.latest": "0.0.0-readiness-probe",
+      },
+      `printf '{}' > watch-outcome-codex.json
+    jq() { echo "JQ $*" >&2; return ${status}; }
+    trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+    );
+    expect(result.stderr).toContain(
+      'JQ -e --arg h codex --arg v 0.0.0-readiness-probe .harness == $h and .latest == $v and .outcome == "pass" watch-outcome-codex.json',
+    );
+    const outputs = result.stdout.split("\n");
+    expect(outputs).toContain("publish=false");
+    expect(outputs.includes("missing=true")).toBe(missing);
+  },
+);
+
+it.each([
+  ["the open matching record PR", '{"url":"https://github.com/owner/project/pull/7"}', 0, true],
+  ["a closed or differently titled PR", '{"url":"https://github.com/owner/project/pull/7"}', 1, false],
+  ["no PR", "", 0, false],
+])("reports a missing drift verdict in the run summary, and comments it on %s only", (_, view, matches, commented) => {
+  const title = "harness-watch: codex 0.0.0-readiness-probe playback validation";
+  const result = runWatchStep(
+    "Report a missing drift verdict after a matching passing playback",
+    {
+      "github.server_url": "https://github.com",
+      "github.repository": "owner/project",
+      "github.run_id": "123",
+      "matrix.harness": "codex",
+      "matrix.latest": "0.0.0-readiness-probe",
+    },
+    `export GITHUB_STEP_SUMMARY=summary.md
+    gh() {
+      # The step silences gh pr view's stderr, so calls go to a log.
+      echo "GH $*" >> gh.log
+      if [[ "$1 $2" == "pr view" ]]; then [[ -n '${view}' ]] && echo '${view}' || return 1; fi
+    }
+    jq() {
+      echo "JQ $*" >&2
+      if [[ "$1" == "-e" ]]; then return ${matches}; fi
+      if [[ "$*" == "-r .url" ]]; then echo https://github.com/owner/project/pull/7; fi
+    }
+    trap 'cat summary.md; cat gh.log >&2' EXIT`,
+  );
+  expect(result.stdout).toContain("### Harness drift verdict: codex 0.0.0-readiness-probe");
+  expect(result.stdout).toContain("**missing drift verdict**");
+  expect(result.stderr).toContain("GH pr view harness-watch/codex --json url,title,state");
+  if (view !== "") {
+    expect(result.stderr).toContain(`JQ -e --arg t ${title} .state == "OPEN" and .title == $t`);
+  }
+  const comment = result.stderr.split("\n").find((line) => line.startsWith("GH pr comment"));
+  if (commented) {
+    expect(comment).toContain("GH pr comment https://github.com/owner/project/pull/7 --body");
+    expect(comment).toContain("**missing drift verdict**");
+    expect(comment).toContain("https://github.com/owner/project/actions/runs/123");
+  } else {
+    expect(comment).toBeUndefined();
   }
 });

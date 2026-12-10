@@ -1,7 +1,7 @@
 # ADR-0010: Capability coverage policy and the scenario registry
 
 Date: 2026-08-31
-Status: Accepted
+Status: Accepted; amended — 2026-12-08
 
 ## Context
 
@@ -90,3 +90,30 @@ would notice.
 - The `unsupported` inverted-watch keeps "we checked, and it does not work"
   honest: when a harness starts honouring a documented-discard channel, the
   watch fails and the adapter decision is revisited with fresh evidence.
+
+## Amendment — 2026-12-08: Codex approval and raw-hook watches
+
+- **Codex approval leaves decision 6's list of free-lane limits.** Codex
+  `tool.before.requestApproval` was re-rated `unsupported`: live-probed on
+  0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI, the
+  hook engine rejects `permissionDecision: "ask"`, shows no prompt, and runs
+  the call (`.capture/codex-hook-ask`). Its scenario moved from the
+  inconclusive pty lane to a loopback inverted watch. Codex interactive
+  *permission* stays on the list.
+- **A watch must send the wire it watches.** A generated artifact gates an
+  unsupported effect off (HN401), so a watch that rides on it never sends the
+  native field and cannot notice a harness starting to honour it. The Codex
+  approval watch, and from the same date the `tool.after.output.replace`
+  watch decision 6 describes, install a raw native hook beside the artifact
+  that sends the adapter's own wire (`ask`, `updatedMCPToolOutput`). Each
+  requires Codex to report that hook `Failed` while the artifact's own hook
+  `Completed`, and the documented inertness to hold.
+- **The approval watch is headless.** It runs `codex exec` and asks for
+  `approval_policy = "on-request"`. Below 0.174.0 `codex exec` forces `never`
+  whatever is configured (`.capture/codex-hook-ask/exec-approval.json`), so the
+  watch asserts the effective policy per build: `on-request` from 0.174.0,
+  `never` below it. The session header shows that policy, not that Codex
+  prompts, and below 0.174.0 the watch cannot detect behaviour that only
+  another policy would show. A change that honoured `ask` only in the
+  interactive TUI would leave it green; that surface is covered by rerunning
+  the manual `.capture/codex-hook-ask` drive.
