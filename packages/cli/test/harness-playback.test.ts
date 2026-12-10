@@ -530,10 +530,13 @@ describe("playback artifact shim", () => {
 
 describe("model playback cleanup", () => {
   it("closes child stdin when no input is supplied", async () => {
+    // The budget covers starting and closing node too, which can take well over
+    // a second on a busy Windows runner. A child whose stdin is never closed
+    // waits forever, so any budget below the test timeout still catches that.
     const result = await runProcess("node", [StdinEofFixturePath], {
       cwd: tmpdir(),
       env: process.env,
-      timeoutMs: 1_000,
+      timeoutMs: 15_000,
     });
 
     expect(result).toEqual({ code: 0, stdout: "stdin-eof\n", stderr: "" });
@@ -4183,7 +4186,8 @@ scenarioDrive(
     }
     if (adapter!.id === "opencode") {
       // Captured live on 1.18.25 (.capture/opencode-permission): the
-      // permission.ask callback never fires (upstream #9229); the ask
+      // permission.ask callback never fires (upstream #7006, closed for 1.x as
+      // "The 1.x permission.ask hook still doesn't fire"); the ask
       // surfaces as the permission.asked bus event and the deny is delivered
       // via the client reply API. The bus fires whether or not a terminal is
       // attached, so the serve lane drives it headlessly: bash:ask makes the

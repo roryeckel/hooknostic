@@ -175,6 +175,47 @@ export interface HarnessMetadata {
    * record in some profile.
    */
   readonly referenceVersion: string;
+  /** For one of an adapter's `harnessFamilies`: which builds belong to it. */
+  readonly family?: HarnessFamilyIdentity;
+}
+
+/**
+ * Which harness builds belong to one family of a multi-family adapter,
+ * whatever has been validated: identity, not support. `doctor` uses it to name
+ * the family an installed build belongs to; capability resolution never reads
+ * it, and `recommendedRange` stays the range to target.
+ */
+export interface HarnessFamilyIdentity {
+  /** Every build of the family, validated or not. Contains `recommendedRange`. */
+  readonly builds: string;
+  /**
+   * Other families whose builds are established not to run plugin modules
+   * this family's targets generate. A family missing here has no evidence
+   * either way, and doctor reports only that the families differ.
+   */
+  readonly artifactDoesNotRunOn?: readonly HarnessFamilyIncompatibility[];
+}
+
+/**
+ * What is established about another family's builds and this family's
+ * generated plugin modules. Doctor prints `statement` with the consequences
+ * that apply to the configured target: `hooks` when the configuration has an
+ * `entry` (a compiled hook plugin), `components` when the target receives the
+ * configuration's components, which may or may not be registered through a
+ * generated plugin. A target where neither applies gets no claim.
+ */
+export interface HarnessFamilyIncompatibility {
+  /** The other family's `displayName`. */
+  readonly family: string;
+  /** The established fact, naming its source. */
+  readonly statement: string;
+  /** Its consequence for a target with a compiled hook plugin. */
+  readonly hooks: string;
+  /** Its consequence for a target with components. */
+  readonly components?: string;
+  readonly method: ValidationMethod;
+  /** Repository path or vendor URL the statement rests on. */
+  readonly evidence: string;
 }
 
 /**
