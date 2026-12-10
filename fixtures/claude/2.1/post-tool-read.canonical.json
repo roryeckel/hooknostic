@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "5ceefb3c-dd3e-431a-8ac0-7f66e1fd160c",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project"
+  },
+  "correlation": {
+    "turnId": "e9bd64db-0b31-4c23-9b24-485ece973363",
+    "toolCallId": "toolu_playback_1"
+  },
+  "event": "tool.after",
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "Read",
+    "input": {
+      "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt"
+    },
+    "file": {
+      "paths": [
+        "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt"
+      ],
+      "pathKey": "file_path"
+    }
+  },
+  "output": {
+    "type": "text",
+    "file": {
+      "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt",
+      "content": "hkn-original-file\n",
+      "numLines": 2,
+      "startLine": 1,
+      "totalLines": 2
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "session_id": "5ceefb3c-dd3e-431a-8ac0-7f66e1fd160c",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-claude-68fc637b90ef8598-9829135b-47f9-4c9e-854e-4ab5ddd337c4-scratchpad-claude-r2-runs-tool-output-read-original-H4BmPc-project\\5ceefb3c-dd3e-431a-8ac0-7f66e1fd160c.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project",
+  "prompt_id": "e9bd64db-0b31-4c23-9b24-485ece973363",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt"
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt",
+      "content": "hkn-original-file\n",
+      "numLines": 2,
+      "startLine": 1,
+      "totalLines": 2
+    }
+  },
+  "tool_use_id": "toolu_playback_1",
+  "duration_ms": 127
+}

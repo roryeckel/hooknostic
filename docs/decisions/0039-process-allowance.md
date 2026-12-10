@@ -74,6 +74,14 @@ declaration shrink the margin that protects it.
   unchanged, and the refusal names the fix. Claude's `SessionEnd` cap is 60 s,
   so the 10 s default sits well inside it; only when the handler budgets exceed
   55 s (60 s minus the allowance) does that cap shrink the allowance.
+  (Amended 2026-12-09: 1.5 s is Claude's default shared `SessionEnd` budget,
+  and 60 s is what a settings-file hook's timeout can raise it to for the
+  session, which covers project delivery. A plugin's own timeout cannot raise
+  it, so a package-delivered `SessionEnd` dispatch runs under the default unless
+  the user sets `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`. In
+  `.capture/claude-hook-outputs` such a hook doing 3 s of work was cancelled, its
+  last heartbeat 2.3 to 2.6 s after its process started; no 1.5 s cutoff was
+  measured. The generator keeps the 60 s cap for both deliveries.)
 - The dispatcher's handler timer is unchanged, so a hung handler still ends at
   its budget; the added time covers a slow start, or a process that died before
   it answered. The visible cost is a longer wait before the harness gives up on

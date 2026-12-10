@@ -8,8 +8,12 @@ ship a hook that other people will run.
 ## Keep stdout for the harness
 
 Claude Code and Codex run your artifact as a command and read its **stdout as the
-hook's reply**, parsed as JSON. Anything else written there stops the reply parsing, so
-the `block` or rewrite it carried cannot be relied on.
+hook's reply**. Almost always that is a structured reply, a JSON object; anything else
+written there stops it parsing, so the `block` or rewrite it carried cannot be relied
+on. One reply is plain text by design: context for Claude Code's PreCompact, which it
+adds to the compaction instructions, and which succeeds on exit 0
+([capture](../.capture/claude-hook-outputs/README.md)). Stray output there would land
+in those instructions.
 
 The generated command shims claim stdout before your plugin's modules even load:
 `process.stdout` and the global `console` are pointed at a stream that forwards to
@@ -373,13 +377,35 @@ merely slow to start; raise it on a host where starting Node is slow
 `timeoutMs` still gets that same allowance on top, and a harness that caps an event's
 timeout takes the smaller of the two.
 
+One cap is not yours to raise from a package. Claude Code's `SessionEnd` hooks
+share a default budget of 1.5 seconds. A hook's `timeout` in a settings file raises
+that budget for the session, up to 60 seconds; a plugin's own `timeout` does not.
+So a `session.end` hook delivered as a Claude package (`delivery: "package"`) runs
+under the default budget whatever its `timeoutMs`. In the captures, such a hook
+doing 3 seconds of work was cancelled with its last heartbeat 2.3 to 2.6 seconds
+after its process started (when the budget starts counting is not established, so
+that is no measured 1.5-second cutoff), and Claude Code reported
+`SessionEnd hook [...] failed: Hook cancelled`.
+A hook that records the event and returns finishes far inside it: tens of
+milliseconds after its process starts
+([capture](../.capture/claude-hook-outputs/README.md)). For slower work at session
+end, deliver the project way, whose settings-file hook carries the generated
+timeout, or have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (milliseconds).
+
 ## Fail closed when the hook process itself fails
 
 `runtime.onHookError: "block"` turns a handler that throws or times out into a block
 wherever the target can block that event. The dispatcher can only do that while its
 process runs. When the process itself fails, only the harness sees it. That happens
 when Node cannot start it, the bundle cannot load, the harness kills it at the native
-deadline, it crashes, or its reply on stdout is not valid JSON.
+deadline, it crashes, or its structured reply on stdout is malformed: Claude Code
+reports output that "looks like a JSON object but is not valid JSON". Plain
+PreCompact instructions are not a structured reply, and succeed on exit 0 (above).
+The Claude adapter prefixes any that would start with `{` or `[`, so they never
+look like one. With the switch below on, Claude Code 2.1.337 still reported them
+as completed successfully, put them in the compaction request and compacted,
+while a PreCompact process exiting 1 under the same entry blocked the compaction
+([capture](../.capture/claude-hook-outputs/README.md)).
 
 Claude Code 2.1.295 and later, and Codex 0.173.0 and later, let a hook entry say what
 happens then. Under `onHookError: "block"` the generated entries ask them to block, on

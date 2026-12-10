@@ -244,6 +244,90 @@ describe("Claude command shim Monitor source replacements", () => {
   });
 });
 
+describe("Claude command shim output replacements Claude cannot take", () => {
+  it("refuses one before it mutates the event, so neither later handlers nor the answer lose the valid one", async () => {
+    // Review finding: an unencodable replacement was accepted into dispatch
+    // state, later handlers saw it as the output, and as the last replacement
+    // it displaced an earlier valid one, so the original reached the model.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "number", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput(42); } }),
+         hook("tool.after", { id: "observe", capabilities: { "context.add": "required" },
+           async run(event) { return addContext("saw " + JSON.stringify(event.output)); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"number".*Claude Code replaces Bash's output only with a value/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: 'saw "[redacted]"',
+      updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+    });
+  });
+});
+
+describe("Claude command shim Bash objects Claude ignores", () => {
+  it("refuses an incomplete Bash object, so it cannot undo an earlier valid redaction", async () => {
+    // Review finding: every plain object passed as the author's native shape,
+    // so {stdout} alone replaced a valid redaction, and Claude, which ignores
+    // an object missing its schema's required fields, sent the original.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "incomplete", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput({ stdout: "leak" }); } }),
+         hook("tool.after", { id: "observe", capabilities: { "context.add": "required" },
+           async run(event) { return addContext("saw " + JSON.stringify(event.output)); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"incomplete".*stdout and stderr strings and an interrupted boolean/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: 'saw "[redacted]"',
+      updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+    });
+  });
+});
+
+describe("Claude command shim Bash objects with a field the adapter cannot vouch for", () => {
+  it("refuses a wrong-typed optional field, so the earlier redaction survives and is sent", async () => {
+    // Review finding: { stdout, stderr, interrupted } with noOutputExpected
+    // "no" passed and displaced a valid redaction; Claude ignored the whole
+    // object for the bad optional field and sent the original (2.1.238 and
+    // 2.1.337, .capture/claude-hook-outputs).
+    const result = await runShim(
+      `import { definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "bad-optional", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput({ stdout: "leak", stderr: "", interrupted: false, noOutputExpected: "no" }); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"bad-optional"/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput).toEqual({
+      stdout: "[redacted]",
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+    });
+  });
+});
+
 describe("Claude command shim stream draining", () => {
   it("flushes a response larger than the pipe buffer before exiting", async () => {
     const result = await runShim(
@@ -302,6 +386,24 @@ describe("Claude command shim stream draining", () => {
     // like a clean pass.
     expect(result.stderr).toContain("hooknostic timeout [slow]");
     expect(result.elapsedMs).toBeLessThan(2_000);
+  });
+});
+
+describe("Claude command shim PreCompact instructions", () => {
+  it("writes compaction context as plain stdout, not as a JSON body", async () => {
+    // .capture/claude-hook-outputs: plain stdout reached the compaction
+    // request; a JSON additionalContext never did, so a quoted string would not.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "compact", hooks: [hook("context.compact.before", {
+         id: "keep", capabilities: { "context.compact.before.context.add": "required" },
+         async run() { return addContext("Keep the failing test names."); }
+       })] });`,
+      "fixtures/claude/2.1/pre-compact.input.json",
+      { "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("Keep the failing test names.");
   });
 });
 
