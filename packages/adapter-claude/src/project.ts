@@ -1,7 +1,13 @@
 import type { AgentPluginProjectionProfile } from "@hooknostic/agent-plugin";
 import type { ProjectComponents } from "@hooknostic/agent-plugin";
 import { contentsText, SKILL_REFERENCE_UNEXPANDED, skillInvocationPolicyProfiles } from "@hooknostic/agent-plugin";
-import type { GeneratedArtifact, ProjectComponentOptions, ProjectEntry, ProjectIntegration } from "@hooknostic/core";
+import type {
+  GeneratedArtifact,
+  HookProjectIntegration,
+  ProjectComponentOptions,
+  ProjectEntry,
+  ProjectIntegration,
+} from "@hooknostic/core";
 import { projectMcpLauncher, projectSkillFiles, sharedMcpServerKey } from "@hooknostic/core";
 
 import { claudeHarness } from "./harness.js";
@@ -34,7 +40,7 @@ import { CLAUDE_PROJECT_SKILL_TEXT } from "./skill-text.js";
  */
 export const COPILOT_EXCLUSION = "hooknostic: Claude Code only; GitHub Copilot CLI must not run this entry";
 
-export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): ProjectIntegration {
+export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): HookProjectIntegration {
   const manifest = artifacts.find((a) => a.path === "hooks/hooks.json");
   const entries: ProjectEntry[] = [];
   if (manifest) {
@@ -81,6 +87,7 @@ export async function projectComponents(
   if (source.mcp) {
     const launcher = await projectMcpLauncher(source, root, output);
     result.files.push(...launcher.files);
+    if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
     let index = 0;
     for (const [name, server] of Object.entries(source.mcp.config.mcpServers)) {
       const component = `agent-plugin.mcp.${server.type}` as const;

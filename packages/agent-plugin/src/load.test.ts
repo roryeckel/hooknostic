@@ -306,6 +306,66 @@ describe("loadAgentPlugin", () => {
     expect(loaded.issues.filter((issue) => issue.severity === "warn")).toHaveLength(2);
   });
 
+  // The schema refuses only the uppercase spellings. Windows names are
+  // case-insensitive, so any other spelling is the same variable there, and a
+  // package built on Linux still runs on Windows: every spelling is refused,
+  // on every platform.
+  it("refuses an env key that spells a client-bound variable any way at all", async () => {
+    const servers = {
+      exact: { type: "stdio", command: "node", env: { PLUGIN_ROOT: "declared" } },
+      lower: { type: "stdio", command: "node", env: { plugin_root: "declared" } },
+      mixed: { type: "stdio", command: "node", env: { Plugin_Data: "declared", plugin_root: "declared" } },
+      unrelated: { type: "stdio", command: "node", env: { Plugin_Rooted: "kept", plugin: "kept" } },
+    };
+    const document = JSON.stringify({ $schema: AGENT_PLUGIN_MCP_SCHEMA, mcpServers: servers });
+    const root = await packageRoot();
+    await writeFile(join(root, "mcp.json"), document);
+    const packaged = await loadAgentPlugin({ root });
+    const directRoot = await packageRoot();
+    await writeFile(join(directRoot, "direct-mcp.json"), document);
+    const direct = await loadProjectComponents({ mcp: join(directRoot, "direct-mcp.json"), projectRoot: directRoot });
+
+    for (const [loaded, issues] of [
+      [packaged.package?.mcp?.mcpServers, packaged.issues],
+      [direct.source.mcp?.config.mcpServers, direct.issues],
+    ] as const) {
+      expect(Object.keys(loaded ?? {})).toEqual(["unrelated"]);
+      expect(issues.map((item) => [item.path?.split("#")[1], item.message])).toEqual([
+        [
+          "/mcpServers/exact",
+          'MCP stdio server "exact" declares env key "PLUGIN_ROOT", which the client binds itself, and was skipped.',
+        ],
+        [
+          "/mcpServers/lower",
+          'MCP stdio server "lower" declares env key "plugin_root" (PLUGIN_ROOT on Windows), which the client binds itself, and was skipped.',
+        ],
+        [
+          "/mcpServers/mixed",
+          'MCP stdio server "mixed" declares env keys "Plugin_Data" (PLUGIN_DATA on Windows) and "plugin_root" (PLUGIN_ROOT on Windows), which the client binds itself, and was skipped.',
+        ],
+      ]);
+    }
+  });
+
+  // Windows folds only ASCII case into these two names: observed by effect,
+  // it keeps the dotless ı apart from I, which String.prototype.toUpperCase
+  // folds into it. So PLUGıN_ROOT is a different variable everywhere, and a
+  // manifest declaring it stays valid.
+  it("accepts an env key that only Unicode case mapping would fold into a client-bound name", async () => {
+    const root = await packageRoot();
+    const env = { PLUGıN_ROOT: "declared", plugın_data: "declared" };
+    await writeFile(
+      join(root, "mcp.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MCP_SCHEMA,
+        mcpServers: { dotless: { type: "stdio", command: "node", env } },
+      }),
+    );
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.issues).toEqual([]);
+    expect(loaded.package?.mcp?.mcpServers["dotless"]).toEqual({ type: "stdio", command: "node", env });
+  });
+
   it("preserves schema-valid MCP server names that shadow Object.prototype", async () => {
     const root = await packageRoot();
     // JSON.parse creates an own `__proto__` key; an assignment into `{}` would

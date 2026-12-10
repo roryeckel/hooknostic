@@ -310,6 +310,8 @@ const nativePiAgentPluginProjector: AgentPluginProjector<TargetSpec> = {
         copiedPaths: copiedPaths.sort((a, b) => a.localeCompare(b)),
         ...(skillTexts.degradations.length ? { degradations: skillTexts.degradations } : {}),
       },
+      // The list written into the launcher document above, for core's HN105.
+      ...(mcp.launcherServers.length === 0 ? {} : { launcherServers: mcp.launcherServers }),
     };
   },
 };
