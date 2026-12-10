@@ -350,6 +350,9 @@ describe("a case launch", () => {
     try {
       symlinkSync(outside, join(scratch, "case", "home"), process.platform === "win32" ? "junction" : "dir");
     } catch (error) {
+      // Only a host without links (Windows without the privilege: EPERM) skips;
+      // any other error is this test's failure.
+      if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
       context.skip(`this host cannot create a link: ${error.code}`);
     }
     expect(() => caseLaunch({ scratch, caseRoot: join(scratch, "case") })).toThrow(/is not inside the scratch folder/);

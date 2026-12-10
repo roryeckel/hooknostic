@@ -2211,6 +2211,17 @@ describe("package steps", () => {
   });
 });
 
+/**
+ * Why this host cannot make the link `error` came from, for a skip: Windows
+ * without the symlink privilege (EPERM), or a file system or platform without
+ * links. Any other error is the test's own failure, and is thrown.
+ */
+function noLinksHere(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === undefined || !["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(code)) throw error;
+  return `this host cannot create a link: ${code}`;
+}
+
 describe("playback launches", () => {
   it("refuses a homes folder that is a link or junction leading elsewhere, creating nothing there", async (context) => {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-launch-linked-"));
@@ -2222,7 +2233,7 @@ describe("playback launches", () => {
     try {
       symlinkSync(outside, playbackHomesRoot(project), process.platform === "win32" ? "junction" : "dir");
     } catch (error) {
-      context.skip(`this host cannot create a link: ${(error as NodeJS.ErrnoException).code}`);
+      context.skip(noLinksHere(error));
     }
     expect(() => playbackLaunch(project, "codex", { own: { CODEX_HOME: "codex-home" } })).toThrow(/link or junction/);
     expect(await readdir(outside)).toEqual([]);
@@ -2333,7 +2344,7 @@ describe("the profile-read limit", () => {
         process.platform === "win32" ? "junction" : "dir",
       );
     } catch (error) {
-      context.skip(`this host cannot create a link: ${(error as NodeJS.ErrnoException).code}`);
+      context.skip(noLinksHere(error));
     }
     expect(limit("opencode-v2", join(top, "links/held/project"), top)).toContain(join(top, "real", "held", ".claude"));
     expect(limit("opencode-v2", join(top, "decoy/clean/project"), top)).toBeUndefined();

@@ -170,12 +170,18 @@ it("never replaces an earlier run's records", () => {
 // the host lets this process make one.
 const folderLinks = process.platform === "win32" ? ["junction", "dir"] : ["dir"];
 
+// What a host that cannot make a link says: Windows without the symlink
+// privilege (EPERM), and a file system or platform without links. Any other
+// error is the test's own failure, not a reason to skip.
+const NO_LINKS_HERE = new Set(["EPERM", "EACCES", "ENOTSUP", "ENOSYS"]);
+
 /** Links `path` to `target`, or says why this host cannot. */
 function link(target, path, type) {
   try {
     symlinkSync(target, path, type);
     return undefined;
   } catch (error) {
+    if (!NO_LINKS_HERE.has(error?.code)) throw error;
     return `this host cannot make a ${type} link (${error.code})`;
   }
 }
@@ -206,7 +212,8 @@ function compactionRun(root, env) {
   );
 }
 
-it.each(folderLinks)("refuses a profile that is a %s link into the account's Pi folder", (type, ctx) => {
+// it.for, not it.each: only it.for hands the test its context, which ctx.skip needs.
+it.for(folderLinks)("refuses a profile that is a %s link into the account's Pi folder", (type, ctx) => {
   const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-linked-profile-"));
   try {
     const records = join(root, "records");
@@ -226,7 +233,7 @@ it.each(folderLinks)("refuses a profile that is a %s link into the account's Pi 
   }
 });
 
-it.each(folderLinks)("refuses a profile folder that is a %s link out of the profile", (type, ctx) => {
+it.for(folderLinks)("refuses a profile folder that is a %s link out of the profile", (type, ctx) => {
   const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-escaping-folder-"));
   try {
     const records = join(root, "records");
