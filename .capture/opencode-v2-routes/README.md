@@ -21,6 +21,26 @@ route's type definitions.
   `route-form-tui`). The raw stream positions the cursor for each character,
   so it cannot be read as text.
 
+## Isolation, and runner changes after these observations (2026-12)
+
+The observations below were recorded before the runner changed as follows,
+and were not captured again:
+
+- Every `route-*` mode runs with scratch folders and a scrubbed environment
+  (`../opencode-v2/isolation.mjs`; `../opencode-v2/README.md`, "Runner changes
+  after these observations"). Before, OpenCode inherited the host's
+  environment, with only `HOME`, `USERPROFILE` and the XDG folders redirected.
+- The TUI modes open their terminal through the capture runners' shared PTY
+  host (`../pi/pty-host.mjs`, started by `startPty`), a separate process with
+  the checked environment and the case's `pty-host` folder as its working
+  folder. node-pty starts the Windows console host, and on kill its
+  console-list helper, from the process that owns the terminal; before, that
+  was the drive itself, with its own environment and folder. The host ends
+  after the TUI exits, after a kill, and when the drive dies.
+- On macOS the host checks node-pty's `spawn-helper` first and refuses with
+  the repair when it cannot run (`../pi/pty-helper.mjs`; `docs/testing.md`,
+  "node-pty on macOS").
+
 All runs were on Windows on 2026-12-08, against the loopback session model
 (`../opencode-v2/session-model.mjs`) with isolated XDG state, using scratch
 installs of `@opencode/cli`. The model's replies are constructed. The hook

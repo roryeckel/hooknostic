@@ -592,12 +592,14 @@ export async function loadInFolder(folder, load) {
  * console host, and on kill the conpty_console_list_agent fork
  * (WindowsPtyAgent.kill: `child_process.fork(path, [pid])`, no options). So
  * both inherit the host's isolated environment and scratch folder, not the
- * runner's. `execArgv` is for tests (a fork recorder).
+ * runner's. `execArgv` is for tests (a fork recorder). `cols` and `rows` size
+ * the terminal; `onData`, when given, receives its output, which the host
+ * forwards only then (the OpenCode v2 TUI probe reads the screen).
  *
  * Returns `ready` (the PTY's pid and the host's folder), `write`, `kill`, and
  * `exited` (the PTY's exit code).
  */
-export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
+export function startPty(command, args, { cwd, env, hostCwd, execArgv = [], cols, rows, onData }) {
   const host = fork(fileURLToPath(new URL("./pty-host.mjs", import.meta.url)), [], {
     cwd: hostCwd,
     env,
@@ -609,7 +611,8 @@ export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
   const ready = new Promise((done, fail) => ((onReady = done), (onFailure = fail)));
   const exited = new Promise((done) => {
     host.on("message", (message) => {
-      if (message.type === "spawned") onReady({ pid: message.pid, hostCwd: message.hostCwd });
+      if (message.type === "data") onData?.(message.data);
+      else if (message.type === "spawned") onReady({ pid: message.pid, hostCwd: message.hostCwd });
       else if (message.type === "error") onFailure(new Error(`pty host: ${message.message}`));
       else if (message.type === "exit") done({ exitCode: message.exitCode, signal: message.signal ?? null });
     });
@@ -622,7 +625,16 @@ export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
       done({ exitCode: null, signal: null, host: true });
     });
   });
-  if (host.connected) host.send({ type: "spawn", command, args, cwd });
+  if (host.connected)
+    host.send({
+      type: "spawn",
+      command,
+      args,
+      cwd,
+      ...(cols === undefined ? {} : { cols }),
+      ...(rows === undefined ? {} : { rows }),
+      ...(onData === undefined ? {} : { forwardData: true }),
+    });
   return {
     ready,
     exited,

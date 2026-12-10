@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { deleteNames } from "../../scripts/environment-names.mjs";
-import { canonicalPath } from "../codex-model-request/runner.mjs";
+import { canonicalPath, makeFolderInside } from "../codex-model-request/runner.mjs";
 import { checkLaunch, isIsolatedMode, openCodeCase, openCodeEnvironment } from "./isolation.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
@@ -446,9 +446,15 @@ if (effect === "route-form-tui" || effect === "route-approval-tui") {
     ? { form: { create: "prompt", title: marker, fields: [{ key: "ack", type: "string", title: "Acknowledge", required: false }] } }
     : { assert: { metadata: { reason: marker } }, forceAsk: true }));
   model.setMode(form ? "text" : "tool");
+  // The PTY host's own working folder, checked inside the case before it is
+  // made; the host and the TUI start with the case's environment.
+  const hostCwd = join(root, "pty-host");
+  makeFolderInside(hostCwd, root);
+  launch(hostCwd, env);
+  launch(project, env);
   try {
     const outcome = await diagnostics.run("native-tui", async () => (await import("../opencode-v2-routes/tui-probe.mjs")).driveTui({
-      executable, root, project, env,
+      executable, root, project, env, hostCwd,
       args: form ? ["--standalone", "--auto"] : ["--standalone"],
       prompt: form ? "Say anything." : "Run the shell probe, then stop.",
       markers: form ? [marker, "Acknowledge"] : ["hooknostic-approval", marker, "permission-executed.txt"],

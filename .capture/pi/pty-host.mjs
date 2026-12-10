@@ -10,9 +10,11 @@
 //   lib/windowsPtyAgent.js).
 // So none of them sees the runner's own environment or working folder.
 //
-// Protocol over IPC. In: {type: "spawn", command, args, cwd, cols?, rows?},
-// {type: "write", data}, {type: "kill"}. Out: {type: "spawned", pid,
-// hostCwd}, {type: "exit", exitCode, signal}, {type: "error", message}.
+// Protocol over IPC. In: {type: "spawn", command, args, cwd, cols?, rows?,
+// forwardData?}, {type: "write", data}, {type: "kill"}. Out: {type: "spawned",
+// pid, hostCwd}, {type: "data", data} (only with forwardData: the terminal's
+// output, for a runner that reads the screen, as the OpenCode v2 TUI probe
+// does), {type: "exit", exitCode, signal}, {type: "error", message}.
 //
 // A terminal that cannot start is reported with what it had to work with
 // (pty-helper.mjs): on macOS the spawn-helper is checked first, since a
@@ -60,7 +62,7 @@ process.on("message", (message) => {
         send({ type: "error", message: `${String(error)}\n${details()}` });
         return;
       }
-      child.onData(() => {});
+      child.onData(message.forwardData === true ? (data) => send({ type: "data", data }) : () => {});
       child.onExit(({ exitCode, signal }) => {
         send({ type: "exit", exitCode, signal: signal ?? null });
         setTimeout(() => process.exit(0), LINGER_MS);
