@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { OUTPUT_PHASES, outputFiles, RUN_FOLDERS } from "../.capture/opencode-v2/run-files.mjs";
+import { CAPTURE_DIR, OUTPUT_PHASES, outputFiles, RUN_FOLDERS, SINKS } from "../.capture/opencode-v2/run-files.mjs";
 import { runProcess } from "../packages/cli/test/harness-playback.js";
 import { writeStandIns } from "./harness-stand-ins.mjs";
 import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
@@ -306,6 +306,7 @@ describe("OpenCode v2's drive and its case root", () => {
     const written = new Set();
     const claimed = new Set();
     const phases = new Set();
+    const underProject = new Set();
     for (const [name, source] of sources) {
       // A file written into the root by name, in place or by append, or as a snapshot.
       for (const match of source.matchAll(/(?:writeFile|appendFile|copyFile)(?:Sync)?\([^)]*?join\(root, "([^"]+)"\)/g))
@@ -324,7 +325,42 @@ describe("OpenCode v2's drive and its case root", () => {
       // Each harness-side sink named in the drive's environment.
       if (name === "drive.mjs")
         for (const match of source.matchAll(/^\s+HKN_\w+: join\(root, "([^"]+)"\),/gm)) written.add(match[1]);
+      // What the drive writes under project/: covered, as computed names are,
+      // by claiming the project folder whole (RUN_FOLDERS).
+      for (const match of source.matchAll(
+        /(?:writeFile|appendFile|copyFile)(?:Sync)?\([^;]*?join\(project, "([^"]+)"\)/g,
+      ))
+        underProject.add(match[1]);
     }
+    expect(underProject.size, "the drive writes its project files under project/").toBeGreaterThan(0);
+    expect(underProject).toContain(".opencode/plugins/capture.js");
+    expect(RUN_FOLDERS).toContain("project");
+    // The harness-side writers, which OpenCode, the tee and the MCP servers
+    // run: each writes through a variable the drive sets, which must be a sink
+    // (SINKS), or, the tee, by literal name in its folder (HKN_CAPTURE_DIR).
+    const harnessSide = [
+      [".capture/opencode-v2/capture.js", "HKN_CAPTURE_DIR"],
+      [".capture/opencode-v2/notification-server.js"],
+      [".capture/opencode-v2/notification-tui.js"],
+      [".capture/opencode-v2/results.ts"],
+      [".capture/opencode-v2-mcp/guard.ts"],
+      // The MCP server the drive rewrites to log its calls (HKN_MCP_CALLS).
+      [".capture/opencode-v2/drive.mjs"],
+    ];
+    const variables = new Set();
+    for (const [file, folderVariable] of harnessSide) {
+      const source = readFileSync(join(REPO, file), "utf8");
+      for (const match of source.matchAll(/(?:appendFile|writeFile)(?:Sync)?\(\s*process\.env\.(\w+)/g))
+        variables.add(match[1]);
+      if (folderVariable !== undefined) {
+        expect(source, file).toContain(`const root = process.env.${folderVariable};`);
+        for (const match of source.matchAll(/(?:appendFile|writeFile)(?:Sync)?\(\s*join\(root, "([^"]+)"\)/g))
+          written.add(`${CAPTURE_DIR}/${match[1]}`);
+      }
+    }
+    expect([...variables].filter((variable) => !(variable in SINKS)).sort()).toEqual([]);
+    for (const variable of variables) written.add(SINKS[variable]);
+    expect(written).toContain(`${CAPTURE_DIR}/events.jsonl`);
     expect([...written].filter((file) => !listed.has(file) && !file.startsWith(".opencode")).sort()).toEqual([]);
     // Each folder the run creates in the root, but the tee's (captured, a caller
     // may keep notes there; its events file is an output) and the files above.
@@ -419,5 +455,19 @@ describe("OpenCode v2's drive and its case root", () => {
     expect(result.code, result.output).not.toBe(0);
     expect(result.output).toMatch(/Refusing to write model\.json .*no longer the file this run created/);
     expect(readFileSync(join(caseRoot, "model.json"), "utf8")).toBe("the caller's\n");
+  }, 400_000);
+
+  // OpenCode appends to the sinks by name, through its own handles, and the
+  // drive cannot make it check. It verifies them at the end instead.
+  it("fails a run whose sink another replaced while it ran, and keeps the replacement", async () => {
+    const caseRoot = join(root, "case-sink-replaced");
+    const caller = callerWhen("sink", "trace.jsonl", replaceWith("trace.jsonl"));
+    // Package mode: without the caller, the positive control above exits 0.
+    const result = await runDrive("sink-replaced", caseRoot, "package", { preload: caller });
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toMatch(
+      /Refusing to accept this run's records: trace\.jsonl is no longer the file this run created/,
+    );
+    expect(readFileSync(join(caseRoot, "trace.jsonl"), "utf8")).toBe("the caller's\n");
   }, 400_000);
 });

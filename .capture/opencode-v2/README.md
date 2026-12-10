@@ -59,9 +59,22 @@ Give each run its own root: a new, uniquely named folder. The drift driver's
 `opencode-v2` lane makes one per run under its `--scratch` folder
 (`opencode-v2-run-*`). Old roots are the developer's to remove.
 
-While a run goes, the drive still creates each output exclusively when it
-first writes it, and before every later write checks that the file is still
-the one it created, stopping with a refusal that names it if not. Package
+While a run goes, the drive creates each output exclusively when it first
+writes it, keeps that file's descriptor open for the run, and writes through
+it. Before every later write it checks that the path is still that file
+(the held file still has a link, and the path has its device and inode),
+stopping with a refusal that names it if not. Every folder it creates in the
+root is created exclusively too, as it is first needed: one that appeared
+after the start is refused.
+
+OpenCode, the tee and the MCP servers append to the sinks and
+`captured/events.jsonl` by name, through their own handles, and nothing makes
+them check. So the drive creates those files exclusively when it starts, and
+when it exits checks that each file it created is still the file it created
+(device, inode, a link, and the held descriptor's size equal to the path's).
+A file replaced or removed while the run went fails the run: exit code 1, and
+"Refusing to accept this run's records: …" on stderr and in `failure.json`.
+That run's records are not to be used; nothing is deleted. Package
 mode still packs into a `packed-<uuid>` folder it creates and installs that
 archive only. And a link out of the root, or a hard link to a file outside
 it, is still refused before anything is written and before each child starts

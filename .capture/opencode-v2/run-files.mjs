@@ -18,7 +18,6 @@
 import {
   appendFileSync,
   closeSync,
-  constants,
   existsSync,
   fstatSync,
   ftruncateSync,
@@ -118,26 +117,54 @@ export function occupiedNames(root, effect) {
 /** The outputs OpenCode's processes append to, which the run creates when it starts. */
 const APPENDED = [...Object.values(SINKS), ...TEE_RECORDS.map((file) => `${CAPTURE_DIR}/${file}`)];
 
-/** The run this process started (startRun): its root, and each file it created, by file id. */
+/**
+ * The run this process started (startRun): its root; each file it created,
+ * with the descriptor it keeps open for it for the run's lifetime; and each
+ * folder it created, by identity.
+ */
 let active;
 
 const isOutput = (key) => outputFiles().some((file) => file.replaceAll("\\", "/") === key);
 
-function writeAll(fd, data) {
+/**
+ * Whether `held` (the fstat of a descriptor the run keeps open) and `atPath`
+ * (the lstat of the path, or undefined if nothing is there) are the same
+ * file: the held file still has a link, and the path is it, by device and
+ * inode. A held descriptor keeps its inode allocated, so no other file can
+ * take that number while the run lives; a held file with no link was
+ * unlinked, whatever the path's number says.
+ */
+export function sameFile(held, atPath) {
+  return atPath !== undefined && held.nlink > 0n && atPath.dev === held.dev && atPath.ino === held.ino;
+}
+
+const statAt = (path) => {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+/** Writes all of `data` through `fd`, from `position`. */
+function writeAllAt(fd, data, position) {
   const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);
   let offset = 0;
-  while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+  while (offset < bytes.length) {
+    offset += writeSync(fd, bytes, offset, bytes.length - offset, position + offset);
+  }
 }
 
 /**
  * Writes (or appends) `data` to `name` in `root`. In the root of this
- * process's run, the first write creates the file exclusively and records its
- * file id; something already there is refused. Every later write opens the
- * file without creating or truncating it and checks, on the open file, that
- * it is still the one the run created, before writing; if it is not (another
- * file has taken the name) or it is gone, the run stops with a refusal naming
- * it, and the other file's bytes are left as they are. In any other root (a
- * mode driven alone, by a test), a plain write.
+ * process's run, the first write creates the file exclusively and keeps its
+ * descriptor open for the run; something already there is refused. Every
+ * write goes through that descriptor, and every later one first checks that
+ * the path is still that file (sameFile): if another file has taken the name,
+ * or the run's was unlinked, the run stops with a refusal naming it, and the
+ * other file's bytes are left as they are. In any other root (a mode driven
+ * alone, by a test), a plain write.
  */
 function writeRunFile(root, name, data, { append, allowed, what }) {
   const key = name.replaceAll("\\", "/");
@@ -147,8 +174,8 @@ function writeRunFile(root, name, data, { append, allowed, what }) {
     return path;
   }
   if (!allowed(key)) throw new Error(`${key} is not ${what} (run-files.mjs)`);
-  let fd;
-  if (!active.created.has(key)) {
+  let fd = active.created.get(key);
+  if (fd === undefined) {
     try {
       fd = openSync(path, "wx");
     } catch (error) {
@@ -157,27 +184,17 @@ function writeRunFile(root, name, data, { append, allowed, what }) {
         `Refusing to write ${key} in ${root}: something is already there that this run did not create. Use a fresh case root.`,
       );
     }
-    active.created.set(key, fstatSync(fd, { bigint: true }).ino);
-  } else {
-    try {
-      fd = openSync(path, append ? constants.O_WRONLY | constants.O_APPEND : constants.O_WRONLY);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      throw new Error(`Refusing to write ${key} in ${root}: the file this run created there is gone. Use a fresh case root.`);
-    }
-    if (fstatSync(fd, { bigint: true }).ino !== active.created.get(key)) {
-      closeSync(fd);
-      throw new Error(
-        `Refusing to write ${key} in ${root}: it is no longer the file this run created, and its bytes are left as they are. ` +
-          "Use a fresh case root.",
-      );
-    }
-    if (!append) ftruncateSync(fd, 0);
+    active.created.set(key, fd);
+  } else if (!sameFile(fstatSync(fd, { bigint: true }), statAt(path))) {
+    throw new Error(
+      `Refusing to write ${key} in ${root}: it is no longer the file this run created, and its bytes are left as they are. ` +
+        "Use a fresh case root.",
+    );
   }
-  try {
-    writeAll(fd, data);
-  } finally {
-    closeSync(fd);
+  if (append) writeAllAt(fd, data, fstatSync(fd).size);
+  else {
+    ftruncateSync(fd, 0);
+    writeAllAt(fd, data, 0);
   }
   return path;
 }
@@ -193,14 +210,39 @@ export const writeOwned = (root, name, data) =>
   writeRunFile(root, name, data, { append: false, allowed: (key) => key === ".npmrc", what: "a file this drive creates when needed" });
 
 /**
+ * The files this run created that are no longer the files it created: each
+ * held descriptor checked against its path (sameFile), and its size against
+ * the path's. OpenCode, the tee and the MCP servers append to the sinks by
+ * name, through their own handles, without any such check; this is how the
+ * run finds a sink another replaced while it ran.
+ */
+function replacedFiles() {
+  const replaced = [];
+  for (const [key, fd] of active.created) {
+    const held = fstatSync(fd, { bigint: true });
+    const atPath = statAt(join(active.root, key));
+    if (!sameFile(held, atPath) || held.size !== atPath.size) replaced.push(key);
+  }
+  return replaced;
+}
+
+/**
  * Starts a run of `effect` in `root` (already checked for links:
  * outward-links.mjs). Refuses, before anything is written, a root that
  * already holds any name the run would create (occupiedNames), naming them:
  * nothing is deleted or changed. Then creates, exclusively, the outputs
  * OpenCode's processes append to (APPENDED), so that they append to files the
- * run made. Returns ownFolder.
+ * run made.
+ *
+ * When the process exits (unless `verifyAtExit` is false, for a test), every
+ * file the run created is checked (replacedFiles). If any was replaced or
+ * removed, the run fails: exit code 1, and on stderr and in failure.json
+ * "Refusing to accept this run's records: ...". Its records are not to be
+ * used; nothing is deleted.
+ *
+ * Returns ownFolder, and close, which closes the descriptors the run holds.
  */
-export function startRun(root, effect) {
+export function startRun(root, effect, { verifyAtExit = true } = {}) {
   const occupied = occupiedNames(root, effect);
   if (occupied.length > 0) {
     throw new Error(
@@ -209,8 +251,38 @@ export function startRun(root, effect) {
     );
   }
   active = { root: resolve(root), created: new Map(), folders: new Map() };
+  const run = active;
   mkdirSync(join(root, CAPTURE_DIR), { recursive: true });
   for (const name of APPENDED) appendOutput(root, name, "");
+  const close = () => {
+    for (const fd of run.created.values()) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Already closed.
+      }
+    }
+    run.created.clear();
+  };
+  if (verifyAtExit) {
+    process.on("exit", () => {
+      const replaced = replacedFiles();
+      if (replaced.length > 0) {
+        const message =
+          `Refusing to accept this run's records: ${replaced.join(", ")} ${replaced.length === 1 ? "is" : "are"} no longer the ` +
+          `file${replaced.length === 1 ? "" : "s"} this run created (replaced or removed while it ran). Do not use this run's ` +
+          "records; nothing was deleted. Use a fresh case root.";
+        process.stderr.write(`${message}\n`);
+        try {
+          writeOutput(root, "failure.json", `${JSON.stringify({ phase: "exit-verification", error: message })}\n`);
+        } catch {
+          // failure.json is itself one of them: the message on stderr stands.
+        }
+        process.exitCode = 1;
+      }
+      close();
+    });
+  }
   return {
     /**
      * Creates `entry`, a folder the run is about to fill, exclusively, and
@@ -229,8 +301,9 @@ export function startRun(root, effect) {
         throw new Error(`Refusing to create ${entry} in ${root}: something is already there. Use a fresh case root.`);
       }
       const { dev, ino } = lstatSync(path, { bigint: true });
-      active.folders.set(entry, { dev, ino });
+      run.folders.set(entry, { dev, ino });
       return path;
     },
+    close,
   };
 }
