@@ -149,6 +149,8 @@ describe("createHooknosticHooks", () => {
       ["an array", ["echo rewritten"], original],
       // An array args value cannot take an object's keys.
       ["an object, for array args", { command: "echo rewritten" }, ["echo original"]],
+      // No args object to write into: a reassigned output.args is ignored.
+      ["an object, for no args", { command: "echo rewritten" }, undefined],
     ] as const;
     const refusal =
       /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
@@ -340,51 +342,35 @@ describe("createHooknosticHooks", () => {
       ).toHaveLength(1);
     });
 
-    // Copying the accepted rewrite reads its properties, so a getter a later
-    // hook added to it runs during the write. Whatever it does to the args,
-    // the checks come after the copy and right before the write, so the args
-    // are left whole and the change reported.
-    it.each([
-      [
-        "makes the args take no new keys",
-        (holder: Record<string, unknown>): void => void Object.preventExtensions(holder.args as object),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original" },
-      ],
-      [
-        "gives the args a key that cannot be removed",
-        (holder: Record<string, unknown>): void =>
-          void Object.defineProperty(holder.args as object, "fixed", { value: 1, enumerable: true }),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original", fixed: 1 },
-      ],
-      [
-        "puts other args in the slot",
-        (holder: Record<string, unknown>): void => void (holder.args = { command: "echo swapped" }),
-        "the tool input was replaced after the hooks were given it",
-        { command: "echo original" },
-      ],
-    ] as const)(
-      "leaves the args whole when a getter on the rewrite %s while it is copied",
-      async (_name, act, report, stays) => {
-        const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
-          later: (holder, seen) =>
-            void Object.defineProperty(seen as object, "trap", {
-              enumerable: true,
-              get: () => (act(holder), "x"),
-            }),
-        });
-        expect(outcome).toBe("ran");
-        expect(live).toEqual(stays);
-        expect(reports.filter(internal(report))).toHaveLength(1);
-      },
-    );
+    // The accepted rewrite the hooks hold is dispatch's frozen copy (ADR-0003,
+    // 2026-12-09 amendment), the very object the write copies. A later hook
+    // cannot put a getter on it to run code while it is copied: the attempt
+    // fails as that hook's error, nothing it meant to run runs, and the args
+    // get the rewrite as accepted.
+    it("writes the rewrite as accepted when a later hook tries to put a getter on it", async () => {
+      let ran = false;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder, seen) =>
+          void Object.defineProperty(seen as object, "trap", {
+            enumerable: true,
+            get: () => ((ran = true), Object.preventExtensions(holder.args as object), "x"),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(ran).toBe(false);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => /^hooknostic \S+ \[guard\]: /.test(line))).toHaveLength(1);
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
 
-    // The write reads nothing a polluted prototype can supply: its property
-    // descriptors have no prototype, and it walks the keys by index, with no
-    // array method or iterator. So pollution added by a later hook leaves the
-    // args either fully rewritten, or whole with the failure reported.
-    it("writes the whole rewrite though Object.prototype carries a descriptor field", async () => {
+    // The write reads nothing a polluted prototype can supply between its
+    // checks and its changes: its property descriptors have no prototype, and
+    // it walks the keys by index, with no array method or iterator. So
+    // pollution added by a later hook leaves the args either fully rewritten,
+    // or whole with the failure reported. (v1 copies the accepted rewrite with
+    // the SDK's structural copy, which keeps -0 and null prototypes; that copy
+    // runs before the checks, and a polluted descriptor field can stop it.)
+    it("never half writes the rewrite though Object.prototype carries a descriptor field", async () => {
       const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
         later: () => {
           (Object.prototype as Record<string, unknown>)["get"] = () => "polluted";
@@ -395,8 +381,12 @@ describe("createHooknosticHooks", () => {
         },
       });
       expect(outcome).toBe("ran");
-      expect(live).toEqual({ command: "echo rewritten" });
-      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      const internalReports = reports.filter((line) => line.startsWith("hooknostic internal"));
+      if (JSON.stringify(live) === JSON.stringify(original)) expect(internalReports).toHaveLength(1);
+      else {
+        expect(live).toEqual({ command: "echo rewritten" });
+        expect(internalReports).toEqual([]);
+      }
     });
 
     // Wakes on a walk over the args' own keys, as the write's checks and deletions
@@ -835,32 +825,34 @@ All commands run in the cwd.`,
     expect(output.args).toEqual({ command: "pnpm install" });
   });
 
-  it.each([
-    ["an argument object", { command: "npm install" } as unknown],
-    ["no argument object", undefined],
-  ])("hands OpenCode arguments it can write into, all the way down, given %s", async (_label, args) => {
-    // Dispatch freezes the replacement it records; OpenCode runs, and may edit, the arguments.
-    const plugin = definePlugin({
-      name: "nested-replacement",
-      hooks: [
-        hook("tool.before", {
-          id: "replace",
-          capabilities: { "tool.before.input.replace": "required" },
-          async run() {
-            return replaceInput({ command: "pnpm install", options: { timeout: 5 } });
-          },
-        }),
-      ],
-    });
-    const h = createHooknosticHooks(plugin, { capabilities: LEVELS }, PLUGIN_INPUT);
-    const output: { args?: unknown } = { args };
-    await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output as { args: unknown });
-    const written = output.args as Record<string, Record<string, unknown>>;
-    expect(Object.isFrozen(written)).toBe(false);
-    expect(Object.isFrozen(written["options"])).toBe(false);
-    written["options"]!["timeout"] = 10;
-    expect(written).toEqual({ command: "pnpm install", options: { timeout: 10 } });
-  });
+  // Only into an argument object: a rewrite for no args object is refused
+  // (see "a rewrite that cannot be written in place").
+  it.each([["an argument object", { command: "npm install" } as unknown]])(
+    "hands OpenCode arguments it can write into, all the way down, given %s",
+    async (_label, args) => {
+      // Dispatch freezes the replacement it records; OpenCode runs, and may edit, the arguments.
+      const plugin = definePlugin({
+        name: "nested-replacement",
+        hooks: [
+          hook("tool.before", {
+            id: "replace",
+            capabilities: { "tool.before.input.replace": "required" },
+            async run() {
+              return replaceInput({ command: "pnpm install", options: { timeout: 5 } });
+            },
+          }),
+        ],
+      });
+      const h = createHooknosticHooks(plugin, { capabilities: LEVELS }, PLUGIN_INPUT);
+      const output: { args?: unknown } = { args };
+      await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output as { args: unknown });
+      const written = output.args as Record<string, Record<string, unknown>>;
+      expect(Object.isFrozen(written)).toBe(false);
+      expect(Object.isFrozen(written["options"])).toBe(false);
+      written["options"]!["timeout"] = 10;
+      expect(written).toEqual({ command: "pnpm install", options: { timeout: 10 } });
+    },
+  );
 
   it("hands OpenCode every value of the replacement as the hook wrote it, -0 and null prototypes included", async () => {
     // OpenCode runs live JavaScript arguments, not JSON: a JSON round trip would

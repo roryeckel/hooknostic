@@ -7734,9 +7734,9 @@ function validateOpenCodeRewrite(effect, input) {
   }
   return validateOpenCodeEffect(effect);
 }
-function writeRewrite(entry, readSlot, replacement, readHooksInput) {
+function writeRewrite(entry, readSlot, replacement, readHooksInput, copy) {
   const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
-  const snapshot = clone2(replacement);
+  const snapshot = copy(replacement);
   const current = readSlot();
   const held = readHooksInput();
   if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
@@ -8148,7 +8148,8 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
         handedInput,
         () => native.input,
         application.input,
-        () => event.tool?.input
+        () => event.tool?.input,
+        clone2
       );
     if (application.content !== void 0 && native.result && typeof native.result === "object")
       native.result.content = application.content;

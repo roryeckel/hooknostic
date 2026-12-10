@@ -6,7 +6,7 @@ import { withTimeout } from "../bounded-post.js";
 import { reportHandlerErrors } from "../diagnostics.js";
 import { dialectOfStatedShell, statedShellV2 } from "../shell-statement.js";
 import type { OpenCodeShimOptions } from "../shim.js";
-import { validateOpenCodeRewrite, writeRewrite } from "../validate.js";
+import { clone, validateOpenCodeRewrite, writeRewrite } from "../validate.js";
 import type { OpenCodeV2Application } from "./apply.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import type { OpenCodeV2Child, OpenCodeV2Execution } from "./decode.js";
@@ -414,6 +414,7 @@ export async function setupOpenCodeV2(
         () => native.input,
         application.input,
         () => (event as { tool?: { input?: unknown } }).tool?.input,
+        clone,
       );
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;

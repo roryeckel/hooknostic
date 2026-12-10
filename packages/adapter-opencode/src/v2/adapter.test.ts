@@ -519,45 +519,26 @@ describe("v2 captured boundary", () => {
       ).toHaveLength(1);
     });
 
-    // Copying the accepted rewrite reads its properties, so a getter a later
-    // hook added to it runs during the write. Whatever it does to the input,
-    // the checks come after the copy and right before the write, so the input
-    // is left whole and the change reported.
-    it.each([
-      [
-        "makes the input take no new keys",
-        (holder: Record<string, unknown>): void => void Object.preventExtensions(holder.input as object),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original" },
-      ],
-      [
-        "gives the input a key that cannot be removed",
-        (holder: Record<string, unknown>): void =>
-          void Object.defineProperty(holder.input as object, "fixed", { value: 1, enumerable: true }),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original", fixed: 1 },
-      ],
-      [
-        "puts another input in the slot",
-        (holder: Record<string, unknown>): void => void (holder.input = { command: "echo swapped" }),
-        "the tool input was replaced after the hooks were given it",
-        { command: "echo original" },
-      ],
-    ] as const)(
-      "leaves the input whole when a getter on the rewrite %s while it is copied",
-      async (_name, act, report, stays) => {
-        const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
-          later: (holder, seen) =>
-            void Object.defineProperty(seen as object, "trap", {
-              enumerable: true,
-              get: () => (act(holder), "x"),
-            }),
-        });
-        expect(outcome).toBe("ran");
-        expect(live).toEqual(stays);
-        expect(reports.filter(internal(report))).toHaveLength(1);
-      },
-    );
+    // The accepted rewrite the hooks hold is dispatch's frozen copy (ADR-0003,
+    // 2026-12-09 amendment), the very object the write copies. A later hook
+    // cannot put a getter on it to run code while it is copied: the attempt
+    // fails as that hook's error, nothing it meant to run runs, and the input
+    // gets the rewrite as accepted.
+    it("writes the rewrite as accepted when a later hook tries to put a getter on it", async () => {
+      let ran = false;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder, seen) =>
+          void Object.defineProperty(seen as object, "trap", {
+            enumerable: true,
+            get: () => ((ran = true), Object.preventExtensions(holder.input as object), "x"),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(ran).toBe(false);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => /^hooknostic \S+ \[guard\]: /.test(line))).toHaveLength(1);
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
 
     // The write reads nothing a polluted prototype can supply: its property
     // descriptors have no prototype, and it walks the keys by index, with no

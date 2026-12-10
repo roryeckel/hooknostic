@@ -171,7 +171,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:32647f14dd8b43380a752c13ed458b17c3c658aaa914c291110d986d6f9f3e65",
+        "contentDigest": "sha256:21c36bc68aa4a18e569dbf3190d2fa8bd4777effaa050bdcbb529284c0863e74",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
@@ -226,7 +226,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:264ad89723fbded58be37228dc3c1b9674a0cc802f18166a767bd7b700135c8c",
+        "contentDigest": "sha256:75004fb7148319f2384c46095551e8196fc89c9a7911a6935b4fe78e1687b1e7",
         "copiedFileCount": 5,
         "directories": [
           "package/.agents",

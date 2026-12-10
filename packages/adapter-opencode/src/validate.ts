@@ -40,12 +40,16 @@ import type { Effect, HookEvent } from "@hooknostic/sdk";
  *     it is no array and no buffer view, it takes new keys, and every own key
  *     is a configurable data property. These checks call nothing a hook can
  *     reach: the built-ins were taken below, when the shim loaded.
- * W3. The replacement written is the shim's own copy, a plain record of own
- *     data properties, made with the clone taken below; its descriptors are
- *     built, without a prototype, before the last check.
- * W4. Hook code that can run during the write (getters on the replacement,
- *     one put on the slot or on the event's input) runs before the last
- *     check; from there to the end of the write nothing calls into user code.
+ * W3. The replacement is dispatch's own copy of the rewrite it accepted last,
+ *     read once from the hook's value and frozen (ADR-0003, 2026-12-09 amendment):
+ *     the same object the hooks hold as the event's input and the one the
+ *     dispatch check judged. The write copies it again, unfrozen, so the host
+ *     can write into the arguments it runs, and never reads the hook's own
+ *     value. That copy is a plain record of own data properties; its
+ *     descriptors are built, without a prototype, before the last check.
+ * W4. Hook code that can run during the write (one put on the slot or on the
+ *     event's input) runs before the last check; from there to the end of the
+ *     write nothing calls into user code.
  * W5. Every check precedes every change, and the write deletes exactly the
  *     own keys it checked, symbols and non-enumerable ones included, then
  *     defines the copy's: once the checks hold, neither can fail on a plain
@@ -127,7 +131,10 @@ export function validateOpenCodeDispatchEffect(effect: Effect, event: HookEvent)
  * callback (`entry`), in place, upholding W1 to W5 above. `replacement` is
  * the rewrite dispatch accepted last, and `readHooksInput` reads the input
  * the hooks hold now (the event's `tool.input`), which dispatch set to that
- * very object. A failure throws, for the callback's guard to report as an
+ * very object. `copy` makes the unfrozen copy that is written (W3): each
+ * family keeps the copy it used before the write moved here (v1 the SDK's
+ * structural copy, which keeps -0 and null prototypes; v2 the structured
+ * clone). A failure throws, for the callback's guard to report as an
  * internal error, and leaves the input as it was.
  */
 export function writeRewrite(
@@ -135,11 +142,12 @@ export function writeRewrite(
   readSlot: () => unknown,
   replacement: unknown,
   readHooksInput: () => unknown,
+  copy: (value: unknown) => unknown,
 ): void {
   const unwritable = (why: string) => new Error(`the tool input cannot be rewritten in place: ${why}`);
-  // What can run hook code, first (W4): copying the replacement, rereading
-  // the slot, and reading the input the hooks hold.
-  const snapshot: unknown = clone(replacement);
+  // What can run hook code, first (W4): rereading the slot and reading the
+  // input the hooks hold. Copying dispatch's frozen data copy runs none.
+  const snapshot: unknown = copy(replacement);
   const current = readSlot();
   const held = readHooksInput();
   // The copy's descriptors, from its own data properties (W3).

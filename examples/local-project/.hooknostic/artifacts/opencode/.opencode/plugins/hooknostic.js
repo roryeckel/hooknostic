@@ -7815,9 +7815,9 @@ function validateOpenCodeRewrite(effect, input) {
   }
   return validateOpenCodeEffect(effect);
 }
-function writeRewrite(entry, readSlot, replacement, readHooksInput) {
+function writeRewrite(entry, readSlot, replacement, readHooksInput, copy) {
   const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
-  const snapshot = clone2(replacement);
+  const snapshot = copy(replacement);
   const current = readSlot();
   const held = readHooksInput();
   if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
@@ -8107,7 +8107,11 @@ function createHooknosticHooks(plugin, options, pluginInput) {
         handedArgs,
         () => output["args"],
         application.mutations.args,
-        () => event.tool?.input
+        () => event.tool?.input,
+        // A deep copy that keeps every value as the hook wrote it (-0, null
+        // prototypes): dispatch's copy is frozen all the way down, and OpenCode
+        // may write into the live JavaScript arguments it runs.
+        (value) => copyJsonValue(value, { freeze: false })
       );
     }
     if (application.mutations?.output !== void 0) {
