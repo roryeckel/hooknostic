@@ -45,19 +45,40 @@ function mentioningLauncher(folder, name) {
 }
 /** A process that has ended, for a leftover run's recorded owner. */
 const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+/**
+ * A run folder whose owner record is this live process's own identity (pid
+ * and the start time the OS reports), so a fixture that uses it is refused
+ * only for the fault it adds.
+ */
+function liveRunFolder(name) {
+  const run = join(root, name);
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, "stand-ins.txt"), "");
+  writeFileSync(join(run, "run.json"), JSON.stringify({ pid: process.pid, started: processStartTime(process.pid) }));
+  return run;
+}
+// The launch check's words for "not registered", and for "no live run".
+const UNREGISTERED = /it is not a stand-in registered in the live run/;
+const NO_LIVE_RUN = /no live run/;
 
 describe("the stand-in registry", () => {
   it("refuses a file that merely contains the mark string, on PATH or named outright", () => {
-    const folder = join(root, "mentions");
+    // A live run, and the file inside its folder: its one fault is that no one registered it.
+    const run = liveRunFolder("mentions-run");
+    const folder = join(run, "mentions");
     mentioningLauncher(folder, "claude");
-    const self = { VITEST: "true" };
-    expect(() => checkHarnessLaunch("claude", "claude", { env: { PATH: folder }, cwd: root, self })).toThrow(
-      /Refusing/,
-    );
-    // This repository's own docs name the string too.
-    expect(() => checkHarnessLaunch("claude", join(REPO, "docs", "testing.md"), { cwd: root, self })).toThrow(
-      /Refusing/,
-    );
+    const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
+    for (const command of ["claude", join(REPO, "docs", "testing.md")]) {
+      // The second: this repository's own docs name the string too.
+      let message = "";
+      try {
+        checkHarnessLaunch("claude", command, { env: { PATH: folder }, cwd: root, self });
+      } catch (error) {
+        message = error.message;
+      }
+      expect(message, command).toMatch(UNREGISTERED);
+      expect(message, command).not.toMatch(NO_LIVE_RUN);
+    }
   });
 
   it("never copies a PATH folder it did not create, whatever its files say", () => {
@@ -74,9 +95,15 @@ describe("the stand-in registry", () => {
     const leftover = join(root, "leftover-run");
     const file = mentioningLauncher(join(leftover, "bin"), "claude");
     writeFileSync(join(leftover, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
-    writeFileSync(join(leftover, "run.json"), JSON.stringify({ pid: deadPid() }));
+    // A well-formed identity whose process is gone: that is its one fault.
+    writeFileSync(
+      join(leftover, "run.json"),
+      JSON.stringify({ pid: deadPid(), started: processStartTime(process.pid) }),
+    );
     const self = { VITEST: "true", HKN_STAND_IN_RUN: leftover };
-    expect(() => checkHarnessLaunch("claude", file, { cwd: root, self })).toThrow(/Refusing/);
+    expect(() => checkHarnessLaunch("claude", file, { cwd: root, self })).toThrow(
+      /the process that started .* has ended/,
+    );
   });
 
   it("replaces a stale run variable inherited from the shell when a run starts", () => {
@@ -88,13 +115,19 @@ describe("the stand-in registry", () => {
   });
 
   it("refuses a registered path outside the run's folder", () => {
-    const run = join(root, "live-run");
-    mkdirSync(run);
+    // A live run: its one fault is the registered path, outside its folder.
+    const run = liveRunFolder("live-run");
     const outside = mentioningLauncher(join(root, "outside-run"), "claude");
     writeFileSync(join(run, "stand-ins.txt"), `${realpathSync.native(outside)}\n`);
-    writeFileSync(join(run, "run.json"), JSON.stringify({ pid: process.pid }));
     const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
-    expect(() => checkHarnessLaunch("claude", outside, { cwd: root, self })).toThrow(/Refusing/);
+    let message = "";
+    try {
+      checkHarnessLaunch("claude", outside, { cwd: root, self });
+    } catch (error) {
+      message = error.message;
+    }
+    expect(message).toMatch(UNREGISTERED);
+    expect(message).not.toMatch(NO_LIVE_RUN);
   });
 
   it("accepts a launcher the helper registered in a live run, and starts it at its real path", () => {
@@ -157,7 +190,9 @@ describe("the stand-in registry", () => {
       // The run's own start time, which the process now holding the pid does not share.
       writeFileSync(join(run, "run.json"), JSON.stringify({ pid: other.pid, started: "the recorded run's start" }));
       const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
-      expect(() => checkHarnessLaunch("claude", file, { cwd: root, self })).toThrow(/Refusing/);
+      expect(() => checkHarnessLaunch("claude", file, { cwd: root, self })).toThrow(
+        /the process that started .* has ended/,
+      );
     } finally {
       other.kill();
     }
