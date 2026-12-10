@@ -19,7 +19,7 @@ import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { deleteNames, withoutNames } from "../../../scripts/environment-names.mjs";
+import { withoutNames } from "../../../scripts/environment-names.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -28,7 +28,10 @@ import {
   PLAYBACK_INTERNAL_ERROR_LINE,
   PLAYBACK_STRAY_INTERNAL_ERROR_LINE,
   PLAYBACK_UNWRITABLE_REWRITE_LINE,
+  playbackLaunch,
   playbackQuiet,
+  profileReadLimit,
+  runLaunched,
   runProcess,
   startModelPlayback,
   traceEvents,
@@ -2381,15 +2384,25 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
               },
             }),
           );
-          const env: NodeJS.ProcessEnv = {
-            ...process.env,
+          // A launch as drive.mjs's (playbackLaunch): HOME and the XDG folders
+          // in the root, the rest in the project's case folder, and the host's
+          // credentials and settings removed before the drive's go in.
+          const launch = playbackLaunch(project, "opencode", {
+            set: {
+              HOME: root,
+              USERPROFILE: root,
+              XDG_CONFIG_HOME: join(root, "config"),
+              XDG_DATA_HOME: join(root, "data"),
+              XDG_CACHE_HOME: join(root, "cache"),
+              XDG_STATE_HOME: join(root, "state"),
+            },
+            roots: [root],
+          });
+          // What the launch cannot redirect (docs/testing.md), in this run's own output.
+          const limit = profileReadLimit("opencode-v2", project);
+          if (limit !== undefined) report(`[playback] ${limit}`);
+          const settings = {
             PWD: project,
-            HOME: root,
-            USERPROFILE: root,
-            XDG_CONFIG_HOME: join(root, "config"),
-            XDG_DATA_HOME: join(root, "data"),
-            XDG_CACHE_HOME: join(root, "cache"),
-            XDG_STATE_HOME: join(root, "state"),
             HKN_PLAYBACK_KEY: "loopback",
             HOOKNOSTIC_PLAYBACK_TRACE: artifact.tracePath,
             HOOKNOSTIC_PLAYBACK_EFFECTS:
@@ -2405,13 +2418,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
                         ? "unwritable-rewrite"
                         : "",
           };
-          deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/]);
           // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
-          Object.assign(env, playbackQuiet.opencodeV2Env);
+          const extra = { ...settings, ...playbackQuiet.opencodeV2Env };
           const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
-          const detected = await runProcess(binary, ["--version"], { cwd: root, env });
+          const detected = await runLaunched(launch, binary, ["--version"], { extra });
           expect(detected.stdout.trim()).toBe(`opencode v${version}`);
-          const result = await runProcess(
+          const result = await runLaunched(
+            launch,
             binary,
             [
               "run",
@@ -2426,7 +2439,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
               ...(reported ? ["--print-logs"] : []),
               effect === "block-prompt" ? "hooknostic-block-this-prompt" : "Use the shell once, then stop.",
             ],
-            { cwd: project, env, timeoutMs: 45000 },
+            { extra, timeoutMs: 45000 },
           );
           if (effect === "block-prompt") {
             expect(result.code).not.toBe(0);

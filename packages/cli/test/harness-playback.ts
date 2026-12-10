@@ -1,10 +1,12 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
-import { basename, dirname, join, normalize, resolve } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
@@ -22,6 +24,8 @@ import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
 import { withoutNames } from "../../../scripts/environment-names.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
 
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
@@ -787,26 +791,33 @@ export function openCodePlaybackConfigHome(projectDir: string): string {
 }
 
 /**
- * The folder beside a drive's project that holds OpenCode's data, state and
- * cache homes (openCodePlaybackHomes): `<project>.opencode-home`. Beside the
- * project, not in it: OpenCode snapshots the project's work tree into a git
+ * The folder beside a launch's project that holds every home it runs in:
+ * `<project>.homes`, with one case folder per harness (playbackLaunch). Beside
+ * the project, not in it: OpenCode snapshots the project's work tree into a git
  * repository in its data home, and with that home inside the project one drift
  * drive's snapshot held 943 paths, 936 of them OpenCode's own state, the
  * snapshot repository included (1.18.18). A caller whose project is its own
  * temporary folder removes this one with it.
  */
+export function playbackHomesRoot(projectDir: string): string {
+  return join(dirname(projectDir), `${basename(projectDir)}.homes`);
+}
+
+/** OpenCode's homes' root: the shared {@link playbackHomesRoot}. */
 export function openCodePlaybackHomeRoot(projectDir: string): string {
-  return join(dirname(projectDir), `${basename(projectDir)}.opencode-home`);
+  return playbackHomesRoot(projectDir);
 }
 
 /**
- * Every XDG root an OpenCode drive runs under: the config home inside its
- * throwaway project, the others beside it (openCodePlaybackHomeRoot). OpenCode
- * reads them on every platform, Windows included, and falls back to the user's
- * own (`~/.local/share/opencode` and so on). The data root holds the session
- * store: a drive that set only the config home wrote each playback session into
- * the store of the user who ran the lane, and so into the session lists of
- * every OpenCode client they use.
+ * Where an OpenCode launch's homes are ({@link openCodeLaunch} makes them): the
+ * config home inside its throwaway project, the others in its case folder
+ * beside it. OpenCode reads them on every platform, Windows included, and falls
+ * back to the user's own (`~/.local/share/opencode` and so on). The data root
+ * holds the session store: a drive that set only the config home wrote each
+ * playback session into the store of the user who ran the lane. The home holds
+ * the account skills and instructions OpenCode reads (~/.claude, ~/.agents) and
+ * Bun's install cache (~/.bun); HOMEDRIVE and HOMEPATH name it on Windows.
+ * Paths only: nothing is created.
  */
 export function openCodePlaybackHomes(
   projectDir: string,
@@ -821,23 +832,189 @@ export function openCodePlaybackHomes(
   HOMEDRIVE?: string;
   HOMEPATH?: string;
 } {
-  const home = openCodePlaybackHomeRoot(projectDir);
-  // The home folder too: OpenCode reads the account's skills and instructions
-  // from it (~/.claude, ~/.agents), and Bun keeps its install cache there
-  // (~/.bun). Every caller that spreads these after its environment replaces
-  // the account's; HOMEDRIVE and HOMEPATH name the same folder on Windows.
-  const own = join(home, "home");
+  const caseRoot = join(playbackHomesRoot(projectDir), "opencode");
+  const own = join(caseRoot, "home");
+  const xdg = join(caseRoot, "xdg");
   return {
     HOME: own,
     USERPROFILE: own,
     ...(platform === "win32" ? { HOMEDRIVE: own.slice(0, 2), HOMEPATH: own.slice(2) } : {}),
     XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
-    XDG_DATA_HOME: join(home, "data"),
-    XDG_STATE_HOME: join(home, "state"),
-    XDG_CACHE_HOME: join(home, "cache"),
+    XDG_DATA_HOME: join(xdg, "data"),
+    XDG_STATE_HOME: join(xdg, "state"),
+    XDG_CACHE_HOME: join(xdg, "cache"),
   };
 }
 
+/**
+ * One harness launch's isolation (scripts/isolated-launch.mjs), for the lanes
+ * and the drift driver: the case's folders in `<project>.homes/<harness>`
+ * (home, application data, temp, git's global config, the XDG base folders and
+ * the harness's `own` state folders), `set` values, where each location name may
+ * be (`roots`), and the inherited names it keeps (`keep`).
+ */
+export interface PlaybackLaunch {
+  harness: string;
+  project: string;
+  /** `<project>.homes`, the launch's scratch folder (caseLaunch). */
+  root: string;
+  scratch: string;
+  caseRoot: string;
+  values: Record<string, string>;
+  names: string[];
+  roots: string[];
+  keep: (string | RegExp)[];
+  platform: NodeJS.Platform;
+}
+
+/**
+ * Makes a launch's folders: `<project>.homes` (refused if it is a link or a
+ * junction leading elsewhere) and its case folder for `harness`, every
+ * destination checked to resolve inside it before anything is created
+ * (caseFolders). `own` names harness-state folders relative to the case
+ * folder (CODEX_HOME: "codex-home"); `set` adds values, such as a prepared home
+ * or OpenCode's config home in the project, whose folder then goes in `roots`.
+ */
+export function playbackLaunch(
+  projectDir: string,
+  harness: string,
+  options: {
+    own?: Record<string, string>;
+    set?: Record<string, string>;
+    roots?: string[];
+    keep?: (string | RegExp)[];
+    platform?: NodeJS.Platform;
+  } = {},
+): PlaybackLaunch {
+  const { own = {}, set = {}, roots = [], keep = [], platform = process.platform } = options;
+  const root = playbackHomesRoot(projectDir);
+  mkdirSync(root, { recursive: true });
+  if (realpathSync.native(root) !== join(realpathSync.native(dirname(root)), basename(root))) {
+    throw new Error(`${root} is a link or junction; a launch's homes must be a folder of its own`);
+  }
+  const launch = caseLaunch({ scratch: root, caseRoot: join(root, harness), own, set, roots, keep, platform });
+  return { harness, project: projectDir, root, ...launch } as PlaybackLaunch;
+}
+
+/**
+ * The account's profile folder as the OS names it, whatever HOME or USERPROFILE
+ * say (os.userInfo reads the account, os.homedir the environment, which a lane
+ * or a sentinel run may have stubbed): where a harness that resolves a folder
+ * from the OS, or walks a project's ancestors, reaches the account.
+ */
+const REAL_PROFILE = (() => {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir();
+  }
+})();
+
+/**
+ * What a launch cannot redirect with environment variables, for `harness` run
+ * in `project` (docs/testing.md, "What a launch cannot redirect"): a line a
+ * drive prints so its own output says it ran with that limit, or undefined
+ * when the run is not affected. Nothing refuses or skips such a run.
+ *
+ * - "codex": on Windows Codex reads ~/.agents/skills from the real profile
+ *   folder whatever HOME says (found on #351 and #352).
+ * - "opencode-v1": OpenCode 1.18.18 reads every `.opencode` folder from the
+ *   project up to its worktree, and up to the filesystem root for a project
+ *   that is no git repository (ConfigPaths.directories, read from the 1.18.18
+ *   binary), and installs @opencode-ai/plugin into each. A project under the
+ *   profile that is not its own git root reaches the account's ~/.opencode
+ *   that way, whatever HOME, USERPROFILE or OPENCODE_TEST_HOME say (observed).
+ * - "opencode-v2": OpenCode 2.0.17 walks from the session's directory to the
+ *   filesystem root with no stop, reading `.claude`, `.agents`, `.opencode` and
+ *   `opencode.json(c)` in every ancestor as project configuration
+ *   (ConfigDiscovery.discover, read from the 2.0.17 binary; not run). A project
+ *   under the profile reaches the account's ~/.claude, ~/.agents and ~/.opencode,
+ *   git repository or not. On Windows the temporary folder is under the profile.
+ */
+export function profileReadLimit(
+  harness: string,
+  project?: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const underProfile = project !== undefined && isWithin(REAL_PROFILE, project);
+  if (harness === "codex" && platform === "win32") {
+    return `limit: on Windows Codex reads ~/.agents/skills from the real profile folder (${join(REAL_PROFILE, ".agents", "skills")}) whatever HOME says; this run could read the account's skills there`;
+  }
+  if (harness === "opencode-v2" && underProfile) {
+    return `limit: OpenCode 2.x reads .claude, .agents, .opencode and opencode.json(c) in every folder above ${project}, which is under the profile ${REAL_PROFILE}; this run could read the account's ~/.claude, ~/.agents and ~/.opencode as project configuration`;
+  }
+  if (harness === "opencode-v1" && underProfile && !existsSync(join(project!, ".git"))) {
+    return `limit: OpenCode 1.x reads every .opencode folder above ${project}, which is under the profile ${REAL_PROFILE} and no git repository's root; this run could read the account's ~/.opencode and install into it`;
+  }
+  return undefined;
+}
+
+/** Whether `path` is `root` or inside it, by text, compared as the platform names paths. */
+function isWithin(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** OpenCode's launch: {@link playbackLaunch} with its config home in the project, as {@link openCodePlaybackHomes} names. */
+export function openCodeLaunch(projectDir: string, { keep = [] }: { keep?: (string | RegExp)[] } = {}): PlaybackLaunch {
+  return playbackLaunch(projectDir, "opencode", {
+    set: { XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir) },
+    roots: [projectDir],
+    keep,
+  });
+}
+
+/**
+ * The environment a launch's child gets, from this process's: credentials,
+ * the inherited families and every harness's settings removed in every
+ * spelling, then the launch's values and `extra` (isolatedEnvironment), with
+ * what the child must then see (`expected`).
+ */
+export function launchEnvironment(
+  launch: PlaybackLaunch,
+  extra: Record<string, string | undefined> = {},
+): { env: NodeJS.ProcessEnv; expected: Record<string, string> } {
+  return caseEnvironment(launch, extra) as { env: NodeJS.ProcessEnv; expected: Record<string, string> };
+}
+
+/**
+ * Throws unless a child of `launch` may start in `cwd` with `env`: its working
+ * folder is the project or inside it (`workRoot`, the project by default), and
+ * its environment is exactly the launch's (assertLaunch).
+ */
+export function assertPlaybackLaunch(
+  launch: PlaybackLaunch,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  expected: Record<string, string>,
+  workRoot: string = launch.project,
+): void {
+  assertCaseLaunch(launch, cwd, env, expected, workRoot);
+}
+
+/** runProcess for a child of `launch`: its environment built and checked first, in the project unless `cwd` names a folder in it. */
+export async function runLaunched(
+  launch: PlaybackLaunch,
+  command: string,
+  args: string[],
+  options: {
+    cwd?: string;
+    input?: string;
+    timeoutMs?: number;
+    extra?: Record<string, string | undefined>;
+    workRoot?: string;
+  } = {},
+): Promise<Awaited<ReturnType<typeof runProcess>>> {
+  const cwd = options.cwd ?? launch.project;
+  const { env, expected } = launchEnvironment(launch, options.extra);
+  assertPlaybackLaunch(launch, cwd, env, expected, options.workRoot);
+  return runProcess(command, args, {
+    cwd,
+    env,
+    ...(options.input === undefined ? {} : { input: options.input }),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  });
+}
 /**
  * Settings that stop each harness's avoidable network calls during playback.
  * Each one was captured removing its destination, and none changes what a

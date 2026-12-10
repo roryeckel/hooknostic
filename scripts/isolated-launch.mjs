@@ -1,0 +1,393 @@
+// How every harness launch the repository makes is isolated: the drift
+// driver's drives, the playback lanes, and the capture runners. One set of
+// builders, so a launch cannot drift from another:
+//
+// - caseFolders() makes a case's own home, application data, temp, git and
+//   XDG folders, and any harness-state folders, each checked to resolve inside
+//   the case's root (junctions, links and 8.3 short names followed) before
+//   anything is created;
+// - isolatedEnvironment() removes, in every spelling a child reads (all of
+//   them on Windows), credentials by name, shape and selector
+//   (scripts/environment-names.mjs), the GIT_*, NODE_*, proxy, cloud-selector
+//   and XDG_* families, other harnesses' and enclosing sessions' settings, and
+//   each name the launch then sets itself;
+// - assertLaunch() refuses a child whose working folder or environment is not
+//   the case's own.
+//
+// Moved from .capture/codex-model-request/runner.mjs (#352), which re-exports
+// its Codex-specific forms. Plain JavaScript with no side effects, so tests and
+// runners load it without a build step.
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, CREDENTIAL_SHAPE, withoutNames } from "./environment-names.mjs";
+
+/** The variables that locate a home, application data, a temp folder, git's global config or an XDG base folder. */
+export const HOME_NAMES = Object.freeze([
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "TEMP",
+  "TMP",
+  "GIT_CONFIG_GLOBAL",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
+]);
+
+/**
+ * Values every launch sets, not paths. NODE_V8_COVERAGE is set empty, never left
+ * out: Node copies its parent's value into a child whose environment lacks
+ * that exact key, and an empty value turns coverage off. GIT_CONFIG_NOSYSTEM
+ * keeps git from reading the machine's system config.
+ */
+export const REQUIRED_VALUES = Object.freeze({ NODE_V8_COVERAGE: "", GIT_CONFIG_NOSYSTEM: "1" });
+
+/**
+ * Credentials: every name environment-names.mjs lists or shapes as one, and
+ * every selector that locates one. Removed before anything is kept: no prefix
+ * keeps a credential.
+ */
+export const CREDENTIALS = Object.freeze([
+  ...CREDENTIAL_NAMES,
+  CREDENTIAL_SHAPE,
+  /ACCESS_KEY/i,
+  ...CREDENTIAL_SELECTORS,
+]);
+
+/**
+ * Inherited families that would steer a child away from the case, removed with
+ * no exception; a launch sets its own GIT_CONFIG_*, NODE_V8_COVERAGE and XDG
+ * base folders afterwards.
+ *
+ * - GIT_*: git's own settings, from config locations to the repository it works on.
+ * - NODE_*: NODE_OPTIONS can preload code into every Node child, the hooks included.
+ * - Proxies, in any letter case: curl-style tools read the lower-case names, others the upper-case ones.
+ * - Cloud credential selectors and provider settings: AWS_*, GOOGLE_CLOUD_*,
+ *   CLOUDSDK_*, AZURE_*, OTEL_* (Codex 0.175.0's binary names them).
+ * - XDG_*: every base folder and the runtime folder.
+ */
+export const INHERITED_FAMILIES = Object.freeze([
+  /^GIT_/i,
+  /^NODE_/i,
+  /^(?:http|https|all|no|ftp)_proxy$/i,
+  /^AWS_/i,
+  /^GOOGLE_APPLICATION_CREDENTIALS$/i,
+  /^GOOGLE_CLOUD_/i,
+  /^CLOUDSDK_/i,
+  /^AZURE_/i,
+  /^OTEL_/i,
+  /^XDG_/i,
+]);
+
+/**
+ * Inherited settings no harness launch should carry: every harness's own
+ * configuration, an enclosing agent session's markers, and the hosts that
+ * start sessions (OpenCode, OpenChamber). A launch sets the ones it means to
+ * afterwards.
+ */
+export const HARNESS_FAMILIES = Object.freeze([
+  /^COPILOT_/i,
+  /^ANTHROPIC_/i,
+  /^CLAUDE/i,
+  /^OPENAI_/i,
+  /^OPENCODE(?:_|$)/i,
+  /^OPENCHAMBER(?:_|$)/i,
+  /^PI_/i,
+  /^CODEX_/i,
+  /^AI_AGENT$/i,
+  /^TRACEPARENT$/i,
+  /^HARNESS_LLM_/i,
+]);
+
+/** The repository's own settings, kept where a {@link HARNESS_FAMILIES} pattern matches them, never past {@link CREDENTIALS} or {@link RECORD_LOCATIONS}. */
+export const KEPT = Object.freeze([/^(?:HKN|HOOKNOSTIC)_/i]);
+
+/**
+ * The repository's own names that say where a run records: a launch owns its
+ * record folder, so an inherited one never passes through. A playback drive or
+ * capture started from inside another one's run would otherwise write its
+ * records into that run's folder (HKN_CAPTURE_ROOT names the drive's
+ * recording folder, HKN_PLAYBACK_ARTIFACT_DIR the lane's artifacts and
+ * HKN_CAPTURE_DIR a tee's).
+ */
+export const RECORD_LOCATIONS = Object.freeze(["HKN_CAPTURE_DIR", "HKN_CAPTURE_ROOT", "HKN_PLAYBACK_ARTIFACT_DIR"]);
+
+/**
+ * Throws unless `path` resolves, junctions, links and short names followed,
+ * strictly inside `root`. Call it before creating anything there.
+ *
+ * @param {string} path
+ * @param {string} root
+ */
+export function assertInside(path, root) {
+  if (typeof root !== "string" || root === "") throw new Error("a scratch folder is required");
+  if (!insideCanonical(path, root)) throw new Error(`${path} is not inside the scratch folder ${root}`);
+}
+
+/** mkdirSync(path, recursive), refused unless `path` resolves inside `root` first. */
+export function makeFolderInside(path, root) {
+  assertInside(path, root);
+  mkdirSync(path, { recursive: true });
+}
+
+/** writeFileSync, refused unless `path` resolves inside `root` first. */
+export function writeFileInside(path, data, root, options) {
+  assertInside(path, root);
+  writeFileSync(path, data, options);
+}
+
+/**
+ * A case's folders, each inside `root` and created there after all are checked:
+ * a home (HOME, USERPROFILE, and AppData\Roaming and AppData\Local in it),
+ * temp, the four XDG base folders, git's global config (an empty file), and
+ * `own`, the harness-state folders a launch names (CODEX_HOME, COPILOT_HOME,
+ * ...), with {@link REQUIRED_VALUES}. Pass the result as `extra` to
+ * {@link isolatedEnvironment} and as `expected` to {@link assertLaunch}.
+ *
+ * @param {string} root an absolute folder inside `scratch`
+ * @param {string} scratch the folder every destination must resolve inside
+ * @param {Record<string, string>} [own] harness-state names and their folders
+ * @returns {Record<string, string>}
+ */
+export function caseFolders(root, scratch, own = {}) {
+  const home = join(root, "home");
+  const xdg = join(root, "xdg");
+  const folders = {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    TEMP: join(root, "tmp"),
+    TMP: join(root, "tmp"),
+    ...own,
+    XDG_CONFIG_HOME: join(xdg, "config"),
+    XDG_DATA_HOME: join(xdg, "data"),
+    XDG_CACHE_HOME: join(xdg, "cache"),
+    XDG_STATE_HOME: join(xdg, "state"),
+  };
+  const gitConfig = join(root, "gitconfig");
+  // All of them first, then create: nothing is made if any one leads outside.
+  for (const path of [root, ...Object.values(folders), gitConfig]) assertInside(path, scratch);
+  for (const folder of [root, ...Object.values(folders)]) makeFolderInside(folder, scratch);
+  writeFileInside(gitConfig, "", scratch, { flag: "a" });
+  return { ...folders, GIT_CONFIG_GLOBAL: gitConfig, ...REQUIRED_VALUES };
+}
+
+/**
+ * Where `path` really is: the canonical location of its nearest existing
+ * ancestor (`realpathSync.native`, which follows junctions and symbolic links
+ * and expands Windows 8.3 short names), then the segments that do not exist
+ * yet. Refuses a relative path, one with a `..` segment, and an entry that
+ * exists but does not resolve, such as a link whose target is gone.
+ *
+ * @param {string} path
+ * @returns {string}
+ */
+export function canonicalPath(path) {
+  if (!isAbsolute(path)) throw new Error(`${path} is not an absolute path`);
+  if (path.split(/[\\/]+/).includes("..")) throw new Error(`${path} contains a .. segment`);
+  let existing = resolve(path);
+  const rest = [];
+  for (;;) {
+    try {
+      lstatSync(existing);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    rest.unshift(basename(existing));
+    existing = parent;
+  }
+  return join(realpathSync.native(existing), ...rest);
+}
+
+/** Whether `path` is strictly inside `root`, comparing canonical locations. */
+function insideCanonical(path, root) {
+  const rest = relative(canonicalPath(root), canonicalPath(path));
+  return rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
+}
+
+/** Whether `path` is `root` or inside it, comparing canonical locations. */
+function atOrInsideCanonical(path, root) {
+  const rest = relative(canonicalPath(root), canonicalPath(path));
+  return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+}
+
+/** Whether `name` is one a launch removes when inherited: a credential, an inherited family, or another harness's setting. */
+function removedWhenInherited(name, keep) {
+  if (
+    CREDENTIALS.some((pattern) => (typeof pattern === "string" ? pattern === name.toUpperCase() : pattern.test(name)))
+  )
+    return true;
+  if (INHERITED_FAMILIES.some((pattern) => pattern.test(name))) return true;
+  if (RECORD_LOCATIONS.includes(name.toUpperCase())) return true;
+  return (
+    HARNESS_FAMILIES.some((pattern) => pattern.test(name)) &&
+    ![...KEPT, ...keep].some((pattern) =>
+      typeof pattern === "string" ? pattern === name.toUpperCase() : pattern.test(name),
+    )
+  );
+}
+
+/**
+ * `env` without credentials (by name, shape and selector), without the
+ * {@link INHERITED_FAMILIES}, without what {@link HARNESS_FAMILIES} matches
+ * outside {@link KEPT} and `keep`, then with `extra`. The launch owns its
+ * record folders, so no inherited {@link RECORD_LOCATIONS} name passes through,
+ * and every name `extra` sets replaces each inherited spelling of it: on
+ * Windows a child reading a name gets any spelling, so two would leave which
+ * one it reads undefined.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {Record<string, string>} extra
+ * @param {{ platform?: string, keep?: Iterable<string | RegExp> }} [options]
+ *   `keep`: inherited names a harness needs that a family would remove, such as
+ *   Claude Code's CLAUDE_CODE_GIT_BASH_PATH; never a credential.
+ * @returns {Record<string, string | undefined>}
+ */
+export function isolatedEnvironment(env, extra, { platform = process.platform, keep = [] } = {}) {
+  const scrubbed = withoutNames(env, [...CREDENTIALS, ...INHERITED_FAMILIES], { platform });
+  const kept = withoutNames(scrubbed, HARNESS_FAMILIES, { except: [...KEPT, ...keep], platform });
+  return { ...withoutNames(kept, [...RECORD_LOCATIONS, ...Object.keys(extra)], { platform }), ...extra };
+}
+
+/**
+ * Throws unless `env` carries exactly the case's own values: each name in
+ * `expected` set once, in that spelling, to that value (on Windows a child
+ * reads any spelling, so a second one could point anywhere), nothing a launch
+ * removes inherited, and every name in `names` resolving, junctions and short
+ * names followed, inside one of `roots`.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {string} scratch the case's root
+ * @param {Record<string, string>} expected what the launch set ({@link caseFolders} and the harness's own)
+ * @param {{ names?: readonly string[], roots?: readonly string[], keep?: Iterable<string | RegExp> }} [options]
+ *   `names`: the location names to check, {@link HOME_NAMES} by default;
+ *   `roots`: where they may be, `[scratch]` by default (a prepared home, or a
+ *   config home in the project, adds its own folder).
+ */
+export function assertIsolated(env, scratch, expected, { names = HOME_NAMES, roots = [scratch], keep = [] } = {}) {
+  if (expected === null || typeof expected !== "object")
+    throw new Error("assertIsolated needs the case's expected values");
+  for (const name of names) {
+    if (typeof expected[name] !== "string") throw new Error(`the expected values name no ${name}`);
+  }
+  for (const [name, value] of Object.entries(REQUIRED_VALUES)) {
+    if (expected[name] !== value) throw new Error(`the expected values must set ${name}=${JSON.stringify(value)}`);
+  }
+  // Nothing inherited that a launch removes, in any spelling, other than the
+  // names the case sets itself.
+  const own = new Set(Object.keys(expected).map((name) => name.toUpperCase()));
+  for (const name of Object.keys(env)) {
+    if (own.has(name.toUpperCase())) continue;
+    if (removedWhenInherited(name, keep)) throw new Error(`${name} is inherited from a family the runner removes`);
+  }
+  for (const [name, value] of Object.entries(expected)) {
+    const spellings = Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
+    if (spellings.length !== 1 || spellings[0] !== name) {
+      throw new Error(`${name} must be set once, as ${name}: found ${JSON.stringify(spellings)}`);
+    }
+    if (env[name] !== value) throw new Error(`${name}=${env[name]} is not this case's ${JSON.stringify(value)}`);
+  }
+  // Strictly inside the case's root, or at or inside a folder the launch
+  // declares as its own (a lane's project, which Pi takes as its home).
+  for (const name of names) {
+    if (
+      !roots.some((root, index) =>
+        index === 0 && root === scratch ? insideCanonical(env[name], root) : atOrInsideCanonical(env[name], root),
+      )
+    ) {
+      throw new Error(`${name}=${env[name]} is not inside the scratch folder ${roots.join(" or ")}`);
+    }
+  }
+}
+
+/**
+ * Throws unless a child may start: it has a working folder, the case's own by
+ * canonical location (strictly inside `scratch`, or `workRoot` itself or inside
+ * it where the launch names one, such as a lane's project folder), and `env`
+ * passes {@link assertIsolated}. A child with no working folder would inherit
+ * the runner's, which is the checkout.
+ *
+ * @param {{ cwd?: string, env: Record<string, string | undefined>, scratch: string, expected: Record<string, string>,
+ *   workRoot?: string, names?: readonly string[], roots?: readonly string[], keep?: Iterable<string | RegExp> }} launch
+ */
+export function assertLaunch({ cwd, env, scratch, expected, workRoot, names, roots, keep }) {
+  if (typeof cwd !== "string" || cwd === "")
+    throw new Error("a child needs a working folder inside the scratch folder");
+  const ownFolder = workRoot === undefined ? insideCanonical(cwd, scratch) : atOrInsideCanonical(cwd, workRoot);
+  if (!ownFolder) throw new Error(`working folder ${cwd} is not inside the scratch folder ${workRoot ?? scratch}`);
+  assertIsolated(env, scratch, expected, { names, roots, keep });
+}
+
+/**
+ * One launch's isolation, for the lanes, the drift driver and the capture
+ * runners alike: {@link caseFolders} in `caseRoot` (strictly inside `scratch`,
+ * every destination checked before anything is made), `own` harness-state
+ * folders named relative to `caseRoot`, `set` values (a prepared state folder,
+ * a home a harness must keep elsewhere), HOMEDRIVE and HOMEPATH naming the
+ * home on Windows, the location names to check (every home name, every `own`
+ * name and every absolute `set` value), where they may be (`scratch`, then
+ * `roots`), and the inherited names it keeps (`keep`, never a credential).
+ *
+ * @param {{ scratch: string, caseRoot: string, own?: Record<string, string>, set?: Record<string, string>,
+ *   roots?: string[], keep?: (string | RegExp)[], platform?: string }} options
+ */
+export function caseLaunch({
+  scratch,
+  caseRoot,
+  own = {},
+  set = {},
+  roots = [],
+  keep = [],
+  platform = process.platform,
+}) {
+  const ownFolders = Object.fromEntries(Object.entries(own).map(([name, folder]) => [name, join(caseRoot, folder)]));
+  const merged = { ...caseFolders(caseRoot, scratch, ownFolders), ...set };
+  const home = merged.HOME;
+  const values = {
+    ...merged,
+    ...(platform === "win32" ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+  };
+  const names = [
+    ...new Set([...HOME_NAMES, ...Object.keys(own), ...Object.keys(set).filter((name) => isAbsolute(set[name]))]),
+  ];
+  return { scratch, caseRoot, values, names, roots: [scratch, ...roots], keep, platform };
+}
+
+/**
+ * The environment a child of `launch` ({@link caseLaunch}) gets from `env`:
+ * {@link isolatedEnvironment} with the launch's values and `extra` (a name
+ * whose value is undefined is left out), and what the child must then see.
+ *
+ * @returns {{ env: Record<string, string | undefined>, expected: Record<string, string> }}
+ */
+export function caseEnvironment(launch, extra = {}, env = process.env) {
+  const set = Object.fromEntries(Object.entries(extra).filter((entry) => entry[1] !== undefined));
+  const expected = { ...launch.values, ...set };
+  return { env: isolatedEnvironment(env, expected, { platform: launch.platform, keep: launch.keep }), expected };
+}
+
+/**
+ * Throws unless a child of `launch` may start in `cwd` with `env`: its working
+ * folder is inside the launch's scratch folder, or `workRoot` itself or inside
+ * it where the caller names one, and its environment is exactly the launch's
+ * ({@link assertLaunch}).
+ */
+export function assertCaseLaunch(launch, cwd, env, expected, workRoot) {
+  assertLaunch({
+    cwd,
+    env,
+    scratch: launch.scratch,
+    expected,
+    workRoot,
+    names: launch.names,
+    roots: launch.roots,
+    keep: launch.keep,
+  });
+}
