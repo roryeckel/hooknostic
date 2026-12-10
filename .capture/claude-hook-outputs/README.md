@@ -137,12 +137,17 @@ is the server's content-block array.
   instead, top-level `decision: "block"` and `reason` beside
   `updatedToolOutput`, the answer the `*-block` cases above saw deliver both.
 - JSON-encoding objects for MCP tools sidesteps the one difference between
-  the two captured builds. The profile does split, at 2.1.121 (from
-  2026-12-09): that release made `updatedToolOutput` replace every tool's
-  output, MCP tools' only before it (CHANGELOG), so the cell is rated from
-  there and absent below. A target range reaching below 2.1.121, such as the
-  recommended `>=2.1 <3`, resolves to the least capable and gets no output
-  replacement; `>=2.1.121 <3` gets it. Nothing older than 2.1.238 was run.
+  the two captured builds. 2.1.121 made `updatedToolOutput` replace every
+  tool's output, MCP tools' only before it (CHANGELOG). From 2026-12-09 to
+  2026-12-10 the profile split there, with the cell absent below; the
+  supported range now starts at 2.1.139, the first build that runs the
+  adapter's exec-form hooks (`.capture/claude-exec-form`), so the whole range
+  has the cell and the split, with its doc-derived 2.1.121 validation record,
+  is gone. That record stays here as history, for a build below the supported
+  range: "CHANGELOG 2.1.121: PostToolUse hooks can replace tool output for all
+  tools via hookSpecificOutput.updatedToolOutput, previously MCP-only. Not
+  run: the captures used 2.1.238 and 2.1.337." Nothing older than 2.1.238 was
+  run.
 - Fixtures `post-tool-mcp` and `post-tool-read` (captured 2.1.337), and
   constructed expected outputs `post-tool-replace-{bash,read,mcp}`.
 

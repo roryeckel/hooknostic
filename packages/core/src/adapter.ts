@@ -131,6 +131,19 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 }
 
 /**
+ * What establishes one rating (ADR-0043). A record names one of the
+ * same profile's `validatedOn` records by its `id`; a scenario names an entry
+ * of the scenario registry whose drive exercises the cell on this harness.
+ * When present, `describeAdapterContract` checks that exactly one record has
+ * that id, that it is not a playback record (cite the scenario instead), that
+ * its artifact exists, and that its version is inside the profile's range. Or
+ * it checks that the scenario exists, is not declared inconclusive for this
+ * harness, and covers the cell, or for an event field the event's observe
+ * cell.
+ */
+export type CapabilityEvidence = { readonly record: string } | { readonly scenario: string };
+
+/**
  * One capability's support on a target range. Non-exact levels must carry a
  * rationale, enforced by `describeAdapterContract` in `@hooknostic/testkit` --
  * which every shipped adapter runs, and which a third-party adapter should.
@@ -138,6 +151,11 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 export interface CapabilityEntry {
   level: SupportLevel;
   rationale?: string;
+  /**
+   * What establishes this rating (ADR-0043). Optional until the policy's gate
+   * (decision 4), which requires it only on ratings above `unsupported`.
+   */
+  evidence?: readonly CapabilityEvidence[];
 }
 
 /** Capabilities absent from the matrix are `unsupported`. */
@@ -175,6 +193,47 @@ export interface HarnessMetadata {
    * record in some profile.
    */
   readonly referenceVersion: string;
+  /** For one of an adapter's `harnessFamilies`: which builds belong to it. */
+  readonly family?: HarnessFamilyIdentity;
+}
+
+/**
+ * Which harness builds belong to one family of a multi-family adapter,
+ * whatever has been validated: identity, not support. `doctor` uses it to name
+ * the family an installed build belongs to; capability resolution never reads
+ * it, and `recommendedRange` stays the range to target.
+ */
+export interface HarnessFamilyIdentity {
+  /** Every build of the family, validated or not. Contains `recommendedRange`. */
+  readonly builds: string;
+  /**
+   * Other families whose builds are established not to run plugin modules
+   * this family's targets generate. A family missing here has no evidence
+   * either way, and doctor reports only that the families differ.
+   */
+  readonly artifactDoesNotRunOn?: readonly HarnessFamilyIncompatibility[];
+}
+
+/**
+ * What is established about another family's builds and this family's
+ * generated plugin modules. Doctor prints `statement` with the consequences
+ * that apply to the configured target: `hooks` when the configuration has an
+ * `entry` (a compiled hook plugin), `components` when the target receives the
+ * configuration's components, which may or may not be registered through a
+ * generated plugin. A target where neither applies gets no claim.
+ */
+export interface HarnessFamilyIncompatibility {
+  /** The other family's `displayName`. */
+  readonly family: string;
+  /** The established fact, naming its source. */
+  readonly statement: string;
+  /** Its consequence for a target with a compiled hook plugin. */
+  readonly hooks: string;
+  /** Its consequence for a target with components. */
+  readonly components?: string;
+  readonly method: ValidationMethod;
+  /** Repository path or vendor URL the statement rests on. */
+  readonly evidence: string;
 }
 
 /**
@@ -188,6 +247,14 @@ export type ValidationMethod =
 
 /** One validation event: which build, when, how, and what it established. */
 export interface ValidationRecord {
+  /**
+   * A stable name a rating's `evidence` cites (ADR-0043), unique
+   * within its profile. Artifact and version do not identify a record: one
+   * session's capture often has several. Never set on the rolling
+   * scheduled-playback record, which automation rewrites (ADR-0009); a
+   * rating cites the playback scenario instead.
+   */
+  readonly id?: string;
   /** Exact harness version, e.g. "2.1.250". */
   readonly version: string;
   /** ISO date (yyyy-mm-dd) of the validation session. */

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import semver from "semver";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -14,6 +15,7 @@ import {
   SKILL_INVOCATION_POLICY,
 } from "@hooknostic/agent-plugin";
 
+import { claudeHarness } from "../../adapter-claude/src/harness.js";
 import {
   claudePackageSkillPolicyValidation,
   claudeProjectSkillPolicyValidation,
@@ -65,6 +67,12 @@ const versions = {
     pi: piPackageSkillPolicyValidation.version,
   },
 };
+/**
+ * A supported Claude Code build from before its skill-invocation policy record:
+ * the earliest one, where Hooknostic's exec-form entries start to run (the
+ * profile's 2.1.139 record). A version below it fails the build with HN203.
+ */
+const claudeBeforePolicy = semver.minVersion(claudeHarness.recommendedRange)!.version;
 async function fixture(
   delivery: "project" | "package",
   ids: (keyof typeof versions.project)[],
@@ -619,8 +627,9 @@ describe("skill invocation policy builds", () => {
   it.each(["skills/review", "Skills/review", "skills/Review", "Skills/Review"])(
     "reports a policy-omitted Claude overlay in %s as a discovered, skipped extension",
     async (directory) => {
+      expect(semver.lt(claudeBeforePolicy, claudePackageSkillPolicyValidation.version)).toBe(true);
       const f = await fixture("package", ["claude"], {
-        version: claudePackageSkillPolicyValidation.version.replace(/\.\d+$/, ".0"),
+        version: claudeBeforePolicy,
         components: { onUnsupported: "warn" },
       });
       const overlay = join(f.root, "com.anthropic.claude-code", directory);

@@ -18,7 +18,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 
 | Harness | Recommended target range | Validated ranges | Reference build | Fixtures |
 | --- | --- | --- | --- | --- |
-| Claude Code (`claude`) | `>=2.1 <3` | `>=2.0 <2.1.121`, `>=2.1.121 <3` | 2.1.238 | `fixtures/claude/2.1` |
+| Claude Code (`claude`) | `>=2.1.139 <3` | `>=2.1.139 <3` | 2.1.238 | `fixtures/claude/2.1` |
 | Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <1` | 0.148.0 | `fixtures/codex/0.148` |
 | GitHub Copilot CLI (`copilot`) | `>=1.0.101 <2` | `>=1.0.101 <2` | 1.0.101 | `fixtures/copilot/1.0` |
 | OpenCode (`opencode`) | `>=1.18 <2` | `>=1.10 <2` | 1.18.18 | `fixtures/opencode/1.18` |
@@ -31,6 +31,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 
 | Version | Date | Method | Evidence | Established |
 | --- | --- | --- | --- | --- |
+| 2.1.139 | 2026-12-09 | live-probe | `.capture/claude-exec-form` | Exec-form entries ({command: "node", args: [...]}, the form this adapter generates) ran on SessionStart, UserPromptSubmit and PreToolUse from project .claude/settings.json and from plugin hooks/hooks.json, with their args. On 2.1.138 and 2.1.100 the same entries never ran on either route: the args were dropped and node read the hook payload as a script ([stdin]:1 syntax error, a non-blocking hook failure), while a shell-form entry beside them ran. On 2.0.0 no exec-form entry ran while the shell form did, but its stream reported no hook error, and it has no --plugin-dir, so only the project route was tried. 2.1.200 and 2.1.238 ran them. The adapter's generated entries, args through ${CLAUDE_PROJECT_DIR} with the non-numeric timeoutSec in project settings and through ${CLAUDE_PLUGIN_ROOT} in a plugin, ran on SessionStart and PreToolUse on 2.1.139 and failed the same way on 2.1.138 (drive.mjs --generated, the runtime replaced by a probe). The CHANGELOG adds the args field in 2.1.139. |
 | 2.1.306 | 2026-10-21 | live-probe | `.capture/harness-playback/claude-tool-search-306.json` | Windows loopback playback initially advertises ToolSearch without the fixture MCP schema. Searching by the scripted tool's suffix exposes its full name and schema in the next model request; the projected-plugin and fixture MCP calls then execute. Processed model-request evidence only, not a hook-payload shape change. |
 | 2.1.238 | 2026-10-21 | live-probe | `.capture/copilot/README.md` | A root .mcp.json shared with GitHub Copilot CLI: an entry with cwd ran in the project with the key ignored, disabledMcpjsonServers in .claude/settings.json kept the named server from starting, and .github/copilot/settings.json was ignored (claude-mcp-fence-probe.mjs). |
 | 2.1.306 | 2026-10-21 | live-probe | `.capture/copilot/README.md` | The same shared root .mcp.json behavior on the current build: cwd accepted and ignored, disabledMcpjsonServers honoured, Copilot's settings file ignored (claude-mcp-fence-probe.mjs). |
@@ -82,7 +83,6 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same PostToolUse probe on the reference build: the same results, except that a text block without its text failed the call and the model read 'undefined is not an object (evaluating r.text.length)' as an error result. |
 | 2.1.337 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | Headless manual /compact: a PreCompact hook that printed text on stdout and other text on stderr and exited 0 put the stdout in the compaction request and none of the stderr. |
 | 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same PreCompact stdout-and-stderr probe in an interactive pty: the stdout reached the compaction request, the stderr did not. |
-| 2.1.121 | 2026-12-09 | doc-derived | `.capture/claude-hook-outputs` | CHANGELOG 2.1.121: PostToolUse hooks can replace tool output for all tools via hookSpecificOutput.updatedToolOutput, previously MCP-only. tool.after.output.replace is rated from this version, and the profile below it lacks the cell. Not run: the captures used 2.1.238 and 2.1.337. |
 | 2.1.337 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | A Bash replacement {stdout, stderr} without interrupted left the original output in front of the model, as {stdout} alone did again. |
 | 2.1.238 | 2026-12-09 | live-probe | `.capture/claude-hook-outputs` | The same: a Bash replacement {stdout, stderr} without interrupted, and {stdout} alone, left the original output in front of the model. |
 | 2.1.337 | 2026-12-09 | schema-derived | `.capture/claude-hook-outputs` | The binary's Bash output schema: stdout and stderr required strings, interrupted a required boolean, isImage an optional boolean, every other field optional. |
@@ -125,12 +125,12 @@ Fields not listed are never produced; declaring one reports `HN108`.
 
 #### Project delivery
 
-Support resolves by harness version, and the recommended range `>=2.1 <3`
+Support resolves by harness version, and the recommended range `>=2.1.139 <3`
 spans 2 profiles. A build targeting one of the ranges below gets that
 table; a range spanning more than one resolves to the least capable level for
 each component.
 
-##### `>=2.1 <3 <2.1.238`
+##### `>=2.1.139 <3 <2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ Project delivery validation records:
 | 2.1.238 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Isolated project discovery withheld disable-model-invocation:true, false restored visibility, and explicit /skill invocation retained the gated body over loopback. |
 | 2.1.295 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Repeated project and local-marketplace installed-package discovery, native allow, explicit invocation and forced Skill calls: the gate hid ordinary discovery, kept explicit bodies, and rejected forced loading while the ungated control succeeded. |
 
-##### `>=2.1 <3 >=2.1.238`
+##### `>=2.1.139 <3 >=2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -227,12 +227,12 @@ Evidence: `.capture/shell-dialects`.
 
 #### Agent Plugin projection
 
-Support resolves by harness version, and the recommended range `>=2.1 <3`
+Support resolves by harness version, and the recommended range `>=2.1.139 <3`
 spans 2 profiles. A build targeting one of the ranges below gets that
 table; a range spanning more than one resolves to the least capable level for
 each component.
 
-##### `>=2.1 <3 <2.1.238`
+##### `>=2.1.139 <3 <2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -282,7 +282,7 @@ Projection validation records:
 | 2.1.238 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Installed a synthetic package through an isolated local marketplace: true withheld ordinary discovery, false restored it, and explicit /plugin:skill delivered the gated body over loopback. |
 | 2.1.295 | 2026-10-11 | live-probe | `.capture/skill-invocation` | Repeated project and local-marketplace installed-package discovery, native allow, explicit invocation and forced Skill calls: the gate hid ordinary discovery, kept explicit bodies, and rejected forced loading while the ungated control succeeded. |
 
-##### `>=2.1 <3 >=2.1.238`
+##### `>=2.1.139 <3 >=2.1.238`
 
 | Component | Support | Rationale |
 | --- | --- | --- |
@@ -359,6 +359,17 @@ Projection validation records:
 | 0.156.1 | 2026-10-10 | live-probe | `.capture/shell-dialects` | Linux container shell interpreter probe: identical Bash/command payloads ran bash, zsh, dash and PowerShell 7 by per-call selector, and the default did not follow SHELL (unset, or naming zsh, fish or tcsh), so no shell dialect is established (ADR-0029). The transcript file held the pending call's selector when PreToolUse ran; that is not a hook payload. |
 | 0.156.1 | 2026-10-10 | live-probe | `.capture/shell-dialects` | Windows loopback shell interpreter recapture: the default and the powershell.exe selector ran Windows powershell.exe and the cmd.exe selector ran cmd.exe, under identical PreToolUse input. |
 | 0.156.1 | 2026-10-11 | live-probe | `.capture/shell-dialects` | macOS runner shell interpreter recapture: the default and the /bin/bash selector ran bash and the /bin/zsh selector ran zsh, under identical PreToolUse input. When PreToolUse ran, the transcript file held the pending call's selector and a stated default of bash. |
+| 0.148.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | PreToolUse permissionDecision "ask" on Windows over the loopback model: the scripted shell call ran unprompted in codex exec (approval never) and in the interactive TUI (approval on-request, where an escalation control drew Codex's own prompt); exec logged "hook: PreToolUse Failed" and the TUI "PreToolUse hook returned unsupported permissionDecision:ask". A deny control blocked the same call. tool.before.requestApproval is unsupported. |
+| 0.174.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | The same "ask" probe on 0.174.0, exec and TUI: identical outcome -- no prompt, the call ran, the hook run failed with "PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked. |
+| 0.165.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | An exec_command call with workdir set to a project subdirectory ran there, while its PreToolUse and PostToolUse payloads reported cwd as the session's directory, as on 0.148.0; tool_input carried no workdir. |
+| 0.166.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | The same call's PreToolUse and PostToolUse cwd named the call's workdir, not the session's directory (SessionStart, UserPromptSubmit and Stop still did); no key was added, so session.cwd on a tool event is the call's directory from here. |
+| 0.174.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | pre-tool-workdir and post-tool-workdir: tool-event cwd is the call's workdir (...\project\sub) while the session's events report ...\project; a PermissionRequest for such a call also reported the workdir (.capture/codex-tool-cwd). |
+| 0.174.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | An exec_command carrying an apply_patch heredoc, which Codex intercepts and applies itself, reached PreToolUse only as the outer Bash call (the heredoc in tool_input.command) and dispatched no PostToolUse at all; the patch was applied. |
+| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call carries none of these fields. |
+| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked. |
+| 0.174.0 | 2026-12-09 | live-probe | `.capture/codex-hook-ask/exec-approval.json` | codex exec ran under a configured approval_policy (session header approval: on-request, set by -c, config.toml or the lane's later -c), as 0.175.0 did. 0.148.0, 0.172.0 and 0.173.0 reported approval: never for every variant: up to rust-v0.173.0 exec passes approval_policy Never as a config override that beats -c and config.toml. The ask watch's policy assertion applies from this build. |
+| 0.148.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | permission-request, captured in the interactive TUI when an escalation request drew Codex's own approval prompt (.capture/codex-hook-ask, native control): tool_input carries the justification as description beside command, there is no tool_use_id, and cwd is the session's directory. Replaces the schema-derived payload. |
+| 0.174.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | permission-request-workdir: the same PermissionRequest keys, with cwd the call's workdir rather than the session's directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd. |
 
 #### Optional event fields
 
@@ -759,7 +770,7 @@ Projection validation records:
 | 1.18.19 | 2026-08-20 | type-derived | `fixtures/opencode/1.18` | @opencode-ai/plugin published Hooks type definitions (dist/index.d.ts) |
 | 1.18.25 | 2026-08-29 | live-probe | `.capture/opencode-client` | plugin-client probe: promptAsync notification channel and session.idle timing |
 | 1.18.25 | 2026-08-30 | live-probe | — | PWD env precedence: opencode trusts an inherited PWD over the process cwd and runs the session in PWD's project -- where plugins may not exist. Spawners must set PWD to agree with cwd (see the smoke's runCommand). |
-| 1.18.25 | 2026-09-01 | captured | `.capture/opencode-permission` | permission.ask plugin hook NEVER fires (upstream anomalyco/opencode #9229): observe arrives via the permission.asked bus event on the generic event callback, and denial works via client.postSessionIdPermissionsPermissionId response "reject" (API true, command not executed, turn halts). The 1.18 permission fixtures' callback-envelope shape is type-derived, not captured. |
+| 1.18.25 | 2026-09-01 | captured | `.capture/opencode-permission` | permission.ask plugin hook NEVER fires (upstream anomalyco/opencode #7006, which #9229 duplicates): observe arrives via the permission.asked bus event on the generic event callback, and denial works via client.postSessionIdPermissionsPermissionId response "reject" (API true, command not executed, turn halts). The 1.18 permission fixtures' callback-envelope shape is type-derived, not captured. |
 | 1.18.30 | 2026-09-15 | live-probe | `.capture/opencode-context-channel` | experimental.chat.system.transform is a real model-visible channel: a string pushed into output.system arrived as its own role:"system" message in the recorded request body. The sibling chat.params channel is NOT one -- output.options.systemPrompt landed as a top-level JSON key beside model and max_tokens, which no OpenAI-compatible API reads (this retires the widely copied plugin approach whose success log is non-evidence). Cadence is per model request, not per session: one user turn produced two invocations, for the title-generation and build agents. input.sessionID was present on both, though the published typings declare it optional, so the decoder tolerates its absence. output carries exactly the one key system. |
 | 1.14.17 | 2026-09-15 | type-derived | `.capture/opencode-context-channel` | experimental.chat.system.transform is declared with an identical signature (input { sessionID?, model }, output { system: string[] }) in the published @opencode-ai/plugin typings at 1.14.17, 1.16.0 and 1.18.18. opencode-ai publishes no 1.10.x-1.13.x release, so 1.14.17 is this profile range's floor in practice and the callback is declared across all of it. Only the 1.18.30 delivery behaviour is live-probed; the intervening versions rest on the type declaration, which is why observe/context.add cite both records. |
 | 1.18.30 | 2026-09-15 | live-probe | `.capture/opencode-context-channel` | OpenAI-OAuth path: the same output.system push reaches the model even though prepare() sends no system messages on it, joining the array into the provider-options instructions field instead. Captured effect-level rather than on the wire, because the OAuth path ignores a baseURL override and reaches OpenAI directly: with no plugin the model answered the prompt normally, and with an injected directive it returned the directive's token instead. So the channel is provider-path independent, but its delivered shape is not. |
@@ -779,6 +790,8 @@ Projection validation records:
 | 1.18.34 | 2026-10-11 | live-probe | `.capture/shell-dialects` | macOS runner shell interpreter recapture: with SHELL naming bash, the bash tool ran bash and the tool.definition hook stated bash before the call, naming the platform darwin. No other macOS configuration was captured. |
 | 1.18.18 | 2026-10-30 | live-probe | `.capture/opencode-notice` | Windows loopback session-start notice probe: client.tui.showToast and tui.publish(tui.toast.show) at session.created render on the TUI screen, local or attached to serve, and appear in no model request. Under opencode run they return true and nothing appears; under serve they are only tui.toast.show events. A toast sent during plugin init is lost under the TUI, and awaiting it inside init hung opencode run. promptAsync noReply is shown as a user message and reaches the model. |
 | 1.19.5 | 2026-10-30 | live-probe | `.capture/opencode-notice` | The 1.18.18 session-start notice probe repeated on the latest 1.x with the same results: the TUI-only toast at session.created is shown and is invisible to the model, it is inert under run, appendPrompt text reaches the model with the next submission, and noReply reaches the model. |
+| 1.15.11 | 2026-12-08 | type-derived | `.capture/opencode-dispose` | @opencode-ai/plugin dist/index.d.ts first declares Hooks.dispose?: () => Promise<void> at 1.15.11 (1.15.10 has none). The type does not establish whether or when a host calls it; that rests on the 1.18.33 live probe. |
+| 1.19.6 | 2026-12-08 | type-derived | `.capture/opencode-dispose` | @opencode-ai/plugin dist/index.d.ts still declares Hooks.dispose?: () => Promise<void> at the latest 1.x, as at 1.18.18 and 1.18.33. |
 
 #### Optional event fields
 
@@ -1044,6 +1057,7 @@ Projection validation records:
 | 2.4.0 | 2026-11-23 | captured | `fixtures/opencode/2.0/subagent-background/inbox-background-result.json` | Windows loopback subagent drive, isolated state (#303): the background child's result reaches the parent as a user-role `<background-result kind="subagent" ...>` message instead of `<subagent ...>`, from the same synthetic session.inbox.enqueued item with metadata.source subagent. Launch notice, tool.after, agent.stop and the parent's extra execution are unchanged. 2.3.2 still sent `<subagent ...>`; 2.4.1 sends the new wrapper. No decoder or shim reads the wrapper. |
 | 2.4.0 | 2026-11-23 | captured | `fixtures/opencode/2.0/remote/observations-server-discover.json` | Windows loopback remote MCP drive (#303): each remote server now receives a POST server/discover (mcp-protocol-version 2026-07-28) before initialize. The constructed Streamable HTTP peer answered it with an empty result; OpenCode then initialized, listed and called the tool with the declared headers. The legacy SSE endpoint answered both POSTs 405 and got no fallback GET, as before; 2.3.2 sent initialize alone. 2.4.1 behaved the same. |
 | 2.4.1 | 2026-11-23 | captured | `fixtures/opencode/2.0/tool-before-watch-linux.input.json` | Linux isolated harness-watch playback capture (run 45213265898, #303), compared with the 2.0.17 fixtures; which build changed each field is not established. Shell execute.before adds top-level codemode and info; the advertised shell input keys (command, workdir) are unchanged, so tool.shell decodes as before. Shell execute.after's result.output drops exit, truncated and status and adds exitCode and wallTimeSeconds; result.metadata still carries status, truncated and exit, and tool.after reads result.content, which is unchanged. The context callback's messages drop metadata and its tools add generate_image and generate_video (tool-after-watch-linux, context-watch-linux). Raw forms are preserved; no capability changes. |
+| 2.5.0 | 2026-12-09 | captured | `fixtures/opencode/2.0/remote/observations-sse-retry.json` | Windows loopback remote MCP drives, after harness-watch dry run 48244350624 failed the SSE playback assertion. Under default protocol selection the legacy SSE endpoint gets two connection attempts, each a server/discover POST and an initialize POST answered 405, and still no fallback GET; with protocol legacy it gets one initialize, as before. Six runs agreed. 2.4.6, the build before, made one attempt (discover, initialize) and 2.0.17 one initialize. The Streamable HTTP server is initialized twice and probed once. The release notes mention remote MCP connection pooling; that it causes this is not established. No decoder, shim or capability change. |
 
 #### Optional event fields
 

@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { runProcess, startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
@@ -23,12 +25,7 @@ const cases = [
 ];
 
 // A run started from inside a Claude session inherits that session's variables.
-const isolatedBase = () => {
-  const env = withoutCredentials();
-  for (const key of Object.keys(env)) if (/^(CLAUDE|AI_AGENT)/.test(key)) delete env[key];
-  delete env.ANTHROPIC_BASE_URL;
-  return env;
-};
+const isolatedBase = () => deleteClaudeNames(withoutCredentials(), [/^AI_AGENT/, "ANTHROPIC_BASE_URL"]);
 
 const versionHome = mkdtempSync(join(tmpdir(), "hkn-listing-version-"));
 const versionResult = await runProcess(executable, ["--version"], {

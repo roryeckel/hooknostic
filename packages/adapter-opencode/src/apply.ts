@@ -26,7 +26,8 @@ export interface OpenCodeApplication {
    * (postSessionIdPermissionsPermissionId, response "reject"). This is the
    * only working deny channel on 1.18.x: the `permission.ask` callback whose
    * output this would mutate never fires (captured live on 1.18.25,
-   * .capture/opencode-permission; upstream anomalyco/opencode #9229). The
+   * .capture/opencode-permission; upstream anomalyco/opencode #7006, closed
+   * for 1.x as "The 1.x permission.ask hook still doesn't fire"). The
    * permission and session ids live only on the native bus event — the shim
    * reads them from `raw` and completes the reply.
    */

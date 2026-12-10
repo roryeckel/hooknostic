@@ -6,7 +6,6 @@ import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
 import { generateClaudeArtifacts } from "./generate.js";
 import { claudeHarness } from "./harness.js";
 import { claudeAdapter } from "./index.js";
-import { CLAUDE_UPDATED_TOOL_OUTPUT_SINCE } from "./profile.js";
 
 const TARGET = {
   id: "claude",
@@ -442,21 +441,9 @@ describe("claudeAdapter capability data", () => {
     // Plain stdout reached the compaction request on 2.1.238 and 2.1.337.
     expect(at(TARGET.version)?.["context.compact.before.context.add"]?.level).toBe("exact");
     // Replacements reach the model only in the tool's own output shape, for
-    // every tool from 2.1.121.
-    expect(at(`>=${CLAUDE_UPDATED_TOOL_OUTPUT_SINCE} <3`)?.["tool.after.output.replace"]?.level).toBe("approximate");
-  });
-
-  it("rates no output replacement where updatedToolOutput covered MCP tools only, before 2.1.121", () => {
-    // Review finding: one >=2.0 <3 profile claimed the cell for builds whose
-    // updatedToolOutput replaced MCP tools' output only (CHANGELOG 2.1.121).
-    const at = (version: string) => claudeAdapter().capabilities({ ...TARGET, version }).matrix;
-    expect(at(`>=2.0 <${CLAUDE_UPDATED_TOOL_OUTPUT_SINCE}`)?.["tool.after.output.replace"]).toBeUndefined();
-    // A target range that reaches below it resolves to the least capable.
-    expect(at(TARGET.version)?.["tool.after.output.replace"]).toBeUndefined();
-    expect(claudeAdapter().supportedHarnessVersions()).toEqual([
-      `>=2.0 <${CLAUDE_UPDATED_TOOL_OUTPUT_SINCE}`,
-      `>=${CLAUDE_UPDATED_TOOL_OUTPUT_SINCE} <3`,
-    ]);
+    // every tool across the supported range: the CHANGELOG extends
+    // updatedToolOutput past MCP tools in 2.1.121, before the exec-form floor.
+    expect(at(TARGET.version)?.["tool.after.output.replace"]?.level).toBe("approximate");
   });
 
   it("states the plugin SessionEnd budget a package-delivered hook runs under", () => {
