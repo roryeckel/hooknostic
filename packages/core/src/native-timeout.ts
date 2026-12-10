@@ -33,6 +33,16 @@ export function hooksByNativeEvent(
 }
 
 /**
+ * The handler half of one native event's deadline: the budget of every hook
+ * that reaches it, each its own `timeoutMs` or `runtime.timeoutMs` when it
+ * declares none, summed because one dispatcher runs them in turn. The process
+ * allowance is the other half (ADR-0039).
+ */
+export function handlerBudgetMs(reaching: readonly HookIR[], runtime: Required<RuntimePolicy>): number {
+  return reaching.reduce((sum, hook) => sum + (hook.timeoutMs ?? runtime.timeoutMs), 0);
+}
+
+/**
  * The native per-event timeout a command-hook harness should be given.
  *
  * The harness's timeout bounds the whole dispatcher process, but the dispatcher
@@ -72,7 +82,7 @@ export function nativeTimeoutSeconds(
   runtime: Required<RuntimePolicy>,
   options: { ceilingSeconds?: number } = {},
 ): number {
-  const totalMs = reaching.reduce((sum, hook) => sum + (hook.timeoutMs ?? runtime.timeoutMs), 0);
+  const totalMs = handlerBudgetMs(reaching, runtime);
   const allowanceMs =
     options.ceilingSeconds === undefined
       ? runtime.processAllowanceMs

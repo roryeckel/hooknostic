@@ -10,6 +10,7 @@ import type {
 } from "@hooknostic/core";
 import {
   assertNativeTimeoutFits,
+  handlerBudgetMs,
   hooksByNativeEvent,
   namesByKind,
   nativeTimeoutSeconds,
@@ -19,6 +20,7 @@ import {
 import type { CapabilityId, HookEventName } from "@hooknostic/sdk";
 import { isToolScopedEvent, matchesTool } from "@hooknostic/sdk";
 
+import { claudeCapabilityProfiles } from "./profile.js";
 import { classifyClaudeTool, CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolmap.js";
 
 /**
@@ -37,7 +39,8 @@ import { classifyClaudeTool, CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolma
  * hook from a project's settings finished. The cap is not
  * lowered for package delivery: it is soft (the variable lifts it), and the
  * refusal `assertNativeTimeoutFits` would give fails every default-budget
- * session.end hook; the session.end.observe rationale states the limit.
+ * session.end hook; the session.end.observe rationale states the limit, and a
+ * package target whose SessionEnd budgets exceed it warns HN111.
  */
 export const CLAUDE_NATIVE_TIMEOUT_CEILING_SECONDS: Record<string, number | undefined> = {
   SessionEnd: 60,
@@ -190,6 +193,82 @@ function assertBashGuardsSeeMonitor(
   );
 }
 
+/**
+ * What Claude Code gives a plugin's SessionEnd hooks, together, by default:
+ * 1.5 s per the hooks reference (SessionEnd), which the plugin's own `timeout`
+ * does not raise. HN111 compares the handler budgets of a package target's
+ * SessionEnd entry with it.
+ */
+export const CLAUDE_PLUGIN_SESSION_END_BUDGET_MS = 1_500;
+
+/** Profile records of the SessionEnd budget probe, cited by HN111 (ADR-0043 ids). */
+const SESSION_END_BUDGET_RECORD = /^claude-session-end-budget-/;
+
+/** The Claude Code builds the SessionEnd budget probe ran on, from the profile's records. */
+export function claudeSessionEndBudgetBuilds(): string[] {
+  const builds = claudeCapabilityProfiles.flatMap((profile) =>
+    profile.source.validatedOn
+      .filter((record) => record.id !== undefined && SESSION_END_BUDGET_RECORD.test(record.id))
+      .map((record) => record.version),
+  );
+  return [...new Set(builds)].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+}
+
+function andList(items: readonly string[]): string {
+  return items.length <= 2 ? items.join(" and ") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+/**
+ * HN111: a package target's SessionEnd hooks whose handler budgets exceed what
+ * Claude Code grants a plugin's SessionEnd hooks by default.
+ *
+ * The comparison is on the handler budgets, not on the emitted `timeout`. That
+ * value always adds `runtime.processAllowanceMs` (5 s by default, and
+ * plugin-wide), so it reaches 1.5 s or less only when the allowance for every
+ * event is cut to nearly nothing; a hook could not silence the warning by
+ * declaring what it needs. A hook's own `timeoutMs` is what it can honestly
+ * lower, and the dispatcher enforces it. The budget is shared by every
+ * SessionEnd hook, and this target's run in turn in one dispatch, so their
+ * budgets are summed and the warning is raised once for the entry.
+ */
+function warnPluginSessionEndBudget(
+  reaching: readonly HookIR[],
+  emittedSeconds: number,
+  runtime: AdapterCompileOptions["runtime"],
+  warn: NonNullable<AdapterCompileOptions["warn"]>,
+): void {
+  const totalMs = handlerBudgetMs(reaching, runtime);
+  if (totalMs <= CLAUDE_PLUGIN_SESSION_END_BUDGET_MS) return;
+  const budget = (hook: HookIR) =>
+    hook.timeoutMs === undefined ? `${runtime.timeoutMs} ms from runtime.timeoutMs` : `${hook.timeoutMs} ms`;
+  const hooks =
+    reaching.length === 1
+      ? `session.end hook "${reaching[0]!.id}" has a ${budget(reaching[0]!)} budget`
+      : `session.end hooks ${andList(reaching.map((hook) => `"${hook.id}" (${budget(hook)})`))} run in one ` +
+        `SessionEnd dispatch with ${totalMs} ms of budget in all`;
+  const builds = claudeSessionEndBudgetBuilds();
+  warn({
+    code: "HN111",
+    event: "session.end",
+    ...(reaching.length === 1 ? { hookId: reaching[0]!.id } : {}),
+    message:
+      `${hooks}, but Claude Code gives a plugin's SessionEnd hooks ${CLAUDE_PLUGIN_SESSION_END_BUDGET_MS} ms in all ` +
+      `by default, which this package's own timeout of ${emittedSeconds} s does not raise, so Claude Code can ` +
+      `cancel ${reaching.length === 1 ? "the hook" : "them"} before ${reaching.length === 1 ? "it finishes" : "they finish"}.`,
+    rationale:
+      `The default and its scope are the Claude Code hooks reference's (SessionEnd). Captured on ` +
+      `${andList(builds)} (.capture/claude-hook-outputs, section 3): a package-delivered hook with a generated ` +
+      `timeout of 20 s finished when it did no work or 1 s of work, and was cancelled when it did 3 s, its last ` +
+      `heartbeat 2.3 to 2.6 s after its process started; the same 3 s finished under ` +
+      `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=8000, and as a project-delivered settings-file hook.`,
+    remediation:
+      `Do less work at session end and lower timeoutMs so the session.end budgets on this target total ` +
+      `${CLAUDE_PLUGIN_SESSION_END_BUDGET_MS} ms or less, which silences this warning; or deliver the hooks the ` +
+      `project way (delivery: "project"), whose settings-file timeout raises the budget, up to 60 s per the ` +
+      `hooks reference; or have users set CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS to the milliseconds the hooks need.`,
+  });
+}
+
 function claudeNativeTimeout(
   nativeEvent: string,
   reaching: Parameters<typeof nativeTimeoutSeconds>[0],
@@ -226,6 +305,9 @@ export function generateClaudeArtifacts(
         const toolScoped = isToolScopedEvent(reaching[0]!.event);
         const selection = toolScoped ? nativeToolSelection(reaching, CLAUDE_TOOL_VOCABULARY) : undefined;
         if (toolScoped) assertBashGuardsSeeMonitor(nativeEvent, reaching, selection, options.runtime);
+        const timeout = claudeNativeTimeout(nativeEvent, reaching, options.runtime);
+        if (nativeEvent === "SessionEnd" && target.delivery === "package" && options.warn !== undefined)
+          warnPluginSessionEndBudget(reaching, timeout, options.runtime, options.warn);
         return [
           nativeEvent,
           [
@@ -240,7 +322,7 @@ export function generateClaudeArtifacts(
                       ? `\${CLAUDE_PLUGIN_ROOT}/${RUNTIME_PATH}`
                       : `\${CLAUDE_PROJECT_DIR}/${RUNTIME_PATH}`,
                   ],
-                  timeout: claudeNativeTimeout(nativeEvent, reaching, options.runtime),
+                  timeout,
                   ...(options.runtime.onHookError === "block" && CLAUDE_ON_FAILURE_BLOCK_EVENTS.has(nativeEvent)
                     ? { onFailure: "block" }
                     : {}),

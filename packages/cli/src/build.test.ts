@@ -17,7 +17,7 @@ const ROOT_VERSION = (
     version: string;
   }
 ).version;
-import { claudeHarness } from "@hooknostic/adapter-claude";
+import { claudeHarness, claudeSessionEndBudgetBuilds } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE } from "@hooknostic/adapter-codex";
 import { copilotHarness } from "@hooknostic/adapter-copilot";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
@@ -286,6 +286,151 @@ describe("MCP command descriptions", () => {
       "  contained: command ./bin/server is shipped by the package",
       "  local: command ./bin/server is resolved relative to the project MCP source",
       "  bare: command external-runner uses ambient executable lookup (Windows launcher cwd before PATH; otherwise PATH)",
+    ]);
+  });
+});
+
+describe("HN111: a Claude package's SessionEnd budget", () => {
+  // .capture/claude-hook-outputs, section 3: a plugin's own timeout does not
+  // raise Claude Code's shared SessionEnd budget, so a package target warns
+  // when its SessionEnd handler budgets exceed the default. Never an error.
+  const SDK = { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } };
+  const claudePackage = (output = "./dist/claude") =>
+    `{ version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "package", output: "${output}" }`;
+
+  async function build(hooks: string, targets: string) {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-session-end-budget-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "teardown", hooks: [${hooks}] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default { entry: "./hooks.ts", targets: { ${targets} } };`,
+    );
+    const capture = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: defaultAdapterRegistry(),
+      io: capture.io,
+      evaluate: SDK,
+    });
+    const report = JSON.parse(capture.out());
+    const budgetWarnings = report.diagnostics.filter((d: { code: string }) => d.code === "HN111");
+    return { dir, code, report, budgetWarnings };
+  }
+
+  const sessionEnd = (id: string, timeoutMs?: number) =>
+    `hook("session.end", { id: "${id}", ${timeoutMs === undefined ? "" : `timeoutMs: ${timeoutMs}, `}async run() {} })`;
+
+  it("warns once for a package target, naming the hook, its budget, the timeout and the three ways out", async () => {
+    const { dir, code, report, budgetWarnings } = await build(sessionEnd("flush", 3_000), `claude: ${claudePackage()}`);
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(budgetWarnings).toEqual([
+      expect.objectContaining({
+        code: "HN111",
+        severity: "warn",
+        target: "claude",
+        event: "session.end",
+        hookId: "flush",
+      }),
+    ]);
+    const [warning] = budgetWarnings;
+    expect(warning.message).toBe(
+      'session.end hook "flush" has a 3000 ms budget, but Claude Code gives a plugin\'s SessionEnd hooks 1500 ms in ' +
+        "all by default, which this package's own timeout of 8 s does not raise, so Claude Code can cancel the hook " +
+        "before it finishes.",
+    );
+    expect(warning.remediation).toMatch(/Do less work at session end and lower timeoutMs .* 1500 ms or less/);
+    expect(warning.remediation).toContain('delivery: "project"');
+    expect(warning.remediation).toContain("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS");
+    // The builds it cites are the profile's SessionEnd budget records.
+    for (const build of claudeSessionEndBudgetBuilds()) expect(warning.rationale).toContain(build);
+    expect(warning.rationale).toContain(".capture/claude-hook-outputs");
+    // The artifact is what it would be without the warning: same timeout, written.
+    const hooksJson = JSON.parse(await readFile(join(dir, "dist/claude/hooks/hooks.json"), "utf8"));
+    expect(hooksJson.hooks.SessionEnd[0].hooks[0].timeout).toBe(8);
+    expect(report.targets.claude.status).toBe("success");
+  });
+
+  it("counts every SessionEnd hook of the target against the one shared budget, in one warning", async () => {
+    // Each fits alone; one dispatch runs both in turn under the shared budget.
+    const { budgetWarnings } = await build(
+      `${sessionEnd("flush", 1_000)}, ${sessionEnd("upload")}`,
+      `claude: ${claudePackage()}`,
+    );
+    expect(budgetWarnings).toHaveLength(1);
+    expect(budgetWarnings[0]).not.toHaveProperty("hookId");
+    expect(budgetWarnings[0].message).toMatch(
+      /^session\.end hooks "flush" \(1000 ms\) and "upload" \(5000 ms from runtime\.timeoutMs\) run in one SessionEnd dispatch with 6000 ms of budget in all, but /,
+    );
+  });
+
+  it("is silent at or below the budget", async () => {
+    const at = await build(sessionEnd("flush", 1_500), `claude: ${claudePackage()}`);
+    expect(at.code).toBe(0);
+    expect(at.budgetWarnings).toEqual([]);
+    const shared = await build(`${sessionEnd("a", 500)}, ${sessionEnd("b", 1_000)}`, `claude: ${claudePackage()}`);
+    expect(shared.budgetWarnings).toEqual([]);
+  });
+
+  it("warns for the package target only: not for project delivery, other harnesses or other events", async () => {
+    const { code, report, budgetWarnings } = await build(
+      `${sessionEnd("flush", 2_000)}, hook("turn.stop", { id: "slow-stop", timeoutMs: 60000, async run() {} })`,
+      [
+        `claude: ${claudePackage()}`,
+        `local: { adapter: "claude", version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "project", output: "./dist/local" }`,
+        `codex: { version: ${JSON.stringify(CODEX_PLUGIN_MODE_RANGE)}, delivery: "project", output: "./dist/codex" }`,
+        `copilot: { version: ${JSON.stringify(copilotHarness.recommendedRange)}, delivery: "package", output: "./dist/copilot" }`,
+      ].join(", "),
+    );
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(budgetWarnings).toEqual([expect.objectContaining({ target: "claude", hookId: "flush" })]);
+    for (const id of ["claude", "local", "codex", "copilot"]) expect(report.targets[id].status).toBe("success");
+  });
+
+  it("stays a warning under the strictest components and compatibility settings", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-session-end-strict-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "plugin.json"),
+      JSON.stringify({ $schema: AGENT_PLUGIN_MANIFEST_SCHEMA, name: "strict" }),
+    );
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "strict", hooks: [${sessionEnd("flush", 3_000)}] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default ${JSON.stringify({
+        entry: "./hooks.ts",
+        compatibility: { minimum: "exact", onBelowMinimum: "error", optionalUnavailable: "warn" },
+        components: {
+          root: ".",
+          onDeviation: "error",
+          onDegraded: "error",
+          onUnsupported: "error",
+          onInvalid: "error",
+        },
+        targets: { claude: { version: claudeHarness.recommendedRange, delivery: "package", output: "dist/claude" } },
+      })};`,
+    );
+    const capture = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: defaultAdapterRegistry(),
+      io: capture.io,
+      evaluate: SDK,
+    });
+    const report = JSON.parse(capture.out());
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(report.diagnostics.filter((d: { code: string }) => d.code === "HN111")).toEqual([
+      expect.objectContaining({ severity: "warn", target: "claude" }),
     ]);
   });
 });
