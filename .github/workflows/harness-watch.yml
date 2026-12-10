@@ -1042,8 +1042,12 @@ jobs:
           echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
           cat "drift-report-${{ matrix.harness }}.log"
           # Copy capture + report next to the workspace for artifact upload.
-          if [ -d "$SCRATCH_HOST/.opencode/plugins/captured" ]; then
-            cp -r "$SCRATCH_HOST/.opencode/plugins/captured" "./captured-${{ matrix.harness }}"
+          # The driver runs each session in <scratch>/project, its homes beside it;
+          # OpenCode v2's records stay in <scratch>/captured.
+          if [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then
+            cp -r "$SCRATCH_HOST/project/.opencode/plugins/captured" "./captured-${{ matrix.harness }}"
+          elif [ -d "$SCRATCH_HOST/project/captured" ]; then
+            cp -r "$SCRATCH_HOST/project/captured" "./captured-${{ matrix.harness }}"
           elif [ -d "$SCRATCH_HOST/captured" ]; then
             cp -r "$SCRATCH_HOST/captured" "./captured-${{ matrix.harness }}"
           fi

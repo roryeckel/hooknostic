@@ -132,6 +132,63 @@ async function recordDrive(harness, args, extra, scratch, argv) {
   };
 }
 
+// What an explicit --scratch authorizes: that folder alone. Each drive's homes
+// go inside it, and nothing is created beside it, in its parent.
+const ownHomes = {
+  claude: ["CLAUDE_CONFIG_DIR"],
+  copilot: ["HOME", "USERPROFILE", "COPILOT_HOME"],
+  codex: ["HOME", "USERPROFILE", "CODEX_HOME"],
+};
+it.for(Object.keys(ownHomes))(
+  "keeps every home a %s drive makes inside the --scratch folder it was given",
+  async (harness, ctx) => {
+    if (harness === "codex" && codexRefused)
+      ctx.skip("Codex starts only as CI's lane account here (codexWindowsAccountRefusal)");
+    const parent = mkdtempSync(join(root, `requested-parent-${harness}-`));
+    const requested = join(parent, "requested");
+    expect(readdirSync(parent)).toEqual([]);
+    const { env } = await recordDrive(harness, ["requested"], {}, requested, [driver, harness, "--scratch", requested]);
+    expect(readdirSync(parent), "created beside the requested folder").toEqual(["requested"]);
+    const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
+    for (const name of ownHomes[harness]) {
+      const value = env.get(name);
+      expect(value, name).toBeTypeOf("string");
+      expect(
+        fold(value).startsWith(fold(requested + (process.platform === "win32" ? "\\" : "/"))),
+        `${name}=${value}`,
+      ).toBe(true);
+    }
+  },
+  120_000,
+);
+
+it("keeps the OpenCode drive's homes inside the home root it is given", async () => {
+  const parent = mkdtempSync(join(root, "opencode-home-root-parent-"));
+  const homeRoot = join(parent, "homes");
+  mkdirSync(homeRoot);
+  const scratch = join(parent, "project");
+  mkdirSync(scratch);
+  const call = join(root, "drive-opencode-home-root.mjs");
+  writeFileSync(
+    call,
+    'const { driveOpencode } = await import(process.argv[2]); const result = await driveOpencode(process.argv[3], "hooknostic-drift", undefined, { homeRoot: process.argv[4] }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
+  );
+  const before = readdirSync(tmpdir());
+  const { env } = await recordDrive("opencode", ["home-root"], {}, scratch, [
+    call,
+    pathToFileURL(driver).href,
+    scratch,
+    homeRoot,
+  ]);
+  for (const name of ["HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
+    expect(env.get(name)?.startsWith(homeRoot), `${name}=${env.get(name)}`).toBe(true);
+  }
+  expect(readdirSync(parent).sort()).toEqual(["homes", "project"]);
+  expect(
+    readdirSync(tmpdir()).filter((name) => name.startsWith("hkn-drift-opencode-home-") && !before.includes(name)),
+  ).toEqual([]);
+}, 120_000);
+
 it("gives the Claude drive its own config directory, never the inherited one or the account's", async () => {
   const { scratch, env } = await drive("claude", []);
   const configDir = env.get("CLAUDE_CONFIG_DIR");
@@ -389,10 +446,11 @@ it.runIf(codexRefused)(
     const scratch = join(root, "codex-refused-scratch");
     const record = join(root, "codex-refused.json");
     // A previous drive's records and hooks, which a refused drive must leave as they are.
-    mkdirSync(join(scratch, "captured"), { recursive: true });
-    mkdirSync(join(scratch, ".codex"), { recursive: true });
-    writeFileSync(join(scratch, "captured", "Stop.jsonl"), "previous\n");
-    writeFileSync(join(scratch, ".codex", "hooks.json"), "previous\n");
+    const project = join(scratch, "project");
+    mkdirSync(join(project, "captured"), { recursive: true });
+    mkdirSync(join(project, ".codex"), { recursive: true });
+    writeFileSync(join(project, "captured", "Stop.jsonl"), "previous\n");
+    writeFileSync(join(project, ".codex", "hooks.json"), "previous\n");
     const result = await runProcess(
       process.execPath,
       ["--experimental-strip-types", driver, "codex", "--scratch", scratch],
@@ -409,8 +467,8 @@ it.runIf(codexRefused)(
     expect(result.code).not.toBe(0);
     expect(result.stdout + result.stderr).toMatch(/Refusing to start Codex on Windows/);
     expect(existsSync(record), "a stand-in Codex was started").toBe(false);
-    expect(readFileSync(join(scratch, "captured", "Stop.jsonl"), "utf8")).toBe("previous\n");
-    expect(readFileSync(join(scratch, ".codex", "hooks.json"), "utf8")).toBe("previous\n");
+    expect(readFileSync(join(project, "captured", "Stop.jsonl"), "utf8")).toBe("previous\n");
+    expect(readFileSync(join(project, ".codex", "hooks.json"), "utf8")).toBe("previous\n");
   },
   120_000,
 );

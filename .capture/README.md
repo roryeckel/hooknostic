@@ -14,12 +14,14 @@ extension inside that session that writes the records.
 
 A runner's `--scratch` option names the folder its harness process runs in.
 
-- `scripts/drive-capture-session.mjs` copies the tees into the scratch folder
-  and runs the Claude, Codex, Copilot, OpenCode v1, and Pi sessions there.
-  Without the option, the driver makes a new temporary folder. One lane
-  differs. For OpenCode v2 the driver hands the folder to
+- `scripts/drive-capture-session.mjs` copies the tees into
+  `<scratch>/project` and runs the Claude, Codex, Copilot, OpenCode v1, and
+  Pi sessions there. The homes a drive makes go in other folders of the
+  scratch folder, outside the project, and nothing is created beside the
+  scratch folder. Without the option, the driver makes a new temporary
+  folder. For OpenCode v2 the driver hands the folder to
   `opencode-v2/drive.mjs` as its `HKN_CAPTURE_ROOT`. That session runs in
-  `<scratch>/project`, and its records go to `<scratch>/captured`.
+  `<scratch>/project` too, and its records go to `<scratch>/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs from the checkout root.
 - `pi/probe-tool-failures.mjs`, `pi/probe-console-close.mjs`,

@@ -31,7 +31,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -117,6 +117,15 @@ export function driveEnvironment() {
  */
 function driveHome(harness) {
   return mkdtempSync(join(tmpdir(), `hkn-drift-${harness}-home-`));
+}
+
+/**
+ * A drive's home: a new folder's path in `homeRoot`, which the caller
+ * authorizes, left for the environment builder to check and create; or, with
+ * no root, a new folder in the system temporary folder.
+ */
+function ownHome(homeRoot, harness) {
+  return homeRoot === undefined ? driveHome(harness) : join(homeRoot, `${harness}-home-${randomUUID()}`);
 }
 
 function tomlLiteral(value) {
@@ -519,8 +528,12 @@ export function codexExecArgs(scratch, model) {
   ];
 }
 
-/** `settings` as for driveClaude. */
-export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
+/**
+ * `settings` as for driveClaude. `homeRoot`: a folder the caller authorizes,
+ * outside the project `scratch`, for the drive's home; without one the drive
+ * makes a new folder in the system temporary folder.
+ */
+export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, { settings = {}, homeRoot } = {}) {
   // The PWD-precedence trap: OpenCode trusts inherited PWD over the spawn cwd,
   // so plugins/config resolve against the scratch dir only if PWD says so.
   await runProcess("git", ["init"], { cwd: scratch, env: helperProcessEnv({ scratch }), timeoutMs: 30_000 });
@@ -532,18 +545,18 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
       timeoutMs: DRIVE_TIMEOUT_MS,
       // PWD, a scratch home, and XDG directories of its own (openCodeV1HomeEnv),
       // each replacing every inherited spelling of its name.
-      env: withOwnSettings(driveEnvironment(), openCodeV1HomeEnv(scratch, driveHome("opencode")), settings),
+      env: withOwnSettings(driveEnvironment(), openCodeV1HomeEnv(scratch, ownHome(homeRoot, "opencode")), settings),
     },
   );
 }
 
-/** `settings` as for driveClaude. */
-export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
+/** `settings` and `homeRoot` as for driveOpencode. */
+export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { settings = {}, homeRoot } = {}) {
   // Without --no-auto-update a run can download a newer build into the shared
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
   const args = ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
-  const accountHome = driveHome("copilot");
+  const accountHome = ownHome(homeRoot, "copilot");
   return runProcess("copilot", args, {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
@@ -554,7 +567,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { sett
     env: copilotPlaybackEnv({
       // COPILOT_HOME in the drive's project, and the account home in a scratch
       // folder of its own.
-      scratch: [scratch, accountHome],
+      scratch: [scratch, homeRoot ?? accountHome],
       base: driveEnvironment(),
       baseUrl: model.baseUrl,
       home: join(scratch, ".copilot-home"),
@@ -672,8 +685,13 @@ async function main() {
     process.stderr.write("--pi-tool currently supports only pi playback with powershell\n");
     process.exit(2);
   }
-  const scratch = prepareScratch(REPO, opts.harness, opts.scratch);
-  console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${scratch}`);
+  // The folder --scratch names, or a new one, is all this drive may use: the
+  // project in its project/ folder, and every home a drive makes in a sibling
+  // folder there, outside the project (OpenCode snapshots its project, and
+  // Codex's state must not join its working tree). Nothing goes beside it.
+  const root = resolve(opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-")));
+  const scratch = prepareScratch(REPO, opts.harness, join(root, "project"));
+  console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${root} project=${scratch}`);
   if (opts.harness === "opencode") {
     const harnessVersion = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
     if (harnessVersion === undefined || harnessVersion === "") {
@@ -749,21 +767,25 @@ async function main() {
               name: modelSide.config.model,
               key: modelSide.config.proxyKey,
             };
-      // The scratch root: the folder prepareScratch made, or the one named, holds the project.
-      result = await driveCodex(scratch, wired, undefined, { scratchRoot: dirname(scratch) });
+      result = await driveCodex(scratch, wired, undefined, { scratchRoot: root });
     } else if (opts.harness === "copilot") {
       const base = opts.transport === "playback" ? server.baseUrl : modelSide.config.proxyUrl;
-      result = await driveCopilot(scratch, {
-        baseUrl: base,
-        name: opts.transport === "playback" ? "hooknostic-playback" : modelSide.config.model,
-        key: opts.transport === "playback" ? "playback" : modelSide.config.proxyKey,
-      });
+      result = await driveCopilot(
+        scratch,
+        {
+          baseUrl: base,
+          name: opts.transport === "playback" ? "hooknostic-playback" : modelSide.config.model,
+          key: opts.transport === "playback" ? "playback" : modelSide.config.proxyKey,
+        },
+        undefined,
+        { homeRoot: root },
+      );
     } else {
       const base = opts.transport === "playback" ? server.baseUrl : modelSide.config.proxyUrl;
       const key = opts.transport === "playback" ? "hooknostic-playback" : modelSide.config.proxyKey;
       const modelLabel = opts.transport === "playback" ? "hooknostic-playback" : modelSide.config.model;
       writeOpencodeConfig(scratch, base, key, modelLabel);
-      result = await driveOpencode(scratch, modelLabel);
+      result = await driveOpencode(scratch, modelLabel, undefined, { homeRoot: root });
     }
   } catch (error) {
     console.error(`[drift] harness drive failed: ${error.message}`);
