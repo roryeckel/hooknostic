@@ -56,7 +56,9 @@ settings spread over whatever spelling was inherited, `session-end.mjs`'s
 cold-start runs given the whole inherited environment, and the scratch folder
 from `HKN_PROBE_SCRATCH` alone. They were not re-run after the change.
 
-**Isolation.** No harness runs against the real account home. Every runner
+**Isolation.** No harness is pointed at the real account home; that directs
+where it writes, and does not take away its access ("Who can write the real
+home", below). Every runner
 starts every child through one launcher (`launch.mjs`, built by
 `runnerLauncher` in `common.mjs`): binary discovery, `--version`, each
 project's `git init`, CLI builds and syncs, `session-end.mjs`'s cold-start
@@ -273,7 +275,16 @@ each of the run's three Claude Code sessions wrote its own `.claude.json` and
 backup inside its scratch config folder; neither the real file nor its backup
 mentions the run's scratch folder or session ids; and about 25 other Claude
 Code processes, run against the real home, were on the host. That evidence
-does not identify the writer: this write is unattributed.
+does not identify the writer.
+
+The 09:54:03Z write remains unattributed. Other processes wrote there during
+the Low-integrity attempt. `claude --version` had already run when junction
+creation failed; no interactive session started. The top-level snapshots
+neither prevent writes nor identify writers.
+
+No later run can identify that writer: neither an elevated traced run nor a
+change to the runner's SDK junction reaches back to 09:54:03Z, and the
+observations in sections 1 to 3 do not depend on who it was.
 
 **What a normal user can do here, assessed 2026-12-10.** The capturing shell
 was not elevated (Medium integrity; `Administrators` deny-only), and was a
@@ -292,48 +303,86 @@ member of Performance Log Users.
   real `~/.claude`, `~/.claude.json` and profile carry no label, so are
   Medium. But `session-end` `package-exit-0`, its whole tree started at Low
   in a scratch folder labelled Low, stopped in the runner's own setup after
-  1 s, before Claude Code started: creating the junction that links the
-  workspace SDK into the plugin it builds was refused (EPERM), which succeeds
-  at Medium. As ruled, the runner was not changed to make it pass. In that
-  run's window the real `~/.claude` still changed (another Claude Code
-  session's files appeared and went, and a `.claude.json` backup was written)
-  while the run's tree, at Low, could not have written there: other writers
-  do write `~/.claude` on this host. That does not attribute the 09:54:03
-  write.
+  1 s: `claude --version` had already run, then creating the junction that
+  links the workspace SDK into the plugin it builds was refused (EPERM), which
+  succeeds at Medium, and no interactive session started. As ruled, the
+  runner was not changed to make it pass. In that run's window the real
+  `~/.claude` still changed (another Claude Code session's files appeared and
+  went, and a `.claude.json` backup was written) while the run's tree, at Low,
+  could not have written there: other processes wrote there. That does not
+  attribute the 09:54:03Z write.
 
-**The traced run, for the owner.** Attributing a write needs elevation.
-`trace-real-home.ps1` runs `session-end` `package-exit-0` under kernel
-tracing, in phases (its header has the commands):
+**A traced run, optional.** Attributing a future run's writes needs
+elevation; it cannot attribute the 09:54:03Z write, and no observation here
+waits on it. `trace-real-home.ps1` runs `session-end` `package-exit-0` under
+kernel tracing, in phases (its header has the commands; start each with
+`powershell -NoProfile`):
 
-1. `Start`, elevated: an ETW session with `Microsoft-Windows-Kernel-File`
-   (names, creates, writes, deletes, renames and links) and
-   `Microsoft-Windows-Kernel-Process` (process starts, with parents), into
-   `trace.etl` in `-Out`, a folder outside the repository.
+1. `Start`, elevated: checks `-Out` (below), creates it, and starts an ETW
+   session with `Microsoft-Windows-Kernel-File` (names, creates and their
+   completions, closes, writes, deletes, renames and links; the closes bring
+   reads too, so the trace is large) and `Microsoft-Windows-Kernel-Process`
+   (process starts and stops), into `trace.etl` in `-Out`.
 2. `Run`, from a normal shell (it refuses an elevated one): the runner on
-   2.1.337, with `--scratch <Out>\runs`; it records the runner's pid.
+   2.1.337, with `--scratch <Out>\run\runs`; it records the runner's pid.
 3. `Stop`, elevated.
-4. `Export`: the process starts and file operations to `events.jsonl`, and a
-   map from `\Device\HarddiskVolumeN` to drive letters.
-5. `Read`: `trace-read.mjs` builds the runner's process tree from the process
-   starts and attributes each create that can create or replace a file (opens
-   for reading are left out), write, delete, rename and link to the process it
-   ran in. It writes `summary.json` with `treeOutsideScratch` (everything the
-   tree changed outside its scratch folder), `realClaudeByTree` (the tree, in
-   the real `~/.claude` or on `~/.claude.json` and its siblings) and
-   `realClaudeByOthers` (any other process there, with its pid).
+4. `Export`, from a normal shell: the process and file events, oldest first,
+   to `run\events.jsonl`, and a map from `\Device\HarddiskVolumeN` to drive
+   letters to `run\volumes.json`.
+5. `Read`, from a normal shell: `trace-read.mjs` replays the events in order.
+   File objects and process ids are both reused, so it never names an event by
+   the last path or process seen for it: it tracks each pid's current process
+   (start to stop) and each file object's current file (a create confirmed by
+   its completion, to its close), and resolves every create that can create or
+   replace a file (opens for reading are left out), write, delete, rename and
+   link against that state at its own moment. It writes `run\summary.json` with
+   `treeOutsideScratch` (everything the tree changed outside its scratch
+   folder), `realClaudeByTree` (the tree, in the real `~/.claude` or on
+   `~/.claude.json` and its siblings) and `realClaudeByOthers` (any other
+   process there, with its pid and image). Kept apart and attributed to no
+   one: `unresolved` (a change whose process or file object was not known at
+   that moment, such as an object opened before the trace began),
+   `unconfirmedCreates` (a create with no completion) and `refusedCreates`.
+
+**Where `-Out` may be.** `Start` runs elevated, so it refuses, before writing
+anything: a path that is not absolute on a fixed local drive (`X:\...`), has a
+`.` or `..` segment,
+already exists, or whose parent does not; a junction, symlink or other reparse
+point anywhere on it (each existing folder is looked up by name from the drive
+root, so the location checked is the real one); a location inside the
+repository, the temporary folder (where capture runners put their scratch by
+default) or the real `~/.claude`; and a path under any folder that someone
+other than Administrators, SYSTEM or TrustedInstaller owns or may delete,
+re-permission or delete children of, since that folder could be swapped for a
+junction after the checks (a user's own profile is refused; a new folder under
+`C:\` passes). It creates `-Out` owned by Administrators, with inheritance off
+and an explicit list: Administrators and SYSTEM full control, the current user
+read and execute; and `-Out\run` the same, except the current user may modify
+there, for the unelevated phases. Before making anything inside a folder it
+checks the folder it got has that owner, no inherited entries, no reparse
+point and nothing else in it. `Start` and `Stop` turn off PowerShell's module
+autoloading (which would load modules from the user's own Documents folder),
+use only .NET and `logman.exe` from the system directory, started in that
+directory, and run nothing from `-Out`. `Export` and `Read` refuse an elevated
+shell (`Export` compiles a type into the user's temporary folder).
+
+The phases write their text files as UTF-8 without a byte-order mark, and the
+analyzer drops one if present: Windows PowerShell 5.1's `-Encoding utf8`
+writes one, and `JSON.parse` rejects it.
 
 `-Out` holds file names from the whole host: read it there, and do not commit
 it. Caveats: cached writes can reach the disk later from the system's lazy
 writer (pid 4), so creates, renames and deletes, which run in the issuing
-process, are the firmer attribution; the analyzer is tested on synthetic
-events (`scripts/claude-hook-outputs-trace.test.mjs`) and has not yet read a
-real trace.
+process, are the firmer attribution; the event fields are the providers'
+manifest's, and the analyzer is tested on synthetic events
+(`scripts/claude-hook-outputs-trace.test.mjs`); it has not read a real trace.
 
-**Every run's own record.** Whatever stops or traces a write, each Claude run
-now lists the real `~/.claude` top level and `~/.claude.json` (path, size,
-modification time) before and after, and puts any change in its case's
-`summary.json` as `realHome`, each marked "changed during the run, writer
-unknown". Deeper files show only through their top-level folder's time.
+**Every run's own record.** Each Claude run lists the real `~/.claude` top
+level and `~/.claude.json` (path, size, modification time) before and after,
+and puts any change in its case's `summary.json` as `realHome`, each marked
+"changed during the run, writer unknown". It is a record only: it prevents no
+write and identifies no writer. Deeper files show only through their
+top-level folder's time.
 
 ## 1. `updatedToolOutput`
 
