@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bundleRuntime } from "@hooknostic/core";
 import type { RuntimePolicy } from "@hooknostic/sdk";
 
+import { withoutNames } from "../../../scripts/environment-names.mjs";
 import { codexAdapter, codexShimEntrySource } from "./index.js";
 
 const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
@@ -413,7 +414,13 @@ async function runShim(bundle: string, event: string, effects: Json) {
   return new Promise<{ stdout: string; stderr: string; code: number | null }>((resolveRun, rejectRun) => {
     const child = spawn(process.execPath, [bundle], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, HOOKNOSTIC_DEBUG: "", HKN_EFFECTS: JSON.stringify({ [event]: effects }) },
+      // Every inherited spelling of the two names goes first: on Windows a
+      // `Hooknostic_Debug` beside HOOKNOSTIC_DEBUG would leave the shim reading either.
+      env: {
+        ...withoutNames(process.env, ["HOOKNOSTIC_DEBUG", "HKN_EFFECTS"]),
+        HOOKNOSTIC_DEBUG: "",
+        HKN_EFFECTS: JSON.stringify({ [event]: effects }),
+      },
     });
     let stdout = "";
     let stderr = "";
