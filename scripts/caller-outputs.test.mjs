@@ -43,6 +43,37 @@ describe("caller outputs", () => {
     expect(() => assertAbsent(join(root, "out", "other.json"))).not.toThrow();
   });
 
+  // A reader takes the probes' output as it is: promote.mjs promotes the very
+  // folder the probes filled, which a writer's claim would refuse.
+  it("claude-hook-surface's promote.mjs reads a populated HKN_PROBE_OUT", () => {
+    const root = tempDir();
+    const run = join(root, "out", "mcp", "0.0.0-synthetic", "run1");
+    mkdirSync(run, { recursive: true });
+    writeFileSync(
+      join(run, "summary.json"),
+      JSON.stringify({ args: ["--synthetic"], exit: 0, PreToolUse: [], PostToolUse: [], PermissionRequest: [] }),
+    );
+    writeFileSync(join(run, "stream.jsonl"), "{}\n");
+    const into = join(root, "into");
+    mkdirSync(into);
+    const result = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", join(repo, ".capture", "claude-hook-surface", "promote.mjs"), "--into", into],
+      { cwd: root, encoding: "utf8", env: { ...process.env, HKN_PROBE_OUT: join(root, "out") }, timeout: 60_000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const record = JSON.parse(readFileSync(join(into, "observations-0.0.0-synthetic.json"), "utf8"));
+    expect(record.probes.mcp.run1).toEqual({
+      args: ["--synthetic"],
+      exit: 0,
+      PreToolUse: [],
+      PostToolUse: [],
+      PermissionRequest: [],
+    });
+    // Read, not touched.
+    expect(readdirSync(run).sort()).toEqual(["stream.jsonl", "summary.json"]);
+  }, 90_000);
+
   it("claude-hook-surface refuses an HKN_PROBE_OUT case folder an earlier run filled", () => {
     const root = tempDir();
     const earlier = join(root, "out", "mcp", "2.0.0", "case");

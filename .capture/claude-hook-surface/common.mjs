@@ -229,10 +229,29 @@ export function redact(text) {
   return out;
 }
 
+/** Where the probes' output goes: HKN_PROBE_OUT, else this folder's captured/. */
+function probeOut() {
+  return process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-surface/captured");
+}
+
+/**
+ * The probes' output, for a reader (promote.mjs): it must exist, and holds
+ * whatever runs left there. Nothing is made or claimed.
+ */
+export function outRoot() {
+  const root = probeOut();
+  if (!existsSync(root)) throw new Error(`${root} does not exist: run the probes first, or set HKN_PROBE_OUT`);
+  return root;
+}
+
+/**
+ * A case folder for a writer (a probe), `<output>/<parts...>`: claimed new or
+ * empty, never overwritten. HKN_PROBE_OUT is the caller's, so an earlier
+ * run's records there are the caller's to move.
+ */
 export function outDir(...parts) {
-  const root = process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-surface/captured");
-  // HKN_PROBE_OUT is the caller's: a run's case folder must be new or empty, never overwritten.
-  return claimEmptyFolder(join(root, ...parts), "move the earlier run's records first, or set HKN_PROBE_OUT to a new folder");
+  if (parts.length === 0) throw new Error("outDir claims a case folder: name one (a reader takes outRoot)");
+  return claimEmptyFolder(join(probeOut(), ...parts), "move the earlier run's records first, or set HKN_PROBE_OUT to a new folder");
 }
 
 /** `scratch`, a runner's `--scratch` (args.mjs), before HKN_PROBE_SCRATCH. */

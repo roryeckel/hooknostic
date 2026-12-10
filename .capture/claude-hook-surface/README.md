@@ -51,7 +51,7 @@ node --experimental-strip-types .capture/claude-hook-surface/permission-context-
 node --experimental-strip-types .capture/claude-hook-surface/permission-headless.mjs
 node --experimental-strip-types .capture/claude-hook-surface/monitor.mjs
 node --experimental-strip-types .capture/claude-hook-surface/mcp.mjs
-node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--fixtures]
+node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--into <dir>] [--fixtures]
 ```
 
 `permission-context-pty.mjs`, `permission-headless.mjs` and `monitor.mjs` take
@@ -91,9 +91,13 @@ argument that is neither, before it starts Claude
 - **`mcp.mjs`** calls the playback lane's stdio MCP fixture server
   (`--strict-mcp-config --mcp-config`), under `--dangerously-skip-permissions`
   and under `manual`.
-- **`promote.mjs`** writes `observations-<version>.json` (compact facts, the
+- **`promote.mjs`** reads `HKN_PROBE_OUT` as the probes left it and writes
+  `observations-<version>.json` (here, or in `--into <dir>`; compact facts, the
   account name redacted through `scripts/redact-capture.mjs`) and, with
   `--fixtures`, the fixtures named below with canonicals from today's decoder.
+  Each probe, by contrast, claims its own case folder under `HKN_PROBE_OUT`,
+  `<probe>/<version>/<case>`, new or empty, and refuses one an earlier run
+  filled rather than overwrite it.
 
 ## Observations
 
