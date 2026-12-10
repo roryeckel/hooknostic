@@ -27,6 +27,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "@opencode-ai/plugin published Hooks type definitions (dist/index.d.ts)",
         },
         {
+          id: "opencode-client-1.18.25",
           version: "1.18.25",
           date: "2026-08-29",
           method: "live-probe",
@@ -226,6 +227,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "macOS runner shell interpreter recapture: with SHELL naming bash, the bash tool ran bash and the tool.definition hook stated bash before the call, naming the platform darwin. No other macOS configuration was captured.",
         },
         {
+          id: "opencode-notice-1.18.18",
           version: "1.18.18",
           date: "2026-10-30",
           method: "live-probe",
@@ -233,6 +235,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "Windows loopback session-start notice probe: client.tui.showToast and tui.publish(tui.toast.show) at session.created render on the TUI screen, local or attached to serve, and appear in no model request. Under opencode run they return true and nothing appears; under serve they are only tui.toast.show events. A toast sent during plugin init is lost under the TUI, and awaiting it inside init hung opencode run. promptAsync noReply is shown as a user message and reaches the model.",
         },
         {
+          id: "opencode-notice-1.19.5",
           version: "1.19.5",
           date: "2026-10-30",
           method: "live-probe",
@@ -293,6 +296,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         level: "approximate",
         rationale:
           "client.tui.showToast at session.created is user-only, but only under a TUI, local or attached to serve: it reached no model request, and under opencode run the call succeeds and nothing appears. The toast is transient and a newer toast replaces it. Best-effort: a silent no-op without a client or if the call fails (.capture/opencode-notice).",
+        evidence: [{ record: "opencode-notice-1.18.18" }, { record: "opencode-notice-1.19.5" }],
       },
 
       "session.end.observe": {
@@ -409,6 +413,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         level: "approximate",
         rationale:
           "no native stop-prevention channel; the reason is posted back into the session with client.session.promptAsync (no noReply), which makes the agent take another turn. Requires a session that outlives the event: under `opencode run` the process exits at session.idle before the posted turn can start, so prevention is inert there -- it works in an interactive session or against `opencode serve`. Also a silent no-op if the host supplies no client, if the bus event carries no session id, or if the post fails. Unlike Claude and Codex there is no stop_hook_active flag and no block cap, so a hook that always prevents will loop -- it must carry its own terminating condition.",
+        evidence: [{ record: "opencode-client-1.18.25" }],
       },
 
       "turn.stop.notify": {

@@ -45,6 +45,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           what: "wire JSON Schemas embedded in the binary (*.command.input/output)",
         },
         {
+          id: "codex-output-stop-0.148.0",
           version: "0.148.0",
           date: "2026-08-29",
           method: "live-probe",
@@ -52,6 +53,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           what: "Stop output semantics: systemMessage accepted-and-discarded, never rendered",
         },
         {
+          id: "codex-session-start-0.148.0",
           version: "0.148.0",
           date: "2026-10-30",
           method: "live-probe",
@@ -63,6 +65,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "The TUI dispatches SessionStart with the first submitted prompt, not when it opens.",
         },
         {
+          id: "codex-session-start-0.166.0",
           version: "0.166.0",
           date: "2026-10-30",
           method: "live-probe",
@@ -263,6 +266,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
         level: "approximate",
         rationale:
           "systemMessage on SessionStart renders in the interactive TUI for every source and reached no model request, but codex exec, plain or --json, shows it nowhere. The TUI dispatches SessionStart with the first submitted prompt, so the notice appears then, not when the session opens (.capture/codex-session-start).",
+        evidence: [{ record: "codex-session-start-0.148.0" }, { record: "codex-session-start-0.166.0" }],
       },
 
       "session.end.observe": { level: "exact" },
@@ -351,7 +355,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
       "agent.stop.prevent": { level: "exact" },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
+      // The probe counts Stop dispatches: a JSON block gave two, the second
+      // with stop_hook_active, and the exit-2 control one. The stop-prevent
+      // drive cannot show it here: it accepts the two requests its script makes.
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "codex-output-stop-0.148.0" }] },
 
       // Stated explicitly rather than left absent. Absent would resolve to the
       // same level, but `hooknostic inspect` can only print a rationale that

@@ -131,6 +131,19 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 }
 
 /**
+ * What establishes one rating (ADR-0043). A record names one of the
+ * same profile's `validatedOn` records by its `id`; a scenario names an entry
+ * of the scenario registry whose drive exercises the cell on this harness.
+ * When present, `describeAdapterContract` checks that exactly one record has
+ * that id, that it is not a playback record (cite the scenario instead), that
+ * its artifact exists, and that its version is inside the profile's range. Or
+ * it checks that the scenario exists, is not declared inconclusive for this
+ * harness, and covers the cell, or for an event field the event's observe
+ * cell.
+ */
+export type CapabilityEvidence = { readonly record: string } | { readonly scenario: string };
+
+/**
  * One capability's support on a target range. Non-exact levels must carry a
  * rationale, enforced by `describeAdapterContract` in `@hooknostic/testkit` --
  * which every shipped adapter runs, and which a third-party adapter should.
@@ -138,6 +151,11 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 export interface CapabilityEntry {
   level: SupportLevel;
   rationale?: string;
+  /**
+   * What establishes this rating (ADR-0043). Optional until the policy's gate
+   * (decision 4), which requires it only on ratings above `unsupported`.
+   */
+  evidence?: readonly CapabilityEvidence[];
 }
 
 /** Capabilities absent from the matrix are `unsupported`. */
@@ -229,6 +247,14 @@ export type ValidationMethod =
 
 /** One validation event: which build, when, how, and what it established. */
 export interface ValidationRecord {
+  /**
+   * A stable name a rating's `evidence` cites (ADR-0043), unique
+   * within its profile. Artifact and version do not identify a record: one
+   * session's capture often has several. Never set on the rolling
+   * scheduled-playback record, which automation rewrites (ADR-0009); a
+   * rating cites the playback scenario instead.
+   */
+  readonly id?: string;
   /** Exact harness version, e.g. "2.1.250". */
   readonly version: string;
   /** ISO date (yyyy-mm-dd) of the validation session. */
