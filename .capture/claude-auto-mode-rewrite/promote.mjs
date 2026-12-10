@@ -103,6 +103,7 @@ for (const [index, dir] of dirs.entries()) {
     totals,
     costScreen: cost,
     configChanges: summary.configChanges,
+    ...(summary.realHomeChanges === undefined ? {} : { realHomeChanges: summary.realHomeChanges, pinnedBinaryUnchanged: summary.pinnedBinaryUnchanged }),
   };
 }
 writeFileSync(path, redact(JSON.stringify(record, null, 2)) + "\n", "utf8");

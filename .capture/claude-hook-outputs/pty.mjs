@@ -1,6 +1,7 @@
-// The interactive-session plumbing session-end.mjs uses: a headless terminal
-// to read Claude's TUI, and a reduced copy of the playback lane's first-run
-// walk (the walk precompact-pty.mjs carries inline). The TUI itself runs in a
+// The interactive-session plumbing session-end.mjs and
+// ../claude-auto-mode-rewrite/probe.mjs use: a headless terminal to read
+// Claude's TUI, and a reduced copy of the playback lane's first-run walk (the
+// walk precompact-pty.mjs carries inline). The TUI itself runs in a
 // pty that the launcher's spawnPty opens in a separate host process
 // (scripts/pty-host.mjs); no pty is opened in the runner's process.
 import { createRequire } from "node:module";

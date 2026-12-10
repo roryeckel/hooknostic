@@ -1,7 +1,5 @@
-// What probe.mjs --flags-on checks and records about feature-flag fetching and
-// server review. Pure helpers, plus one process listing; nothing here starts
-// Claude Code.
-import { execFileSync } from "node:child_process";
+// What probe.mjs checks and records about feature-flag fetching and server
+// review. Pure helpers: nothing here starts a process.
 
 /**
  * Variables that turn Claude Code's feature-flag fetching off. The env-vars
@@ -45,32 +43,15 @@ export function costModels(screen) {
 }
 
 /**
- * Running Claude Code processes, by image name: the PATH launcher (claude,
- * claude.exe) and builds run from the version store (a bare version number).
- * Taken before the session starts and after it exits, so none is the probe's own.
- */
-export function claudeProcessCount() {
-  const names =
-    process.platform === "win32"
-      ? execFileSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8" })
-          .split(/\r?\n/)
-          .map((line) => /^"([^"]*)"/.exec(line)?.[1])
-      : execFileSync("ps", ["-A", "-o", "comm="], { encoding: "utf8" })
-          .split("\n")
-          .map((line) => line.trim().replace(/.*\//, ""));
-  return names.filter((name) => name !== undefined && /^(?:claude(?:\.exe)?|\d+\.\d+\.\d+(?:\.exe)?)$/i.test(name)).length;
-}
-
-/**
  * Whether fetching was enabled, which is a property of the session's
- * environment, and indirect evidence of a fetch. The probe has no way to
- * confirm that the session itself fetched flags: ~/.claude.json's flag cache
- * is shared, and any Claude Code process on the machine can rewrite it,
- * including one that starts and ends between the two process counts. A cache
- * update inside the session's window is therefore recorded as indirect
- * evidence only, next to those counts, and never as a confirmed fetch.
+ * environment, and indirect evidence of a fetch: whether the flag cache in the
+ * session's config (`<CLAUDE_CONFIG_DIR>/.claude.json`, cachedFeatureFlagsAt)
+ * was written inside the session's window. The config dir is the run's own
+ * scratch folder, seeded without a cache, which no other Claude Code process
+ * uses. Still recorded as indirect evidence only, never as a confirmed fetch:
+ * what Claude Code writes there, and when, is read off the file, not observed.
  */
-export function featureFlagRecord({ env, before, after, startedAt, endedAt, othersAtStart, othersAtEnd }) {
+export function featureFlagRecord({ env, before, after, startedAt, endedAt }) {
   const offVariables = flagFetchOffVariables(env);
   const at = (json) => (typeof json?.cachedFeatureFlagsAt === "number" ? json.cachedFeatureFlagsAt : null);
   const cacheBefore = at(before);
@@ -79,8 +60,8 @@ export function featureFlagRecord({ env, before, after, startedAt, endedAt, othe
     fetching: offVariables.length === 0 ? "enabled" : "disabled",
     offVariables,
     indirectFetchEvidence: {
-      sharedCacheUpdatedInSessionWindow: cacheAfter !== null && cacheAfter !== cacheBefore && cacheAfter >= startedAt && cacheAfter <= endedAt,
-      otherClaudeProcesses: { atStart: othersAtStart, atEnd: othersAtEnd },
+      sessionConfigFlagCacheWrittenInWindow: cacheAfter !== null && cacheAfter !== cacheBefore && cacheAfter >= startedAt && cacheAfter <= endedAt,
+      sessionConfigFlagCacheBefore: cacheBefore !== null,
     },
   };
 }

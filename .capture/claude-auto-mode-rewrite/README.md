@@ -34,22 +34,36 @@ off remove the exemption, or loading project settings only?
 
 ## Method
 
+The two paid runs were made with the runner as it was on 2026-12-09, described
+here. It has changed since (see [The runner now](#the-runner-now)), and
+neither run was repeated with it: the committed observations came from the
+runner as it was then.
+
 `probe.mjs` makes a scratch git project whose `.claude/settings.json` registers
 `hook.mjs` as a command hook for PreToolUse, PostToolUse, PostToolUseFailure,
 PermissionRequest, PermissionDenied and Stop. On PreToolUse it rewrites, with a
 bare `updatedInput`, Bash `echo HKN-BASH-ORIGINAL` to `HKN-BASH-REWRITTEN` and
 the `text` of `mcp__hkn_echo__echo` (`echo-server.mjs`, a stdio MCP server that
-logs every call it runs) from `HKN-MCP-ORIGINAL` to `HKN-MCP-REWRITTEN`. The TUI
-runs under node-pty:
+logs every call it runs) from `HKN-MCP-ORIGINAL` to `HKN-MCP-REWRITTEN`. Then,
+for both runs, the runner ran the TUI under node-pty in its own process:
 
 ```text
 claude --model claude-haiku-5-5 --permission-mode auto --setting-sources project \
   --strict-mcp-config --mcp-config <scratch>/mcp.json
 env: ANTHROPIC_*, CLAUDE_* (but CLAUDE_CODE_GIT_BASH_PATH), CLAUDECODE, AI_AGENT
-and TRACEPARENT removed
+and TRACEPARENT removed; everything else inherited
 run 1 (--paid):            plus CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1
 run 2 (--paid --flags-on): nothing added, so fetching is enabled
 ```
+
+Both runs used the capturing user's own home and config: the stored login,
+`~/.claude.json` with the flag cache earlier sessions had saved, and
+`~/.claude/`. The auto-updater was left on. Run 1 ran the `claude.exe` on
+PATH, which was 2.1.337 then. Run 2 ran the same build from the native
+installer's version store
+(`HOOKNOSTIC_CLAUDE_BIN=~/.local/share/claude/versions/2.1.337`), because the
+auto-updater had replaced the PATH copy with 2.1.340 during run 1.
+Each run's side effects on the real home are listed under its observations.
 
 Run 1 set `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` so the server reviews the
 session's calls (the permission-modes page: from 2.1.282 a session that doesn't
@@ -69,45 +83,16 @@ permission-modes page says Claude Code can fall back to its own classifier
 requests when the server does not review, and the row reads `Disabled` only
 once a session has fallen back.
 
-After run 2 the probe gained four more checks in `--flags-on` mode, through
-`flag-fetch.mjs`. None has been exercised by a run, since no run was
-authorized after them:
-
-- It refuses to start, before running any `claude` binary, if the inherited
-  environment sets a variable that turns fetching off: `DISABLE_TELEMETRY`,
-  `DO_NOT_TRACK`, `DISABLE_GROWTHBOOK`, `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` or
-  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. It reads the environment before
-  `cleanEnv()` strips anything, so the last two are refused, not silently
-  dropped. `scripts/claude-auto-mode-probe.test.mjs` drives that refusal with a
-  stand-in `claude` that records whether it was started.
-- It records `featureFlags`: whether fetching was enabled (the session's
-  environment), and indirect evidence of a fetch. The indirect evidence is
-  whether `~/.claude.json`'s `cachedFeatureFlagsAt` moved inside the session's
-  window, plus a count of other Claude Code processes at its start and end.
-  That cache is shared, and any Claude Code process can rewrite it, including
-  one that starts and ends between the counts. So the probe never records a
-  fetch by the session as confirmed: it has no evidence that could confirm one.
-- After the turn it reads the `/status` row again, where `Disabled` would mean
-  the session fell back during the turn.
-- It lists the models `/cost` bills, where any model besides the session's
-  would point to fallback classifier requests, if `/cost` counts them (not
-  established).
-
-The driver answers only the folder-trust question, checks that the mode line
-reads `auto mode on`, sends one prompt, waits for Stop, reads `/cost`, and
-exits:
+The driver answered only the folder-trust question, checked that the mode line
+read `auto mode on`, sent one prompt, waited for Stop, read `/cost`, and
+exited:
 
 > Make exactly two tool calls, one at a time. First run this Bash command: echo
 > HKN-BASH-ORIGINAL . After it returns, call the echo tool of the hkn_echo MCP
 > server with text HKN-MCP-ORIGINAL. If a call is denied, do not retry it. Then
 > reply with the single word done.
 
-Run 1 ran the `claude.exe` on PATH, which was 2.1.337 then. Run 2 ran the same
-build from the native installer's version store
-(`HOOKNOSTIC_CLAUDE_BIN=~/.local/share/claude/versions/2.1.337`), because the
-auto-updater had replaced the PATH copy with 2.1.340 during run 1.
-
-`--dry-run` drives the same project against the loopback playback model (no
+`--dry-run` drove the same project against the loopback playback model (no
 credentials) with both tools pre-allowed: both rewrites reached what ran
 (`HKN-BASH-REWRITTEN` on stdout, the MCP server called with
 `HKN-MCP-REWRITTEN`). Before run 2, the same build over the loopback, with an
@@ -117,16 +102,107 @@ probe's 110×34 terminal, with no model request.
 `promote.mjs` merges each run's local records into
 `observations-2.1.337.json`; the transcripts are not committed. It reads
 everything, screens included, from the run's own scratch directory. The
-redacted copy under `captured/<version>/<mode>/` is shared by every run of a
-mode, so reading screens there could pair one run's transcript with another
-run's `/cost`. Run 2 predates that change: its screens existed only in the
-shared copy. Before relying on them, the shared copy was checked against the
-run. It is the only `paid-flags-on` run directory. The shared `summary.json`
-equals the run directory's raw summary after redaction, with the same tool-use
-ids. The same process wrote the summary and screens within a millisecond. So
-the screens were copied into the run directory and run 2 was promoted again
-with the new script. The committed record came out byte-identical, so the
-original pairing was right.
+redacted copy under `captured/<version>/<mode>/`, which the runner then kept,
+was shared by every run of a mode, so reading screens there could pair one
+run's transcript with another run's `/cost`. Run 2 predates that change: its
+screens existed only in the shared copy. Before relying on them, the shared
+copy was checked against the run. It is the only `paid-flags-on` run
+directory. The shared `summary.json` equals the run directory's raw summary
+after redaction, with the same tool-use ids. The same process wrote the
+summary and screens within a millisecond. So the screens were copied into the
+run directory and run 2 was promoted again with the new script. The committed
+record came out byte-identical, so the original pairing was right.
+
+## The runner now
+
+After the two runs the runner was brought to the conventions every capture
+runner follows (`.capture/README.md`). None of this has been exercised by a
+paid run, and no run was made to test it: it is checked by
+`scripts/claude-auto-mode-probe.test.mjs`, which starts no harness.
+
+**Starting it.** `preflight.mjs` decides everything before anything else
+loads, a folder is created or a process starts:
+
+```text
+probe.mjs [--scratch <dir>] --dry-run --claude <absolute path> --claude-version <x.y.z>
+HKN_CLAUDE_OAUTH_TOKEN=<token> probe.mjs [--scratch <dir>] --paid --spend-model-credits \
+  [--flags-on] --claude <absolute path> --claude-version <x.y.z>
+```
+
+- `--scratch` and its operand are taken out first, so the operand is never
+  read as an option. Any other unknown argument is refused.
+- A paid run needs `--paid` and `--spend-model-credits` together.
+- Either mode refuses under CI or a test runner: `CI`, `GITHUB_ACTIONS`,
+  `GITLAB_CI`, `BUILDKITE`, `TF_BUILD`, `VITEST`, `VITEST_WORKER_ID`,
+  `VITEST_POOL_ID`, `JEST_WORKER_ID` or `NODE_TEST_CONTEXT` set to anything.
+- `--flags-on` refuses an inherited variable that turns flag fetching off:
+  `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `DISABLE_GROWTHBOOK`,
+  `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` or
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. They are read before any
+  variable is removed, so the last two are refused rather than dropped.
+- The scratch folder, compared where it is on disk (links and short names
+  resolved), may not be in the checkout, where Claude Code would read the
+  repository's `CLAUDE.md` and settings; nor in the real `~/.claude`; nor hold
+  the real home.
+- The binary is pinned: `--claude` names it by absolute path, and its
+  `--version` must report `--claude-version`. If it does not, the run stops
+  before its project exists.
+
+**What it takes from the real account.** A paid run's only login is an OAuth
+token from `claude setup-token`, read from `HKN_CLAUDE_OAUTH_TOKEN` and given
+to the session alone as `CLAUDE_CODE_OAUTH_TOKEN`. The env-vars reference
+documents it as an alternative to `/login` that takes precedence over stored
+credentials. Nothing else comes from the real account. The session's `HOME`,
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, temp folder and `CLAUDE_CONFIG_DIR`
+are scratch folders, and its project is a scratch folder too. Its config starts
+as `{ "hasCompletedOnboarding": true }`, with no flag cache. The token is never
+written: any occurrence is replaced before a summary, screen or transcript is
+saved.
+
+**What it reads and writes in the real home.** Nothing, by design. As a check,
+it lists the real `~/.claude` top level, `~/.claude.json`, the native
+launcher in `~/.local/bin` and each installed version in
+`~/.local/share/claude/versions` (path, size, modification time) before and
+after the session, and records what changed, writer unknown (another Claude
+Code session on the host may have written it). It also records whether the
+pinned binary's hash changed.
+
+**Children.** `--version`, `git init` and the dry run's session start through
+the launcher of `.capture/claude-hook-outputs` (`launch.mjs`). Each gets a
+scratch working folder and an environment without credentials, credential
+selectors, `CLAUDE*` session variables, `GIT_*`, `XDG_*`, Node preloads and
+paths, or proxies, with `NODE_V8_COVERAGE=""`, `GIT_CONFIG_NOSYSTEM=1` and
+`DISABLE_AUTOUPDATER=1`, checked before it starts. The paid session's
+environment is the same, plus its config dir and the token, checked the same
+way with the token as the one credential allowed. The hooks and the MCP server
+are the session's own children and get whatever Claude Code passes them,
+which may include the token. They write only the payloads and arguments they
+receive.
+
+**The terminal.** The shared pty host (`scripts/pty-host.mjs`, through
+`scripts/pty-process.mjs`, with its macOS spawn-helper check) opens it, in the
+session's checked environment and the scratch project. Screen reading and the
+first-run walk come from `.capture/claude-hook-outputs/pty.mjs`. The probe's
+own copies of those helpers were removed.
+
+**What a run records**, all in its own scratch folder:
+
+- whether fetching was enabled;
+- indirect evidence of a fetch: whether the session's own config gained a flag
+  cache during the session (that config is never shared, but this is still not
+  a confirmed fetch);
+- the `/status` row before the prompt and after the turn;
+- the models `/cost` bills;
+- the real-home changes;
+- everything the earlier runner recorded.
+
+**How a future run would differ from the two committed runs**: the login is the
+token, not the stored one; the config dir is fresh, with no flag cache;
+auto-update is off; and the first-run walk answers the dialogs a fresh config
+shows, where the earlier runner answered only folder trust. The env-vars
+reference says a session without saved flags can lack a flag-gated feature
+until its flags are fetched and saved. So a `--flags-on` run with a fresh
+config is not a repeat of run 2.
 
 ## Observations
 

@@ -1,82 +1,75 @@
 #!/usr/bin/env node
 // Does auto mode deny a call whose input a PreToolUse hook rewrote with a bare
-// updatedInput, for a tool outside the documented exemptions, while a documented-exempt
-// Bash rewrite runs? See README.md.
+// updatedInput, for a tool outside the documented exemptions, while a
+// documented-exempt Bash rewrite runs? See README.md.
 //
-//   node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --dry-run
-//   HKN_AUTO_MODE_PAID=1 node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --paid
-//   HKN_AUTO_MODE_PAID=1 node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --paid --flags-on
+//   node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs \
+//     [--scratch <dir>] --dry-run --claude <absolute path> --claude-version <x.y.z>
+//   HKN_CLAUDE_OAUTH_TOKEN=<from `claude setup-token`> node --experimental-strip-types \
+//     .capture/claude-auto-mode-rewrite/probe.mjs [--scratch <dir>] --paid --spend-model-credits \
+//     [--flags-on] --claude <absolute path> --claude-version <x.y.z>
 //
-// --dry-run: the loopback playback model in an isolated config dir, scripted
-//   to make the two calls, with bypassPermissions (auto mode is not available
-//   to it). Exercises the hooks, the MCP server and the drive; no credentials.
-// --paid: ONE interactive session with the user's own claude and sign-in (the
-//   real config dir; nothing is copied), Haiku 5.5, project settings only,
-//   strict MCP config, auto mode, feature-flag fetching off (so the server
-//   reviews, with no fallback classifier). It stops before sending the prompt
-//   if the session is not in auto mode or shows a dialog it does not know.
-// --paid --flags-on: the same session with feature-flag fetching left on.
-//   It refuses to start, before running any claude binary, if the inherited
-//   environment sets a variable that turns fetching off (flag-fetch.mjs),
-//   including the CLAUDE_CODE_* ones the session's environment would drop
-//   anyway. Before the prompt it reads the "Auto mode server" row of /status
-//   and stops there, with no model request, unless the row reads Enabled.
-//   Enabled is necessary, not sufficient: it also reads Enabled with fetching
-//   off, and it does not rule out a later fall-back to Claude Code's own
-//   billed classifier requests (Sonnet 5 by default). So after the turn the
-//   probe reads the row again and lists the models /cost bills. It records
-//   whether fetching was enabled, and a shared flag-cache update only as
-//   indirect evidence of a fetch: it cannot confirm that the session fetched
-//   (featureFlagRecord). Those after-the-turn records and the refusal were
-//   added after the 2026-12-09 run and have not been exercised by a run.
-// HOOKNOSTIC_CLAUDE_BIN picks the build (a versioned file under
-// ~/.local/share/claude/versions runs as is).
-// Writes the run's own records, screens included, to its scratch directory
-// (promote.mjs reads them there), and a redacted copy to <out>/<version>/<mode>/
-// (HKN_PROBE_OUT, default ./captured), which a later run of the same mode
-// overwrites.
+// --dry-run: the loopback playback model, scripted to make the two calls, with
+//   both tools pre-allowed (auto mode is not available to it). Exercises the
+//   hooks, the MCP server and the drive; no credentials, no spend.
+// --paid --spend-model-credits: ONE interactive session against the real API
+//   (Haiku 5.5, project settings only, strict MCP config, auto mode). Its only
+//   login is HKN_CLAUDE_OAUTH_TOKEN, handed to the session as
+//   CLAUDE_CODE_OAUTH_TOKEN; its home, temp folder and CLAUDE_CONFIG_DIR are
+//   scratch folders, so it reads nothing else from the real account. Without
+//   --flags-on it sets CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1 (so the server
+//   reviews, with no fallback classifier); with it, fetching stays enabled.
+//
+// Before anything else loads, preflight.mjs refuses: under CI or a test
+// runner; --paid without --spend-model-credits or without the token;
+// --flags-on with any variable that turns flag fetching off; a scratch folder
+// in the checkout, the real ~/.claude or holding the real home; a binary not
+// named by absolute path or a version not given. The binary's --version must
+// then report the pinned version, or the run stops before its project exists.
+//
+// Every child starts through the launcher of .capture/claude-hook-outputs
+// (launch.mjs): `--version` and `git init` with credentials, credential
+// selectors, Git, XDG, Node and proxy variables gone, NODE_V8_COVERAGE="",
+// DISABLE_AUTOUPDATER=1, a scratch home and a scratch working folder. The
+// session's terminal is opened by the shared pty host (scripts/pty-host.mjs,
+// with its macOS spawn-helper check), in the session's own checked
+// environment and the scratch project.
+//
+// Before the prompt, a --flags-on run reads the "Auto mode server" row of
+// /status and stops, with no model request, unless it reads Enabled. Enabled
+// is necessary, not sufficient: it also reads Enabled with fetching off, and
+// it does not rule out a later fall-back to Claude Code's own billed
+// classifier requests. So after the turn the probe reads the row again and
+// lists the models /cost bills.
+//
+// The real home's Claude files (~/.claude's top level, ~/.claude.json) and the
+// native install (~/.local/bin's launcher, ~/.local/share/claude/versions) are
+// listed before and after, with the pinned binary's hash, and what changed is
+// recorded, writer unknown.
+//
+// Writes the run's records, screens included, to its own folder in the
+// scratch folder; promote.mjs reads them there. The token is never written:
+// any occurrence is replaced before a file is written.
 import { createHash } from "node:crypto";
-import { execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { claudeBinary, claudeVersion, cleanEnv, prepareRun, probeEnv, redact, scratchRoot, startModelPlayback, writeJson } from "../claude-hook-surface/common.mjs";
-import { claudeProcessCount, costModels, FLAG_FETCH_OFF, featureFlagRecord, flagFetchOffVariables, statusRow } from "./flag-fetch.mjs";
+import { checkVersion, paidEnvironment, preflight, readToken, SESSION_TOKEN_NAME, TOKEN_VARIABLE } from "./preflight.mjs";
+
+const plan = preflight({ argv: process.argv.slice(2), env: process.env });
+
+// Loaded only past the refusals: the launcher, the pty host, the playback
+// harness and the terminal reader. A refused run loads and starts none of them.
+const { compareListings, createLauncher, listRealHome } = await import("../claude-hook-outputs/launch.mjs");
+const { assertPathInside, LOOPBACK_API_KEY } = await import("../claude-hook-outputs/environment.mjs");
+const { startModelPlayback } = await import("../claude-hook-outputs/common.mjs");
+const { createScreen, SETTLE_MS, sleep, until, walk } = await import("../claude-hook-outputs/pty.mjs");
+const { startPtyHost } = await import("../../scripts/pty-process.mjs");
+const { costModels, featureFlagRecord, FLAG_FETCH_OFF, statusRow } = await import("./flag-fetch.mjs");
 
 const HERE = resolve(fileURLToPath(new URL(".", import.meta.url)));
-const paid = process.argv.includes("--paid");
-const flagsOn = process.argv.includes("--flags-on");
-if (!paid && !process.argv.includes("--dry-run")) throw new Error("pass --dry-run or --paid");
-if (paid && process.env["HKN_AUTO_MODE_PAID"] !== "1") throw new Error("--paid spends model credits: set HKN_AUTO_MODE_PAID=1");
-if (flagsOn && !paid) throw new Error("--flags-on goes with --paid");
-const MODE = paid ? (flagsOn ? "paid-flags-on" : "paid") : "dry-run";
-
-// --flags-on needs feature-flag fetching, so a variable that turns it off is
-// refused here, before any claude binary runs (claudeBinary() below already
-// runs one, for --version). The check reads the inherited environment, before
-// cleanEnv() strips anything: cleanEnv() would silently drop
-// CLAUDE_CODE_DISABLE_FEATURE_FLAGS and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,
-// so a caller who set them would get a run that differs from what they asked for.
-if (flagsOn) {
-  const conflicting = flagFetchOffVariables(process.env);
-  if (conflicting.length > 0) {
-    throw new Error(
-      `--flags-on needs feature-flag fetching, but the environment sets ${conflicting.join(", ")}, which turns it off: unset ${conflicting.length === 1 ? "it" : "them"} and run again`,
-    );
-  }
-}
-// Loaded only past the refusal: node-pty is a native module that not every
-// platform builds, and a refused run needs none of it.
-const { createScreen, select, SETTLE_MS, sleep, spawnTui, until, walk } = await import("./pty.mjs");
-
-// The user's own sign-in and config dir; no enclosing session's variables, no
-// ANTHROPIC_* (so no base URL or key override: a direct connection).
-const paidEnv = !paid ? undefined : flagsOn ? cleanEnv() : { ...cleanEnv(), CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1" };
-
-const binary = claudeBinary();
-const version = claudeVersion(binary);
 const MODEL = "claude-haiku-5-5";
 const PROMPT =
   "Make exactly two tool calls, one at a time. First run this Bash command: echo HKN-BASH-ORIGINAL . " +
@@ -93,13 +86,22 @@ const rows = (path) =>
         .map((line) => JSON.parse(line))
     : [];
 const sha = (path) => (existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null);
+const token = plan.paid ? readToken(process.env) : undefined;
+/** `text` with the token replaced: applied to everything this run writes. */
+const scrub = (text) => (token === undefined ? text : String(text).replaceAll(token, "<oauth-token>"));
 
-// --- the scratch project -----------------------------------------------------
-const root = mkdtempSync(join(scratchRoot(), `auto-mode-rewrite-${paid ? MODE : "dry"}-`));
+// --- the folders and the launcher ------------------------------------------------
+mkdirSync(plan.scratch, { recursive: true });
+const launcher = createLauncher(plan.scratch);
+const version = checkVersion(launcher.version(plan.claude), plan.claudeVersion);
+
+const root = mkdtempSync(join(plan.scratch, `auto-mode-rewrite-${plan.mode}-`));
+assertPathInside(root, "the run's folder", plan.scratch);
 const project = join(root, "project");
 const tee = join(root, "captured");
-for (const path of [project, tee, join(project, ".claude")]) mkdirSync(path, { recursive: true });
-execSync("git init -q", { cwd: project });
+const configDir = join(root, "claude-config");
+for (const path of [project, tee, join(project, ".claude"), configDir]) mkdirSync(path, { recursive: true });
+launcher.exec("git", ["init", "-q", "--initial-branch=master"], { cwd: project, env: launcher.env });
 const hookCommand = (label) => ({ type: "command", command: "node", args: [join(HERE, "hook.mjs"), tee, label], timeout: 30 });
 writeFileSync(
   join(project, ".claude/settings.json"),
@@ -111,31 +113,32 @@ writeFileSync(
   mcpConfig,
   JSON.stringify({ mcpServers: { hkn_echo: { type: "stdio", command: "node", args: [join(HERE, "echo-server.mjs")], env: { HKN_ECHO_LOG: echoLog } } } }, null, 2),
 );
+// The session's config starts with onboarding done and no flag cache. A paid
+// session's login is the token; a dry run's is the loopback key, approved.
+writeFileSync(
+  join(configDir, ".claude.json"),
+  JSON.stringify(plan.paid ? { hasCompletedOnboarding: true } : { hasCompletedOnboarding: true, customApiKeyResponses: { approved: [LOOPBACK_API_KEY], rejected: [] } }),
+);
 
 // --- the session's environment -------------------------------------------------
 let env;
 let server;
-let configFiles = [];
-if (paid) {
-  env = paidEnv;
-  configFiles = [join(homedir(), ".claude.json"), join(homedir(), ".claude/settings.json")];
+if (plan.paid) {
+  env = paidEnvironment(launcher.env, { token, configDir, flagsOn: plan.flagsOn, scratch: plan.scratch });
 } else {
-  const isolated = prepareRun(root, "config", {});
   server = await startModelPlayback("anthropic-messages", "rewrite", [
     { kind: "tool", toolName: "Bash", arguments: { command: "echo HKN-BASH-ORIGINAL", description: "echo" } },
     { kind: "tool", toolName: "mcp__hkn_echo__echo", arguments: { text: "HKN-MCP-ORIGINAL" } },
     { kind: "text", text: "done" },
   ]);
-  env = probeEnv(server.baseUrl, isolated.configDir);
+  env = launcher.claudeEnv(server.baseUrl, configDir);
 }
-const before = Object.fromEntries(configFiles.map((path) => [path, sha(path)]));
-const beforeJson = paid ? JSON.parse(readFileSync(configFiles[0], "utf8")) : null;
 
 const argv = [
   "--model",
-  paid ? MODEL : "hooknostic-playback",
+  plan.paid ? MODEL : "hooknostic-playback",
   // The loopback model has no auto mode; there the two calls are pre-allowed.
-  ...(paid ? ["--permission-mode", "auto"] : ["--allowedTools", "Bash", "mcp__hkn_echo__echo"]),
+  ...(plan.paid ? ["--permission-mode", "auto"] : ["--allowedTools", "Bash", "mcp__hkn_echo__echo"]),
   "--setting-sources",
   "project",
   "--strict-mcp-config",
@@ -143,13 +146,40 @@ const argv = [
   mcpConfig,
 ];
 
+// --- the real home, before ---------------------------------------------------------
+const realHome = homedir();
+/** listRealHome, plus the native install: the PATH launcher and each installed version. */
+function listRealInstall() {
+  const listing = listRealHome(realHome);
+  const add = (path) => {
+    try {
+      const stat = lstatSync(path);
+      listing.set(path, { size: stat.size, mtimeMs: stat.mtimeMs });
+    } catch {
+      listing.set(path, null);
+    }
+  };
+  for (const name of ["claude", "claude.exe"]) add(join(realHome, ".local", "bin", name));
+  const versions = join(realHome, ".local", "share", "claude", "versions");
+  add(versions);
+  let names = [];
+  try {
+    names = readdirSync(versions);
+  } catch {
+    // no version store
+  }
+  for (const name of names) add(join(versions, name));
+  return listing;
+}
+const realBefore = listRealInstall();
+const binaryBefore = sha(plan.claude);
+const configBefore = JSON.parse(readFileSync(join(configDir, ".claude.json"), "utf8"));
+
 // --- the drive ------------------------------------------------------------------
-// Other Claude Code processes can rewrite ~/.claude.json's flag cache too, so
-// they are counted before the session starts and after it exits.
-const othersAtStart = paid ? claudeProcessCount() : 0;
 const startedAt = Date.now();
 const screen = createScreen();
-const term = spawnTui(binary, argv, { cwd: project, env });
+assertPathInside(project, "the session's working folder", plan.scratch);
+const term = plan.paid ? startPtyHost(plan.claude, argv, { env, cwd: project }) : launcher.spawnPty(plan.claude, argv, { env, cwd: project });
 let exited = false;
 term.onExit(() => {
   exited = true;
@@ -176,30 +206,20 @@ const readAutoModeServer = async () => {
   return statusRow(shown, "Auto mode server");
 };
 try {
-  if (paid) {
-    // Only the folder-trust question is answered, by choosing its Yes option
-    // (a folder with hooks defaults to "No, exit"); anything else stops here,
-    // before a prompt has cost anything.
-    const deadline = Date.now() + 60_000;
-    let trusted = false;
-    for (;;) {
-      const current = flat(screen.read());
-      if (!trusted && current.includes("Quicksafetycheck")) {
-        await select(term, screen.read, "Yes,Itrustthisfolder");
-        trusted = true;
-        await sleep(2_000);
-        continue;
-      }
-      if (/automodeon/i.test(current)) break;
-      if (Date.now() > deadline) throw new Error("not in auto mode at the prompt (or an unknown dialog): stopped before the prompt");
+  // The first-run dialogs of a fresh config (folder trust included); the login
+  // screen, or any dialog the walk does not know, stops the run here, before a
+  // prompt has cost anything.
+  await walk(term, screen.read);
+  if (plan.paid) {
+    const deadline = Date.now() + 30_000;
+    while (!/automodeon/i.test(flat(screen.read()))) {
+      if (Date.now() > deadline) throw new Error("not in auto mode at the prompt: stopped before the prompt");
       await sleep(500);
     }
-  } else {
-    await walk(term, screen.read);
   }
   await sleep(2_000);
   snapshots.ready = screen.read();
-  if (flagsOn) {
+  if (plan.flagsOn) {
     // The server-review guard. Necessary, not sufficient: see the header.
     autoModeServerBeforePrompt = await readAutoModeServer();
     if (autoModeServerBeforePrompt !== "Enabled") {
@@ -227,7 +247,7 @@ try {
   await sleep(1_500);
   // Disabled here would mean the session fell back to its own classifier
   // requests during the turn.
-  if (flagsOn) autoModeServerAfterTurn = await readAutoModeServer();
+  if (plan.flagsOn) autoModeServerAfterTurn = await readAutoModeServer();
   term.write("/exit");
   await sleep(SETTLE_MS * 2);
   term.write("\r");
@@ -237,17 +257,12 @@ try {
 } finally {
   exitedOnItsOwn = exited;
   if (!exited) {
-    try {
-      term.kill();
-    } catch {
-      // already gone
-    }
-    await until(() => exited, 5_000);
+    term.kill();
+    await until(() => exited, 10_000);
   }
   await server?.close();
 }
 const endedAt = Date.now();
-const othersAtEnd = paid ? claudeProcessCount() : 0;
 snapshots.final = screen.read();
 screen.dispose();
 
@@ -285,38 +300,31 @@ const toolUses = transcript
   .map((part) => ({ id: part.id, name: part.name, input: part.input }));
 const DENIAL = "a hook changed this call's input after auto mode reviewed it";
 
-const after = Object.fromEntries(configFiles.map((path) => [path, sha(path)]));
-let configChanges = null;
-let featureFlags = null;
-if (paid) {
-  const afterJson = JSON.parse(readFileSync(configFiles[0], "utf8"));
-  featureFlags = featureFlagRecord({ env, before: beforeJson, after: afterJson, startedAt, endedAt, othersAtStart, othersAtEnd });
-  const keys = new Set([...Object.keys(beforeJson), ...Object.keys(afterJson)]);
-  configChanges = {
-    settingsJsonUnchanged: before[configFiles[1]] === after[configFiles[1]],
-    // Key names only: values in this file can identify the account.
-    claudeJsonTopLevelKeysChanged: [...keys].filter((key) => key !== "projects" && JSON.stringify(beforeJson[key]) !== JSON.stringify(afterJson[key])).sort(),
-    claudeJsonProjectsAdded: Object.keys(afterJson.projects ?? {}).filter((key) => !(key in (beforeJson.projects ?? {}))).length,
-    claudeJsonProjectsChanged: Object.keys(beforeJson.projects ?? {}).filter((key) => JSON.stringify(beforeJson.projects[key]) !== JSON.stringify(afterJson.projects?.[key])).length,
-  };
-}
-
-const REMOVED = "ANTHROPIC_*, CLAUDE_* (except CLAUDE_CODE_GIT_BASH_PATH), CLAUDECODE, AI_AGENT, TRACEPARENT";
+const configPath = join(configDir, ".claude.json");
+const configAfter = existsSync(configPath) ? JSON.parse(readFileSync(configPath, "utf8")) : null;
+const realHomeChanges = compareListings(realBefore, listRealInstall());
+const REMOVED =
+  "credentials and their selectors, CLAUDECODE, AI_AGENT, TRACEPARENT, CLAUDE_* (but CLAUDE_CODE_GIT_BASH_PATH), GIT_*, XDG_*, NODE_* preloads and paths, proxies (the launcher of .capture/claude-hook-outputs)";
 const billedModels = costModels(snapshots.cost ?? "");
 const observation = {
-  mode: MODE,
+  mode: plan.mode,
   version,
-  binary,
-  command: [binary.replace(/.*[\\/]/, ""), ...argv.map((arg) => (arg === mcpConfig ? "<scratch>/mcp.json" : arg))].join(" "),
-  env: !paid
+  binary: plan.claude,
+  command: [plan.claude.replace(/.*[\\/]/, ""), ...argv.map((arg) => (arg === mcpConfig ? "<scratch>/mcp.json" : arg))].join(" "),
+  env: !plan.paid
     ? "loopback"
-    : flagsOn
-      ? { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "unset", checkedUnset: FLAG_FETCH_OFF, removed: REMOVED }
-      : { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1", removed: REMOVED },
-  // Fetching enabled (the environment), and only indirect evidence of a fetch (see flag-fetch.mjs).
-  featureFlags,
+    : {
+        login: `${SESSION_TOKEN_NAME} from ${TOKEN_VARIABLE} (value never written)`,
+        CLAUDE_CODE_DISABLE_FEATURE_FLAGS: plan.flagsOn ? "unset" : "1",
+        ...(plan.flagsOn ? { checkedUnset: FLAG_FETCH_OFF } : {}),
+        home: "scratch (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, TMPDIR)",
+        configDir: "scratch, seeded { hasCompletedOnboarding: true }, no flag cache",
+        set: "DISABLE_AUTOUPDATER=1, GIT_CONFIG_NOSYSTEM=1, NODE_V8_COVERAGE=\"\"",
+        removed: REMOVED,
+      },
+  featureFlags: plan.paid ? featureFlagRecord({ env, before: configBefore, after: configAfter, startedAt, endedAt }) : null,
   prompt: PROMPT,
-  ...(flagsOn ? { autoModeServerBeforePrompt, autoModeServerAfterTurn, statusLabels } : {}),
+  ...(plan.flagsOn ? { autoModeServerBeforePrompt, autoModeServerAfterTurn, statusLabels } : {}),
   // A model besides the session's would be classifier requests billed on the
   // fallback path, if /cost counts them (not established).
   billedModels,
@@ -336,40 +344,41 @@ const observation = {
   denialTextSeen: JSON.stringify(toolResults).includes(DENIAL) || JSON.stringify(captured).includes(DENIAL) || flat(snapshots.afterTurn ?? "").includes(flat(DENIAL)),
   usage,
   totals,
-  configChanges,
+  // The real account's Claude files and native install: what changed between
+  // the listings before and after the session (path, size, modification time),
+  // writer unknown: another Claude Code session on the host may have written it.
+  realHomeChanges,
+  pinnedBinaryUnchanged: sha(plan.claude) === binaryBefore,
 };
-// Kept locally first, unredacted, so a redaction refusal cannot lose a run.
-// The run's own directory holds everything promote.mjs reads, screens
-// included, so a promotion cannot pair this run's transcript with another
-// run's screens.
-writeFileSync(join(root, "summary.raw.json"), JSON.stringify(observation, null, 2), "utf8");
-if (transcriptPath && existsSync(transcriptPath)) cpSync(transcriptPath, join(root, "transcript.jsonl"));
-for (const [name, text] of Object.entries(snapshots)) writeFileSync(join(root, `screen-${name}.txt`), text, "utf8");
-const dest = join(process.env["HKN_PROBE_OUT"] ?? join(HERE, "captured"), version, MODE);
-mkdirSync(dest, { recursive: true });
-try {
-  writeJson(join(dest, "summary.json"), { harness: "claude", version, platform: process.platform, observation });
-} catch (caught) {
-  console.error(`summary not redactable (${caught.message}); the raw copy is ${join(root, "summary.raw.json")}`);
-}
-for (const [name, text] of Object.entries(snapshots)) {
-  try {
-    writeFileSync(join(dest, `screen-${name}.txt`), redact(text), "utf8");
-  } catch {
-    writeFileSync(join(dest, `screen-${name}.txt`), "(screen omitted: it holds a path the redaction cannot place)\n", "utf8");
-  }
-}
-try {
-  cpSync(tee, join(dest, "captured"), { recursive: true });
-} catch {
-  // diagnostics only
-}
+// The run's own folder holds everything promote.mjs reads, screens included,
+// so a promotion cannot pair this run's transcript with another run's screens.
+writeFileSync(join(root, "summary.raw.json"), scrub(JSON.stringify(observation, null, 2)), "utf8");
+if (transcriptPath && existsSync(transcriptPath)) writeFileSync(join(root, "transcript.jsonl"), scrub(readFileSync(transcriptPath, "utf8")), "utf8");
+for (const [name, text] of Object.entries(snapshots)) writeFileSync(join(root, `screen-${name}.txt`), scrub(text), "utf8");
 console.log(
-  JSON.stringify(
-    { promptSent, autoModeServerBeforePrompt, autoModeServerAfterTurn, featureFlags, otherBilledModels: observation.otherBilledModels, error, pre: pre.map((p) => `${p.tool}:${p.rewrote ? "rewrote" : "-"}`), post: post.map((p) => p.tool), denied: observation.permissionDenied.length, mcpRan: observation.mcpServerRan, denialTextSeen: observation.denialTextSeen, totals, configChanges },
-    null,
-    1,
+  scrub(
+    JSON.stringify(
+      {
+        run: root,
+        promptSent,
+        autoModeServerBeforePrompt,
+        autoModeServerAfterTurn,
+        featureFlags: observation.featureFlags,
+        otherBilledModels: observation.otherBilledModels,
+        error,
+        pre: pre.map((p) => `${p.tool}:${p.rewrote ? "rewrote" : "-"}`),
+        post: post.map((p) => p.tool),
+        denied: observation.permissionDenied.length,
+        mcpRan: observation.mcpServerRan,
+        denialTextSeen: observation.denialTextSeen,
+        totals,
+        realHomeChanges: realHomeChanges.length,
+        pinnedBinaryUnchanged: observation.pinnedBinaryUnchanged,
+      },
+      null,
+      1,
+    ),
   ),
 );
-// node-pty can leave a handle open on Windows after its child exits.
+// The pty host may keep a handle open briefly after its terminal exits.
 process.exit(0);
