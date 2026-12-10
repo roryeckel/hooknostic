@@ -55,6 +55,56 @@ export function directStarts(source) {
   return found;
 }
 
+/**
+ * Every start in `source` by one of `callees`: the call as written, and
+ * whether it starts what a launchHarness call for the checked executable
+ * returned (`const L = launchHarness(executable, ...)`, started as
+ * `L.command, L.args`).
+ */
+export function harnessStarts(source, callees = ["spawn"]) {
+  const launches = new Set(
+    [...source.matchAll(/(?:const|let)\s+(\w+)\s*=\s*launchHarness\(\s*executable\b/g)].map((match) => match[1]),
+  );
+  return [
+    ...source.matchAll(new RegExp(String.raw`\b(?:${callees.join("|")})\(\s*([\w.]+)\s*,\s*([^,]+?)\s*,`, "g")),
+  ].map(([call, command, args]) => {
+    const [binding, field] = command.split(".");
+    return { call: call.trim(), launched: launches.has(binding) && field === "command" && args === `${binding}.args` };
+  });
+}
+
+// Each OpenCode v2 launch site that takes the checked executable and starts
+// it itself: how many harness starts it has. Each one must start the command
+// and arguments launchHarness returned for that executable. A site is pinned
+// by name, so one that stops calling launchHarness fails here rather than
+// dropping out of the scan above.
+const V2_SITES = [
+  [".capture/opencode-v2/nested.mjs", 1],
+  [".capture/opencode-v2/lifecycle.mjs", 1],
+  [".capture/opencode-v2/notification-drive.mjs", 1],
+  [".capture/opencode-v2/drive.mjs", 1],
+];
+
+describe("each OpenCode v2 launch site", () => {
+  it.each(V2_SITES)("%s starts the harness only as launchHarness returned it", (path, count) => {
+    const starts = harnessStarts(readFileSync(join(REPO, path), "utf8"));
+    expect(
+      starts.map(({ call }) => call),
+      "its harness starts",
+    ).toHaveLength(count);
+    for (const { call, launched } of starts) expect(launched, call).toBe(true);
+  });
+
+  it("would catch a site that spawns the binary itself", () => {
+    expect(
+      harnessStarts("const launch = launchHarness(executable, args);\nspawn(launch.command, launch.args, {});"),
+    ).toEqual([{ call: "spawn(launch.command, launch.args,", launched: true }]);
+    expect(harnessStarts('spawn(executable, ["serve"], {});')).toEqual([
+      { call: 'spawn(executable, ["serve"],', launched: false },
+    ]);
+  });
+});
+
 describe("where a checked harness path is started", () => {
   const files = [...sources("scripts"), ...sources(".capture"), ...sources("packages")]
     .filter((path) => !path.endsWith(join("scripts", "harness-launch.mjs")))
