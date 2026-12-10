@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -274,6 +283,60 @@ it("applies a case's own Claude settings after the strip, and unsets what it nam
   expect(env.has("CLAUDE_CODE_SHELL_PREFIX")).toBe(false);
   expect(env.get("CLAUDE_CONFIG_DIR")).not.toBe(inherited.CLAUDE_CONFIG_DIR);
 }, 120_000);
+
+it("asks Copilot for its version in a checked environment and a scratch folder, not the checkout", async () => {
+  // A stand-in Copilot that appends each start: its folder, homes and arguments.
+  const standIn = join(root, "dialect-copilot-bin");
+  mkdirSync(standIn, { recursive: true });
+  writeFileSync(
+    join(standIn, "record-copilot.mjs"),
+    'import { appendFileSync } from "node:fs"; appendFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME ?? null, gitDir: process.env.GIT_DIR ?? null }) + "\\n"); if (process.argv.includes("--version")) process.stdout.write("GitHub Copilot CLI 1.0.123.\\n");\n',
+  );
+  if (process.platform === "win32") {
+    writeFileSync(join(standIn, "copilot.cmd"), '@node "%~dp0\\record-copilot.mjs" %*\r\n');
+  } else {
+    writeFileSync(join(standIn, "copilot"), '#!/bin/sh\nexec node "$(dirname "$0")/record-copilot.mjs" "$@"\n');
+    chmodSync(join(standIn, "copilot"), 0o755);
+  }
+  const record = join(root, "dialect-copilot-starts.jsonl");
+  const temp = join(root, "dialect-copilot-temp");
+  mkdirSync(temp, { recursive: true });
+  const repo = fileURLToPath(new URL("..", import.meta.url));
+  await runProcess(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      fileURLToPath(new URL("../.capture/shell-dialects/drive.mjs", import.meta.url)),
+      "copilot",
+    ],
+    {
+      cwd: repo,
+      timeoutMs: 120_000,
+      env: {
+        ...process.env,
+        PATH: `${standIn}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
+        HKN_ENV_RECORD: record,
+        HKN_CAPTURE_ROOT: join(root, "dialect-copilot-captured"),
+        GIT_DIR: join(root, "account.git"),
+        TEMP: temp,
+        TMP: temp,
+        TMPDIR: temp,
+      },
+    },
+  );
+  // The run stops once discovery finds no tool; the version call is the one under test.
+  const version = readFileSync(record, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find((start) => start.args.includes("--version"));
+  expect(version, "no --version start recorded").toBeDefined();
+  const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
+  const scratch = fold(realpathSync.native(temp));
+  expect(fold(realpathSync.native(version.cwd)).startsWith(scratch), version.cwd).toBe(true);
+  expect(fold(version.home ?? "").startsWith(scratch), version.home).toBe(true);
+  expect(version.gitDir).toBeNull();
+}, 150_000);
 
 it.runIf(process.platform === "win32")(
   "runs the shell-dialect discovery under the configuration it records",

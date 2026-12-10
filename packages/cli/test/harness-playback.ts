@@ -1,4 +1,4 @@
-import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execSync, spawn, type SpawnOptions } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -796,6 +796,44 @@ export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise
   } finally {
     for (const [name, value] of hidden) process.env[name] = value;
   }
+}
+
+/**
+ * Runs `probe` while this process has a helper's checked environment
+ * (helperProcessEnv, with its homes in `scratch`) and `scratch` as its working
+ * folder, then restores both. Product code that starts a harness with this
+ * process's own environment and folder, such as an adapter's detect(), which
+ * the lane's version pin shares with `hooknostic doctor`, so starts it under
+ * the same isolation as everything else. Nothing else in this process may run
+ * meanwhile: the probe owns this process's environment and folder.
+ */
+export async function withCheckedHarnessProcess<T>(scratch: string, probe: () => Promise<T>): Promise<T> {
+  assertScratchFolder(scratch, scratch);
+  const checked = helperProcessEnv({ scratch });
+  const saved = Object.entries(process.env);
+  const folder = process.cwd();
+  const replace = (entries: [string, string | undefined][]) => {
+    for (const name of Object.keys(process.env)) delete process.env[name];
+    for (const [name, value] of entries) if (value !== undefined) process.env[name] = value;
+  };
+  replace(Object.entries(checked));
+  process.chdir(scratch);
+  try {
+    return await probe();
+  } finally {
+    process.chdir(folder);
+    replace(saved);
+  }
+}
+
+/**
+ * A lane's `git init` in `project`, which must lie inside `scratch`, under a
+ * helper's checked environment: no inherited Git, Node or proxy setting, and
+ * Git's global and XDG configuration in scratch.
+ */
+export function initScratchRepository(project: string, scratch: string): void {
+  assertScratchFolder(project, scratch);
+  execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch }), stdio: "ignore" });
 }
 
 /**

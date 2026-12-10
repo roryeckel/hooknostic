@@ -59,21 +59,11 @@ describe("the Copilot capture runners", () => {
       // Nor this process's whole environment handed over as is, or as a fallback.
       expect(source, file).not.toMatch(/env:\s*process\.env\s*[,}]|:\s*process\.env\s*\)/);
       // Git setup and the binary lookup's npm run as helpers, under a checked
-      // environment (isolation.mjs runHelper); the surrogate driver's one raw
-      // Git call is on its Claude Code branch.
-      const helpers = source.match(/exec(?:File)?Sync\("(?:git|npm)"/g) ?? [];
-      expect(helpers, file).toHaveLength(file === ".capture/reply-surrogates/drive.mjs" ? 1 : 0);
-      // No raw --version: it too runs under a session's isolation. The surrogate
-      // driver's one raw call is on its Claude Code branch, which starts no Copilot.
-      const raw = source.match(/execFileSync\(BIN, \["--version"\]/g) ?? [];
-      if (file === ".capture/reply-surrogates/drive.mjs") {
-        expect(raw, file).toHaveLength(1);
-        expect(source, file).toMatch(
-          /HARNESS === "copilot" \? copilotVersion\(BIN, SCRATCH\) : execFileSync\(BIN, \["--version"\]/,
-        );
-      } else {
-        expect(raw, file).toEqual([]);
-      }
+      // environment (isolation.mjs runHelper), on every harness branch.
+      expect(source.match(/exec(?:File)?Sync\("(?:git|npm)"/g) ?? [], file).toEqual([]);
+      // No raw --version either: Copilot's runs under a session's isolation,
+      // and the surrogate driver's Claude branch's as a helper in scratch.
+      expect(source.match(/execFileSync\(BIN, \["--version"\]/g) ?? [], file).toEqual([]);
     },
   );
 });

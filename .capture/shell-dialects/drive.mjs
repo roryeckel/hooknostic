@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
+const { describeTools, helperProcessEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, withoutCredentials, writeOpencodeConfig } =
   await import("../../scripts/drive-capture-session.mjs");
@@ -59,11 +59,14 @@ if (configured && process.platform === "darwin") throw new Error("The host-confi
 if (configured && harness === "codex" && process.platform !== "linux") throw new Error("The Codex host-configuration comparison is established on Linux only");
 if (configured && harness === "copilot") throw new Error("The Copilot host-configuration comparison is not implemented; use the default capture");
 const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINARY : harness.startsWith("opencode") ? "opencode" : harness;
-// Copilot's version under a session's isolation (.capture/copilot/isolation.mjs).
+// The version, in a scratch folder of its own under a checked environment:
+// Copilot's session isolation (.capture/copilot/isolation.mjs), and a helper's
+// for the others (helperProcessEnv). Never in the checkout.
+const versionScratch = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"));
 const copilotIsolation = harness === "copilot" ? await import("../copilot/isolation.mjs") : undefined;
 const versionResult = await runProcess(versionCommand, ["--version"], {
-  cwd: repo,
-  env: copilotIsolation ? copilotIsolation.copilotCaptureEnv({ scratch: mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-")) }) : withoutCredentials(),
+  cwd: versionScratch,
+  env: copilotIsolation ? copilotIsolation.copilotCaptureEnv({ scratch: versionScratch }) : helperProcessEnv({ scratch: versionScratch }),
   timeoutMs: 30000,
 });
 if (versionResult.code !== 0) throw new Error("Version detection failed");

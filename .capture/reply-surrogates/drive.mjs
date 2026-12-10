@@ -11,7 +11,6 @@
 //   node .capture/reply-surrogates/drive.mjs --harness claude|copilot --bin <exe>
 //
 // Writes captured/<harness>/<version>/<case>/ (git-ignored) and results-<harness>-<version>.json beside this script.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -47,11 +46,14 @@ if (argv.includes("--scratch") && !option("--scratch")) {
 }
 const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
-// Copilot's version under a session's isolation (isolation.mjs).
+// The version in a scratch folder of its own: Copilot's under a session's
+// isolation, Claude's under a helper's checked environment (isolation.mjs).
+function claudeVersion() {
+  const scratch = mkdtempSync(join(SCRATCH, "hkn-surrogate-version-"));
+  return runHelper(BIN, ["--version"], { scratch, cwd: scratch, encoding: "utf8" });
+}
 const VERSION =
-  /\d+\.\d+\.\d+/.exec(
-    HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : execFileSync(BIN, ["--version"], { encoding: "utf8" }),
-  )?.[0] ?? "unknown";
+  /\d+\.\d+\.\d+/.exec(HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : claudeVersion())?.[0] ?? "unknown";
 const OUT = join(HERE, "captured", HARNESS, VERSION);
 const MARKER = "hkn-surrogate-marker.txt";
 const HIGH = "\ud83d";
@@ -117,9 +119,8 @@ for (const c of CASES) {
   const home = join(root, "home");
   mkdirSync(project);
   mkdirSync(home);
-  // A Copilot case's Git setup under a helper's checked environment.
-  if (HARNESS === "copilot") runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
-  else execFileSync("git", ["init", "-q"], { cwd: project });
+  // Every case's Git setup under a helper's checked environment.
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
   const probe = join(root, "probe.mjs");
   writeFileSync(probe, probeSource(c.reply), "utf8");
   if (HARNESS === "claude") {

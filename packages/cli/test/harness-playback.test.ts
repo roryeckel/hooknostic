@@ -25,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { applyCodex, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
-import { copilotCapabilityProfiles } from "@hooknostic/adapter-copilot";
+import { copilotAdapter, copilotCapabilityProfiles } from "@hooknostic/adapter-copilot";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
@@ -59,6 +59,7 @@ import {
   helperProcessEnv,
   hookProcessRecorderEnv,
   hookProcessReport,
+  initScratchRepository,
   openCodeShellDialectExpectation,
   openCodeV1PlaybackEnv,
   openCodeV2PlaybackEnv,
@@ -77,6 +78,7 @@ import {
   startModelPlayback,
   traceEvents,
   WINDOWS_LANE_USER,
+  withCheckedHarnessProcess,
   withInheritedHarnessSettingsHidden,
   withoutCredentials,
   writeCodexAccountSkillRules,
@@ -100,6 +102,16 @@ const adapter =
         ? undefined
         : defaultAdapterRegistry()[selected];
 const tempDirs: string[] = [];
+
+/**
+ * A harness's `--version`: in `dir` (by default a new scratch folder) under a
+ * helper's checked environment, never this process's folder or environment.
+ */
+function versionProbeOptions(dir?: string): { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number } {
+  const folder = dir ?? mkdtempSync(join(tmpdir(), "hooknostic-version-"));
+  if (dir === undefined) tempDirs.push(folder);
+  return { cwd: folder, env: helperProcessEnv({ scratch: folder }), timeoutMs: 30_000 };
+}
 /** The newer build harness-watch names when it verifies one; unset on the reference lane. */
 const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
 /** The shell calls' dialects from the lifecycle scenario's trace, once it has run. */
@@ -767,7 +779,7 @@ async function runCodexPlaybackDrive(
 ): Promise<void> {
   await runProcess("git", ["init"], {
     cwd: build.artifactDir,
-    env: process.env,
+    env: helperProcessEnv({ scratch: build.artifactDir }),
     timeoutMs: 30_000,
   });
   // Outside the project, so Codex's own state never joins its working tree.
@@ -873,7 +885,7 @@ async function runOpenCodePlayback(
   try {
     await runProcess("git", ["init"], {
       cwd: build.artifactDir,
-      env: process.env,
+      env: helperProcessEnv({ scratch: build.artifactDir }),
       timeoutMs: 30_000,
     });
     await prepareOpenCodePluginDependency(
@@ -1242,7 +1254,7 @@ async function runOpenCodeServePlayback(
   // from the project directory at server start.
   await runProcess("git", ["init"], {
     cwd: build.artifactDir,
-    env: process.env,
+    env: helperProcessEnv({ scratch: build.artifactDir }),
     timeoutMs: 30_000,
   });
   await prepareOpenCodePluginDependency(
@@ -2321,6 +2333,80 @@ process.stdout.write(child.stdout);
     }, 150_000);
   });
 
+  describe("the lane's own helper starts", () => {
+    // A stand-in first on PATH, recording where and with which homes it started.
+    const RECORD = `const { appendFileSync } = require("node:fs");
+appendFileSync(process.env.HKN_STANDIN_RECORD, JSON.stringify({ name: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(), home: process.env.HOME ?? null, userProfile: process.env.USERPROFILE ?? null, gitDir: process.env.GIT_DIR ?? null, gitNoSystem: process.env.GIT_CONFIG_NOSYSTEM ?? null }) + "\\n");
+if (process.argv[2] === "copilot") process.stdout.write("GitHub Copilot CLI 1.0.123.\\n");
+`;
+    const standIn = (names: string[]) => {
+      const bin = mkdtempSync(join(home("stand-in"), "bin-"));
+      writeFileSync(join(bin, "record.cjs"), RECORD);
+      for (const name of names) {
+        if (process.platform === "win32") {
+          writeFileSync(join(bin, `${name}.cmd`), `@node "%~dp0\\record.cjs" ${name} %*\r\n`);
+        } else {
+          writeFileSync(join(bin, name), `#!/bin/sh\nexec node "$(dirname "$0")/record.cjs" ${name} "$@"\n`, {
+            mode: 0o755,
+          });
+        }
+      }
+      const record = join(bin, "starts.jsonl");
+      vi.stubEnv("PATH", `${bin}${process.platform === "win32" ? ";" : ":"}${process.env["PATH"] ?? ""}`);
+      vi.stubEnv("HKN_STANDIN_RECORD", record);
+      // An inherited Git setting a helper must not get.
+      vi.stubEnv("GIT_DIR", join(home("stand-in"), "account.git"));
+      return () =>
+        readFileSync(record, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as Record<string, string | null>);
+    };
+    const inside = (path: string | null | undefined, scratch: string) =>
+      path !== null &&
+      path !== undefined &&
+      canonicalLocation(path).toLowerCase().startsWith(canonicalLocation(scratch).toLowerCase());
+    beforeAll(() => mkdirSync(home("stand-in"), { recursive: true }));
+
+    it("pins the version through doctor's detect() in a checked environment and a scratch folder", async () => {
+      const starts = standIn(["copilot"]);
+      try {
+        const scratch = mkdtempSync(join(home("stand-in"), "pin-"));
+        const before = process.cwd();
+        const detection = await withCheckedHarnessProcess(scratch, () => copilotAdapter().detect!());
+        expect(detection.version).toBe("1.0.123");
+        const [start] = starts();
+        expect(inside(start!["cwd"], scratch), `cwd=${start!["cwd"]}`).toBe(true);
+        expect(inside(start!["home"], scratch), `HOME=${start!["home"]}`).toBe(true);
+        expect(inside(start!["userProfile"], scratch), `USERPROFILE=${start!["userProfile"]}`).toBe(true);
+        expect(start!["gitDir"]).toBeNull();
+        // This process's own environment and folder are back.
+        expect(process.env["GIT_DIR"]).toBe(join(home("stand-in"), "account.git"));
+        expect(process.cwd()).toBe(before);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("runs a lane's git init in a checked environment in its project", () => {
+      const starts = standIn(["git"]);
+      try {
+        const scratch = mkdtempSync(join(home("stand-in"), "repo-"));
+        const project = join(scratch, "project");
+        mkdirSync(project);
+        initScratchRepository(project, scratch);
+        const [start] = starts();
+        expect(start!["args"]).toEqual(["init", "-q"]);
+        expect(inside(start!["cwd"], project), `cwd=${start!["cwd"]}`).toBe(true);
+        expect(inside(start!["home"], scratch), `HOME=${start!["home"]}`).toBe(true);
+        expect(start!["gitDir"]).toBeNull();
+        expect(start!["gitNoSystem"]).toBe("1");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
   it("starts Codex on Windows only as CI's disposable lane account", () => {
     // The account scripts/without-network.ps1 creates and runs the lane as.
     const wrapper = readFileSync(
@@ -3043,8 +3129,10 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   );
 
   it("uses exactly the captured reference harness version", async () => {
-    // detect() is doctor's, and inherits this process's environment.
-    const detection = await withInheritedHarnessSettingsHidden(() => adapter!.detect!());
+    // detect() is doctor's, and inherits this process's environment and folder.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-version-pin-"));
+    tempDirs.push(dir);
+    const detection = await withCheckedHarnessProcess(dir, () => adapter!.detect!());
     expect(detection.installed, detection.detail).toBe(true);
     // harness-watch installs a build newer than referenceVersion and names it
     // here so verification runs against the build under test; unset means
@@ -3491,11 +3579,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // established only from 0.153.2 and the reference version predates it, so
       // this lane has to say what it actually ran against. Reading it also
       // keeps a version literal out of the test.
-      const reported = await runProcess("codex", ["--version"], {
-        cwd: dir,
-        env: withoutCredentials(),
-        timeoutMs: 30_000,
-      });
+      const reported = await runProcess("codex", ["--version"], versionProbeOptions(dir));
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       const target = {
@@ -3561,7 +3645,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
       const server = await startModelPlayback("openai-responses", "rewrite");
       try {
-        await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
+        await runProcess("git", ["init"], {
+          cwd: projectDir,
+          env: helperProcessEnv({ scratch: projectDir }),
+          timeoutMs: 30_000,
+        });
         writeCodexAccountSkillRules({ codexHome, projectDir });
         const result = await runProcess(
           "codex",
@@ -3726,7 +3814,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
       const server = await startModelPlayback("openai-chat", "rewrite");
       try {
-        await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
+        await runProcess("git", ["init"], {
+          cwd: projectDir,
+          env: helperProcessEnv({ scratch: projectDir }),
+          timeoutMs: 30_000,
+        });
         await prepareOpenCodePluginDependency(
           projectDir,
           process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? adapter!.harness.referenceVersion,
@@ -3808,11 +3900,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
       // Plugin mode is established only from 0.153.2 and `referenceVersion`
       // predates it, so the build is targeted at the binary actually under test.
-      const reported = await runProcess("codex", ["--version"], {
-        cwd: dir,
-        env: withoutCredentials(),
-        timeoutMs: 30_000,
-      });
+      const reported = await runProcess("codex", ["--version"], versionProbeOptions(dir));
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       let build: Awaited<ReturnType<typeof buildPlaybackArtifact>>;
@@ -3854,7 +3942,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
       const server = await startModelPlayback("openai-responses", scenario);
       try {
-        await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
+        await runProcess("git", ["init"], {
+          cwd: projectDir,
+          env: helperProcessEnv({ scratch: projectDir }),
+          timeoutMs: 30_000,
+        });
         writeCodexAccountSkillRules({ codexHome, projectDir });
         const result = await runProcess(
           "codex",
@@ -4343,11 +4435,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     { timeout: 240_000 },
     async ([, scenario], context) => {
       const baseline = codeModeReferenceVersion(adapter!) as string;
-      const reported = await runProcess("codex", ["--version"], {
-        cwd: tmpdir(),
-        env: withoutCredentials(),
-        timeoutMs: 30_000,
-      });
+      const reported = await runProcess("codex", ["--version"], versionProbeOptions());
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline)) {
@@ -4415,11 +4503,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     "blocks a call whose hook process fails under onHookError block",
     { timeout: 240_000 },
     async () => {
-      const reported = await runProcess(adapter!.id, ["--version"], {
-        cwd: tmpdir(),
-        env: withoutCredentials(),
-        timeoutMs: 30_000,
-      });
+      const reported = await runProcess(adapter!.id, ["--version"], versionProbeOptions());
       const installed = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installed, reported.stdout + reported.stderr).toBeTypeOf("string");
       const marker = (dir: string, name: string) => readFile(join(dir, name), "utf8").catch(() => null);
@@ -4504,11 +4588,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             record.method === "captured" && record.artifact === "fixtures/claude/2.1/pre-tool-monitor.input.json",
         )?.version;
       expect(baseline, "the Monitor capture record").toBeTypeOf("string");
-      const reported = await runProcess("claude", ["--version"], {
-        cwd: tmpdir(),
-        env: withoutCredentials(),
-        timeoutMs: 30_000,
-      });
+      const reported = await runProcess("claude", ["--version"], versionProbeOptions());
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline!)) {
@@ -4643,7 +4723,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         hooks: { userPromptSubmitted: [{ type: "command", exec: process.execPath, args: [second], timeoutSec: 30 }] },
       }),
     );
-    execSync("git init -q", { cwd: project });
+    initScratchRepository(project, dir);
     let recordedRequests: readonly unknown[] = [];
     await runInstalledHarness(build, "rewrite", {
       harnessCwd: project,
@@ -4709,7 +4789,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
           'import { writeFileSync } from "node:fs";\nwriteFileSync("claude-sibling-ran.txt", "ran");\n',
         );
         await writeFile(join(project, ".claude/settings.json"), JSON.stringify({ hooks }, null, 2));
-        execSync("git init -q", { cwd: project });
+        initScratchRepository(project, dir);
         let contents: string[] = [];
         await runInstalledHarness(build, "rewrite", {
           harnessCwd: project,
@@ -5792,7 +5872,7 @@ scenarioDrive(
     );
     const terminal = createClaudePtyScreen();
     try {
-      await runProcess("git", ["init"], { cwd: dir, env: process.env, timeoutMs: 30_000 });
+      await runProcess("git", ["init"], { cwd: dir, env: helperProcessEnv({ scratch: dir }), timeoutMs: 30_000 });
       // The TUI drive: first-run dialogs (trust + API key), then the prompt,
       // then leave the denial to the hook. Terminal state matters only for
       // diagnostics; the trace is the assertion surface.
@@ -6082,7 +6162,7 @@ scenarioDrive(
     );
     const terminal = createClaudePtyScreen();
     try {
-      await runProcess("git", ["init"], { cwd: dir, env: process.env, timeoutMs: 30_000 });
+      await runProcess("git", ["init"], { cwd: dir, env: helperProcessEnv({ scratch: dir }), timeoutMs: 30_000 });
       const configDir = await prepareClaudePtyConfig(dir);
       const pty = spawnClaudePty(["--plugin-dir", build.artifactDir, "--allowedTools", "Bash"], {
         name: "xterm-256color",

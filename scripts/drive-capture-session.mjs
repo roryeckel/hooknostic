@@ -58,6 +58,7 @@ const {
   codexPlaybackEnv,
   codexWindowsAccountRefusal,
   copilotPlaybackEnv,
+  helperProcessEnv,
   openCodeV1HomeEnv,
   prepareClaudeConfigDir,
   prepareOpenCodePluginDependency,
@@ -413,7 +414,7 @@ export async function driveCodex(
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
   // playback lane (harness-playback.test.ts:296).
-  await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
+  await runProcess("git", ["init"], { cwd: scratch, env: helperProcessEnv({ scratch }), timeoutMs: 30_000 });
   const home = driveHome("codex");
   const codexHomeDir = codexHome ?? join(home, "codex-home");
   // Its own CODEX_HOME and home: without CODEX_HOME, Codex reads the account's
@@ -481,7 +482,7 @@ export async function driveCodex(
 export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
   // The PWD-precedence trap: OpenCode trusts inherited PWD over the spawn cwd,
   // so plugins/config resolve against the scratch dir only if PWD says so.
-  await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
+  await runProcess("git", ["init"], { cwd: scratch, env: helperProcessEnv({ scratch }), timeoutMs: 30_000 });
   return runProcess(
     "opencode",
     ["run", prompt, "--model", `drift/${modelLabel}`, "--print-logs", "--log-level", "DEBUG"],
