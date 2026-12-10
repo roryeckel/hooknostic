@@ -241,3 +241,42 @@ PreCompact on both harnesses, and the guarantee holds for Codex PreCompact
 whichever side of the process boundary fails. A manual `/compact`, and the builds
 between 0.173.0 and 0.175.0, were not driven. Builds before 0.173.0 ignore the
 key, as point 4 says. The Codex trust consequence now covers four entries.
+
+## Amendment — 2026-12-10: a Claude package's SessionEnd budget warns HN111
+
+The 2026-12-09 note under Consequences found that a plugin's own `timeout`
+does not raise Claude Code's shared SessionEnd budget, 1.5 s by default per the
+hooks reference, so a package-delivered `session.end` hook can be cut off
+(`.capture/claude-hook-outputs`, section 3). Until now only the documentation
+and the `session.end.observe` rationale said so. The build now warns.
+
+1. **HN111 is new, and a warning.** A Claude target with `delivery: "package"`
+   warns when the handler budgets of the `session.end` hooks on its one
+   SessionEnd entry total more than 1,500 ms: each hook's `timeoutMs`, or
+   `runtime.timeoutMs` when it declares none. They are summed because one
+   dispatcher runs them in turn under the one shared budget, and the warning is
+   raised once per target, naming each hook, its budget and the emitted
+   `timeout`. The 60 s cap and the emitted artifacts are unchanged.
+2. **It compares handler budgets, not the emitted `timeout`.** The deadline is
+   handler budgets plus `processAllowanceMs` (point 2 above), which is 5 s by
+   default and plugin-wide. A test on the emitted value would fire for every
+   package `session.end` hook, and only cutting the allowance would silence it,
+   which would shrink every other event's start-up margin. A hook's own
+   `timeoutMs` is what an author can honestly lower, and the dispatcher
+   enforces it. So 1,500 ms or less between them silences the warning.
+3. **The generator decides it** where it emits the entry, and hands it to the
+   build through `AdapterCompileOptions.warn`. The build stamps the target and
+   the `warn` severity, so no `components.*` or `compatibility` setting makes
+   it fatal. A generator's refusal is still a thrown error, reported as HN301.
+4. **Its wording cites only the evidence.** The 1.5 s default and the 60 s
+   ceiling are the reference's figures. The capture's builds come from the
+   profile's `claude-session-end-budget-*` records, which the
+   `session.end.observe` rating now cites (ADR-0043), and the capture shows
+   what it measured: 3 s cut, 1 s and none finished, and the variable and
+   project delivery each letting 3 s finish.
+
+HN106 was considered and not used. It reports an Agent Plugin component that a
+harness treats differently from the specification, only where the projection
+runs, and `components.onDeviation: "error"` makes it fatal. HN103 is the
+runtime's report of a budget it enforced. Project delivery, other harnesses and
+other events never warn.
