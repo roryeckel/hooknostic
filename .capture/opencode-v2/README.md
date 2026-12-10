@@ -965,8 +965,10 @@ Observations:
 
 Consequence: no decoder, shim or capability change. The playback lane keeps
 the legacy peer, whose answer to the probe is now the plain 400 the
-specification prescribes. Its assertions are unchanged: discovery POSTs, then
-one failed `initialize` on `/sse`.
+specification prescribes. This re-probe left its assertions unchanged:
+discovery POSTs, then one failed `initialize` on `/sse`. 2.5.0 later made a
+second attempt, and the assertion now follows each build's record (2.5.0,
+below).
 
 Every hand-written legacy MCP server and peer in the repository now refuses
 the probe as its transport requires
