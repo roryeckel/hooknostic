@@ -7,13 +7,11 @@ import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { withOwnHome } from "../../scripts/own-home.mjs";
-
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, openCodePlaybackHomes, prepareOpenCodePluginDependency, runProcess, startModelPlayback, withoutOpenCodeHostConfig } =
+const { describeTools, openCodeLaunch, playbackLaunch, prepareOpenCodePluginDependency, runLaunched, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
-const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, withoutCredentials, writeOpencodeConfig } =
+const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, writeOpencodeConfig } =
   await import("../../scripts/drive-capture-session.mjs");
 
 const harness = process.argv[2];
@@ -61,15 +59,22 @@ if (configured && process.platform === "darwin") throw new Error("The host-confi
 if (configured && harness === "codex" && process.platform !== "linux") throw new Error("The Codex host-configuration comparison is established on Linux only");
 if (configured && harness === "copilot") throw new Error("The Copilot host-configuration comparison is not implemented; use the default capture");
 const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINARY : harness.startsWith("opencode") ? "opencode" : harness;
-// OpenCode's probe runs without the host's OpenCode variables and in homes of
-// its own: `--version` alone makes OpenCode's folders in the homes it is given.
-const versionHome = harness.startsWith("opencode") ? mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-")) : undefined;
-const versionResult = await runProcess(versionCommand, ["--version"], {
-  cwd: repo,
-  env: versionHome ? { ...withoutOpenCodeHostConfig(withoutCredentials()), ...openCodePlaybackHomes(join(versionHome, "project")) } : withoutCredentials(),
-  timeoutMs: 30000,
-});
-if (versionHome) rmSync(versionHome, { recursive: true, force: true });
+// The version probe runs as the drives do, in a launch of its own and a
+// project folder outside the checkout: `--version` alone makes OpenCode's
+// folders in the homes it is given.
+const versionRoot = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"));
+const versionProject = join(versionRoot, "project");
+mkdirSync(versionProject);
+const harnessState = {
+  claude: { CLAUDE_CONFIG_DIR: "claude-config" },
+  codex: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
+  copilot: { COPILOT_HOME: "copilot-home" },
+};
+const versionLaunch = harness.startsWith("opencode")
+  ? openCodeLaunch(versionProject)
+  : playbackLaunch(versionProject, harness, { own: harnessState[harness] });
+const versionResult = await runLaunched(versionLaunch, versionCommand, ["--version"], { timeoutMs: 30000 });
+rmSync(versionRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 if (versionResult.code !== 0) throw new Error("Version detection failed");
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (!version) throw new Error("No version in binary output");
@@ -148,21 +153,21 @@ async function session(label, script, configuration = {}) {
   }
   // v1 states its shell through hooks the tee plugin does not register; v2's tee already records them.
   if (harness === "opencode-v1") cpSync(join(repo, ".capture/shell-dialects/opencode-v1-report.js"), join(scratch, ".opencode/plugins/hooknostic-shell-report.js"));
-  process.env.CLAUDE_CONFIG_DIR = join(root, "claude-home");
-  process.env.CODEX_HOME = join(root, "codex-home");
-  process.env.XDG_DATA_HOME = join(root, "data");
-  process.env.XDG_CACHE_HOME = join(root, "cache");
-  process.env.XDG_STATE_HOME = join(root, "state");
-  mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
-  mkdirSync(process.env.CODEX_HOME, { recursive: true });
-  if (process.platform === "win32") writeFileSync(join(process.env.CODEX_HOME, "config.toml"), '[windows]\nsandbox = "unelevated"\n');
+  // Prepared state homes, named to the drives, which use no inherited one.
+  const claudeConfig = join(root, "claude-home");
+  const codexHome = join(root, "codex-home");
+  mkdirSync(claudeConfig, { recursive: true });
+  mkdirSync(codexHome, { recursive: true });
+  if (process.platform === "win32") writeFileSync(join(codexHome, "config.toml"), '[windows]\nsandbox = "unelevated"\n');
   if (harness === "opencode-v1") {
     const version = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
     if (!version) throw new Error("HOOKNOSTIC_PLAYBACK_VERSION is required for v1");
     await prepareOpenCodePluginDependency(scratch, version);
   }
-  // The drives copy process.env, so a case's host configuration is applied there
-  // for one session and restored afterwards. `null` unsets a variable.
+  // The drives build their launch from process.env, so a case's host
+  // configuration is applied there for one session and restored afterwards,
+  // and each name it sets is kept through the launch (`keep`), which would
+  // otherwise remove a harness's own (CLAUDE_CODE_SHELL). `null` unsets a variable.
   // Claude Code's own interpreter variables are host configuration as well: a
   // session that does not set one runs without it, whatever this process inherited.
   const unset = harness === "claude"
@@ -173,26 +178,27 @@ async function session(label, script, configuration = {}) {
     if (value === null) delete process.env[name];
     else process.env[name] = value;
   }
+  const keep = overrides.filter(([, value]) => value !== null).map(([name]) => name);
   const host = { SHELL: process.env.SHELL ?? null, pwshOnPath: pwshOnPath() };
   const server = await startModelPlayback(protocols[harness], "rewrite", script);
   let result;
   try {
     // The homes prepared above, named to the drives, which use no inherited one.
-    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { configDir: process.env.CLAUDE_CONFIG_DIR });
-    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { codexHome: process.env.CODEX_HOME });
+    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { configDir: claudeConfig, keep });
+    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { codexHome, keep });
     else if (harness === "copilot") {
       result = await driveCopilot(scratch, {
         baseUrl: server.baseUrl,
         name: "hooknostic-playback",
         key: "playback",
-      }, prompt);
+      }, prompt, { keep });
     } else if (harness === "opencode-v1") {
       writeOpencodeConfig(scratch, server.baseUrl, "local-playback", "hooknostic-playback");
       if (configuration.opencodeShell) {
         const file = join(scratch, "opencode.json");
         writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), shell: configuration.opencodeShell }));
       }
-      result = await driveOpencode(scratch, "hooknostic-playback", prompt);
+      result = await driveOpencode(scratch, "hooknostic-playback", prompt, { keep });
     } else {
       writeFileSync(join(scratch, "opencode.json"), JSON.stringify({
         model: "playback/hooknostic-playback",
@@ -204,17 +210,21 @@ async function session(label, script, configuration = {}) {
           models: { "hooknostic-playback": { name: "Playback", limit: { context: 128000, output: 4096 } } },
         } },
       }));
-      // A home of its own too: the shell the harness starts writes there
+      // A launch of its own (playbackLaunch), with the XDG homes in the root as
+      // before: the shell the harness starts writes in its home too
       // (PowerShell's StartupProfileData-NonInteractive under AppData\Local).
-      const env = { ...withOwnHome(withoutOpenCodeHostConfig(withoutCredentials()), join(root, "home")), PWD: scratch,
-        HKN_CAPTURE_DIR: join(root, "captured"), HKN_PROBE_EFFECT: "observe", HKN_PLAYBACK_KEY: "local-playback",
-        XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data"),
-        XDG_CACHE_HOME: join(root, "cache"), XDG_STATE_HOME: join(root, "state"),
-      };
+      const launch = playbackLaunch(scratch, "opencode", {
+        set: { XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data"),
+          XDG_CACHE_HOME: join(root, "cache"), XDG_STATE_HOME: join(root, "state") },
+        roots: [root],
+        keep,
+      });
       const executable = process.env.HKN_OPENCODE_BINARY;
       if (!executable) throw new Error("HKN_OPENCODE_BINARY is required for v2");
-      result = await runProcess(executable, ["run", "--standalone", "--auto", "--format", "json", prompt],
-        { cwd: scratch, env, timeoutMs: 120000 });
+      result = await runLaunched(launch, executable, ["run", "--standalone", "--auto", "--format", "json", prompt], {
+        timeoutMs: 120000,
+        extra: { PWD: scratch, HKN_CAPTURE_DIR: join(root, "captured"), HKN_PROBE_EFFECT: "observe", HKN_PLAYBACK_KEY: "local-playback" },
+      });
     }
   } finally {
     await server.close();

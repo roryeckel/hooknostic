@@ -91,9 +91,22 @@ const put = (path, text) => {
   writeFileSync(path, text);
 };
 const keep = (path, earlier) => (mode === "stale" ? put(earlier, "{}\\n") : put(path, mode === "empty" ? "" : "{}\\n"));
+// What reached git init: an inherited GIT_DIR or NODE_OPTIONS, and the global config it reads.
+if (name === "git")
+  writeFileSync(
+    join(process.cwd(), "git-env.json"),
+    JSON.stringify({
+      gitDir: process.env.GIT_DIR ?? null,
+      globalConfig: process.env.GIT_CONFIG_GLOBAL ?? null,
+      nodeOptions: process.env.NODE_OPTIONS ?? null,
+    }),
+  );
 // APPDATA: a home no drive names as its harness's own, on any platform.
 if (mode === "outer" && name !== "git" && process.env.APPDATA)
   put(join(process.env.APPDATA, "stand-in-account-state"), "written outside\\n");
+// shell: ok, and the startup cache PowerShell writes when the harness starts it.
+if (mode === "shell" && name !== "git" && process.env.LOCALAPPDATA)
+  put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
 if (name === "opencode") {
   const plugin = await import(pathToFileURL(join(process.cwd(), ".opencode", "plugins", "hooknostic-capture.js")).href);
   const hooks = await plugin.default({ directory: process.cwd() });
@@ -126,6 +139,8 @@ if (name === "opencode") {
     payload = { session_id: id, transcript_path: transcript };
   } else if (name === "codex") {
     homes = { home: process.env.CODEX_HOME };
+    // Codex keeps its state databases in CODEX_SQLITE_HOME when it is set.
+    if (process.env.CODEX_SQLITE_HOME) put(join(process.env.CODEX_SQLITE_HOME, "state.sqlite"), "");
     const day = join(homes.home ?? process.cwd(), "sessions", "2026", "01", "01");
     const transcript = join(day, "rollout-" + id + ".jsonl");
     if (homes.home) keep(transcript, join(day, "rollout-earlier.jsonl"));
@@ -251,6 +266,13 @@ process.exit(result.code ?? 1);
     expect(readdirSync(join(account, "appdata"))).toEqual([]);
   });
 
+  // A shell the harness starts keeps its own startup cache in the home it is
+  // given: that is the launch's, and no state of the harness's.
+  it.each(standIns)("pass a %s drive whose shell kept its startup cache in the launch's AppData", (harness) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell" });
+    expect(result.stderr).not.toContain("wrote outside its own homes");
+  });
+
   it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
     const inherited = tempDir("hooknostic-drift-inherited-");
     const { scratch } = driveStandIn(harness, { [spelling]: inherited });
@@ -261,17 +283,23 @@ process.exit(result.code ?? 1);
 
   // Each harness's own homes, as the drive must set them, and the inherited
   // homes it would otherwise use: by default the user's ~/.claude, ~/.codex,
-  // ~/.copilot and, on Windows, %LOCALAPPDATA%\copilot.
+  // ~/.copilot and, on Windows, %LOCALAPPDATA%\copilot. The drive's launch
+  // keeps them in its case folder beside the scratch project.
   const windows = process.platform === "win32";
+  const caseFolder = (scratch, harness) => join(dirname(scratch), `${basename(scratch)}.homes`, harness);
   it.each([
-    ["claude", ["CLAUDE_CONFIG_DIR"], (scratch) => ({ home: join(scratch, ".claude-config") })],
-    ["codex", ["CODEX_HOME"], (scratch) => ({ home: join(scratch, ".codex-home") })],
+    ["claude", ["CLAUDE_CONFIG_DIR"], (scratch) => ({ home: join(caseFolder(scratch, "claude"), "claude-config") })],
+    [
+      "codex",
+      ["CODEX_HOME", "CODEX_SQLITE_HOME"],
+      (scratch) => ({ home: join(caseFolder(scratch, "codex"), "codex-home") }),
+    ],
     [
       "copilot",
       ["COPILOT_HOME", ...(windows ? ["LOCALAPPDATA"] : [])],
       (scratch) => ({
-        home: join(scratch, ".copilot-home"),
-        ...(windows ? { localAppData: join(scratch, ".localappdata") } : {}),
+        home: join(caseFolder(scratch, "copilot"), "copilot-home"),
+        ...(windows ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
       }),
     ],
   ])("keep %s's account state in the scratch folder, not an inherited home", (harness, names, own) => {
@@ -279,6 +307,18 @@ process.exit(result.code ?? 1);
     const { scratch } = driveStandIn(harness, inherited);
     expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual(own(scratch));
     for (const dir of Object.values(inherited)) expect(readdirSync(dir)).toEqual([]);
+  });
+
+  // `git init` runs in the drive's launch: no inherited git or Node setting
+  // redirects it, and its global config is the launch's own, not the account's.
+  it.each(["codex", "opencode"])("run %s's git init in the drive's launch", (harness) => {
+    const inherited = tempDir("hooknostic-drift-git-dir-");
+    const { scratch } = driveStandIn(harness, { GIT_DIR: inherited, NODE_OPTIONS: "--no-deprecation" });
+    const seen = JSON.parse(readFileSync(join(scratch, "git-env.json"), "utf8"));
+    expect(seen.gitDir).toBeNull();
+    expect(seen.nodeOptions).toBeNull();
+    expect(seen.globalConfig).toBe(join(caseFolder(scratch, harness), "gitconfig"));
+    expect(readdirSync(inherited)).toEqual([]);
   });
 
   it("give OpenCode none of the host's OpenCode variables, and homes of its own beside the scratch project", () => {
@@ -296,7 +336,7 @@ process.exit(result.code ?? 1);
     // work tree into its data home.
     expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual({
       opencode: [],
-      data: join(dirname(scratch), `${basename(scratch)}.opencode-home`, "data"),
+      data: join(dirname(scratch), `${basename(scratch)}.homes`, "opencode", "xdg", "data"),
     });
   });
 });
