@@ -243,6 +243,13 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "The 1.18.18 session-start notice probe repeated on the latest 1.x with the same results: the TUI-only toast at session.created is shown and is invisible to the model, it is inert under run, appendPrompt text reaches the model with the next submission, and noReply reaches the model.",
         },
         {
+          version: "1.18.18",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/harness-playback.test.ts",
+          what: "Windows loopback playback, isolated state: a tool.execute.before hook answered the shell call with replaceInput(null), built with onHookError block. Before the shim refused such a rewrite it assigned output.args = null, and the original command still ran, unreported: OpenCode ignored the reassigned args. Refused at dispatch as HN401, the call was blocked and the command did not run.",
+        },
+        {
           version: "1.15.11",
           date: "2026-12-08",
           method: "type-derived",
@@ -345,7 +352,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
       // No ask-from-hook mechanism → requestApproval unsupported.
       "tool.before.input.replace": {
         level: "exact",
-        rationale: "mutating output.args in tool.execute.before rewrites the tool input.",
+        rationale:
+          "mutating output.args in tool.execute.before rewrites the tool input. OpenCode ignores a reassigned output.args (1.18.18), so the replacement is written into it in place, and only a plain object replacing plain-object args can be: null, a string, a number or an array, or any replacement for args that are not a plain object, is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on with the last input accepted; under block it is blocked. A write that cannot complete (args that take no new keys, have a key that cannot be removed, or were replaced in output.args by a hook) is checked before anything changes and reported as an internal error, with the args left whole.",
       },
       // No model-visible context channel on tool events → context.add unsupported.
 

@@ -2,7 +2,12 @@ import type { InvocationContext } from "@hooknostic/core";
 import type { HookEvent } from "@hooknostic/sdk";
 
 import { dialectOfStatedShell } from "../shell-statement.js";
+import { clone } from "../validate.js";
 import { classifyOpenCodeV2Tool } from "./toolmap.js";
+
+// Taken when the shim loads, as the write's built-ins are (validate.ts, I2 and I4): a
+// hook that replaces one later cannot change how a tool input is decoded.
+const { isArray } = Array;
 
 export interface OpenCodeV2NativeEvent {
   hook: string;
@@ -44,6 +49,12 @@ export interface OpenCodeV2Enrichment {
    * reached this plugin instance.
    */
   subagent?: OpenCodeV2Child;
+  /**
+   * An execute.before's `input`, as the shim read it: the one read of the
+   * slot, so the canonical input is a copy of the very object a rewrite is
+   * written into. Without it the decoder reads the slot itself.
+   */
+  toolInput?: { value: unknown };
 }
 
 export interface OpenCodeV2Child {
@@ -57,7 +68,7 @@ export interface OpenCodeV2Execution {
 }
 export class OpenCodeV2DecodeError extends Error {}
 export const record = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value !== null && typeof value === "object" && !isArray(value) ? (value as Record<string, unknown>) : {};
 
 /**
  * The finished execution's turn fields. Text segments are joined in ordinal
@@ -110,9 +121,10 @@ export function decodeOpenCodeV2(
   if (native.hook === "execute.before" || native.hook === "execute.after") {
     if (typeof event.tool !== "string") throw new OpenCodeV2DecodeError("v2 tool event has no tool name");
     const shellDialect = dialectOfStatedShell(enrichment.shell);
+    const pinned = native.hook === "execute.before" ? enrichment.toolInput : undefined;
     const tool = classifyOpenCodeV2Tool(
       event.tool,
-      structuredClone(event.input),
+      clone(pinned !== undefined ? pinned.value : event.input),
       shellDialect !== undefined ? { shellDialect } : undefined,
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
@@ -121,7 +133,7 @@ export function decodeOpenCodeV2(
       return { ...base, event: "tool.error", tool, error: typeof message === "string" ? { message } : {} };
     }
     if (event.status !== "completed") throw new OpenCodeV2DecodeError("unknown v2 tool status");
-    return { ...base, event: "tool.after", tool, output: structuredClone(record(event.result).content) };
+    return { ...base, event: "tool.after", tool, output: clone(record(event.result).content) };
   }
   if (native.hook === "prompt")
     return {

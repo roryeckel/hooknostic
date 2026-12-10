@@ -1,5 +1,5 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
@@ -9,8 +9,10 @@ import { planOpenCodeApplication } from "./apply.js";
 import { POST_TIMEOUT_MS, withTimeout } from "./bounded-post.js";
 import type { OpenCodeEnrichment, OpenCodeNativeEvent } from "./decode.js";
 import { decodeOpenCode, OpenCodeDecodeError } from "./decode.js";
+import { reportHandlerErrors } from "./diagnostics.js";
 import { dialectOfStatedShell, statedShellV1 } from "./shell-statement.js";
 import { opencodeFileCodec, opencodeShellCodec } from "./toolmap.js";
+import { validateOpenCodeRewrite, writeRewrite } from "./validate.js";
 
 export { setupOpenCodeV2 } from "./v2/shim.js";
 
@@ -194,9 +196,19 @@ export function createHooknosticHooks(
   class HooknosticBlock extends Error {}
 
   const run = async (native: OpenCodeNativeEvent): Promise<void> => {
+    // The args object the host handed a tool call, which is the one it runs
+    // (a reassigned output.args is ignored, verified on 1.18.18). Read once,
+    // before anything else and only for a tool call, and decoded from this
+    // read: hooks see a copy of these very args, a rewrite is checked against
+    // them and written into them, and checking any other effect reads nothing,
+    // whatever a hook has since put in the slot. Args the decoder cannot clone
+    // (a proxy) end the call here, unhooked, before any write.
+    const toolCall = native.hook === "tool.execute.before";
+    const handedArgs = toolCall ? (native.output as Record<string, unknown> | undefined)?.["args"] : undefined;
     const enrichment: OpenCodeEnrichment = {
       ...(await enrich(native)),
       ...(statedShell !== undefined ? { shell: statedShell } : {}),
+      ...(toolCall ? { toolInput: { value: handedArgs } } : {}),
     };
     // Also given to dispatch, which re-derives the view after a rewrite and
     // could not otherwise know a dialect the first input had no view to carry.
@@ -208,6 +220,7 @@ export function createHooknosticHooks(
       if (isInstance(error, OpenCodeDecodeError)) return; // fail-open
       throw error;
     }
+    const output = (native.output ?? {}) as Record<string, unknown>;
     const result = await dispatch(plugin.hooks, event, {
       targetId,
       harness: event.harness,
@@ -219,38 +232,35 @@ export function createHooknosticHooks(
       shellCodec: opencodeShellCodec,
       ...(shellDialect !== undefined ? { shellDialect } : {}),
       fileCodec: opencodeFileCodec,
+      // A rewrite is written into the host's args object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedArgs),
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     const application = planOpenCodeApplication(result);
+    // Reported before anything is applied, as on v2, so a write that then
+    // fails (an internal error) does not hide what the hooks did wrong; and
+    // never throwing, so a failing report cannot drop a block or a rewrite.
+    reportHandlerErrors(result);
 
-    const output = (native.output ?? {}) as Record<string, unknown>;
     if (application.mutations?.args !== undefined) {
       // OpenCode reads the *original* args object after the callback, so the
       // replacement must mutate it in place (verified live on 1.18.18:
-      // reassigning output.args is ignored).
-      const existing = output["args"];
-      const replacement = application.mutations.args;
-      if (
-        existing !== null &&
-        typeof existing === "object" &&
-        replacement !== null &&
-        typeof replacement === "object" &&
-        !Array.isArray(existing)
-      ) {
-        // Snapshot before clearing the live OpenCode args object so a
-        // replacement cannot be erased while the original is updated in place.
+      // reassigning output.args is ignored, and the original call runs).
+      // Anything that would stop the write, a hook having put other args in
+      // the slot or another input on the event included, is an internal error
+      // before anything is changed.
+      writeRewrite(
+        handedArgs,
+        () => output["args"],
+        application.mutations.args,
+        () => (event as { tool?: { input?: unknown } }).tool?.input,
         // A deep copy that keeps every value as the hook wrote it (-0, null
         // prototypes): dispatch's copy is frozen all the way down, and OpenCode
         // may write into the live JavaScript arguments it runs.
-        const replacementSnapshot = copyJsonValue(replacement, { freeze: false }) as Record<string, unknown>;
-        for (const key of Object.keys(existing as Record<string, unknown>)) {
-          delete (existing as Record<string, unknown>)[key];
-        }
-        // Defining data properties avoids inherited setters (notably __proto__).
-        Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
-      } else {
-        output["args"] = copyJsonValue(replacement, { freeze: false });
-      }
+        (value) => copyJsonValue(value, { freeze: false }),
+      );
     }
     if (application.mutations?.output !== undefined) {
       output["output"] = application.mutations.output;
@@ -270,10 +280,6 @@ export function createHooknosticHooks(
       if (Array.isArray(system)) system.push(...application.mutations.system);
       else output["system"] = [...application.mutations.system];
     }
-    // In-process: no stdout of our own, and a stray write corrupts the TUI's
-    // alternate screen mid-turn. console.error is the one channel that does not.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) console.error(diagnostics);
 
     await postPrompts(event, application);
     await showToast(application);
