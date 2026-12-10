@@ -345,6 +345,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "The same /compact probe on the reference build in an interactive pty, with the same placement of plain stdout and no trace of additionalContext. Headless -p /compact answered 'Not enough messages to compact.' after four exchanges, so the cap was not observed here.",
         },
         {
+          id: "claude-session-end-budget-2.1.337",
           version: "2.1.337",
           date: "2026-12-09",
           method: "live-probe",
@@ -352,6 +353,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "A session.end hook built by the CLI, package-delivered with --plugin-dir (generated timeout 20 s), ended headless and by /exit in a pty: doing no work it finished 31 to 40 ms after its process started; 1 s of work finished; 3 s of work was cancelled, its last heartbeat 2.34 s after start, with SessionEnd hook ... failed: Hook cancelled. With CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=8000, and as a project-delivered settings-file hook, 3 s of work finished.",
         },
         {
+          id: "claude-session-end-budget-2.1.238",
           version: "2.1.238",
           date: "2026-12-09",
           method: "live-probe",
@@ -557,6 +559,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
         level: "exact",
         rationale:
           "The event is observed exactly, within Claude Code's SessionEnd time budget: by default 1.5 s shared by every SessionEnd hook, which a settings-file hook's timeout raises for the session up to 60 s (project delivery) and a plugin's does not (package delivery), unless the user sets CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS. A package-delivered generated hook doing no work finished 31 to 213 ms after its process started; one doing 3 s of work was cancelled, its last heartbeat 2.3 to 2.6 s after it started (no 1.5 s cutoff was measured), its timeout of 20 s notwithstanding, and Claude Code reported Hook cancelled (2.1.238 and 2.1.337, headless and on /exit).",
+        evidence: [{ record: "claude-session-end-budget-2.1.337" }, { record: "claude-session-end-budget-2.1.238" }],
       },
 
       "prompt.before.observe": { level: "exact" },

@@ -388,9 +388,27 @@ that is no measured 1.5-second cutoff), and Claude Code reported
 `SessionEnd hook [...] failed: Hook cancelled`.
 A hook that records the event and returns finishes far inside it: tens of
 milliseconds after its process starts
-([capture](../.capture/claude-hook-outputs/README.md)). For slower work at session
-end, deliver the project way, whose settings-file hook carries the generated
-timeout, or have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (milliseconds).
+([capture](../.capture/claude-hook-outputs/README.md)).
+
+The build tells you before Claude Code does. A Claude package target whose
+`session.end` hooks have more than 1,500 ms of budget between them warns HN111,
+once per target: each hook counts its `timeoutMs`, or `runtime.timeoutMs` (5
+seconds by default) when it declares none, and the hooks share the budget, so
+their budgets are added. The warning names the hooks, their budgets and the
+`timeout` the package declares, and three ways out:
+
+- do less work at session end, and lower `timeoutMs` so the hooks' budgets total
+  1,500 ms or less, which silences the warning;
+- deliver the project way, whose settings-file hook carries the generated
+  timeout;
+- have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (milliseconds).
+
+It stays a warning, under every setting. The build report
+(`hooknostic-build.json`) records it; the generated target artifacts are
+byte-identical to a build without it, and the build still exits successfully.
+Project delivery and other harnesses never raise it. A silent build is no
+promise that the work fits: the capture saw 1 second of work finish and 3
+seconds cut, and nothing in between was measured.
 
 ## Fail closed when the hook process itself fails
 
