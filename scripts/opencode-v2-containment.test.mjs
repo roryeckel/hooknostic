@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { OUTPUT_PHASES, runFiles } from "../.capture/opencode-v2/run-files.mjs";
+import { claimable, MANIFEST, OUTPUT_PHASES, outputFiles } from "../.capture/opencode-v2/run-files.mjs";
 import { runProcess } from "../packages/cli/test/harness-playback.js";
 import { writeStandIns } from "./harness-stand-ins.mjs";
 import { standInTemp } from "./stand-in-run.mjs";
@@ -29,9 +29,9 @@ const stand = writeStandIns(join(root, "stand-ins"), recorder, { names: ["openco
 const opencode = join(stand, process.platform === "win32" ? "opencode.cmd" : "opencode");
 
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
-async function runDrive(name, caseRoot) {
+async function runDrive(name, caseRoot, effect = "observe") {
   const record = join(root, `${name}.record`);
-  const result = await runProcess(process.execPath, ["--experimental-strip-types", drive, "observe"], {
+  const result = await runProcess(process.execPath, ["--experimental-strip-types", drive, effect], {
     cwd: REPO,
     timeoutMs: 180_000,
     env: {
@@ -83,7 +83,11 @@ describe("OpenCode v2's drive in a reused case root", () => {
     200_000,
   );
 
-  it("resets every file the drive and its modes write in the root, as run-files.mjs lists them", () => {
+  // This reads the sources for names written as string literals. It cannot
+  // see a computed name (a template literal, a variable): those are the pack
+  // folder, packed-<uuid>, claimed through own() at run time, and are covered
+  // by behaviour below (package mode in a root holding another archive).
+  it("lists every file the drive and its modes write in the root by literal name", () => {
     const folder = join(REPO, ".capture/opencode-v2");
     const sources = [
       "drive.mjs",
@@ -93,8 +97,9 @@ describe("OpenCode v2's drive in a reused case root", () => {
       "oauth-audit.mjs",
       "session-model.mjs",
     ].map((name) => [name, readFileSync(join(folder, name), "utf8")]);
-    const listed = new Set(runFiles().map((file) => file.replaceAll("\\", "/")));
+    const listed = new Set(outputFiles().map((file) => file.replaceAll("\\", "/")));
     const written = new Set();
+    const claimed = new Set();
     const phases = new Set();
     for (const [name, source] of sources) {
       // A file written into the root by name, in place or by append, or as a snapshot.
@@ -103,6 +108,8 @@ describe("OpenCode v2's drive in a reused case root", () => {
       for (const match of source.matchAll(/diagnostics\.snapshot\("([^"]+)"/g)) written.add(match[1]);
       // The permission probe's appends, in the project.
       for (const match of source.matchAll(/appendFileSync\('([^']+)'/g)) written.add(`project/${match[1]}`);
+      // What the run claims as it creates it.
+      for (const match of source.matchAll(/\bown\("([^"]+)"\)/g)) claimed.add(match[1]);
       // Each phase whose output is logged.
       for (const match of source.matchAll(/runCaptureProcess\(\s*"([^"]+)"/g)) phases.add(match[1]);
       for (const match of source.matchAll(/diagnostics\.output\("([^"]+)"/g)) phases.add(match[1]);
@@ -111,37 +118,72 @@ describe("OpenCode v2's drive in a reused case root", () => {
         for (const match of source.matchAll(/^\s+HKN_\w+: join\(root, "([^"]+)"\),/gm)) written.add(match[1]);
     }
     expect([...written].filter((file) => !listed.has(file) && !file.startsWith(".opencode")).sort()).toEqual([]);
+    expect([...claimed].filter((entry) => !claimable(entry)).sort()).toEqual([]);
     expect([...phases].sort()).toEqual([...OUTPUT_PHASES].sort());
+    // Configuration a caller may place is never an output the run resets.
+    expect(listed.has(".npmrc")).toBe(false);
   });
 
-  it("does not carry a reused root's records into a new run, and leaves what a caller placed there", async () => {
-    const caseRoot = join(root, "case-reused");
+  it("leaves what a caller placed in a reused root, its configuration included", async () => {
+    const caseRoot = join(root, "case-placed");
     mkdirSync(join(caseRoot, "captured"), { recursive: true });
-    // An earlier run's records: the tee's, the harness-side sinks', the diagnostics'.
-    const stale = [
-      join("captured", "events.jsonl"),
-      "trace.jsonl",
-      "guard.jsonl",
-      "results.jsonl",
-      "mcp-calls.jsonl",
-      "notifications.jsonl",
-      "phases.jsonl",
-      "failure.json",
-      "native-run.stdout.log",
-    ];
-    for (const file of stale) writeFileSync(join(caseRoot, file), '{"old-run":true}\n');
-    // What a caller placed, which the drive does not own.
-    const placed = { [join("captured", "notes.txt")]: "caller's notes\n", "notes.stdout.log": "caller's log\n" };
+    const placed = {
+      ".npmrc": "registry=https://registry.example.invalid/\n",
+      "aaa-caller.tgz": "a caller's archive\n",
+      [join("captured", "notes.txt")]: "caller's notes\n",
+      "notes.stdout.log": "caller's log\n",
+      "settings.json": '{"caller":true}\n',
+    };
     for (const [file, bytes] of Object.entries(placed)) writeFileSync(join(caseRoot, file), bytes);
-    await runDrive("reused", caseRoot);
-    for (const file of stale) {
-      const path = join(caseRoot, file);
-      const text = existsSync(path) ? readFileSync(path, "utf8") : "";
-      expect.soft(text, file).not.toContain("old-run");
-    }
+    await runDrive("placed", caseRoot);
     for (const [file, bytes] of Object.entries(placed)) {
       expect.soft(existsSync(join(caseRoot, file)), `${file} was removed`).toBe(true);
       if (existsSync(join(caseRoot, file))) expect.soft(readFileSync(join(caseRoot, file), "utf8"), file).toBe(bytes);
     }
   }, 200_000);
+
+  it("removes an earlier run's records, as its manifest names them, and reads none of them", async () => {
+    const caseRoot = join(root, "case-rerun");
+    await runDrive("rerun-first", caseRoot);
+    const manifest = JSON.parse(readFileSync(join(caseRoot, MANIFEST), "utf8"));
+    expect(manifest).toContain("phases.jsonl");
+    // An earlier record the next run must not read: the tee's.
+    mkdirSync(join(caseRoot, "captured"), { recursive: true });
+    await runDrive("rerun-second", caseRoot);
+    const phases = readFileSync(join(caseRoot, "phases.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    // One run's phases only: the second's.
+    expect(phases.filter((entry) => entry.phase === "prepare-project" && entry.status === "started")).toHaveLength(1);
+  }, 400_000);
+
+  it("refuses a file at one of its output names that no run of this drive created, and keeps it", async () => {
+    const caseRoot = join(root, "case-unowned");
+    mkdirSync(caseRoot, { recursive: true });
+    writeFileSync(join(caseRoot, "trace.jsonl"), '{"not":"ours"}\n');
+    const result = await runDrive("unowned", caseRoot);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toMatch(/trace\.jsonl.*no earlier run of this drive/);
+    expect(readFileSync(join(caseRoot, "trace.jsonl"), "utf8")).toBe('{"not":"ours"}\n');
+    expect(result.started, "OpenCode was started").toBe(false);
+  }, 200_000);
+
+  it("packs into a folder of its own and installs that archive, not another in the root", async () => {
+    const caseRoot = join(root, "case-package");
+    mkdirSync(caseRoot, { recursive: true });
+    // Sorts before anything pnpm pack names, so the first *.tgz in the root.
+    writeFileSync(join(caseRoot, "aaa-stale.tgz"), "not a package\n");
+    await runDrive("package", caseRoot, "package");
+    const install = readFileSync(join(caseRoot, "phases.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((entry) => entry.phase === "npm-install");
+    expect(install, "the package was never installed").toBeDefined();
+    const archive = install.args.at(-1);
+    expect(archive).not.toMatch(/aaa-stale/);
+    expect(archive).toMatch(/packed-[0-9a-f-]{36}[\\/][^\\/]+\.tgz$/);
+    expect(readFileSync(join(caseRoot, "aaa-stale.tgz"), "utf8")).toBe("not a package\n");
+  }, 400_000);
 });

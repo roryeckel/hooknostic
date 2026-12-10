@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, copyFile, writeFile, readdir, realpath, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, copyFile, writeFile, readdir, realpath } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,11 +24,11 @@ await mkdir(root, { recursive: true });
 // second name outside it: refused before anything is written, and again
 // before each phase that starts a child (outward-links.mjs, #355's rule).
 assertNoOutwardLinks(root);
-// Then exactly the files a run creates or appends to (run-files.mjs), so an
-// earlier run's records never join this one's. Anything else in the root, such
-// as what a caller placed there, is left as it is.
-const { CAPTURE_DIR, OUTPUT_PHASES, SINKS, runFiles } = await import("./run-files.mjs");
-for (const file of runFiles()) await rm(join(root, file), { force: true });
+// Then what the previous run recorded creating goes, and a file this run would
+// write that no run of this drive created is refused (run-files.mjs). Anything
+// else in the root, such as what a caller placed there, is left as it is.
+const { CAPTURE_DIR, OUTPUT_PHASES, SINKS, startRun } = await import("./run-files.mjs");
+const { own } = startRun(root);
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
 const diagnostics = createPlaybackDiagnostics(root, effect);
@@ -132,7 +133,7 @@ if (
     npmName: "@hooknostic-probe/v2",
   };
   const adapter = resolveTargetAdapter(opencodeAdapter(), target).adapter;
-  const output = effect.startsWith("package") ? join(root, "package-source") : project;
+  const output = effect.startsWith("package") ? own("package-source") : project;
   diagnostics.complete("resolve-adapter");
   let components;
   if (effect === "project-components" || twoServers || (effect === "project-remote" || effect === "project-oauth")) {
@@ -226,20 +227,26 @@ if (
     diagnostics.complete("project-package");
   }
   if (effect.startsWith("package")) {
-    await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", root], { cwd: output, env: process.env });
-    const tarball = (await readdir(root)).find((name) => name.endsWith(".tgz"));
+    // Into a folder this run creates, so the archive is the one it packed,
+    // never another in the root.
+    const packed = own(`packed-${randomUUID()}`);
+    await mkdir(packed);
+    await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", packed], { cwd: output, env: process.env });
+    const archives = (await readdir(packed)).filter((name) => name.endsWith(".tgz"));
+    if (archives.length !== 1) throw new Error(`pnpm pack left ${archives.length} archives in ${packed}, not one`);
+    const tarball = join(packed, archives[0]);
     const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
     if (effect === "package-registry") {
-      registry = await (await import("./registry.mjs")).startRegistry(manifest, await readFile(join(root, tarball)));
+      registry = await (await import("./registry.mjs")).startRegistry(manifest, await readFile(tarball));
       packagePath = `${manifest.name}@${manifest.version}`;
     } else {
-      const installed = join(root, "relocated");
+      const installed = own("relocated");
       await mkdir(installed);
       await writeFile(join(installed, "package.json"), JSON.stringify({ private: true }));
       await runCaptureProcess(
         "npm-install",
         "npm",
-        ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(root, tarball)],
+        ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", tarball],
         { cwd: installed, env: process.env },
       );
       packagePath = join(installed, "node_modules", manifest.name);
@@ -319,7 +326,7 @@ const env = openCodeV2PlaybackEnv({
   XDG_STATE_HOME: join(root, "state"),
 });
 if (registry) {
-  await writeFile(join(root, ".npmrc"), `registry=${registry.baseUrl}/\n`);
+  await writeFile(own(".npmrc"), `registry=${registry.baseUrl}/\n`);
   env.npm_config_registry = registry.baseUrl + "/";
   env.NPM_CONFIG_REGISTRY = registry.baseUrl + "/";
   env.npm_config_userconfig = join(root, ".npmrc");
