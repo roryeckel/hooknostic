@@ -141,23 +141,29 @@ function filesUnder(root) {
 
 /**
  * What a shell the harness starts writes in the home it is given, which is no
- * state of the harness's: Windows PowerShell's and PowerShell's startup cache,
- * `StartupProfileData-NonInteractive` (and `-Interactive`) under
- * LOCALAPPDATA\Microsoft\Windows\PowerShell, measured from OpenCode 1.18.18's
- * shell tool in a shell-dialects drive. The launch keeps it in its own home.
+ * state of the harness's: PowerShell's startup cache,
+ * `StartupProfileData-NonInteractive` (and `-Interactive`), at exactly
+ * `<LOCALAPPDATA>\Microsoft\Windows\PowerShell\` of the launch, measured
+ * from OpenCode 1.18.18's shell tool in a shell-dialects drive. Any other file,
+ * beside it or elsewhere, is still a write the account would have received.
  */
-const SHELL_STATE =
-  /^(?:AppData[\\/])?Local[\\/]Microsoft[\\/]Windows[\\/]PowerShell[\\/]StartupProfileData-(?:Non)?Interactive$/i;
+export function shellStateFiles(launch) {
+  const folder = join(launch.values.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell");
+  return ["StartupProfileData-NonInteractive", "StartupProfileData-Interactive"].map((name) => join(folder, name));
+}
 
 /**
  * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
- * that is somewhere the account would have received it. A folder it only made,
- * such as the empty AppData\Roaming Codex and Copilot make in HOME, holds no
- * state.
+ * that is somewhere the account would have received it, other than the exact
+ * files `allowed` names (shellStateFiles). A folder it only made, such as the
+ * empty AppData\Roaming Codex and Copilot make in HOME, holds no state.
  */
-export function expectNoOuterWrites(harness, folders) {
+export function expectNoOuterWrites(harness, folders, allowed = []) {
+  // Windows paths compare without case; elsewhere a differently spelled name is another file.
+  const key = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+  const exempt = new Set(allowed.map(key));
   for (const folder of [folders].flat()) {
-    const written = filesUnder(folder).filter((file) => !SHELL_STATE.test(file));
+    const written = filesUnder(folder).filter((file) => !exempt.has(key(join(folder, file))));
     if (written.length > 0) {
       throw new Error(`${harness} wrote outside its own homes, into ${folder}: ${written.slice(0, 10).join(", ")}`);
     }
@@ -510,7 +516,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { confi
   // own config directory, and nothing went to the homes it stood in for.
   if (result.code === 0) {
     expectTranscriptsIn("Claude", join(scratch, "captured"), launch.values.CLAUDE_CONFIG_DIR);
-    expectNoOuterWrites("Claude", sentinelFolders(launch));
+    expectNoOuterWrites("Claude", sentinelFolders(launch), shellStateFiles(launch));
   }
   return result;
 }
@@ -626,7 +632,7 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
   // drive's own CODEX_HOME, and nothing went to the homes it stood in for.
   if (result.code === 0) {
     expectTranscriptsIn("Codex", join(scratch, "captured"), launch.values.CODEX_HOME);
-    expectNoOuterWrites("Codex", sentinelFolders(launch));
+    expectNoOuterWrites("Codex", sentinelFolders(launch), shellStateFiles(launch));
   }
   return result;
 }
@@ -651,7 +657,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
       captureSink("opencode", scratch),
       join(launch.values.XDG_DATA_HOME, "opencode", "opencode.db"),
     );
-    expectNoOuterWrites("OpenCode", sentinelFolders(launch));
+    expectNoOuterWrites("OpenCode", sentinelFolders(launch), shellStateFiles(launch));
   }
   return result;
 }
@@ -702,7 +708,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { keep
     const cache = localAppData && join(localAppData, "copilot");
     if (cache && filesUnder(cache).length === 0)
       throw new Error(`Copilot kept no cache in ${cache}, so it used another LOCALAPPDATA`);
-    expectNoOuterWrites("Copilot", sentinelFolders(launch));
+    expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch));
   }
   return result;
 }

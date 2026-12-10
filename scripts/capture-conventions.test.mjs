@@ -109,6 +109,12 @@ if (mode === "outer" && name !== "git" && process.env.APPDATA)
 // shell: ok, and the startup cache PowerShell writes when the harness starts it.
 if (mode === "shell" && name !== "git" && process.env.LOCALAPPDATA)
   put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
+// shell-elsewhere: ok, and the cache's file name somewhere that is not LOCALAPPDATA.
+if (mode === "shell-elsewhere" && name !== "git" && process.env.XDG_CONFIG_HOME)
+  put(join(dirname(process.env.XDG_CONFIG_HOME), "Local", "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
+// shell-beside: ok, and another file beside that cache, which is no shell's.
+if (mode === "shell-beside" && name !== "git" && process.env.LOCALAPPDATA)
+  put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive.account"), "");
 if (name === "opencode") {
   const plugin = await import(pathToFileURL(join(process.cwd(), ".opencode", "plugins", "hooknostic-capture.js")).href);
   const hooks = await plugin.default({ directory: process.cwd() });
@@ -291,6 +297,22 @@ process.exit(result.code ?? 1);
     const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell" });
     expect(result.stderr).not.toContain("wrote outside its own homes");
   });
+
+  // The exemption is that file at that place, not a pattern: another file
+  // beside it is still a write the account would have received.
+  it.each(["claude", "codex"])("fail a %s drive that wrote the cache's file name outside LOCALAPPDATA", (harness) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell-elsewhere" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+  });
+
+  it.each(["claude", "codex", "opencode"])(
+    "fail a %s drive that wrote another file beside the shell's startup cache",
+    (harness) => {
+      const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell-beside" }, { expectFailure: true });
+      expect(result.stderr).toContain("wrote outside its own homes");
+      expect(result.stderr).toContain("StartupProfileData-NonInteractive.account");
+    },
+  );
 
   it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
     const inherited = tempDir("hooknostic-drift-inherited-");
