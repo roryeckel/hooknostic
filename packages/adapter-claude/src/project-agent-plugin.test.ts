@@ -293,9 +293,55 @@ describe("Agent Plugin to Claude projection", () => {
     }
   });
 
+  // On Windows Claude starts a stdio server with one spelling of a name its
+  // own environment and the server's env block both hold, merged as
+  // toUpperCase() merges them, and the uppercase one won every collision
+  // captured (.capture/claude-mcp-env-spelling).
+  it("reports a deviation for each stdio server declaring an env key that is not all-uppercase", async () => {
+    const portable = source();
+    portable.mcp!.mcpServers = {
+      upper: { type: "stdio", command: "node", env: { API_TOKEN: "x", REGION_2: "y" } },
+      mixed: { type: "stdio", command: "node", env: { Api_Token: "x", REGION: "y", http_proxy: "z" } },
+      accented: { type: "stdio", command: "node", env: { TOKEN_é: "x" } },
+      dotless: { type: "stdio", command: "node", env: { TOKEN_ı: "x" } },
+      remote: { type: "streamable-http", url: "https://example.invalid/mcp" },
+    };
+    const plan = await projectAgentPluginToClaude(portable, {
+      target,
+      hookArtifacts: [],
+      support,
+      onUnsupported: "error",
+    });
+
+    expect(plan.issues).toEqual([]);
+    const reported = (name: string, keys: string) => ({
+      id: "mcp-environment-name-case",
+      component: "agent-plugin.mcp.stdio",
+      name,
+      path: `mcp.json#${name}`,
+      reason: expect.stringContaining(`declares env ${keys}, which`),
+    });
+    expect(plan.summary.deviations).toEqual([
+      reported("mixed", 'keys "Api_Token", "http_proxy"'),
+      reported("accented", 'key "TOKEN_é"'),
+      reported("dotless", 'key "TOKEN_ı"'),
+    ]);
+    // Emitted as declared: the spellings are the package's, and Claude's own
+    // PLUGIN_ROOT and PLUGIN_DATA are uppercase, so they are never reported.
+    expect(parsed(plan, ".mcp.json").mcpServers.mixed.env).toEqual({
+      Api_Token: "x",
+      REGION: "y",
+      http_proxy: "z",
+      PLUGIN_ROOT: "${CLAUDE_PLUGIN_ROOT}",
+      PLUGIN_DATA: "${CLAUDE_PLUGIN_DATA}",
+    });
+  });
+
   it("reports no deviation for a range whose profile does not declare it", async () => {
     const portable = source();
-    portable.mcp!.mcpServers = { worker: { type: "stdio", command: "node", args: ["${API_TOKEN}"] } };
+    portable.mcp!.mcpServers = {
+      worker: { type: "stdio", command: "node", args: ["${API_TOKEN}"], env: { Api_Token: "x" } },
+    };
     const undeclared = Object.fromEntries(
       Object.entries(support).map(([component, cell]) => [component, { level: cell.level }]),
     );

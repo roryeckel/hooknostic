@@ -285,8 +285,19 @@ capability is never silently assumed.
 
 A projector is `AgentPluginProjector` from `@hooknostic/agent-plugin`:
 `namespace`, `profiles`, and `project(source, context)` returning
-`{ files, directories?, issues, summary }`. Core stages `files` as the target's
-entire output.
+`{ files, directories?, issues, summary, launcherServers? }`. Core stages
+`files` as the target's entire output.
+
+`launcherServers` is required whenever the projection generates Hooknostic's
+self-resolving MCP launcher: return the exact server list written into the
+launcher's document. Core computes `HN105` (a declared `env` key Node's spawn
+merges with a name the launcher passes, so it never reaches the server on
+Windows) from that list alone, never by reading `files` back, because a package
+may ship authored files with the launcher's names. Project delivery follows the
+same rule: `projectComponents` returns `launcherServers` (`projectMcpLauncher`
+sets it; pass it through), and `projectIntegration`, which places hook
+artifacts and never sees a server, cannot carry the field, so a list returned
+in the wrong place fails to compile rather than being ignored.
 
 - **Emit the harness's format, not the portable one.** A harness that appears to
   read Agent Plugins directly is the trap, not the shortcut: Codex installs a
