@@ -140,9 +140,36 @@ are normalized to stable markers. No account name or credential is recorded.
 ## Runner changes after these observations (2026-12)
 
 The runner's source changed after the observations committed here were
-recorded, and they were not captured again. Claude Code, OpenCode and Codex, version probes included, now run with a
-home of their own (`scripts/own-home.mjs`) rather than the account's
-`HOME`, `USERPROFILE` and AppData folders, and OpenCode without the host's
-`OPENCODE*` variables; `--out <dir>` sends `observations.json` elsewhere.
-The scripted calls are unchanged. A re-capture may differ in values derived
-from the home, which the committed records do not assert.
+recorded, and they were not captured again. Every harness call, version
+probes and `git init` included, now runs in a launch of its own
+(`scripts/isolated-launch.mjs`, the builder the playback lanes and the drift
+driver use), over the same allowlisted environment: a home, application data,
+temp, git global config and XDG folders in the case's folder under the
+scratch root, a working folder there rather than the checkout, Claude's
+`CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME` and `CODEX_SQLITE_HOME` there too,
+and OpenCode's config and cache homes in its project as before. Nothing
+host-specific survives: the launch removes credentials, every harness's and
+host's settings (`OPENCODE*` included), `GIT_*`, `NODE_*`, `XDG_*` and
+proxies, and sets `NODE_V8_COVERAGE` empty and `GIT_CONFIG_NOSYSTEM`.
+`--out <dir>` sends `observations.json` elsewhere. The scripted calls are
+unchanged. A re-capture may differ in values derived from the home, which the
+committed records do not assert.
+
+## `opencode mcp list` hangs with the projected plugin (2026-12, unresolved)
+
+Measured against OpenCode 1.18.18 on Windows 11 through the opt-in runner
+test (`HKN_CAPTURE_MCP_PROBES=1`, `scripts/opencode-capture-runners.test.mjs`),
+which runs both MCP probes, this one and `../mcp-child-path`; each calls
+`opencode mcp list` in a project naming the projected plugin:
+
+- Without the projected plugin in `opencode.json`, `opencode mcp list` in the
+  same launch returned in about 1 s.
+- With it, the call had not returned after more than 100 s and was killed by
+  the runner's timeout; its log had reached configuration load and went no
+  further.
+- One run, at 04:24, completed; every run after it timed out, on this
+  branch's runner and on master's version of the probe alike, so the hang is
+  not this branch's launch.
+
+The hang is recorded, not fixed: the committed observations predate it, and
+the opt-in test stays opt-in until it is understood.

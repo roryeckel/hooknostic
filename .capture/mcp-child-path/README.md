@@ -170,9 +170,22 @@ output in `finally`. The generated `probe/dist/` trees are ignored build output.
 ## Runner changes after these observations (2026-12)
 
 The runner's source changed after the observations committed here were
-recorded, and they were not captured again. Every harness call, version probes included, now runs with a home of its
-own (`scripts/own-home.mjs`), Codex's version probe with a `CODEX_HOME`, and
-OpenCode with its data, state and cache homes beside its project; `--out
-<dir>` sends `environment-observations.json` elsewhere. The MCP child's
-environment is what this capture records, so a re-capture may report a
-different `envKeyCount` where the home-derived names differ.
+recorded, and they were not captured again. Every harness call, version
+probes and `git init` included, now runs in a launch of its own
+(`scripts/isolated-launch.mjs`, the builder the playback lanes and the drift
+driver use), over the same allowlisted environment: a home, application data,
+temp, git global config and XDG folders in the case's folder under the
+scratch root, a working folder there rather than the checkout, Claude's
+`CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME` and `CODEX_SQLITE_HOME` there too,
+and OpenCode's config and cache homes in its project as before. The launch
+removes credentials, every harness's and host's settings, `GIT_*`, `NODE_*`,
+`XDG_*` and proxies, and sets `NODE_V8_COVERAGE` empty and
+`GIT_CONFIG_NOSYSTEM`. `--out <dir>` sends `environment-observations.json`
+elsewhere. The MCP child's environment is what this capture records, so a
+re-capture will report a different `envKeyCount`: the launch adds `TEMP`,
+`TMP`, the XDG folders and its git settings to the allowlisted names.
+
+`opencode mcp list` with the projected plugin hangs on OpenCode 1.18.18 on
+Windows in this probe as in the placeholder probe: measurements in
+`../agent-plugin-mcp-placeholders/README.md`, "`opencode mcp list` hangs with
+the projected plugin". Recorded, not fixed.

@@ -21,7 +21,9 @@ A runner's `--scratch` option names the folder its harness process runs in.
   `opencode-v2/drive.mjs` as its `HKN_CAPTURE_ROOT`. That session runs in
   `<scratch>/project`, and its records go to `<scratch>/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
-  option, Pi runs from the checkout root.
+  option, Pi runs in a new folder in the run's temporary root, never the
+  checkout. It reads `--scratch` as the other Pi runners do (`scratchOption` in
+  `pi/isolated-pi.mjs`).
 - `pi/probe-tool-failures.mjs`, `pi/probe-console-close.mjs`,
   `pi/probe-abort-prevent.mjs`, and `pi/probe-settle-delivery.mjs` run each case
   in a new subdirectory of their own under it, and leave it there. Without
@@ -35,20 +37,25 @@ its own working folder, then passes absolute paths to anything that runs
 somewhere else. A relative path read in the scratch folder, or by a child in
 the checkout, would name a different folder.
 
-A runner that starts OpenCode, a version probe included, also points its data,
-state and cache homes into the scratch folder, not just its config home
-(`openCodePlaybackHomes()` in `packages/cli/test/harness-playback.ts`), because
-OpenCode otherwise keeps each session in the store of the user running it. They
-go beside the project folder, not in it: OpenCode snapshots the project's work
-tree into its data home, and would take in its own state with it. It
-starts OpenCode without the host's `OPENCODE*` variables
-(`withoutOpenCodeHostConfig()`, or `^OPENCODE` in its own strip through
-`scripts/environment-names.mjs`, below), then sets only the ones it means to.
-`scripts/opencode-capture-runners.test.mjs` runs the runners that need no paid
-model that way, as an OpenCode host would start them. The drift driver gives
-Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`) and Copilot (`COPILOT_HOME`,
-and `LOCALAPPDATA` on Windows) homes in the scratch folder too, and fails a
-drive that ran but left no session there.
+The drift driver, the playback lanes, and the runners this convention has
+reached (`pi/run-capture.mjs`, `shell-dialects/drive.mjs`,
+`mcp-child-path/probe.mjs`, `agent-plugin-mcp-placeholders/probe.mjs`,
+`opencode-v2/drive.mjs`, `codex-model-request/`) start every harness, version
+probe and `git init` in a launch built by `scripts/isolated-launch.mjs`
+(`docs/testing.md`, "How a launch is isolated"): its own home, application
+data, temp, git config, XDG and harness state folders, a working folder of its
+own, and none of the inherited credentials, harness or host settings
+(`OPENCODE*` included), `GIT_*`, `NODE_*`, `XDG_*`, proxies or record
+locations. For the driver and the lanes those folders are in
+`<project>.homes/<harness>/`, beside the project, not in it: OpenCode
+snapshots the project's work tree into its data home, and would take in its
+own state with it. OpenCode otherwise keeps each session in the store of the
+user running it, so every OpenCode drive fails unless its own data home holds
+the session. The driver also fails a Claude, Codex or Copilot drive that ran
+but left no session in its own state folder, or that wrote a file into the
+launch's home or XDG folders, which stand in for the account's.
+`scripts/opencode-capture-runners.test.mjs` runs the OpenCode runners that need
+no paid model as an OpenCode host would start them.
 
 The folder matters on Windows. There, `cross-spawn` looks a command up in the
 working folder before `PATH`, and it ignores
@@ -70,8 +77,8 @@ runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
   choices:
   - Most runners whose tee needs a folder set `HKN_CAPTURE_DIR` to one they
     built.
-  - The drift driver clears it (`driveEnvironment()`) for its Claude,
-    Codex, Copilot, and OpenCode v1 sessions, and so do the runners that
+  - The drift driver's launch clears it for its Claude, Codex, Copilot, and
+    OpenCode v1 sessions, and so do the runners that
     reuse its drive functions or its tee templates. Those tees then record
     beside themselves in the scratch folder; Copilot's takes its folder as an
     argument. Clearing leaves a default session's environment exactly as it
@@ -109,7 +116,9 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
 - The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
   so a runner that reuses either one follows the same rule. Its credential
-  list is `CREDENTIAL_NAMES` there.
+  list is `CREDENTIAL_NAMES` there. The driver's own drives no longer use
+  them: they run in a launch (`scripts/isolated-launch.mjs`), which removes
+  credentials by name, shape and selector and much more besides.
 - A child that needs no secret gets `withoutSecrets(env)`: `CREDENTIAL_NAMES`,
   every name `CREDENTIAL_SHAPE` matches (key, token, secret, password,
   credential, `_AUTH`), `CREDENTIAL_SELECTORS` (names that select or locate
@@ -117,6 +126,27 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   `withoutClaudeSession`. Harnesses read credentials under names no list keeps
   up with: pi alone reads some forty. `withoutCredentials()` still removes
   only `CREDENTIAL_NAMES`.
+
+## What a run keeps, and what it leaves behind
+
+Two kinds of folder outlive a run, and only one of them is meant to.
+
+- **Kept on purpose: capture records and an inspected scratch.** A runner's
+  records (`captured*/` beside the runner, or the folder `HKN_CAPTURE_DIR` or
+  `--out` names) are evidence: they stay until someone promotes or deletes
+  them (`pi/run-capture.mjs` refuses to write over an earlier run's; the
+  drift driver empties its own `captured/` in the scratch it prepares). A
+  folder the caller named with `--scratch` is the caller's, so the drift
+  driver leaves it, with its session's homes in `<scratch>.homes` beside it,
+  and the Pi probes leave their case folders in it, for inspection. The drift driver also keeps the temporary scratch it makes
+  without `--scratch` and prints its path: the comparison's inputs are there.
+- **Left behind by accident: a test's scratch.** A test, a lane or a
+  runner's own temporary folder (`hooknostic-*`, `hkn-*` under the system
+  temporary folder) is removed when it ends, the launch's `.homes` folder with
+  it. One that survives is debris from a run that was killed or whose harness
+  still held a file: Windows refuses to remove a folder a process has open,
+  and the cleanup's retries end. It is safe to delete once no test, lane or
+  capture is running; it is no record, and nothing reads it again.
 
 ## Older runners' own folder options
 

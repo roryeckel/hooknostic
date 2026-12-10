@@ -437,10 +437,77 @@ Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The his
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see
 [OpenCode families](opencode-families.md) for its independently verified
-capabilities and limits. The test removes common model credential
-variables from the spawned process and supplies only a dummy credential where
-the harness requires a non-empty value. Model requests are served on
-`127.0.0.1` and never forwarded.
+capabilities and limits. Model requests are served on `127.0.0.1` and never
+forwarded; a harness gets only a dummy credential where it requires a
+non-empty value.
+
+### How a launch is isolated
+
+Every process a lane, the drift driver (`scripts/drive-capture-session.mjs`)
+or a capture runner starts, harness, `--version` probe and `git init` alike,
+runs in a launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
+`packages/cli/test/harness-playback.ts` for the lanes and the driver):
+
+- **Its own folders.** A home (`HOME`, `USERPROFILE`, and on Windows
+  `HOMEDRIVE`, `HOMEPATH`, `APPDATA` and `LOCALAPPDATA` inside it), `TEMP` and
+  `TMP`, git's global config (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM`),
+  the four XDG folders, and the harness's own state folders (`CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `CODEX_SQLITE_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR`)
+  in `<project>.homes/<harness>/`, beside the project. Each is checked to
+  resolve there, links, junctions and short names followed, before anything
+  is created, and a `<project>.homes` that is itself a link is refused.
+  OpenCode keeps its config home in the project; a prepared state folder (a
+  capture's own `CODEX_HOME`) is allowed where the caller made it.
+- **Nothing inherited that steers it.** Credentials by name, shape and
+  selector (`scripts/environment-names.mjs`); every harness's and host's
+  settings (`CLAUDE*`, `CODEX_*`, `OPENCODE*`, `OPENCHAMBER*`, `PI_*`,
+  `COPILOT_*` and the rest), apart from names a launch keeps on purpose such
+  as `CLAUDE_CODE_GIT_BASH_PATH`; `GIT_*`, `NODE_*`, `XDG_*` and proxies; and
+  the record locations `HKN_CAPTURE_DIR`, `HKN_CAPTURE_ROOT` and
+  `HKN_PLAYBACK_ARTIFACT_DIR`, so a run started inside another records in its
+  own folder. All of these go in every spelling a Windows child reads.
+  `NODE_V8_COVERAGE` is set empty, not removed: Node copies its parent's value
+  into a child that lacks the key.
+- **A working folder of its own.** The project or a folder in the case, never
+  the checkout or the folder the test runs from.
+
+The child is refused before it starts if its working folder or any of these
+names is not the launch's.
+
+### What a launch cannot redirect
+
+Some harnesses read the account's profile folder whatever the environment
+says. A run is not refused or skipped for this; the drive prints a line
+beginning `limit:` so its own output records that it ran with one:
+
+- **Codex on Windows** reads `~/.agents/skills` from the real profile folder,
+  whatever `HOME` or `USERPROFILE` names. Every Codex drive on Windows prints
+  the limit.
+- **OpenCode 1.x** reads every `.opencode` folder from the project up to its
+  git worktree's root, and up to the filesystem root for a project that is no
+  git repository, and installs `@opencode-ai/plugin` into each
+  (`ConfigPaths.directories`, read from the 1.18.18 binary; observed on
+  Windows whatever `HOME`, `USERPROFILE` or `OPENCODE_TEST_HOME` said). A
+  project under the profile folder that is not its own git root reaches the
+  account's `~/.opencode`. The drives make their project a git repository
+  first; one that runs without one under the profile prints the limit.
+- **OpenCode 2.x**, from the 2.0.17 binary (read, not run): its config
+  discovery (`ConfigDiscovery.discover`) walks from the session's folder to
+  the filesystem root with no stop, reading `.claude`, `.agents`, `.opencode`
+  and `opencode.json(c)` in each ancestor as project configuration, git
+  repository or not; only the global folders it resolves from its config
+  home and `home` are excluded from that walk. A project under the profile
+  folder therefore reaches the account's `~/.claude`, `~/.agents` and
+  `~/.opencode`, and every v2 drive whose project is there prints the limit.
+  On Windows the system temporary folder is under the profile
+  (`%LOCALAPPDATA%\Temp`), so a local Windows v2 run has this limit unless
+  `HKN_PLAYBACK_ARTIFACT_DIR` names a folder outside the profile. The only
+  setting found is `OPENCODE_DISABLE_PROJECT_CONFIG` (or
+  `OPENCODE_CONFIG_PROJECT_DISABLE`), which 2.0.17 reads into its config's
+  `project` switch; `discover` skips the whole walk when its `project` option
+  is false. Whether that switch reaches `discover` is not established without
+  running it, and either way it would also drop the project's own
+  configuration, which every drive depends on, so the drives do not set it.
 
 The capture runners under `.capture/` that start OpenCode against the loopback
 model have their own check, run the same way for an OpenCode lane. With

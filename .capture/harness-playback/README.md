@@ -69,10 +69,30 @@ For one harness at a time, CI:
    the project; pointing the entry somewhere the package is not loads nothing
    while OpenCode still exits `0`, which is what the mutant check flips.
 
-For OpenCode, the driver also redirects every XDG home: config into the scratch
-project, and data, state and cache into a folder beside it
-(`<project>.opencode-home`), outside the work tree that OpenCode snapshots into
-its data home. It preinstalls the harness-matched
+Every process a drive starts, harness, `--version` probe and `git init` alike,
+runs in a launch of its own (`playbackLaunch`, over
+`scripts/isolated-launch.mjs`; `docs/testing.md`, "How a launch is
+isolated"): its homes, application data, temp, git config, XDG folders and
+harness state folders in `<project>.homes/<harness>/`, beside the project,
+and none of the inherited credentials, harness or host settings, `GIT_*`,
+`NODE_*`, `XDG_*`, proxies or record locations. Claude gets its own
+`CLAUDE_CONFIG_DIR`, Codex its own `CODEX_HOME` and `CODEX_SQLITE_HOME`,
+Copilot its own `COPILOT_HOME` and `LOCALAPPDATA`, and Pi its own agent
+folder, with the project as its home so the skill walk stops there.
+
+What a launch cannot redirect is recorded, not refused: Codex on Windows
+reads `~/.agents/skills` from the real profile folder, OpenCode 1.x reads
+`.opencode` folders above a project that is not its own git root, and
+OpenCode 2.x reads `.claude`, `.agents`, `.opencode` and `opencode.json(c)` in
+every folder above its project, so a project under the profile reaches the
+account's. A drive with such a limit prints a `[playback] limit:` line naming
+it (`profileReadLimit`; the details are in `docs/testing.md`, "What a launch
+cannot redirect").
+
+For OpenCode, the config home is in the scratch project and the data, state
+and cache homes in the launch's folder beside it (`<project>.homes/opencode/`),
+outside the work tree that OpenCode snapshots into its data home. It
+preinstalls the harness-matched
 `@opencode-ai/plugin` dependency in both `.opencode/` and the redirected config
 directory. This is constructed playback bootstrap, not hook-payload evidence,
 and it never writes the user's global OpenCode installation, config or session
@@ -82,10 +102,9 @@ config home, every v1 drive's session went into the store of whoever ran the
 lane, with a session-snapshot repository for each scratch project.
 
 Every OpenCode drive, v1 and v2, and the drift driver's also starts without any
-inherited `OPENCODE*` variable, in any spelling on Windows (the v1 drives and
-the drift driver through `withoutOpenCodeHostConfig`, the v2 drives through
-their own strip; both use `scripts/environment-names.mjs`), then sets only its
-own: `playbackQuiet`'s switches, the serve drive's credential, and a drive's
+inherited `OPENCODE*` variable, in any spelling on Windows (the launch removes
+them with every other harness's settings), then sets only its own:
+`playbackQuiet`'s switches, the serve drive's credential, and a drive's
 deliberate host layer.
 An OpenCode host exports such variables to everything it runs: an OpenChamber
 session's `OPENCODE_CONFIG` names a configuration whose `skills` list OpenCode
