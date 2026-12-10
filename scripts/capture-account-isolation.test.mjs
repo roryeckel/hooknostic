@@ -4,7 +4,16 @@
 // the Codex account-skills control runs under a disposable profile, or not at
 // all where Codex would read the real one.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -141,6 +150,49 @@ process.stdout.write(JSON.stringify(result));
     const git = seen.records.filter((record) => record.command === "git");
     expect(git.map((record) => record.cwd)).toEqual([seen.scratch]);
   });
+});
+
+describe("the transport probes' loopback MCP server", () => {
+  // A stand-in for mcp-transport-runner.mjs: records where and how it started,
+  // then announces a port as the real one does.
+  const STAND_IN = `const { writeFileSync } = require("node:fs");
+writeFileSync(process.argv[2] + ".started.json", JSON.stringify({ cwd: process.cwd(), home: process.env.HOME ?? null }));
+process.stdout.write(JSON.stringify({ port: 1 }) + "\\n");
+setInterval(() => {}, 1000);
+`;
+  const START = `const [probe, logPath, scratch, runner] = process.argv.slice(2);
+const { startRunner } = await import(probe);
+const { child } = await startRunner(logPath, scratch, runner);
+child.kill();
+`;
+
+  it.each([".capture/copilot/transport-probe.mjs", ".capture/copilot/project-transport-probe.mjs"])(
+    "%s starts its server in the case's scratch folder",
+    (probe) => {
+      const folder = realpathSync.native(mkdtempSync(join(root, "transport-")));
+      const scratch = join(folder, "case");
+      const captured = join(folder, "captured");
+      mkdirSync(scratch);
+      mkdirSync(captured);
+      const runner = join(folder, "stand-in-runner.cjs");
+      writeFileSync(runner, STAND_IN);
+      const start = join(folder, "start.mjs");
+      writeFileSync(start, START);
+      const logPath = join(captured, "requests.jsonl");
+      const result = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", start, pathToFileURL(join(ROOT, probe)).href, logPath, scratch, runner],
+        { cwd: folder, encoding: "utf8", timeout: 120_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const started = JSON.parse(readFileSync(`${logPath}.started.json`, "utf8"));
+      const same = (left, right) =>
+        process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+      // In the case's scratch folder: not the runner's, and not the capture-log folder.
+      expect(same(realpathSync.native(started.cwd), scratch), started.cwd).toBe(true);
+      expect(started.home?.toLowerCase().startsWith(scratch.toLowerCase()), started.home).toBe(true);
+    },
+  );
 });
 
 /** The Copilot runners that drive a terminal. */

@@ -42,11 +42,16 @@ function resolveCopilotBinary() {
   return process.platform === "win32" ? "copilot.cmd" : "copilot";
 }
 
-async function startRunner(logPath) {
+/**
+ * Starts the loopback MCP server (`runner`, the real one by default) as a
+ * helper: under a checked environment, in the case's own scratch folder.
+ * `logPath` may lie elsewhere, in the capture folder.
+ */
+export async function startRunner(logPath, scratch, runner = RUNNER) {
   rmSync(logPath, { force: true });
-  // The loopback MCP server, under a helper's checked environment in its run's folder.
-  const child = spawnHelper(process.execPath, [RUNNER, logPath], {
-    scratch: dirname(logPath),
+  const child = spawnHelper(process.execPath, [runner, logPath], {
+    scratch,
+    cwd: scratch,
     stdio: ["ignore", "pipe", "inherit"],
   });
   const port = await new Promise((resolvePort, reject) => {
@@ -79,7 +84,7 @@ async function main() {
     mkdirSync(join(scratch, ".copilot-home"), { recursive: true });
 
     const logPath = join(captured, "requests.jsonl");
-    const { child, port } = await startRunner(logPath);
+    const { child, port } = await startRunner(logPath, scratch);
     try {
       const tee = (label) => ({
         type: "command",
@@ -184,4 +189,5 @@ async function main() {
   }
 }
 
-await main();
+// Only as the entry point, so a test can import startRunner without starting a probe.
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) await main();
