@@ -31,6 +31,12 @@ contracts introduced on master after the original Pi adapter.
   compaction, and a stop-prevention continuation), writing to ignored
   `captured-sessions/<platform>/`. `promote-sessions.mjs` curates them into
   the reference fixture directory. See [pi 1.3.0 recapture](#pi-130-recapture-windows-and-linux-2026-10-19).
+  Its `stop-prevent-*` sessions, run only when named and only with
+  `--scratch <dir>`, drive the generated extension's stop prevention in print
+  mode, over RPC, and in the TUI, and write `stop-prevent-evidence/<version>.json`
+  (`probe-sessions-runner.mjs` holds what the runner decides before starting
+  pi). See
+  [Stop prevention on 0.84.4](#stop-prevention-on-0844-windows-2026-12-09).
 - `probe-session-start-notice.mjs` — model-free probe that tests whether
   `ctx.ui` notices from `session_start` reach the user and the model, across
   print, RPC, and TUI. It writes to ignored `captured-session-start/`. See
@@ -163,6 +169,267 @@ it through `-e`, and `hooknostic-capture.ts` ran through a second `-e` with
 `HKN_PI_PROBE` set to the probe name. Pi received `--approve --no-session -p`
 with the complete prompt as one argument. The tee records and loopback request
 count established the observations above; no model provider was contacted.
+
+## Stop prevention on 0.84.4 (Windows, 2026-12-09)
+
+Question: when a `turn.stop` hook prevents the stop of a run that finished
+normally, does pi 0.84.4 continue the session? Does the hook's reason reach a
+later model request? The original claim ("Captured facts", preventStop
+channel) counted two `agent_start` events from the shell-splitting launcher
+above. The 1.3.0 recapture saw 0.84.4 exit after one request in print mode.
+Neither settled it.
+
+`probe-sessions.mjs` has three sessions for this, run only when named. Each
+builds the generated extension for the detected build, so the shim carries the
+`>=0.84 <1` profile, with Pi playback's hook. It loads as project delivery,
+beside the passive tee. The hook prevents the session's first stop with
+`preventStop("stop prevented once by harness playback")`. The loopback model
+answers every request with text, so the run finishes normally. The prompt,
+`Reply once, then stop.`, reaches pi whole: one argument, one RPC command, or
+typed once.
+
+- `stop-prevent-print`: `--no-session -p "<prompt>"`.
+- `stop-prevent-rpc`: `--mode rpc` and one `prompt` command.
+- `stop-prevent-tui`: the interactive TUI under node-pty (ConPTY). The prompt
+  is typed once `session_start` fires, and the process tree is killed after
+  the watch.
+
+After the first `agent_settled`, the RPC and TUI sessions watch 8 s more. The
+probe searches each model request's body for the reason, and records which
+message roles carry it, the playback trace's `turn.stop` dispatches, and the
+tee's event counts. Each run used a disposable home, agent directory, and
+project, with no inherited `PI_*` variable and with `PI_OFFLINE` and
+`PI_SKIP_VERSION_CHECK` set. The loopback server was its only traffic, and no
+model provider was contacted. The build was the global 0.84.4 install.
+
+Five runs per surface, with the extension built at `d8380edb`, gave the same
+result every time:
+
+| Surface | Model requests | Reason in a later request | `turn.stop` dispatches | Tee events |
+|---|---|---|---|---|
+| print | 1 | no | 1 | 2 `agent_start` and 2 `turn_start`, but 1 `context` and 1 `agent_settled`. The posted `custom` message reached `message_start` and not `message_end`. Stdout was the first reply; exit 0 |
+| rpc | 2 | yes, in the second, as a `user`-role message | 2 | 2 each of `agent_start`, `context`, and `agent_settled`, and 1 `before_agent_start`: 0.84.4 fires none for the continuation. On the RPC stream the continuation's `agent_start` came 0 ms after the first settle |
+| tui | 2 | yes, in the second, as a `user`-role message | 2 | As rpc |
+
+The second `turn.stop` is the continuation's own stop, which the hook lets
+through.
+
+- **Print mode takes the prevention and drops it.** The shim posted the
+  message and pi started its run. pi then printed the first reply and exited
+  before that run's `context` event or model request. The installed
+  `dist/modes/print-mode.js` prints the last assistant message and disposes
+  the runtime once `session.prompt()` resolves (schema-derived).
+- **A second `agent_start` shows no continuation.** Print mode fires one for
+  a run that sends no request. Only a model request carrying the reason
+  tells the outcomes apart.
+- **RPC and the TUI continue.** The continuation's request carried the reason
+  as a user-role message, which is how pi sends a `custom` message.
+- After each TUI run was killed, node-pty's console-list helper printed
+  "AttachConsole failed". The record had already been written.
+
+Consequence: `turn.stop.prevent` on `>=0.84 <1` is rated `approximate` by
+this record (ADR-0043, amended 2026-12-10). The prevention continues the
+session over RPC and in the TUI, and has no effect in print mode. The rating
+also cites the abort-prevent and settle-delivery probes on 0.84.4 ("Prevention
+after an incomplete or stale run", "Settle delivery and held continuations"):
+0.84.4 cannot always say which run a stop ends, and the shim refuses or skips
+the stops it can recognize as incomplete, unattributed or stale. Under the default minimum
+(`emulated`), a hook that requires it fails the build with HN201, and
+`targets.pi.compatibility: { minimum: "approximate" }` accepts the gap. The
+1.x line is unchanged: 1.3.0 completed the continuation in print mode ("pi
+1.3.0 recapture"). Runs that were cancelled or failed were not part of this
+capture. Linux was not run.
+
+The evidence is `stop-prevent-evidence/0.84.4.json`: one redacted record per
+run, the revision the extension was built from, and the extension's digest.
+The profile cites it through `piLegacyStopPreventValidation`
+(`packages/adapter-pi/src/profile.ts`).
+
+The committed runs detected the build with a `pi --version` that ran in the
+checkout with the real home. Before it prints, 0.84.4 reads global settings
+from its agent directory and project settings from its working folder
+(installed `dist/main.js`, schema-derived), so that check read the user's
+live settings. Detection now runs isolated, as the sessions do. Every pi
+start also clears a quarantine folder in the `node_modules` above its own
+install on Windows (installed `dist/utils/windows-self-update.js`,
+schema-derived). The committed runs therefore cleared it in the global
+install's folder. Nothing was there to remove: that `node_modules` was last
+written on 2026-11-26. A run that must leave the global install alone names a scratch
+install, as below. One such run on 2026-12-09 used a scratch 0.84.4 whose
+`dist` matched the global install's file for file. It detected 0.84.4, and
+each surface matched the table above. A canary in the scratch quarantine
+folder was removed, and the global install and the real `~/.pi` were left
+unchanged.
+
+**The committed observation predates the runner's current form.** The five
+runs per surface and the confirming run above were made by the runner at
+`f27cc71c` and earlier. On 2026-12-10, after #334 and #347 merged, the runner
+was brought to `.capture/README.md`'s conventions, and the capture was not
+re-run:
+- pi is started only from a scratch install under `HKN_PI_SCRATCH_ROOT`
+  (`isolated-pi.mjs`), and these sessions require `--scratch <dir>`, taken
+  out of the arguments with its operand before any session is read.
+- Every case, the version check, the git check, and the generated
+  extension's build run in their own folder under it. The runner refuses a
+  home or state location outside it (`probe-sessions-runner.mjs`).
+- Every child, git, taskkill and the bundler's esbuild service included,
+  gets `isolatedPiEnvironment`. Every name the runner sets is set once, in
+  any spelling a Windows child reads, and nothing is inherited from the
+  `PI_*`, `HKN_*`, `HOOKNOSTIC_*` or `GIT_*` families. Every session, not
+  only the stop-prevent ones, now runs with `PI_OFFLINE` and
+  `PI_SKIP_VERSION_CHECK`.
+- `--evidence` writes its record atomically, and never over one.
+- No secret reaches a child: the shared credential names, every
+  credential-shaped name, and an enclosing Claude session's names are
+  removed in every spelling (`withoutSecrets`, `scripts/environment-names.mjs`).
+  pi 0.84.4 reads some forty provider credentials, `ANTHROPIC_OAUTH_TOKEN`,
+  `GEMINI_API_KEY` and `COPILOT_GITHUB_TOKEN` among them (installed
+  `pi-ai/dist/env-api-keys.js`, schema-derived). The scratch-root check's
+  `npm prefix -g` keeps npm's real configuration and loses the same secrets
+  (`isolated-pi.mjs`).
+- Each child starts in its own scratch folder. The `--evidence` source check
+  never reads the checkout's git configuration, which can include files from
+  anywhere (`include.path`, `includeIf`) and name commands git runs
+  (`core.fsmonitor`). It reads HEAD from the ref files, borrows the
+  checkout's objects in a scratch repository (`objects/info/alternates`),
+  builds a scratch index from HEAD, and runs `git status` against the
+  checkout's files (`checkoutState`). git has no system configuration, an
+  empty global one, and no optional locks: porcelain `git diff` rewrote the
+  index after a stat change even with optional locks off. Line endings follow
+  `.gitattributes` alone.
+- esbuild fixes its service's folder when it loads (0.28.2 `lib/main.js`,
+  `defaultWD = process.cwd()`), so the runner loads the bundler from the
+  template's scratch folder.
+- No inherited `NODE_*` name, in any spelling, reaches a Node child (pi, the
+  PTY host, `npm prefix -g`). `NODE_OPTIONS` and `NODE_PATH` load code,
+  `NODE_EXTRA_CA_CERTS` changes trust, `NODE_COMPILE_CACHE` and
+  `NODE_V8_COVERAGE` write outside scratch, and no child needs any of them.
+- Names that select or locate credentials are removed too
+  (`CREDENTIAL_SELECTORS`: AWS profiles, config and credentials files, roles,
+  token files, container and metadata endpoints, gcloud's config directory,
+  and others, from pi's provider table and the AWS and Google chains it
+  ships). The scratch home already hides `~/.aws` and `~/.config/gcloud`.
+  Each session's `APPDATA` and `LOCALAPPDATA` also move into its folder,
+  because on Windows Google's application default credentials live under
+  `%APPDATA%\gcloud`. Instance metadata cannot be hidden by a home, so every
+  session sets `AWS_EC2_METADATA_DISABLED=true` and
+  `METADATA_SERVER_DETECTION=none`. The sessions select only the loopback
+  provider, so these chains are not expected to run.
+- `pi --version` gets the same environment as a session (`piVersion`), in a
+  case folder of its own. `isolated-pi.mjs`'s `isolatedPiVersion`, which other
+  probes use, is unchanged.
+- Proxy variables (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`,
+  `ftp_proxy`, in both spellings on POSIX) and every inherited `XDG_*` name
+  are removed. Each child gets `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_STATE_HOME` and `XDG_CACHE_HOME` in its case folder: git reads
+  `$XDG_CONFIG_HOME/git/ignore`, `attributes` and `config` whatever
+  `GIT_CONFIG_GLOBAL` says.
+- `NODE_V8_COVERAGE` is set empty, not only removed. When a child's
+  environment has no key of exactly that name, Node copies the parent's value
+  back in at spawn (`lib/child_process.js`, `copyProcessEnvToEnv`, in 22.22.2,
+  24.23.0 and 26.0.0). Node writes no coverage for an empty value.
+- The bundler's environment is swapped into the process's real environment
+  for the build, then restored: from Node 24.23.0 a child spawned without
+  `env` gets the process's environment block, which replacing the
+  `process.env` object does not change.
+- `--evidence` requires more than the package sources to equal HEAD
+  (`EVIDENCE_SOURCES`): `packages/cli/test/harness-playback.ts`, which writes
+  the prevention hook and builds the extension, the package manifests,
+  tsconfig files and `pnpm-lock.yaml`, `scripts/*.mjs`, and the runner's own
+  files, tee included. The built `sdk` and `agent-plugin` dist folders, which
+  git does not track, must equal a fresh `tsc -p tsconfig.build.json` of their
+  sources: the same files, and the same bytes for each `.js` one. A loader
+  hook (`load-recorder.mjs`) records every file the run loads, and esbuild's
+  own input list (its metafile, returned by `bundleRuntime` and passed on by
+  `buildPlaybackArtifact`) names every file bundled into the extension. Any
+  of those not covered by the sources, a verified dist folder, `node_modules`
+  or the scratch folder refuses the evidence. On this checkout the build
+  loaded 232 files, and esbuild listed 122 bundle inputs, all covered.
+- "Unknown" never passes as "nothing". A missing, empty or unreadable input
+  list refuses the evidence, and so does a load record that lacks
+  `harness-playback.ts`.
+- Some files shape the extension without being imported or bundled: core's
+  `licenseNoticesPlugin` reads license and notice files and `package.json`
+  manifests with `fs` and embeds their text, and its Zod resolution looks for
+  Plug'n'Play manifests. The workspace license and notice files are evidence
+  sources. A `package.json` between the scratch folder and the checkout, or a
+  Plug'n'Play manifest anywhere above the scratch folder, refuses the
+  evidence (`strayManifests`), because git does not see either one in an
+  ignored folder or outside the checkout.
+- An exit before the runner's own teardown fails the session and records
+  nothing. A TUI whose process exits during the observation fails with its
+  exit code and signal (`observePty`). Neither can an RPC process that exits
+  before the runner closes its stdin. In print mode the exit is the
+  observation, so only the orderly one counts (`printModeExitProblem`):
+  - exit code 0 with no signal;
+  - stdout exactly the reply to the last request the loopback model served:
+    after one request, the first reply (no continuation); after two, the
+    continuation's. Either outcome can be recorded;
+  - a `session_shutdown` recorded by the tee. `AgentSessionRuntime.dispose()`
+    emits it from print mode's `finally` (installed `dist`, schema-derived).
+- The scratch-root check's `npm prefix -g` is shared by every probe that calls
+  `scratchRoot()`, so they all now run it without secrets, credential
+  selectors, or `NODE_*` names, and with `NODE_V8_COVERAGE` empty. npm keeps
+  its own configuration, proxies included. `npm prefix -g` makes no network
+  call, and on Windows it printed the same prefix with and without those
+  names. `scripts/pi-isolated-environment.test.mjs` pins what it removes.
+- The location check resolves real paths (junctions, symlinks, 8.3 names)
+  and refuses a location written with `..`.
+- The TUI's PTY is owned by `pty-host.mjs`, forked into the case folder with
+  the session's environment and no execArgv. Under ConPTY the console host,
+  and on kill node-pty's `conpty_console_list_agent` (forked with
+  `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
+  `lib/windowsPtyAgent.js`), inherit that process's environment and folder,
+  not the runner's. node-pty has no option to choose them.
+- On macOS, node-pty 1.1.0 starts every terminal through its `spawn-helper`,
+  which it publishes without the execute bit. The host checks the helper
+  first (`pty-helper.mjs`) and refuses with its path, its mode and the fix.
+  Any other spawn failure is reported with the command, the working folder,
+  the helper, and whether each exists (`docs/testing.md`, "node-pty on
+  macOS").
+
+The committed record shows its exits were the expected ones:
+- **Print mode:** all five print runs record exit code 0, the first reply
+  printed (`printed: "FIRST_REPLY"`), one model request, one `agent_settled`,
+  and one `session_shutdown`. Those are the three marks of print mode's
+  orderly exit above. A crash after the first settle would have left a
+  non-zero code or a signal, no printed reply, or no `session_shutdown`.
+- **RPC:** all five RPC runs record exit code 0 and one `session_shutdown`.
+  The runner that made them did not establish whether pi exited before or
+  after it closed pi's stdin.
+- **TUI:** the TUI runs record no exit, since the runner kills them. Their
+  observation is positive (a second model request carrying the reason, and a
+  second `agent_settled`), which an early exit cannot produce, only cut short.
+
+The committed runs differed in these ways:
+- They ran the global install, through `pi` on PATH.
+- They ran in temporary folders.
+- Their sessions spread the environment before setting their own names.
+- Their `git` check ran with the inherited environment.
+- Their detection ran with the real home.
+
+Reproduce from the repository root after `pnpm run bundle`, with the build
+under test installed into a scratch prefix under `HKN_PI_SCRATCH_ROOT`,
+outside the checkout and every global prefix (`isolated-pi.mjs`):
+
+```sh
+npm install --prefix <root>/pi-0.84.4 --ignore-scripts @earendil-works/pi-coding-agent@0.84.4
+HKN_PI_SCRATCH_ROOT=<root> HKN_PI_BINARY=<root>/pi-0.84.4/node_modules/.bin/pi \
+  HKN_PI_EXPECTED_VERSION=0.84.4 \
+  node --experimental-strip-types .capture/pi/probe-sessions.mjs --scratch <root>/runs \
+  stop-prevent-print stop-prevent-rpc stop-prevent-tui --runs 5
+```
+
+On Windows, name `pi.cmd`; the probe starts the package's own `bin.pi` entry
+with this Node, never the launcher. This prints one line per run, leaves each
+case's folder under `--scratch`, and writes ignored `captured-sessions/`; the
+committed record is not touched. `--evidence`
+records a build that has no record yet: it writes
+`stop-prevent-evidence/<version>.json`, refuses while that file exists, and
+refuses a working tree whose extension sources differ from HEAD. The
+generated extension carries the profile's rating, and playback builds accept
+`approximate`. A revision that rated the cell `unsupported` would refuse the
+prevention in the shim, and a rerun there would not measure pi.
 
 ## pi 1.3.0 recapture (Windows and Linux, 2026-10-19)
 
@@ -718,7 +985,7 @@ behavior or session artifacts, never by absence of harness errors.
 | `session_before_compact` | rich payload `{preparation, branchEntries, customInstructions?, reason, willRetry, signal}`; result `{cancel: true}` verified to suppress compaction (following event was `session_compact_failed` with `aborted: true`) | captured + verified by effect |
 | `session_compact_failed` | `{reason, errorMessage?, aborted, willRetry, fromExtension}` | captured |
 | `session_shutdown` | `{reason: "quit"\|"reload"\|"new"\|"resume"\|"fork", targetSessionFile?}` | captured |
-| preventStop channel | `pi.sendMessage({...}, {triggerTurn: true})` from `agent_settled` starts another agent turn (2× `agent_start`) — the turn.stop posting equivalent | verified by effect |
+| preventStop channel | `pi.sendMessage({...}, {triggerTurn: true})` from `agent_settled` is the turn.stop posting equivalent. This row first cited two `agent_start` events, which came from the shell-split launcher and show no continuation. With the prompt intact, the continuation's request carried the reason over RPC and in the TUI, and print mode exited first ([Stop prevention on 0.84.4](#stop-prevention-on-0844-windows-2026-12-09)) | verified by effect (2026-12-09) |
 | notify channel | `ctx.ui.notify` is TUI/RPC-only; in print mode (`hasUI: false`) it is a safe no-op (verified: session ran clean, no artifact) | captured + verified by effect |
 | Tool shapes | `bash`/`powershell` `{command, timeout?}` (no cwd key); `read` `{path, offset?, limit?}`; `write` `{path, content}`; `edit` `{path, edits: [{oldText, newText}]}`; `grep` `{pattern, path?, glob?, ignoreCase?, literal?, context?, limit?}`; `find` `{pattern, path?, limit?}`; `ls` `{path?, limit?}` | schema-derived (tools type defs) + captured (bash, powershell, write) |
 | Stale ctx | after compaction reload/session replacement, captured `ctx` is **stale** — using it logs "Extension error … ctx is stale". The shim must never cache ctx across such boundaries | captured (twice) |

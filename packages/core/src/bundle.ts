@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 
 import { build, type Message } from "esbuild";
 
@@ -24,6 +25,13 @@ export interface BundleOptions {
 export interface BundledRuntime extends RuntimeBundle {
   /** Build-time findings about what was bundled, such as an HN109 Zod substitution. */
   diagnostics: Diagnostic[];
+  /**
+   * Every file on disk esbuild read into the bundle, as an absolute path, from
+   * its metafile: the entry's imports, the runtime, node_modules. Modules
+   * without a file (the stdin entry, a plugin's virtual module) are left out.
+   * Undefined when esbuild returned no metafile: unknown, never "nothing".
+   */
+  inputs: string[] | undefined;
 }
 
 /**
@@ -86,7 +94,7 @@ export async function bundleRuntime(options: BundleOptions): Promise<BundledRunt
       contents: options.source,
       resolveDir,
       loader: "ts",
-      sourcefile: "hooknostic-shim-entry.ts",
+      sourcefile: SHIM_ENTRY_SOURCEFILE,
     },
     // Anchor esbuild's own bookkeeping to the project, not to wherever the CLI
     // was invoked. esbuild writes every module's path into a `// <path>` banner
@@ -102,6 +110,8 @@ export async function bundleRuntime(options: BundleOptions): Promise<BundledRunt
     platform: "node",
     target: "node22",
     write: false,
+    // The input list only; it changes no emitted byte.
+    metafile: true,
     outfile: "hooknostic-runtime.mjs",
     minify: false,
     legalComments: "eof",
@@ -124,7 +134,30 @@ export async function bundleRuntime(options: BundleOptions): Promise<BundledRunt
   });
   const code = result.outputFiles[0]?.text;
   if (code === undefined) throw new Error("esbuild produced no runtime bundle output");
-  return { code, diagnostics };
+  return { code, diagnostics, inputs: bundleInputs(result.metafile, resolveDir, SHIM_ENTRY_SOURCEFILE) };
+}
+
+/** The name esbuild gives the generated shim entry, which it reads from stdin. */
+const SHIM_ENTRY_SOURCEFILE = "hooknostic-shim-entry.ts";
+
+/**
+ * The on-disk files of an esbuild metafile's inputs, absolute. Keys are paths
+ * relative to `absWorkingDir`, with forward slashes. Some name no file: the
+ * stdin entry, listed under its `sourcefile` (`stdinName`) or as `<stdin>`, and
+ * a key with a namespace prefix (`ns:path`, two or more letters before the
+ * colon, unlike a drive).
+ */
+export function bundleInputs(
+  metafile: { inputs: Record<string, unknown> } | undefined,
+  workingDir: string,
+  stdinName?: string,
+): string[] | undefined {
+  // No metafile is no list: unknown, which a caller must not read as empty.
+  if (metafile === undefined) return undefined;
+  return Object.keys(metafile.inputs)
+    .filter((key) => key !== "<stdin>" && key !== stdinName && !/^[A-Za-z][\w-]+:/.test(key))
+    .map((key) => resolve(workingDir, key))
+    .sort();
 }
 
 /**
