@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 
 import { outDir, REPO, runnerArgs, runnerLauncher, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
-import { createScreen, SETTLE_MS, sleep, spawnTui, until, walk } from "./pty.mjs";
+import { createScreen, SETTLE_MS, sleep, until, walk } from "./pty.mjs";
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
 
@@ -45,7 +45,7 @@ const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 // and config inside the scratch folder, checked before each launch: binary
 // discovery, --version, each project's git init, the CLI build or sync, the
 // generated runtime's cold-start runs, and Claude Code headless or in its TUI.
-const launch = runnerLauncher(scratch, { spawnPty: spawnTui });
+const launch = runnerLauncher(scratch);
 const binary = launch.binary();
 const version = launch.version(binary);
 

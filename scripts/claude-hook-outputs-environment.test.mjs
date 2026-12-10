@@ -19,6 +19,7 @@ import {
 } from "../.capture/claude-hook-outputs/environment.mjs";
 import { createLauncher } from "../.capture/claude-hook-outputs/launch.mjs";
 import { claudeBinary, claudeVersion, prepareRun } from "../.capture/claude-hook-outputs/run.mjs";
+import { PTY_HOST } from "./pty-process.mjs";
 
 const inherited = {
   Path: "C:\\bin",
@@ -205,12 +206,22 @@ describe("claude-hook-outputs launcher", () => {
       file === "where" || file === "which" ? "C:\\bin\\claude.exe\r\n" : "2.1.337 (Claude Code)\n",
     );
     const run = recorder();
-    const pty = recorder();
+    // The pty host process: a stand-in child with an IPC channel that never answers.
+    const pty = recorder(() => ({
+      pid: 1,
+      connected: true,
+      on() {},
+      once() {},
+      send() {},
+      disconnect() {},
+      unref() {},
+      kill() {},
+    }));
     const launch = createLauncher(scratch, {
       base: { PATH: process.env.PATH ?? "", ANTHROPIC_API_KEY: "sk-real", HOME: tmpdir(), TEMP: tmpdir() },
       execFile: exec.start,
       runProcess: run.start,
-      spawnPty: pty.start,
+      startProcess: pty.start,
     });
     return { scratch, launch, recorders: { exec, run, pty } };
   };
@@ -385,10 +396,50 @@ describe("claude-hook-outputs launcher", () => {
     [
       "Claude Code under a pty",
       "pty",
-      ({ launch }, poisoned) =>
-        launch.spawnPty("claude", [], { env: { ...launch.env, ...(poisoned ? { LOCALAPPDATA: outside } : {}) } }),
+      ({ launch, scratch }, poisoned) =>
+        launch.spawnPty("claude", [], {
+          cwd: join(scratch, "project"),
+          env: { ...launch.env, ...(poisoned ? { LOCALAPPDATA: outside } : {}) },
+        }),
+    ],
+    [
+      "the pty host in a working folder",
+      "pty",
+      ({ launch, scratch }, poisoned) =>
+        launch.spawnPty("claude", [], { cwd: poisoned ? outside : join(scratch, "project"), env: launch.env }),
     ],
   ];
+
+  it("opens a pty only from a host process it starts with the checked environment and a scratch working folder", () => {
+    // Review finding: node-pty's ConPTY kill forks conpty_console_list_agent
+    // with its own process's environment and working folder, so the process
+    // that owns the pty must be the isolated one, not the runner.
+    const context = launcherIn();
+    const project = join(context.scratch, "project");
+    const term = context.launch.spawnPty("C:\\bin\\claude.exe", ["--model", "m"], {
+      cwd: project,
+      cols: 120,
+      rows: 40,
+      env: context.launch.env,
+    });
+    const [call] = context.recorders.pty.calls;
+    expect(call.file).toBe(process.execPath);
+    expect(call.args[0]).toBe(PTY_HOST);
+    expect(JSON.parse(call.args[1])).toMatchObject({
+      file: "C:\\bin\\claude.exe",
+      args: ["--model", "m"],
+      cols: 120,
+      rows: 40,
+    });
+    expect(call.options.env).toBe(context.launch.env);
+    expect(call.options.cwd).toBe(project);
+    expect(call.options.stdio).toContain("ipc");
+    for (const method of ["onData", "onExit", "write", "kill"]) expect(typeof term[method], method).toBe("function");
+    // Without a working folder it is refused: the runner's own would be inherited.
+    expect(() => context.launch.spawnPty("claude", [], { env: context.launch.env })).toThrow(
+      "the pty host needs a working folder",
+    );
+  });
 
   it.each(kinds)("does not start %s with an outside path", (_kind, stub, start) => {
     const context = launcherIn();
@@ -423,7 +474,15 @@ describe("claude-hook-outputs runners start children only through their launcher
       "children started outside the launcher",
     ).toEqual([]);
     expect(source, "imports node:child_process").not.toMatch(/node:child_process/);
+    expect(source, "loads node-pty itself").not.toMatch(/["']node-pty["']/);
     expect(source, "builds its launcher").toMatch(/runnerLauncher\(scratch/);
+  });
+
+  it("pty.mjs opens no pty in the runner's process", () => {
+    // The pty host (scripts/pty-host.mjs) is the only place a pty is opened.
+    const source = code("pty");
+    expect(source).not.toMatch(/["']node-pty["']/);
+    expect(source).not.toMatch(/\bpty\.spawn\s*\(/);
   });
 });
 

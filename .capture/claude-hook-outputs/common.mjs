@@ -29,8 +29,8 @@ export const { describeTools, runProcess, startModelPlayback } = await import(
 /**
  * The launcher every child of a runner starts through (launch.mjs), for the
  * scratch folder runnerArgs named, created if missing: a fresh home inside it,
- * and the playback harness's runProcess for headless Claude Code. A runner
- * that drives the TUI passes `spawnPty` (pty.mjs's spawnTui).
+ * and the playback harness's runProcess for headless Claude Code. Its
+ * spawnPty opens the TUI's pty in a separate host process (scripts/pty-host.mjs).
  */
 export function runnerLauncher(scratch, options = {}) {
   mkdirSync(scratch, { recursive: true });

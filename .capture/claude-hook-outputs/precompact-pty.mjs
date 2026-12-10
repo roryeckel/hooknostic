@@ -16,7 +16,6 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import { outDir, readLabel, redact, REPO, runnerArgs, runnerLauncher, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
-import { spawnTui } from "./pty.mjs";
 
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 const { Terminal } = requireCli("@xterm/headless");
@@ -45,8 +44,9 @@ const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 
 // Every child runs through the launcher, with a home, application data, temp
 // and config inside the scratch folder, checked before each launch: binary
-// discovery, --version, each project's git init, and Claude Code's TUI.
-const launch = runnerLauncher(scratch, { spawnPty: spawnTui });
+// discovery, --version, each project's git init, and Claude Code's TUI, whose
+// pty a separate host process owns (launch.spawnPty).
+const launch = runnerLauncher(scratch);
 const binary = launch.binary();
 const version = launch.version(binary);
 
@@ -135,7 +135,7 @@ for (const variant of variants) {
   const screen = createScreen();
   const argv = ["--model", "hooknostic-playback"];
   const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: launch.claudeEnv(server.baseUrl, r.configDir) };
-  // spawnTui: the same .cmd handling and terminal this runner used inline.
+  // The same terminal and .cmd handling this runner used inline, now in the pty host.
   const term = launch.spawnPty(binary, argv, options);
   term.onData((data) => void screen.write(data));
   const custom = spec.custom?.(nonce);

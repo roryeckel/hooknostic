@@ -145,6 +145,20 @@ function inside(value, name, scratch, fold) {
 }
 
 /**
+ * Throws unless `path`, described as `label`, is strictly inside `scratch`
+ * on disk (realLocation; case ignored on Windows), such as a child's working
+ * folder.
+ *
+ * @param {string} path
+ * @param {string} label
+ * @param {string} scratch
+ * @param {{ platform?: string }} [options]
+ */
+export function assertPathInside(path, label, scratch, { platform = process.platform } = {}) {
+  inside(path, label, scratch, platform === "win32" ? (text) => text.toLowerCase() : (text) => text);
+}
+
+/**
  * Throws unless every one of `names` is set in `env` to a folder inside
  * `scratch`, as a child reads it (on Windows any spelling, compared ignoring
  * case).

@@ -66,9 +66,26 @@ launcher gives them a fresh home inside the scratch folder (`isolatedHome`):
 `LOCALAPPDATA`, `TEMP`, `TMP`, `TMPDIR` and `CLAUDE_CONFIG_DIR` (each Claude Code
 run then gets its own config dir, seeded by `prepareRun`). Before each launch
 it checks the environment that child would get (`assertIsolatedEnvironment`):
-a path outside the scratch folder stops the launch, and nothing starts. A test
+a path outside the scratch folder stops the launch, and nothing starts. Paths
+are compared where they are on disk, so a junction or symlink inside the
+scratch folder that leads out of it counts as outside (`realLocation`). A test
 holds each runner to starting children only through its launcher
 (`scripts/claude-hook-outputs-environment.test.mjs`).
+
+**The TUI's pty.** node-pty does work of its own in the process that owns a
+terminal: on Windows, killing a ConPTY terminal (node-pty 1.1.0,
+`windowsPtyAgent.js`, `kill` then `_getConsoleProcessList`) forks
+`conpty_console_list_agent.js` with no options, so it gets the owner's
+environment and working folder, and node-pty reads the terminal's output in a
+worker thread of the owner. So no runner opens a pty itself. The launcher's
+`spawnPty` checks the environment and a working folder inside the scratch
+folder, then starts a host process in them (`scripts/pty-host.mjs`, through
+`startPtyHost` in `scripts/pty-process.mjs`, neither specific to Claude Code),
+and the host owns the pty. `scripts/pty-process.test.mjs` records every Node
+process that inherits the host's environment: the host, the terminal's
+program and the console-list agent all ran in the chosen environment and
+folder. Opened in the runner's own process instead, the agent ran in the
+runner's folder and environment (checked once by hand, 2026-12-10).
 
 **Git.** `git init` reads no config outside the scratch folder:
 
@@ -106,7 +123,11 @@ and system `init.defaultBranch` were both `master`.
   in the inherited environment, and `TMPDIR`, `HOMEDRIVE` and `HOMEPATH` were
   the real ones.
 - From 2026-12-10, all four runners run every child through the launcher as
-  described above.
+  described above. Until the pty host, the two pty runners opened the pty in
+  their own process, so node-pty's console-list agent and output thread ran
+  with the runner's environment and folder. The first fresh-home re-runs of
+  `precompact-pty` and `session-end` below used that version; `precompact-pty`
+  `stdout-text` was then re-run with the pty host (below).
 - **Re-run with fresh homes, 2026-12-10**, on 2.1.337 over the loopback model,
   one case per runner that had used the real home, under the launcher (before
   `REDIRECT_NAMES` was added; none of those variables was set on the host): the

@@ -1,14 +1,14 @@
-// The interactive-session plumbing session-end.mjs uses: Claude's TUI under
-// node-pty against the loopback model, a headless terminal to read the
-// screen, and a reduced copy of the playback lane's first-run walk (the
-// walk precompact-pty.mjs carries inline).
+// The interactive-session plumbing session-end.mjs uses: a headless terminal
+// to read Claude's TUI, and a reduced copy of the playback lane's first-run
+// walk (the walk precompact-pty.mjs carries inline). The TUI itself runs in a
+// pty that the launcher's spawnPty opens in a separate host process
+// (scripts/pty-host.mjs); no pty is opened in the runner's process.
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import { REPO } from "./common.mjs";
 
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
-const pty = requireCli("node-pty");
 const { Terminal } = requireCli("@xterm/headless");
 
 export const SETTLE_MS = 600;
@@ -25,14 +25,6 @@ export function createScreen() {
     },
     dispose: () => terminal.dispose(),
   };
-}
-
-/** Start the TUI; `.cmd` shims go through the command interpreter. */
-export function spawnTui(binary, argv, options) {
-  const settings = { name: "xterm-256color", cols: 110, rows: 34, ...options };
-  return process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary)
-    ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, ...argv], settings)
-    : pty.spawn(binary, argv, settings);
 }
 
 function mainPromptVisible(screen) {
