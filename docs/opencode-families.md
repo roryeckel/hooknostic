@@ -150,6 +150,10 @@ the API get it in `metadata.reason`.
   (the event's `source`: message id and call id). A call without those ids is
   blocked without asking. On 2.0.29 and 2.4.6 that event came before `assert`
   settled whenever OpenCode asked; the shim waits at most 2 s more for it.
+  The request id correlates a request with its event. It is a random prefix
+  per loaded plugin bundle and a counter, not a guarantee of uniqueness: two
+  Hooknostic plugins' ids coinciding for the same call is negligible but
+  possible.
 - **When an earlier hook's rewrite could not be written**, the call is blocked
   too, since the original call would run. A rewrite the shim cannot write in
   place is refused before that, with HN401: only an object replacing an object
@@ -167,7 +171,10 @@ session's instruction entries, one per prompt per plugin, when the prompt is
 posted. The entry's key names the plugin (a digest of the id OpenCode loads it
 by) and the prompt, so two Hooknostic plugins that add context to one prompt
 each keep their own entry. That rests on the captured behaviour that distinct
-keys coexist, and on a shim test; no capture ran two plugins. An entry is
+keys coexist, and on a shim test; no capture ran two plugins. The plugin's part
+is a 48-bit prefix of a hash, so two plugins installed together sharing it is
+negligible but possible; then the later plugin's context replaces the
+earlier's for that prompt, as it always did before. An entry is
 session state, which OpenCode announces at the session's next model request,
 not a part of the prompt. Where it appears:
 

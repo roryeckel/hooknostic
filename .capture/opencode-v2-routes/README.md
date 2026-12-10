@@ -118,7 +118,9 @@ before that (HN401), and the call is asked about as it stands.
 On a build without `assert`, the call is blocked too. The request id is
 visible to other plugins. It only correlates, and the event is what proves the
 host asked; a co-loaded plugin that answers the permission API itself is
-beyond what the shim can check.
+beyond what the shim can check. Nor is it unique across plugins: it is a
+random prefix per loaded bundle and a counter, so two Hooknostic plugins'
+request ids coinciding for the same call is negligible but possible.
 
 The rating is approximate rather than exact because:
 
@@ -180,7 +182,10 @@ with a validation error.
   two plugins adding context to one prompt wrote one key, and the second put
   superseded the first (the table above). Two plugins' entries now coexist,
   on the captured behaviour that distinct keys do, and a shim test shows it;
-  no capture ran two plugins. No capture records a length limit for keys,
+  no capture ran two plugins. `<plugin>` is a 48-bit prefix of a hash of
+  the id's UTF-16 code units, so two plugins installed together sharing it is
+  negligible but possible, and then the later put replaces the earlier
+  context, as before. No capture records a length limit for keys,
   and none is claimed. The rendering differs
   between the first prompt and later ones. Values are escaped in an
   announcement. Entries accumulate and come back in the system message after

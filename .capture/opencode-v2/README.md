@@ -1368,7 +1368,8 @@ These drives ran with the key `hooknostic-prompt-<prompt>`. The key now also
 names the plugin, `hooknostic-prompt-<plugin>-<prompt>`
 (`.capture/opencode-v2-routes/README.md`, "Outcome"), so two plugins adding
 context to one prompt keep one entry each instead of the second superseding
-the first. The drives were not run again with it; the playback test expects
+the first, unless their 48-bit plugin parts coincide, which is negligible but
+possible. The drives were not run again with it; the playback test expects
 the new key, so a host refusing it would fail the test.
 
 `promote-audits.mjs prompt-context <root> <version>` promoted each build's
