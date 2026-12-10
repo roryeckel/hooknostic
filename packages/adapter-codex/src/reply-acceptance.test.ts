@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bundleRuntime } from "@hooknostic/core";
 import type { RuntimePolicy } from "@hooknostic/sdk";
 
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
 import { withoutNames } from "../../../scripts/environment-names.mjs";
 import { codexAdapter, codexShimEntrySource } from "./index.js";
 
