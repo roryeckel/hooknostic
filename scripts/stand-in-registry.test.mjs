@@ -2,11 +2,20 @@
 // (scripts/stand-in-run.mjs), never a name, a folder or a string in the file.
 // Each case injects the launching process's environment (`self`) and, where a
 // rule is platform-specific, the platform, so both rule sets run on any host.
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -136,4 +145,78 @@ describe("the stand-in registry", () => {
       resolveExecutable("claude", { env: { PATH: `${join(base, "a")}${sep}${join(base, "b")}` }, cwd: base }),
     ).toBe(join(base, "b", "claude"));
   });
+
+  it("refuses a run whose recorded pid now belongs to an unrelated live process", async () => {
+    // A live process that is not the run: its pid is what the run recorded.
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      const run = join(root, "recycled-run");
+      const file = mentioningLauncher(join(run, "bin"), "claude");
+      writeFileSync(join(run, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
+      // The run's own start time, which the process now holding the pid does not share.
+      writeFileSync(join(run, "run.json"), JSON.stringify({ pid: other.pid, started: "the recorded run's start" }));
+      const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
+      expect(() => checkHarnessLaunch("claude", file, { cwd: root, self })).toThrow(/Refusing/);
+    } finally {
+      other.kill();
+    }
+  });
+
+  /** A child process that starts a run in `base`, and either exits or waits to be killed. */
+  const runChild = (base, then) =>
+    spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { startStandInRun } = await import(${JSON.stringify(pathToFileURL(join(REPO, "scripts", "stand-in-run.mjs")).href)});
+const env = {};
+const folder = startStandInRun(env, { base: ${JSON.stringify(base)} });
+process.stdout.write(folder + "\\n");
+${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+  const folderOf = (child) =>
+    new Promise((done) => {
+      let out = "";
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+        if (out.includes("\n")) done(out.trim());
+      });
+    });
+  const ended = (child) => new Promise((done) => child.on("exit", done));
+  const runFolders = (base) => readdirSync(base).filter((name) => name.startsWith("hooknostic-stand-in-run-"));
+
+  it("leaves nothing behind when a run ends normally", async () => {
+    const base = join(root, "normal-exit");
+    mkdirSync(base);
+    const child = runChild(base, "exit");
+    const folder = await folderOf(child);
+    await ended(child);
+    expect(existsSync(folder), folder).toBe(false);
+    expect(runFolders(base)).toEqual([]);
+  }, 60_000);
+
+  it("removes a killed run's folder when the next run starts, and keeps a live run's", async () => {
+    const base = join(root, "killed-run");
+    mkdirSync(base);
+    const killed = runChild(base, "wait");
+    const leftover = await folderOf(killed);
+    killed.kill("SIGKILL");
+    await ended(killed);
+    expect(existsSync(leftover), "a killed run's folder stays until the next run").toBe(true);
+    const live = runChild(base, "wait");
+    const liveFolder = await folderOf(live);
+    try {
+      const env = {};
+      const fresh = startStandInRun(env, { base });
+      expect(existsSync(leftover), "the dead run's folder").toBe(false);
+      expect(existsSync(liveFolder), "the live run's folder").toBe(true);
+      expect(existsSync(fresh)).toBe(true);
+    } finally {
+      live.kill();
+      await ended(live);
+    }
+  }, 60_000);
 });
