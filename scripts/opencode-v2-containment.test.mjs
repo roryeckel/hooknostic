@@ -108,8 +108,40 @@ function callerWhen(name, when, act) {
 const replaceWith = (target) =>
   `fs.rmSync(path.join(root, ${JSON.stringify(target)})); fs.writeFileSync(path.join(root, ${JSON.stringify(target)}), "the caller's\\n");`;
 
+/**
+ * A caller who creates folder `name` in the case root, with a note in it, at
+ * the last moment: when the run itself creates it, after its absent-outputs
+ * check. Preloaded into the drive's process, it wraps fs.mkdirSync before the
+ * drive loads, and acts once, just before the run's own call for that folder.
+ */
+function callerAtCreation(name) {
+  const file = join(root, `caller-creates-${name}.mjs`);
+  writeFileSync(
+    file,
+    [
+      'import fs from "node:fs";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'import path from "node:path";',
+      `const target = path.resolve(process.env.HKN_CAPTURE_ROOT, ${JSON.stringify(name)});`,
+      "const make = fs.mkdirSync;",
+      "let acted = false;",
+      "fs.mkdirSync = function (folder, ...rest) {",
+      "  if (!acted && path.resolve(String(folder)) === target) {",
+      "    acted = true;",
+      "    make(target);",
+      '    fs.writeFileSync(path.join(target, "caller.txt"), "the caller\'s\\n");',
+      "  }",
+      "  return make.call(this, folder, ...rest);",
+      "};",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"),
+  );
+  return file;
+}
+
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
-async function runDrive(name, caseRoot, effect = "observe", { preload } = {}) {
+async function runDrive(name, caseRoot, effect = "observe", { preload, artifacts = join(root, "artifacts") } = {}) {
   const record = join(root, `${name}.record`);
   const imports = preload ? ["--import", pathToFileURL(preload).href] : [];
   const result = await runProcess(process.execPath, ["--experimental-strip-types", ...imports, drive, effect], {
@@ -119,7 +151,7 @@ async function runDrive(name, caseRoot, effect = "observe", { preload } = {}) {
       // No NODE_OPTIONS, in any spelling: nothing reaches the stand-in through it.
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
       HKN_CAPTURE_ROOT: caseRoot,
-      HKN_PLAYBACK_ARTIFACT_DIR: join(root, "artifacts"),
+      HKN_PLAYBACK_ARTIFACT_DIR: artifacts,
       HKN_OPENCODE_BINARY: opencode,
       HKN_LAUNCH_RECORD: record,
     },
@@ -215,7 +247,10 @@ describe("OpenCode v2's drive and its case root", () => {
       // And a caller's own file beside it.
       writeFileSync(join(caseRoot, "notes.txt"), "a caller's notes\n");
       const before = snapshot(caseRoot);
-      const result = await runDrive(`occupied-${label.replace(/\W+/g, "-")}`, caseRoot, effect);
+      // The artifact folder inside the refused root: not created either.
+      const result = await runDrive(`occupied-${label.replace(/\W+/g, "-")}`, caseRoot, effect, {
+        artifacts: join(caseRoot, "artifacts"),
+      });
       expect(result.code, result.output).not.toBe(0);
       expect(result.output).toMatch(/Refusing to run in the case root .*: it already holds /);
       expect(result.output).toContain(name.replaceAll("\\", "/"));
@@ -226,6 +261,30 @@ describe("OpenCode v2's drive and its case root", () => {
       expect(result.started, "OpenCode was started").toBe(false);
     },
     200_000,
+  );
+
+  // Every folder the run creates, claimed as it is created: one that appears
+  // after the absent-outputs check is refused, not used, and nothing is
+  // written in it.
+  it.for([
+    ["project", "observe"],
+    ["data", "observe"],
+    ["config", "observe"],
+    ["cache", "observe"],
+    ["state", "observe"],
+    ["npm-cache", "package-registry"],
+  ])(
+    "refuses %s when it appears after the absent-outputs check, and writes nothing in it",
+    async ([name, effect]) => {
+      const caseRoot = join(root, `case-late-${name}`);
+      const result = await runDrive(`late-${name}`, caseRoot, effect, { preload: callerAtCreation(name) });
+      expect(result.code, result.output).not.toBe(0);
+      expect(result.output).toMatch(new RegExp(`Refusing to create ${name} in .*: something is already there`));
+      expect(readdirSync(join(caseRoot, name))).toEqual(["caller.txt"]);
+      expect(readFileSync(join(caseRoot, name, "caller.txt"), "utf8")).toBe("the caller's\n");
+      expect(result.started, "OpenCode was started").toBe(false);
+    },
+    400_000,
   );
 
   // This reads the sources for names written as string literals. It cannot

@@ -17,7 +17,10 @@ const checkedOverride = process.env.HKN_OPENCODE_BINARY
   ? checkHarnessLaunch("opencode", process.env.HKN_OPENCODE_BINARY)
   : undefined;
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
-await mkdir(artifactDir, { recursive: true });
+// The artifact folder only holds roots the drive makes itself: with a case
+// root given, nothing creates it, so a root refused below is left unchanged
+// even when the artifact folder would lie inside it.
+if (process.env.HKN_CAPTURE_ROOT === undefined) await mkdir(artifactDir, { recursive: true });
 const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
 await mkdir(root, { recursive: true });
 // A root may hold links anyone left, or a file with a second name outside it:
@@ -55,7 +58,9 @@ async function runCaptureProcess(phase, command, args, options) {
 // The native tool set can depend on the model id (a GPT-like id swaps edit/write
 // for apply_patch on v1), so a capture may ask for a different one.
 const modelId = process.env.HKN_MODEL_ID ?? "hooknostic-playback";
-const project = join(root, "project");
+// Every folder the run creates in the root is claimed as it is created
+// (run-files.mjs, ownFolder): one that appeared after the check is refused.
+const project = ownFolder("project");
 diagnostics.start("prepare-project");
 // HKN_REMOTE_MCP_ERA=modern makes the remote peer a 2026-07-28 server (remote-mcp.mjs).
 const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp({ era: process.env.HKN_REMOTE_MCP_ERA ?? "legacy" }) : undefined;
@@ -321,17 +326,17 @@ const env = openCodeV2PlaybackEnv({
   ...Object.fromEntries(Object.entries(SINKS).map(([name, file]) => [name, join(root, file)])),
   HKN_MCP_GUARD: effect === "mcp-block" ? "block" : "allow",
   ...(remote ? { HKN_REMOTE_ORIGIN: remote.url, HKN_REMOTE_HEADER: "remote-expanded" } : {}),
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
+  XDG_DATA_HOME: ownFolder("data"),
+  XDG_CONFIG_HOME: ownFolder("config"),
+  XDG_CACHE_HOME: ownFolder("cache"),
+  XDG_STATE_HOME: ownFolder("state"),
 });
 if (registry) {
   writeOwned(root, ".npmrc", `registry=${registry.baseUrl}/\n`);
   env.npm_config_registry = registry.baseUrl + "/";
   env.NPM_CONFIG_REGISTRY = registry.baseUrl + "/";
   env.npm_config_userconfig = join(root, ".npmrc");
-  env.npm_config_cache = join(root, "npm-cache");
+  env.npm_config_cache = ownFolder("npm-cache");
 }
 // Applied after the strip, which removes every OPENCODE* name: a host layer that
 // switches one projected server off (or leaves it on at its own address).

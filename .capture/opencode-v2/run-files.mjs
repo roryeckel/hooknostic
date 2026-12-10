@@ -22,6 +22,7 @@ import {
   existsSync,
   fstatSync,
   ftruncateSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -207,11 +208,15 @@ export function startRun(root, effect) {
         "A case root is single-use: nothing in it was deleted or changed. Use a fresh case root.",
     );
   }
-  active = { root: resolve(root), created: new Map() };
+  active = { root: resolve(root), created: new Map(), folders: new Map() };
   mkdirSync(join(root, CAPTURE_DIR), { recursive: true });
   for (const name of APPENDED) appendOutput(root, name, "");
   return {
-    /** Creates `entry`, a folder the run is about to fill, exclusively: refused if something is there. */
+    /**
+     * Creates `entry`, a folder the run is about to fill, exclusively, and
+     * records its identity (device and inode): refused if something is
+     * there, as one that appeared after the absent-outputs check would be.
+     */
     ownFolder(entry) {
       if (!(RUN_FOLDERS.includes(entry) || PACKED.test(entry)) || /[\\/]/.test(entry)) {
         throw new Error(`${entry} is not a folder this drive creates (run-files.mjs)`);
@@ -223,6 +228,8 @@ export function startRun(root, effect) {
         if (error.code !== "EEXIST") throw error;
         throw new Error(`Refusing to create ${entry} in ${root}: something is already there. Use a fresh case root.`);
       }
+      const { dev, ino } = lstatSync(path, { bigint: true });
+      active.folders.set(entry, { dev, ino });
       return path;
     },
   };
