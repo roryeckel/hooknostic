@@ -49,6 +49,7 @@ import {
   playbackQuiet,
   type PlaybackScenario,
   prepareOpenCodePluginDependency,
+  removeScratchDirs,
   replayCommandFixtures,
   replayOpenCodeFixtures,
   replayPiFixtures,
@@ -496,6 +497,25 @@ describe("OpenCode playback homes", () => {
         inRoot: true,
       });
     }
+  });
+});
+
+describe("playback scratch cleanup", () => {
+  it("names a folder it could not remove, with the error that kept it", async () => {
+    const busy = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    let tries = 0;
+    const left = await removeScratchDirs(["/held", "/free"], {
+      attempts: 3,
+      delayMs: 0,
+      remove: async (dir) => {
+        if (dir === "/held") {
+          tries += 1;
+          throw busy;
+        }
+      },
+    });
+    expect(left).toEqual([{ dir: "/held", error: busy }]);
+    expect(tries).toBe(3);
   });
 });
 
@@ -1586,19 +1606,15 @@ afterAll(async () => {
   // Windows: a pty-killed harness releases its CWD asynchronously, so an
   // immediate recursive rm can hit EBUSY while claude.exe is still tearing
   // down. Retry briefly before giving up — a leaked scratch dir must not turn
-  // a passing drive into a suite failure.
-  await Promise.all(
-    tempDirs.map(async (dir) => {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        try {
-          await rm(dir, { recursive: true, force: true });
-          return;
-        } catch {
-          await new Promise((r) => setTimeout(r, 1_000));
-        }
-      }
-    }),
-  );
+  // a passing drive into a suite failure. It is reported, though: a folder left
+  // behind is named with the error that kept it.
+  const left = await removeScratchDirs(tempDirs);
+  if (left.length > 0) {
+    console.warn(
+      `harness playback: ${left.length} scratch folder(s) could not be removed:\n` +
+        left.map(({ dir, error }) => `  ${dir}: ${String(error)}`).join("\n"),
+    );
+  }
   // The explicit budget is what makes the paragraph above true. Vitest's
   // default hook timeout is 10s, and this hook can legitimately need more: the
   // OpenCode drives leave a scratch directory per cell, each holding two full

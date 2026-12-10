@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -863,6 +863,38 @@ export function withoutOpenCodeHostConfig(
 }
 
 /** A free TCP port the OS is not holding (bind-and-close race is acceptable here). */
+/**
+ * Removes each of `dirs`, retrying `attempts` times `delayMs` apart while a
+ * harness that just exited still holds a file in one, and returns the folders
+ * still there, each with the last error. A lane reports them rather than fail a
+ * passing suite on cleanup, and rather than drop them silently.
+ */
+export async function removeScratchDirs(
+  dirs: readonly string[],
+  {
+    attempts = 5,
+    delayMs = 1_000,
+    remove = (dir: string) => rm(dir, { recursive: true, force: true }),
+  }: { attempts?: number; delayMs?: number; remove?: (dir: string) => Promise<void> } = {},
+): Promise<{ dir: string; error: unknown }[]> {
+  const left = await Promise.all(
+    dirs.map(async (dir) => {
+      let error: unknown;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          await remove(dir);
+          return undefined;
+        } catch (caught) {
+          error = caught;
+          if (attempt + 1 < attempts) await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+      return { dir, error };
+    }),
+  );
+  return left.filter((entry) => entry !== undefined);
+}
+
 export async function freePort(): Promise<number> {
   const net = await import("node:net");
   return new Promise((resolvePromise, rejectPromise) => {
