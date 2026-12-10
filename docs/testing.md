@@ -698,6 +698,20 @@ on), not by CI.
     proven by a second, `--offline` install through the test's own helper.
     Inside the namespace that helper installs with `--offline`, so a gap fails
     at once with `ENOTCACHED`. Outside it, it resolves online as before.
+
+    **Registry settings do not reach it.** The helper runs npm in a package
+    step's launch (`packageToolLaunch`), which drops every inherited
+    `npm_config_*`, `pnpm_*`, `NPM_TOKEN` and `COREPACK_*` name and gives npm a
+    home of its own, so neither `npm_config_registry` nor the registry in your
+    `~/.npmrc` applies. It keeps only npm's cache folder (`npm_config_cache` if
+    you set one, otherwise npm's default). The online install therefore
+    always asks registry.npmjs.org. CI reaches it. A machine that reaches npm
+    only through a mirror fails here, in preparation or in a local
+    `opencode-v1` run outside the namespace. Filling the cache from the mirror
+    does not help: npm files package metadata under the registry's URL, so
+    the `--offline` install, which looks under registry.npmjs.org's, finds
+    none. Nothing you can set changes this today. Run the lane where
+    registry.npmjs.org is reachable, or let CI run it.
 - **What the harnesses no longer try.** The `playbackQuiet` settings in
   `packages/cli/test/harness-playback.ts`:
   - Codex `analytics.enabled=false`;
