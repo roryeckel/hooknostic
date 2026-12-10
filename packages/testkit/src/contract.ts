@@ -143,8 +143,9 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
       }
     });
 
-    // ADR-0043 (proposed): a rating that names its evidence names evidence
-    // that exists. Nothing requires a rating to name any yet.
+    // ADR-0043: a rating that names its evidence names evidence that exists.
+    // Until the policy's gate, nothing requires a rating above `unsupported`
+    // to name any.
     it("resolves every evidence reference a rating declares", () => {
       assertCapabilityEvidence(adapter, {
         fixturesDir: options.fixturesDir,

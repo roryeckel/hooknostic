@@ -1,5 +1,5 @@
 /**
- * What a playback record names (ADR-0043, proposed): the capture directory of
+ * What a playback record names (ADR-0043): the capture directory of
  * the scheduled playback lanes, and the suites that drive them. A rating cites
  * playback by its scenario, never by such a record. The rolling record is
  * rewritten by automation (ADR-0009), and a suite file names no single

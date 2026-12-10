@@ -42,7 +42,7 @@ function artifactExists(artifact: string, options: CapabilityEvidenceOptions): b
 }
 
 /**
- * ADR-0043 (proposed): a rating's `evidence` references must resolve.
+ * ADR-0043: a rating's `evidence` references must resolve.
  *
  * - Record ids are unique within each profile.
  * - A record reference names exactly one record of the same profile by `id`.

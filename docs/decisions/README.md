@@ -48,7 +48,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0039 — A native deadline has two parts](0039-process-allowance.md) | Why does a hook budget not cover starting the hook process, and what does? |
 | [0040 — The SDK's Zod schemas are a subpath](0040-sdk-schemas-subpath.md) | Why does writing hooks need no Zod, and where did the schemas go? |
 | [0041 — Yarn Plug'n'Play builds run under Yarn's runtime](0041-yarn-pnp-runtime.md) | Why does `npx hooknostic` fail with HN504 in a Yarn Plug'n'Play project, and what runs instead? |
-| [0043 — Every capability rating names its evidence (proposed)](0043-capability-evidence.md) | What establishes that a harness supports a capability at the level its profile claims, and how is that checked? |
+| [0043 — Every capability rating names its evidence](0043-capability-evidence.md) | What establishes that a harness supports a capability at the level its profile claims, and how is that checked? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

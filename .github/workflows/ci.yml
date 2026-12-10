@@ -172,8 +172,8 @@ jobs:
           fi
           node scripts/check-version-literals.mjs
 
-      # ADR-0043 (proposed): which capability ratings name evidence, and which
-      # rest on none. Report-only until the ADR is accepted: the script exits 0
+      # ADR-0043: which capability ratings name evidence, and which rest on
+      # none. Report-only until the ADR's gate (decision 4): the script exits 0
       # whatever it finds, and the report goes to the step summary. Its inputs
       # are platform-independent, so one runner suffices. Advisory: a failure
       # to produce the report does not fail the job. The script's own test, in

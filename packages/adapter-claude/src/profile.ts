@@ -239,7 +239,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      // ADR-0043 (proposed) worked examples: what establishes a rating, here
+      // ADR-0043 worked examples: what establishes a rating, here
       // and on prompt.before.block and turn.stop.prevent below.
       "session.start.context.add": {
         level: "exact",

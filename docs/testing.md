@@ -57,7 +57,7 @@ Coverage is attribution, not evidence. A scenario can cover a cell that its
 drive never asserts, or that is declared inconclusive on the harness that rates
 it. `node --experimental-strip-types scripts/audit-capability-evidence.mjs
 [--markdown <path>] [--json <path>]` reports what each rating rests on
-(ADR-0043, proposed):
+(ADR-0043):
 
 - the `evidence` it cites;
 - the drives that decide it on its own lane, as `scripts/capability-evidence-drives.mjs`

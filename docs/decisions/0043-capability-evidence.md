@@ -2,10 +2,22 @@
 
 ## Status
 
-Proposed, 2026-12-08; revised 2026-12-09 after review. Builds on ADR-0001
+Accepted, 2026-12-09, by owner decision: the policy and its rollout as
+written, report-only now, then backfill, then the gate (decision 4). Proposed
+2026-12-08 and revised 2026-12-09 after review. Builds on ADR-0001
 (capability levels), ADR-0008 (provenance as data), ADR-0009 (the rolling
 scheduled record), ADR-0010 (the scenario registry), ADR-0022 (shortfalls cite
 `validatedOn` artifacts) and ADR-0027 (event field ratings).
+
+The owner also decided two cells named below. Pi 0.84's `turn.stop.prevent`
+gets a scoped capture of the continuation on 0.84.4, in a separate change.
+Copilot's `agent.stop.prevent` stays a lead.
+
+Excepted once, by owner decision, in
+[ADR-0045](0045-tool-working-directory.md#the-exception-to-adr-0043): it
+permits rating Codex 0.175.0's unmarked `Bash` `tool.cwd` `exact` once the
+captures it requires land, although the guarantee that a remote call is marked
+is source-read, not observed (decision 1).
 
 ## Context
 
@@ -117,7 +129,7 @@ the playback
 test: it must require the reason in a later request, or run a no-prevention
 control. That is outside this record.
 
-## Decision (proposed)
+## Decision
 
 1. **Evidence confidence is separate from fidelity.** A level says what the
    behaviour is (ADR-0001). Evidence says how that is known. A level never

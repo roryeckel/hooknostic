@@ -1,7 +1,7 @@
-// Capability evidence audit (ADR-0043, proposed): for every adapter family and
+// Capability evidence audit (ADR-0043): for every adapter family and
 // profile, what establishes each rating above `unsupported`. Report-only: it
-// exits 0 whatever it finds, because the policy it reports against has not
-// been accepted.
+// exits 0 whatever it finds, because the policy's gate waits for its decision
+// 3 and the backfill (decision 4).
 //
 //   pnpm run bundle   # once per checkout, or after changing agent-plugin
 //   node --experimental-strip-types scripts/audit-capability-evidence.mjs \
@@ -412,7 +412,7 @@ export function auditCapabilityEvidence(inputs) {
   );
   return {
     schemaVersion: 1,
-    policy: "report-only: ADR-0043 (proposed) is not accepted, so nothing here fails a build",
+    policy: "report-only: ADR-0043's gate waits for its decision 3 and the backfill, so nothing here fails a build",
     caveats: CAVEATS,
     summary: {
       capabilities: tally(rows.filter((row) => row.kind === "capability")),

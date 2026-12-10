@@ -143,7 +143,7 @@ function piMatrix(
 }
 
 /**
- * `matrix` with `evidence` cited on each of `cells` (ADR-0043, proposed): both
+ * `matrix` with `evidence` cited on each of `cells` (ADR-0043): both
  * lines share piMatrix, and each cites its own build's probes.
  */
 function citing(
