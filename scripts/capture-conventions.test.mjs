@@ -544,17 +544,22 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(readdirSync(outside, { recursive: true }).sort()).toEqual(before);
   });
 
-  it.skipIf(process.platform !== "win32")("accepts the scratch folder under its 8.3 short name", async () => {
+  it("accepts the scratch folder under its 8.3 short name", async (context) => {
+    // Each condition this case needs, and the reason it is skipped without one.
+    if (process.platform !== "win32") context.skip("8.3 short names exist only on Windows");
     const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
     const long = join(tempDir("hooknostic-short-"), "a scratch folder with a long name");
     mkdirSync(long);
     // Verbatim, or Node quotes the inner quotes and cmd sees another path.
-    const short = spawnSync("cmd", ["/d", "/s", "/c", `"for %I in ("${long}") do @echo %~sI"`], {
+    const lookup = spawnSync("cmd", ["/d", "/s", "/c", `"for %I in ("${long}") do @echo %~sI"`], {
       encoding: "utf8",
       windowsVerbatimArguments: true,
-    }).stdout.trim();
-    expect(existsSync(short), `${short} names the folder`).toBe(true);
-    expect(short.toUpperCase(), "8.3 names are generated on this volume").not.toBe(long.toUpperCase());
+    });
+    if (lookup.error !== undefined) context.skip(`cmd is not available to name the short alias: ${lookup.error.code}`);
+    const short = lookup.stdout.trim();
+    if (short === "" || !existsSync(short) || short.toUpperCase() === long.toUpperCase()) {
+      context.skip(`${long} has no distinct 8.3 alias: 8.3 name creation looks off on this volume`);
+    }
     // The case built under the long name, the scratch folder named by its short
     // one, and the reverse: both name the same place.
     const fromLong = isolatedHome(join(long, "case"), long);
