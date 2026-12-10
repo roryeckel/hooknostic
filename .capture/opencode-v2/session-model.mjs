@@ -21,6 +21,21 @@ export async function startSessionModel() {
     // the stop drive can make a background child (2.3.0 and later) finish last.
     if (child && process.env.HKN_CHILD_DELAY_MS) await new Promise(resolve => setTimeout(resolve, Number(process.env.HKN_CHILD_DELAY_MS)));
     const tool = agent && !child && !request.messages.some(message => message.role === "tool");
+    // README, "Permission decline and siblings": two shell calls in one step.
+    // The first asks (its command names the marker a session rule asks for);
+    // the second is allowed and finishes 5 s later, unless it is stopped.
+    if (tool && mode === "siblings") {
+      const shell = (id, command) => ({ index: id === "call_decline" ? 0 : 1, id, type: "function", function: { name: "shell", arguments: JSON.stringify({ command }) } });
+      const delta = { role: "assistant", tool_calls: [
+        shell("call_decline", `node -e "require('node:fs').appendFileSync('permission-executed.txt','hooknostic-decline\\n')"`),
+        shell("call_sibling", `node -e "require('node:fs').writeFileSync('sibling-started.txt','started');setTimeout(()=>require('node:fs').writeFileSync('sibling-finished.txt','finished'),5000)"`),
+      ] };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const choice of [{ index: 0, delta, finish_reason: null }, { index: 0, delta: {}, finish_reason: "tool_calls" }])
+        res.write(`data: ${JSON.stringify({ id: "chatcmpl-session", object: "chat.completion.chunk", created: 0, model: "hooknostic-playback", choices: [choice] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+      return;
+    }
     const call = mode === "subagent"
       ? { name: "subagent", arguments: JSON.stringify({ agent: "general", description: "Offline child stop probe", prompt: "hooknostic-child-task: return the scripted child result." }) }
       : { name: "shell", arguments: JSON.stringify({ command: `node -e "require('node:fs').appendFileSync('permission-executed.txt','executed\\n')"` }) };

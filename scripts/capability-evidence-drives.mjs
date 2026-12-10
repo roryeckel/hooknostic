@@ -232,4 +232,58 @@ export const OPENCODE_V2_ASSERTIONS = [
     test: "guards the exact MCP name without blocking a custom tool in the same namespace",
     asserts: effect("tool.before.block", "tool.before.observe"),
   },
+  {
+    // it.each over decline and decline-reply. decline: the hook's
+    // permission.request block fails the call (tool.error, the command never
+    // ran), a parallel call reports tool.after, and the succeeded execution
+    // takes the prevention post and a second execution. decline-reply: one
+    // interrupted execution, one turn.stop, nothing posted. That the notice
+    // or the prevention's reason reaches the model is not checked here, and no
+    // control runs without the prevention.
+    test: "%s: a denied ask fails only its call, a declined one stops the execution, and only success takes posts",
+    asserts: [
+      ...effect("permission.request.block", "tool.error.observe", "tool.after.observe", "turn.stop.observe"),
+      ...partial(
+        "checks only that the reason is enqueued and a second execution succeeds, not the continuation's request, and has no control without the prevention",
+        "turn.stop.prevent",
+      ),
+      ...partial("checks only that the notice is posted, not that it reaches the model", "turn.stop.notify"),
+    ],
+  },
+  {
+    // tool.after carries exactly the content the model got; the prompt's
+    // execution stops with the prompt's id, and from the first build that
+    // waits for a background result each follow-on execution stops with none.
+    test: "reports a backgrounded shell command's launch notice, not its output",
+    asserts: effect("tool.after.observe", "turn.stop.observe", "prompt.before.observe"),
+    fields: ["prompt.before.correlation.turnId", "turn.stop.correlation.turnId"],
+  },
+  {
+    // One non-empty id per hook and tool: the program's on tool.before,
+    // tool.after and permission.request, and each inner call's on both tool
+    // events (its own from 2.3.1, the program's before).
+    test: "keeps a Code Mode prompt on the program's call id, whatever ids its inner calls carry",
+    asserts: effect("tool.before.observe", "tool.after.observe", "permission.request.observe"),
+    fields: [
+      "tool.before.correlation.toolCallId",
+      "tool.after.correlation.toolCallId",
+      "permission.request.correlation.toolCallId",
+    ],
+  },
+  {
+    // it.each over alias, alias-match and package-hooks-alias. On every build
+    // the hooks must see each call as the drive expects. The rewrite marker
+    // and the hook's block are checked only from 2.2.5, where the repair runs
+    // the call; before it the host refuses the call, and the drive checks that
+    // nothing ran.
+    test: "%s: a model's bash call runs only as a shell call the hooks saw, and a cwd call where tool.shell.cwd says",
+    asserts: [
+      ...effect("tool.before.observe"),
+      ...partial(
+        "asserted only on builds from 2.2.5, where the repair runs the call; at the reference build the host refuses it",
+        "tool.before.input.replace",
+        "tool.before.block",
+      ),
+    ],
+  },
 ];

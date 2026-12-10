@@ -23,7 +23,30 @@ async function executionSucceeded(captureDir, sessionID, timeoutMs) {
 export async function startToolModel(project, mcpOnly = false, remote = false, audit = false, captureDir = join(project, "..", "captured")) {
   const requests = [], errors = [];
   let index = 0, callIndex = 0, registrationRetries = 0, baseUrl;
-  const actions = audit === "patch" ? [
+  const actions = audit === "alias" ? [
+    // README, "bash and cwd repair": the model names `bash`, which no build
+    // advertises. From 2.2.5 OpenCode's built-in input repair runs it as
+    // `shell`; the hook boundary shows whether our hook sees it before or after.
+    // The first carries the playback rewrite marker, the second its block marker.
+    ["bash", { command: `node -e "require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"` }],
+    ["bash", { command: `node -e "require('node:fs').writeFileSync('hooknostic-blocked.txt','unexpected-execution')"` }],
+    // `cwd` instead of the advertised `workdir`: from 2.4.5 the repair renames
+    // it. The relative witness file lands in whichever directory the command ran.
+    ["shell", { command: `node -e "require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())"`, cwd: join(project, "working directory") }],
+  ] : audit === "shell-background" ? [
+    // README, "Shell timeouts and background commands": a command that
+    // outlives its 1 s timeout, and one started in the background. Each
+    // writes its marker when it finishes. Constructed timing: the first
+    // finishes 12 s after it starts and the second 3 s after, so their
+    // results arrive several seconds apart and each starts its own execution
+    // rather than one being steered into the other's.
+    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),12000)"`, timeout: 1000 }],
+    ["shell", { command: `node -e "setTimeout(()=>require('node:fs').writeFileSync('background-finished.txt','finished'),3000)"`, background: true }],
+  ] : audit === "codemode" ? [
+    // README, "Code Mode call ids and permission prompts": two inner calls
+    // in one program, started together.
+    ["execute", { code: "return await Promise.all([tools.hooknostic.hooknostic_echo({}), tools.hooknostic.custom_echo({})])" }],
+  ] : audit === "patch" ? [
     // Offered instead of edit/write when the model id looks like a GPT model.
     ["patch", { patchText: "*** Begin Patch\n*** Add File: added.txt\n+hooknostic probe\n*** Update File: probe.txt\n@@\n-hooknostic-before-edit\n+hooknostic-after-edit\n*** End Patch" }],
   ] : audit === "subagent" || audit === "subagent-late" || audit === "subagent-fail" ? [
@@ -150,7 +173,8 @@ export async function startToolModel(project, mcpOnly = false, remote = false, a
     if (action) {
       const [name, args] = action;
       callIndex += 1;
-      if (!tools.some(tool => tool.function?.name === name)) errors.push(`Missing tool ${name}`);
+      // No build advertises `bash`: calling it anyway is the alias probe.
+      if (!tools.some(tool => tool.function?.name === name) && !(audit === "alias" && name === "bash")) errors.push(`Missing tool ${name}`);
       const values = typeof args === "function" ? args(request) : args;
       if (name === "subagent" && "sessionID" in values && typeof values.sessionID !== "string") errors.push("No child session id to follow up");
       delta = { role: "assistant", tool_calls: [{ index: 0, id: `call_probe_${callIndex}`, type: "function",

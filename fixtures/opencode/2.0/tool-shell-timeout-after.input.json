@@ -1,0 +1,40 @@
+{
+  "hook": "execute.after",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-aFlLY6\\project",
+  "event": {
+    "tool": "shell",
+    "sessionID": "ses_da75b299bffeWm54XtLHY2sFX0",
+    "agent": "build",
+    "messageID": "msg_258a4d86d001mdb5M1rl750Ax6",
+    "id": "call_probe_1",
+    "input": {
+      "command": "node -e \"setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),4000)\"",
+      "timeout": 1000
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "output": "(no output)",
+        "exitCode": null,
+        "wallTimeSeconds": 1.061,
+        "signal": "SIGTERM"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "(no output)"
+        },
+        {
+          "type": "text",
+          "text": "Command timed out after 1 seconds. If it needs longer and isn't waiting for input, rerun with a larger timeout.\nExit code: 143 (SIGTERM)"
+        }
+      ],
+      "metadata": {
+        "status": "completed",
+        "truncated": false,
+        "signal": "SIGTERM",
+        "timeout": true
+      }
+    }
+  }
+}
