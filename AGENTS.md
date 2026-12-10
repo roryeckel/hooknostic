@@ -92,4 +92,5 @@ Claude Code compatibility symlink to the same directory.
 - Scheduled harness-version automation (lanes, runbook, PAT/vars):
   `docs/harness-watch.md`
 - Release flow: `docs/releases.md` (packaging story: `docs/publishing.md`)
-- Capture projects and per-harness procedures: `.capture/*/README.md`
+- Capture projects and per-harness procedures: `.capture/*/README.md`; the
+  conventions every capture runner shares: `.capture/README.md`

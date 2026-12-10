@@ -1455,8 +1455,8 @@ beside them judges an SDK that lookup found (#257).
 ## 20. Deferred work
 
 Persistent storage API; fallback graphs (`requestApproval → block`); third-party adapter
-SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Copilot CLI, Goose,
-Qwen Code); fixture recording command; persistent-runtime performance mode; additional
+SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Antigravity CLI, Kiro CLI,
+Goose, Qwen Code); fixture recording command; persistent-runtime performance mode; additional
 normalized events; formal Agent Plugins proposal.
 
 ## 21. Implementation sequence

@@ -195,6 +195,8 @@ export interface AgentPluginProjectionProfile {
   source: {
     date: string;
     validatedOn: readonly {
+      /** A stable name a capability rating cites (core's `ValidationRecord.id`). */
+      id?: string;
       version: string;
       date: string;
       method: "captured" | "live-probe" | "schema-derived" | "type-derived" | "doc-derived";

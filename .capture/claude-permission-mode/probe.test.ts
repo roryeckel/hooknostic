@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { IPty } from "node-pty";
 import { afterAll, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
+import { withoutClaudeSession, withoutNames } from "../../scripts/environment-names.mjs";
 
 // Which permission mode does an interactive Claude session start in, which
 // switches select the prompting mode, and which interstitials does the TUI
@@ -43,14 +44,10 @@ const version = (
  * TRACEPARENT), keeping only the Windows shell locator.
  */
 function cleanEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    const session = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (session && name !== "CLAUDE_CODE_GIT_BASH_PATH") continue;
-    if (/^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION)_/.test(name)) continue;
-    env[name] = value;
-  }
-  return env;
+  // Every spelling on Windows, where a child reads `Claude_Code_Entrypoint` as CLAUDE_CODE_ENTRYPOINT.
+  return withoutNames(withoutClaudeSession(process.env), [
+    /^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION)_/,
+  ]);
 }
 
 interface Variant {
