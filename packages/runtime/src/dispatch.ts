@@ -693,6 +693,22 @@ export function formatHandlerErrors(result: HookResult): string | undefined {
   return result.errors.map((e) => `hooknostic ${e.code ?? e.kind} [${e.hookId}]: ${e.message}`).join("\n");
 }
 
+/**
+ * Report a dispatch's handler errors on console.error, the in-process channel.
+ * Never throws: a shim that reports before it applies the dispatch must not
+ * let a sink that fails (an extension can replace console.error) decide the
+ * call, so the block, the rewrite or the context the hooks returned still
+ * applies.
+ */
+export function reportHandlerErrors(result: HookResult): void {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== undefined) console.error(diagnostics);
+  } catch {
+    // Nowhere left to report it.
+  }
+}
+
 /** Accumulated model-visible context additions, in application order. */
 export function contextAdditions(result: HookResult): string[] {
   return result.effects
