@@ -332,9 +332,13 @@ job's steps:
    So is `records-missing`: the drive exited 0, but there is nothing to
    compare. For OpenCode v2 the driver names the run it reported in
    `<scratch>/opencode-v2-run.txt`, the step copies exactly that run's
-   `captured/` out as the container's user, and a missing or empty
-   `events.jsonl` sets `failed_phase=records`. An install or drive failure
-   keeps its own code and phase, whatever the copy finds.
+   `captured/` out as the container's user, into a staging folder the step
+   names and the container creates new, and a missing or empty
+   `events.jsonl` there sets `failed_phase=records`. A v2 job is selected
+   before the legacy `project/captured` folders, so it never copies one. An
+   install or drive failure keeps its own code and phase, whatever the copy
+   finds. On the other lanes a copy that fails fails the step, after its
+   outputs are written.
    Every consumer compares
    the verdict only with `clean`. Under `always()` the job uploads `drift-verdict-<harness>.json`,
    the complete driver report, and the raw captures.

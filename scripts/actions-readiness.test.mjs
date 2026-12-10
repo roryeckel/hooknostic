@@ -390,8 +390,16 @@ it("records which part of drift's phase 1 failed, as verify's labels do, and run
 // records is recorded as failed_phase=records, never as clean. docker is a
 // stub, but the copy container's own script runs, with /drift mapped to the
 // step's scratch root.
-function runV2Drift({ none = 0, runs = {}, reported }) {
+function runV2Drift({ none = 0, runs = {}, reported, legacy = false, stale = false }) {
   const made = [
+    ...(legacy
+      ? [
+          `mkdir -p drift/opencode-v2/project/captured && printf '%s' '{"hook":"legacy"}' > drift/opencode-v2/project/captured/events.jsonl;`,
+        ]
+      : []),
+    ...(stale
+      ? [`mkdir -p drift/v2-captured && printf '%s' '{"hook":"stale"}' > drift/v2-captured/events.jsonl;`]
+      : []),
     ...Object.entries(runs).map(
       ([name, records]) =>
         `mkdir -p "drift/opencode-v2/${name}/captured" && printf '%s' '${records}' > "drift/opencode-v2/${name}/captured/events.jsonl";`,
@@ -411,7 +419,7 @@ function runV2Drift({ none = 0, runs = {}, reported }) {
     GITHUB_WORKSPACE="$PWD"
     docker() {
       case "$*" in
-        *"opencode-v2-run.txt"*) echo "docker: copy" >> calls.txt; script="\${@: -1}"; sh -ec "\${script//\\/drift/$PWD/drift}"; return $? ;;
+        *"opencode-v2-run.txt"*) echo "docker: copy" >> calls.txt; for a in "$@"; do case "$a" in V2_STAGE=*) export "$a" ;; esac; done; script="\${@: -1}"; sh -ec "\${script//\\/drift/$PWD/drift}"; return $? ;;
         *"--network bridge"*) echo "docker: bridge" >> calls.txt; return 0 ;;
         *"--network none"*) echo "docker: none" >> calls.txt; mkdir -p drift/opencode-v2; ${made} return ${none} ;;
       esac
@@ -456,6 +464,53 @@ it("keeps a failed OpenCode v2 drive's own code and phase, whatever the copy fin
       JSON.stringify(runs),
     ).toEqual(["code=6", "failed_phase="]);
   }
+});
+
+it("copies the reported OpenCode v2 run, never a legacy project/captured beside it", () => {
+  const lines = runV2Drift({
+    runs: { "opencode-v2-run-a": '{"hook":"reported"}' },
+    reported: "opencode-v2-run-a",
+    legacy: true,
+  });
+  expect(lines.filter((line) => line.startsWith("copied: "))).toEqual(['copied: ./events.jsonl {"hook":"reported"}']);
+  expect(lines).toContain("failed_phase=");
+});
+
+it("checks only what this step copied: stale staging does not make a run without records clean", () => {
+  expect(
+    runV2Drift({ runs: { "opencode-v2-run-a": "" }, reported: "opencode-v2-run-a", stale: true }).filter((line) =>
+      /^(failed_phase=|copied: )/.test(line),
+    ),
+  ).toEqual(["failed_phase=records"]);
+});
+
+it("makes a failed copy visible on the other lanes, keeping the drive's code and phase", () => {
+  const result = runWatchStep(
+    "Run the drift capture-compare",
+    {
+      "inputs.force_llm": "false",
+      "matrix.harness": "claude",
+      "matrix.pkg": "@anthropic-ai/claude-code",
+      "matrix.latest": "2.1.330",
+      "matrix.bootstrap": "install.cjs",
+    },
+    `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
+    GITHUB_WORKSPACE="$PWD"
+    docker() {
+      case "$*" in
+        *"--network bridge"*) return 0 ;;
+        *"--network none"*) mkdir -p drift/claude/project/captured && echo '{}' > drift/claude/project/captured/a.jsonl; return 0 ;;
+      esac
+    }
+    # A copy that fails.
+    cp() { return 1; }
+    trap 'code=$?; cat "$GITHUB_OUTPUT"; exit $code' EXIT`,
+    "harness-watch",
+    1,
+  );
+  expect(result.stdout).toContain("code=0");
+  expect(result.stdout).toContain("failed_phase=");
+  expect(result.stdout + result.stderr).toMatch(/copying .*captured for the artifact failed/);
 });
 
 it("copies the OpenCode v2 run the driver reported, and no other", () => {

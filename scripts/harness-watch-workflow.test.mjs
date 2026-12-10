@@ -548,10 +548,19 @@ describe("harness-watch workflow structure", () => {
   it("copies the reported OpenCode v2 run's records as the container's user, and never records their absence as clean", () => {
     const drift = jobSource("drift");
     expect(drift).toContain("COMMON=(--rm --init --user node");
-    expect(drift).toContain('elif [ "${{ matrix.harness }}" = "opencode-v2" ]; then');
-    expect(drift).toContain('docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec \'');
+    expect(drift).toContain('docker run --network none "${COMMON[@]}" -e "V2_STAGE=$STAGE" "$IMAGE" sh -ec \'');
     expect(drift).toContain('name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"');
-    expect(drift).toContain('cp -r "/drift/opencode-v2/$name/captured" /drift/v2-captured');
+    // Into a staging folder this step names and the container creates new.
+    expect(drift).toContain('-e "V2_STAGE=$STAGE"');
+    expect(drift).toContain('mkdir "/drift/$V2_STAGE"');
+    expect(drift).toContain('cp -r "/drift/opencode-v2/$name/captured/." "/drift/$V2_STAGE/"');
+    expect(drift).toContain('[ -s "$SCRATCH_ROOT/$STAGE/events.jsonl" ]');
+    // v2 is selected before the legacy folders, so it never copies one.
+    expect(drift.indexOf('if [ "${{ matrix.harness }}" = "opencode-v2" ]; then')).toBeLessThan(
+      drift.indexOf('elif [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then'),
+    );
+    // The other lanes' copy errors are not swallowed.
+    expect(drift).toContain('echo "::error::copying $COPY_FAILED for the artifact failed" >&2');
     expect(drift).toContain("FAILED_PHASE=records");
     expect(drift).toContain(
       'elif [ "${{ steps.drive.outputs.failed_phase }}" = "records" ]; then VERDICT=records-missing',

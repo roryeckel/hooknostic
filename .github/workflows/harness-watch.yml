@@ -1040,37 +1040,55 @@ jobs:
           # Copy capture + report next to the workspace for artifact upload,
           # still under set +e and before the outputs, so the copy can only add
           # to the verdict: an install or drive failure keeps its own code and
-          # phase whatever the copy does.
-          # The driver runs each session in <scratch>/project, its homes beside it.
-          if [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then
-            cp -r "$SCRATCH_HOST/project/.opencode/plugins/captured" "./captured-${{ matrix.harness }}"
-          elif [ -d "$SCRATCH_HOST/project/captured" ]; then
-            cp -r "$SCRATCH_HOST/project/captured" "./captured-${{ matrix.harness }}"
-          elif [ "${{ matrix.harness }}" = "opencode-v2" ]; then
+          # phase whatever the copy does. A failed copy is never silent.
+          COPY_FAILED=""
+          if [ "${{ matrix.harness }}" = "opencode-v2" ]; then
+            # Selected first, so a v2 job never copies a legacy project/captured.
             # OpenCode v2's records are in the run's own case root, which the
             # container made 0700 as its user. The driver names the run it
             # reported in <scratch>/opencode-v2-run.txt; exactly that run's
-            # records are copied out, by that user, to the mounted /drift.
-            docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec '
-              name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"
-              case "$name" in
-                */* | *..* | "") exit 0 ;;
-                opencode-v2-run-*) ;;
-                *) exit 0 ;;
-              esac
-              if [ -d "/drift/opencode-v2/$name/captured" ]; then cp -r "/drift/opencode-v2/$name/captured" /drift/v2-captured; fi'
-            if [ -s "$SCRATCH_ROOT/v2-captured/events.jsonl" ] && cp -r "$SCRATCH_ROOT/v2-captured" "./captured-${{ matrix.harness }}"; then
+            # records are copied, by that user, into a staging folder this step
+            # names and the container creates new (mkdir fails if it exists), so
+            # the check below is of what this step just copied.
+            STAGE="v2-captured-$(date +%s)-$-$RANDOM"
+            if docker run --network none "${COMMON[@]}" -e "V2_STAGE=$STAGE" "$IMAGE" sh -ec '
+                name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"
+                case "$name" in
+                  */* | *..* | "") exit 1 ;;
+                  opencode-v2-run-*) ;;
+                  *) exit 1 ;;
+                esac
+                case "$V2_STAGE" in
+                  */* | *..*) exit 1 ;;
+                  v2-captured-*) ;;
+                  *) exit 1 ;;
+                esac
+                mkdir "/drift/$V2_STAGE"
+                cp -r "/drift/opencode-v2/$name/captured/." "/drift/$V2_STAGE/"' &&
+              [ -s "$SCRATCH_ROOT/$STAGE/events.jsonl" ] &&
+              cp -r "$SCRATCH_ROOT/$STAGE" "./captured-${{ matrix.harness }}"; then
               :
             elif [ "$CODE" = 0 ] && [ -z "${FAILED_PHASE:-}" ]; then
               # The drive exited 0, but there is nothing to compare: never clean.
               echo "::error::The OpenCode v2 drive exited 0, but the run it reported left no non-empty captured/events.jsonl"
               FAILED_PHASE=records
             fi
+          # The driver runs each other session in <scratch>/project, its homes beside it.
+          elif [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then
+            cp -r "$SCRATCH_HOST/project/.opencode/plugins/captured" "./captured-${{ matrix.harness }}" ||
+              COPY_FAILED="$SCRATCH_HOST/project/.opencode/plugins/captured"
+          elif [ -d "$SCRATCH_HOST/project/captured" ]; then
+            cp -r "$SCRATCH_HOST/project/captured" "./captured-${{ matrix.harness }}" ||
+              COPY_FAILED="$SCRATCH_HOST/project/captured"
           fi
           set -e
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
           cat "drift-report-${{ matrix.harness }}.log"
+          if [ -n "$COPY_FAILED" ]; then
+            echo "::error::copying $COPY_FAILED for the artifact failed" >&2
+            exit 1
+          fi
 
       - name: Write the verdict artifact
         if: always() && steps.gate.outputs.run == 'true'
