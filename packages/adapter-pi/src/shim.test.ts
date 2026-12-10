@@ -355,6 +355,54 @@ describe("createHooknosticExtension", () => {
     }
   });
 
+  // Reporting never decides the call. An extension that replaced console.error
+  // with one that throws while the shim reports an earlier hook's refused
+  // rewrite drops neither a later hook's block nor the rewrite it accepted.
+  it.each(["block", "rewrite"] as const)("keeps a later %s though reporting throws", async (kind) => {
+    const pi = fakePi();
+    const input = { command: "original" };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {
+      throw new Error("sink refused");
+    });
+    try {
+      createHooknosticExtension(
+        pluginWith([
+          hook("tool.before", {
+            id: "invalid",
+            capabilities: { "tool.before.input.replace": "required" },
+            async run() {
+              return { kind: "replaceInput" as const, input: null };
+            },
+          }),
+          kind === "block"
+            ? hook("tool.before", {
+                id: "guard",
+                capabilities: { "tool.before.block": "required" },
+                async run() {
+                  return { kind: "block" as const, reason: "blocked by guard" };
+                },
+              })
+            : hook("tool.before", {
+                id: "rewrite",
+                capabilities: { "tool.before.input.replace": "required" },
+                async run() {
+                  return replaceInput({ command: "rewritten" });
+                },
+              }),
+        ]),
+        { ...INVOCATION, capabilities: LEVELS },
+      )(pi);
+      const result = await fire(pi, "tool_call", { type: "tool_call", toolName: "bash", toolCallId: "c1", input });
+      if (kind === "block") expect(result).toEqual({ block: true, reason: "blocked by guard" });
+      else {
+        expect(result).toBeUndefined();
+        expect(input).toEqual({ command: "rewritten" });
+      }
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("applies a captured updateShell rewrite through the same live input object", async () => {
     const pi = fakePi();
     createHooknosticExtension(
