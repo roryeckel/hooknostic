@@ -325,6 +325,15 @@ under ignored `captured/`; it fails if the session log lacks the injection.
 | Reference forms, remote | The transport probes add bare `$NAME`, `%NAME%`, `$PLUGIN_ROOT`, `${PLUGIN_ROOT:-fallback-root}` and a header **named** `X-Probe-Name-$HOOKNOSTIC_PROBE_SET`. Bare `$NAME` expanded in the URL and header values; `%NAME%` and bare `$PLUGIN_ROOT` stayed literal; `${PLUGIN_ROOT:-fallback-root}` became `fallback-root`; the header name arrived as written on all four routes. | Header names are conforming; the alias-with-fallback is a deviation. The loader's header-name validation already rejects `${...}` there. |
 | Plugin stdio `cwd` | `./sub`, `${PLUGIN_ROOT}/sub`, `${PLUGIN_DATA}` and alias-rooted values holding `${NAME}`, `${NAME:-x}` or `$NAME` were honoured. An absolute path, a bare relative `sub`, a wholly ambient `${NAME}` and `${NAME:-<absolute>}` all ran in the plugin root instead; an alias-rooted value that expanded to an invalid path failed to spawn. | The forms Copilot ignores are exactly those Agent Plugins 1.0 makes invalid, which the loader already rejects. The project route honoured every form. |
 
+The probe's MCP servers have changed their replies since the observations in
+this section were recorded. `probe-mcp-server.mjs` (stdio) now answers a
+method it does not serve with JSON-RPC error -32601 where it returned an empty
+success. `mcp-transport-server.mjs` already did; its Streamable HTTP endpoint
+now also answers an unsupported `MCP-Protocol-Version` with a plain 400, and
+its `initialize` answers the version asked for when supported instead of
+always 2025-06-18. These observations predate that change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
 ## Plugins
 
 - **Agent Plugins 1.0** is native: `plugin.json` with the canonical `$schema`,
