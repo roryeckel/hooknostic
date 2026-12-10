@@ -29,6 +29,9 @@ const nodePty = () => createRequire(new URL("../packages/cli/package.json", impo
  * for them, and the host merges them into the program's environment alone
  * (pty-host.mjs). They are never in the host's environment or on its command
  * line. Without it, nothing changes: the host starts the terminal at once.
+ * The values are sent once, on the host's first request, and the client keeps
+ * no copy after that (`privateEnvHeld`); the caller's own `options` object is
+ * the caller's to drop.
  *
  * @param {{ env: Record<string, string | undefined>, privateEnv?: Record<string, string>, cwd: string, cols?: number, rows?: number, name?: string, platform?: string, module?: string, startProcess?: typeof spawn }} options
  */
@@ -93,10 +96,43 @@ export function startPtyHost(file, args, options) {
     exit = value;
     for (const listener of exitListeners) listener(exit);
   };
+  // The private environment, delivered once: this function holds the only
+  // copy, answers the first request, and is then dropped, values and all. A
+  // second request, or one from a host given none, gets nothing and is
+  // reported through onError, never with the values. A send the closing
+  // channel refuses is reported the same way, never thrown.
+  let answerPrivateRequest =
+    privateEnv === undefined
+      ? undefined
+      : ((values) => () => {
+          answerPrivateRequest = undefined;
+          // Cleared here so no callback below keeps the values alive.
+          const message = { type: "private-env", env: values };
+          values = undefined;
+          const undelivered = (error) =>
+            onError(`pty host: the private environment was not delivered (${error?.code ?? "the channel had closed"})`);
+          if (!host.connected) return undelivered();
+          try {
+            host.send(message, (error) => {
+              if (error) undelivered(error);
+            });
+          } catch (error) {
+            undelivered(error);
+          }
+        })({ ...privateEnv });
+  let privateAnswered = false;
   host.on("message", (message) => {
     if (message?.type === "private-env-request") {
-      // Only a host started with the flag asks; one without it gets nothing.
-      if (privateEnv !== undefined && host.connected) host.send({ type: "private-env", env: { ...privateEnv } });
+      if (answerPrivateRequest !== undefined) {
+        privateAnswered = true;
+        answerPrivateRequest();
+      } else {
+        onError(
+          privateAnswered
+            ? "pty host: asked for the private environment again; nothing sent"
+            : "pty host: asked for a private environment it was not given; nothing sent",
+        );
+      }
     } else if (message?.type === "ready") pid = message.pid;
     else if (message?.type === "data") for (const listener of dataListeners) listener(message.data);
     else if (message?.type === "exit") {
@@ -120,6 +156,10 @@ export function startPtyHost(file, args, options) {
     },
     /** The host process's pid. */
     hostPid: host.pid,
+    /** Whether this client still holds the private environment: true until the host's first request. */
+    get privateEnvHeld() {
+      return answerPrivateRequest !== undefined;
+    },
     onData(listener) {
       dataListeners.add(listener);
       return { dispose: () => dataListeners.delete(listener) };
