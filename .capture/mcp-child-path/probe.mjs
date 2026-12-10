@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,11 @@ const repoRoot = resolve(captureRoot, "../..");
 const probeRoot = join(captureRoot, "probe");
 const marker = "synthetic-marker";
 const variants = ["undeclared", "declared"];
-const shellFor = (command) => process.platform === "win32" && !command.toLowerCase().endsWith(".exe");
+// cross-spawn, not a shell: a Windows .cmd harness gets its arguments quoted,
+// so a plugin folder under a temporary folder with a space in its path (a
+// profile named "Jane Doe") reaches the harness whole. Node's shell option
+// joins the arguments unquoted.
+const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
 
 // The capture's assertion only needs platform process state and the synthetic
 // marker below.  Start from a small allowlist rather than trying to recognize
@@ -88,12 +93,11 @@ function localDate(date = new Date()) {
  */
 function checked(command, args, options) {
   if (!options?.cwd || !options.env) throw new Error(`: a child needs its working folder and environment named`);
-  const result = spawnSync(command, args, {
+  const result = crossSpawn.sync(command, args, {
     cwd: options.cwd,
     env: options.env,
     encoding: "utf8",
     timeout: options.timeout ?? 60_000,
-    shell: shellFor(command),
     input: options.input,
   });
   assert.equal(
@@ -229,10 +233,9 @@ function captureOpenCode(results, scratch) {
 
 function asyncRun(command, args, options) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, {
+    const child = crossSpawn(command, args, {
       cwd: options.cwd,
       env: options.env,
-      shell: shellFor(command),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";

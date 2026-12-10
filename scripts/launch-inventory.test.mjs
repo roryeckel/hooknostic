@@ -203,12 +203,12 @@ const INVENTORY = {
   ],
   ".capture/mcp-child-path/probe.mjs": [
     [
-      "const result = spawnSync(command, args, {",
+      "const result = crossSpawn.sync(command, args, {",
       1,
       "checked: checked() requires a named cwd and env; every harness call passes launchIn's",
     ],
     [
-      "const child = spawn(command, args, {",
+      "const child = crossSpawn(command, args, {",
       1,
       "checked: asyncRun's one caller passes the Codex launch's env and project",
     ],

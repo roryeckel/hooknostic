@@ -26,8 +26,8 @@ afterEach(() => {
 
 // One script for the three harnesses (its first argument names which).
 const STAND_IN = String.raw`
-import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -38,15 +38,14 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 
+// cross-spawn (the repository's), so a .cmd server and its arguments are
+// quoted whatever the paths hold; CROSS_SPAWN_FROM is set by the test above this.
+const crossSpawn = createRequire(CROSS_SPAWN_FROM)("cross-spawn");
+
 /** A stdio MCP server, started and disconnected at once, as a client listing servers does. */
 function start(command, commandArgs, { cwd, env }) {
   return new Promise((done, fail) => {
-    const child = spawn(command, commandArgs, {
-      cwd,
-      env,
-      stdio: ["pipe", "ignore", "inherit"],
-      shell: process.platform === "win32" && /\.cmd$/i.test(command),
-    });
+    const child = crossSpawn(command, commandArgs, { cwd, env, stdio: ["pipe", "ignore", "inherit"] });
     const timer = setTimeout(() => {
       child.kill();
       fail(new Error("stand-in " + name + ": " + command + " did not exit"));
@@ -141,7 +140,10 @@ function standIns(root) {
   const bin = join(root, "bin");
   mkdirSync(bin);
   const script = join(bin, "stand-in.mjs");
-  writeFileSync(script, STAND_IN);
+  writeFileSync(
+    script,
+    `const CROSS_SPAWN_FROM = ${JSON.stringify(join(repo, "packages", "core", "package.json"))};\n${STAND_IN}`,
+  );
   for (const name of ["claude", "opencode", "codex"]) launcher(bin, name, script);
   const otherBin = join(root, "other-codex");
   mkdirSync(otherBin);
@@ -226,8 +228,12 @@ it("mcp-child-path never credits a second codex binary of the same version with 
     "codex 1 codex-cli 0.153.0 declared",
   ]);
   expect(result.status).not.toBe(0);
-  expect(result.stderr).toMatch(
-    /MCP child wrote no record to \S*hooknostic-mcp-environment-[^\\/]+[\\/]codex-2-codex-cli-0\.153\.0-undeclared[\\/]records[\\/]path-recorder\.jsonl/,
+  // The diagnostic, then the path's end: nothing is assumed about the
+  // characters before the run's folder (a temporary folder can hold spaces).
+  const missing = /MCP child wrote no record to (.+)$/m.exec(result.stderr)?.[1]?.trim();
+  expect(missing, result.stderr.slice(-2000)).toBeDefined();
+  expect(missing).toMatch(
+    /[\\/]hooknostic-mcp-environment-[^\\/]+[\\/]codex-2-codex-cli-0\.153\.0-undeclared[\\/]records[\\/]path-recorder\.jsonl$/,
   );
 }, 300_000);
 
