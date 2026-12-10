@@ -108,6 +108,12 @@ export interface PlaybackTargetOverride {
    * native deadline is the hooks' budgets plus this.
    */
   processAllowanceMs?: number;
+  /**
+   * The build's `runtime.onHookError`, replacing the product default. It
+   * reaches both the dispatcher's policy and the generator, which emits the
+   * native `onFailure` switch from it.
+   */
+  onHookError?: RuntimePolicy["onHookError"];
 }
 
 function targetFor(adapter: HarnessAdapter, output: string, override: PlaybackTargetOverride = {}) {
@@ -429,6 +435,7 @@ export async function buildPlaybackArtifact(
   const buildRuntime: Required<RuntimePolicy> = {
     ...RUNTIME_POLICY,
     ...(override.processAllowanceMs === undefined ? {} : { processAllowanceMs: override.processAllowanceMs }),
+    ...(override.onHookError === undefined ? {} : { onHookError: override.onHookError }),
   };
   await writeFile(
     entryPath,

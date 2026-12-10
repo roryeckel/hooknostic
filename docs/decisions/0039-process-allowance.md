@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted, 2026-11-13.
+Accepted, 2026-11-13. Amended 2026-12-08: under `onHookError: "block"`, a failure
+past the native deadline blocks where the harness offers a switch (see below).
 
 ## Context
 
@@ -105,3 +106,106 @@ declaration shrink the margin that protects it.
   would carry a second copy of the same policy, divergent from the product, and
   the fail-open would remain for consumers. The capture supplies the number, so
   the number belongs in the model.
+
+## Amendment — 2026-12-08: the native half of `onHookError: "block"`
+
+The allowance made a native timeout rarer; it could not make one safe. A guard
+whose process fails still failed open, under either policy, because the failure
+happens where only the harness sees it. Claude Code (2.1.295) and Codex
+(0.173.0) now offer a per-handler `onFailure: "block"`, which turns a hook that
+cannot start, exits with an unexpected code, times out, or prints invalid output
+into the event's block (`.capture/hook-on-failure`).
+
+1. **`onHookError: "block"` now also asks the harness to block on a failed hook
+   process**, by emitting `onFailure: "block"` on the Claude Code and Codex
+   entries. The default, `"continue"`, emits nothing, so the native hook
+   entries a default build writes are unchanged. The bundled runtime is not:
+   the same change fixes the Codex reply encoding (point 6) and the
+   surrogate-safe clipping of context and notifications, so default Codex
+   runtimes and the committed example bundles differ.
+2. **Only on the events where the dispatcher already blocks a failing
+   handler**: the native events whose `<event>.block` capability the target
+   rates. That means PreToolUse, UserPromptSubmit and PermissionRequest on both,
+   and PreCompact on Claude Code. The guarantee stays one guarantee, whichever
+   side of the process boundary fails. A test holds each adapter's event set to
+   its profile.
+3. **Never on other events**, because there the switch means something
+   `onHookError` never claimed, and on Codex three of those are hazards:
+   - a SessionEnd handler set to `block` is dropped with a warning;
+   - a Stop hook that keeps failing under `block` keeps the turn going without
+     end;
+   - a SessionStart failure under `block` ends the turn.
+4. **No version gate.** Builds before the feature ignore the key and still run
+   the entry with the rest of the file applied. Emitting it costs those builds
+   nothing, and they keep failing open on a native failure, as before. The
+   evidence is bounded:
+   - observed on Claude Code 2.1.238 and 2.1.294 (plugin and project settings)
+     and on Codex 0.148.0 and 0.172.0;
+   - not observed on Claude Code 2.1.139 through 2.1.237, the bottom of its
+     supported range, which starts at 2.1.139 because generated exec-form hooks
+     run only from that build (`.capture/claude-exec-form`). The capture also
+     ran Claude Code 2.0.0, below the range, where generated hooks do not run
+     at all; with shell-form entries it ignored the key the same way;
+   - for Codex 0.140.0 and 0.147.0, the bottom of its range, by source
+     inspection only: there `HookHandlerConfig` and `MatcherGroup` are not
+     `deny_unknown_fields`, as on 0.148.0.
+5. **Internal errors still fail open.** The command shims exit 0 on their own
+   caught errors, with an empty or valid reply, so the switch cannot turn a
+   Hooknostic defect it reports into a block. Only what the shim cannot catch
+   (the bundle failing to load, the process dying, a reply cut short) counts as
+   a failure, and that is the case this amendment exists for.
+6. **Every reply must be one the harness accepts.** Under the switch, a reply
+   the harness rejects is a failure too, so it blocks. Codex rejects a deny or
+   `decision: "block"` with an empty reason, and `updatedInput: null`, and
+   without the switch it dropped them and let the action go ahead
+   (`.capture/codex-reply-acceptance`). "Empty" is Rust's `trim`, so a reason
+   of U+0085 alone counts. A reply carrying an unpaired surrogate is rejected
+   too (Codex parses with serde_json): with one in a deny's reason the call
+   ran, and with one in a rewrite the original call ran. The runtime produced
+   one whenever a context budget cut through an emoji, and a hook can write one
+   itself (`"👋".slice(0, 1)`). The fixes:
+   - the Codex encoder sends a default reason for one that is empty by Rust's
+     rule;
+   - it replaces an unpaired surrogate in context, a reason or a notification
+     with U+FFFD, which Codex accepted;
+   - a rewrite that is not a plain object, or holds an unpaired surrogate in a
+     key or a string, is refused at dispatch (HN401), never altered. Both are
+     judged on the frozen copy dispatch reads once, when it accepts the
+     rewrite (ADR-0003, 2026-12-09 amendment), not on the hook's own value,
+     which a Proxy can answer differently each time; an Array subclass, which
+     can override its own methods, is refused by the SDK's JSON-value rules.
+     Later hooks see that copy and the encoder sends it, so Codex runs the
+     command they checked;
+   - the runtime clips context and notifications at a character boundary;
+   - a test feeds the built Codex shim every effect its capabilities admit and
+     holds each reply to Codex's parser rules.
+
+   Claude Code's replies have not had the same audit. It and GitHub Copilot CLI
+   did accept an unpaired surrogate in context and in a deny's reason, and put
+   U+FFFD in its place (`.capture/reply-surrogates`), so the repair stays in the
+   Codex encoder.
+
+Consequences: a consumer who chose `"block"` gets a gate that holds when the
+gate's own process breaks. They also get the cost of that:
+
+- **Codex trust.** On codex-cli 0.173.0 and later an entry's trust hash
+  includes `onFailure` (by upstream source: `discovery.rs`, test
+  `failure_policy_is_preserved_in_discovery_and_trust_hashes`). Switching the
+  policy, or rebuilding or syncing a `"block"` project with a release that
+  emits the key, changes the three entries, and Codex can skip them until they
+  are trusted again: a fail-open consequence of a fail-closed setting. The
+  docs tell consumers to re-approve each entry and confirm a harmless deny by
+  its effect.
+- **Broken installations block,** on every call the native entry receives,
+  which can be wider than the hook's portable match: Codex's PreToolUse entry
+  has no native matcher on its recommended range. A missing Node or runtime
+  blocks on every route. An edited runtime blocks only where Codex's
+  `hooknostic sync` bootstrap checks owned files; Claude Code runs it as
+  edited.
+- **Slow starts block.** A process allowance too small for the host now blocks
+  the guarded actions instead of letting them through; `processAllowanceMs`
+  remains the remedy.
+
+A playback drive breaks one entry's runtime path and requires the block from
+the build the profiles' live-probe record names. A default build, as the
+control, must fail open.
