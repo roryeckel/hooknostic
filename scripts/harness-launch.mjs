@@ -19,7 +19,7 @@ import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:f
 import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
-import { fileIdentity, liveStandInRun, replacedStandIn, sameIdentity, standInEntry } from "./stand-in-run.mjs";
+import { fileIdentity, liveStandInRun, sameIdentity, standInEntry } from "./stand-in-run.mjs";
 
 /**
  * What checkHarnessLaunch approved, by the exact path it returned: a
@@ -155,8 +155,9 @@ export function checkHarnessLaunch(
     return entry.real;
   }
   // Registered by path, but another file is there now: never started, as the
-  // stand-in or with its prefix.
-  if (replacedStandIn(file, self, { platform })) {
+  // stand-in, with its prefix, or as a real harness. Decided on the one read
+  // above, never looked up again.
+  if (entry !== undefined) {
     throw new Error(
       `Refusing to start ${file} for ${harness}: it is registered as a stand-in, but it is not the file that was ` +
         "registered (its file id, size or bytes have changed since).",

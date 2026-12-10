@@ -501,4 +501,48 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     );
     expect(copies).toEqual([]);
   });
+
+  // One read decides: a registered stand-in that does not match is refused on
+  // that read, never looked up again (where a second read could match, and a
+  // grant then approve the path as a real harness).
+  it("refuses a changed stand-in on the read that found it changed, even if a second read would match", () => {
+    const run = liveRunFolder("one-read-run");
+    const self = {
+      VITEST: "true",
+      HKN_STAND_IN_RUN: run,
+      HKN_REAL_HARNESS: "opencode",
+      HOOKNOSTIC_PLAYBACK: "opencode-v2",
+    };
+    const bin = join(run, "bin");
+    mkdirSync(bin, { recursive: true });
+    const file = join(bin, cmd("opencode"));
+    const original = process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n";
+    writeFileSync(file, original, { mode: 0o755 });
+    registerStandIn(file, self);
+    // Changed in place: the same file, other bytes of the same length.
+    writeFileSync(file, original.replace("0", "1"));
+    const real = fold(realpathSync.native(file));
+    // Before the second open of it, its registered bytes are put back.
+    const fs = createRequire(import.meta.url)("node:fs");
+    const openSync = fs.openSync;
+    let opens = 0;
+    fs.openSync = function (target, ...rest) {
+      if (typeof target === "string" && fold(resolve(target)) === real && ++opens === 2)
+        fs.writeFileSync(target, original);
+      return openSync.call(this, target, ...rest);
+    };
+    syncBuiltinESMExports();
+    let approved;
+    let thrown;
+    try {
+      approved = checkHarnessLaunch("opencode", file, { cwd: root, self });
+    } catch (error) {
+      thrown = error;
+    } finally {
+      fs.openSync = openSync;
+      syncBuiltinESMExports();
+    }
+    expect(approved, "approved").toBeUndefined();
+    expect(thrown?.message).toMatch(/registered as a stand-in, but it is not the file that was registered/);
+  });
 });

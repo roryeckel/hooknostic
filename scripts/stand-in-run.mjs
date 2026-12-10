@@ -354,16 +354,6 @@ export function standInEntry(file, env = process.env, platform = process.platfor
 }
 
 /**
- * Whether the live run registered `file`'s path as a stand-in, but the file
- * there now is not the one registered: another file took the path, or its
- * size or bytes changed.
- */
-export function replacedStandIn(file, env = process.env, { platform = process.platform } = {}) {
-  const entry = standInEntry(file, env, platform);
-  return entry !== undefined && !entry.same;
-}
-
-/**
  * The real path of `file` if the live run registered it there, inside the
  * run's folder, and it is still the file that was registered; otherwise
  * undefined.
