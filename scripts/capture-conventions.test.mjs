@@ -202,6 +202,97 @@ describe("Codex model-request and Stop-notice runners", () => {
     ).toEqual({ HKN_CAPTURE_DIR: "scratch" });
   });
 
+  it("promotes precompact records by appending, never dropping or changing one", () => {
+    const promote = join(repo, ".capture/codex-model-request/promote-precompact-failure.mjs");
+    const out = tempDir("hooknostic-promote-out-");
+    const scratch = join(tempDir("hooknostic-promote-scratch-"), "case");
+    const arm = join(out, "0.175.0", "precompact-exit1-block");
+    mkdirSync(arm, { recursive: true });
+    const summary = {
+      exit: 1,
+      preCompactRuns: 1,
+      compactionRequests: 0,
+      postCompactRuns: 0,
+      requestsAfterPreCompact: [],
+      stopRuns: 0,
+      scratch,
+      hookLines: [],
+    };
+    writeFileSync(join(arm, "summary.json"), JSON.stringify(summary));
+    writeFileSync(
+      join(arm, "stderr.txt"),
+      `warning: not a status line\nhook: PreCompact\nhook: PreCompact Blocked in ${scratch}\\project\nturn interrupted\n`,
+    );
+    const into = join(tempDir("hooknostic-promote-into-"), "observations.json");
+    const earlier = [
+      { harness: "claude", version: "2.1.337", case: "pre-exit1-block@plugin", callRan: false },
+      { harness: "codex", version: "0.175.0", case: "pre-exit1-block", callRan: false },
+    ];
+    writeFileSync(into, JSON.stringify(earlier, null, 2) + "\n");
+    const run = () =>
+      spawnSync(process.execPath, [promote, "--from", out, "--into", into, "0.175.0"], {
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+
+    const first = run();
+    expect(first.status, first.stderr).toBe(0);
+    const written = JSON.parse(readFileSync(into, "utf8"));
+    expect(written.slice(0, 2)).toEqual(earlier);
+    expect(written.slice(2)).toEqual([
+      {
+        harness: "codex",
+        version: "0.175.0",
+        case: "precompact-exit1-block",
+        hooks: { PreCompact: ["exit1:block"] },
+        exit: 1,
+        preCompactRuns: 1,
+        compactionRequests: 0,
+        postCompactRuns: 0,
+        requestsAfterPreCompact: [],
+        stopRuns: 0,
+        messages: ["hook: PreCompact", "hook: PreCompact Blocked in <scratch>\\project", "turn interrupted"],
+      },
+    ]);
+
+    // The same record again adds nothing.
+    const bytes = readFileSync(into, "utf8");
+    expect(run().status).toBe(0);
+    expect(readFileSync(into, "utf8")).toBe(bytes);
+
+    // A different outcome for a recorded case is refused, and the file kept.
+    writeFileSync(join(arm, "summary.json"), JSON.stringify({ ...summary, exit: 0 }));
+    const changed = run();
+    expect(changed.status).not.toBe(0);
+    expect(changed.stderr).toMatch(/already recorded, differently/);
+    expect(readFileSync(into, "utf8")).toBe(bytes);
+  });
+
+  it("isolates every home, temp and Codex state variable inside the scratch folder", async () => {
+    const { ISOLATED_NAMES, assertIsolated, isolatedHome, probeEnvironment } = await runner();
+    const scratch = tempDir("hooknostic-isolated-");
+    const isolated = isolatedHome(join(scratch, "case"));
+    expect(Object.keys(isolated).sort()).toEqual([...ISOLATED_NAMES].sort());
+    for (const folder of Object.values(isolated)) expect(existsSync(folder), folder).toBe(true);
+    // The real home, in another spelling, is replaced rather than kept beside it.
+    const env = probeEnvironment({ UserProfile: "C:\\Users\\someone", Home: "/home/someone", PATH: "path" }, isolated, {
+      platform: "win32",
+    });
+    expect(() => assertIsolated(env, scratch)).not.toThrow();
+    expect(env).not.toHaveProperty("UserProfile");
+
+    expect(() => assertIsolated({ ...env, TEMP: tmpdir() }, scratch)).toThrow(/TEMP=.* is not inside/);
+    expect(() => assertIsolated({ ...env, CODEX_HOME: scratch }, scratch)).toThrow(/CODEX_HOME=.* is not inside/);
+    expect(() => assertIsolated({ ...env, CODEX_SQLITE_HOME: join(scratch, "..", "x") }, scratch)).toThrow(
+      /not inside/,
+    );
+    const { LOCALAPPDATA: _dropped, ...missing } = env;
+    expect(() => assertIsolated(missing, scratch)).toThrow(/LOCALAPPDATA must be set once/);
+    expect(() => assertIsolated({ ...env, Codex_Home: join(scratch, "y") }, scratch)).toThrow(
+      /CODEX_HOME must be set once/,
+    );
+  });
+
   it("writes a config.toml that names any scratch path exactly", async () => {
     const { codexConfig, tomlString } = await runner();
     // A --scratch under a folder named O'Brien, as Windows writes it, and a

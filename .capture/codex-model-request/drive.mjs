@@ -1,20 +1,27 @@
 #!/usr/bin/env node
 // Model-request and compaction hook probe for Codex CLI, with no model spend.
 //
-//   HOOKNOSTIC_CODEX_BIN=<codex.exe> node --experimental-strip-types \
-//     .capture/codex-model-request/drive.mjs [--scratch <dir>] [scenario...]
+//   node --experimental-strip-types .capture/codex-model-request/drive.mjs \
+//     [--bin <codex.exe>] [--expect-version <x.y.z>] [--out <dir>] [--scratch <dir>] [scenario...]
+//
+// `--bin` names the build (else HOOKNOSTIC_CODEX_BIN, else `codex` on PATH);
+// `--expect-version` refuses any other. The precompact-* scenarios require
+// both, and --scratch: they never take a build from PATH.
 //
 // Each scenario gets a fresh scratch folder, in --scratch or the OS temp
 // folder, holding the project Codex runs in, the tee's records
-// (HKN_CAPTURE_DIR, which the runner sets) and a CODEX_HOME (config.toml with
+// (HKN_CAPTURE_DIR, which the runner sets), a home, a temp folder and Codex's
+// SQLite folder (every child, `--version` and `git` included, runs with HOME,
+// USERPROFILE, APPDATA, LOCALAPPDATA, TEMP and TMP there; runner.mjs
+// isolatedHome), and a CODEX_HOME (config.toml with
 // the playback provider, a project trust entry and `[windows] sandbox =
 // "unelevated"`), a `.codex/hooks.json` of teeing hooks, and one `codex exec`.
 // The model is the loopback playback server behind a small proxy that can fail
 // a chosen sampling request (HTTP 500) or report a large token usage for one,
 // so retries and auto-compaction are induced without a real model. Every hook
 // appends its label and stdin payload to a log, and answers as the scenario
-// says. Writes .capture/codex-model-request/captured/<codex-version>/<scenario>/
-// (git-ignored).
+// says. Writes <out>/<codex-version>/<scenario>/, by default
+// .capture/codex-model-request/captured/ (git-ignored).
 import { execFileSync, execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +31,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { codexConfig, probeEnvironment, scratchOption } from "./runner.mjs";
+import { assertIsolated, codexConfig, isolatedHome, probeEnvironment, scratchOption } from "./runner.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -32,11 +39,28 @@ const { runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 
-const { scratch: SCRATCH, rest: ARGS } = scratchOption(process.argv.slice(2));
+const { scratch: SCRATCH, rest: REST } = scratchOption(process.argv.slice(2));
+/** Removes `--name <value>` from REST, returning the value. */
+function takeOption(name) {
+  const at = REST.indexOf(name);
+  if (at === -1) return undefined;
+  const value = REST[at + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error(`${name} needs a value`);
+  REST.splice(at, 2);
+  return value;
+}
+const BIN_OPTION = takeOption("--bin");
+const EXPECT_VERSION = takeOption("--expect-version");
+const OUT_OPTION = takeOption("--out");
+const ARGS = REST;
 const NONCE = randomBytes(4).toString("hex");
 const MODEL = "hooknostic-playback";
+/** The folder every case's own folder is made in. */
+const PARENT = SCRATCH ?? tmpdir();
+mkdirSync(PARENT, { recursive: true });
 
 function codexBinary() {
+  if (BIN_OPTION !== undefined) return resolve(BIN_OPTION);
   if (process.env["HOOKNOSTIC_CODEX_BIN"]) return resolve(process.env["HOOKNOSTIC_CODEX_BIN"]);
   const found = execSync(process.platform === "win32" ? "where codex" : "which codex", { encoding: "utf8" })
     .split(/\r?\n/)
@@ -46,11 +70,30 @@ function codexBinary() {
   return found;
 }
 
+/** An environment for one child: credentials and inherited settings removed, home and temp inside `root`. */
+function isolatedEnvironment(root, extra = {}) {
+  const env = probeEnvironment(process.env, { ...isolatedHome(root), ...extra });
+  assertIsolated(env, PARENT);
+  return env;
+}
+
+const requested = ARGS.length > 0 ? ARGS : null;
+if ((requested ?? []).some((name) => name.startsWith("precompact-"))) {
+  if (BIN_OPTION === undefined || EXPECT_VERSION === undefined || SCRATCH === undefined) {
+    throw new Error("the precompact-* scenarios need --bin, --expect-version and --scratch");
+  }
+}
 const BIN = codexBinary();
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: probeEnvironment(process.env, {}) })
+const VERSION = execFileSync(BIN, ["--version"], {
+  encoding: "utf8",
+  env: isolatedEnvironment(mkdtempSync(join(PARENT, "hkn-codex-version-"))),
+})
   .trim()
   .replace(/^codex-cli\s+/, "");
-const OUT = join(REPO, ".capture/codex-model-request/captured", VERSION);
+if (EXPECT_VERSION !== undefined && VERSION !== EXPECT_VERSION) {
+  throw new Error(`${BIN} is ${VERSION}, not ${EXPECT_VERSION}`);
+}
+const OUT = join(resolve(OUT_OPTION ?? join(REPO, ".capture/codex-model-request/captured")), VERSION);
 
 /** The teeing hook: `node tee.mjs <label>` logs its stdin, then answers as answers.json says for the label. */
 const TEE = `import { appendFileSync, readFileSync } from "node:fs";
@@ -65,7 +108,9 @@ appendFileSync(join(process.env.HKN_CAPTURE_DIR, "tee.jsonl"), JSON.stringify({ 
 const answer = JSON.parse(readFileSync(process.env.HKN_TEE_ANSWERS, "utf8"))[label] ?? {};
 if (answer.stdout !== undefined) process.stdout.write(typeof answer.stdout === "string" ? answer.stdout : JSON.stringify(answer.stdout));
 if (answer.stderr !== undefined) process.stderr.write(answer.stderr);
-process.exit(answer.exit ?? 0);
+// hang: outlive the entry's own timeout, then leave quietly.
+if (answer.hang !== undefined) setTimeout(() => process.exit(0), answer.hang);
+else process.exit(answer.exit ?? 0);
 `;
 
 const marker = (name) => `HKN-${NONCE}-${name}`;
@@ -141,31 +186,92 @@ const SCENARIOS = {
       tee("UserPromptSubmit", "key-control"),
     ],
   },
+  ...precompactFailures(),
 };
 
+/**
+ * PreCompact process failure under native onFailure, on an auto-compaction:
+ * the hook exits 1, or outlives its 3 s timeout, under `onFailure: "block"`,
+ * unset, or `"continue"`; and a hook that succeeds under "block". `onFailure`
+ * names the value the PreCompact entry must carry ("unset": no key), which the
+ * run checks on disk before it starts Codex.
+ */
+function precompactFailures() {
+  const modes = {
+    exit1: { answer: { stderr: "HKN-FAIL exit1 from PreCompact", exit: 1 }, timeout: 30 },
+    timeout: { answer: { hang: 60_000 }, timeout: 3 },
+    ok: { answer: {}, timeout: 30 },
+  };
+  const arms = [
+    ["exit1", "block"],
+    ["exit1", "unset"],
+    ["exit1", "continue"],
+    ["timeout", "block"],
+    ["timeout", "unset"],
+    ["timeout", "continue"],
+    ["ok", "block"],
+  ];
+  return Object.fromEntries(
+    arms.map(([mode, onFailure]) => [
+      `precompact-${mode}-${onFailure}`,
+      {
+        hooks: [
+          tee("PreCompact", "PreCompact", {
+            answer: modes[mode].answer,
+            timeout: modes[mode].timeout,
+            onFailure,
+            ...(onFailure === "unset" ? {} : { extra: { onFailure } }),
+          }),
+          tee("PostCompact"),
+          tee("Stop"),
+        ],
+        bigUsage: [1],
+        config: ["model_auto_compact_token_limit = 10000", "model_context_window = 32768"],
+      },
+    ]),
+  );
+}
+
+/**
+ * Throws unless every handler in hooks.json at `path` whose scenario entry names
+ * an `onFailure` carries exactly that value, or no key for "unset".
+ */
+function assertOnFailure(path, scenario) {
+  const written = JSON.parse(readFileSync(path, "utf8")).hooks;
+  for (const hook of scenario.hooks.filter((entry) => entry.onFailure !== undefined)) {
+    const handlers = (written[hook.event] ?? [])
+      .flatMap((group) => group.hooks)
+      .filter((handler) => handler.command.endsWith(` ${hook.label}`));
+    if (handlers.length !== 1) throw new Error(`${hook.event} ${hook.label}: ${handlers.length} handlers on disk`);
+    const actual = Object.hasOwn(handlers[0], "onFailure") ? handlers[0].onFailure : "unset";
+    if (actual !== hook.onFailure) {
+      throw new Error(`${hook.event} ${hook.label} carries onFailure ${actual}, but the case names ${hook.onFailure}`);
+    }
+  }
+}
+
 function prepare(name, scenario) {
-  const parent = SCRATCH ?? tmpdir();
-  mkdirSync(parent, { recursive: true });
-  const root = mkdtempSync(join(parent, `hkn-codex-model-request-${name}-`));
+  const root = mkdtempSync(join(PARENT, `hkn-codex-model-request-${name}-`));
   const project = join(root, "project");
-  const home = join(root, "codex-home");
+  const answersPath = join(root, "answers.json");
+  const env = isolatedEnvironment(root, { HKN_CAPTURE_DIR: root, HKN_TEE_ANSWERS: answersPath });
+  const home = env.CODEX_HOME;
   mkdirSync(join(project, ".codex"), { recursive: true });
-  mkdirSync(home, { recursive: true });
   writeFileSync(join(project, "README.md"), "# model request probe\n");
   writeFileSync(join(root, "tee.mjs"), TEE, "utf8");
   const teePath = join(root, "tee.mjs").replaceAll("\\", "/");
   const answers = Object.fromEntries(scenario.hooks.filter((hook) => hook.answer).map((hook) => [hook.label, hook.answer]));
-  writeFileSync(join(root, "answers.json"), JSON.stringify(answers), "utf8");
+  writeFileSync(answersPath, JSON.stringify(answers), "utf8");
   const hooks = {};
   for (const hook of scenario.hooks) {
     (hooks[hook.event] ??= []).push({
       ...(hook.matcher === undefined ? {} : { matcher: hook.matcher }),
-      hooks: [{ type: "command", command: `node "${teePath}" ${hook.label}`, timeout: 30, ...hook.extra }],
+      hooks: [{ type: "command", command: `node "${teePath}" ${hook.label}`, timeout: hook.timeout ?? 30, ...hook.extra }],
     });
   }
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home, log: join(root, "tee.jsonl"), answers: join(root, "answers.json") };
+  execFileSync("git", ["init", "-q"], { cwd: project, env });
+  return { root, project, home, env, log: join(root, "tee.jsonl"), answers: answersPath };
 }
 
 function writeConfig(scratch, baseUrl, scenario) {
@@ -251,19 +357,14 @@ async function run(name) {
   writeConfig(scratch, proxy.baseUrl, scenario);
   let result;
   try {
+    // Refuse to start Codex unless each entry under test carries the
+    // onFailure value its case names, and the home is still the scratch one.
+    assertOnFailure(join(scratch.project, ".codex", "hooks.json"), scenario);
+    assertIsolated(scratch.env, PARENT);
     result = await runProcess(
       BIN,
       ["exec", "Run the shell command, then reply.", "--dangerously-bypass-hook-trust", "--skip-git-repo-check", "--color", "never"],
-      {
-        cwd: scratch.project,
-        timeoutMs: 180_000,
-        input: "",
-        env: probeEnvironment(process.env, {
-          CODEX_HOME: scratch.home,
-          HKN_CAPTURE_DIR: scratch.root,
-          HKN_TEE_ANSWERS: scratch.answers,
-        }),
-      },
+      { cwd: scratch.project, timeoutMs: 180_000, input: "", env: scratch.env },
     );
   } finally {
     await proxy.close();
@@ -287,6 +388,8 @@ async function run(name) {
   const summary = {
     scenario: name,
     codex: VERSION,
+    // For redaction on promotion (promote-precompact-failure.mjs).
+    scratch: scratch.root,
     nonce: NONCE,
     exit: result.code,
     playbackErrors: playback.errors,
@@ -300,6 +403,7 @@ async function run(name) {
     }),
     markersInOutput: [...new Set(markers)],
     markersInRequests: [...new Set(inRequests)],
+    ...compactionSummary(fired, proxy.log),
     hookLines: output
       .split(/\r?\n/)
       .filter((line) => /hook|compact|abort|interrupt|error/i.test(line))
@@ -309,4 +413,26 @@ async function run(name) {
   console.log(JSON.stringify(summary, null, 2));
 }
 
-for (const name of ARGS.length > 0 ? ARGS : Object.keys(SCENARIOS)) await run(name);
+/**
+ * What a compaction arm shows: the PreCompact runs, the compaction requests
+ * (model requests that offer no tools), PostCompact, the model requests sent
+ * after PreCompact first started, and Stop.
+ */
+function compactionSummary(fired, proxyLog) {
+  const runs = (label) => fired.filter((entry) => entry.label === label);
+  const preCompact = runs("PreCompact");
+  const requests = proxyLog.filter((entry) => entry.method === "POST");
+  const kind = (entry) => (entry.sampling ? `sampling #${entry.ordinal}` : "compaction");
+  return {
+    preCompactRuns: preCompact.length,
+    compactionRequests: requests.filter((entry) => !entry.sampling).length,
+    postCompactRuns: runs("PostCompact").length,
+    requestsAfterPreCompact:
+      preCompact.length === 0 ? null : requests.filter((entry) => entry.at >= preCompact[0].at).map(kind),
+    stopRuns: runs("Stop").length,
+  };
+}
+
+// The precompact-* set runs only when named.
+const defaults = Object.keys(SCENARIOS).filter((name) => !name.startsWith("precompact-"));
+for (const name of requested ?? defaults) await run(name);

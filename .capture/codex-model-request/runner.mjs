@@ -3,9 +3,72 @@
 // the environment they start Codex in, and their --scratch option
 // (.capture/README.md). Plain JavaScript with no side effects, so a test can
 // load it without starting Codex.
-import { resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
+
+/**
+ * The variables that locate a home, a temp folder or Codex's own state. A run
+ * points every one into its scratch folder, so neither the real home nor
+ * ~/.codex is read or written ({@link isolatedHome}, {@link assertIsolated}).
+ */
+export const ISOLATED_NAMES = [
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "TEMP",
+  "TMP",
+  "CODEX_HOME",
+  "CODEX_SQLITE_HOME",
+];
+
+/**
+ * A home, temp folder and Codex state folder inside `root`, created, as the
+ * variables in {@link ISOLATED_NAMES}. Pass the result as `extra` to
+ * {@link probeEnvironment}, which removes every inherited spelling first.
+ *
+ * @param {string} root an absolute folder inside the run's scratch folder
+ * @returns {Record<string, string>}
+ */
+export function isolatedHome(root) {
+  const home = join(root, "home");
+  const env = {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    TEMP: join(root, "tmp"),
+    TMP: join(root, "tmp"),
+    CODEX_HOME: join(root, "codex-home"),
+    CODEX_SQLITE_HOME: join(root, "codex-sqlite"),
+  };
+  for (const folder of Object.values(env)) mkdirSync(folder, { recursive: true });
+  return env;
+}
+
+/**
+ * Throws unless every name in {@link ISOLATED_NAMES} is set in `env`, as an
+ * absolute path inside `scratch`, and no other spelling of it is: on Windows a
+ * child reads any spelling, so a second one could point anywhere.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {string} scratch
+ */
+export function assertIsolated(env, scratch) {
+  const inside = (path) => {
+    const rest = relative(resolve(scratch), resolve(path));
+    return isAbsolute(path) && rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
+  };
+  for (const name of ISOLATED_NAMES) {
+    const spellings = Object.keys(env).filter((key) => key.toUpperCase() === name);
+    if (spellings.length !== 1 || spellings[0] !== name) {
+      throw new Error(`${name} must be set once, as ${name}: found ${JSON.stringify(spellings)}`);
+    }
+    if (!inside(env[name])) throw new Error(`${name}=${env[name]} is not inside the scratch folder ${scratch}`);
+  }
+}
 
 /**
  * Any credential, whatever its name starts with: no prefix keeps one. Each
