@@ -201,10 +201,11 @@ read as text and never executed. Artifact reads and job re-runs use the job's
 permission; the PAT needs no additional permissions. It processes the detected
 lanes serially:
 
-1. Require this run's matching successful playback outcome. For non-patch
-   jumps or forced drift, require a matching `clean` drift artifact with exit
-   code 0. Missing, inconclusive, failed, or mismatched evidence holds the PR.
-   A supplied non-clean drift verdict also holds a patch update.
+1. Require this run's matching successful playback outcome and a matching
+   `clean` drift artifact with exit code 0, whatever the jump: drift runs for
+   every lane whose playback step ran, patch jumps included. Missing,
+   inconclusive, failed, or mismatched evidence holds the PR; the
+   [failure runbook](#failure-runbook) (item 7) says how to release a hold.
 2. Find the matching open, non-draft, same-repository `harness-watch/<harness>`
    PR with the generated title and `master` base. Compare its complete diff:
    exactly the lane's profile and `docs/harness-support.md` may change. The
@@ -254,13 +255,22 @@ or resolve drift issues such as unsupported major releases automatically.
 
 ## The drift lane, in detail
 
-Gate (per harness): playback failure, a non-`patch` jump, or a `force_llm`
-dispatch. `drift` runs with `contents: read` only — it posts nothing and
+Gate (per harness): every lane whose playback step ran, passed or failed,
+patch jumps included, and any rehearsal or `force_llm` dispatch; the free
+playback transport unless `force_llm`. A patch build can change a native
+payload as much as any other. Copilot added tool call ids to its tool events in
+1.0.106, a patch release, and the earlier gate (a playback failure or a
+non-patch jump) never compared that build's payloads. An install or prepare
+failure never started playback, so drift is skipped there, although verify
+uploads an outcome for it. A clean verdict is now part of every record PR's
+merge evidence (step 1 above). `drift` runs with `contents: read` only — it posts nothing and
 executes third-party harness code; `publish-verdict` owns every write. The
 job's steps:
 
-1. Gate on the verify outcome artifact (`pass==false || jump != 'patch' ||
-   inputs.force_llm == 'true'`).
+1. Gate on the verify outcome artifact's `stepOutcome`: run when the playback
+   step ran (`success` or `failure`), or for a `dry_run` or `force_llm`
+   dispatch. A skipped or absent playback step (an install or prepare
+   failure), or no artifact, does not run it.
 2. Bundle the workspace on the runner, install the pinned LiteLLM dependency
    before injecting its upstream key, then start the installed harness inside
    `node:<playback version>-bookworm` (from `.github/node/playback/.node-version`).
@@ -327,9 +337,14 @@ job's steps:
    the tee's `.jsonl` for the comparator, and exits
    with the comparator's verdict code.
 
-**Advisory only.** The drift lane never writes fixtures and never upgrades
-provenance — a "clean" verdict is a confidence note, not captured evidence;
-drift routes humans to the harness-capture skill. The procedure and its
+**Advisory for evidence, a gate for automerge.** The drift lane never writes
+fixtures and never upgrades provenance — a "clean" verdict is a confidence
+note, not captured evidence; drift routes humans to the harness-capture skill.
+It does gate automatic merging: the coordinator merges a record PR only with a
+matching clean verdict, so a drift, inconclusive or missing verdict holds the
+PR until a maintainer releases it ([failure runbook](#failure-runbook), item
+7). Advancing the baseline while only filing an issue would record
+compatibility before anyone reviewed the change. The procedure and its
 provenance boundary are recorded in `.capture/harness-drift/README.md`. The
 OpenCode 1.18 fixtures the drift session exercises (`chat-message`,
 `session-created`, `session-idle`, `tool-before`, `tool-after`) are captured
@@ -344,7 +359,14 @@ report-failure, drift]`, `if: always() && detect succeeded && count != '0'` —
 the `always()` also fires after a skipped/failed detect, where `count` is
 empty, so the guards exclude the fork no-op and detect failure). Per harness:
 
-1. Download `drift-verdict-<harness>` if present; absent → nothing to publish.
+1. Download `drift-verdict-<harness>` if present; absent → no verdict to
+   publish. After this run's matching passing playback (the outcome artifact
+   names this harness and version, outcome `pass`), a missing verdict means
+   the drift leg ran and left no artifact: a timeout, a cancellation or an
+   upload failure. The coordinator holds the PR without one, and automerge
+   may be off, so this step writes **`missing drift verdict`** into
+   `$GITHUB_STEP_SUMMARY`. It also comments it on the open record PR whose
+   title names this version.
 2. **Always write the verdict into `$GITHUB_STEP_SUMMARY`** — a forced run of
    an already-recorded version produces no PR and no failure issue, and a
    clean/inconclusive result must not vanish.
@@ -464,10 +486,23 @@ before trusting a paid Claude run on a new Claude Code release.
    automatically (`publish-verdict`'s reconciliation step).
 6. If scheduled runs stop (60-day auto-disable): dispatch manually, then
    commit anything — a push re-arms the schedule.
-7. A drift or inconclusive verdict: download the run's
-   `drift-verdict-<harness>` artifact (raw captures + report), then follow
-   the harness-capture skill. Drift is advisory; ranges and fixtures extend
-   only with captured evidence.
+7. A drift, inconclusive or missing verdict holds the lane's record PR.
+   Download the run's `drift-verdict-<harness>` artifact (raw captures +
+   report), if any, and follow the harness-capture skill: the verdict is
+   advisory for fixtures and provenance, which extend only with captured
+   evidence, but it gates automerge. Release the hold one of two ways:
+   - **Expected drift** (the build legitimately changed a payload shape):
+     land the reviewed fixture variants, captured per the skill, on `master`.
+     Then dispatch the workflow pinned to the held version: `harness=<lane>`,
+     `version=<held version>`, `force_llm=false`, `dry_run=false`. Its
+     drift leg compares against the new fixtures, and a clean verdict lets
+     the coordinator merge the record PR. A missing verdict needs only the
+     fresh dispatch.
+   - **Benign exception** (understood, and no fixture should change): record
+     the rationale on the PR, verify its exact diff (only the lane's profile
+     record and `docs/harness-support.md`) and its required checks, then
+     merge it by hand. That advances the baseline without a clean verdict,
+     so the rationale on the PR is the record of why.
 
 
 ## OpenCode families

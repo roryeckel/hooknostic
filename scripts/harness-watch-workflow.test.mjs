@@ -48,6 +48,50 @@ describe("harness-watch workflow structure", () => {
     );
   });
 
+  // A patch build can change a native payload as much as any other: Copilot
+  // added tool call ids in 1.0.106, a patch release, and the watch, which ran
+  // drift only for a failed playback or a non-patch jump, never compared it.
+  // Free playback drift now runs for every lane whose playback step ran,
+  // passed or failed. A lane whose install or prepare failed never started
+  // playback, so it is skipped, though its outcome artifact exists. Only
+  // force_llm switches to the paid transport.
+  it("runs free playback drift whenever playback ran, patch jumps included", () => {
+    const gate = jobSource("drift").split("- name: Gate on drift relevance")[1].split("- uses:")[0];
+    expect(gate).not.toContain("matrix.jump");
+    // The playback step's own outcome, not the artifact's presence.
+    expect(gate).toContain("jq -r .stepOutcome");
+    expect(gate).toMatch(
+      /elif \[ "\$STEP" = "success" \] \|\| \[ "\$STEP" = "failure" \]; then\n(?:\s*#.*\n)*\s*RUN=true\n/,
+    );
+    expect(gate).not.toContain('"$OUTCOME" != "none"');
+    // verify records that outcome for every leg, install and prepare failures included.
+    const capture = jobSource("verify").split("- name: Capture outcome")[1].split("\n      - name:")[0];
+    expect(capture).toContain("if: always()");
+    expect(capture).toContain('"stepOutcome":"%s"');
+    expect(capture).toContain("${{ steps.playback.outcome }}");
+    expect(jobSource("drift")).toContain(
+      'if [ "${{ inputs.force_llm }}" = "true" ]; then TRANSPORT=llm; else TRANSPORT=playback; fi',
+    );
+  });
+
+  // A passing lane can open its record PR and then lose its drift artifact to
+  // a timeout, a cancellation or an upload failure. The coordinator holds the
+  // PR without a verdict, so publish-verdict must say so where a maintainer
+  // looks rather than hold it quietly; automerge may be off and leave no
+  // summary of its own.
+  it("reports a missing drift verdict after a matching passing playback, in the summary and on the open PR", () => {
+    const publish = jobSource("publish-verdict");
+    const resolve = publish.split("- name: Resolve verdict")[1].split("\n      - name:")[0];
+    expect(resolve).toContain('.harness == $h and .latest == $v and .outcome == "pass"');
+    expect(resolve).toContain('echo "missing=true" >> "$GITHUB_OUTPUT"');
+    const report = publish.split("- name: Report a missing drift verdict")[1]?.split("\n      - name:")[0] ?? "";
+    expect(report).toContain("if: steps.resolve.outputs.missing == 'true'");
+    expect(report).toContain('>> "$GITHUB_STEP_SUMMARY"');
+    expect(report).toContain('.state == "OPEN" and .title == $t');
+    expect(report).toContain("gh pr comment");
+    expect(report.match(/missing drift verdict/g)?.length).toBe(2);
+  });
+
   it("detect has no self-referencing env on the detect step", () => {
     const detect = jobSource("detect");
     // The bug: an env block under the step setting COUNT from
@@ -364,7 +408,8 @@ describe("harness-watch workflow structure", () => {
     expect(merge).toContain("GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}");
     expect(merge).toContain("pattern: watch-outcome-*");
     expect(merge).toContain("pattern: drift-verdict-*");
-    expect(merge).toContain("WATCH_FORCE_DRIFT: ${{ inputs.force_llm }}");
+    // Every jump now needs clean drift evidence, so no force flag reaches it.
+    expect(merge).not.toContain("WATCH_FORCE_DRIFT");
     expect(merge).toContain("node scripts/merge-harness-watch.mjs watch-evidence");
   });
 
