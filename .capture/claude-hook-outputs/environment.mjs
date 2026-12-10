@@ -3,7 +3,8 @@
 // import, so a test can check it alone
 // (scripts/claude-hook-outputs-environment.test.mjs).
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { withoutClaudeSession, withoutNames } from "../../scripts/environment-names.mjs";
 
@@ -92,10 +93,40 @@ function readOnce(env, name, fold) {
   return env[spellings[0]];
 }
 
-/** Throws unless `value`, named `name`, is an absolute path strictly inside `scratch`. */
+/**
+ * Where `path` is on disk: its real path, with every link (a junction, a
+ * symlink) and every 8.3 short name resolved (realpathSync.native, as the
+ * redaction code resolves homes). For a path that does not exist yet, its
+ * nearest existing ancestor's real path with the rest appended: nothing below
+ * that ancestor exists, so nothing there can lead elsewhere yet.
+ *
+ * @param {string} path
+ * @param {{ realpath?: (path: string) => string }} [options]
+ */
+export function realLocation(path, { realpath = realpathSync.native } = {}) {
+  const rest = [];
+  let at = resolve(path);
+  for (;;) {
+    try {
+      return join(realpath(at), ...rest);
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") throw error;
+      const parent = dirname(at);
+      if (parent === at) return resolve(path);
+      rest.unshift(basename(at));
+      at = parent;
+    }
+  }
+}
+
+/**
+ * Throws unless `value`, named `name`, is an absolute path strictly inside
+ * `scratch`, comparing where both are on disk (realLocation), ignoring case on
+ * Windows: a link inside the scratch folder that leads out of it is outside.
+ */
 function inside(value, name, scratch, fold) {
   if (value === undefined || !isAbsolute(value)) throw new Error(`${name} must be an absolute path, not ${value}`);
-  const from = relative(fold(resolve(scratch)), fold(resolve(value)));
+  const from = relative(fold(realLocation(scratch)), fold(realLocation(value)));
   if (from === "" || from.startsWith("..") || isAbsolute(from)) {
     throw new Error(`${name} points outside the scratch folder: ${value}`);
   }

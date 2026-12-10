@@ -1,7 +1,8 @@
 // The environment the .capture/claude-hook-outputs probes hand Claude Code
 // (.capture/README.md, "Removing variables from a harness's environment"): on
 // Windows a child reads a name in any case, so every spelling has to go.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -127,6 +128,59 @@ describe("claude-hook-outputs home isolation", () => {
       "HOME must be set once, found 2",
     );
     expect(() => assertInsideScratch({ ...home, HOME: scratch }, scratch, HOME_NAMES)).toThrow("HOME points outside");
+  });
+});
+
+describe("claude-hook-outputs real locations", () => {
+  // Review finding: the check compared path strings, so a junction or symlink
+  // inside the scratch folder could lead outside it.
+  const made = [];
+  const temp = (prefix) => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    made.push(dir);
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const link = (target, path) => symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+  const homeIn = (root) => isolatedHome(root, { platform: "linux" });
+
+  it("refuses a path that a junction or symlink inside the scratch folder leads outside", () => {
+    const scratch = temp("hkn-real-scratch-");
+    const outside = temp("hkn-real-outside-");
+    link(outside, join(scratch, "escape"));
+    const home = homeIn(join(scratch, "home-1"));
+    // An existing link, and a path under it that does not exist yet.
+    expect(() => assertInsideScratch({ ...home, APPDATA: join(scratch, "escape") }, scratch, HOME_NAMES)).toThrow(
+      "APPDATA points outside the scratch folder",
+    );
+    expect(() =>
+      assertInsideScratch({ ...home, TEMP: join(scratch, "escape", "not", "yet") }, scratch, HOME_NAMES),
+    ).toThrow("TEMP points outside the scratch folder");
+  });
+
+  it("accepts the scratch folder however it is spelled: through a link to it, or its real path", () => {
+    const scratch = temp("hkn-real-scratch-");
+    const aliases = temp("hkn-real-alias-");
+    const alias = join(aliases, "scratch-alias");
+    link(scratch, alias);
+    const home = homeIn(join(realpathSync.native(scratch), "home-1"));
+    expect(() => assertInsideScratch(home, alias, HOME_NAMES)).not.toThrow();
+    expect(() => assertInsideScratch(homeIn(join(alias, "home-1")), scratch, HOME_NAMES)).not.toThrow();
+  });
+
+  it.runIf(process.platform === "win32")("accepts an 8.3 short spelling of the scratch folder", () => {
+    const scratch = temp("hkn-real-scratch-long-folder-name-");
+    // Verbatim, so cmd gets the quotes as written and prints the short name.
+    const short = execFileSync("cmd", ["/d", "/s", "/c", `for %I in ("${scratch}") do @echo %~sI`], {
+      encoding: "utf8",
+      windowsVerbatimArguments: true,
+    }).trim();
+    expect(realpathSync.native(short).toLowerCase()).toBe(realpathSync.native(scratch).toLowerCase());
+    if (short.toLowerCase() === scratch.toLowerCase()) return; // no 8.3 names on this volume
+    expect(() => assertInsideScratch(homeIn(join(scratch, "home-1")), short, HOME_NAMES)).not.toThrow();
+    expect(() => assertInsideScratch(homeIn(join(short, "home-1")), scratch, HOME_NAMES)).not.toThrow();
   });
 });
 
