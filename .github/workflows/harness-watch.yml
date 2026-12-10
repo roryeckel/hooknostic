@@ -948,10 +948,14 @@ jobs:
            SCRATCH_HOST="$SCRATCH_ROOT/${{ matrix.harness }}"
            mkdir -p "$SCRATCH_ROOT"
            chmod 777 "$SCRATCH_ROOT"
-          # This step's own capture manifest, in the scratch root it owns: the
-          # driver claims it (refusing one already there) and names this
-          # invocation's capture folder in it (--capture-manifest).
-          MANIFEST="capture-manifest-${{ matrix.harness }}.json"
+          # This step run's own names: the capture manifest (which the driver
+          # claims, refusing one already there), the staging folder and the
+          # upload folder. Each is created fresh (an existing one is refused),
+          # so nothing an earlier run left can stand in for this run's records.
+          RUN_ID="$(date +%s)-$$-$RANDOM"
+          MANIFEST="capture-manifest-${{ matrix.harness }}-$RUN_ID.json"
+          STAGED="staged-${{ matrix.harness }}-$RUN_ID"
+          UPLOAD="captured-${{ matrix.harness }}-$RUN_ID"
           CONTAINER_ENVS=()
           if [ "$TRANSPORT" = "llm" ]; then
             CONTAINER_ENVS+=(-e "HARNESS_LLM_MODEL=$HARNESS_LLM_MODEL")
@@ -1044,15 +1048,27 @@ jobs:
           # This invocation's records, for upload and as evidence. The run
           # folders are 0700 and the container user's, which this runner's uid
           # cannot traverse, so that user stages the capture folder the manifest
-          # names (regular files only, readable to all) in a new folder under
-          # /drift, with no network; this host then copies the staging folder.
+          # names (regular files only, readable to all) in this run's new
+          # staging folder under /drift, with no network; the run id is checked
+          # there before anything is made. Only a stage that succeeded is
+          # collected: a failed or refused one is no evidence, whatever is on
+          # disk. The collected folder is uploaded only if the collector made
+          # it (exit 2: refused or failed, so none of it is this run's).
           # Still under set +e: whatever the copy finds, an install, prepare or
           # drive failure keeps its own code and phase.
-          docker run --network none "${COMMON[@]}" "$IMAGE" \
-            node scripts/stage-drift-capture.mjs "/drift/$MANIFEST" /drift "/drift/staged-${{ matrix.harness }}"
-          node scripts/collect-drift-capture.mjs "${{ matrix.harness }}" \
-            "$SCRATCH_ROOT/staged-${{ matrix.harness }}" "./captured-${{ matrix.harness }}"
-          RECORDS=$?
+          docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec '
+              case "$1" in ""|*[!0-9-]*) echo "stage: refusing run id $1" >&2; exit 64 ;; esac
+              exec node scripts/stage-drift-capture.mjs "/drift/$2" /drift "/drift/$3"
+            ' sh "$RUN_ID" "$MANIFEST" "$STAGED"
+          STAGE=$?
+          RECORDS=1
+          if [ "$STAGE" = 0 ]; then
+            node scripts/collect-drift-capture.mjs "${{ matrix.harness }}" "$SCRATCH_ROOT/$STAGED" "./$UPLOAD"
+            RECORDS=$?
+            if [ "$RECORDS" != 2 ]; then echo "upload=$UPLOAD" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "drift ${{ matrix.harness }}: staging failed (exit $STAGE); no record counts as evidence"
+          fi
           # A drive that exited 0 is no clean run without its records.
           if [ "$CODE" = 0 ] && [ -z "${FAILED_PHASE:-}" ] && [ "$RECORDS" != 0 ]; then
             FAILED_PHASE=records
@@ -1097,7 +1113,7 @@ jobs:
           path: |
             drift-verdict-${{ matrix.harness }}.json
             drift-report-${{ matrix.harness }}.log
-            captured-${{ matrix.harness }}/**
+            ${{ steps.drive.outputs.upload || 'no-drift-captures-this-run' }}/**
           retention-days: 7
 
   publish-verdict:

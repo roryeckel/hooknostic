@@ -16,7 +16,7 @@
 // 3 when there is nothing to stage (no manifest, an empty one, or a capture
 // folder the run never made).
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 import { readCaptureManifest } from "./drive-capture-session-utils.mjs";
 import { isMainModule } from "./is-main-module.mjs";
@@ -37,6 +37,10 @@ export function stageDriftCapture(manifest, root, staging) {
   const rest = relative(realpathSync.native(root), realpathSync.native(entry.captured));
   if (rest === "" || rest.startsWith("..") || isAbsolute(rest))
     throw new Error(`${entry.captured} is not inside ${root}`);
+  // A plain name directly in <root>, made here by a plain mkdir: an existing one fails.
+  if (resolve(staging, "..") !== resolve(root) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(basename(staging))) {
+    throw new Error(`${staging} is not a plainly named folder directly in ${root}`);
+  }
   if (existsSync(staging)) throw new Error(`${staging} exists; staging needs a new folder`);
   mkdirSync(staging, { recursive: false });
   chmodSync(staging, 0o755);

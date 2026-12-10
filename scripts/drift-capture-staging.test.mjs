@@ -55,6 +55,9 @@ describe("staging a drift run's records", () => {
     const other = join(root, "other");
     mkdirSync(other);
     expect(() => stageDriftCapture(manifest, other, join(root, "s1"))).toThrow(/is not inside/);
+    // Only a plainly named folder directly in the root.
+    expect(() => stageDriftCapture(manifest, drift, join(drift, "claude", "nested"))).toThrow(/plainly named/);
+    expect(() => stageDriftCapture(manifest, drift, join(drift, "-dash"))).toThrow(/plainly named/);
     mkdirSync(join(drift, "taken"));
     expect(() => stageDriftCapture(manifest, drift, join(drift, "taken"))).toThrow(/exists/);
     expect(stageDriftCapture(join(drift, "none.json"), drift, join(drift, "s2"))).toMatchObject({ status: "nothing" });

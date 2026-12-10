@@ -377,6 +377,9 @@ function runDriftStep({
   installed = false,
   stale = false,
   records,
+  stageExit,
+  oldStage = false,
+  takenUpload = false,
 }) {
   const { label, sink, record } = LAYOUT[harness];
   // OpenCode v1's plugin writes plugin-load.jsonl when it loads, before any hook: no evidence of one.
@@ -418,6 +421,20 @@ function runDriftStep({
     },
     `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
     ${stale ? "mkdir -p drift && : > drift/installed" : ""}
+    ${
+      oldStage
+        ? `for old in "staged-${harness}" "staged-${harness}-1-1-1"; do mkdir -p "drift/$old" && echo '{}' > "drift/$old/${record}"; done`
+        : ""
+    }
+    # The run id, pinned: the clock fixed and $RANDOM seeded, so this prelude can
+    # name the upload folder the step will choose.
+    date() { echo 1700000000; }
+    RANDOM=11; PINNED_ID="$(date +%s)-$$-$RANDOM"; RANDOM=11
+    ${
+      takenUpload
+        ? `mkdir "captured-${harness}-$PINNED_ID" && echo '{}' > "captured-${harness}-$PINNED_ID/stale-${record}"`
+        : ""
+    }
     GITHUB_WORKSPACE="$PWD"
     node() {
       case "$1" in
@@ -429,10 +446,16 @@ function runDriftStep({
       case "$*" in
         *stage-drift-capture*)
           echo "docker: stage" >> calls.txt
+          # The container's own script (sh -ec <script> sh <id> <manifest> <staged>),
+          # run as it would run there, with /drift this step's scratch root.
           local args=("$@") n=$#
-          command node "${SCRIPTS}stage-drift-capture.mjs" "$SCRATCH_ROOT\${args[n-3]#/drift}" "$SCRATCH_ROOT" "$SCRATCH_ROOT\${args[n-1]#/drift}"
+          local script="\${args[n-5]}"
+          script="\${script//\\/drift/$SCRATCH_ROOT}"
+          script="\${script//exec /}"
+          ( set -e; set -- "\${args[n-3]}" "\${args[n-2]}" "\${args[n-1]}"; eval "$script" )
           local code=$?
           ${hide}
+          ${stageExit === undefined ? "" : `code=${stageExit}`}
           return $code ;;
         *"--network bridge"*)
           echo "docker: bridge" >> calls.txt
@@ -445,13 +468,21 @@ function runDriftStep({
           return ${none} ;;
       esac
     }
-    trap '{ cat calls.txt "$GITHUB_OUTPUT"; } || true; { find "captured-${harness}" -type f 2>/dev/null | sort; } || true; chmod -R 755 drift 2>/dev/null || true' EXIT`,
+    trap '{ cat calls.txt "$GITHUB_OUTPUT"; } || true; { find . -path "./captured-*" -type f 2>/dev/null | sort; } || true; chmod -R 755 drift 2>/dev/null || true' EXIT`,
   );
   const lines = result.stdout.split(/\r?\n/);
+  // The folder the upload step names (steps.drive.outputs.upload), and what is in it.
+  const upload = lines.find((line) => line.startsWith("upload="))?.slice("upload=".length);
+  const files = lines.filter((line) => line.startsWith("./captured-")).map((line) => line.slice(2));
   return {
     calls: lines.filter((line) => /^(docker: |code=|failed_phase=)/.test(line)),
     errors: lines.filter((line) => line.startsWith("::error::")),
-    copied: lines.filter((line) => line.startsWith("captured-")),
+    upload,
+    uploaded:
+      upload === undefined
+        ? []
+        : files.filter((file) => file.startsWith(`${upload}/`)).map((file) => file.slice(upload.length + 1)),
+    files,
   };
 }
 
@@ -493,15 +524,16 @@ describe.each(Object.keys(LAYOUT))("the %s drift step's records", (harness) => {
     const run = runDriftStep({ harness, records: "present" });
     expect(run.calls).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=0", "failed_phase="]);
     expect(run.errors).toEqual([]);
-    const expected = [`captured-${harness}/${record}`];
-    if (harness === "opencode-v1") expected.push(`captured-${harness}/plugin-load.jsonl`);
-    expect([...run.copied].sort()).toEqual(expected.sort());
+    const expected = [record];
+    if (harness === "opencode-v1") expected.push("plugin-load.jsonl");
+    expect(run.upload).toMatch(new RegExp(`^captured-${harness}-\\d+-\\d+-\\d+$`));
+    expect([...run.uploaded].sort()).toEqual(expected.sort());
   });
 
   it("copies them from staging though the host cannot reach the run folders", () => {
     const run = runDriftStep({ harness, records: "unreachable" });
     expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase="]);
-    expect(run.copied).toContain(`captured-${harness}/${record}`);
+    expect(run.uploaded).toContain(record);
   });
 
   it.each(["missing", "empty", "outside"])(
@@ -512,6 +544,30 @@ describe.each(Object.keys(LAYOUT))("the %s drift step's records", (harness) => {
       expect(run.errors).toEqual([`::error::drift ${harness}: the drive exited 0, but no non-empty record was copied`]);
     },
   );
+
+  // A failed or refused stage is no evidence, whatever is on disk, and nothing
+  // of an earlier run, or of a folder this run did not make, is uploaded.
+  it("reports records missing when staging fails beside an earlier stage holding a record", () => {
+    const run = runDriftStep({ harness, records: "missing", oldStage: true });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.upload).toBeUndefined();
+    expect(run.files.some((file) => file.endsWith(record))).toBe(false);
+  });
+
+  it("reports records missing when the stage copied part of the records and then failed", () => {
+    const run = runDriftStep({ harness, records: "present", stageExit: 137 });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.upload).toBeUndefined();
+    expect(run.files).toEqual([]);
+  });
+
+  it("refuses an upload folder that already exists, and uploads none of it", () => {
+    const run = runDriftStep({ harness, records: "present", takenUpload: true });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.upload).toBeUndefined();
+    // The stale file is still on disk, and only there; it is not this run's upload.
+    expect(run.files).toEqual([expect.stringMatching(new RegExp(`^captured-${harness}-\\d+-\\d+-\\d+/stale-`))]);
+  });
 
   it("keeps a failed drive's own code and phase, with records or without", () => {
     expect(runDriftStep({ harness, none: 4, records: "present" }).calls.slice(-2)).toEqual(["code=4", "failed_phase="]);
