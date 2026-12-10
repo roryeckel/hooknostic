@@ -690,6 +690,20 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/codex-reply-acceptance",
           what: "The same Unicode reply-acceptance cases: identical outcomes.",
         },
+        {
+          version: "0.173.0",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: 'PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block".',
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: "The same PreCompact onFailure probe: identical outcomes in every arm.",
+        },
         // scheduled-playback: at most one rolling live-probe record, rewritten
         // in place by scripts/record-playback-validation.mjs (harness-watch
         // workflow). Git history is the audit trail; see ADR-0009 and

@@ -388,7 +388,18 @@ the same events where a failing handler blocks:
 - PreToolUse blocks the call.
 - UserPromptSubmit blocks the prompt.
 - PermissionRequest denies the request.
-- PreCompact blocks the compaction (Claude Code only).
+- PreCompact blocks the compaction.
+
+On Codex, PreCompact behaves the same whichever of the two failed. A handler that
+throws makes the dispatcher answer `continue: false`. A PreCompact hook process that
+exits 1 or outlives its timeout fails natively, and the `onFailure` entry turns that
+into the same block. Either way Codex skips the compaction and interrupts the turn:
+no compaction request is sent, PostCompact and Stop do not run, and `codex exec`
+exits 1. This was observed on an auto-compaction on codex-cli 0.173.0 and 0.175.0. On
+both builds, the same failing process with no `onFailure`, or with `"continue"`, let
+the compaction run, as did a hook that succeeded under `"block"`
+([capture](../.capture/codex-model-request/README.md)). A manual `/compact`, and
+Codex builds in between, were not driven.
 
 The model is told why, in the harness's own words: Claude Code says
 `failed; blocking because onFailure is "block"`, and Codex says
@@ -404,8 +415,8 @@ What that changes once you choose `"block"`:
 - **On Codex, re-approve the changed entries first.** From codex-cli 0.173.0 an
   entry's trust hash includes its `onFailure` (by upstream source: the test
   `failure_policy_is_preserved_in_discovery_and_trust_hashes` in codex-rs
-  `hooks/src/engine/discovery.rs`). The PreToolUse, UserPromptSubmit and
-  PermissionRequest entries therefore need trust again when you switch to or from
+  `hooks/src/engine/discovery.rs`). The PreToolUse, UserPromptSubmit,
+  PermissionRequest and PreCompact entries therefore need trust again when you switch to or from
   `"block"`, and also when a project that already uses `"block"` is rebuilt or synced
   by a release that emits `onFailure`, with no change to your config. Until they are
   trusted again Codex can skip them, so the guards fail open, the opposite of what you

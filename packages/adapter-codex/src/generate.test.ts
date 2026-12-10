@@ -330,40 +330,30 @@ describe("Codex native onFailure", () => {
     // Emitted whatever the range: builds before the feature ignore the key and
     // still run the entry (.capture/hook-on-failure, 0.148.0 and 0.172.0).
     const generated = handlers("block", { version, delivery });
-    expect(blocking(generated)).toEqual(["PermissionRequest", "PreToolUse", "UserPromptSubmit"]);
+    expect(blocking(generated)).toEqual(["PermissionRequest", "PreCompact", "PreToolUse", "UserPromptSubmit"]);
   });
 
   it("never asks Codex to block where it drops the handler or loops", () => {
     // SessionEnd: Codex refuses block and drops the handler. Stop: a failing
     // hook under block looped without end. SessionStart: it ends the turn.
     const generated = handlers("block");
-    for (const event of ["SessionEnd", "Stop", "SubagentStop", "SessionStart", "PostToolUse", "PreCompact"]) {
+    for (const event of ["SessionEnd", "Stop", "SubagentStop", "SessionStart", "PostToolUse"]) {
       expect(generated[event], event).toBeDefined();
       expect(generated[event], event).not.toHaveProperty("onFailure");
     }
   });
 
-  it("names exactly the native events whose block capability the profile rates, but PreCompact", () => {
+  it("names exactly the native events whose block capability the profile rates", () => {
     // The dispatcher blocks a failing handler only where `<event>.block` is
     // available; the native switch must cover the same events, no more.
-    // PreCompact's block is rated from continue:false; how it treats a failing
-    // process under onFailure "block" is uncaptured (.capture/hook-on-failure
-    // drove no PreCompact), so the switch leaves it out. The exception must
-    // stay a rated one: if PreCompact's block is no longer rated, drop it here.
-    const uncaptured = ["PreCompact"];
-    for (const target of [TARGET, { ...TARGET, version: CODEX_MODEL_REQUEST_RANGE }]) {
-      const matrix = codexAdapter().capabilities(target).matrix!;
-      const blockable = HOOK_EVENT_NAMES.filter((event) => {
-        const level = matrix[`${event}.block` as keyof typeof matrix]?.level;
-        return level !== undefined && level !== "unsupported";
-      })
-        .map((event) => CODEX_NATIVE_EVENT[event])
-        .sort();
-      expect(blockable, target.version).toEqual(expect.arrayContaining(uncaptured));
-      expect([...CODEX_ON_FAILURE_BLOCK_EVENTS].sort(), target.version).toEqual(
-        blockable.filter((event) => !uncaptured.includes(event!)),
-      );
-    }
+    const matrix = codexAdapter().capabilities(TARGET).matrix!;
+    const blockable = HOOK_EVENT_NAMES.filter((event) => {
+      const level = matrix[`${event}.block` as keyof typeof matrix]?.level;
+      return level !== undefined && level !== "unsupported";
+    })
+      .map((event) => CODEX_NATIVE_EVENT[event])
+      .sort();
+    expect([...CODEX_ON_FAILURE_BLOCK_EVENTS].sort()).toEqual(blockable);
   });
 });
 

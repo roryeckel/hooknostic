@@ -370,6 +370,8 @@ Projection validation records:
 | 0.172.0 | 2026-12-08 | live-probe | `.capture/hook-on-failure/tolerance.json` | The onFailure tolerance probe on the last build before the feature: as 0.148.0, the key was ignored and the entry ran. |
 | 0.175.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message. |
 | 0.175.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | The same Unicode reply-acceptance cases: identical outcomes. |
+| 0.173.0 | 2026-12-10 | live-probe | `.capture/hook-on-failure` | PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block". |
+| 0.175.0 | 2026-12-10 | live-probe | `.capture/hook-on-failure` | The same PreCompact onFailure probe: identical outcomes in every arm. |
 | 0.174.0 | 2026-12-07 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
 
 #### Optional event fields

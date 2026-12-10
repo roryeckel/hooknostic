@@ -57,16 +57,14 @@ export const CODEX_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
  * Native events that get `onFailure: "block"` when `runtime.onHookError` is
  * `"block"`: codex-cli then treats a hook process that cannot start, exits
  * non-zero, times out, or prints invalid JSON as the event's block, which is
- * what the dispatcher does for a failing handler. They are the events whose
- * `<event>.block` capability this target rates, but PreCompact (a test holds
- * the two together). context.compact.before.block is rated from
- * .capture/codex-model-request, which drove `continue: false`, not a failing
- * process; how PreCompact treats `onFailure: "block"` is uncaptured, so it is
- * not emitted there. A PreCompact handler that throws still blocks through the
- * dispatcher; one whose process fails runs as Codex decides without the key.
- * Live-probed on 0.173.0 and 0.175.0 (.capture/hook-on-failure):
+ * what the dispatcher does for a failing handler. They are exactly the events
+ * whose `<event>.block` capability this target rates (a test holds the two
+ * together). Live-probed on 0.173.0 and 0.175.0 (.capture/hook-on-failure):
  * PreToolUse blocks the call, UserPromptSubmit the prompt, and
  * PermissionRequest rejects (observed on 0.175.0; 0.173.0's own tests list it).
+ * PreCompact, on an auto-compaction, skips the compaction and interrupts the
+ * turn for a hook that exits 1 or times out, as `continue: false` does
+ * (.capture/codex-model-request, observed on both builds).
  *
  * Never elsewhere, and three of these are hazards rather than gaps:
  * - SessionEnd: codex-cli refuses `block` there and drops the handler with a
@@ -83,6 +81,7 @@ export const CODEX_ON_FAILURE_BLOCK_EVENTS: ReadonlySet<string> = new Set([
   "PreToolUse",
   "UserPromptSubmit",
   "PermissionRequest",
+  "PreCompact",
 ]);
 
 const RUNTIME_PATH = ".codex/hooknostic/hooknostic.mjs";

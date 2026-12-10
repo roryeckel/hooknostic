@@ -21,13 +21,25 @@ model credits were spent.
 ## Method
 
 ```bash
-HOOKNOSTIC_CODEX_BIN=<path to codex.exe> \
-  node --experimental-strip-types .capture/codex-model-request/drive.mjs [--scratch <dir>] [scenario...]
+node --experimental-strip-types .capture/codex-model-request/drive.mjs \
+  [--bin <codex.exe>] [--expect-version <x.y.z>] [--out <dir>] [--scratch <dir>] [scenario...]
 ```
+
+`--bin` names the build. Without it the drive takes `HOOKNOSTIC_CODEX_BIN`,
+then `codex` on PATH. `--expect-version` refuses any other build. `--out` is
+where `<version>/<scenario>/` goes, by default `captured/` here (git-ignored).
+The `precompact-*` scenarios run only when named, and only with `--bin`,
+`--expect-version` and `--scratch`.
 
 Each scenario gets a fresh scratch folder, made in `--scratch` or the OS temp
 folder, holding the project, a `CODEX_HOME` (playback provider, project trust,
-`[windows] sandbox = "unelevated"`, analytics off), and the tee's records. The
+`[windows] sandbox = "unelevated"`, analytics off), and the tee's records. It
+also holds a home, a temp folder and Codex's SQLite folder. Every child the
+drive starts, `codex --version` and `git init` included, runs with HOME,
+USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, CODEX_HOME and CODEX_SQLITE_HOME
+there. `runner.mjs` sets them, after removing every inherited spelling, and the
+drive checks before each child starts that each is set once and points inside
+the scratch folder. The
 project has a `.codex/hooks.json` of teeing hooks, and the scenario runs one
 `codex exec` with `--dangerously-bypass-hook-trust`. Every hook logs its label
 and stdin payload into `HKN_CAPTURE_DIR`, which the runner sets to the scratch
@@ -45,9 +57,21 @@ with HTTP 500, or report 20,000 input tokens for one.
 | `compact-stop` | As `compact`, with `PreCompact` answering `{continue: false, stopReason}`. |
 | `directives` | Five `PreModelRequest` handlers answer `{decision: "block"}`, `{continue: false}`, `hookSpecificOutput.additionalContext`, `{systemMessage}`, and exit 2 with stderr; a `PostModelRequest` answers `{decision: "block"}`. Each string carries a nonce. |
 | `keys` | `PreModelRequest` handlers plain, with `onFailure: "block"`, and with `async: true`, beside a `UserPromptSubmit` control. |
+| `precompact-{exit1,timeout}-{block,unset,continue}`, `precompact-ok-block` | As `compact`, with `PostCompact` and `Stop` tees. The `PreCompact` tee exits 1, or hangs past its 3 s `timeout`, or succeeds, with `onFailure` as named (`unset`: no key). The drive refuses to start Codex unless the entry on disk carries that value. |
 
 `promote.mjs` writes reviewed captures to `fixtures/codex/0.171` and
-`fixtures/codex/0.148`.
+`fixtures/codex/0.148`. `promote-precompact-failure.mjs --from <out> <version>...`
+appends the `precompact-*` results to `.capture/hook-on-failure/observations.json`,
+where the onFailure records live. It redacts scratch paths and any home folder's
+account segment, refuses a record that still holds the running account's name,
+and never drops or changes an existing record. The results are in that
+capture's README.
+
+The precompact-* runs (2026-12-10, codex-cli 0.173.0 and 0.175.0) were the
+first with the isolated home. The earlier captures ran with the real HOME,
+USERPROFILE, APPDATA, LOCALAPPDATA and TEMP. Their `codex --version` ran with
+only credentials and harness settings removed, and their `git init` ran with the
+inherited environment.
 
 The captures recorded here were taken before the drive took `--scratch` and
 `HKN_CAPTURE_DIR`. Then every scratch folder was in the OS temp folder, and the
