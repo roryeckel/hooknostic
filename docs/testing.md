@@ -213,6 +213,12 @@ Windows and Linux. CI's macOS job therefore does not exercise node-pty. On a
 Mac, `chmod +x` the helper the message names to run those tests, or a capture
 that needs a terminal.
 
+The general PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
+`scripts/pty-process.mjs`, used by the `.capture/claude-hook-outputs`
+runners) does the same with `scripts/pty-helper.mjs`, and the tests that open
+a real terminal through it (`scripts/pty-process.test.mjs`, and the coverage
+test in `scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
+
 ## Version pinning
 
 CI does not copy harness patch versions into workflow YAML.
