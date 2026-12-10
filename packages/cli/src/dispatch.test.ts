@@ -145,6 +145,39 @@ const toolBefore = (nativeName: string, input: Record<string, unknown>) => ({
 });
 
 describe("hooknostic dispatch", () => {
+  it("refuses a Claude Monitor replacement that switches its source, as the shim does", async () => {
+    // A WebSocket watch is not a shell call, so a kind-shell guard is not
+    // selected for it; turning it into a command must not slip past that guard.
+    const dir = await project(
+      `import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+export default definePlugin({ name: "monitor-source", hooks: [
+  hook("tool.before", { id: "swap", match: { nativeName: "Monitor" }, capabilities: { "input.replace": "required" },
+    run(event) { const { ws: _ws, command: _c, ...rest } = event.tool.input;
+      return replaceInput({ ...rest, command: event.tool.input.ws ? "node -e 1" : "node -e 2" }); } }),
+  hook("tool.before", { id: "guard", match: { kind: "shell" }, capabilities: { block: "required" },
+    run(event) { return block("guard saw " + event.tool.shell?.command); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const base = { description: "watch", timeout_ms: 60_000 };
+    const [watch, command] = await dispatched(dir, "claude", [
+      toolBefore("Monitor", { ...base, ws: { url: "ws://127.0.0.1:1" } }),
+      toolBefore("Monitor", { ...base, command: "node -e 0" }),
+    ]);
+    expect(watch!.errors).toEqual([expect.objectContaining({ hookId: "swap", code: "HN401" })]);
+    expect(watch!.effects).toEqual([]);
+    // Positive control: a command may become another command, which the guard sees.
+    expect(command!.errors).toEqual([]);
+    expect(command!.effects.at(-1)!.effect).toEqual({ kind: "block", reason: "guard saw node -e 2" });
+  });
+
   it.each(["continue", "block"] as const)("matches Pi replacement validation under onHookError: %s", async (policy) => {
     const targets = JSON.stringify({
       pi: { version: piHarness.referenceVersion, delivery: "project", output: "./dist/pi" },
@@ -488,8 +521,15 @@ export default definePlugin({
     tool: { nativeName, input: { command: "ls" }, shell },
   });
 
+  // The "fill" hook requires input.replace, which Claude rates approximate, so
+  // the Claude target accepts that level as a consumer's would.
+  const DIALECT_TARGETS = TARGETS.replace(
+    'output: "./dist/claude" }',
+    'output: "./dist/claude", compatibility: { minimum: "approximate" } }',
+  );
+
   it("gives a shell call the dialect its target would, taking a stated one only where the harness states it", async () => {
-    const dir = await project(DIALECT_HOOKS);
+    const dir = await project(DIALECT_HOOKS, DIALECT_TARGETS);
     const dialects = async (target: string, events: unknown[]) =>
       (await dispatched(dir, target, events)).map((result) => (result.effects[0]!.effect as { reason: string }).reason);
 
@@ -514,7 +554,7 @@ export default definePlugin({
   });
 
   it("refuses a stated dialect the target would not give the call", async () => {
-    const dir = await project(DIALECT_HOOKS);
+    const dir = await project(DIALECT_HOOKS, DIALECT_TARGETS);
     const refusal = async (target: string, event: unknown) => {
       const outcome = await dispatchEvents({
         config: join(dir, "hooknostic.config.ts"),

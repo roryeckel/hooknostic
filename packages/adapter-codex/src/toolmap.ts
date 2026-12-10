@@ -35,7 +35,9 @@ export const CODEX_TOOL_KINDS: Record<string, ToolKind> = {
  * Codex's shell tools disagree about the key: `Bash` uses `command`,
  * `exec_command` uses `cmd` and carries `workdir`. At the hook boundary,
  * 0.151.0 translates `exec_command` calls into `Bash`/`command` payloads (and
- * drops `workdir`), so the `exec_command` entry is defensive coverage for a
+ * drops `workdir` from `tool_input`; from 0.166.0 it reaches the hook as the
+ * envelope's `cwd` instead, `.capture/codex-tool-cwd`, which this table does not
+ * read), so the `exec_command` entry is defensive coverage for a
  * version or surface that passes the router shape through -- its provenance is
  * the router debug log, not a captured hook payload. See
  * `.capture/codex-tools/README.md`. `shell` as a tool NAME was never observed

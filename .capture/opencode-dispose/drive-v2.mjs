@@ -18,6 +18,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
 
@@ -60,9 +62,7 @@ const env = {
   XDG_CACHE_HOME: join(root, "cache"),
   XDG_STATE_HOME: join(root, "state"),
 };
-for (const name of Object.keys(env)) {
-  if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/.test(name) && name !== "HKN_PLAYBACK_KEY") delete env[name];
-}
+deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
 const capture = (args) =>
   new Promise((resolve) => {
     const child = spawn(executable, args, { cwd: project, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });

@@ -10,12 +10,10 @@ import {
   type ScenarioScript,
   startModelPlayback,
 } from "../../packages/cli/test/harness-playback.js";
+import { deleteNames, withoutNames } from "../../scripts/environment-names.mjs";
 
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of Object.keys(env))
-    if (/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i.test(name)) delete env[name];
-  return env;
+  return withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i]);
 }
 
 const toml = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -149,9 +147,7 @@ async function drive(id: string, spec: Drive) {
     // The tee records beside itself, where this probe reads; an inherited
     // HKN_CAPTURE_DIR, in any spelling on Windows, would move them
     // (.capture/README.md).
-    const env: NodeJS.ProcessEnv = { ...withoutCredentials(), CODEX_HOME: home };
-    for (const name of Object.keys(env))
-      if ((process.platform === "win32" ? name.toUpperCase() : name) === "HKN_CAPTURE_DIR") delete env[name];
+    const env: NodeJS.ProcessEnv = deleteNames({ ...withoutCredentials(), CODEX_HOME: home }, ["HKN_CAPTURE_DIR"]);
     const result = await runProcess("codex", ["exec", "-", "--dangerously-bypass-hook-trust", "--color", "never"], {
       cwd: project,
       input: "Use the shell once to create the marker file, then stop.",
