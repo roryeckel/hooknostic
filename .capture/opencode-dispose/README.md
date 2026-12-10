@@ -110,3 +110,10 @@ OpenCode 2.0.18, times after `session.execution.succeeded`:
   terminated process has no channel left. The `turn.stop.observe` rationale
   records the limit: through the background service, a hook still running when
   `run` exits completes; under `--standalone` it is cut off.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. The version probe now runs in the drive's own homes, and `drive-v2.mjs`
+drops the host's `OPENCODE*` variables in every spelling on Windows. The
+sessions it drives are unchanged.

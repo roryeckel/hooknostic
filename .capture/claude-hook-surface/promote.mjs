@@ -4,17 +4,24 @@
 // and, with --fixtures, the reviewed hook payloads as Claude fixtures (account
 // name redacted, canonical from today's decoder). See README.md.
 //
-//   node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--fixtures]
+//   node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--into <dir>] [--fixtures]
+//
+// The probes' output is read as it is (outRoot): a populated folder is what
+// it promotes. --into names where observations-<version>.json go (default:
+// this folder, the committed record).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-import { outDir, redact, REPO } from "./common.mjs";
+import { outRoot, redact, REPO } from "./common.mjs";
 
 const { decodeClaude } = await import("../../packages/adapter-claude/src/decode.ts");
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
 
-const root = outDir();
+const root = outRoot();
 const HERE = join(REPO, ".capture/claude-hook-surface");
+const intoAt = process.argv.indexOf("--into");
+if (intoAt !== -1 && !process.argv[intoAt + 1]) throw new Error("--into needs a folder");
+const INTO = intoAt === -1 ? HERE : resolve(process.argv[intoAt + 1]);
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const rows = (path) =>
   existsSync(path)
@@ -112,7 +119,7 @@ for (const version of [...versions].sort()) {
     };
   }
 
-  const path = join(HERE, `observations-${version}.json`);
+  const path = join(INTO, `observations-${version}.json`);
   writeFileSync(path, redact(JSON.stringify(record, null, 2)) + "\n", "utf8");
   console.log(path);
 }

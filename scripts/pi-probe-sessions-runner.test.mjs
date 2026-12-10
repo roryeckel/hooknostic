@@ -61,6 +61,7 @@ import {
   spawnHelperProblem,
 } from "../.capture/pi/pty-helper.mjs";
 import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
+import { removeHeldFolder } from "./remove-held-folder.mjs";
 
 // Why this install's node-pty cannot open a terminal, or undefined. Only on
 // macOS, where node-pty 1.1.0's published spawn-helper is not executable
@@ -75,9 +76,13 @@ const tempDir = (prefix) => {
   tempDirs.push(dir);
   return dir;
 };
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-});
+// The observePty cases open a real pseudo-console in their folder, which
+// Windows can hold for a few seconds after every process in it has gone
+// (scripts/remove-held-folder.mjs says what was checked). A folder still held
+// after the bound fails the test: that would be a leak.
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) await removeHeldFolder(dir);
+}, 30_000);
 
 const SESSIONS = {
   basic: {},
@@ -645,6 +650,8 @@ describe("credential selectors", () => {
   });
 
   it("leaves the drift driver's credential list as it was", () => {
+    // AI_PAT, last, came back with the shared launch: a replaced runner's own
+    // strip list removed it (scripts/isolated-launch.test.mjs, REPLACED_RULES).
     expect([...CREDENTIAL_NAMES]).toEqual([
       "ANTHROPIC_API_KEY",
       "ANTHROPIC_AUTH_TOKEN",
@@ -659,6 +666,7 @@ describe("credential selectors", () => {
       "OPENAI_API_KEY",
       "OPENROUTER_API_KEY",
       "HARNESS_LLM_API_KEY",
+      "AI_PAT",
     ]);
   });
 });

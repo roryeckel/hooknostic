@@ -4,7 +4,7 @@
 // in the environment and working folder the caller chose. No harness: the
 // terminal runs Node. A NODE_OPTIONS preload in that environment records every
 // Node process that inherits it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { spawnHelperCheck, spawnHelperProblem } from "./pty-helper.mjs";
 import { startPtyHost } from "./pty-process.mjs";
+import { removeHeldFolder } from "./remove-held-folder.mjs";
 
 const loads = (() => {
   try {
@@ -76,18 +77,7 @@ afterEach(async () => {
   // Windows can hold a folder a pseudo-console worked in for a few seconds
   // after every process in it has gone (checked by hand: none was left, and the
   // folder went within 3 s). rmSync's own retries do not cover that here.
-  for (const dir of made.splice(0)) {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        break;
-      } catch (error) {
-        if (error.code !== "EPERM" && error.code !== "EBUSY") throw error;
-        if (attempt >= 75) throw error;
-        await delay(200);
-      }
-    }
-  }
+  for (const dir of made.splice(0)) await removeHeldFolder(dir);
 }, 30_000);
 
 /** `promise`, or a rejection after `ms`. */

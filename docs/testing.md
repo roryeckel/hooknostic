@@ -362,6 +362,12 @@ version:
 The playback test also calls the adapter's normal detector and fails unless the
 installed binary reports the expected version — `referenceVersion`, or the build
 named in `HOOKNOSTIC_PLAYBACK_VERSION` when harness-watch verifies a newer one.
+For OpenCode it runs the detector with the test's environment set as a drive's:
+homes of its own and no inherited `OPENCODE*` variable. `opencode --version`
+alone makes OpenCode's folders in whatever homes it is given, so the detector
+run as `hooknostic doctor` runs it would make them in the real home of whoever
+ran the lane. The v1 lane points its host's XDG homes at a folder of its own and
+fails if any OpenCode it started made a folder there.
 
 The model-side request inspection and scripted response envelopes are test
 infrastructure, not harness fixtures. Their constructed provenance, the exact
@@ -371,6 +377,50 @@ run to validation evidence are recorded in
 
 ## Local execution
 
+### Before you run a lane: what a launch cannot redirect
+
+Some harnesses read the account's profile folder, or folders above the
+project, whatever the environment says. A run is not refused or skipped for
+this. Instead, just before the session starts, the drive prints a line naming
+each folder it found that the session could read (`[playback] limit:`,
+`[drift] limit:` or `[launch] limit:`; `profileReadLimit` and
+`reportProfileLimit` in `scripts/isolated-launch.mjs`). A line appears only
+when such a folder exists. The check walks the project's real location, with
+links, junctions and short names followed. The project's own folders are the
+drive's and count for none. Where it shows: a playback suite's own sessions
+write `[playback] limit:` to the test worker's stderr, which reaches the step
+log; `.capture/opencode-v2/drive.mjs`, started by the v2 suite, writes it into
+output the suite captures and shows only in a failing test's message; the
+drift driver's lines are in its report log.
+
+- **Codex on Windows** reads `.agents\skills` from the account's profile
+  folder as the OS names it, whatever `HOME` or `USERPROFILE` says. A Codex
+  drive on Windows prints the limit when that folder exists.
+- **OpenCode 1.x** reads every `.opencode` folder from the project up to its
+  worktree's root, and installs `@opencode-ai/plugin` into each. The worktree
+  is the project's own repository, or the repository it sits inside. With no
+  repository the walk goes up to the filesystem root
+  (`ConfigPaths.directories`, read from the 1.18.18 binary; observed on
+  Windows whatever `HOME`, `USERPROFILE` or `OPENCODE_TEST_HOME` said). The
+  drives make their project a repository first, so the walk usually stops
+  there.
+- **OpenCode 2.x** walks from the session's folder to the filesystem root with
+  no stop (`ConfigDiscovery.discover`). It reads `.claude`, `.agents`,
+  `.opencode` and `opencode.json(c)` in each ancestor as project
+  configuration, repository or not. Only the global folders it resolves from
+  its own config home and home are excluded from that walk. This was read
+  from the 2.0.17 binary, not captured: no run has shown it.
+  - **Windows:** the system temporary folder is under the profile
+    (`%LOCALAPPDATA%\Temp`). A local Windows v2 run therefore reaches the
+    account's `~/.claude`, `~/.agents` and `~/.opencode` and prints the
+    limit, unless `HKN_PLAYBACK_ARTIFACT_DIR` names a folder outside the
+    profile.
+  - **The one setting found:** 2.0.17 reads `OPENCODE_DISABLE_PROJECT_CONFIG`
+    (or `OPENCODE_CONFIG_PROJECT_DISABLE`) into its config's `project`
+    switch, and `discover` skips the whole walk when its `project` option is
+    false. Whether that switch reaches `discover` is not established without
+    running it. It would also drop the project's own configuration, which
+    every drive depends on, so the drives do not set it.
 Install the exact reference build of one harness, bundle the compiler and its dependencies, and
 run:
 
@@ -552,10 +602,111 @@ Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The his
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see
 [OpenCode families](opencode-families.md) for its independently verified
-capabilities and limits. The test removes common model credential
-variables from the spawned process and supplies only a dummy credential where
-the harness requires a non-empty value. Model requests are served on
-`127.0.0.1` and never forwarded.
+capabilities and limits. Model requests are served on `127.0.0.1` and never
+forwarded; a harness gets only a dummy credential where it requires a
+non-empty value.
+
+### How a launch is isolated
+
+Every harness process a lane, the drift driver
+(`scripts/drive-capture-session.mjs`) or a capture runner the suites start
+launches, with the `--version` probes and `git init` runs around it, runs in a
+launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
+`packages/cli/test/harness-playback.ts` for the lanes and the driver). The
+exceptions are pinned by `scripts/launch-inventory.test.mjs` and listed below,
+under "What the launch inventory excepts"; `skill-directory`'s paid claude
+mode is one. A launch gives its child:
+
+- **Its own folders.** A home (`HOME`, `USERPROFILE`, and on Windows
+  `HOMEDRIVE`, `HOMEPATH`, `APPDATA` and `LOCALAPPDATA` inside it), `TEMP` and
+  `TMP`, git's global config (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM`),
+  the four XDG folders, and the harness's own state folders (`CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `CODEX_SQLITE_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR`)
+  in `<project>.homes/<harness>/`, beside the project. Each is checked to
+  resolve there, links, junctions and short names followed, before anything
+  is created, and a `<project>.homes` that is itself a link is refused.
+  OpenCode keeps its config home in the project; a prepared state folder (a
+  capture's own `CODEX_HOME`) is allowed where the caller made it.
+- **Nothing inherited that steers it.** Credentials by name, shape and
+  selector (`scripts/environment-names.mjs`); every harness's and host's
+  settings (`CLAUDE*`, `CODEX_*`, `OPENCODE*`, `OPENCHAMBER*`, `PI_*`,
+  `COPILOT_*` and the rest), apart from names a launch keeps on purpose such
+  as `CLAUDE_CODE_GIT_BASH_PATH`; `GIT_*`, `NODE_*`, `XDG_*` and proxies; and
+  the record locations `HKN_CAPTURE_DIR`, `HKN_CAPTURE_ROOT` and
+  `HKN_PLAYBACK_ARTIFACT_DIR`, so a run started inside another records in its
+  own folder. All of these go in every spelling a Windows child reads.
+  `NODE_V8_COVERAGE` is set empty, not removed: Node copies its parent's value
+  into a child that lacks the key.
+- **A working folder of its own.** The project or a folder in the case, never
+  the checkout or the folder the test runs from.
+
+The child is refused before it starts if its working folder or any of these
+names is not the launch's.
+
+**The runner itself.** A process that starts a runner (the v2 lane starting
+`.capture/opencode-v2/drive.mjs`, the drift driver starting it, the hosted
+runners suite starting each `.capture/` runner) builds the runner's own
+environment before it starts, with `runnerEnvironment`: the same scrub, less
+every inherited `HKN_*`, `HOOKNOSTIC_*`, `npm_config_*`, `pnpm_*` and
+`COREPACK_*` name. The caller then hands it, by name, `RUNNER_SETTINGS`
+(`HOOKNOSTIC_PLAYBACK`, `HOOKNOSTIC_PLAYBACK_VERSION`,
+`HOOKNOSTIC_PLAYBACK_NETWORK`, `HKN_OPENCODE_BINARY`, `HKN_RIPGREP_DIR`),
+`npm_config_cache` (the cache the outer environment names, or npm's default),
+and the output locations it owns. A host `NODE_OPTIONS` preload therefore never
+runs in a runner, and an inherited `HKN_RAW_DIR` or other record folder never
+reaches one. The manual-capture knobs (`HKN_MODEL_ID`, `HKN_MCP_*` and the
+like) still work when you start a runner yourself; a caller that starts one
+does not forward them.
+
+**What the launch inventory excepts.** `scripts/launch-inventory.test.mjs`
+lists every raw process start and every hand-off of this process's whole
+environment in the files it pins (the playback suites, the drift driver, every
+runner a test names, and their imports), each `checked`, `runner` or
+`excepted`. What is excepted, and what it gets instead of a launch:
+
+- **Lookup and process-control tools**: `where`/`which claude`, `reg query`,
+  `taskkill`, `tar` (a test archive, and the pinned ripgrep's unpacking),
+  ripgrep's own `--version`, and `git -C <checkout>` in the Pi abort-prevent
+  probe. They get `toolEnvironment()`: `PATH`, `PATHEXT` and the Windows
+  system names, `NODE_V8_COVERAGE` empty and `GIT_CONFIG_NOSYSTEM=1`, from a
+  scratch folder (`toolFolder()`), except where a test archive is built in its
+  own temporary folder. `npm prefix -g` (`.capture/pi/isolated-pi.mjs`) gets
+  the inherited environment less credentials and `NODE_*`.
+- **`runProcess`'s own tests** in `harness-playback.test.ts`: Node and fixture
+  scripts, or a stand-in on `PATH`, with this process's environment.
+- **Repository tooling that starts no harness**, with this process's
+  environment: `scripts/harness-surface.mjs`'s npm and git, lane preparation's
+  network control and version read (`prepare-offline-playback.mjs`),
+  `dist-output.mjs`'s syntax check, the vitest runs `verify-code-mode.mjs`
+  and `verify-marketplaces.mjs` start as command-line tools (the lanes inside
+  them build their own launches), `merge-harness-watch.mjs`'s `gh` with its
+  token, and the MCP probes' own `hooknostic build` of their artifacts.
+- **`.capture/skill-directory/drive.mjs claude`**, the paid mode: it runs the
+  account's Claude Code, with the account's environment, against Sonnet on
+  purpose (its README). Nothing about it is isolated.
+- **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
+  pass on their own environment, which is the checked one their parent started
+  them with.
+
+**A stand-in harness's recorder is the stand-in's own.** A launch never
+inherits `NODE_OPTIONS` and never sets it, so no preload reaches a harness,
+a package tool or any other child a launch starts. A test that needs to
+record what a stand-in harness was given puts the recording in the stand-in.
+A stand-in script imports its recorder. A native stand-in (a copy of
+`node.exe` named after the harness) is started by the test's own wrapper
+with the recorder as its first argument. Or the test preloads a recorder into
+the runner's own process (`node --import <recorder> <runner>`), which then
+sees every start the runner makes, as `scripts/runner-launches.test.mjs` does.
+
+The capture runners under `.capture/` that start OpenCode against the loopback
+model have their own check, run the same way for an OpenCode lane. With
+`HKN_OPENCODE_BINARY` naming the native binary of the build under test (and,
+for `opencode-v1`, that build first on `PATH`),
+`pnpm exec vitest run scripts/opencode-capture-runners.test.mjs` runs each one
+as an OpenCode host would start it. The host passes an `OPENCODE_CONFIG` that
+OpenCode v1 rejects, and points `HOME`, `USERPROFILE` and every XDG home at a
+sentinel folder. A case fails if the runner fails, or if OpenCode reports that
+configuration or makes a folder in the sentinel.
 
 OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise
 download from GitHub into each run's fresh cache. The `tools` drive instead
@@ -731,6 +882,20 @@ on), not by CI.
     proven by a second, `--offline` install through the test's own helper.
     Inside the namespace that helper installs with `--offline`, so a gap fails
     at once with `ENOTCACHED`. Outside it, it resolves online as before.
+
+    **Registry settings do not reach it.** The helper runs npm in a package
+    step's launch (`packageToolLaunch`), which drops every inherited
+    `npm_config_*`, `pnpm_*`, `NPM_TOKEN` and `COREPACK_*` name and gives npm a
+    home of its own, so neither `npm_config_registry` nor the registry in your
+    `~/.npmrc` applies. It keeps only npm's cache folder (`npm_config_cache` if
+    you set one, otherwise npm's default). The online install therefore
+    always asks registry.npmjs.org. CI reaches it. A machine that reaches npm
+    only through a mirror fails here, in preparation or in a local
+    `opencode-v1` run outside the namespace. Filling the cache from the mirror
+    does not help: npm files package metadata under the registry's URL, so
+    the `--offline` install, which looks under registry.npmjs.org's, finds
+    none. Nothing you can set changes this today. Run the lane where
+    registry.npmjs.org is reachable, or let CI run it.
 - **What the harnesses no longer try.** The `playbackQuiet` settings in
   `packages/cli/test/harness-playback.ts`:
   - Codex `analytics.enabled=false`;

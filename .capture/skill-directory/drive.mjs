@@ -21,11 +21,20 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { prepareOpenCodePluginDependency, runProcess, startModelPlayback, openCodePlaybackConfigHome } =
-  await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { withoutCredentials, writeOpencodeConfig } = await import(
+const {
+  assertPlaybackLaunch,
+  launchEnvironment,
+  playbackLaunch,
+  prepareOpenCodePluginDependency,
+  runLaunched,
+  runProcess,
+  startModelPlayback,
+  openCodePlaybackConfigHome,
+} = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
+const { writeOpencodeConfig } = await import(
   pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href
 );
 
@@ -33,14 +42,26 @@ const harness = process.argv[2];
 const SKILL = readFileSync(new URL("SKILL.md", import.meta.url), "utf8");
 const root = mkdtempSync(join(realpathSync(tmpdir()), `hkn-skill-dir-${harness}-`));
 const project = join(root, "project");
-const isolated = {
-  HOME: root,
-  USERPROFILE: root,
-  PWD: project,
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
-};
+/**
+ * A checked launch for `harness` in the project (scripts/isolated-launch.mjs),
+ * keeping this probe's layout: HOME and the XDG homes in the root, `set` on
+ * top, `own` state folders beside the project, and none of the host's
+ * credentials, harness settings, GIT_*, NODE_* or proxies.
+ */
+const rootedLaunch = (name, set = {}, own = {}) =>
+  playbackLaunch(project, name, {
+    own,
+    set: {
+      HOME: root,
+      USERPROFILE: root,
+      XDG_DATA_HOME: join(root, "data"),
+      XDG_CACHE_HOME: join(root, "cache"),
+      XDG_STATE_HOME: join(root, "state"),
+      ...set,
+    },
+    roots: [root],
+  });
+const settings = { PWD: project };
 mkdirSync(join(project, ".agents", "skills", "where"), { recursive: true });
 writeFileSync(join(project, ".agents", "skills", "where", "SKILL.md"), SKILL);
 console.log(JSON.stringify({ harness, root }));
@@ -59,7 +80,10 @@ function evidence(requests) {
 }
 
 if (harness === "opencode-v1") {
-  const version = (await runProcess("opencode", ["--version"], { cwd: REPO, env: process.env })).stdout.trim();
+  // The session's environment, which the version probe shares: `--version`
+  // alone makes OpenCode's folders in whatever homes it is given.
+  const launch = rootedLaunch("opencode", { XDG_CONFIG_HOME: openCodePlaybackConfigHome(project) });
+  const version = (await runLaunched(launch, "opencode", ["--version"], { cwd: project, extra: settings })).stdout.trim();
   await prepareOpenCodePluginDependency(project, version);
   // Discovery turn: learn the skill tool's name and argument key from the
   // live request, then load the probe skill with it.
@@ -69,12 +93,14 @@ if (harness === "opencode-v1") {
   ]);
   try {
     writeOpencodeConfig(project, server.baseUrl, "hooknostic-playback", "hooknostic-playback");
-    await runProcess("git", ["init"], { cwd: project, env: process.env, timeoutMs: 30_000 });
-    const result = await runProcess("opencode", ["run", "Load the where skill.", "--model", "drift/hooknostic-playback"], {
-      cwd: project,
-      timeoutMs: 120_000,
-      env: { ...withoutCredentials(), ...isolated, XDG_CONFIG_HOME: openCodePlaybackConfigHome(project) },
-    });
+    await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30_000 });
+    reportProfileLimit("opencode-v1", project);
+    const result = await runLaunched(
+      launch,
+      "opencode",
+      ["run", "Load the where skill.", "--model", "drift/hooknostic-playback"],
+      { cwd: project, timeoutMs: 120_000, extra: settings },
+    );
     writeFileSync(join(root, "requests.json"), JSON.stringify(server.requests, null, 2));
     console.log(
       JSON.stringify({ version, code: result.code, errors: server.errors, evidence: evidence(server.requests.slice(1)) }, null, 2),
@@ -110,8 +136,11 @@ if (harness === "opencode-v1") {
         },
       }),
     );
-    const env = { ...withoutCredentials(), ...isolated, XDG_CONFIG_HOME: join(root, "config"), HKN_PLAYBACK_KEY: "local" };
+    const launch = rootedLaunch("opencode", { XDG_CONFIG_HOME: join(root, "config") });
+    const { env, expected } = launchEnvironment(launch, { ...settings, HKN_PLAYBACK_KEY: "local" });
+    assertPlaybackLaunch(launch, project, env, expected);
     const code = await new Promise((resolvePromise, rejectPromise) => {
+      reportProfileLimit("opencode-v2", project);
       const child = spawn(executable, ["run", "--standalone", "--auto", "--format", "json", "Load the where skill."], {
         cwd: project,
         env,
@@ -138,9 +167,12 @@ if (harness === "opencode-v1") {
   ]);
   const q = (value) => `'${String(value).replaceAll("'", "''")}'`;
   try {
-    await runProcess("git", ["init"], { cwd: project, env: process.env, timeoutMs: 30_000 });
     mkdirSync(join(root, "codex-home"), { recursive: true });
-    const result = await runProcess(
+    const launch = rootedLaunch("codex", { CODEX_HOME: join(root, "codex-home") }, { CODEX_SQLITE_HOME: "codex-sqlite" });
+    await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30_000 });
+    reportProfileLimit("codex", project);
+    const result = await runLaunched(
+      launch,
       "codex",
       [
         "exec",
@@ -172,10 +204,10 @@ if (harness === "opencode-v1") {
         cwd: project,
         input: "$where print the lines.",
         timeoutMs: 120_000,
-        env: { ...withoutCredentials(), ...isolated, CODEX_HOME: join(root, "codex-home") },
+        extra: settings,
       },
     );
-    const version = (await runProcess("codex", ["--version"], { cwd: REPO, env: process.env })).stdout.trim();
+    const version = (await runLaunched(launch, "codex", ["--version"], { cwd: project })).stdout.trim();
     writeFileSync(join(root, "requests.json"), JSON.stringify(server.requests, null, 2));
     console.log(JSON.stringify({ version, code: result.code, errors: server.errors, evidence: evidence(server.requests) }, null, 2));
   } finally {
@@ -203,7 +235,10 @@ if (harness === "opencode-v1") {
     join(project, ".claude", "skills", "where-local", "SKILL.md"),
     SKILL.replace("name: where\n", "name: where-local\n"),
   );
-  await runProcess("git", ["init"], { cwd: project, env: process.env, timeoutMs: 30_000 });
+  // git in a launch of its own; Claude Code itself runs as the account, by
+  // design: this mode spends real Sonnet turns through the account's login
+  // (README), which a launch would remove.
+  await runLaunched(rootedLaunch("git"), "git", ["init"], { cwd: project, timeoutMs: 30_000 });
   const version = (await runProcess("claude", ["--version"], { cwd: project, env: process.env })).stdout.trim();
   const skillText = async (args, prompt) => {
     const result = await runProcess(

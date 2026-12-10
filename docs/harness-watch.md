@@ -136,12 +136,12 @@ Per harness (matrix from detect's `--matrix` output):
    required by the isolation check that runs first ("Network isolation in
    CI" in `docs/testing.md`). It is CI's own playback job, in the same
    loopback-only namespace, except for the version override.
-   OpenCode additionally receives a scratch-only `XDG_CONFIG_HOME`; before
-   each drive, the exact-version `@opencode-ai/plugin` dependency is installed
-   `--offline`, from the prepared cache, into both its project `.opencode/`
-   directory and redirected config directory. This avoids OpenCode's
-   non-interactive dependency wait without changing the user's global
-   harness installation or config.
+   OpenCode additionally receives scratch-only XDG config, data, state and
+   cache homes; before each drive, the exact-version `@opencode-ai/plugin`
+   dependency is installed `--offline`, from the prepared cache, into both its
+   project `.opencode/` directory and redirected config directory. This avoids
+   OpenCode's non-interactive dependency wait without changing the user's
+   global harness installation, config or session store.
 6. Model credentials blanked; checkout runs `persist-credentials: false` so
    the installed package can never read a token.
 

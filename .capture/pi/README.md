@@ -18,12 +18,16 @@ contracts introduced on master after the original Pi adapter.
   `captured-<probe>/<event>.jsonl`. `HKN_PI_PROBE` selects a mutation
   experiment; `HKN_CAPTURE_DIR` redirects output.
 - `run-capture.mjs` — drives one probe session (`node --experimental-strip-types .capture/pi/run-capture.mjs
-  [probe]`), writing to `captured-<probe>/` (gitignored). It uses the
-  `ollama-localhost/deepseek-v4.1-flash:cloud` entry in Pi's user-wide
-  `~/.pi/agent/models.json`. Compaction probes copy that entry into an
-  ignored scratch settings directory with a 2048-token context window.
-  Pi runs from the repository root, or in the folder `--scratch <dir>` names
-  ([capture conventions](../README.md)).
+  [probe]`), writing to `captured-<probe>/` (gitignored), and refusing a
+  folder that already holds an earlier run's records. It uses the
+  `ollama-localhost/deepseek-v4.1-flash:cloud` entry in the `models.json` of
+  a capture profile, a folder named by `HKN_PI_CAPTURE_PROFILE` (required).
+  Until 2026-12 it read Pi's user-wide `~/.pi/agent/models.json` and ran Pi
+  with the account's home and agent folder; it now refuses a profile inside
+  `~/.pi` and runs Pi on a disposable copy of the profile, in a home of its
+  own and with no inherited `PI_*` variable. Compaction probes give that copy
+  a 2048-token context window. Pi runs from the repository root, or in the
+  folder `--scratch <dir>` names ([capture conventions](../README.md)).
 - `make-fixtures.mjs` — extracts, redacts, and curates
   `fixtures/pi/0.84/*.input.json` from the original 0.84.4 raw captures.
 - `probe-sessions.mjs` — model-free loopback sessions (lifecycle, bash,
@@ -100,8 +104,9 @@ ollama daemon (remote-backed cloud model). The model identity is
 execution-environment provenance only and does not upgrade any captured
 payload claim.
 
-To reproduce these sessions, configure Pi's user-wide
-`~/.pi/agent/models.json` with an `ollama-localhost` provider using
+To reproduce these sessions, write a capture profile's `models.json` (a
+folder outside `~/.pi`, named by `HKN_PI_CAPTURE_PROFILE`; these sessions used
+Pi's user-wide `~/.pi/agent/models.json`) with an `ollama-localhost` provider using
 `http://127.0.0.1:11434/v1`, `openai-completions`, and a model entry with
 `"id": "deepseek-v4.1-flash:cloud"`. Pi's installed `docs/models.md`
 describes the full format. The local Ollama daemon must have that model
@@ -1111,3 +1116,11 @@ Package-route probe: install `scratch/hkn-probe-package` into
   print mode (`hasUI: false`). Rendering from `session_start` in the TUI and
   in RPC is covered by [session-start notices](#session-start-notices-130-and-140-windows-2026-10-30).
   Notify from other events is not probed.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. `run-capture.mjs` now needs a capture profile (`HKN_PI_CAPTURE_PROFILE`)
+and runs Pi on a disposable copy of it, in a home of its own; the sessions
+recorded here ran on the account's `~/.pi/agent` and home. It also refuses
+to replace earlier records. The probes' prompts and the tee are unchanged.
