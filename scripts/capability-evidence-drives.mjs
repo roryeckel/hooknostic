@@ -22,9 +22,11 @@
 //
 // Whether a lane runs a drive at all is not recorded here. The audit reads it
 // from the registry (`inconclusiveByHarness`) and evaluates the drive's own
-// skip predicate in packages/cli/test/harness-playback.test.ts.
-// scripts/audit-capability-evidence.test.mjs pins every entry to a registry
-// scenario or a test the OpenCode v2 suite still has.
+// skip predicate in packages/cli/test/harness-playback.test.ts, at the
+// reference build as that suite's cellLevel() does. A test outside the
+// scenario drives states its lane and, where it skips other builds, the builds
+// it runs for. scripts/audit-capability-evidence.test.mjs pins every entry to
+// a registry scenario or a test its suite still has.
 
 /** The suite that drives the registry's scenarios. */
 export const SCENARIO_SUITE = "packages/cli/test/harness-playback.test.ts";
@@ -136,8 +138,17 @@ export const SCENARIO_ASSERTIONS = {
       claude: effect("turn.stop.notify", "turn.stop.observe"),
       // A user-role message in the serve transcript, without a turn of its own.
       "opencode-v1": effect("turn.stop.notify", "turn.stop.observe"),
-      // The marker must not appear in any output.
-      codex: [...inverted("turn.stop.notify"), ...effect("turn.stop.observe")],
+      // Codex rates it approximate: shown in the interactive TUI only, which
+      // codex exec cannot drive. The drive checks the rest of that rating.
+      codex: [
+        ...partial(
+          "checks that the generated Stop hook answers with the notice, and that neither codex exec's output nor any " +
+            "model request, this turn's or a resumed turn's, carries it; that the TUI shows it rests on " +
+            ".capture/codex-stop-notice",
+          "turn.stop.notify",
+        ),
+        ...effect("turn.stop.observe"),
+      ],
     },
   },
   // permission.request in the trace, and the denied command's marker absent.
@@ -145,12 +156,46 @@ export const SCENARIO_ASSERTIONS = {
   // asserted on no lane.
   "permission-request": { default: effect("permission.request.observe", "permission.request.block") },
   // context.compact.before in the trace; nothing about blocking, context or
-  // the after event. Every lane declares it inconclusive today.
-  "context-compact": { default: effect("context.compact.before.observe") },
+  // the after event. Every lane but Codex declares it inconclusive.
+  "context-compact": {
+    default: effect("context.compact.before.observe"),
+    lanes: {
+      // codexCompactionDrive: one session compacts, with before then after in
+      // the trace, one compaction request and the turn's stop; another blocks
+      // it, and Codex sends no compaction request, runs no PostCompact and
+      // ends the turn with no stop. Codex rates no context.compact.before.context.add.
+      codex: effect(
+        "context.compact.before.observe",
+        "context.compact.before.block",
+        "context.compact.after.observe",
+        "turn.stop.observe",
+      ),
+    },
+  },
   // The native prompt must appear, and approving it must run the command.
   "tool-before-approval": { default: effect("tool.before.requestApproval", "tool.before.observe") },
   "agent-subagent": { default: effect("agent.start.observe", "agent.stop.observe") },
 };
+
+/**
+ * Tests of the scenario suite outside its scenario drives, by title as
+ * written: the lane each runs on, the builds it runs for (`versions`, where it
+ * skips others), and what it asserts.
+ */
+export const SCENARIO_SUITE_TESTS = [
+  {
+    // Runs only when the lane drives a build in CODEX_MODEL_REQUEST_RANGE,
+    // against an artifact built for it. One dispatch per request, sampling and
+    // compaction alike, in order; a native PreModelRequest sibling's
+    // additionalContext must reach no request. The turn-id field is asserted
+    // where the build's profile rates it.
+    test: "dispatches model.request.before before every Codex model request, compaction included",
+    lane: "codex",
+    versions: ">=0.171 <1",
+    asserts: [...effect("model.request.before.observe"), ...inverted("model.request.before.context.add")],
+    fields: ["model.request.before.correlation.turnId"],
+  },
+];
 
 /** The OpenCode v2 suite: its own drives, not keyed by scenario id. */
 export const OPENCODE_V2_SUITE = "packages/cli/test/opencode-v2-playback.test.ts";
