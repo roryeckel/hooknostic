@@ -13,6 +13,7 @@ import {
 } from "@hooknostic/agent-plugin";
 import { diagnosticsFromAgentPluginIssues, resolveAgentPluginProjection } from "@hooknostic/core";
 
+import { claudeHarness } from "./harness.js";
 import { claudeAdapter } from "./index.js";
 import { claudeAgentPluginProjector, projectAgentPluginToClaude } from "./project-agent-plugin.js";
 
@@ -58,7 +59,7 @@ function source(files: AgentPluginFile[] = []): AgentPluginPackage {
   };
 }
 
-const target = { id: "claude", version: ">=2.1 <3", delivery: "package" as const, output: "dist" };
+const target = { id: "claude", version: claudeHarness.recommendedRange, delivery: "package" as const, output: "dist" };
 // Resolved from the projector's own profiles rather than restated, so a
 // component these tests treat as projectable cannot drift from the matrix.
 const support = resolveAgentPluginProjection(target, claudeAgentPluginProjector).matrix!;

@@ -5,6 +5,8 @@ import { basename, join, resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { claudeHarness } from "@hooknostic/adapter-claude";
+
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
 import { deleteNames } from "../../../scripts/environment-names.mjs";
 import { runProcess } from "./harness-playback.js";
@@ -59,7 +61,7 @@ export default defineConfig({
     optionalUnavailable: "info",
   },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "project", output: "./dist/claude" },
+    claude: { version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "project", output: "./dist/claude" },
   },
 });
 `;
