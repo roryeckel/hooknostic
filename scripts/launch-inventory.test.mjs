@@ -333,7 +333,7 @@ const INVENTORY = {
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",
       1,
-      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348)",
+      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364)",
     ],
   ],
   "scripts/harness-surface.mjs": [

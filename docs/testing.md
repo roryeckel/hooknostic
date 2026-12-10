@@ -565,7 +565,11 @@ runner a test names, and their imports), each `checked`, `runner` or
   purpose (its README). Nothing about it is isolated.
 - **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
   pass on their own environment, which is the checked one their parent started
-  them with.
+  them with. The one addition is `scripts/pty-host.mjs`'s opt-in private
+  environment: when its caller passes `privateEnv` (only the paid
+  auto-mode probe does, for its session token), the host asks for those values
+  over IPC and merges them into the terminal's launch only. The host's own
+  environment stays credential-free.
 
 **A stand-in harness's recorder is the stand-in's own.** A launch never
 inherits `NODE_OPTIONS` and never sets it, so no preload reaches a harness,
