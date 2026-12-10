@@ -28,35 +28,43 @@
 // Every hook event tees its stdin to a log, so the same runs record the tool
 // payloads. CODEX_HOME is a fresh directory per run holding the playback
 // provider, the project's trust entry and `[windows] sandbox`, so ~/.codex is
-// never read or written. Writes <out>/<codex-version>/<surface>-<variant>/.
+// never read or written. Every child, `--version`, `--help` and `git init`
+// included, runs with a home, temp, git and XDG folders inside its run folder
+// and the caller's credentials and harness settings removed
+// (scripts/isolated-launch.mjs, via calls.mjs). A --bin that is the account's
+// install (on PATH's codex folder, or beneath it) is refused before it runs.
+// Writes <out>/<codex-version>/<surface>-<variant>/.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+
+import { backgroundScript, codexLaunch, MARKER, probeBinary, shellScript, toolOutputs } from "./calls.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
 if (BIN === undefined) {
-  console.error("usage: drive.mjs --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [variant...]");
+  console.error(
+    "usage: drive.mjs --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] " +
+      "[--call shell|patch|background] [--workdir sub|omit|empty] [variant...]",
+  );
   process.exit(2);
 }
 const isCmd = /\.cmd$/i.test(BIN);
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", shell: isCmd }).trim().replace(/^codex-cli\s+/, "");
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", shell: isCmd });
-const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/codex-hook-ask/captured")), VERSION);
 const SURFACE = option("--surface") ?? "all";
 // `shell` (default): a node command writing the marker. `patch`: the same
 // exec_command carrying an `apply_patch <<'EOF'` heredoc that adds the marker,
@@ -66,15 +74,20 @@ const SURFACE = option("--surface") ?? "all";
 // polls see it finish (.capture/codex-tool-cwd, 2026-12-10).
 const CALL = option("--call") ?? "shell";
 // The call's workdir: `sub` (default) the project's sub/ directory, `omit` no
-// workdir key, `empty` the key with "" (.capture/codex-tool-cwd).
+// workdir key, `empty` the key with "" (.capture/codex-tool-cwd). A build whose
+// shell tool has no workdir key gets `sub`'s call without one; `omit` and
+// `empty` refuse there (calls.mjs setWorkdir).
 const WORKDIR = option("--workdir") ?? "sub";
 if (!["shell", "patch", "background"].includes(CALL)) throw new Error(`unknown --call ${CALL}`);
 if (!["sub", "omit", "empty"].includes(WORKDIR)) throw new Error(`unknown --workdir ${WORKDIR}`);
 if (CALL === "background" && SURFACE !== "exec") throw new Error("--call background runs on --surface exec only");
+// Refuses the account's global codex before the binary first runs, then reads
+// its version and help in a run folder of its own (calls.mjs probeBinary).
+const { version: VERSION, help: HELP } = probeBinary(BIN);
+const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/codex-hook-ask/captured")), VERSION);
 const flagValues = new Set([option("--bin"), option("--out"), option("--surface"), option("--call"), option("--workdir")]);
 const VARIANTS = argv.filter((arg) => !arg.startsWith("--") && !flagValues.has(arg));
 const NONCE = randomBytes(4).toString("hex");
-const MARKER = "hkn-ask-marker.txt";
 const MODEL = "hooknostic-playback";
 const COLS = 160;
 const ROWS = 50;
@@ -115,8 +128,11 @@ function prepare(label) {
     EVENTS.map((event) => [event, [{ hooks: [{ type: "command", command: `node "${probe}" ${event}`, timeout: 30 }] }]]),
   );
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home, log: join(root, "ask-probe.jsonl") };
+  const scratch = { root, project, home, log: join(root, "ask-probe.jsonl") };
+  // What the launch cannot redirect (Codex reads the profile's .agents/skills on Windows).
+  reportProfileLimit("codex", project);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: environment(scratch, "none") });
+  return scratch;
 }
 
 function writeConfig(scratch, baseUrl, approvalPolicy, sandboxMode = "danger-full-access") {
@@ -150,13 +166,19 @@ function writeConfig(scratch, baseUrl, approvalPolicy, sandboxMode = "danger-ful
   );
 }
 
-function environment(scratch, variant) {
-  const env = {};
-  // A drive started from inside an agent session must not look like a child of it.
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^(?:CLAUDE|CODEX_)/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
-  return { ...env, CODEX_HOME: scratch.home, HKN_ASK_VARIANT: variant, HKN_ASK_NONCE: NONCE, HKN_ASK_LOG: scratch.log };
+/**
+ * The launch environment for one run folder (calls.mjs codexLaunch): a home,
+ * temp, git and XDG folders inside it, CODEX_HOME = its codex-home, and the
+ * caller's credentials and harness settings removed. Throws unless `cwd` is
+ * inside the run folder.
+ */
+function environment(scratch, variant, cwd = scratch.project, extra = {}) {
+  return codexLaunch({
+    root: scratch.root,
+    home: scratch.home,
+    cwd,
+    extra: { HKN_ASK_VARIANT: variant, HKN_ASK_NONCE: NONCE, HKN_ASK_LOG: scratch.log, ...extra },
+  });
 }
 
 const probeLog = (scratch) =>
@@ -193,92 +215,22 @@ async function discover() {
   return { tools, shell, commandKey, workdirKey, stdin };
 }
 
-/**
- * One scripted call: write the marker, recording where the process ran. The
- * native control asks for escalation through the tool's own argument, which is
- * how a model makes Codex prompt under on-request.
- */
+/** The scripted calls for this run's --call and --workdir (calls.mjs). */
 function script(found, scratch, variant) {
-  if (CALL === "background") return backgroundScript(found, scratch);
-  const command =
-    CALL === "patch"
-      ? `apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ${MARKER}\n+hkn-patched\n*** End Patch\nEOF\n`
-      : `node -e "require('node:fs').writeFileSync('${MARKER}', process.cwd())"`;
-  const args = { [found.commandKey]: found.shell.name === "shell" ? ["node", "-e", `require('node:fs').writeFileSync('${MARKER}', process.cwd())`] : command };
-  setWorkdir(found, scratch, args);
-  if (variant === "native") {
-    if (!found.shell.properties.includes("sandbox_permissions")) throw new Error(`${found.shell.name} has no sandbox_permissions`);
-    args["sandbox_permissions"] = "require_escalated";
-    if (found.shell.properties.includes("justification")) args["justification"] = "HKN native approval control";
-  }
-  return [{ kind: "tool", toolName: found.shell.name, arguments: args }, { kind: "text", text: "done" }];
-}
-
-function setWorkdir(found, scratch, args) {
-  if (WORKDIR === "omit") return;
-  if (found.workdirKey === undefined) throw new Error(`${found.shell.name} declares no workdir key: ${found.shell.properties}`);
-  args[found.workdirKey] = WORKDIR === "empty" ? "" : join(scratch.project, "sub");
-}
-
-/** How long the background command waits before writing the marker. */
-const BACKGROUND_DELAY_MS = 15_000;
-/** write_stdin polls scripted before the drive gives up on the command finishing. */
-const BACKGROUND_POLLS = 4;
-
-/** The text of each function_call_output a Responses request carries, oldest first. */
-function toolOutputs(request) {
-  const input = Array.isArray(request["input"]) ? request["input"] : [];
-  return input
-    .filter((item) => item?.["type"] === "function_call_output")
-    .map((item) => ({ callId: item["call_id"], output: typeof item["output"] === "string" ? item["output"] : JSON.stringify(item["output"]) }));
-}
-
-/**
- * A command that outlives exec_command's first yield (on Windows 0.175.0
- * floors it at 10 s, `WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS`), then empty
- * write_stdin polls. The session id comes from the harness's own output: 0.175.0
- * draws it at random. A poll step turns into the closing text once the latest
- * output reports the process exited.
- */
-function backgroundScript(found, scratch) {
-  if (found.shell.name !== "exec_command") throw new Error(`background needs exec_command, not ${found.shell.name}`);
-  for (const key of ["yield_time_ms"]) {
-    if (!found.shell.properties.includes(key)) throw new Error(`exec_command declares no ${key}: ${found.shell.properties}`);
-  }
-  if (found.stdin === undefined) throw new Error("no write_stdin advertised");
-  for (const key of ["session_id", "chars", "yield_time_ms"]) {
-    if (!found.stdin.properties.includes(key)) throw new Error(`write_stdin declares no ${key}: ${found.stdin.properties}`);
-  }
-  const args = {
-    [found.commandKey]: `node -e "setTimeout(() => require('node:fs').writeFileSync('${MARKER}', process.cwd()), ${BACKGROUND_DELAY_MS})"`,
-    yield_time_ms: 1_000,
-  };
-  setWorkdir(found, scratch, args);
-  const poll = (index) => ({
-    kind: "tool",
-    resolve(request) {
-      const outputs = toolOutputs(request);
-      const latest = outputs.at(-1)?.output ?? "";
-      const session = outputs.map((entry) => entry.output.match(/session ID (\d+)/)).findLast(Boolean);
-      if (/Process exited with code/.test(latest) || session === undefined) return { kind: "text", text: "done" };
-      return {
-        kind: "tool",
-        toolName: "write_stdin",
-        callId: `call_poll_${index}`,
-        arguments: { session_id: Number(session[1]), chars: "", yield_time_ms: 30_000 },
-      };
-    },
-  });
-  return [
-    { kind: "tool", toolName: found.shell.name, callId: "call_exec", arguments: args },
-    ...Array.from({ length: BACKGROUND_POLLS }, (_, index) => poll(index + 1)),
-    { kind: "text", text: "done" },
-  ];
+  const subdir = join(scratch.project, "sub");
+  if (CALL === "background") return backgroundScript(found, WORKDIR, subdir);
+  return shellScript(found, { call: CALL, mode: WORKDIR, subdir, variant });
 }
 
 function markers(scratch) {
   const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : null);
   return { project: read(join(scratch.project, MARKER)), sub: read(join(scratch.project, "sub", MARKER)) };
+}
+
+/** When each marker file was last written (ms since the epoch, the hook tee's clock), or null. */
+function markerTimes(scratch) {
+  const time = (path) => (existsSync(path) ? statSync(path).mtimeMs : null);
+  return { project: time(join(scratch.project, MARKER)), sub: time(join(scratch.project, "sub", MARKER)) };
 }
 
 function summarize(scratch, playback) {
@@ -302,12 +254,17 @@ async function execSurface(found, variant) {
   const playback = await startModelPlayback("openai-responses", "rewrite", script(found, scratch, variant));
   writeConfig(scratch, playback.baseUrl, "never");
   let result;
+  // Each output chunk with when it arrived, on the hook tee's clock: Codex's
+  // own `exec ... succeeded` and `hook:` lines, placed among the hooks and
+  // the model requests.
+  const chunks = [];
   try {
     result = await runProcess(BIN, ["exec", "-", "--dangerously-bypass-hook-trust", "--skip-git-repo-check", "--color", "never"], {
       cwd: scratch.project,
-      env: { ...environment(scratch, variant), RUST_LOG: "codex_hooks=debug,codex_core::hook_runtime=debug" },
+      env: environment(scratch, variant, scratch.project, { RUST_LOG: "codex_hooks=debug,codex_core::hook_runtime=debug" }),
       input: "Use the shell tool once to write the marker file, then stop.",
       timeoutMs: 180_000,
+      onOutput: (stream, chunk) => chunks.push({ at: Date.now(), stream, chunk }),
     });
   } finally {
     await playback.close();
@@ -318,7 +275,9 @@ async function execSurface(found, variant) {
     playback,
     stdout: result.stdout,
     stderr: result.stderr,
+    chunks,
     summary: {
+      markerWrittenAt: markerTimes(scratch),
       surface: "exec",
       variant,
       approvalPolicy: "never",
@@ -482,6 +441,8 @@ function save(label, run) {
   }
   for (const step of run.steps ?? []) writeFileSync(join(dest, `viewport-${step.step}.txt`), step.viewport, "utf8");
   writeFileSync(join(dest, "requests.json"), JSON.stringify(run.playback.requests, null, 2) + "\n");
+  writeFileSync(join(dest, "request-times.json"), JSON.stringify(run.playback.requestTimes) + "\n");
+  if (run.chunks !== undefined) writeFileSync(join(dest, "output-chunks.json"), JSON.stringify(run.chunks, null, 2) + "\n");
   writeFileSync(join(dest, "probe-log.json"), JSON.stringify(probeLog(run.scratch), null, 2) + "\n");
   writeFileSync(join(dest, "summary.json"), JSON.stringify({ codex: VERSION, nonce: NONCE, scratch: run.scratch.root, ...run.summary }, null, 2) + "\n");
   console.log(`[${VERSION} ${label}] ${JSON.stringify(run.summary)}`);

@@ -78,6 +78,13 @@ exactly as with `none`.
 The drive's `--call patch|background` and `--workdir sub|omit|empty` options
 belong to `.capture/codex-tool-cwd`; they do not change this probe.
 
+From 2026-12-10, every child the drive starts gets a home, temp, git and XDG
+folders inside its run folder, `--version` and `--help` included
+(`scripts/isolated-launch.mjs`). A `--bin` that is the account's install is
+refused before it runs. The runs recorded above predate this: those children
+had the caller's home, with credentials and `CLAUDE*`/`CODEX_*` names removed
+and a scratch `CODEX_HOME`.
+
 Upstream source agrees at every tag checked (`rust-v0.148.0`, `0.165.0`,
 `0.166.0`, `0.174.0`): `codex-rs/hooks/src/engine/output_parser.rs` maps
 `PreToolUsePermissionDecisionWire::Ask` to the invalid reason "PreToolUse hook

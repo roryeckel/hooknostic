@@ -580,6 +580,55 @@ export function reportProfileLimit(harness, project, print = (line) => console.l
   return limit;
 }
 
+/**
+ * The folders on `env`'s PATH that hold a launcher named `name` (on Windows,
+ * `name` itself or with any PATHEXT extension, `.ps1` included, as npm writes
+ * its shims). An account's global install puts its launcher in such a folder
+ * and the package beneath it (npm's `%APPDATA%\npm\node_modules`, a pnpm or
+ * Bun global folder).
+ *
+ * @param {string} name
+ * @param {{ env?: Record<string, string | undefined>, platform?: string }} [options]
+ * @returns {string[]}
+ */
+export function launcherFolders(name, { env = process.env, platform = process.platform } = {}) {
+  const separator = platform === "win32" ? ";" : ":";
+  const extensions =
+    platform === "win32"
+      ? ["", ...(readSetting(env, "PATHEXT", platform) ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean), ".PS1"]
+      : [""];
+  return (readSetting(env, "PATH", platform) ?? "")
+    .split(separator)
+    .map((folder) => folder.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((folder) => folder !== "" && isAbsolute(folder))
+    .filter((folder) => extensions.some((extension) => existsSync(join(folder, `${name}${extension.toLowerCase()}`))));
+}
+
+/**
+ * Throws if `binary` is the account's install of `name`, by one rule: its
+ * canonical location (junctions, links and short names followed) is a folder
+ * on PATH that holds a `name` launcher, or inside one. A drive that must never
+ * run the account's global harness calls this before it starts `binary` for
+ * the first time, `--version` included; a build installed with
+ * `npm install --prefix <scratch>` outside PATH passes.
+ *
+ * @param {string} binary
+ * @param {string} name
+ * @param {{ env?: Record<string, string | undefined>, platform?: string }} [options]
+ */
+export function assertNotGlobalBinary(binary, name, options = {}) {
+  if (!isAbsolute(binary)) throw new Error(`${binary} is not an absolute path`);
+  if (!existsSync(binary)) throw new Error(`${binary} does not exist`);
+  for (const folder of launcherFolders(name, options)) {
+    if (atOrInsideCanonical(binary, folder)) {
+      throw new Error(
+        `${binary} is inside ${folder}, a PATH folder holding a ${name} launcher: the account's install is never used. ` +
+          `Install a build with npm install --prefix <scratch folder> and pass its binary.`,
+      );
+    }
+  }
+}
+
 /** What a system tool (where, which, reg, taskkill, tar) needs of the environment to find and run programs. */
 const TOOL_NAMES = Object.freeze(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE"]);
 

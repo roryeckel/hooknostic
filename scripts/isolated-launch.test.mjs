@@ -21,8 +21,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   assertCaseLaunch,
+  assertNotGlobalBinary,
   caseEnvironment,
   caseLaunch,
+  launcherFolders,
   npmCache,
   RECORD_LOCATIONS,
   runnerEnvironment,
@@ -357,6 +359,53 @@ describe("a case launch", () => {
     }
     expect(() => caseLaunch({ scratch, caseRoot: join(scratch, "case") })).toThrow(/is not inside the scratch folder/);
     expect(readdirSync(outside)).toEqual([]);
+  });
+});
+
+describe("refusing the account's global install of a harness", () => {
+  // .capture/codex-hook-ask/drive.mjs: a --bin must not be the codex PATH
+  // resolves to. The global folder mimics npm's: a launcher on PATH and the
+  // package's native binary beneath it.
+  const layout = () => {
+    const root = tempDir("hooknostic-global-bin-");
+    const global = join(root, "npm");
+    const nested = join(global, "node_modules", "@openai", "codex", "bin");
+    mkdirSync(nested, { recursive: true });
+    const launcher = join(global, process.platform === "win32" ? "codex.cmd" : "codex");
+    writeFileSync(launcher, "");
+    writeFileSync(join(nested, "codex.exe"), "");
+    const scratch = join(root, "scratch", "node_modules", "@openai", "codex", "bin");
+    mkdirSync(scratch, { recursive: true });
+    writeFileSync(join(scratch, "codex.exe"), "");
+    const env = { PATH: [join(root, "elsewhere"), global].join(process.platform === "win32" ? ";" : ":") };
+    return { root, global, launcher, nested: join(nested, "codex.exe"), scratch: join(scratch, "codex.exe"), env };
+  };
+
+  it("finds the PATH folders holding a launcher", () => {
+    const { global, env } = layout();
+    expect(launcherFolders("codex", { env })).toEqual([global]);
+    expect(launcherFolders("claude", { env })).toEqual([]);
+  });
+
+  it("refuses the launcher itself and a binary beneath its folder, and accepts a scratch install", () => {
+    const { launcher, nested, scratch, env } = layout();
+    expect(() => assertNotGlobalBinary(launcher, "codex", { env })).toThrow(/PATH folder holding a codex launcher/);
+    expect(() => assertNotGlobalBinary(nested, "codex", { env })).toThrow(/PATH folder holding a codex launcher/);
+    expect(() => assertNotGlobalBinary(scratch, "codex", { env })).not.toThrow();
+    expect(() => assertNotGlobalBinary("codex.exe", "codex", { env })).toThrow(/not an absolute path/);
+  });
+
+  it("refuses a link into the global folder by where it leads", (context) => {
+    const { root, global, env } = layout();
+    const link = join(root, "linked");
+    try {
+      symlinkSync(global, link, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
+      context.skip(`this host cannot create a link: ${error.code}`);
+    }
+    const through = join(link, "node_modules", "@openai", "codex", "bin", "codex.exe");
+    expect(() => assertNotGlobalBinary(through, "codex", { env })).toThrow(/PATH folder holding a codex launcher/);
   });
 });
 
