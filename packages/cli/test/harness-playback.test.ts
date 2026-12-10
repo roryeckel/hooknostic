@@ -24,10 +24,15 @@ import semver from "semver";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
-import { applyCodex, CODEX_MODEL_REQUEST_RANGE, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import {
+  applyCodex,
+  CODEX_MODEL_REQUEST_RANGE,
+  codexAdapter,
+  codexAgentPluginProjector,
+} from "@hooknostic/adapter-codex";
 import { copilotAdapter, copilotCapabilityProfiles } from "@hooknostic/adapter-copilot";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
-import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
+import { piAdapter, piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { rangeCoversVersion, resolveAgentPluginProjection, runProject } from "@hooknostic/core";
 import type { HookEventName, HookResult } from "@hooknostic/sdk";
@@ -56,6 +61,7 @@ import {
   copilotPlaybackEnv,
   expectOpenCodeShellDialect,
   freePort,
+  harnessProbeEnv,
   helperProcessEnv,
   hookProcessOutputs,
   hookProcessRecorderEnv,
@@ -108,10 +114,13 @@ const tempDirs: string[] = [];
  * A harness's `--version`: in `dir` (by default a new scratch folder) under a
  * helper's checked environment, never this process's folder or environment.
  */
-function versionProbeOptions(dir?: string): { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number } {
+function versionProbeOptions(
+  dir: string | undefined,
+  harness: string,
+): { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number } {
   const folder = dir ?? mkdtempSync(join(tmpdir(), "hooknostic-version-"));
   if (dir === undefined) tempDirs.push(folder);
-  return { cwd: folder, env: helperProcessEnv({ scratch: folder }), timeoutMs: 30_000 };
+  return { cwd: folder, env: harnessProbeEnv(harness, { scratch: folder }), timeoutMs: 30_000 };
 }
 /** The newer build harness-watch names when it verifies one; unset on the reference lane. */
 const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
@@ -2401,8 +2410,9 @@ process.stdout.write(child.stdout);
   describe("the lane's own helper starts", () => {
     // A stand-in first on PATH, recording where and with which homes it started.
     const RECORD = `const { appendFileSync } = require("node:fs");
-appendFileSync(process.env.HKN_STANDIN_RECORD, JSON.stringify({ name: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(), home: process.env.HOME ?? null, userProfile: process.env.USERPROFILE ?? null, gitDir: process.env.GIT_DIR ?? null, gitNoSystem: process.env.GIT_CONFIG_NOSYSTEM ?? null }) + "\\n");
-if (process.argv[2] === "copilot") process.stdout.write("GitHub Copilot CLI 1.0.123.\\n");
+appendFileSync(process.env.HKN_STANDIN_RECORD, JSON.stringify({ name: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(), home: process.env.HOME ?? null, userProfile: process.env.USERPROFILE ?? null, gitDir: process.env.GIT_DIR ?? null, gitNoSystem: process.env.GIT_CONFIG_NOSYSTEM ?? null, CODEX_HOME: process.env.CODEX_HOME ?? null, COPILOT_HOME: process.env.COPILOT_HOME ?? null, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR ?? null, XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null }) + "\\n");
+const versions = { copilot: "GitHub Copilot CLI 1.0.123.", codex: "codex-cli 0.171.0", claude: "2.1.337 (Claude Code)", pi: "0.84.4", opencode: "1.17.1" };
+if (process.argv.includes("--version")) process.stdout.write(versions[process.argv[2]] + "\\n");
 `;
     const standIn = (names: string[]) => {
       const bin = mkdtempSync(join(home("stand-in"), "bin-"));
@@ -2433,12 +2443,62 @@ if (process.argv[2] === "copilot") process.stdout.write("GitHub Copilot CLI 1.0.
       canonicalLocation(path).toLowerCase().startsWith(canonicalLocation(scratch).toLowerCase());
     beforeAll(() => mkdirSync(home("stand-in"), { recursive: true }));
 
+    // Each harness's own home, which the helper environment strips: a probe of
+    // that harness gets a scratch one instead, never its default home.
+    const HOMES: [string, string | undefined][] = [
+      ["codex", "CODEX_HOME"],
+      ["copilot", "COPILOT_HOME"],
+      ["claude", "CLAUDE_CONFIG_DIR"],
+      ["pi", "PI_CODING_AGENT_DIR"],
+      ["opencode", "XDG_DATA_HOME"],
+    ];
+    const expectScratchHome = (start: Record<string, string | null>, variable: string, scratch: string) => {
+      expect(inside(start[variable], scratch), `${variable}=${start[variable]}`).toBe(true);
+      expect(existsSync(start[variable]!), `${variable} does not exist`).toBe(true);
+      expect(inside(start["home"], scratch), `HOME=${start["home"]}`).toBe(true);
+    };
+
+    it.each(HOMES)("gives a %s version probe a scratch %s", async (harness, variable) => {
+      const starts = standIn([harness]);
+      try {
+        // An inherited home the probe must not get.
+        vi.stubEnv(variable!, join(home("stand-in"), "account-harness-home"));
+        const options = versionProbeOptions(undefined, harness);
+        const reported = await runProcess(harness, ["--version"], options);
+        expect(reported.code, reported.stderr).toBe(0);
+        expectScratchHome(starts()[0]!, variable!, options.cwd);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it.each([
+      ["codex", "CODEX_HOME", codexAdapter],
+      ["copilot", "COPILOT_HOME", copilotAdapter],
+      ["claude", "CLAUDE_CONFIG_DIR", claudeAdapter],
+      ["pi", "PI_CODING_AGENT_DIR", piAdapter],
+    ] as const)(
+      "gives %s's detect(), as the version pin calls it, a scratch %s",
+      async (harness, variable, adapterOf) => {
+        const starts = standIn([harness]);
+        try {
+          vi.stubEnv(variable, join(home("stand-in"), "account-harness-home"));
+          const scratch = mkdtempSync(join(home("stand-in"), `detect-${harness}-`));
+          const detection = await withCheckedHarnessProcess(scratch, () => adapterOf().detect!(), harness);
+          expect(detection.installed, detection.detail).toBe(true);
+          expectScratchHome(starts()[0]!, variable, scratch);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
     it("pins the version through doctor's detect() in a checked environment and a scratch folder", async () => {
       const starts = standIn(["copilot"]);
       try {
         const scratch = mkdtempSync(join(home("stand-in"), "pin-"));
         const before = process.cwd();
-        const detection = await withCheckedHarnessProcess(scratch, () => copilotAdapter().detect!());
+        const detection = await withCheckedHarnessProcess(scratch, () => copilotAdapter().detect!(), "copilot");
         expect(detection.version).toBe("1.0.123");
         const [start] = starts();
         expect(inside(start!["cwd"], scratch), `cwd=${start!["cwd"]}`).toBe(true);
@@ -3197,7 +3257,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
     // detect() is doctor's, and inherits this process's environment and folder.
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-version-pin-"));
     tempDirs.push(dir);
-    const detection = await withCheckedHarnessProcess(dir, () => adapter!.detect!());
+    const detection = await withCheckedHarnessProcess(dir, () => adapter!.detect!(), adapter!.id);
     expect(detection.installed, detection.detail).toBe(true);
     // harness-watch installs a build newer than referenceVersion and names it
     // here so verification runs against the build under test; unset means
@@ -3644,7 +3704,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // established only from 0.153.2 and the reference version predates it, so
       // this lane has to say what it actually ran against. Reading it also
       // keeps a version literal out of the test.
-      const reported = await runProcess("codex", ["--version"], versionProbeOptions(dir));
+      const reported = await runProcess("codex", ["--version"], versionProbeOptions(dir, "codex"));
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       const target = {
@@ -3984,7 +4044,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
       // Plugin mode is established only from 0.153.2 and `referenceVersion`
       // predates it, so the build is targeted at the binary actually under test.
-      const reported = await runProcess("codex", ["--version"], versionProbeOptions(dir));
+      const reported = await runProcess("codex", ["--version"], versionProbeOptions(dir, "codex"));
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       let build: Awaited<ReturnType<typeof buildPlaybackArtifact>>;
@@ -4519,7 +4579,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     { timeout: 240_000 },
     async ([, scenario], context) => {
       const baseline = codeModeReferenceVersion(adapter!) as string;
-      const reported = await runProcess("codex", ["--version"], versionProbeOptions());
+      const reported = await runProcess("codex", ["--version"], versionProbeOptions(undefined, "codex"));
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline)) {
@@ -4587,7 +4647,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     "blocks a call whose hook process fails under onHookError block",
     { timeout: 240_000 },
     async () => {
-      const reported = await runProcess(adapter!.id, ["--version"], versionProbeOptions());
+      const reported = await runProcess(adapter!.id, ["--version"], versionProbeOptions(undefined, adapter!.id));
       const installed = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installed, reported.stdout + reported.stderr).toBeTypeOf("string");
       const marker = (dir: string, name: string) => readFile(join(dir, name), "utf8").catch(() => null);
@@ -4672,7 +4732,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             record.method === "captured" && record.artifact === "fixtures/claude/2.1/pre-tool-monitor.input.json",
         )?.version;
       expect(baseline, "the Monitor capture record").toBeTypeOf("string");
-      const reported = await runProcess("claude", ["--version"], versionProbeOptions());
+      const reported = await runProcess("claude", ["--version"], versionProbeOptions(undefined, "claude"));
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline!)) {

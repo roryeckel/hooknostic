@@ -50,7 +50,7 @@ mkdirSync(SCRATCH, { recursive: true });
 // isolation, Claude's under a helper's checked environment (isolation.mjs).
 function claudeVersion() {
   const scratch = mkdtempSync(join(SCRATCH, "hkn-surrogate-version-"));
-  return runHelper(BIN, ["--version"], { scratch, cwd: scratch, encoding: "utf8" });
+  return runHelper(BIN, ["--version"], { scratch, cwd: scratch, encoding: "utf8", harness: "claude" });
 }
 const VERSION =
   /\d+\.\d+\.\d+/.exec(HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : claudeVersion())?.[0] ?? "unknown";

@@ -80,7 +80,7 @@ const records = [];
 for (const name of ["execFileSync", "spawn"]) {
   const real = childProcess[name];
   childProcess[name] = (command, args, options) => {
-    records.push({ name, command, args, cwd: options?.cwd ?? null });
+    records.push({ name, command, args, cwd: options?.cwd ?? null, claudeConfig: options?.env?.CLAUDE_CONFIG_DIR ?? null });
     if (name === "spawn") return real(process.execPath, ["-e", ""], { stdio: "ignore", cwd: process.cwd() });
     return "GitHub Copilot CLI 9.9.9\\n";
   };
@@ -109,6 +109,8 @@ const result = {
   helperOutside: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch, cwd: root })),
   helperInside: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch, cwd: scratch })),
   spawnWithout: outcome(() => isolation.spawnHelper("git", ["http-backend"], { scratch })),
+  // A helper that is a harness itself, as reply-surrogates' Claude --version.
+  harnessHelper: outcome(() => isolation.runHelper("claude", ["--version"], { scratch, cwd: scratch, harness: "claude" })),
   records,
   scratch,
 };
@@ -139,6 +141,15 @@ process.stdout.write(JSON.stringify(result));
     expect(seen.helperInside).toBe("ran");
     const git = seen.records.filter((record) => record.command === "git");
     expect(git.map((record) => record.cwd)).toEqual([seen.scratch]);
+    // A harness started as a helper gets a scratch home of its own, not its default one.
+    expect(seen.harnessHelper).toBe("ran");
+    const claude = seen.records.find((record) => record.command === "claude");
+    expect(claude?.claudeConfig?.startsWith(seen.scratch), `CLAUDE_CONFIG_DIR=${claude?.claudeConfig}`).toBe(true);
+  });
+
+  it("starts reply-surrogates' Claude --version as a harness helper", () => {
+    const source = readFileSync(join(ROOT, ".capture/reply-surrogates/drive.mjs"), "utf8");
+    expect(source).toMatch(/runHelper\(BIN, \["--version"\], \{[^}]*harness: "claude"/);
   });
 });
 

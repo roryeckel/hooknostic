@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { codexWindowsAccountRefusal, describeTools, helperProcessEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
+const { codexWindowsAccountRefusal, describeTools, harnessProbeEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, withoutCredentials, writeOpencodeConfig } =
   await import("../../scripts/drive-capture-session.mjs");
@@ -66,8 +66,9 @@ if (harness === "codex") {
 }
 const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINARY : harness.startsWith("opencode") ? "opencode" : harness;
 // The version, in a scratch folder of its own under a checked environment:
-// Copilot's session isolation (.capture/copilot/isolation.mjs), and a helper's
-// for the others (helperProcessEnv). Never in the checkout.
+// Copilot's session isolation (.capture/copilot/isolation.mjs), and for the
+// others a helper's with the harness's own scratch homes (harnessProbeEnv).
+// Never in the checkout.
 const versionScratch = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"));
 const copilotIsolation = harness === "copilot" ? await import("../copilot/isolation.mjs") : undefined;
 // Copilot's without auto-update: a bare --version can download a newer build and
@@ -76,7 +77,7 @@ const versionResult = await runProcess(versionCommand, copilotIsolation ? ["--ve
   cwd: versionScratch,
   env: copilotIsolation
     ? copilotIsolation.copilotCaptureEnv({ scratch: versionScratch, extra: { COPILOT_AUTO_UPDATE: "false" } })
-    : helperProcessEnv({ scratch: versionScratch }),
+    : harnessProbeEnv(harness, { scratch: versionScratch }),
   timeoutMs: 30000,
 });
 if (versionResult.code !== 0) throw new Error("Version detection failed");

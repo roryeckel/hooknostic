@@ -846,9 +846,13 @@ export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise
  * the same isolation as everything else. Nothing else in this process may run
  * meanwhile: the probe owns this process's environment and folder.
  */
-export async function withCheckedHarnessProcess<T>(scratch: string, probe: () => Promise<T>): Promise<T> {
+export async function withCheckedHarnessProcess<T>(
+  scratch: string,
+  probe: () => Promise<T>,
+  harness: string,
+): Promise<T> {
   assertScratchFolder(scratch, scratch);
-  const checked = helperProcessEnv({ scratch });
+  const checked = harnessProbeEnv(harness, { scratch });
   const saved = Object.entries(process.env);
   const folder = process.cwd();
   const replace = (entries: [string, string | undefined][]) => {
@@ -1111,6 +1115,44 @@ export function helperProcessEnv(options: {
     options.extra ?? {},
   );
   assertScratchEnv(env, options.scratch);
+  return env;
+}
+
+/**
+ * The home variables each harness reads, which helperProcessEnv strips (the
+ * XDG base directories it sets in its scratch home are OpenCode's homes).
+ */
+const HARNESS_HOMES: Record<string, readonly string[]> = {
+  codex: ["CODEX_HOME"],
+  copilot: ["COPILOT_HOME"],
+  claude: ["CLAUDE_CONFIG_DIR"],
+  pi: ["PI_CODING_AGENT_DIR"],
+  opencode: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"],
+};
+
+/**
+ * The environment of a probe that starts `harness` itself, such as its
+ * `--version` or doctor's detect(): a helper's checked environment
+ * (helperProcessEnv), plus a scratch folder of its own for each home variable
+ * that harness reads, in place of the one the helper environment strips. Without
+ * one the probe would run the harness against its default home, the account's.
+ * Each is checked with the rest, then created. `harness` is an adapter id;
+ * `opencode-v1` and `opencode-v2` are OpenCode's.
+ */
+export function harnessProbeEnv(
+  harness: string,
+  options: { scratch: string | readonly string[]; extra?: OwnSettings },
+): NodeJS.ProcessEnv {
+  const first = typeof options.scratch === "string" ? options.scratch : options.scratch[0]!;
+  const homes = HARNESS_HOMES[harness.startsWith("opencode") ? "opencode" : harness] ?? [];
+  const own = Object.fromEntries(
+    homes
+      .filter((name) => !name.startsWith("XDG_"))
+      .map((name) => [name, join(first, ".hooknostic-helper-home", `${harness}-${name.toLowerCase()}`)]),
+  );
+  const env = helperProcessEnv({ scratch: options.scratch, extra: { ...own, ...options.extra } });
+  // Checked by helperProcessEnv before anything here is created.
+  createCheckedLocations(env, homes);
   return env;
 }
 

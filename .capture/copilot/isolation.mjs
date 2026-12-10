@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { assertScratchEnv, assertScratchFolder, copilotAccountEnv, helperProcessEnv } = await import(
+const { assertScratchEnv, assertScratchFolder, copilotAccountEnv, harnessProbeEnv, helperProcessEnv } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 
@@ -45,11 +45,15 @@ export function helperEnv(scratch, extra = {}) {
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{ scratch: string | string[], cwd: string, extra?: Record<string, string> } & import("node:child_process").ExecFileSyncOptions} options
+ * @param {{ scratch: string | string[], cwd: string, extra?: Record<string, string>, harness?: string } & import("node:child_process").ExecFileSyncOptions} options
+ *   `harness`: the adapter id of a helper that is that harness itself.
  */
-export function runHelper(command, args, { scratch, extra, ...options }) {
+export function runHelper(command, args, { scratch, extra, harness, ...options }) {
   assertScratchFolder(options.cwd, scratch);
-  return execFileSync(command, args, { ...options, env: helperEnv(scratch, extra) });
+  // A helper that is a harness itself (its --version) gets a scratch home of
+  // its own in place of the one the helper environment strips (harnessProbeEnv).
+  const env = harness === undefined ? helperEnv(scratch, extra) : harnessProbeEnv(harness, { scratch, extra });
+  return execFileSync(command, args, { ...options, env });
 }
 
 /**
