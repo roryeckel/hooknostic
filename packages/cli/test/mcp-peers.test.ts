@@ -52,6 +52,8 @@ import { startOAuthMcp } from "../../../.capture/opencode-v2/oauth-mcp.mjs";
 import { startRemoteMcp } from "../../../.capture/opencode-v2/remote-mcp.mjs";
 // @ts-expect-error Capture-project helpers are plain JavaScript.
 import { startHttpEndpoint } from "../../../.capture/pi-mcp/http-endpoint.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { withoutNames } from "../../../scripts/environment-names.mjs";
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
 
 type Message = {
@@ -150,6 +152,34 @@ afterAll(async () => {
 });
 
 /**
+ * The environment a stdio peer runs with: `env` with its temp directories and
+ * the path recorder's output pointed into `dir`. Every inherited spelling of
+ * those names goes first: on Windows a child reads an inherited `Tmp` as
+ * `TMP`, and which of two spellings it sees is not ours to pick.
+ */
+function peerEnvironment(
+  env: Record<string, string | undefined>,
+  dir: string,
+  platform: string = process.platform,
+): Record<string, string | undefined> {
+  const set = { TEMP: dir, TMP: dir, TMPDIR: dir, PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl") };
+  return { ...withoutNames(env, Object.keys(set), { platform }), ...set };
+}
+
+describe("a stdio peer's environment", () => {
+  it("replaces every inherited spelling of the names it sets", () => {
+    const outside = { Temp: "outside", tmp: "outside", TmpDir: "outside", Path_Recorder_Out: "outside", Path: "p" };
+    const env = peerEnvironment(outside, "inside", "win32");
+    expect(Object.entries(env).filter(([, value]) => value === "outside")).toEqual([]);
+    expect(env).toMatchObject({ TEMP: "inside", TMP: "inside", TMPDIR: "inside", Path: "p" });
+  });
+  it("keeps other spellings elsewhere, where they are other variables", () => {
+    const env = peerEnvironment({ Temp: "kept" }, "inside", "linux");
+    expect(env).toMatchObject({ Temp: "kept", TEMP: "inside" });
+  });
+});
+
+/**
  * A stdio server started from a copy in a fresh directory, so a recorder that
  * writes beside itself or under the temp directory writes there.
  */
@@ -160,7 +190,7 @@ async function stdioPeer(file: string, args: string[] = []): Promise<{ send: Sen
   await copyFile(fileURLToPath(new URL(file, import.meta.url)), copy);
   const child = spawn(process.execPath, [copy, ...args], {
     cwd: dir,
-    env: { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir, PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl") },
+    env: peerEnvironment(process.env, dir),
     stdio: ["pipe", "pipe", "pipe"],
   });
   const lines: string[] = [];
