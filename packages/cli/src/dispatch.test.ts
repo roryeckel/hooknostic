@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE, codexHarness } from "@hooknostic/adapter-codex";
-import { opencodeHarness } from "@hooknostic/adapter-opencode";
+import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import {
   createHooknosticExtension,
   piCapabilityProfiles,
@@ -286,6 +286,50 @@ export default definePlugin({ name: "pi-validation", hooks: [
       }
     } finally {
       error.mockRestore();
+    }
+  });
+
+  // The OpenCode shims write a rewrite into the tool input in place, so they
+  // refuse one when the replacement or the input is not a plain object;
+  // dispatch holds both families to the same, from the event's tool input.
+  it.each([
+    ["v1", opencodeHarness.recommendedRange, "bash"],
+    ["v2", opencodeV2Harness.recommendedRange, "shell"],
+  ] as const)("matches OpenCode %s rewrite validation", async (_family, version, nativeName) => {
+    const targets = JSON.stringify({ oc: { adapter: "opencode", version, delivery: "project", output: "./dist/oc" } });
+    for (const policy of ["continue", "block"] as const) {
+      const hooks = (replacement: unknown) => `import { definePlugin, hook } from "@hooknostic/sdk";
+export default definePlugin({ name: "opencode-validation", hooks: [
+  hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+    run() { return { kind: "replaceInput", input: ${JSON.stringify(replacement)} }; } }),
+  hook("tool.before", { id: "observe", capabilities: { "tool.before.block": "required" },
+    run(event) { return { kind: "block", reason: "observed: " + JSON.stringify(event.tool.input) }; } })
+] });`;
+      const call = (input: unknown) => ({ event: "tool.before", session: { id: "s" }, tool: { nativeName, input } });
+      // A replacement that is not a plain object, and a plain one for an input that is not.
+      for (const [replacement, input] of [
+        [null, { command: "original" }],
+        [["rewritten"], { command: "original" }],
+        [{ command: "rewritten" }, ["original"]],
+      ] as const) {
+        const dir = await project(hooks(replacement), targets, `runtime: { onHookError: "${policy}" },`);
+        const [result] = await dispatched(dir, "oc", [call(input)]);
+        expect(result!.errors).toEqual([
+          expect.objectContaining({ hookId: "rewrite", code: "HN401", kind: "unsupported-effect" }),
+        ]);
+        expect(result!.terminatedBy).toBe(policy === "block" ? "rewrite" : "observe");
+        expect(result!.effects).toHaveLength(1);
+        if (policy === "continue")
+          expect(result!.effects[0]!.effect).toEqual({ kind: "block", reason: `observed: ${JSON.stringify(input)}` });
+      }
+      // Positive control: a plain object replacing a plain object is accepted.
+      const dir = await project(hooks({ command: "rewritten" }), targets, `runtime: { onHookError: "${policy}" },`);
+      const [result] = await dispatched(dir, "oc", [call({ command: "original" })]);
+      expect(result!.errors).toEqual([]);
+      expect(result!.effects.map((entry) => entry.effect)).toEqual([
+        { kind: "replaceInput", input: { command: "rewritten" } },
+        { kind: "block", reason: 'observed: {"command":"rewritten"}' },
+      ]);
     }
   });
 

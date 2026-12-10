@@ -41,7 +41,7 @@ import {
   openCodeV2Drive,
   resetCaptureDir,
 } from "./drive-capture-session-utils.mjs";
-import { deleteNames } from "./environment-names.mjs";
+import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -90,7 +90,9 @@ const DRIVE_TIMEOUT_MS = 120_000;
  * account's ~/.claude.
  */
 export function withoutCredentials() {
-  return playbackWithoutCredentials();
+  // CREDENTIAL_NAMES too, which the playback strip's patterns already cover,
+  // so that list stays this function's own (scripts/environment-names.mjs).
+  return withoutNames(playbackWithoutCredentials(), CREDENTIAL_NAMES);
 }
 
 /**
