@@ -1,7 +1,8 @@
 // Pins doc-prose version ranges to the adapter metadata. Any line in a
 // tracked markdown file or example config that names a real adapter AND
 // carries a semver-range literal must use that adapter's recommended range,
-// a validated profile, or a complete union of complementary split profiles.
+// a validated profile, or a complete union of complementary split profiles or
+// of adjacent profiles whose bounds meet.
 // The drift this catches is exactly the
 // stale-range-in-docs failure that has already happened once.
 //
@@ -18,15 +19,58 @@ import semver from "semver";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** A clause's lower and upper bound, when it has exactly one of each. */
+function twoSided(clause) {
+  const lower = clause.filter((c) => c.operator === ">=" || c.operator === ">");
+  const upper = clause.filter((c) => c.operator === "<" || c.operator === "<=");
+  return clause.length === 2 && lower.length === 1 && upper.length === 1 ? { lower: lower[0], upper: upper[0] } : null;
+}
+
+/**
+ * Whether an upper bound ends exactly where a lower bound starts: `<v` then
+ * `>=v`, `<=v` then `>v`, or the tight form a partial version is written in,
+ * `<v.0-0` (how semver reads `<v`) then `>=v.0` for a stable v.0. The last
+ * leaves out only v.0's prereleases, which no stable build is.
+ */
+function meets(upper, lower) {
+  if (upper.operator === "<" && lower.operator === ">=") {
+    if (upper.semver.version === lower.semver.version) return true;
+    const [tag, ...rest] = upper.semver.prerelease;
+    return (
+      tag === 0 &&
+      rest.length === 0 &&
+      lower.semver.prerelease.length === 0 &&
+      semver.compareBuild(`${upper.semver.major}.${upper.semver.minor}.${upper.semver.patch}`, lower.semver.version) ===
+        0
+    );
+  }
+  return upper.operator === "<=" && lower.operator === ">" && upper.semver.version === lower.semver.version;
+}
+
 export function matchesDeclaredRanges(range, declared) {
   if (declared.has(range)) return true;
   if (semver.validRange(range) === null) return false;
-  const clauses = [...declared].flatMap((value) => new semver.Range(value).set);
+  const authored = [...declared].flatMap((value) => new semver.Range(value).set);
+  const clauses = [...authored];
   // A capability threshold can partition one authored profile into <v and
-  // >=v. Rejoin complementary clauses with identical remaining bounds;
-  // neither a gap nor an arbitrary new boundary becomes declared coverage.
+  // >=v, and profiles can split a build line at v. Rejoin complementary
+  // clauses with identical remaining bounds, and two-sided clauses whose
+  // bounds meet; neither a gap nor an arbitrary new boundary becomes declared
+  // coverage.
   for (let merged = true; merged;) {
     merged = false;
+    for (let i = 0; i < clauses.length && !merged; i++) {
+      for (let j = 0; j < clauses.length && !merged; j++) {
+        if (i === j) continue;
+        const first = twoSided(clauses[i]);
+        const second = twoSided(clauses[j]);
+        if (first === null || second === null || !meets(first.upper, second.lower)) continue;
+        const joined = [first.lower, second.upper];
+        clauses.splice(Math.max(i, j), 1);
+        clauses.splice(Math.min(i, j), 1, joined);
+        merged = true;
+      }
+    }
     for (let i = 0; i < clauses.length && !merged; i++) {
       for (let j = i + 1; j < clauses.length && !merged; j++) {
         const left = clauses[i].filter((a) => !clauses[j].some((b) => a.value === b.value));
@@ -51,7 +95,9 @@ export function matchesDeclaredRanges(range, declared) {
       }
     }
   }
-  const contained = clauses
+  // Authored clauses stay candidates, so a profile spelled out in full still
+  // matches after it has been joined to a neighbour.
+  const contained = [...authored, ...clauses]
     .map((clause) => clause.map((c) => c.value).join(" ") || "*")
     .filter((candidate) => semver.subset(candidate, range));
   return contained.length > 0 && semver.subset(range, contained.join(" || "));
@@ -68,11 +114,6 @@ const DATED_RECORDS = [
     // then started at 2.0.
     file: "docs/decisions/0043-capability-evidence.md",
     opening: "- Claude Code `>=2.0 <3`: `permission.request.context.add`",
-  },
-  {
-    // The same audit: Codex then had one profile, since split at 0.171.
-    file: "docs/decisions/0043-capability-evidence.md",
-    opening: "- Codex CLI `>=0.140 <1`: `tool.before.requestApproval`",
   },
 ];
 
