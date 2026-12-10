@@ -16,6 +16,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 const CLAUDE = process.argv[2] ?? (process.platform === "win32" ? "claude.exe" : "claude");
 const ROOT = join(tmpdir(), "hooknostic-claude-tolerance");
 rmSync(ROOT, { recursive: true, force: true });
@@ -36,7 +38,7 @@ const VARIANTS = {
 };
 
 // Claude marks a child of another Claude session; strip the host's variables.
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|ANTHROPIC)/.test(key)));
+const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);
 const results = {};
 for (const [label, extra] of Object.entries(VARIANTS)) {
   const project = join(ROOT, label);

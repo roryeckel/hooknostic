@@ -53,6 +53,24 @@ Scenarios declare the driver that produces the harness session (loopback,
 pty-approval, mcp-stdio, compaction, subagent, opencode-serve); adding a
 capability cell without a scenario fails CI.
 
+Coverage is attribution, not evidence. A scenario can cover a cell that its
+drive never asserts, or that is declared inconclusive on the harness that rates
+it. `node --experimental-strip-types scripts/audit-capability-evidence.mjs
+[--markdown <path>] [--json <path>]` reports what each rating rests on
+(ADR-0043):
+
+- the `evidence` it cites;
+- the drives that decide it on its own lane, as `scripts/capability-evidence-drives.mjs`
+  declares them. Nothing checks that declaration against the drive.
+- for an observe cell or a field, a captured fixture of the event.
+
+A record whose text or artifact merely names a cell is a lead to read, not
+evidence. The script loads the profiles from source, but Copilot's profile
+imports agent-plugin's built `dist`, so run `pnpm run bundle` first in a fresh
+checkout. Without it, the script exits with that instruction. It is report-only. CI publishes it to the
+step summary as an advisory step, and its own test, in `pnpm test`, is what
+fails when the script breaks.
+
 Some capability families cannot be decided by the scheduled free lanes today,
 and their tests record exactly why:
 
@@ -66,11 +84,10 @@ and their tests record exactly why:
   (shell results are capped ~30k chars, turn count is capped at 6 against a
   200k-token context). Decisive validation requires a separately captured
   live run.
-- **Codex interactive permission and approval** — the capability profile has
-  captured evidence, but this suite has no captured Codex interactive driver.
-  The Claude pty driver is never treated as evidence for Codex; these cells
-  remain explicitly inconclusive in scheduled playback until that driver is
-  added.
+- **Codex interactive permission** — this suite has no captured Codex
+  interactive driver. The Claude pty driver is never treated as evidence for
+  Codex; these cells remain explicitly inconclusive in scheduled playback
+  until that driver is added.
 
 Codex's `tool.after.output.replace` is rated `unsupported` (captured live on
 0.151.0: the hook engine strictly rejects `updatedMCPToolOutput` from a
@@ -79,8 +96,31 @@ updatedMCPToolOutput"). The mcp-stdio drive therefore runs as an inverted
 watch on the scheduled lane: the MCP tool call must dispatch end to end (the
 scripted namespace-pair emission resolves the router's exact
 `{namespace, name}` lookup), the model must see the fixture's *original*
-output, and the replaced marker must surface nowhere. If upstream starts
-honouring the field, the watch fails and the rating is revisited.
+output, and the replaced marker must surface nowhere. The generated artifact
+gates the effect off and never sends the field, so a raw native PostToolUse
+hook beside it answers the MCP call with exactly what the adapter's `apply()`
+encodes for a replacement. Codex must report that hook `Failed` and the
+artifact's own hook `Completed`. If upstream starts honouring the field, the
+watch fails and the rating is revisited.
+
+Codex's `tool.before.requestApproval` is rated `unsupported` too (live-probed
+on 0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI: the
+engine rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
+`.capture/codex-hook-ask`). The generated artifact no longer emits `ask`, so
+the `tool-before-approval` drive runs on Codex's loopback lane with a raw
+native PreToolUse hook beside the artifact that answers with the adapter's
+`ask` wire. Codex must report that hook `Failed`, the artifact's own hook
+`Completed`, and the call must run. The watch is headless: it runs `codex exec`
+and asks for `approval_policy = "on-request"` over the lane's `"never"`. That
+takes effect only from 0.174.0: below it `codex exec` forces `never` whatever
+is configured (`.capture/codex-hook-ask/exec-approval.json`). So the watch
+asserts the effective policy per build, `on-request` from 0.174.0 and `never`
+below it. The session header is evidence of that policy, not that Codex
+prompts. On every build the watch fails if the hook engine stops rejecting
+`ask` or the call no longer runs; below 0.174.0 it cannot detect behaviour
+that only a policy other than `never` would show. A change that honours `ask` only in the
+interactive TUI would leave it green; that surface is covered only by rerunning
+the manual `.capture/codex-hook-ask` drive with `--surface tui`.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires
@@ -185,6 +225,175 @@ run:
 pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
+
+Each package's bundle builds into a staging directory beside its `dist/`,
+holding the package's `.dist.lock` (`scripts/dist-output.mjs`). A second
+bundle in the same checkout waits for the first. Before anything reaches
+`dist/`, the bundle refuses a build if any of these is true:
+
+- an entry point is missing;
+- a file is empty or holds NUL bytes;
+- a script holds nothing but comments, or does not parse;
+- in the CLI, an output lacks an export that esbuild reported for it.
+
+The bundle then publishes in five steps:
+
+1. Mark the package with `.dist.publishing`.
+2. Move each file into `dist/` with one rename, the entry points last.
+3. Remove the files the new build no longer has.
+4. Record every file's SHA-256 in `.dist.manifest.json`, and check `dist/`
+   against it.
+5. Remove the mark.
+
+A suite reading `dist/` meanwhile sees each file whole.
+
+- **A bundle that fails before publishing** leaves `dist/` as it was.
+- **A bundle that fails or is killed while moving files** leaves `dist/`
+  mixing two builds, with the mark still in place. The next bundle replaces
+  the whole build.
+
+Before any test runs, the suite takes each package's lock in turn, waiting
+for a bundle still running. It refuses a `dist/` in any of these cases:
+
+- the mark is still there;
+- `dist/` differs from its manifest;
+- with no manifest, a file is empty, holds NUL bytes, or is a script with
+  nothing but comments.
+
+The check has limits:
+
+- **It runs once, before the tests.** A bundle that runs in the same
+  checkout during a suite still moves files under the tests. When the
+  sources differ, a test that loads `dist/` during the move can get files
+  from both builds.
+- **Running a package's emit config directly bypasses it.** That means
+  `tsc -p tsconfig.build.json` in `packages/sdk` or `packages/agent-plugin`,
+  or `tsc -p tsconfig.types.json` in `packages/cli`. Each writes `dist/`
+  with no staging, lock or manifest, and the next suite refuses whatever
+  then differs from the manifest.
+
+Separate checkouts are independent.
+
+The lock is `.dist.lock`, next to the package's `dist/`. It records the
+owner's process ID and a scope, which says where that ID names one process.
+A hostname can't do this: two machines sharing a checkout can have the same
+name, and WSL reports the Windows computer name as its own. The scope
+therefore holds:
+
+- the hostname and OS, for people reading the lock;
+- a random machine token, kept in `hooknostic-dist-lock-machine` in the
+  system temporary directory and created once, whole. Each machine has its
+  own temporary directory, and so do WSL and Windows;
+- on Linux, the boot ID and PID namespace, which tell boots and containers
+  apart.
+
+A process that can't read or create the token (or, on Linux, read `/proc`)
+has no scope and reclaims no lock automatically. Its errors say so. Deleting
+the token file is harmless when no bundle is running, but a lock written
+under the old token then counts as another machine's.
+
+A bundle releases its lock when it ends, including on Ctrl+C and SIGTERM.
+If, at that point, its lock is gone or belongs to another process, the
+bundle fails, since another build may have written the same `dist/`.
+
+Another process may briefly hold a lock or break file open; on Windows
+this is a sharing violation. Reads and removals of these files retry such
+an error for up to a second. Which errors count:
+
+- **Windows:** `EBUSY`, `EPERM` and `EACCES` may each be a sharing
+  violation, so all three are retried.
+- **Linux and macOS:** only `EBUSY` is retried. There `EPERM` and `EACCES`
+  mean permission is denied, so they fail at once.
+
+When a filesystem error ends a wait or an acquisition, the error names its
+code and file. It also carries them as `code` and `path`, with the original
+error as `cause`; that holds for any read, link or removal on the way. It
+also covers a failure met before a reclaim, unless the last look at the
+lock as the wait ends meets a newer one; that look's own failure is
+reported, never thrown in place of the timeout. When giving the lock back
+after a failed sweep also fails, that failure is printed with its code and
+file, and the sweep's error stands. A file that stays busy is never taken
+for a missing one:
+
+- while waiting for a lock, it counts as held;
+- on release, sweep or cleanup, it fails the bundle, which reports the
+  error.
+
+To take over a lock whose owner has exited, a bundle briefly holds a second
+file, `.dist.lock.break`. That way, two bundles that find the same dead lock
+cannot each remove the other's new one.
+
+**Reclaimed automatically:**
+
+- **A dead lock.** A `.dist.lock` whose owner is known to have exited: its
+  scope matches this process's exactly, and no process now has its ID. A
+  bundle killed outright leaves one, and the next bundle takes it over.
+- **A dead break.** A `.dist.lock.break` whose owner has exited, while no
+  dead lock remains. The bundle that next takes the lock removes it before
+  doing any work. If that removal fails, the bundle releases the lock it
+  just took, then fails with the removal's error.
+- **Leftovers.** Staging directories, and temporary files whose writer has
+  exited.
+
+**Waited for, then fails closed:**
+
+- a lock or break owned by a process that is still running;
+- a lock or break whose scope differs from this process's, or that has no
+  scope: another machine, even one with the same hostname; WSL and Windows;
+  another container or boot; or a process that couldn't establish its scope;
+- a lock or break that cannot be read, including a lock written by an
+  earlier version of this protocol.
+
+The age of a lock never counts, so a suspended or slow bundle keeps its
+lock. The next bundle or suite waits up to five minutes; set
+`HOOKNOSTIC_DIST_LOCK_WAIT_SECONDS` to wait longer, for example on slow CI.
+The value must be more than 0 and at most 86400 seconds (a day); anything
+else is refused before any wait. After the wait, the bundle fails, naming
+the file. A dead owner whose process ID has already
+been reused ends here too: a clear error, never two writers.
+
+The limit is one deadline on a monotonic clock. Every attempt after the
+first counts against it, with backoff:
+
+- waiting on a lock;
+- waiting on a break;
+- a reclaim that keeps finding a file busy.
+
+The first attempt at the lock always runs. After that, the deadline is
+checked:
+
+- before every attempt at the lock, including straight after a reclaim
+  (the next attempt skips the backoff, but not the check);
+- before every attempt at the break, the first included;
+- immediately before linking the lock or the break into place, once its
+  temporary file is written (writing can take long);
+- immediately before removing the dead lock;
+- inside a retry of a busy file, which never tries again once it reaches
+  its bound.
+
+Past the deadline, a bundle creates no lock or break and removes no lock.
+So dead locks that keep reappearing cannot hold a bundle past the
+deadline. Removing the bundle's own break has its own bound, so a bundle
+past its deadline still lets the break go.
+
+**Fails closed at once:** a stuck break, which means all three of these
+hold:
+
+- the break's owner has exited;
+- the break is still that owner's;
+- the dead lock the bundle came for is still there.
+
+That owner died before removing the lock, and no contender can safely clear
+the break on its own. The bundle checks these in an order that rules out a
+break whose owner removed the lock just before exiting.
+
+Anything less isn't stuck: the dead lock is gone, or the break has changed
+hands or disappeared. Then the bundle tries to take the lock afresh, and
+clears a dead break once it holds the lock.
+
+**What to delete:** only the file an error names, and only when no bundle
+or suite is running in that checkout. After a dead lock and dead break,
+deleting the break is enough; the next bundle then reclaims the dead lock.
 
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses

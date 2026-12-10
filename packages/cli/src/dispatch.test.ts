@@ -182,71 +182,107 @@ export default definePlugin({ name: "monitor-source", hooks: [
     const targets = JSON.stringify({
       pi: { version: piHarness.referenceVersion, delivery: "project", output: "./dist/pi" },
     });
+    // Every dispatch loads the configuration and bundles the entry, and every
+    // staged module is bundled again. One project per case made this the
+    // slowest test in the file, past its timeout on a loaded machine. Each case
+    // is selected by its call's command instead, so one project, one dispatch
+    // and one staged module cover the three invalid replacements, and one more
+    // project and dispatch the two valid ones.
+    const invalid = { "null-input": null, "array-input": [], "string-input": "invalid" };
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      for (const replacement of [null, [], "invalid"]) {
-        const dir = await project(
-          `import { definePlugin, hook } from "@hooknostic/sdk";
+      const dir = await project(
+        `import { definePlugin, hook } from "@hooknostic/sdk";
+const INVALID = ${JSON.stringify(invalid)};
 export default definePlugin({ name: "pi-validation", hooks: [
   hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
-    run() { return { kind: "replaceInput", input: ${JSON.stringify(replacement)} }; } }),
+    run(event) { return { kind: "replaceInput", input: INVALID[event.tool.input.command] }; } }),
   hook("tool.before", { id: "observe", capabilities: { "tool.before.block": "required" },
     run(event) { return { kind: "block", reason: "observed: " + JSON.stringify(event.tool.input) }; } })
 ] });`,
-          targets,
-          `runtime: { onHookError: "${policy}" },`,
-        );
-        const [result] = await dispatched(dir, "pi", [toolBefore("bash", { command: "original" })]);
-        expect(result!.errors).toEqual([
-          expect.objectContaining({ hookId: "rewrite", code: "HN401", kind: "unsupported-effect" }),
-        ]);
-        expect(result!.terminatedBy).toBe(policy === "block" ? "rewrite" : "observe");
-        expect(result!.effects).toHaveLength(1);
-        if (policy === "continue") {
-          expect(result!.effects[0]!.effect).toEqual({ kind: "block", reason: 'observed: {"command":"original"}' });
-        }
+        targets,
+        `runtime: { onHookError: "${policy}" },`,
+      );
+      const commands = Object.keys(invalid);
+      const results = await dispatched(
+        dir,
+        "pi",
+        commands.map((command) => toolBefore("bash", { command })),
+      );
+      expect(results).toHaveLength(commands.length);
+      const staged = await stageUserModule(join(dir, "hooks.ts"), EVALUATE);
+      try {
+        const plugin = (await import(staged.href)).default as PluginSpec;
+        let handler: Parameters<NonNullable<PiExtensionApi["on"]>>[1] | undefined;
+        createHooknosticExtension(plugin, {
+          capabilities: { "tool.before.input.replace": "exact", "tool.before.block": "exact" },
+          policy: { onHookError: policy },
+        })({
+          on: (_name, callback) => {
+            handler = callback;
+          },
+        });
+        for (const [index, command] of commands.entries()) {
+          const result = results[index]!;
+          expect(result.errors, command).toEqual([
+            expect.objectContaining({ hookId: "rewrite", code: "HN401", kind: "unsupported-effect" }),
+          ]);
+          expect(result.terminatedBy, command).toBe(policy === "block" ? "rewrite" : "observe");
+          expect(result.effects, command).toHaveLength(1);
+          if (policy === "continue") {
+            expect(result.effects[0]!.effect, command).toEqual({
+              kind: "block",
+              reason: `observed: ${JSON.stringify({ command })}`,
+            });
+          }
 
-        const staged = await stageUserModule(join(dir, "hooks.ts"), EVALUATE);
-        try {
-          const plugin = (await import(staged.href)).default as PluginSpec;
-          let handler: Parameters<NonNullable<PiExtensionApi["on"]>>[1] | undefined;
-          createHooknosticExtension(plugin, {
-            capabilities: { "tool.before.input.replace": "exact", "tool.before.block": "exact" },
-            policy: { onHookError: policy },
-          })({
-            on: (_name, callback) => {
-              handler = callback;
-            },
-          });
-          const input = { command: "original" };
+          const input = { command };
+          // Each call must log its own error, not pass on an earlier call's.
+          error.mockClear();
           const native = await handler!({ type: "tool_call", toolName: "bash", input }, { cwd: dir });
-          const plan = result!.native.body as { block: { reason: string } };
-          expect(native).toEqual({ block: true, reason: plan.block.reason });
-          expect(input).toEqual({ command: "original" });
-          expect(error).toHaveBeenLastCalledWith(expect.stringContaining(result!.errors[0]!.message));
-        } finally {
-          await staged.dispose();
+          const plan = result.native.body as { block: { reason: string } };
+          expect(native, command).toEqual({ block: true, reason: plan.block.reason });
+          expect(input, command).toEqual({ command });
+          expect(error).toHaveBeenLastCalledWith(expect.stringContaining(result.errors[0]!.message));
         }
+      } finally {
+        await staged.dispose();
       }
 
       // Positive controls: sharing the validator must also preserve raw and
       // lowered shell replacements rather than rejecting every replacement.
-      for (const effect of [
-        { kind: "replaceInput", input: { command: "rewritten", timeout: 10 } },
-        { kind: "updateShell", command: "rewritten" },
-      ]) {
-        const dir = await project(
-          `import { definePlugin, hook } from "@hooknostic/sdk";
+      // Each control rewrites to its own command, so a dispatch that reused an
+      // earlier call's result could not satisfy both.
+      const valid = {
+        "raw-input": { kind: "replaceInput", input: { command: "rewritten-raw", timeout: 10 } },
+        "lowered-shell": { kind: "updateShell", command: "rewritten-shell" },
+      };
+      const expectedCommand: Record<string, string> = {
+        "raw-input": "rewritten-raw",
+        "lowered-shell": "rewritten-shell",
+      };
+      const controls = await project(
+        `import { definePlugin, hook } from "@hooknostic/sdk";
+const VALID = ${JSON.stringify(valid)};
 export default definePlugin({ name: "pi-validation", hooks: [
   hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
-    run() { return ${JSON.stringify(effect)}; } })
+    run(event) { return VALID[event.tool.input.command]; } })
 ] });`,
-          targets,
-          `runtime: { onHookError: "${policy}" },`,
-        );
-        const [result] = await dispatched(dir, "pi", [toolBefore("bash", { command: "original", timeout: 10 })]);
-        expect(result!.errors).toEqual([]);
-        expect(result!.native.body).toEqual({ inputReplacement: { command: "rewritten", timeout: 10 } });
+        targets,
+        `runtime: { onHookError: "${policy}" },`,
+      );
+      const replaced = await dispatched(
+        controls,
+        "pi",
+        Object.keys(valid).map((command) => toolBefore("bash", { command, timeout: 10 })),
+      );
+      expect(replaced).toHaveLength(Object.keys(valid).length);
+      for (const [index, result] of replaced.entries()) {
+        const command = Object.keys(valid)[index]!;
+        expect(result.errors, command).toEqual([]);
+        expect(result.native.body, command).toEqual({
+          inputReplacement: { command: expectedCommand[command], timeout: 10 },
+        });
       }
     } finally {
       error.mockRestore();

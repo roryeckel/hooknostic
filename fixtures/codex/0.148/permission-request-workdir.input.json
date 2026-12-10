@@ -1,0 +1,14 @@
+{
+  "session_id": "01a25878-1df8-7c92-8f6c-58f989652362",
+  "turn_id": "01a25879-1bb5-79d1-9c11-9c212c6b4043",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-79hgJO\\codex-home\\sessions\\2026\\12\\08\\rollout-2026-12-08T19-43-16-01a25878-1df8-7c92-8f6c-58f989652362.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-79hgJO\\project\\sub",
+  "hook_event_name": "PermissionRequest",
+  "model": "hooknostic-playback",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+    "description": "HKN native approval control"
+  }
+}

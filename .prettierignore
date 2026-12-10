@@ -5,6 +5,8 @@
 
 # Mirrors eslint ignores
 **/dist/**
+**/.dist-staging-*/**
+**/.dist.*
 examples/local-project/.hooknostic/artifacts/**
 **/node_modules/**
 **/*.snap.*

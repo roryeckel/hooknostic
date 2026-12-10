@@ -28,6 +28,7 @@ export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["v
     what: "Interactive /compact produced preCompact with trigger manual and transcriptPath; the capture is fixtures/copilot/1.0/pre-compact.input.json.",
   },
   {
+    id: "copilot-effect-channels-1.0.101",
     version: "1.0.101",
     date: "2026-10-20",
     method: "live-probe",
@@ -35,6 +36,7 @@ export const copilotValidationRecords: AgentPluginProjectionProfile["source"]["v
     what: "Effect channels verified by effect: preToolUse deny/ask/modifiedArgs/additionalContext, postToolUse modifiedResult/additionalContext, postToolUseFailure additionalContext, permissionRequest allow/deny, agentStop block with its eight-block guard, and sessionStart context injection.",
   },
   {
+    id: "copilot-interactive-approval-1.0.101",
     version: "1.0.101",
     date: "2026-10-20",
     method: "live-probe",
@@ -244,6 +246,7 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
         level: "exact",
         rationale:
           'permissionDecision "ask" surfaces the native "Hook permission request" dialog in an interactive session; the captured Yes ran the command and the captured No/Esc denied it. A headless -p session has no user and denies with "unable to ask user for confirmation".',
+        evidence: [{ record: "copilot-interactive-approval-1.0.101" }],
       },
       "tool.before.input.replace": { level: "exact" },
       "tool.before.context.add": {
@@ -295,6 +298,7 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
         level: "exact",
         rationale:
           'decision "block" with a reason forces another turn; the harness stopped after eight consecutive blocks and set stop_hook_active.',
+        evidence: [{ record: "copilot-effect-channels-1.0.101" }],
       },
       // systemMessage on agentStop and subagentStop, and decision "allow" with a
       // reason, showed the user nothing (captured) -> *.notify unsupported.
