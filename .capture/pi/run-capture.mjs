@@ -18,13 +18,26 @@
 // credential, PI_* or other harness setting, GIT_*, NODE_*, XDG_* or proxy
 // variable, so neither the account's agent folder nor the profile is read or
 // written by the run.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runCaptureArgs } from "./run-capture-args.mjs";
+import { realLocation } from "../../scripts/drive-capture-session-utils.mjs";
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -46,17 +59,56 @@ if (!profileValue) {
       "The account's own ~/.pi/agent is never read.",
   );
 }
-const profile = resolve(profileValue);
+// By real location, before anything in it is read: a link or junction can name
+// the account's own Pi folder, and a link inside the profile can name a file
+// anywhere, which a probe that rewrites its copy would then write through.
+const given = resolve(profileValue);
+if (!existsSync(given)) throw new Error(`HKN_PI_CAPTURE_PROFILE ${given} does not exist`);
+const profile = realpathSync.native(given);
+const within = (root, path) => {
+  const rel = relative(root, path);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
 const accountPi = join(homedir(), ".pi");
-const insideAccount = (() => {
-  const rel = relative(accountPi, profile);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-})();
-if (insideAccount) throw new Error(`HKN_PI_CAPTURE_PROFILE ${profile} is the account's own Pi folder; prepare a profile elsewhere`);
+if (within(accountPi, given) || within(realLocation(accountPi), profile)) {
+  throw new Error(`HKN_PI_CAPTURE_PROFILE ${given} is the account's own Pi folder; prepare a profile elsewhere`);
+}
+const profileEntries = profileCopyPlan(profile);
 if (existsSync(dir) && readdirSync(dir).length > 0) {
   throw new Error(`${dir} already holds a run's records; move them first or set HKN_CAPTURE_DIR to a new folder`);
 }
 mkdirSync(dir, { recursive: true });
+
+/**
+ * Every folder and regular file under `root` (a real path), each by its real
+ * location, which must lie inside `root`: a link out of the profile, a folder
+ * that loops back on itself, or anything but a folder or a regular file is
+ * refused. Nothing is read but the folders' names.
+ */
+function profileCopyPlan(root) {
+  const plan = [];
+  const walk = (rel, ancestors) => {
+    for (const name of readdirSync(join(root, rel)).sort()) {
+      const entry = join(rel, name);
+      const real = realpathSync.native(join(root, entry));
+      if (!within(root, real)) {
+        throw new Error(`HKN_PI_CAPTURE_PROFILE: ${entry} leads outside the profile, to ${real}; copy the file in instead`);
+      }
+      const stat = statSync(real);
+      if (stat.isDirectory()) {
+        if (ancestors.includes(real)) throw new Error(`HKN_PI_CAPTURE_PROFILE: ${entry} loops back into the profile`);
+        plan.push({ rel: entry, folder: true });
+        walk(entry, [...ancestors, real]);
+      } else if (stat.isFile()) {
+        plan.push({ rel: entry, from: real });
+      } else {
+        throw new Error(`HKN_PI_CAPTURE_PROFILE: ${entry} is neither a folder nor a regular file`);
+      }
+    }
+  };
+  walk("", [root]);
+  return plan;
+}
 
 const prompts = {
   tee: "Create a file named hello.txt with the content 'hi from pi', then list the current directory using bash.",
@@ -87,9 +139,17 @@ if (!configuredModel) {
 
 // The run's own launch, with its agent folder a disposable copy of the profile.
 const runRoot = mkdtempSync(join(tmpdir(), `hkn-pi-capture-${probe}-`));
+try {
 const launch = caseLaunch({ scratch: runRoot, caseRoot: join(runRoot, "pi"), own: { PI_CODING_AGENT_DIR: "agent" } });
 const agentDir = launch.values.PI_CODING_AGENT_DIR;
-cpSync(profile, agentDir, { recursive: true });
+// The bytes of each planned file, never a link: a probe that rewrites its copy
+// (the compaction probes' models.json) writes only the copy.
+mkdirSync(agentDir, { recursive: true });
+for (const entry of profileEntries) {
+  const to = join(agentDir, entry.rel);
+  if (entry.folder) mkdirSync(to);
+  else copyFileSync(entry.from, to, constants.COPYFILE_EXCL);
+}
 if (smallContext) {
   writeFileSync(
     join(agentDir, "models.json"),
@@ -143,6 +203,9 @@ try {
   console.error(`[run-capture] Pi failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 }
-// The disposable profile copy and home: nothing in them is a record.
-rmSync(runRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+} finally {
+  // The disposable profile copy and home, whatever failed after they were
+  // made: nothing in them is a record.
+  rmSync(runRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 console.log(`[run-capture] captured => ${dir}`);
