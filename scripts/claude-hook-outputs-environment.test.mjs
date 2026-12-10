@@ -34,6 +34,7 @@ import {
 } from "../.capture/claude-hook-outputs/environment.mjs";
 import { createLauncher } from "../.capture/claude-hook-outputs/launch.mjs";
 import { claudeBinary, claudeVersion, prepareRun } from "../.capture/claude-hook-outputs/run.mjs";
+import { spawnHelperCheck } from "./pty-helper.mjs";
 import { PTY_HOST } from "./pty-process.mjs";
 
 const nodePtyLoads = (() => {
@@ -490,7 +491,8 @@ describe("claude-hook-outputs launcher", () => {
       const launch = createLauncher(scratch, { base: process.env });
       launch.exec(process.execPath, ["-e", "1"], { env: launch.childEnv(), stdio: "ignore" });
       expect(readdirSync(coverage), "a direct child").toEqual([]);
-      if (nodePtyLoads) {
+      // A real terminal: only where node-pty can start one (docs/testing.md, "node-pty on macOS").
+      if (nodePtyLoads && spawnHelperCheck() === undefined) {
         // The pty host is a Node child too, and so is the terminal's program here.
         const term = launch.spawnPty(process.execPath, ["-e", "1"], { env: launch.env, cwd: launch.home.HOME });
         await new Promise((resolve) => term.onExit(resolve));

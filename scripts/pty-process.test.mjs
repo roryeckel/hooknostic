@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { spawnHelperCheck, spawnHelperProblem } from "./pty-helper.mjs";
 import { startPtyHost } from "./pty-process.mjs";
 
 const loads = (() => {
@@ -22,6 +23,40 @@ const loads = (() => {
     return false;
   }
 })();
+
+/**
+ * A stand-in node-pty package in `dir`: its native module "loads" from
+ * prebuilds/darwin-arm64, where its spawn-helper is written with the default
+ * mode (not executable) unless `helper` is false, and its spawn throws a
+ * marker, so a test can tell whether node-pty was ever asked to spawn.
+ */
+function fakeNodePty(dir, { helper = true } = {}) {
+  mkdirSync(join(dir, "lib"), { recursive: true });
+  mkdirSync(join(dir, "prebuilds", "darwin-arm64"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "node-pty", main: "lib/index.js" }));
+  writeFileSync(
+    join(dir, "lib", "utils.js"),
+    'exports.loadNativeModule = () => ({ dir: "../prebuilds/darwin-arm64/", module: {} });\n',
+  );
+  writeFileSync(
+    join(dir, "lib", "index.js"),
+    'exports.spawn = () => { throw new Error("hkn-fake-node-pty-spawned"); };\n',
+  );
+  if (helper) writeFileSync(join(dir, "prebuilds", "darwin-arm64", "spawn-helper"), "#!/bin/sh\n");
+  return dir;
+}
+
+// Why the tests that open a real terminal cannot run here, or undefined: the
+// spawn-helper check, which can fail only on macOS (docs/testing.md, "node-pty
+// on macOS"). HKN_PTY_TEST_SIMULATE_MAC names a stand-in node-pty to check as a
+// Mac would, to show the skip on another platform.
+const terminalSkip = !loads
+  ? "node-pty does not load"
+  : process.env.HKN_PTY_TEST_SIMULATE_MAC
+    ? spawnHelperCheck({ platform: "darwin", root: process.env.HKN_PTY_TEST_SIMULATE_MAC })
+    : spawnHelperCheck();
+if (terminalSkip !== undefined)
+  console.warn(`pty-process.test.mjs: skipping the tests that open a real terminal: ${terminalSkip}`);
 
 const made = [];
 const started = [];
@@ -54,6 +89,10 @@ afterEach(async () => {
   }
 }, 30_000);
 
+/** `promise`, or a rejection after `ms`. */
+const settles = (promise, ms) =>
+  Promise.race([promise, delay(ms).then(() => Promise.reject(new Error(`no exit within ${ms} ms`)))]);
+
 const until = async (condition, ms, what) => {
   const end = Date.now() + ms;
   while (!condition()) {
@@ -62,7 +101,61 @@ const until = async (condition, ms, what) => {
   }
 };
 
-describe.runIf(loads)("startPtyHost", () => {
+describe("node-pty's macOS spawn-helper", () => {
+  // CI finding on a sibling PR: on macOS every real terminal failed with
+  // "posix_spawnp failed.". node-pty 1.1.0's published tarball records
+  // prebuilds/darwin-*/spawn-helper as 0644, its install script never sets a
+  // mode, and on darwin pty.fork posix_spawns that helper (src/unix/pty.cc).
+  it("names a missing or non-executable helper, the cause and the repair", () => {
+    expect(spawnHelperProblem("/n/spawn-helper", undefined)).toBe(
+      "node-pty's spawn-helper is missing: /n/spawn-helper",
+    );
+    const problem = spawnHelperProblem("/n/spawn-helper", 0o100644);
+    expect(problem).toContain("not executable (mode 0644): /n/spawn-helper");
+    expect(problem).toContain('"posix_spawnp failed."');
+    expect(problem).toContain('chmod +x "/n/spawn-helper"');
+    expect(spawnHelperProblem("/n/spawn-helper", 0o100755)).toBeUndefined();
+  });
+
+  it("checks the helper beside the pty.node node-pty loads, on macOS only", () => {
+    const root = fakeNodePty(mkdtempSync(join(tmpdir(), "hkn-fake-pty-")));
+    made.push(root);
+    const helper = join(root, "prebuilds", "darwin-arm64", "spawn-helper");
+    expect(spawnHelperCheck({ platform: "darwin", root })).toContain(`not executable`);
+    expect(spawnHelperCheck({ platform: "darwin", root })).toContain(helper);
+    expect(spawnHelperCheck({ platform: "linux", root })).toBeUndefined();
+    expect(spawnHelperCheck({ platform: "win32", root })).toBeUndefined();
+    const bare = fakeNodePty(mkdtempSync(join(tmpdir(), "hkn-fake-pty-")), { helper: false });
+    made.push(bare);
+    expect(spawnHelperCheck({ platform: "darwin", root: bare })).toContain("spawn-helper is missing");
+  });
+
+  it("refuses in the host before node-pty runs, with the reason and no environment value", async () => {
+    // A simulated Mac: the stand-in node-pty's helper is not executable, and
+    // its spawn would throw a marker if the host ever called it.
+    const root = fakeNodePty(mkdtempSync(join(tmpdir(), "hkn-fake-pty-")));
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-refuse-"));
+    made.push(root, scratch);
+    const errors = [];
+    const term = startPtyHost(process.execPath, [], {
+      env: { ...process.env, HKN_PTY_SECRET: "hkn-secret-value" },
+      cwd: scratch,
+      module: join(root, "lib", "index.js"),
+      checkPlatform: "darwin",
+      onError: (message) => errors.push(message),
+    });
+    started.push(term.hostPid);
+    await settles(new Promise((resolve) => term.onExit(resolve)), 20_000);
+    await until(() => !alive(term.hostPid), 10_000, "the host to end");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("spawn-helper is not executable");
+    expect(errors[0]).toContain("chmod +x");
+    expect(errors[0]).not.toContain("hkn-fake-node-pty-spawned");
+    expect(errors[0]).not.toContain("hkn-secret-value");
+  }, 40_000);
+});
+
+describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
   it("runs the host, the terminal's program and node-pty's own children in the caller's environment and folder", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-host-"));
     made.push(scratch);
@@ -143,8 +236,6 @@ describe.runIf(loads)("startPtyHost", () => {
     const exited = new Promise((resolve) => term.onExit(resolve));
     return { scratch, term, exited, screen: () => screen };
   };
-  const settles = (promise, ms) =>
-    Promise.race([promise, delay(ms).then(() => Promise.reject(new Error(`no exit within ${ms} ms`)))]);
   const LONG = ["-e", "process.stdout.write('hkn-pty-up'); setInterval(() => {}, 1000)"];
 
   it("ends the host after the terminal's program exits by itself, with no kill", async () => {
@@ -182,13 +273,28 @@ wait();
     await until(() => !alive(pids.host), 15_000, "the host to end");
   }, 60_000);
 
-  it("ends the host when the terminal's program cannot start", async () => {
+  it("ends the host when the terminal's program cannot start, and says why without environment values", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-missing-"));
     made.push(scratch);
-    const term = startPtyHost(join(scratch, "no-such-program.exe"), [], { env: process.env, cwd: scratch });
+    const program = join(scratch, "no-such-program.exe");
+    const errors = [];
+    const term = startPtyHost(program, [], {
+      env: { ...process.env, HKN_PTY_SECRET: "hkn-secret-value" },
+      cwd: scratch,
+      onError: (message) => errors.push(message),
+    });
     started.push(term.hostPid);
     await settles(new Promise((resolve) => term.onExit(resolve)), 20_000);
     await until(() => !alive(term.hostPid), 10_000, "the host to end");
+    // On Windows node-pty refuses a missing program in the host; on POSIX the
+    // helper or fork does, after the spawn, so the program exits instead.
+    if (process.platform === "win32") {
+      expect(errors).toHaveLength(1);
+      // The command and the working folder, each with whether it exists.
+      expect(errors[0]).toContain(`file: ${program} (does not exist)`);
+      expect(errors[0]).toContain(`working folder: ${scratch} (exists, a folder`);
+      expect(errors[0]).not.toContain("hkn-secret-value");
+    }
   }, 40_000);
 
   it("ends the terminal's program and the host once when killed twice", async () => {

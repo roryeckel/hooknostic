@@ -157,6 +157,16 @@ program and the console-list agent all ran in the chosen environment and
 folder. Opened in the runner's own process instead, the agent ran in the
 runner's folder and environment (checked once by hand, 2026-12-10).
 
+On macOS the host cannot open a terminal with the repository's install:
+node-pty 1.1.0 ships its macOS `spawn-helper` without the execute bit, and
+node-pty reports only `posix_spawnp failed.`. The host checks the helper first
+(`scripts/pty-helper.mjs`, the same check as the pi runner's) and refuses with
+the path, the mode and the `chmod +x` repair; a failure to spawn reports the
+command, the working folder and, on macOS, the helper, whether each exists,
+and their modes, never an environment value. The tests that open a real
+terminal skip on macOS with that reason, and run on Windows and Linux. See
+`docs/testing.md`, "node-pty on macOS".
+
 The host ends with its terminal, however the session ends: after the
 terminal's program exits by itself (it reports the exit, closes the channel
 and exits, so a runner that never kills, as `session-end.mjs` after `/exit`,

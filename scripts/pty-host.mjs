@@ -14,39 +14,62 @@
 // behalf. Owning the terminal here, rather than in the caller, makes all of
 // that inherit this process's environment and working folder.
 //
-// argv[2] is JSON: { file, args, cols, rows, name, module }, where `module` is
-// the node-pty to load. The terminal's program runs in this process's working
-// folder with this process's environment, less the variables Node adds for
-// this process's own IPC channel.
+// argv[2] is JSON: { file, args, cols, rows, name, module, platform }, where
+// `module` is the node-pty to load and `platform` the one its spawn-helper is
+// checked for (this one's, unless a test simulates a Mac). The terminal's
+// program runs in this process's working folder with this process's
+// environment, less the variables Node adds for this process's own IPC
+// channel.
+//
+// A terminal that cannot start is refused or reported with what it had to
+// work with (pty-helper.mjs): on macOS node-pty's spawn-helper is checked
+// first, since a non-executable one fails every spawn with only "posix_spawnp
+// failed." (docs/testing.md, "node-pty on macOS").
 //
 // Messages in: { type: "write", data }, { type: "resize", cols, rows },
 // { type: "kill" }. Messages out: { type: "ready", pid }, { type: "data", data },
 // { type: "exit", exitCode, signal }, { type: "error", message }.
 import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { setTimeout } from "node:timers";
+
+import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
 
 const spec = JSON.parse(process.argv[2] ?? "{}");
 const send = (message) => {
   if (process.connected) process.send(message);
 };
+const refuse = (message) => {
+  send({ type: "error", message });
+  process.exitCode = 1;
+  if (process.connected) process.disconnect();
+};
 
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/^NODE_CHANNEL_/i.test(name)) delete env[name];
 
+// node-pty's package folder: `module` is its lib/index.js.
+const root = dirname(dirname(spec.module));
+const platform = spec.platform ?? process.platform;
+
 let term;
-try {
-  const pty = createRequire(import.meta.url)(spec.module);
-  term = pty.spawn(spec.file, spec.args ?? [], {
-    name: spec.name,
-    cols: spec.cols,
-    rows: spec.rows,
-    cwd: process.cwd(),
-    env,
-  });
-} catch (error) {
-  send({ type: "error", message: error instanceof Error ? (error.stack ?? error.message) : String(error) });
-  process.exitCode = 1;
-  if (process.connected) process.disconnect();
+const problem = spawnHelperCheck({ platform, root });
+if (problem !== undefined) {
+  // Before node-pty runs: it would fail with no more than "posix_spawnp failed.".
+  refuse(problem);
+} else {
+  try {
+    const pty = createRequire(import.meta.url)(spec.module);
+    term = pty.spawn(spec.file, spec.args ?? [], {
+      name: spec.name,
+      cols: spec.cols,
+      rows: spec.rows,
+      cwd: process.cwd(),
+      env,
+    });
+  } catch (error) {
+    refuse(`${String(error)}\n${spawnFailureDetails({ command: spec.file, cwd: process.cwd(), platform, root })}`);
+  }
 }
 
 if (term !== undefined) {

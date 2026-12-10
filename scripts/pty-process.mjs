@@ -35,6 +35,8 @@ export function startPtyHost(file, args, options) {
     name = "xterm-256color",
     platform = process.platform,
     startProcess = spawn,
+    // Where the host's refusals and spawn failures go: stderr unless the caller collects them.
+    onError = (message) => process.stderr.write(`${message}\n`),
   } = options ?? {};
   if (env === null || typeof env !== "object")
     throw new Error("the pty host needs an environment: without one it would inherit its caller's");
@@ -48,6 +50,8 @@ export function startPtyHost(file, args, options) {
     rows,
     name,
     module: options.module ?? nodePty(),
+    // The platform node-pty's spawn-helper is checked for: this one, unless a test simulates a Mac.
+    platform: options.checkPlatform ?? process.platform,
   };
   const host = startProcess(process.execPath, [PTY_HOST, JSON.stringify(spec)], {
     env,
@@ -72,7 +76,7 @@ export function startPtyHost(file, args, options) {
       exited({ exitCode: message.exitCode, signal: message.signal });
       // The host ends by itself now; the caller need not wait for it.
       host.unref?.();
-    } else if (message?.type === "error") process.stderr.write(`pty host: ${message.message}\n`);
+    } else if (message?.type === "error") onError(`pty host: ${message.message}`);
   });
   // A host that ends before its terminal reports an exit (it failed to start
   // the terminal, or crashed) ends the terminal as far as the caller can tell.
