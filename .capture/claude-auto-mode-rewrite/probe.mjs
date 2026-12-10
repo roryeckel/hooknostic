@@ -60,10 +60,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { paidEnvironment, preflight, readToken, SESSION_TOKEN_NAME, TOKEN_VARIABLE } from "./preflight.mjs";
+import { namesHolding, paidEnvironment, preflight, readToken, SESSION_TOKEN_NAME, TOKEN_VARIABLE } from "./preflight.mjs";
 
 const plan = preflight({
   argv: process.argv.slice(2),
@@ -77,6 +77,7 @@ const { compareListings, createLauncher, listRealHome } = await import("../claud
 const { assertPathInside, LOOPBACK_API_KEY } = await import("../claude-hook-outputs/environment.mjs");
 const { startModelPlayback } = await import("../claude-hook-outputs/common.mjs");
 const { createScreen, SETTLE_MS, sleep, until, walk } = await import("../claude-hook-outputs/pty.mjs");
+const { createLogicalScreen, writeScreenCaptures } = await import("./screen-capture.mjs");
 const { startPtyHost } = await import("../../scripts/pty-process.mjs");
 const { costModels, featureFlagRecord, FLAG_FETCH_OFF, statusRow } = await import("./flag-fetch.mjs");
 const { digestArgs, exactRedactor, readDigestArgs } = await import("./redact-secret.mjs");
@@ -108,6 +109,11 @@ const redactArgs = token === undefined ? [] : digestArgs(token);
 // --- the folders and the launcher ------------------------------------------------
 mkdirSync(plan.scratch, { recursive: true });
 const launcher = createLauncher(plan.scratch);
+// preflight refused the token's value under any other name; the environment
+// every child starts from is checked again here, before the first child.
+if (token !== undefined && namesHolding(launcher.env, token).length > 0) {
+  throw new Error(`the children's environment holds the token's value under ${namesHolding(launcher.env, token).join(", ")}: stopped before any child`);
+}
 const version = verifyBinary(launcher, plan.claude, plan.claudeVersion);
 
 const root = mkdtempSync(join(plan.scratch, `auto-mode-rewrite-${plan.mode}-`));
@@ -197,6 +203,8 @@ const configBefore = JSON.parse(readFileSync(join(configDir, ".claude.json"), "u
 // --- the drive ------------------------------------------------------------------
 const startedAt = Date.now();
 const screen = createScreen();
+// What is written to disk is read from this one, soft wraps joined (screen-capture.mjs).
+const logical = createLogicalScreen();
 assertPathInside(project, "the session's working folder", plan.scratch);
 const term = plan.paid
   ? startPtyHost(plan.claude, argv, { env: launcher.check(env), privateEnv, cwd: project })
@@ -205,7 +213,10 @@ let exited = false;
 term.onExit(() => {
   exited = true;
 });
-term.onData((data) => void screen.write(data));
+term.onData((data) => {
+  void screen.write(data);
+  void logical.write(data);
+});
 const snapshots = {};
 let promptSent = false;
 let autoModeServerBeforePrompt;
@@ -220,7 +231,8 @@ const readAutoModeServer = async () => {
   await sleep(SETTLE_MS * 2);
   term.write("\r");
   await sleep(4_000);
-  const shown = screen.read();
+  // Logical lines: a wrapped value in a row is read, and redacted, whole.
+  const shown = logical.readLogical();
   statusLabels = shown.split("\n").flatMap((line) => /^([A-Z][\w ()/-]{1,40}):/.exec(line.trim())?.[1] ?? []);
   term.write("\u001b");
   await sleep(1_500);
@@ -239,7 +251,7 @@ try {
     }
   }
   await sleep(2_000);
-  snapshots.ready = screen.read();
+  snapshots.ready = logical.readLogical();
   if (plan.flagsOn) {
     // The server-review guard. Necessary, not sufficient: see the header.
     autoModeServerBeforePrompt = await readAutoModeServer();
@@ -257,12 +269,12 @@ try {
   promptSent = true;
   await until(() => rows(join(tee, "Stop.jsonl")).length > 0, 240_000);
   await sleep(3_000);
-  snapshots.afterTurn = screen.read();
+  snapshots.afterTurn = logical.readLogical();
   term.write("/cost");
   await sleep(SETTLE_MS * 2);
   term.write("\r");
   await sleep(4_000);
-  snapshots.cost = screen.read();
+  snapshots.cost = logical.readLogical();
   // The cost view stays open until Esc closes it.
   term.write("\u001b");
   await sleep(1_500);
@@ -284,8 +296,9 @@ try {
   await server?.close();
 }
 const endedAt = Date.now();
-snapshots.final = screen.read();
+snapshots.final = logical.readLogical();
 screen.dispose();
+logical.dispose();
 
 // --- what happened ----------------------------------------------------------------
 const captured = Object.fromEntries(LABELS.map((label) => [label, rows(join(tee, `${label}.jsonl`))]));
@@ -334,7 +347,7 @@ const observation = {
   // run's entry once more (promote-run.mjs).
   redaction: token === undefined ? null : readDigestArgs(redactArgs).target,
   binary: plan.claude,
-  command: [plan.claude.replace(/.*[\\/]/, ""), ...argv.map((arg) => (arg === mcpConfig ? "<scratch>/mcp.json" : arg))].join(" "),
+  command: [basename(plan.claude), ...argv.map((arg) => (arg === mcpConfig ? "<scratch>/mcp.json" : arg))].join(" "),
   env: !plan.paid
     ? "loopback"
     : {
@@ -378,7 +391,7 @@ const observation = {
 // so a promotion cannot pair this run's transcript with another run's screens.
 writeFileSync(join(root, "summary.raw.json"), scrub(JSON.stringify(observation, null, 2)), "utf8");
 if (transcriptPath && existsSync(transcriptPath)) writeFileSync(join(root, "transcript.jsonl"), scrub(readFileSync(transcriptPath, "utf8")), "utf8");
-for (const [name, text] of Object.entries(snapshots)) writeFileSync(join(root, `screen-${name}.txt`), scrub(text), "utf8");
+writeScreenCaptures(root, snapshots, scrub);
 console.log(
   scrub(
     JSON.stringify(

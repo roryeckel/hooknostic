@@ -16,7 +16,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
+import nodePath from "node:path";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -34,6 +36,7 @@ import {
   assertPaidEnvironment,
   AUTOMATION_NAMES,
   checkVersion,
+  namesHolding,
   paidEnvironment,
   preflight,
   SPEND_FLAG,
@@ -47,7 +50,20 @@ import {
   readDigestArgs,
   REDACTED,
 } from "../.capture/claude-auto-mode-rewrite/redact-secret.mjs";
+import { createLogicalScreen, writeScreenCaptures } from "../.capture/claude-auto-mode-rewrite/screen-capture.mjs";
 import { createLauncher } from "../.capture/claude-hook-outputs/launch.mjs";
+import { spawnHelperCheck } from "./pty-helper.mjs";
+import { startPtyHost } from "./pty-process.mjs";
+
+// Why the test that opens a real terminal cannot run here, or undefined.
+const ptyRuns = (() => {
+  try {
+    createRequire(new URL("../packages/cli/package.json", import.meta.url))("node-pty");
+  } catch {
+    return "node-pty does not load";
+  }
+  return spawnHelperCheck();
+})();
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const here = fileURLToPath(new URL("../.capture/claude-auto-mode-rewrite/", import.meta.url));
@@ -162,6 +178,35 @@ describe("preflight", () => {
     });
   });
 
+  // Review finding: the token's value under another name was found only after
+  // --version and git init had run with it. Preflight refuses it, before any
+  // child or folder exists.
+  it("refuses the token's value under any other name, before anything starts", () => {
+    withScratch((scratch) => {
+      const folder = join(scratch, "runs");
+      const argv = paidArgs(binaryIn(scratch), "--scratch", folder);
+      for (const env of [
+        { ...quiet, SOME_SETTING: TOKEN },
+        { ...quiet, Another: `prefix:${TOKEN}:suffix` },
+      ]) {
+        const error = (() => {
+          try {
+            run({ argv, env });
+          } catch (caught) {
+            return caught;
+          }
+          return undefined;
+        })();
+        expect(error?.message).toMatch(/also holds? the token's value/);
+        expect(error.message.includes(TOKEN)).toBe(false);
+      }
+      expect(existsSync(folder)).toBe(false);
+      expect(
+        namesHolding({ A: TOKEN, B: "x", HKN_CLAUDE_OAUTH_TOKEN: TOKEN }, TOKEN, ["HKN_CLAUDE_OAUTH_TOKEN"]),
+      ).toEqual(["A"]);
+    });
+  });
+
   it("needs the OAuth token for a paid run, of a shape the hook and MCP server can redact", () => {
     withScratch((scratch) => {
       const argv = paidArgs(binaryIn(scratch), "--scratch", scratch);
@@ -235,6 +280,34 @@ describe("preflight", () => {
       expect(within(join(scratch, "..runs", "x"), scratch)).toBe(true);
       expect(within(join(scratch, "..", "elsewhere"), scratch)).toBe(false);
       expect(existsSync(join(repo, "..scratch"))).toBe(false);
+    });
+  });
+
+  // Review finding: segments were split on both slashes on every platform, so
+  // on POSIX, where a backslash is an ordinary filename character, a child
+  // named `..\scratch` read as a parent step. Each platform's rules, through
+  // its own path module, on any host.
+  it("splits path segments on the platform's own separator only", () => {
+    const posix = { platform: "linux", pathModule: nodePath.posix, realpath: (path) => path };
+    expect(within("/repo/..\\scratch", "/repo", posix)).toBe(true);
+    expect(within("/repo/..scratch/x", "/repo", posix)).toBe(true);
+    expect(within("/repo/../scratch", "/repo", posix)).toBe(false);
+    expect(within("/elsewhere", "/repo", posix)).toBe(false);
+    const win32 = { platform: "win32", pathModule: nodePath.win32, realpath: (path) => path };
+    expect(within("C:\\repo\\..scratch", "C:\\repo", win32)).toBe(true);
+    expect(within("C:\\repo\\..\\scratch", "C:\\repo", win32)).toBe(false);
+    expect(within("C:/repo/../scratch", "C:\\repo", win32)).toBe(false);
+    expect(within("c:\\REPO\\sub", "C:\\repo", win32)).toBe(true);
+    expect(within("D:\\repo", "C:\\repo", win32)).toBe(false);
+  });
+
+  it("keeps a real folder named ..\\scratch inside its parent, where the filesystem allows the name", (context) => {
+    if (nodePath.sep === "\\")
+      context.skip("a backslash separates path segments here, so no folder can be named ..\\scratch");
+    withScratch((scratch) => {
+      const child = join(scratch, "..\\scratch");
+      mkdirSync(child);
+      expect(within(child, scratch)).toBe(true);
     });
   });
 
@@ -421,6 +494,91 @@ function filesUnder(dir) {
     .map((entry) => join(entry.parentPath ?? entry.path, entry.name))
     .map((path) => ({ path, text: readFileSync(path, "utf8") }));
 }
+
+// Review finding: screens were read row by row, which puts a newline at every
+// soft wrap before redaction, so a token wider than the terminal was written
+// split, and unredacted, to screen-*.txt.
+describe("screen captures", () => {
+  // Wider than the 110-column terminal, so it wraps.
+  const LONG = `hkn-wide-token-${"0123456789abcdef".repeat(10)}`;
+  /** Whether any 12-character piece of LONG is in `text`: a whole or split value. */
+  const anyPiece = (text) =>
+    Array.from({ length: LONG.length - 11 }, (_, at) => LONG.slice(at, at + 12)).some((piece) => text.includes(piece));
+  const captured = async (data) =>
+    withScratchAsync(async (dir) => {
+      const screen = createLogicalScreen();
+      await screen.write(data);
+      writeScreenCaptures(dir, { afterTurn: screen.readLogical() }, exactRedactor(LONG));
+      screen.dispose();
+      return readFileSync(join(dir, "screen-afterTurn.txt"), "utf8");
+    });
+
+  it("redacts a value the terminal wrapped, whole, and keeps the program's own newlines", async () => {
+    expect(LONG.length).toBeGreaterThan(110);
+    const text = await captured(`before\r\nkey: ${LONG} end\r\nafter\r\n`);
+    expect(anyPiece(text)).toBe(false);
+    expect(text).toContain(`key: ${REDACTED} end`);
+    expect(text.split("\n").slice(0, 3)).toEqual(["before", `key: ${REDACTED} end`, "after"]);
+  });
+
+  it("redacts a wrapped value whose first row has scrolled above the screen", async () => {
+    // The token takes rows 0 and 1, 32 lines follow, and the cursor sits on
+    // row 34: on a 34-row screen row 0 is in the scrollback and the top
+    // visible row is the token's continuation.
+    const filler = Array.from({ length: 32 }, (_, line) => `line ${line}`).join("\r\n");
+    const screen = createLogicalScreen();
+    await screen.write(`${LONG}\r\n${filler}\r\n`);
+    // The case under test: the row read first is a soft-wrapped continuation.
+    expect(screen.readLogical().startsWith(LONG)).toBe(true);
+    screen.dispose();
+    const text = await captured(`${LONG}\r\n${filler}\r\n`);
+    expect(anyPiece(text)).toBe(false);
+    expect(text.startsWith(REDACTED)).toBe(true);
+  });
+
+  it.runIf(ptyRuns === undefined)(
+    "redacts a token the stand-in program prints in the session's terminal",
+    async () => {
+      await withScratchAsync(async (dir) => {
+        const screen = createLogicalScreen();
+        const term = startPtyHost(
+          process.execPath,
+          ["-e", "process.stdout.write('[' + process.env.HKN_PRIVATE + ']'); setInterval(() => {}, 1000)"],
+          {
+            env: {
+              PATH: process.env.PATH ?? "",
+              ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }),
+            },
+            privateEnv: { HKN_PRIVATE: LONG },
+            cwd: dir,
+            onError: () => {},
+          },
+        );
+        let seen = "";
+        term.onData((data) => {
+          seen += data;
+          void screen.write(data);
+        });
+        let exited = false;
+        term.onExit(() => (exited = true));
+        const end = Date.now() + 20_000;
+        while (!seen.replace(/\s+/g, "").includes("]") && Date.now() < end) await delay(50);
+        await delay(300);
+        writeScreenCaptures(join(dir, "run"), { afterTurn: screen.readLogical() }, exactRedactor(LONG));
+        term.kill();
+        const stop = Date.now() + 20_000;
+        while (!exited && Date.now() < stop) await delay(50);
+        screen.dispose();
+        const files = readdirSync(join(dir, "run")).filter((name) => /^screen-.*\.txt$/.test(name));
+        expect(files).toEqual(["screen-afterTurn.txt"]);
+        const text = readFileSync(join(dir, "run", files[0]), "utf8");
+        expect(text).toContain(`[${REDACTED}]`);
+        expect(anyPiece(text)).toBe(false);
+      });
+    },
+    60_000,
+  );
+});
 
 // Review finding: the hook and the MCP server wrote payloads as they arrived,
 // so the token reached disk before any scrub. Now each redacts at its first

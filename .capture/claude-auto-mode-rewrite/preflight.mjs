@@ -5,7 +5,7 @@
 // (scripts/claude-auto-mode-probe.test.mjs).
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import nodePath, { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertIsolatedEnvironment, realLocation, withValues } from "../claude-hook-outputs/environment.mjs";
@@ -142,16 +142,36 @@ export function parseArgs(argv) {
 
 /**
  * True when `path` is `root` or inside it, on disk (links and short names
- * resolved), case ignored on Windows. Compared by whole path segments: only a
- * first segment that is exactly `..` leaves `root`, so a folder named, say,
- * `..scratch` inside it is inside.
+ * resolved), case ignored on Windows. Compared by whole path segments of the
+ * platform's own separator (`pathModule.sep`): only a first segment that is
+ * exactly `..` leaves `root`, so a folder named `..scratch` inside it is
+ * inside, and on POSIX, where a backslash is an ordinary filename character,
+ * so is one named `..\scratch`. `pathModule` and `realpath` are the host's
+ * unless a test gives another platform's rules (path.posix, path.win32).
+ *
+ * @param {string} path
+ * @param {string} root
+ * @param {{ platform?: string, pathModule?: typeof nodePath, realpath?: (path: string) => string }} [options]
  */
-export function within(path, root, platform = process.platform) {
+export function within(path, root, { platform = process.platform, pathModule = nodePath, realpath = realLocation } = {}) {
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
-  const from = relative(fold(realLocation(root)), fold(realLocation(path)));
+  const from = pathModule.relative(fold(realpath(root)), fold(realpath(path)));
   if (from === "") return true;
-  if (isAbsolute(from)) return false;
-  return from.split(/[\\/]+/)[0] !== "..";
+  if (pathModule.isAbsolute(from)) return false;
+  return from.split(pathModule.sep)[0] !== "..";
+}
+
+/**
+ * Names (only) of the variables in `env`, other than `except`, whose value
+ * holds `token`: a credential under another name would reach every child the
+ * runner starts, and a child's NODE_DEBUG spawn log would print it.
+ */
+export function namesHolding(env, token, except = []) {
+  const skip = new Set(except.map((name) => name.toUpperCase()));
+  return Object.entries(env)
+    .filter(([name, value]) => !skip.has(name.toUpperCase()) && typeof value === "string" && value.includes(token))
+    .map(([name]) => name)
+    .sort();
 }
 
 /**
@@ -185,6 +205,13 @@ export function preflight({ argv, env, terminal, platform = process.platform, re
     const token = read(env, TOKEN_VARIABLE, platform) ?? "";
     if (token === "") throw new Error(`--paid needs ${TOKEN_VARIABLE}: an OAuth token from \`claude setup-token\`, the run's only login`);
     assertRedactable(token);
+    // Before any child: the launcher keeps every variable not named like a
+    // credential, so the token's value under another name would reach
+    // `--version` and `git init`.
+    const holding = namesHolding(env, token, [TOKEN_VARIABLE]);
+    if (holding.length > 0) {
+      throw new Error(`refused: ${holding.join(", ")} also ${holding.length === 1 ? "holds" : "hold"} the token's value; unset ${holding.length === 1 ? "it" : "them"} so no child inherits it`);
+    }
   }
   if (args.flagsOn) {
     const conflicting = flagFetchOffVariables(env);
@@ -195,9 +222,9 @@ export function preflight({ argv, env, terminal, platform = process.platform, re
     }
   }
   const scratch = resolve(args.scratch ?? env["HKN_PROBE_SCRATCH"] ?? tmpdir());
-  if (within(scratch, repo, platform)) throw new Error(`the scratch folder is inside the checkout: ${scratch}`);
-  if (within(scratch, join(realHome, ".claude"), platform)) throw new Error(`the scratch folder is inside the real ~/.claude: ${scratch}`);
-  if (within(realHome, scratch, platform)) throw new Error(`the scratch folder holds the real home: ${scratch}`);
+  if (within(scratch, repo, { platform })) throw new Error(`the scratch folder is inside the checkout: ${scratch}`);
+  if (within(scratch, join(realHome, ".claude"), { platform })) throw new Error(`the scratch folder is inside the real ~/.claude: ${scratch}`);
+  if (within(realHome, scratch, { platform })) throw new Error(`the scratch folder holds the real home: ${scratch}`);
   if (!existsSync(args.claude)) throw new Error(`--claude names no file: ${args.claude}`);
   return { ...args, scratch };
 }
