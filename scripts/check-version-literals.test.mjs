@@ -8,17 +8,24 @@ describe("dated records", () => {
   const file = "docs/decisions/0043-capability-evidence.md";
   const audited = "- Claude Code `>=2.0 <3`: `permission.request.context.add` (the drive asserts";
 
-  it("exempts the audit line an accepted record reports from a past commit", () => {
+  const auditedCodex = "- Codex CLI `>=0.140 <1`: `tool.before.requestApproval` (inconclusive),";
+
+  it("exempts the audit lines an accepted record reports from a past commit", () => {
     expect(isDatedRecord(file, audited)).toBe(true);
-    // The exemption names a line the record really contains.
+    expect(isDatedRecord(file, auditedCodex)).toBe(true);
+    // Each exemption names a line the record really contains.
     const lines = readFileSync(new URL(`../${file}`, import.meta.url), "utf8").split(/\r?\n/);
-    expect(lines.filter((line) => isDatedRecord(file, line))).toHaveLength(1);
+    expect(lines.filter((line) => isDatedRecord(file, line))).toEqual([audited, auditedCodex]);
   });
 
   it("still checks the same range anywhere else", () => {
     expect(isDatedRecord("docs/concepts.md", audited)).toBe(false);
+    expect(isDatedRecord("docs/concepts.md", auditedCodex)).toBe(false);
     expect(isDatedRecord(file, "Claude Code `>=2.0 <3` is supported.")).toBe(false);
-    expect(isDatedRecord(file, "- Codex CLI `>=0.140 <1`: `tool.before.requestApproval` (inconclusive),")).toBe(false);
+    expect(isDatedRecord(file, "Codex CLI `>=0.140 <1` is supported.")).toBe(false);
+    expect(isDatedRecord(file, "- Pi `>=0.84 <1`: `turn.stop.prevent` (emulated). Its only probe counted two")).toBe(
+      false,
+    );
   });
 });
 

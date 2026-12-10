@@ -69,6 +69,11 @@ const DATED_RECORDS = [
     file: "docs/decisions/0043-capability-evidence.md",
     opening: "- Claude Code `>=2.0 <3`: `permission.request.context.add`",
   },
+  {
+    // The same audit: Codex then had one profile, since split at 0.171.
+    file: "docs/decisions/0043-capability-evidence.md",
+    opening: "- Codex CLI `>=0.140 <1`: `tool.before.requestApproval`",
+  },
 ];
 
 export function isDatedRecord(file, line) {
