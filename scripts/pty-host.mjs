@@ -85,6 +85,13 @@ process.on("disconnect", () => {
   if (!ended) kill();
   endSoon();
 });
+// Node reads the IPC channel before this module evaluates and does not replay
+// a `disconnect` that fired meanwhile, so a caller that died while this
+// process was loading is seen only here: nothing is started for it. Keep this
+// check ahead of anything that can start a terminal or wait on the caller,
+// including a private-environment handshake with the caller (#364) when that
+// sits between this process's start and the spawn.
+if (!process.connected) process.exit();
 
 const problem = spawnHelperCheck({ platform, root });
 if (problem !== undefined) {
