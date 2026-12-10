@@ -312,6 +312,63 @@ describe("objects with an internal slot", () => {
     expect(() => copyJsonValue(posing(make, null), { freeze: true })).toThrow("not a JSON value at $:");
   });
 
+  // Host objects and the rest .capture/sdk-slot-checks records. Which of
+  // them a runtime refuses differs (Node refuses a Blob by its symbol-keyed
+  // own properties, Bun by its engine class); what never differs is the
+  // guarantee: refused, or copied as exactly its own enumerable data.
+  const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+  // The SDK's TypeScript lib has no WebAssembly declarations; every supported runtime has it.
+  const { WebAssembly: wasmApi } = globalThis as unknown as {
+    WebAssembly: { Module: new (bytes: Uint8Array) => object; Memory: new (descriptor: { initial: number }) => object };
+  };
+  const hosts: [string, () => object][] = [
+    ["a Blob", () => new Blob(["x"])],
+    ["a File", () => new File(["x"], "f.txt")],
+    ["a URL", () => new URL("http://example.invalid/")],
+    ["a URLSearchParams", () => new URLSearchParams("a=1")],
+    ["a Headers", () => new Headers({ a: "1" })],
+    ["a Request", () => new Request("http://example.invalid/")],
+    ["a Response", () => new Response("x")],
+    ["a FormData", () => new FormData()],
+    ["a ReadableStream", () => new ReadableStream()],
+    ["an AbortController", () => new AbortController()],
+    ["an AbortSignal", () => new AbortController().signal],
+    ["an EventTarget", () => new EventTarget()],
+    ["a TextEncoder", () => new TextEncoder()],
+    ["a TextDecoder", () => new TextDecoder()],
+    ["a DOMException", () => new DOMException("x")],
+    ["a Buffer", () => Buffer.from("x")],
+    ["a WeakRef", () => new WeakRef({})],
+    ["a FinalizationRegistry", () => new FinalizationRegistry(() => {})],
+    ["an Intl.DateTimeFormat", () => new Intl.DateTimeFormat("en")],
+    ["an Intl.Locale", () => new Intl.Locale("en")],
+    ["a WebAssembly.Module", () => new wasmApi.Module(wasm)],
+    ["a WebAssembly.Memory", () => new wasmApi.Memory({ initial: 1 })],
+    ["an array iterator", () => [][Symbol.iterator]()],
+    ["a string iterator", () => ""[Symbol.iterator]()],
+  ];
+
+  it.each(hosts)("refuses %s behind a plain prototype, or copies only its own enumerable data", (_name, make) => {
+    for (const prototype of [Object.prototype, null]) {
+      const value = posing(make, prototype);
+      if (findNonJsonPath(value) !== undefined) {
+        expect(() => copyJsonValue(value, { freeze: true })).toThrow("not a JSON value at $");
+        continue;
+      }
+      const copy = copyJsonValue(value, { freeze: true });
+      expect(Reflect.ownKeys(copy as object)).toEqual(["command"]);
+      expect(copy).toEqual({ command: "x" });
+    }
+  });
+
+  it.each([
+    ["a Blob", () => new Blob(["x"])],
+    ["a File", () => new File(["x"], "f.txt")],
+  ])("refuses %s behind a plain prototype", (_name, make) => {
+    expect(findNonJsonPath(posing(make))).toBe("$");
+    expect(findNonJsonPath(posing(make, null))).toBe("$");
+  });
+
   it("asks the ArrayBuffer.isView it took when the SDK loaded, whatever replaces it later", () => {
     const isView = ArrayBuffer.isView;
     try {

@@ -472,6 +472,10 @@ describe("v2 captured boundary", () => {
       ["a Date", slotted(() => new Date(0))],
       ["a Map", slotted(() => new Map())],
       ["a Number wrapper", slotted(() => Object(1) as object)],
+      // A host object: refused on Node by its symbol-keyed own properties, on
+      // Bun by its engine class (.capture/sdk-slot-checks).
+      ["a Blob", slotted(() => new Blob(["x"]))],
+      ["a File", slotted(() => new File(["x"], "f.txt"))],
     ] as const;
     const unreadable = /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned a value that is not a valid effect: /m;
 

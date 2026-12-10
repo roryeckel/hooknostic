@@ -1,172 +1,796 @@
 {
   "runtime": "bun 1.3.14",
   "utilPredicatesMissing": [],
-  "jscCheckInUse": true,
+  "engineClassCheckInUse": true,
   "walkAcceptsControls": {
     "plain record": true,
     "null-prototype record": true,
-    "Proxy of a record": true
+    "parsed record": true,
+    "frozen record": true,
+    "sealed record": true,
+    "non-extensible record": true,
+    "dictionary-mode record": true,
+    "record with 5000 keys": true,
+    "record with numeric keys": true,
+    "structured-cloned record": true,
+    "null-prototype record from another realm": true,
+    "the SDK's own frozen copy": true,
+    "Proxy of a record": true,
+    "record with BigInt and Symbol keys": true
   },
+  "crossRealmRecordRefusedAt": "$",
   "rows": [
     {
       "kind": "typed array",
-      "utilOwnPrototype": "isView",
-      "utilObjectPrototype": "isView",
-      "utilNullPrototype": "isView",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "ArrayBuffer.isView"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "ArrayBuffer.isView"
+      }
     },
     {
       "kind": "DataView",
-      "utilOwnPrototype": "isView",
-      "utilObjectPrototype": "isView",
-      "utilNullPrototype": "isView",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "ArrayBuffer.isView"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "ArrayBuffer.isView"
+      }
     },
     {
       "kind": "ArrayBuffer",
-      "utilOwnPrototype": "isAnyArrayBuffer",
-      "utilObjectPrototype": "isAnyArrayBuffer",
-      "utilNullPrototype": "isAnyArrayBuffer",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isAnyArrayBuffer"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isAnyArrayBuffer"
+      }
     },
     {
       "kind": "SharedArrayBuffer",
-      "utilOwnPrototype": "isAnyArrayBuffer",
-      "utilObjectPrototype": "isAnyArrayBuffer",
-      "utilNullPrototype": "isAnyArrayBuffer",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isAnyArrayBuffer"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isAnyArrayBuffer"
+      }
     },
     {
       "kind": "Boolean wrapper",
-      "utilOwnPrototype": "isBoxedPrimitive",
-      "utilObjectPrototype": "isBoxedPrimitive",
-      "utilNullPrototype": "isBoxedPrimitive",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isBoxedPrimitive"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isBoxedPrimitive"
+      }
     },
     {
       "kind": "Number wrapper",
-      "utilOwnPrototype": "isBoxedPrimitive",
-      "utilObjectPrototype": "isBoxedPrimitive",
-      "utilNullPrototype": "isBoxedPrimitive",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isBoxedPrimitive"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isBoxedPrimitive"
+      }
     },
     {
       "kind": "String wrapper",
-      "utilOwnPrototype": "isBoxedPrimitive",
-      "utilObjectPrototype": "isBoxedPrimitive",
-      "utilNullPrototype": "isBoxedPrimitive",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isBoxedPrimitive"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isBoxedPrimitive"
+      }
     },
     {
       "kind": "BigInt wrapper",
-      "utilOwnPrototype": "isBoxedPrimitive+isBigIntObject",
-      "utilObjectPrototype": "-",
-      "utilNullPrototype": "-",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
     },
     {
       "kind": "Symbol wrapper",
-      "utilOwnPrototype": "isBoxedPrimitive+isSymbolObject",
-      "utilObjectPrototype": "-",
-      "utilNullPrototype": "-",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
     },
     {
       "kind": "Date",
-      "utilOwnPrototype": "isDate",
-      "utilObjectPrototype": "isDate",
-      "utilNullPrototype": "isDate",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isDate"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isDate"
+      }
     },
     {
       "kind": "RegExp",
-      "utilOwnPrototype": "isRegExp",
-      "utilObjectPrototype": "isRegExp",
-      "utilNullPrototype": "isRegExp",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isRegExp"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isRegExp"
+      }
     },
     {
       "kind": "Map",
-      "utilOwnPrototype": "isMap",
-      "utilObjectPrototype": "isMap",
-      "utilNullPrototype": "isMap",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isMap"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isMap"
+      }
     },
     {
       "kind": "Set",
-      "utilOwnPrototype": "isSet",
-      "utilObjectPrototype": "isSet",
-      "utilNullPrototype": "isSet",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isSet"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isSet"
+      }
     },
     {
       "kind": "WeakMap",
-      "utilOwnPrototype": "isWeakMap",
-      "utilObjectPrototype": "isWeakMap",
-      "utilNullPrototype": "isWeakMap",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isWeakMap"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isWeakMap"
+      }
     },
     {
       "kind": "WeakSet",
-      "utilOwnPrototype": "isWeakSet",
-      "utilObjectPrototype": "isWeakSet",
-      "utilNullPrototype": "isWeakSet",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isWeakSet"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isWeakSet"
+      }
     },
     {
       "kind": "Map iterator",
-      "utilOwnPrototype": "isMapIterator",
-      "utilObjectPrototype": "isMapIterator",
-      "utilNullPrototype": "isMapIterator",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isMapIterator"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isMapIterator"
+      }
     },
     {
       "kind": "Set iterator",
-      "utilOwnPrototype": "isSetIterator",
-      "utilObjectPrototype": "isSetIterator",
-      "utilNullPrototype": "isSetIterator",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isSetIterator"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isSetIterator"
+      }
     },
     {
       "kind": "generator",
-      "utilOwnPrototype": "isGeneratorObject",
-      "utilObjectPrototype": "isGeneratorObject",
-      "utilNullPrototype": "isGeneratorObject",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isGeneratorObject"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isGeneratorObject"
+      }
+    },
+    {
+      "kind": "async generator",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isGeneratorObject"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isGeneratorObject"
+      }
     },
     {
       "kind": "Promise",
-      "utilOwnPrototype": "isPromise",
-      "utilObjectPrototype": "isPromise",
-      "utilNullPrototype": "isPromise",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isPromise"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isPromise"
+      }
     },
     {
       "kind": "Error",
-      "utilOwnPrototype": "isNativeError",
-      "utilObjectPrototype": "isNativeError",
-      "utilNullPrototype": "isNativeError",
-      "walkRefusesObjectPrototype": true,
-      "walkRefusesNullPrototype": true
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "node:util isNativeError"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "node:util isNativeError"
+      }
+    },
+    {
+      "kind": "WeakRef",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "FinalizationRegistry",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Array iterator",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "String iterator",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Intl.DateTimeFormat",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.NumberFormat",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.Collator",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.PluralRules",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.RelativeTimeFormat",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.ListFormat",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.Locale",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.Segmenter",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Intl.DisplayNames",
+      "available": true,
+      "objectPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      },
+      "nullPrototype": {
+        "refused": false,
+        "copy": {
+          "command": "x"
+        }
+      }
+    },
+    {
+      "kind": "Temporal.Instant",
+      "available": false
+    },
+    {
+      "kind": "WebAssembly.Module",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "WebAssembly.Instance",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "WebAssembly.Memory",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "WebAssembly.Table",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "WebAssembly.Global",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Blob",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "File",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "URL",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "URLSearchParams",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Headers",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Request",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Response",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "FormData",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "ReadableStream",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "WritableStream",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "TransformStream",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "AbortController",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "AbortSignal",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "EventTarget",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Event",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "TextEncoder",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "TextDecoder",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "DOMException",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "MessageChannel",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "MessagePort",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "BroadcastChannel",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "engine class (bun:jsc)"
+      }
+    },
+    {
+      "kind": "Buffer",
+      "available": true,
+      "objectPrototype": {
+        "refused": true,
+        "by": "ArrayBuffer.isView"
+      },
+      "nullPrototype": {
+        "refused": true,
+        "by": "ArrayBuffer.isView"
+      }
     }
   ]
 }

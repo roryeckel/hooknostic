@@ -1,36 +1,48 @@
 import * as util from "node:util";
 
 /*
- * Slot checks for the JSON walk (json.ts, rule (f)): whether an object
- * carries an internal slot that gives it a meaning no own property shows (a
- * typed array's elements, a Date's time, a Map's entries, a boxed
- * primitive's value). Each asks the engine what kind of object it is: no
- * property is read, no Proxy trap runs (a Proxy has no such slot), nothing a
- * hook defines is called, and nothing is thrown. Everything here is taken
- * when the SDK loads, so a hook that later replaces a global, or a method
- * on a built-in prototype, cannot change an answer.
+ * Slot checks for the JSON walk (json.ts, rule (f)): whether an object is
+ * one the engine or the host made with internal state no own property shows
+ * (a typed array's elements, a Date's time, a Map's entries, a boxed
+ * primitive's value, a Blob's bytes). Each asks the engine what kind of
+ * object it is: no property is read, no Proxy trap runs (a Proxy has no such
+ * state of its own), nothing a hook defines is called, and nothing is
+ * thrown. Everything here is taken when the SDK loads, so a hook that later
+ * replaces a global, or a method on a built-in prototype, cannot change an
+ * answer.
  *
- * A runtime may lack some of them. Each one missing is left out, and the
- * kinds only it tells go undetected there, their copy holding their own
- * enumerable data properties as before; the module still loads, since a
- * shim that failed to load would run no hook at all. `node:util` itself is
- * imported statically, so a runtime without that module fails to load the
- * SDK: every supported runtime has it.
+ * Two sources:
+ * - `ArrayBuffer.isView` and `node:util`'s `types` predicates, on every
+ *   runtime that has them.
+ * - On Bun, the engine's own class for the object, from `bun:jsc`'s
+ *   `jscDescribe`: an object the engine does not call an ordinary `Object`,
+ *   a `ProxyObject` or an `Array` is refused. That catches host objects Bun implements
+ *   natively (Blob, File, URL, Headers, Request, Response, the streams,
+ *   AbortController, TextEncoder, WebAssembly objects…), and WeakRef,
+ *   FinalizationRegistry and the built-in iterators, which no `node:util`
+ *   predicate tells. `jscDescribe` is a debugging aid, not a documented API,
+ *   so this check is used only once it has shown, when the SDK loads, that it
+ *   names a plain record, a null-prototype one, a parsed one and a Proxy as
+ *   ordinary, and a boxed BigInt, a boxed Symbol and a Blob, each given
+ *   Object.prototype and null, as something else. If it cannot show that,
+ *   the check is not used, and the kinds only it tells go undetected on
+ *   that runtime. A description it cannot parse tells nothing.
  *
- * Observed per kind, with each kind given Object.prototype and null
- * (.capture/sdk-slot-checks, 2026-12-10): Node 22.22.2 and 24.23.0, and Bun
- * 1.4.2 and 1.4.4, tell every kind below through `ArrayBuffer.isView` and
- * `node:util`'s `types`. Bun 1.3.14, which OpenCode 1.18.18 is built with,
- * tells every kind but two that way: its `types.isBoxedPrimitive` (and
- * `isBigIntObject`, `isSymbolObject`) recognize a boxed BigInt or Symbol by
- * its original structure, which changing its prototype replaces. There the
- * engine's own description of the object, from Bun's `bun:jsc`, still names
- * its class, and is used for those two kinds only, after it has shown at
- * load that it tells them from a plain object; a runtime where it cannot is
- * left without them.
+ * A runtime may lack some checks. Each one missing is left out, the kinds
+ * only it tells go undetected there, and the SDK still loads: a shim that
+ * failed to load would run no hook at all. `node:util` itself is imported
+ * statically, so a runtime without that module fails to load the SDK; every
+ * supported runtime has it.
+ *
+ * What each runtime refuses, kind by kind, is in .capture/sdk-slot-checks
+ * (observed 2026-12-10 on Node 22.22.2 and 24.23.0 and on Bun 1.3.14, 1.4.2
+ * and 1.4.4). On Bun 1.3.14, `node:util` misses a boxed BigInt or Symbol
+ * whose prototype changed, so there the engine-class check is the only one
+ * that tells them, and their refusal holds only while its load-time check
+ * passes.
  */
 
-/** A slot check: whether `value` carries one of the slots it tells. */
+/** A slot check: whether `value` carries state the walk cannot see. */
 export type SlotCheck = (value: object) => boolean;
 
 /** What the slot checks are built from: this runtime's own, unless a test stands in for one. */
@@ -41,6 +53,8 @@ export interface SlotRuntime {
   types: Readonly<Record<string, unknown>> | undefined;
   /** Bun's `bun:jsc` module, where the runtime has one. */
   jsc: { readonly jscDescribe?: unknown } | undefined;
+  /** This runtime's `Blob`, for the engine-class check's load-time check, where it has one. */
+  Blob?: (new (parts: string[]) => object) | undefined;
 }
 
 /** The `node:util` predicates asked, in this order. */
@@ -61,27 +75,31 @@ export const UTIL_SLOT_PREDICATES = [
   "isModuleNamespaceObject",
 ] as const;
 
-const { setPrototypeOf } = Object;
+/**
+ * The engine classes the engine-class check never refuses: an ordinary
+ * object, a Proxy, and an array (which the walk never asks it about: rules
+ * (a) and (b) judge arrays).
+ */
+export const ORDINARY_ENGINE_CLASSES: readonly string[] = Object.freeze(["Object", "ProxyObject", "Array"]);
+
+const { setPrototypeOf, freeze } = Object;
+const { parse } = JSON;
 const regExpExec = RegExp.prototype.exec;
 const { call } = Function.prototype;
 
 /**
- * The class name in a `jscDescribe` line, such as `BigInt` in
- * `Object: 0x… (Structure 0x…:[0x…/16812480, BigInt, (0/0, 0/0){}, …`.
+ * The class in a `jscDescribe` line, such as `BigInt` in
+ * `Object: 0x… (Structure 0x…:[0x…/16812480, BigInt, (0/0, 0/0){}, …` or
+ * `WebAssembly.Module`. The structure header comes before the property
+ * table, so a property name cannot be taken for it.
  */
-const JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([A-Za-z]+),/;
-
-/** The kinds the `bun:jsc` check is for, made with the given prototype. */
-function boxedBigIntAndSymbol(prototype: object | null): object[] {
-  return [setPrototypeOf(Object(1n), prototype) as object, setPrototypeOf(Object(Symbol("slot")), prototype) as object];
-}
+const JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
 
 /**
- * A check for a boxed BigInt or Symbol from the engine's own description,
- * or undefined unless it tells both, with either prototype, from a plain
- * object, a null-prototype one and a Proxy.
+ * The engine-class check from `bun:jsc`, or undefined unless it passes its
+ * load-time check (see above).
  */
-function jscBoxedCheck(jsc: SlotRuntime["jsc"]): SlotCheck | undefined {
+function engineClassCheck(jsc: SlotRuntime["jsc"], Blob: SlotRuntime["Blob"]): SlotCheck | undefined {
   const describe = jsc?.jscDescribe;
   if (typeof describe !== "function") return undefined;
   const classOf = (value: object): string | undefined => {
@@ -94,13 +112,24 @@ function jscBoxedCheck(jsc: SlotRuntime["jsc"]): SlotCheck | undefined {
       return undefined;
     }
   };
+  // Compared directly, so nothing a hook can replace later runs here.
   const check: SlotCheck = (value) => {
     const name = classOf(value);
-    return name === "BigInt" || name === "Symbol";
+    return name !== undefined && name !== "Object" && name !== "ProxyObject" && name !== "Array";
   };
-  const plain = [{ command: "x" }, setPrototypeOf({ command: "x" }, null) as object, new Proxy({}, {})];
-  if (plain.some(check)) return undefined;
-  if (![...boxedBigIntAndSymbol(Object.prototype), ...boxedBigIntAndSymbol(null)].every(check)) return undefined;
+  const ordinary: object[] = [
+    { command: "x" },
+    setPrototypeOf({ command: "x" }, null) as object,
+    parse('{"command":"x"}') as object,
+    freeze({ command: "x" }),
+    new Proxy({}, {}),
+  ];
+  if (!ordinary.every((value) => ORDINARY_ENGINE_CLASSES.includes(classOf(value) ?? ""))) return undefined;
+  const special: (() => object)[] = [() => Object(1n) as object, () => Object(Symbol("slot")) as object];
+  if (typeof Blob === "function") special.push(() => new Blob(["x"]));
+  for (const make of special)
+    for (const prototype of [Object.prototype, null])
+      if (!check(setPrototypeOf(make(), prototype) as object)) return undefined;
   return check;
 }
 
@@ -112,12 +141,8 @@ export function slotChecksFor(runtime: SlotRuntime): SlotCheck[] {
     const predicate = runtime.types?.[name];
     if (typeof predicate === "function") checks.push(predicate as SlotCheck);
   }
-  const told = (value: object) => checks.some((check) => check(value));
-  const boxed = [...boxedBigIntAndSymbol(Object.prototype), ...boxedBigIntAndSymbol(null)];
-  if (!boxed.every(told)) {
-    const fallback = jscBoxedCheck(runtime.jsc);
-    if (fallback !== undefined) checks.push(fallback);
-  }
+  const engine = engineClassCheck(runtime.jsc, runtime.Blob);
+  if (engine !== undefined) checks.push(engine);
   return checks;
 }
 
@@ -139,5 +164,6 @@ export const RUNTIME_SLOT_CHECKS: readonly SlotCheck[] = Object.freeze(
     isView: ArrayBuffer.isView,
     types: (util as { types?: Readonly<Record<string, unknown>> }).types,
     jsc: loadJsc(),
+    Blob: (globalThis as { Blob?: SlotRuntime["Blob"] }).Blob,
   }),
 );

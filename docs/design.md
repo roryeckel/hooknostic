@@ -901,9 +901,14 @@ composed HookResult
    every value as the hook wrote it (`-0` included): the value the target validates,
    later handlers see, and the adapter emits. A later handler changes it only by
    returning a replacement of its own (ADR-0003, 2026-12-09 amendment). A payload
-   that is not a JSON value is refused as HN401 when it is read, an object whose
-   meaning lives in an internal slot (a typed array, a `Date`, a `Map`) included,
-   whatever its prototype (ADR-0003, 2026-12-10 note).
+   that is not a JSON value is refused as HN401 when it is read. That includes an
+   object the engine or host made with state no own property shows, whatever its
+   prototype, for the kinds the runtime can tell: everywhere, typed arrays, `Date`,
+   `Map`, boxed primitives, `Blob` and the like; on Bun, while its engine-class check
+   passes its load-time check, also `URL`, `Headers`, `WeakRef` and other natively
+   implemented objects (ADR-0003, 2026-12-10 note, which lists each kind per
+   runtime). For any other object the copy, and so what an adapter writes, is only its
+   own enumerable JSON data.
 3. Context additions and notifications accumulate in declaration order, each under
    its own conservative configurable size cap.
 4. `block`, `requestApproval`, `preventStop` and `blockContinuation` are terminal;

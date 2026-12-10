@@ -97,22 +97,39 @@ interface Inspected {
  * (d) nothing on the validated prototype's chain has a `toJSON`;
  * (e) every element and property is a data property: an accessor is refused
  *     without being called, and no getter or `get` trap ever runs;
- * (f) an object has no internal slot that gives it a meaning its own
- *     properties do not show, whatever its prototype: a typed array or
- *     DataView, an ArrayBuffer or SharedArrayBuffer, a boxed primitive, a
- *     Date, RegExp, Map, Set, WeakMap or WeakSet, a Map or Set iterator, a
- *     generator, a Promise, a native error or a module namespace. Behind a
- *     plain prototype each would pass (a) to (e), and its copy would be a
- *     record of what its slot does not hold: a typed array's elements as
- *     keys, a Date or Map as an empty record. Observed for every kind listed,
- *     with Object.prototype and with null, on Node 22.22.2 and 24.23.0 and on
- *     Bun 1.3.14, 1.4.2 and 1.4.4 (.capture/sdk-slot-checks, 2026-12-10); on
- *     Bun 1.3.14 a boxed BigInt or Symbol is told by `bun:jsc` (slots.ts). A
- *     runtime lacking a check leaves the kinds only it tells undetected. A
- *     WeakRef, a FinalizationRegistry, an array or string iterator, and an
- *     instance of a class defined in JavaScript (a host's URL or
- *     AbortController) cannot be told this way on any of them; their copy
- *     holds only their own enumerable data properties.
+ * (f) an object the engine or the host made with state no own property
+ *     shows is refused, whatever its prototype: behind a plain prototype it
+ *     would pass (a) to (e), and its copy would be a record of its own
+ *     enumerable data, not of that state (a typed array's elements as keys,
+ *     a Date, Map or Blob as an empty record). What is refused depends on
+ *     the runtime (slots.ts; per kind in .capture/sdk-slot-checks, observed
+ *     2026-12-10, with Object.prototype and with null):
+ *     - Everywhere (Node 22.22.2 and 24.23.0; Bun 1.3.14, 1.4.2 and 1.4.4):
+ *       a typed array (a Buffer too) or DataView, an ArrayBuffer or
+ *       SharedArrayBuffer, a boxed primitive, a Date, RegExp, Map, Set,
+ *       WeakMap or WeakSet, a Map or Set iterator, a generator or async
+ *       generator, a Promise, a native error or DOMException; and a Blob,
+ *       File, stream, EventTarget, AbortSignal, Event, MessageChannel,
+ *       MessagePort, BroadcastChannel, TextEncoder or TextDecoder, which Node
+ *       implements with symbol-keyed own properties that (c) refuses.
+ *     - On Bun, through the engine-class check, only while its load-time
+ *       check passes: also a URL, URLSearchParams, Headers, Request,
+ *       Response, FormData, AbortController, WeakRef, FinalizationRegistry,
+ *       an array or string iterator, and WebAssembly objects; and, on Bun
+ *       1.3.14, a boxed BigInt or Symbol, which its node:util cannot tell
+ *       once the prototype changed. If that check fails, as it would if a
+ *       Bun build described objects differently, those kinds are accepted
+ *       there like the ones below.
+ *     - Not detected on these runtimes: Intl objects and Temporal objects
+ *       (Bun names their class Object); on Node, also a URL,
+ *       URLSearchParams, Headers, AbortController, WeakRef,
+ *       FinalizationRegistry, array or string iterator, WebAssembly object,
+ *       and on Node 24 a Request, Response or FormData. Node keeps their
+ *       state in private fields or internal slots that nothing but a
+ *       throwing brand check or a property read could see.
+ *     For anything not refused, the copy, and so what an adapter writes, is
+ *     only the object's own enumerable data properties, each a JSON value by
+ *     these same rules.
  */
 function inspect(current: object, path: string, stop: Stop): Inspected {
   const keys = Reflect.ownKeys(current);

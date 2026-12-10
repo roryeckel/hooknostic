@@ -261,10 +261,7 @@ var init_hook = __esm({
 
 // ../../packages/sdk/dist/slots.js
 import * as util from "node:util";
-function boxedBigIntAndSymbol(prototype) {
-  return [setPrototypeOf(Object(1n), prototype), setPrototypeOf(Object(/* @__PURE__ */ Symbol("slot")), prototype)];
-}
-function jscBoxedCheck(jsc) {
+function engineClassCheck(jsc, Blob) {
   const describe2 = jsc?.jscDescribe;
   if (typeof describe2 !== "function")
     return void 0;
@@ -281,13 +278,24 @@ function jscBoxedCheck(jsc) {
   };
   const check = (value) => {
     const name = classOf(value);
-    return name === "BigInt" || name === "Symbol";
+    return name !== void 0 && name !== "Object" && name !== "ProxyObject" && name !== "Array";
   };
-  const plain = [{ command: "x" }, setPrototypeOf({ command: "x" }, null), new Proxy({}, {})];
-  if (plain.some(check))
+  const ordinary = [
+    { command: "x" },
+    setPrototypeOf({ command: "x" }, null),
+    parse('{"command":"x"}'),
+    freeze({ command: "x" }),
+    new Proxy({}, {})
+  ];
+  if (!ordinary.every((value) => ORDINARY_ENGINE_CLASSES.includes(classOf(value) ?? "")))
     return void 0;
-  if (![...boxedBigIntAndSymbol(Object.prototype), ...boxedBigIntAndSymbol(null)].every(check))
-    return void 0;
+  const special = [() => Object(1n), () => Object(/* @__PURE__ */ Symbol("slot"))];
+  if (typeof Blob === "function")
+    special.push(() => new Blob(["x"]));
+  for (const make of special)
+    for (const prototype of [Object.prototype, null])
+      if (!check(setPrototypeOf(make(), prototype)))
+        return void 0;
   return check;
 }
 function slotChecksFor(runtime) {
@@ -298,13 +306,9 @@ function slotChecksFor(runtime) {
     if (typeof predicate === "function")
       checks.push(predicate);
   }
-  const told = (value) => checks.some((check) => check(value));
-  const boxed = [...boxedBigIntAndSymbol(Object.prototype), ...boxedBigIntAndSymbol(null)];
-  if (!boxed.every(told)) {
-    const fallback = jscBoxedCheck(runtime.jsc);
-    if (fallback !== void 0)
-      checks.push(fallback);
-  }
+  const engine = engineClassCheck(runtime.jsc, runtime.Blob);
+  if (engine !== void 0)
+    checks.push(engine);
   return checks;
 }
 function loadJsc() {
@@ -318,7 +322,7 @@ function loadJsc() {
     return void 0;
   }
 }
-var UTIL_SLOT_PREDICATES, setPrototypeOf, regExpExec, call, JSC_CLASS, RUNTIME_SLOT_CHECKS;
+var UTIL_SLOT_PREDICATES, ORDINARY_ENGINE_CLASSES, setPrototypeOf, freeze, parse, regExpExec, call, JSC_CLASS, RUNTIME_SLOT_CHECKS;
 var init_slots = __esm({
   "../../packages/sdk/dist/slots.js"() {
     "use strict";
@@ -338,14 +342,17 @@ var init_slots = __esm({
       "isNativeError",
       "isModuleNamespaceObject"
     ];
-    ({ setPrototypeOf } = Object);
+    ORDINARY_ENGINE_CLASSES = Object.freeze(["Object", "ProxyObject", "Array"]);
+    ({ setPrototypeOf, freeze } = Object);
+    ({ parse } = JSON);
     regExpExec = RegExp.prototype.exec;
     ({ call } = Function.prototype);
-    JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([A-Za-z]+),/;
+    JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
     RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
       isView: ArrayBuffer.isView,
       types: util.types,
-      jsc: loadJsc()
+      jsc: loadJsc(),
+      Blob: globalThis.Blob
     }));
   }
 });
@@ -1921,17 +1928,17 @@ var validateAsync = async (schema, value, _ctx) => {
   return result.issues.length === 0;
 };
 var _encode = (_Err) => {
-  const parse2 = _parse(_Err);
+  const parse3 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
-    return parse2(schema, value, ctx, finalizeParams(fn, _params));
+    return parse3(schema, value, ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
 var _decode = (_Err) => {
-  const parse2 = _parse(_Err);
+  const parse3 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
-    return parse2(schema, value, _ctx, finalizeParams(fn, _params));
+    return parse3(schema, value, _ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
@@ -2928,7 +2935,7 @@ function capSize(inst, size) {
   if (!caps.length)
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
-  const parse2 = inst._zod.parse;
+  const parse3 = inst._zod.parse;
   inst._zod.parse = (payload, ctx) => {
     const n = size(payload.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
@@ -2942,7 +2949,7 @@ function capSize(inst, size) {
         }
       }
     }
-    return parse2(payload, ctx);
+    return parse3(payload, ctx);
   };
 }
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -6078,7 +6085,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
 });
 
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/parse.js
-var parse = /* @__PURE__ */ _parse(ZodRealError);
+var parse2 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
@@ -6215,7 +6222,7 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
     util_exports.own(this, "~standard", value);
   },
   parse: function _parse2(data, params) {
-    return parse(this, data, params, { callee: _parse2 });
+    return parse2(this, data, params, { callee: _parse2 });
   },
   parseAsync: async function _parseAsync2(data, params) {
     return await parseAsync(this, data, params, { callee: _parseAsync2 });
