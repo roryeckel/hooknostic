@@ -34,7 +34,8 @@ it via `client.postSessionIdPermissionsPermissionId`.
    the project config and a registered `permission.ask` callback, the server
    logs `evaluated permission=bash … action=ask` and `asking id=per_…` — and
    the callback file is never created. Matches upstream
-   anomalyco/opencode #9229 / #7006: the active Permission module publishes
+   anomalyco/opencode #7006 (#9229 was closed as its duplicate): the active
+   Permission module publishes
    `Bus.publish(Event.Asked, info)` and never calls
    `Plugin.trigger("permission.ask", …)`.
 2. **The ask arrives on the generic `event` callback** as
@@ -65,6 +66,17 @@ it via `client.postSessionIdPermissionsPermissionId`.
   callback surface is not represented in `permission-deny.output.json`.
 - If a future opencode version starts triggering `permission.ask`, this
   capture record and the profile rationales must be revisited.
+
+## Upstream status (doc-derived, read 2026-12-08)
+
+[anomalyco/opencode#7006](https://github.com/anomalyco/opencode/issues/7006),
+which #9229 duplicates, was closed on 2026-10-01. The closing maintainer
+comment says OpenCode v2 replaces the hook with the `permission.evaluate`
+plugin hook, and: "This is v2 only. The 1.x `permission.ask` hook still
+doesn't fire." The issue was closed as completed without a 1.x change, so
+the bus-event and reply-API route above stays the v1 adapter's channel. This is the
+maintainer's statement, not a capture: the negative evidence in
+Observation 1 is still as of 1.18.25.
 
 ## Re-measurement (opencode 1.18.31, Windows, 2026-09-21)
 

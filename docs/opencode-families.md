@@ -9,6 +9,49 @@ family. Supported ranges and exact capture baselines are generated in
 [Harness support](harness-support.md). V2's npm package is `@opencode/cli`;
 v1's is `opencode-ai`.
 
+OpenCode 2 is the current upstream release. The 1.x line still ships
+releases, but stays on 1.x: from 1.19.2 its update checks follow only
+`opencode-ai`'s latest version, so a 1.x install is never offered a 2.x
+build as a regular update, and moving to 2 is an explicit choice through
+`/update` or `opencode upgrade --major`
+([changelog](https://opencode.ai/changelog/v1.19.3)). From 1.19.6 the desktop
+app also offers the upgrade to 2.0, which installs only when the user chooses
+([release notes](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)).
+Upstream's migration guide says V1 plugin implementations do not run in V2
+([migration guide](https://opencode.ai/docs/migrate-v1), doc-derived). A v1
+target generates such plugins in two ways:
+
+- A configuration with hooks (an `entry`) compiles a hook plugin for every
+  target. It stops running, with every hook, when its user upgrades.
+- Components can be registered through a generated plugin too. Package
+  delivery always registers them that way (`hooknostic-agent-plugin.js`,
+  exported as `HooknosticComponents`), skills included. Project delivery
+  copies skills to `.agents/skills` as files, and generates
+  `.opencode/plugins/hooknostic-components.js` only for MCP servers or skill
+  invocation policies.
+
+A configuration with components only therefore compiles no hook plugin, but
+may still depend on a components plugin. Build a v2 target for users who
+upgrade. The same guide says existing skills and other `.opencode/` files
+should continue to work, and nothing here establishes the reverse direction.
+
+Each family's metadata declares which builds belong to it: every 1.x build is
+v1 and every 2.x build v2, validated or not. For each target a configuration
+resolves, `hooknostic doctor` uses that to report an installed build of the
+other family as such, with the range to target (`installedFamily` in
+`--json`), including a 2.x build older than any validated v2 build. When the
+installed build is outside that range too, it says to upgrade the build as
+well as retarget. For a v1 target on a 2.x build it adds the migration
+guide's statement, with its source, and names what it applies to in that
+configuration: the compiled hook plugin when there are hooks, and a plugin
+registering the target's components when the target receives components. For
+a v2 target on a 1.x build it reports only the mismatch. Without a
+configuration there is no target to retarget, and doctor gives no such
+advice. The v1
+plugin documentation moved to
+[opencode.ai/v1/docs/plugins](https://opencode.ai/v1/docs/plugins/);
+`opencode.ai/docs/plugins` now documents v2.
+
 One output targets one family. To produce both, configure two named targets
 with `adapter: "opencode"`, each using that family's supported range and a
 distinct output directory. A range spanning both families is rejected with

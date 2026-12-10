@@ -3,12 +3,14 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
+import semver from "semver";
 import { describe, expect, it, vi } from "vitest";
 
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { codexAdapter, codexHarness } from "@hooknostic/adapter-codex";
 import { opencodeAdapter, opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
-import { type HarnessAdapter, HOOKNOSTIC_VERSION, runProject } from "@hooknostic/core";
+import { AGENT_PLUGIN_MANIFEST_SCHEMA } from "@hooknostic/agent-plugin";
+import { type HarnessAdapter, HOOKNOSTIC_VERSION, resolveTargetAdapter, runProject } from "@hooknostic/core";
 import { makeFakeAdapter } from "@hooknostic/testkit";
 
 import { sandboxHarnesses } from "../test/hermetic-harnesses.js";
@@ -72,6 +74,60 @@ async function statusFor(installed: string | undefined): Promise<Record<string, 
   return payload.harnesses[0]!;
 }
 
+/** What the v1 family's metadata says about its plugin modules on v2 builds. */
+const incompatibility = opencodeHarness.family!.artifactDoesNotRunOn!.find(
+  (entry) => entry.family === opencodeV2Harness.displayName,
+)!;
+
+/**
+ * doctor's JSON entry and text line for one configured OpenCode target range
+ * and installed build. `hooks: false` configures a valid components-only
+ * package (an Agent Plugin with one skill, no entry), which compiles no hook
+ * plugin; the configuration must load and build without errors either way.
+ */
+async function doctorFamilyReport(
+  targetRange: string,
+  installed: string,
+  { hooks = true }: { hooks?: boolean } = {},
+): Promise<{ entry: Record<string, unknown>; line: string }> {
+  const root = await mkdtemp(join(tmpdir(), "hooknostic-doctor-opencode-family-"));
+  try {
+    const configPath = join(root, "hooknostic.config.ts");
+    const target = `targets: { pinned: { adapter: "opencode", version: ${JSON.stringify(targetRange)}, delivery: "package", output: "dist" } }`;
+    if (hooks) {
+      await writeFile(join(root, "hooks.ts"), 'export default { name: "doctor-family", hooks: [] };');
+      await writeFile(configPath, `export default { entry: "./hooks.ts", ${target} };`);
+    } else {
+      await writeFile(
+        join(root, "plugin.json"),
+        JSON.stringify({ $schema: AGENT_PLUGIN_MANIFEST_SCHEMA, name: "doctor-family-skills", version: "1.0.0" }),
+      );
+      await mkdir(join(root, "skills/probe"), { recursive: true });
+      await writeFile(
+        join(root, "skills/probe/SKILL.md"),
+        "---\nname: probe\ndescription: Doctor family probe skill.\n---\n\nProbe.\n",
+      );
+      await writeFile(configPath, `export default { components: { root: "." }, ${target} };`);
+    }
+    const detect = vi.fn(async () => ({ installed: true, version: installed }));
+    const registry = { opencode: { ...opencodeAdapter(), detect } };
+    const json = fakeIO();
+    await runDoctor({ config: configPath, json: true, registry, io: json.io });
+    const report = JSON.parse(json.out.join("")) as {
+      harnesses: Record<string, unknown>[];
+      configurationErrors: string[];
+    };
+    expect(report.harnesses).toHaveLength(1);
+    // The family report must come from a configuration that is itself valid.
+    expect(report.configurationErrors).toEqual([]);
+    const text = fakeIO();
+    await runDoctor({ config: configPath, registry, io: text.io });
+    return { entry: report.harnesses[0]!, line: text.out.find((entry) => entry.includes(installed))! };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 describe("doctor version comparison", () => {
   it.each([
     [opencodeHarness.referenceVersion, opencodeHarness.recommendedRange],
@@ -88,6 +144,7 @@ describe("doctor version comparison", () => {
       status: "ok",
       recommendedRange,
     });
+    expect(report.harnesses[0]).not.toHaveProperty("installedFamily");
     expect(detect).toHaveBeenCalledOnce();
   });
 
@@ -105,27 +162,147 @@ describe("doctor version comparison", () => {
   });
 
   it("keeps a configured v1 target on v1 when the installed binary is v2", async () => {
-    const root = await mkdtemp(join(tmpdir(), "hooknostic-doctor-opencode-family-"));
-    try {
-      const configPath = join(root, "hooknostic.config.ts");
-      await writeFile(join(root, "hooks.ts"), 'export default { name: "doctor-family", hooks: [] };');
-      await writeFile(
-        configPath,
-        `export default { entry: "./hooks.ts", targets: { legacy: { adapter: "opencode", version: ${JSON.stringify(opencodeHarness.recommendedRange)}, delivery: "package", output: "dist" } } };`,
-      );
-      const detect = vi.fn(async () => ({ installed: true, version: opencodeV2Harness.referenceVersion }));
-      const { io, out } = fakeIO();
-      await runDoctor({ config: configPath, json: true, registry: { opencode: { ...opencodeAdapter(), detect } }, io });
-      const report = JSON.parse(out.join(""));
-      expect(report.harnesses).toHaveLength(1);
-      expect(report.harnesses[0]).toMatchObject({
+    const { entry, line } = await doctorFamilyReport(
+      opencodeHarness.recommendedRange,
+      opencodeV2Harness.referenceVersion,
+    );
+    expect(entry).toMatchObject({
+      recommendedRange: opencodeHarness.recommendedRange,
+      version: opencodeV2Harness.referenceVersion,
+      status: "newer-than-validated",
+      installedFamily: {
+        displayName: opencodeV2Harness.displayName,
+        builds: opencodeV2Harness.family!.builds,
+        recommendedRange: opencodeV2Harness.recommendedRange,
+        installedInRecommendedRange: true,
+        artifact: {
+          consequences: [incompatibility.hooks],
+          method: "doc-derived",
+          evidence: "https://opencode.ai/docs/migrate-v1",
+        },
+      },
+    });
+    // The text names the family the binary belongs to and the range to
+    // target, and the plugin claim with its source, rather than calling a
+    // v2 binary merely newer than v1. This configuration has hooks and no
+    // components, so only the compiled hook plugin is named.
+    expect(line).not.toContain("upgrade");
+    expect(line).toContain(
+      `this build belongs to ${opencodeV2Harness.displayName} (${opencodeV2Harness.family!.builds}), not to the family this target is built for`,
+    );
+    expect(line).toContain(
+      `target ${opencodeV2Harness.displayName} (recommended: ${opencodeV2Harness.recommendedRange}) instead`,
+    );
+    expect(line).toContain(
+      "OpenCode's migration guide says V1 plugin implementations do not run in V2 (doc-derived: https://opencode.ai/docs/migrate-v1). This target's compiled hook plugin is one.",
+    );
+    expect(line).not.toContain("registers this target's components");
+    expect(line).not.toContain("capability data may be stale");
+  });
+
+  it("names the v2 family for a v2 build below its validated floor", async () => {
+    // An out-of-range probe: a 2.x build no v2 profile covers still belongs
+    // to v2, which the family's declared builds say and its validated range
+    // cannot.
+    const belowFloor = "2.0.16";
+    expect(
+      resolveTargetAdapter(opencodeAdapter(), { id: "opencode", version: belowFloor, delivery: "project", output: "." })
+        .adapter,
+    ).toBeUndefined();
+    const { entry, line } = await doctorFamilyReport(opencodeHarness.recommendedRange, belowFloor);
+    expect(entry).toMatchObject({
+      status: "newer-than-validated",
+      installedFamily: {
+        displayName: opencodeV2Harness.displayName,
+        recommendedRange: opencodeV2Harness.recommendedRange,
+        installedInRecommendedRange: false,
+        artifact: { method: "doc-derived" },
+      },
+    });
+    expect(line).toContain(`this build belongs to ${opencodeV2Harness.displayName}`);
+    // Retargeting alone would still exclude the installed build.
+    expect(line).toContain(
+      `target ${opencodeV2Harness.displayName} (recommended: ${opencodeV2Harness.recommendedRange}) instead, and upgrade ${opencodeV2Harness.displayName} from ${belowFloor} into that range`,
+    );
+  });
+
+  it("gives no retargeting advice without a configuration", async () => {
+    // An out-of-range probe: 1.0.0 is a 1.x build below every v1 profile, so
+    // unconfigured doctor validates it against its own v2 default. No target
+    // was configured, so there is none to retarget.
+    const installed = "1.0.0";
+    const detect = vi.fn(async () => ({ installed: true, version: installed }));
+    const registry = { opencode: { ...opencodeAdapter(), detect } };
+    const json = fakeIO();
+    await runDoctor({ json: true, registry, io: json.io });
+    const entry = JSON.parse(json.out.join("")).harnesses[0];
+    expect(entry).toMatchObject({ version: installed, recommendedRange: opencodeV2Harness.recommendedRange });
+    expect(entry).not.toHaveProperty("installedFamily");
+    const text = fakeIO();
+    await runDoctor({ registry, io: text.io });
+    const line = text.out.find((candidate) => candidate.includes(installed))!;
+    expect(line).not.toContain("belongs to");
+    expect(line).not.toContain("instead");
+  });
+
+  it("names the components plugin, not a compiled hook plugin, for a components-only configuration", async () => {
+    // A valid components-only package (a skill, no entry) compiles no hook
+    // plugin, but package delivery registers its components through a
+    // generated plugin (HooknosticComponents), which is a V1 plugin as well.
+    const { entry, line } = await doctorFamilyReport(
+      opencodeHarness.recommendedRange,
+      opencodeV2Harness.referenceVersion,
+      { hooks: false },
+    );
+    expect(entry).toMatchObject({
+      status: "newer-than-validated",
+      installedFamily: {
+        displayName: opencodeV2Harness.displayName,
+        artifact: { consequences: [incompatibility.components], method: "doc-derived" },
+      },
+    });
+    expect(line).toContain(`this build belongs to ${opencodeV2Harness.displayName}`);
+    expect(line).toContain("A plugin that registers this target's components is one as well");
+    expect(line).not.toContain("compiled hook plugin");
+  });
+
+  it("reports a v1 build under a configured v2 target as a family mismatch, without an artifact claim", async () => {
+    // Nothing establishes whether a v2 plugin runs on 1.x, so the report
+    // names the family and says nothing about the artifact.
+    const { entry, line } = await doctorFamilyReport(
+      opencodeV2Harness.recommendedRange,
+      opencodeHarness.referenceVersion,
+    );
+    expect(entry).toMatchObject({
+      recommendedRange: opencodeV2Harness.recommendedRange,
+      version: opencodeHarness.referenceVersion,
+      status: "outside-validated",
+      installedFamily: {
+        displayName: opencodeHarness.displayName,
+        builds: opencodeHarness.family!.builds,
         recommendedRange: opencodeHarness.recommendedRange,
-        version: opencodeV2Harness.referenceVersion,
-        status: "newer-than-validated",
-      });
-      expect(detect).toHaveBeenCalledOnce();
-    } finally {
-      await rm(root, { recursive: true, force: true });
+      },
+    });
+    expect(entry.installedFamily).not.toHaveProperty("artifact");
+    expect(line).toContain(`this build belongs to ${opencodeHarness.displayName} (${opencodeHarness.family!.builds})`);
+    expect(line).not.toContain("does not run");
+  });
+
+  it("declares OpenCode family builds that hold each recommended range and do not overlap", () => {
+    const families = opencodeAdapter().harnessFamilies!;
+    const names = families.map((family) => family.displayName);
+    for (const family of families) {
+      const builds = family.family?.builds;
+      expect(builds, family.displayName).toBeDefined();
+      expect(semver.subset(family.recommendedRange, builds!), family.displayName).toBe(true);
+      for (const other of families.filter((candidate) => candidate !== family)) {
+        expect(semver.intersects(builds!, other.family!.builds), `${family.displayName} vs ${other.displayName}`).toBe(
+          false,
+        );
+      }
+      for (const incompatibility of family.family!.artifactDoesNotRunOn ?? []) {
+        expect(names.filter((name) => name !== family.displayName)).toContain(incompatibility.family);
+      }
     }
   });
 
