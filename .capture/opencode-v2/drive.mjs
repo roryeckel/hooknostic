@@ -21,16 +21,11 @@ await mkdir(root, { recursive: true });
 // second name outside it: refused before anything is written, and again
 // before each phase that starts a child (outward-links.mjs, #355's rule).
 assertNoOutwardLinks(root);
-// Then the records a run appends to, so an earlier run's lines never join this
-// one's: the tee's, the diagnostics', the MCP server's, the notification
-// trace, and the permission probe's in the project. Everything else the drive
-// writes replaces its file whole.
-for (const record of ["captured", "phases.jsonl", "mcp-calls.jsonl", "notifications.jsonl", join("project", "permission-executed.txt")]) {
-  await rm(join(root, record), { recursive: true, force: true });
-}
-for (const name of await readdir(root)) {
-  if (/\.(?:stdout|stderr)\.log$/.test(name)) await rm(join(root, name), { force: true });
-}
+// Then exactly the files a run creates or appends to (run-files.mjs), so an
+// earlier run's records never join this one's. Anything else in the root, such
+// as what a caller placed there, is left as it is.
+const { CAPTURE_DIR, OUTPUT_PHASES, SINKS, runFiles } = await import("./run-files.mjs");
+for (const file of runFiles()) await rm(join(root, file), { force: true });
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
 const diagnostics = createPlaybackDiagnostics(root, effect);
@@ -39,6 +34,8 @@ const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExec
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
 );
 async function runCaptureProcess(phase, command, args, options) {
+  // Its output log is one the reset knows (run-files.mjs).
+  if (!OUTPUT_PHASES.includes(phase)) throw new Error(`${phase} is not one of run-files.mjs's OUTPUT_PHASES`);
   assertNoOutwardLinks(root);
   return diagnostics.run(phase, async () => {
     const result = await runProcess(command, args, {
@@ -307,14 +304,11 @@ const env = openCodeV2PlaybackEnv({
   USERPROFILE: root,
   PWD: project,
   HKN_NODE_BINARY: process.execPath,
-  HKN_CAPTURE_DIR: join(root, "captured"),
+  HKN_CAPTURE_DIR: join(root, CAPTURE_DIR),
   HKN_PROBE_EFFECT: effect,
-  HOOKNOSTIC_PLAYBACK_TRACE: join(root, "trace.jsonl"),
   HKN_PLAYBACK_KEY: "local-playback",
-  HKN_MCP_CALLS: join(root, "mcp-calls.jsonl"),
-  HKN_RESULTS_TRACE: join(root, "results.jsonl"),
-  HKN_NOTIFICATION_TRACE: join(root, "notifications.jsonl"),
-  HKN_MCP_GUARD_TRACE: join(root, "guard.jsonl"),
+  // The harness-side sinks, from the table the reset reads (run-files.mjs).
+  ...Object.fromEntries(Object.entries(SINKS).map(([name, file]) => [name, join(root, file)])),
   HKN_MCP_GUARD: effect === "mcp-block" ? "block" : "allow",
   ...(remote ? { HKN_REMOTE_ORIGIN: remote.url, HKN_REMOTE_HEADER: "remote-expanded" } : {}),
   XDG_DATA_HOME: join(root, "data"),

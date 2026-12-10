@@ -3,6 +3,12 @@ import { join } from "node:path";
 
 type PhaseDetails = { command?: string; args?: string[]; cwd?: string; code?: number | null; error?: string };
 
+/** The files the diagnostics write in their root, besides each phase's output log. */
+export const DIAGNOSTIC_FILES = ["phases.jsonl", "current-phase.json", "failure.json"] as const;
+
+/** The file a phase's output on one stream is appended to. */
+export const outputLog = (phase: string, stream: "stdout" | "stderr"): string => `${phase}.${stream}.log`;
+
 /** Persist progress immediately: the test's outer timeout can kill the driver before finally runs. */
 export function createPlaybackDiagnostics(root: string, effect: string) {
   let currentPhase = "bootstrap";
@@ -20,8 +26,8 @@ export function createPlaybackDiagnostics(root: string, effect: string) {
       ...details,
     };
     const line = JSON.stringify(entry) + "\n";
-    appendFileSync(join(root, "phases.jsonl"), line);
-    writeFileSync(join(root, "current-phase.json"), line);
+    appendFileSync(join(root, DIAGNOSTIC_FILES[0]), line);
+    writeFileSync(join(root, DIAGNOSTIC_FILES[1]), line);
     process.stderr.write(`[opencode-v2 phase] ${line}`);
   }
 
@@ -30,7 +36,7 @@ export function createPlaybackDiagnostics(root: string, effect: string) {
     failed = true;
     const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
     record(currentPhase, "failed", { error: message });
-    writeFileSync(join(root, "failure.json"), JSON.stringify({ phase: currentPhase, error: message }) + "\n");
+    writeFileSync(join(root, DIAGNOSTIC_FILES[2]), JSON.stringify({ phase: currentPhase, error: message }) + "\n");
   }
 
   return {
@@ -53,7 +59,7 @@ export function createPlaybackDiagnostics(root: string, effect: string) {
       }
     },
     output(phase: string, stream: "stdout" | "stderr", chunk: string) {
-      appendFileSync(join(root, `${phase}.${stream}.log`), chunk);
+      appendFileSync(join(root, outputLog(phase, stream)), chunk);
       process.stderr.write(`[opencode-v2 ${phase} ${stream}] ${chunk}`);
     },
     snapshot(name: string, value: unknown) {
