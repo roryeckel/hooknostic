@@ -64,9 +64,10 @@ export const CLAUDE_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
  *
  * Not elsewhere: Stop and SubagentStop ignore the field, SessionStart cannot
  * block, and on PostToolUse a failure only reports a result the tool already
- * produced. Builds before 2.1.295 ignore the key and still run the entry, with
- * the rest of the file applied (2.1.238 and 2.1.294, plugin hooks.json and
- * project settings), so it is emitted whatever the target range.
+ * produced. It is emitted whatever the target range: 2.1.238 and 2.1.294
+ * ignore the key and still run the entry, with the rest of the file applied
+ * (plugin hooks.json and project settings). 2.1.139 through 2.1.237 was not
+ * tried (ADR-0039).
  */
 export const CLAUDE_ON_FAILURE_BLOCK_EVENTS: ReadonlySet<string> = new Set([
   "PreToolUse",

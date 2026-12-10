@@ -936,8 +936,11 @@ and Codex generators then emit `onFailure: "block"`, only on the native events w
 A failed process then blocks what a failing handler blocks. So does a reply the
 harness rejects, which is why every reply an adapter can send must be one its
 harness accepts (`.capture/codex-reply-acceptance`). Claude Code honours this
-from 2.1.295 and Codex from 0.173.0. Older builds ignore the key and keep failing open,
-so it is emitted whatever the target range. The default emits nothing. Other events
+from 2.1.295 and Codex from 0.173.0. It is emitted whatever the target range, because
+the earlier builds that were tried ignore the key and keep failing open: Claude Code
+2.1.238 and 2.1.294, and Codex 0.148.0 and 0.172.0. Claude Code 2.1.139 through 2.1.237
+was not tried, and Codex 0.140.0 and 0.147.0 rest on a source read. The default emits
+nothing. Other events
 never get the switch: on Codex it would drop a SessionEnd handler, make a failing Stop
 hook loop, and end the turn on SessionStart (ADR-0039, 2026-12-08 amendment;
 `.capture/hook-on-failure`).

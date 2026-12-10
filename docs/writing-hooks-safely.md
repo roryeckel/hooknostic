@@ -392,8 +392,10 @@ the same events where a failing handler blocks:
 
 The model is told why, in the harness's own words: Claude Code says
 `failed; blocking because onFailure is "block"`, and Codex says
-`This hook is configured to block continuation on failure`. Earlier builds ignore the
-request and keep failing open. The default, `onHookError: "continue"`, emits nothing
+`This hook is configured to block continuation on failure`. The earlier builds that
+were tried ignore the request and keep failing open: Claude Code 2.1.238 and 2.1.294,
+and Codex 0.148.0 and 0.172.0. Claude Code 2.1.139 through 2.1.237 was not tried. The
+default, `onHookError: "continue"`, emits nothing
 ([capture](../.capture/hook-on-failure/README.md),
 [ADR-0039](decisions/0039-process-allowance.md)).
 
