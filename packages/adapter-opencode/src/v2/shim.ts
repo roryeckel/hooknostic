@@ -71,8 +71,12 @@ const APPROVAL_METADATA = { hooknostic: "approval" } as const;
 /**
  * The id each approval request carries in its metadata, which the host hands
  * on to the evaluation (2.0.29 and 2.4.6 passed the request's metadata through
- * unchanged), so the evaluate hook confirms that request and no other: another
- * instance's, or one this instance never made.
+ * unchanged), so the evaluate hook and the permission.asked confirmation can
+ * tell this instance's request from another instance's, or one this instance
+ * never made. It correlates; it is no uniqueness guarantee across bundles: a
+ * random prefix per loaded bundle and a counter, so two bundles' ids could
+ * coincide, which is negligible but possible. Then a request for the same call,
+ * session and action (pendingFor) could be taken for the other's.
  */
 let approvalRequests = 0;
 // Made on first use: a top-level call would stay in every bundle that shares this module.
@@ -94,8 +98,8 @@ const INSTRUCTION_KEY = /^[a-z0-9][a-z0-9._-]*$/;
  * The id OpenCode knows a generated v2 plugin by: what the shim entry exports
  * as `HooknosticPlugin.id` (opencodeV2ShimEntrySource), from the plugin's name
  * and its target id. The host keeps one plugin per id, so two plugins that
- * both serve a session differ in it, and it is the same across a reload or a
- * restart of one installed plugin.
+ * both serve a session have different ids, and it is the same across a reload
+ * or a restart of one installed plugin.
  */
 export function openCodeV2PluginId(name: string, targetId: string): string {
   return `hooknostic.${name}.${targetId}`;
@@ -108,9 +112,16 @@ export function openCodeV2PluginId(name: string, targetId: string): string {
  * character, so it cannot be written into the key's `[a-z0-9._-]` one to one
  * and stay short; the digest is lower-case hex, inside that grammar whatever
  * the name, and the same every time for one plugin.
+ *
+ * The digest is of the id's UTF-16 code units, not its UTF-8: a name may hold
+ * a lone surrogate, which UTF-8 encoding turns into U+FFFD's bytes, so two
+ * distinct ids would hash alike. Distinct ids can still share the part: it is
+ * a 48-bit prefix of a hash, so two plugins installed together sharing it is
+ * negligible but possible, and then the later put replaces the earlier
+ * plugin's context, as every put did before the key named the plugin.
  */
 export function promptContextPlugin(pluginId: string): string {
-  return createHash("sha256").update(pluginId).digest("hex").slice(0, 12);
+  return createHash("sha256").update(pluginId, "utf16le").digest("hex").slice(0, 12);
 }
 
 /**
@@ -127,7 +138,8 @@ export function promptMessageKey(messageID: string): string | undefined {
  * The entry key for one plugin's context for one prompt:
  * `hooknostic-prompt-<plugin>-<prompt>`. A put under an existing key
  * supersedes its value, and distinct keys coexist (captured), so each plugin
- * keeps its own entry for the prompt rather than replacing another's. Neither
+ * keeps its own entry for the prompt rather than replacing another's, unless
+ * two plugins' parts coincide ({@link promptContextPlugin}). Neither
  * part holds a `-` (hex digits; the message id's `[a-z0-9._]`), so a key names
  * one plugin and one prompt. Undefined where the host's grammar cannot carry it.
  */
@@ -252,7 +264,8 @@ export async function setupOpenCodeV2(
 ): Promise<() => Promise<void>> {
   const targetId = options.targetId ?? "opencode";
   // This plugin's part of its prompt-context keys, from the id OpenCode knows it
-  // by: two plugins serving one session never share an entry for a prompt.
+  // by: two plugins serving one session write separate entries for a prompt,
+  // unless their 48-bit parts coincide (promptContextPlugin).
   const contextPlugin = promptContextPlugin(openCodeV2PluginId(plugin.name, targetId));
   const events = new Set(plugin.hooks.filter((h) => hookAppliesToTarget(h, targetId)).map((h) => h.event));
   const registrations: Registration[] = [];

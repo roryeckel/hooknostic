@@ -2107,6 +2107,9 @@ describe("v2 captured boundary", () => {
       expect(new Set(keys).size).toBe(names.length);
       // The target is part of the plugin's id, as it is of the id OpenCode loads it by.
       expect(keyFor(messageID, "same", "opencode")).not.toBe(keyFor(messageID, "same", "opencode-v2"));
+      // A lone surrogate and U+FFFD are one UTF-8 encoding apart, not one id:
+      // the digest is of the id's UTF-16 code units, so they stay distinct.
+      expect(keyFor(messageID, "plugin\uD800")).not.toBe(keyFor(messageID, "plugin�"));
       // The same plugin, set up again, writes the same key.
       expect(keyFor(messageID)).toBe(keyFor(messageID));
       expect(promptContextKey("msg:odd", promptContextPlugin("x"))).toBeUndefined();
