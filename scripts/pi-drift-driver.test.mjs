@@ -14,8 +14,8 @@ import { shadowHarnesses, withRealHarness } from "./harness-stand-ins.mjs";
 // Every harness the driver can start has a stand-in first on this process's
 // PATH, which every drive here inherits (scripts/harness-stand-ins.mjs). Pi
 // runs for real only in the three playback cases, each of which grants it by
-// name (withRealHarness); the launch check allows that only in an isolated
-// lane (scripts/harness-launch.mjs).
+// name (withRealHarness); the launch check allows that while HOOKNOSTIC_PLAYBACK
+// selects the pi lane (scripts/harness-launch.mjs).
 const standIns = mkdtempSync(join(tmpdir(), "hooknostic-pi-drift-stand-ins-"));
 writeFileSync(
   join(standIns, "stand-in.mjs"),

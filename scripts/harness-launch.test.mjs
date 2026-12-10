@@ -1,6 +1,6 @@
 // Under a test runner, a harness starts only as a marked stand-in
 // (scripts/harness-stand-ins.mjs), or as the real one in a case that granted it
-// by name where the lane's isolation is present (scripts/harness-launch.mjs).
+// by name while HOOKNOSTIC_PLAYBACK selects its lane (scripts/harness-launch.mjs).
 // The check is at the launch itself: the file the launch would start, however
 // the drive is reached and wherever the name resolves.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -63,8 +63,9 @@ const envWith = (name, folders, extra = {}) => {
     HKN_LAUNCH_RECORD: record(name),
     ...extra,
   };
-  // Never an inherited grant or isolation marker: each case states its own.
+  // Never an inherited grant, lane or isolation marker: each case states its own.
   delete env.HKN_REAL_HARNESS;
+  delete env.HOOKNOSTIC_PLAYBACK;
   delete env.HOOKNOSTIC_PLAYBACK_NETWORK;
   return { ...env, ...extra };
 };
@@ -141,24 +142,42 @@ describe("a harness launch under a test runner", () => {
     const scratch = join(root, "inherited-pi");
     const result = await run(
       [driver, "pi", "--transport", "playback", "--scratch", scratch],
-      envWith("inherited-pi", [real, stand], { HOOKNOSTIC_PLAYBACK: "pi", HOOKNOSTIC_PLAYBACK_NETWORK: "none" }),
+      envWith("inherited-pi", [real, stand], { HOOKNOSTIC_PLAYBACK: "pi" }),
     );
     expect(result.stdout + result.stderr).toMatch(/Refusing to start .*pi/);
     expect(ran("inherited-pi")).toEqual([]);
   }, 150_000);
 
-  it("refuses a granted real harness where the lane's isolation is absent, and starts it where it is present", async () => {
-    const refused = await run(
-      [driver, "pi", "--transport", "playback", "--scratch", join(root, "granted-open")],
-      envWith("granted-open", [real, stand], { HKN_REAL_HARNESS: "pi" }),
+  /** The pi drive with `settings`, recording to `name`; whether the installed pi ran. */
+  const drivePi = async (name, settings) => {
+    const result = await run(
+      [driver, "pi", "--transport", "playback", "--scratch", join(root, name)],
+      envWith(name, [real, stand], settings),
     );
-    expect(refused.stdout + refused.stderr).toMatch(/isolation/);
-    expect(ran("granted-open")).toEqual([]);
-    await run(
-      [driver, "pi", "--transport", "playback", "--scratch", join(root, "granted-isolated")],
-      envWith("granted-isolated", [real, stand], { HKN_REAL_HARNESS: "pi", HOOKNOSTIC_PLAYBACK_NETWORK: "none" }),
-    );
-    // The case asked for pi by name, in an isolated lane: the installed one ran.
-    expect(ran("granted-isolated")).toEqual(["installed"]);
+    return { output: result.stdout + result.stderr, ran: ran(name) };
+  };
+
+  it("refuses a granted real harness when no playback lane is selected", async () => {
+    const drive = await drivePi("granted-no-lane", { HKN_REAL_HARNESS: "pi" });
+    expect(drive.output).toMatch(/Refusing to start .*pi/);
+    expect(drive.ran).toEqual([]);
+  }, 150_000);
+
+  it("refuses a granted real harness when another harness's lane is selected", async () => {
+    const drive = await drivePi("granted-other-lane", { HKN_REAL_HARNESS: "pi", HOOKNOSTIC_PLAYBACK: "codex" });
+    expect(drive.output).toMatch(/Refusing to start .*pi/);
+    expect(drive.ran).toEqual([]);
+  }, 150_000);
+
+  it("refuses a harness other than the one the case granted, though its lane is selected", async () => {
+    const drive = await drivePi("granted-other-harness", { HKN_REAL_HARNESS: "claude", HOOKNOSTIC_PLAYBACK: "pi" });
+    expect(drive.output).toMatch(/Refusing to start .*pi/);
+    expect(drive.ran).toEqual([]);
+  }, 150_000);
+
+  it("starts the real harness a case granted while its lane is selected, with no offline wrapper", async () => {
+    // A developer's local HOOKNOSTIC_PLAYBACK=pi run: the documented second tier.
+    const drive = await drivePi("granted-lane", { HKN_REAL_HARNESS: "pi", HOOKNOSTIC_PLAYBACK: "pi" });
+    expect(drive.ran, drive.output).toEqual(["installed"]);
   }, 150_000);
 });

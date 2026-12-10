@@ -130,7 +130,7 @@ export function shadowHarnesses(folder, script, options = {}) {
  * `env` for a case that asks for the real `harness` by name: every stand-in
  * folder on its PATH replaced by a copy without that harness's launcher, so
  * the installed one resolves, and the grant scripts/harness-launch.mjs honours
- * where the lane's isolation is present. Every other harness stays a stand-in.
+ * while HOOKNOSTIC_PLAYBACK selects its lane. Every other harness stays a stand-in.
  */
 export function withRealHarness(harness, env = process.env, { platform = process.platform } = {}) {
   const pathName = Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";

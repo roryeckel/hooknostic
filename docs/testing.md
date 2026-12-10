@@ -31,7 +31,9 @@ installed harness binaries and no model credentials.
    Codex each generated hook process also loads a test-only Node preload that
    records its exit code, wall time, stdout and stderr without altering any of
    them, and a failed drive prints those records beside the events Codex said
-   failed (`.capture/codex-hook-failure`).
+   failed (`.capture/codex-hook-failure`). A real harness starts only in a
+   case that asks for it while `HOOKNOSTIC_PLAYBACK` selects its lane (see
+   "Which harness a test may start" below).
 3. **Opt-in live smoke tests** remain available through
    `HOOKNOSTIC_SMOKE=<harness> pnpm test`. They use a real model and are for
    deliberate recapture or behavioral validation only, never normal CI.
@@ -281,20 +283,19 @@ as given), and that file is what starts. Under vitest (`VITEST` or
 `VITEST_WORKER_ID`, which every worker and every process it starts carries) the
 file must be a stand-in from `scripts/harness-stand-ins.mjs`. The one exception
 is a case that grants one real harness by name (`withRealHarness`, which sets
-`HKN_REAL_HARNESS` in its own child's environment), and only where the lane's
-isolation is present (`HOOKNOSTIC_PLAYBACK_NETWORK=none`, set by
-`scripts/without-network.sh` and `scripts/without-network.ps1`).
-`vitest.config.ts` removes an inherited `HKN_REAL_HARNESS`, so a grant never
-comes from the shell. Anything else, or a name that resolves to nothing, is
+`HKN_REAL_HARNESS` in its own child's environment) while `HOOKNOSTIC_PLAYBACK`
+selects that harness's lane. `vitest.config.ts` removes an inherited
+`HKN_REAL_HARNESS`, so a grant never comes from the shell, and a grant for one
+harness covers no other. Anything else, or a name that resolves to nothing, is
 refused.
 
 The cases that grant one are `scripts/pi-drift-driver.test.mjs`'s three pi
 playback cases and the OpenCode v2 lane's drive cases in
-`packages/cli/test/opencode-v2-playback.test.ts`. CI runs both lanes inside
-the offline wrappers. Run locally, those cases need the wrapper too; outside it
-they are refused, naming the missing isolation. The harness lanes in
-`packages/cli/test/harness-playback.test.ts` start their harness themselves,
-not through these drives, and are unchanged.
+`packages/cli/test/opencode-v2-playback.test.ts`. They run wherever their lane
+is selected, locally as in CI, with or without the offline wrapper. The harness
+lanes in `packages/cli/test/harness-playback.test.ts` start their harness
+themselves when `HOOKNOSTIC_PLAYBACK` selects their lane: through the checked
+environment builders, but not through this launch check.
 
 Each package's bundle builds into a staging directory beside its `dist/`,
 holding the package's `.dist.lock` (`scripts/dist-output.mjs`). A second

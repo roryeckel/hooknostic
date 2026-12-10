@@ -6,9 +6,9 @@
 //
 // Under a test runner, that file must be a stand-in written by
 // scripts/harness-stand-ins.mjs (its folder is marked), or the real harness in
-// a case that granted that harness by name (grantRealHarness) where the
-// lane's isolation is present. Anything else, or a name that resolves to
-// nothing, is refused, never passed through. Outside a test runner (a capture
+// a case that granted that harness by name (grantRealHarness) while
+// HOOKNOSTIC_PLAYBACK selects that harness's lane. Anything else, or a name
+// that resolves to nothing, is refused, never passed through. Outside a test runner (a capture
 // or drift run by hand or in harness-watch) the file is resolved the same way
 // and started.
 //
@@ -16,6 +16,8 @@
 // load it.
 import { existsSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+
+import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
 
 /** The file that marks a folder of stand-ins (scripts/harness-stand-ins.mjs). */
 export const STAND_IN_MARKER = ".hooknostic-stand-ins";
@@ -45,13 +47,16 @@ export function underTestRunner(env = process.env, platform = process.platform) 
 }
 
 /**
- * Whether the lane's isolation is present: the offline wrappers CI's playback
- * lanes run in (scripts/without-network.sh, scripts/without-network.ps1) set
- * HOOKNOSTIC_PLAYBACK_NETWORK=none, as packages/cli/test/harness-playback.test.ts
- * reads it.
+ * Whether HOOKNOSTIC_PLAYBACK selects the playback lane of `harness` (a
+ * binary name): the explicit opt-in, a developer's or CI's, that the lanes
+ * themselves read (scripts/harness-lanes.mjs). Both OpenCode lanes run
+ * `opencode`; `opencode` names the v1 lane, as harnessLaneId has it.
  */
-export function laneIsolated(env = process.env, platform = process.platform) {
-  return valueOf(env, "HOOKNOSTIC_PLAYBACK_NETWORK", platform) === "none";
+export function laneSelects(harness, env = process.env, platform = process.platform) {
+  const lane = valueOf(env, "HOOKNOSTIC_PLAYBACK", platform);
+  if (!isKnownLane(lane)) return false;
+  const id = harnessLaneId(lane);
+  return (id.startsWith("opencode") ? "opencode" : id) === harness;
 }
 
 const isFile = (path) => {
@@ -97,8 +102,8 @@ export function resolveExecutable(
  * copilot, opencode, pi), launched as `command` (its name, or an override path)
  * with `env` in `cwd`. Throws if it resolves to nothing, and under a test
  * runner unless that file is a marked stand-in, or the case granted `harness`
- * (REAL_HARNESS_GRANT) in an isolated lane. The caller starts exactly the file
- * returned.
+ * (REAL_HARNESS_GRANT) while HOOKNOSTIC_PLAYBACK selects its lane. The caller
+ * starts exactly the file returned.
  */
 export function checkHarnessLaunch(
   harness,
@@ -112,20 +117,20 @@ export function checkHarnessLaunch(
   if (!underTestRunner(self, platform)) return file;
   if (existsSync(join(dirname(file), STAND_IN_MARKER))) return file;
   const granted = valueOf(self, REAL_HARNESS_GRANT, platform) === harness;
-  if (granted && laneIsolated(self, platform)) return file;
+  if (granted && laneSelects(harness, self, platform)) return file;
   throw new Error(
     `Refusing to start ${file} for ${harness} under the test runner: it is not a stand-in ` +
       "(scripts/harness-stand-ins.mjs)" +
       (granted
-        ? ", and the case granted the real one where the lane's isolation is absent " +
-          "(HOOKNOSTIC_PLAYBACK_NETWORK=none, set by scripts/without-network.sh and .ps1)."
+        ? `, and HOOKNOSTIC_PLAYBACK does not select the ${harness} lane, though the case granted it.`
         : `, and no case granted the real ${harness} (${REAL_HARNESS_GRANT}, grantRealHarness).`),
   );
 }
 
 /**
  * `env` for a case that asks for the real `harness` by name: the grant
- * checkHarnessLaunch honours in an isolated lane. Only a case may add it.
+ * checkHarnessLaunch honours while HOOKNOSTIC_PLAYBACK selects that harness's
+ * lane. Only a case may add it.
  */
 export function grantRealHarness(harness, env = process.env) {
   return { ...env, [REAL_HARNESS_GRANT]: harness };

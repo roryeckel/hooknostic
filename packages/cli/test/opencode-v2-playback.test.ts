@@ -57,7 +57,7 @@ const {
 } = ripgrepSeed;
 const enabled = process.env["HOOKNOSTIC_PLAYBACK"] === "opencode-v2";
 // Each lane case below asks for the real OpenCode at its own launch of the v2
-// drive; the launch check allows it only in an isolated lane
+// drive; the launch check allows it while this lane is selected
 // (scripts/harness-launch.mjs).
 const version = process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? opencodeV2Harness.referenceVersion;
 const adapter = resolveTargetAdapter(opencodeAdapter(), {
