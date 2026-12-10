@@ -2,6 +2,7 @@
 // drift driver and the capture runners use it: caseLaunch, caseEnvironment and
 // assertCaseLaunch. The #352 runner's forms of the same checks are pinned in
 // capture-conventions.test.mjs.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +105,38 @@ describe("a case launch", () => {
     expect(() => assertCaseLaunch(strict, join(scratch, "strict", "home"), built.env, built.expected)).toThrow(
       /CLAUDE_CONFIG_DIR=.* is not inside the scratch folder/,
     );
+  });
+
+  it("gives a child its own temporary folder under every name a platform reads", () => {
+    const scratch = tempDir("hooknostic-launch-tmp-");
+    const outside = tempDir("hooknostic-launch-account-tmp-");
+    const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case") });
+    const inherited = { ...process.env, TMPDIR: outside, TEMP: outside, TMP: outside };
+    const { env, expected } = caseEnvironment(launch, {}, inherited);
+    const work = join(scratch, "case", "home");
+    assertCaseLaunch(launch, work, env, expected);
+    // What the child itself sees: only these names and os.tmpdir() are printed.
+    const seen = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          "const os = require('node:os'); process.stdout.write(JSON.stringify({ TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP, tmpdir: os.tmpdir() }))",
+        ],
+        { cwd: work, env, encoding: "utf8" },
+      ),
+    );
+    const own = join(scratch, "case", "tmp");
+    expect(seen).toEqual({ TMPDIR: own, TEMP: own, TMP: own, tmpdir: own });
+  });
+
+  it("refuses a child that inherits a temporary folder outside the case", () => {
+    const scratch = tempDir("hooknostic-launch-tmp-check-");
+    const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case") });
+    const { env, expected } = caseEnvironment(launch, {}, { PATH: "/bin" });
+    expect(() =>
+      assertCaseLaunch(launch, join(scratch, "case", "home"), { ...env, TMPDIR: tmpdir() }, expected),
+    ).toThrow(/TMPDIR/);
   });
 
   it("refuses a working folder outside the case unless the caller names it", () => {

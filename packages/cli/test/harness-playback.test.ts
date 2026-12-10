@@ -955,7 +955,10 @@ function codexPlaybackEnv(
   options: DriveOptions,
 ): Record<string, string | undefined> {
   return {
-    ...hookProcessRecorderEnv(hookLog),
+    // An empty base: the launch removed the host's NODE_OPTIONS, and the
+    // recorder's default base (this process's environment) would put it back
+    // into every hook process Codex starts.
+    ...hookProcessRecorderEnv(hookLog, {}),
     HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
     ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
   };
@@ -2073,6 +2076,44 @@ describe("playback launches", () => {
     }
     expect(() => playbackLaunch(project, "codex", { own: { CODEX_HOME: "codex-home" } })).toThrow(/link or junction/);
     expect(await readdir(outside)).toEqual([]);
+  });
+
+  it("gives a Codex hook process none of the host's NODE_OPTIONS, only the recorder's preload", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-codex-hook-env-"));
+    tempDirs.push(dir);
+    const project = join(dir, "project");
+    await mkdir(project);
+    // A host preload that leaves a file behind if any process loads it.
+    const marker = join(dir, "host-preload-ran");
+    const hostPreload = join(dir, "host-preload.cjs");
+    await writeFile(hostPreload, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+    // The hook process Codex starts inherits Codex's environment: this one
+    // records the NODE_OPTIONS it was started with.
+    const seen = join(dir, "hook-env.json");
+    const hook = join(dir, "hook.mjs");
+    await writeFile(
+      hook,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(seen)}, JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS ?? null }));\n`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--require ${hostPreload.replaceAll("\\", "/")}`);
+    let result: Awaited<ReturnType<typeof runProcess>>;
+    try {
+      result = await runLaunched(codexLaunch(project), process.execPath, [hook], {
+        extra: codexPlaybackEnv(
+          { tracePath: join(dir, "trace.jsonl") } as never,
+          join(dir, "hook-processes.jsonl"),
+          {},
+        ),
+        timeoutMs: 30_000,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(result.code, result.stderr).toBe(0);
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const { nodeOptions } = JSON.parse(await readFile(seen, "utf8")) as { nodeOptions: string | null };
+    expect(nodeOptions).not.toContain("host-preload");
+    expect(nodeOptions).toContain("hook-process-recorder");
   });
 
   it("names what each harness reads from the profile whatever its environment says", () => {

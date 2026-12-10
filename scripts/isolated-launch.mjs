@@ -30,6 +30,7 @@ export const HOME_NAMES = Object.freeze([
   "LOCALAPPDATA",
   "TEMP",
   "TMP",
+  "TMPDIR",
   "GIT_CONFIG_GLOBAL",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -160,8 +161,11 @@ export function caseFolders(root, scratch, own = {}) {
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
+    // TEMP and TMP on Windows, TMPDIR on POSIX (os.tmpdir reads it there): all
+    // three, so no platform's temporary folder is the account's.
     TEMP: join(root, "tmp"),
     TMP: join(root, "tmp"),
+    TMPDIR: join(root, "tmp"),
     ...own,
     XDG_CONFIG_HOME: join(xdg, "config"),
     XDG_DATA_HOME: join(xdg, "data"),
