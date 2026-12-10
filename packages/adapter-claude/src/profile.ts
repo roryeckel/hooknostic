@@ -78,6 +78,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "hook payload fixtures for every observable event, captured on Windows",
         },
         {
+          id: "claude-output-stop-2.1.250",
           version: "2.1.250",
           date: "2026-08-29",
           method: "live-probe",
@@ -196,6 +197,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "A -p run's first model request preceded a plugin stdio MCP server's connection: it listed WaitForMcpServers and the plugin's HTTP and SSE tools, and not the stdio tool. After a WaitForMcpServers call with no arguments the next request listed it, and the server had started with the projected root, working directory and data directory. The Claude playback lane passes on this build once its model makes that call.",
         },
         {
+          id: "claude-output-session-start-2.1.312",
           version: "2.1.312",
           date: "2026-10-29",
           method: "live-probe",
@@ -203,24 +205,125 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "SessionStart output over the loopback model: hookSpecificOutput.additionalContext reached the model's request for source startup, resume and compact; systemMessage reached no request, rendered under the input line of the interactive TUI at startup, and in headless -p streamed as a system informational notice only for source compact. The same held on 2.1.296 (2026-10-12).",
         },
         {
+          id: "claude-output-session-start-tui-2.1.238",
           version: "2.1.238",
           date: "2026-10-30",
           method: "live-probe",
           artifact: ".capture/claude-output",
           what: "Interactive TUI SessionStart over the loopback model, driven under node-pty: systemMessage rendered on screen for source startup, clear (/clear), compact (/compact) and resume (/resume and --resume), and no model request carried it. hookSpecificOutput.additionalContext reached the next model request after every source. The notice is stored in the transcript as a hook_system_message attachment and is redrawn when the session is resumed. The same held on 2.1.312 (2026-10-30).",
         },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Interactive pty over the loopback model (--permission-mode manual): hookSpecificOutput.additionalContext from a PermissionRequest hook reached no model request, beside an allow, beside a deny, or alone (the native prompt then rendered). The deny message and the UserPromptSubmit and PreToolUse context controls did, and the extra key left the decision in force.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "The same PermissionRequest additionalContext probe as on 2.1.238, with the same result: no model request carried it in any variant, and allow and deny beside it took effect.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "Interactive PermissionRequest payload over the loopback model (permission-request, replacing the doc-derived one): no tool_use_id; prompt_id, effort and permission_suggestions present.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Headless -p with no mode flag and with --permission-mode manual: PermissionRequest never fired, and the unanswered Bash call was denied as needing approval.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions. Under auto the Bash call never reached a permission decision: auto mode's server-side check cannot pass through the loopback, so Claude refused the call first. That run does not establish what auto mode does with a call that would prompt when the check is available. Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/pre-tool-monitor.input.json",
+          what: "Monitor PreToolUse payload under a matcher naming Bash, Monitor and PowerShell: Monitor's own input, with its shell command under command beside the required description and timeout_ms.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Monitor commands over the loopback model: a PreToolUse hook whose matcher named Bash and PowerShell received a Bash-named copy (command, description, the Monitor call's tool_use_id); its deny held and its updatedInput was ignored, bare or with allow, and PostToolUse never ran for Monitor. With Monitor named in the matcher the hook received Monitor's own input, a rewrite ran and a deny held, and PostToolUse and PermissionRequest received Monitor too. A Bash call under that matcher was rewritten as before.",
+        },
+        // Superseded in part on 2026-12-09 by the live-probe record for
+        // .capture/claude-auto-mode-rewrite below: a project-settings command
+        // hook's Bash rewrite, which this record calls exempt, was refused there
+        // (feature flags off, project-only settings). Kept as recorded:
+        // validation records are append-only.
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "doc-derived",
+          artifact: ".capture/claude-hook-surface",
+          what: "Hooks, permission-modes and errors reference: in auto mode a PreToolUse updatedInput without a permissionDecision can be denied as changed after the server's review; command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit in interactive terminal and VS Code sessions on a direct API connection, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. Not observable over the loopback.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "MCP tool payloads from the playback fixture server in -p (pre-tool-mcp, permission-request-mcp): PreToolUse, PostToolUse and PermissionRequest carry mcp_server {name, source}, source dynamic for an --mcp-config server. Kept in raw; tool.mcp is still read from the name.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "The same MCP fixture call: PreToolUse and PostToolUse carry no mcp_server on the reference build.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/pre-tool-monitor-ws.input.json",
+          what: "Monitor WebSocket watch PreToolUse payload against a loopback server, which it reached: a ws source with url beside description and timeout_ms, and no command. A hook matched Bash and PowerShell did not run for it; hooks naming Monitor or no tool did.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "A hook matched Bash alone behaves as one matched Bash and PowerShell: it received a Monitor command as a Bash-named copy, its deny held and its rewrite was ignored. Matched Bash and Monitor, it received Monitor's own input.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-auto-mode-rewrite",
+          what: "Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record (that command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit): in one interactive auto-mode session on the real API (Haiku 5.5, direct connection, feature-flag fetching off, project settings only) a project-settings command hook's bare updatedInput on Bash was denied with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), so the rewrite never ran. Whether either setting removed the exemption is not established. The MCP rewrite the run also aimed at was not reached.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
         // What Anthropic documents for a Windows host without Git for Windows; the sandbox capture agrees.
         "https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/tools-reference (fetched 2026-10-10): the Bash tool needs Git Bash, and a Windows host without Git for Windows runs shell commands through the PowerShell tool",
+        "https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode, https://code.claude.com/docs/en/permission-modes#server-side-classifier-review and https://code.claude.com/docs/en/errors#hook-changed-input-after-review (fetched 2026-12-08): auto mode can deny a call a hook changed after the server's review; the tool.before.input.replace rationale carries the exemptions",
+        "Superseded in part 2026-12-09: the 2026-12-08 doc-derived auto-mode record's exemption for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit did not hold in the paid live probe (.capture/claude-auto-mode-rewrite), which saw a Bash rewrite refused with feature flags off and project-only settings; whether either setting removed it is not established",
       ],
     },
     // Optional event fields (ADR-0027): exactly what the captured fixtures in
     // fixtures/claude/2.1 carry. prompt_id is on every payload except
     // SessionStart; agent_id is claimed only where a fixture shows it (the
     // subagent events), not on events fired inside a subagent, which no
-    // capture has recorded.
+    // capture has recorded. PermissionRequest carries no tool_use_id
+    // (captured on 2.1.238 and 2.1.337, .capture/claude-hook-surface), so its
+    // toolCallId is not claimed.
     fields: {
       "session.start.how": { level: "exact" },
       "session.end.reason": { level: "exact" },
@@ -234,7 +337,6 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.error.correlation.turnId": { level: "exact" },
       "tool.error.correlation.toolCallId": { level: "exact" },
       "permission.request.correlation.turnId": { level: "exact" },
-      "permission.request.correlation.toolCallId": { level: "exact" },
       "context.compact.before.trigger": { level: "exact" },
       "context.compact.before.correlation.turnId": { level: "exact" },
       "context.compact.after.correlation.turnId": { level: "exact" },
@@ -252,17 +354,26 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
+      // ADR-0043 worked examples: what establishes a rating, here
+      // and on prompt.before.block and turn.stop.prevent below.
+      "session.start.context.add": {
+        level: "exact",
+        evidence: [{ record: "claude-output-session-start-2.1.312" }, { scenario: "session-start-context-add" }],
+      },
       "session.start.notify": {
         level: "approximate",
         rationale:
           "systemMessage on SessionStart is user-only: it reached no model request on any source, and the interactive TUI shows it for startup, clear, compact and resume. Headless -p streams it only for source compact, so a startup or resume notice is lost to a -p or SDK consumer. The TUI redraws earlier notices when a session is resumed (.capture/claude-output).",
+        evidence: [
+          { record: "claude-output-session-start-2.1.312" },
+          { record: "claude-output-session-start-tui-2.1.238" },
+        ],
       },
 
       "session.end.observe": { level: "exact" },
 
       "prompt.before.observe": { level: "exact" },
-      "prompt.before.block": { level: "exact" },
+      "prompt.before.block": { level: "exact", evidence: [{ scenario: "prompt-before-block" }] },
       "prompt.before.context.add": { level: "exact" },
 
       // Claude Code exposes no per-model-request lifecycle point: no hook sits
@@ -274,7 +385,15 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.observe": { level: "exact" },
       "tool.before.block": { level: "exact" },
       "tool.before.requestApproval": { level: "exact" },
-      "tool.before.input.replace": { level: "exact" },
+      // Owner decision, 2026-12-08: approximate, keeping a bare updatedInput on
+      // the wire, on the doc-derived auto-mode record above. The 2026-12-09
+      // live probe (.capture/claude-auto-mode-rewrite) saw even a Bash rewrite
+      // refused, so the rationale no longer treats the exemption as given.
+      "tool.before.input.replace": {
+        level: "approximate",
+        rationale:
+          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so Claude Code can refuse rewritten calls instead of running them (fail-closed), including documented-exempt tools: a Bash rewrite was refused in one paid run with feature flags off and project-only settings (2.1.337, interactive, direct Anthropic API connection); whether either setting removed the exemption is not established. The hooks reference exempts rewrites of Bash, PowerShell, Monitor, Edit, Write and NotebookEdit by command hooks in settings or a plugin's hooks file in interactive terminal and VS Code sessions on a direct connection, and states no exemption for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. A refused call does not run; per the reference, when Claude reissues it the hook's new updatedInput is dropped, so the reviewed input runs without a fresh rewrite. Separately, from 2.1.314 a hook selecting Bash by nativeName without Monitor also receives Monitor commands as Claude's Bash-named copies, whose rewrite Claude ignores while a deny holds (captured 2.1.337); select kind shell, or name Monitor too, to rewrite them.",
+      },
       "tool.before.context.add": { level: "exact" },
 
       "tool.after.observe": { level: "exact" },
@@ -293,10 +412,14 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "permission.request.observe": {
         level: "exact",
         rationale:
-          "fires on interactive permission prompts; headless -p sessions decide without prompting, so coverage is interactive-only.",
+          "Fires where Claude Code would ask for permission: interactive sessions in a prompting mode, and from 2.1.268 headless -p too (CHANGELOG). On 2.1.337 -p fired it with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions; 2.1.238 never fired it in -p. It did not fire in the auto-mode runs captured: on 2.1.283 interactive the call was settled without a prompt, and on 2.1.337 -p the loopback, which cannot carry auto mode's server-side check, had the call refused before any permission decision; neither establishes every auto-mode prompt. A call nobody answers in -p is denied.",
       },
       "permission.request.block": { level: "exact" },
-      "permission.request.context.add": { level: "exact" },
+      // No context channel on PermissionRequest → context.add unsupported.
+      // hookSpecificOutput.additionalContext beside an allow, beside a deny, or
+      // alone reached no model request on 2.1.238 or 2.1.337, while the deny
+      // message and other events' contexts did (.capture/claude-hook-surface).
+      // The 2026-08-20 baseline listed this event; the current reference does not.
 
       "context.compact.before.observe": { level: "exact" },
       "context.compact.before.block": { level: "exact" },
@@ -307,11 +430,16 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.start.observe": { level: "exact" },
 
       "agent.stop.observe": { level: "exact" },
-      "agent.stop.prevent": { level: "exact" },
-      "agent.stop.notify": { level: "exact" },
+      // SubagentStop was driven on its own, with a forced subagent: a block
+      // gave two dispatches, and systemMessage the same user-only notice.
+      "agent.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
+      "agent.stop.notify": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
+      // Not the stop-prevent scenario: on Claude Code its drive accepts the two
+      // model requests its script produces without any prevention. The probe
+      // counts Stop dispatches against an exit-2 control.
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
       "turn.stop.notify": { level: "exact" },
     },
   },

@@ -1,0 +1,274 @@
+{
+  "harness": "claude",
+  "version": "2.1.238",
+  "platform": "win32",
+  "probes": {
+    "permission-context-pty": {
+      "allow-context": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "allow"
+            },
+            "additionalContext": "HKN-PR-CONTEXT-b6069a72"
+          }
+        },
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "permissionMode": "default",
+        "marker": "hooknostic-original",
+        "agentRequests": [
+          2,
+          3,
+          5
+        ],
+        "deliveredIn": {
+          "permissionRequestContext": [],
+          "permissionRequestDenyMessage": [],
+          "controlUserPromptSubmitContext": [
+            2,
+            3,
+            5
+          ],
+          "controlPreToolUseContext": [
+            3,
+            5
+          ]
+        },
+        "hookErrorOnScreen": false
+      },
+      "context-only": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "additionalContext": "HKN-PR-CONTEXT-853adccc"
+          }
+        },
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "permissionMode": "default",
+        "nativePromptRendered": true,
+        "marker": "hooknostic-original",
+        "agentRequests": [
+          2,
+          3,
+          5
+        ],
+        "deliveredIn": {
+          "permissionRequestContext": [],
+          "permissionRequestDenyMessage": [],
+          "controlUserPromptSubmitContext": [
+            2,
+            3,
+            5
+          ],
+          "controlPreToolUseContext": [
+            3,
+            5
+          ]
+        },
+        "hookErrorOnScreen": false
+      },
+      "deny-context": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+              "behavior": "deny",
+              "message": "HKN-PR-DENY-d259c109"
+            },
+            "additionalContext": "HKN-PR-CONTEXT-d259c109"
+          }
+        },
+        "permissionRequestFired": 1,
+        "permissionRequestKeys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "prompt_id",
+          "permission_mode",
+          "effort",
+          "hook_event_name",
+          "tool_name",
+          "tool_input",
+          "permission_suggestions"
+        ],
+        "permissionMode": "default",
+        "marker": null,
+        "agentRequests": [
+          2,
+          3,
+          5
+        ],
+        "deliveredIn": {
+          "permissionRequestContext": [],
+          "permissionRequestDenyMessage": [
+            3,
+            5
+          ],
+          "controlUserPromptSubmitContext": [
+            2,
+            3,
+            5
+          ],
+          "controlPreToolUseContext": [
+            3,
+            5
+          ]
+        },
+        "hookErrorOnScreen": false
+      }
+    },
+    "permission-headless": {
+      "observe-manual": {
+        "args": [
+          "--permission-mode",
+          "manual"
+        ],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 0,
+        "marker": null,
+        "toolResult": "\"This command requires approval\""
+      },
+      "observe-none": {
+        "args": [],
+        "permissionAnswer": null,
+        "exit": 0,
+        "preToolUsePermissionMode": "default",
+        "permissionRequestFired": 0,
+        "marker": null,
+        "toolResult": "\"This command requires approval\""
+      }
+    },
+    "monitor": {
+      "discovery": {
+        "firstRequestTools": [
+          "Agent",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "NotebookEdit",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskOutput",
+          "TaskStop",
+          "TaskUpdate",
+          "WebFetch",
+          "WebSearch",
+          "Workflow",
+          "Write"
+        ],
+        "monitorAdvertisedInRequest": [],
+        "inputSchema": null
+      }
+    },
+    "mcp": {
+      "bypass": {
+        "args": [
+          "--dangerously-skip-permissions"
+        ],
+        "exit": 0,
+        "PreToolUse": [
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_use_id"
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_response",
+              "tool_use_id",
+              "duration_ms"
+            ]
+          }
+        ],
+        "PermissionRequest": []
+      },
+      "manual": {
+        "args": [
+          "--permission-mode",
+          "manual"
+        ],
+        "exit": 0,
+        "PreToolUse": [
+          {
+            "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "permission_mode",
+              "effort",
+              "hook_event_name",
+              "tool_name",
+              "tool_input",
+              "tool_use_id"
+            ]
+          }
+        ],
+        "PostToolUse": [],
+        "PermissionRequest": []
+      }
+    }
+  }
+}

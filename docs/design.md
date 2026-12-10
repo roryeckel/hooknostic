@@ -371,6 +371,11 @@ not return, so it is a compile error rather than a silent `false`.
 | `required` | Behavior depends on the capability. | Must meet the target's compatibility policy or the target fails. |
 | `optional` | Hook can operate without it; feature-detect at runtime. | Never blocks the build; recorded as info/metadata. |
 
+Under either declaration, a capability the target supports below `exact` but within the
+floor is reported as HN101 (`info`) with the adapter's rationale: nothing short of exact
+is silent (ADR-0022). An optional capability below the floor is HN102 instead, and is
+unavailable at runtime.
+
 ```ts
 if (ctx.capabilities.has("input.replace")) {
   return replaceInput(rewritten);
@@ -885,14 +890,18 @@ composed HookResult
 ### 10.2 Composition rules (v0.1)
 
 1. Sequential execution in declaration order after matcher filtering.
-2. Input replacements apply immediately; later handlers see updated input.
+2. Input replacements apply immediately; later handlers see updated input. A
+   replacement is read once, when accepted, into a frozen structural copy that keeps
+   every value as the hook wrote it (`-0` included): the value the target validates,
+   later handlers see, and the adapter emits. A later handler changes it only by
+   returning a replacement of its own (ADR-0003, 2026-12-09 amendment).
 3. Context additions and notifications accumulate in declaration order, each under
    its own conservative configurable size cap.
 4. `block`, `requestApproval`, `preventStop` and `blockContinuation` are terminal;
    `replaceInput`, `replaceOutput`, `updateShell`, `addContext` and `notify` are not. An effect is
    terminal iff applying it makes every later handler's decision unsound
    (ADR-0005, superseding the earlier rules 4-6).
-5. Post-tool: output replacements apply immediately.
+5. Post-tool: output replacements apply immediately, read once as in rule 2.
 6. Reserved (folded into rule 4 by ADR-0005).
 7. No effect = continue unchanged. A returned list applies element by element under
    rules 1–6, each element validated on its own; a terminal effect before the end of
@@ -1451,8 +1460,8 @@ beside them judges an SDK that lookup found (#257).
 ## 20. Deferred work
 
 Persistent storage API; fallback graphs (`requestApproval → block`); third-party adapter
-SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Copilot CLI, Goose,
-Qwen Code); fixture recording command; persistent-runtime performance mode; additional
+SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Antigravity CLI, Kiro CLI,
+Goose, Qwen Code); fixture recording command; persistent-runtime performance mode; additional
 normalized events; formal Agent Plugins proposal.
 
 ## 21. Implementation sequence
@@ -1534,7 +1543,11 @@ export default defineConfig({
   compatibility: { minimum: "emulated", onBelowMinimum: "error", optionalUnavailable: "info" },
   runtime: { onHookError: "continue", timeoutMs: 5_000 },
   targets: {
-    claude:   { version: ">=2.1.139 <3",   delivery: "package", output: "./dist/claude" },
+    claude: {
+      version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude",
+      // Claude's input.replace is approximate (auto-mode review of rewritten calls).
+      compatibility: { minimum: "approximate" },
+    },
     codex:    { version: ">=0.148 <1", delivery: "project",  output: "./dist/codex" },
     opencode: {
       version: ">=1.18 <2", delivery: "project", output: "./dist/opencode",
