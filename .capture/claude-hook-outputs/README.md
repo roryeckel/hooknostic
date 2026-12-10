@@ -211,7 +211,7 @@ and system `init.defaultBranch` were both `master`.
 - **Re-run with fresh homes, 2026-12-10**, on 2.1.337 over the loopback model,
   one case per runner that had used the real home, under the launcher (before
   `REDIRECT_NAMES` was added; none of those variables was set on the host): the
-  real `~/.claude`, `~/.claude.json` and `%APPDATA%` were unchanged by them,
+  real `~/.claude` and `~/.claude.json` did not change at all during them,
   and Claude Code wrote its MCP log into the scratch home's `LOCALAPPDATA`. No
   case needed first-run state beyond the config dir `prepareRun` already
   seeds. Each matched its committed observation, which is kept:
@@ -221,9 +221,10 @@ and system `init.defaultBranch` were both `master`.
     fired once, and two compaction requests (15 tools, 8 messages) carried the
     hook's stdout under `Additional Instructions:` at `user#7`, as committed.
     Re-run again later on 2026-12-10 with the pty host, the Git, Node and
-    credential filtering and the checked working folders: the same result, the
-    real `~/.claude` and `%APPDATA%` unchanged by it, and no pty host left
-    running.
+    credential filtering and the checked working folders: the same result, and
+    no pty host left running. The only change in the real `~/.claude` during it
+    was to a transcript that carries another session's id; no writer was
+    identified.
   - `session-end` `package-exit-0`: the same generated entry (timeout 20); in
     all three `/exit` runs the hook started and finished (reason
     `prompt_input_exit`). Its times differ within run-to-run variation: finished
@@ -233,8 +234,9 @@ and system `init.defaultBranch` were both `master`.
     Re-run again later on 2026-12-10 with the pty host ending by itself after
     `/exit` (and the filtering above): the same entry and the same result in all
     three runs (finished 35, 53 and 40 ms after the hook's process started), the
-    runner ending on its own after 37 s with no pty host left, and the real
-    `~/.claude` and `%APPDATA%` not written by it.
+    runner ending on its own after 37 s with no pty host left. The real
+    `~/.claude.json` was written during it, by a writer not identified ("Who can
+    write the real home", above).
 
 `promote.mjs` merges into the committed `observations-<version>.json`,
 replacing only the entries it has fresh output for. It reads, merges and
@@ -246,6 +248,82 @@ interrupted promotion leaves the previous file as it was.
 
 `pty.mjs` holds the interactive plumbing `session-end.mjs` uses (the walk
 `precompact-pty.mjs` carries inline).
+
+### Who can write the real home
+
+Scratch paths direct where Claude Code and its hooks write; they do not take
+away the runner tree's access to the real home. Timestamps and absent session
+ids cannot say who wrote a file there.
+
+**An unattributed write.** During the 2026-12-10 re-run of `session-end`
+`package-exit-0` (the pty host's natural-exit fix), the real `~/.claude.json`
+and a new backup of it beside it, in `~/.claude/backups`, were written at
+09:54:03Z, about when the runner finished. The evidence for another writer:
+each of the run's three Claude Code sessions wrote its own `.claude.json` and
+backup inside its scratch config folder; neither the real file nor its backup
+mentions the run's scratch folder or session ids; and about 25 other Claude
+Code processes, run against the real home, were on the host. That evidence
+does not identify the writer: this write is unattributed.
+
+**What a normal user can do here, assessed 2026-12-10.** The capturing shell
+was not elevated (Medium integrity; `Administrators` deny-only), and was a
+member of Performance Log Users.
+
+- Kernel ETW file tracing (`Microsoft-Windows-Kernel-File` in a user-started
+  session): refused, "Access is denied", even to Performance Log Users.
+- Process Monitor and file-system auditing: both need administrator rights (a
+  driver; the audit policy and SACLs). Not tried.
+- A job object: restricts processes, not file access. A restricted token:
+  would need deny-only SIDs and ACLs on the scratch folder. Not tried.
+- Low integrity (`low-integrity.ps1`: the user's own token with its integrity
+  lowered, through CreateProcessAsUser, no elevation). The mechanism held in a
+  check: a Low process's write to an unlabelled (Medium) folder was refused,
+  "Access is denied", and its write to a folder labelled Low succeeded. The
+  real `~/.claude`, `~/.claude.json` and profile carry no label, so are
+  Medium. But `session-end` `package-exit-0`, its whole tree started at Low
+  in a scratch folder labelled Low, stopped in the runner's own setup after
+  1 s, before Claude Code started: creating the junction that links the
+  workspace SDK into the plugin it builds was refused (EPERM), which succeeds
+  at Medium. As ruled, the runner was not changed to make it pass. In that
+  run's window the real `~/.claude` still changed (another Claude Code
+  session's files appeared and went, and a `.claude.json` backup was written)
+  while the run's tree, at Low, could not have written there: other writers
+  do write `~/.claude` on this host. That does not attribute the 09:54:03
+  write.
+
+**The traced run, for the owner.** Attributing a write needs elevation.
+`trace-real-home.ps1` runs `session-end` `package-exit-0` under kernel
+tracing, in phases (its header has the commands):
+
+1. `Start`, elevated: an ETW session with `Microsoft-Windows-Kernel-File`
+   (names, creates, writes, deletes, renames and links) and
+   `Microsoft-Windows-Kernel-Process` (process starts, with parents), into
+   `trace.etl` in `-Out`, a folder outside the repository.
+2. `Run`, from a normal shell (it refuses an elevated one): the runner on
+   2.1.337, with `--scratch <Out>\runs`; it records the runner's pid.
+3. `Stop`, elevated.
+4. `Export`: the process starts and file operations to `events.jsonl`, and a
+   map from `\Device\HarddiskVolumeN` to drive letters.
+5. `Read`: `trace-read.mjs` builds the runner's process tree from the process
+   starts and attributes each create that can create or replace a file (opens
+   for reading are left out), write, delete, rename and link to the process it
+   ran in. It writes `summary.json` with `treeOutsideScratch` (everything the
+   tree changed outside its scratch folder), `realClaudeByTree` (the tree, in
+   the real `~/.claude` or on `~/.claude.json` and its siblings) and
+   `realClaudeByOthers` (any other process there, with its pid).
+
+`-Out` holds file names from the whole host: read it there, and do not commit
+it. Caveats: cached writes can reach the disk later from the system's lazy
+writer (pid 4), so creates, renames and deletes, which run in the issuing
+process, are the firmer attribution; the analyzer is tested on synthetic
+events (`scripts/claude-hook-outputs-trace.test.mjs`) and has not yet read a
+real trace.
+
+**Every run's own record.** Whatever stops or traces a write, each Claude run
+now lists the real `~/.claude` top level and `~/.claude.json` (path, size,
+modification time) before and after, and puts any change in its case's
+`summary.json` as `realHome`, each marked "changed during the run, writer
+unknown". Deeper files show only through their top-level folder's time.
 
 ## 1. `updatedToolOutput`
 
