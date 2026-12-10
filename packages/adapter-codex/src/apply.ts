@@ -7,6 +7,7 @@ const NATIVE_EVENT: Record<string, string> = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
   "prompt.before": "UserPromptSubmit",
+  "model.request.before": "PreModelRequest",
   "tool.before": "PreToolUse",
   "tool.after": "PostToolUse",
   "permission.request": "PermissionRequest",
@@ -54,6 +55,11 @@ export function applyCodex(
   _nativeEvent: unknown,
   _invocation: InvocationContext,
 ): Promise<NativeHookResult> {
+  // PreModelRequest output is diagnostic: no field of it changes the request
+  // or the model's context (.capture/codex-model-request), so nothing is
+  // written. The profile rates only observe; any other effect is refused by
+  // capability analysis before it gets here.
+  if (result.event === "model.request.before") return Promise.resolve({ exitCode: 0 });
   const context = result.effects
     .filter((e) => e.effect.kind === "addContext")
     .map((e) => (e.effect as { context: string }).context);
@@ -79,10 +85,11 @@ export function applyCodex(
     hookSpecificOutput["additionalContext"] = wellFormed(context.join("\n"));
     hasHookSpecific = true;
   }
-  // Only SessionStart: the stop family accepts systemMessage and discards it
-  // (.capture/codex-output). On SessionStart it renders in the TUI and never
-  // reaches the model (.capture/codex-session-start).
-  if (result.event === "session.start") {
+  // SessionStart and Stop: their systemMessage renders in the TUI, never in
+  // codex exec, and never reaches the model (.capture/codex-session-start;
+  // .capture/codex-stop-notice, 0.148.0, 0.171.0 and 0.175.0). SubagentStop's
+  // renders nowhere, so agent.stop has no notice channel.
+  if (result.event === "session.start" || result.event === "turn.stop") {
     const notices = result.effects
       .filter((e) => e.effect.kind === "notify")
       .map((e) => (e.effect as { message: string }).message);
@@ -121,6 +128,11 @@ export function applyCodex(
         // ("PermissionRequest hook denied approval").
         hookSpecificOutput["decision"] = { behavior: "deny", message: wellFormed(terminal.reason) };
         hasHookSpecific = true;
+      } else if (result.event === "context.compact.before") {
+        // The pre-compact wire has no decision: continue:false skips the
+        // compaction, and interrupts the turn with it (.capture/codex-model-request).
+        body["continue"] = false;
+        body["stopReason"] = wellFormed(terminal.reason);
       } else {
         // prompt.before: decision "block" + reason.
         body["decision"] = "block";

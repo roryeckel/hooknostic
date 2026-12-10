@@ -12,6 +12,7 @@ import {
 } from "./generate.js";
 import { codexHarness } from "./harness.js";
 import { codexAdapter } from "./index.js";
+import { CODEX_MODEL_REQUEST_RANGE, codexCapabilityProfiles } from "./profile.js";
 
 const TARGET = {
   id: "codex",
@@ -49,6 +50,82 @@ function exampleIR() {
   expect(diagnostics).toEqual([]);
   return ir!;
 }
+
+describe("Codex model requests and stop notices (from 0.171.0)", () => {
+  const MODEL_REQUEST_TARGET = { ...TARGET, version: CODEX_MODEL_REQUEST_RANGE };
+
+  it("rates PreModelRequest as observe-only and Stop's notice as TUI-only", () => {
+    const resolved = codexAdapter().capabilities(MODEL_REQUEST_TARGET);
+    expect(resolved.diagnostics).toEqual([]);
+    expect(resolved.matrix?.["model.request.before.observe"]?.level).toBe("approximate");
+    expect(resolved.matrix?.["model.request.before.context.add"]?.level).toBe("unsupported");
+    expect(resolved.fields?.["model.request.before.correlation.turnId"]?.level).toBe("exact");
+    expect(resolved.matrix?.["turn.stop.notify"]?.level).toBe("approximate");
+    expect(resolved.matrix?.["agent.stop.notify"]?.level).toBe("unsupported");
+    // The legacy profile states the Stop notice on 0.148.0's TUI evidence.
+    const legacy = codexAdapter().capabilities({ ...TARGET, version: codexHarness.referenceVersion });
+    expect(legacy.matrix?.["model.request.before.observe"]).toBeUndefined();
+    expect(legacy.matrix?.["turn.stop.notify"]).toEqual({
+      level: "approximate",
+      rationale: expect.stringContaining("(0.148.0, .capture/codex-stop-notice)"),
+    });
+    expect(legacy.matrix?.["agent.stop.notify"]).toEqual({
+      level: "unsupported",
+      rationale: expect.stringContaining("on 0.148.0"),
+    });
+  });
+
+  it("fails a default build of a model.request.before hook, which memory-consolidation requests never reach", () => {
+    const analyze = (compatibility?: { minimum: "approximate" }) =>
+      analyzeCapabilities(
+        buildPluginIR(
+          definePlugin({ name: "requests", hooks: [hook("model.request.before", { id: "count", async run() {} })] }),
+        ).ir!,
+        {
+          entry: "./hooks.ts",
+          targets: {
+            codex: {
+              version: CODEX_MODEL_REQUEST_RANGE,
+              delivery: "project",
+              output: ".",
+              ...(compatibility === undefined ? {} : { compatibility }),
+            },
+          },
+        },
+        { codex: codexAdapter() },
+      );
+
+    // The default floor is emulated, above approximate.
+    const strict = analyze();
+    expect(strict.ok).toBe(false);
+    expect(strict.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN201",
+        severity: "error",
+        capability: "model.request.before.observe",
+        support: "approximate",
+        rationale: expect.stringContaining("memory-consolidation"),
+      }),
+    );
+    expect(analyze({ minimum: "approximate" }).ok).toBe(true);
+  });
+
+  it("registers a model.request.before hook on PreModelRequest with no matcher or failure policy", () => {
+    const { ir, diagnostics } = buildPluginIR(
+      definePlugin({ name: "requests", hooks: [hook("model.request.before", { id: "count", async run() {} })] }),
+    );
+    expect(diagnostics).toEqual([]);
+    const artifacts = generateCodexArtifacts(ir!, MODEL_REQUEST_TARGET, BUNDLE, OPTIONS);
+    const hooksJson = JSON.parse(artifacts[0]!.contents as string);
+    // A matcher is ignored on this event, and from 0.173.0 an onFailure: block
+    // handler is refused at load, which would silently drop the hook.
+    expect(hooksJson.hooks).toEqual({
+      PreModelRequest: [
+        { hooks: [{ type: "command", command: "node .codex/hooknostic/hooknostic.mjs", timeout: 10 }] },
+      ],
+    });
+  });
+});
 
 describe("generateCodexArtifacts", () => {
   it("emits a self-contained repo-level .codex directory", () => {
@@ -253,14 +330,14 @@ describe("Codex native onFailure", () => {
     // Emitted whatever the range: builds before the feature ignore the key and
     // still run the entry (.capture/hook-on-failure, 0.148.0 and 0.172.0).
     const generated = handlers("block", { version, delivery });
-    expect(blocking(generated)).toEqual(["PermissionRequest", "PreToolUse", "UserPromptSubmit"]);
+    expect(blocking(generated)).toEqual(["PermissionRequest", "PreCompact", "PreToolUse", "UserPromptSubmit"]);
   });
 
   it("never asks Codex to block where it drops the handler or loops", () => {
     // SessionEnd: Codex refuses block and drops the handler. Stop: a failing
     // hook under block looped without end. SessionStart: it ends the turn.
     const generated = handlers("block");
-    for (const event of ["SessionEnd", "Stop", "SubagentStop", "SessionStart", "PostToolUse", "PreCompact"]) {
+    for (const event of ["SessionEnd", "Stop", "SubagentStop", "SessionStart", "PostToolUse"]) {
       expect(generated[event], event).toBeDefined();
       expect(generated[event], event).not.toHaveProperty("onFailure");
     }
@@ -288,10 +365,19 @@ describe("codexAdapter capability data", () => {
     // engine rejects permissionDecision "ask" and the call runs unprompted.
     expect(resolved.matrix?.["tool.before.requestApproval"]?.level).toBe("unsupported");
     // Captured live on 0.151.0 (.capture/codex-tools): the hook engine
-    // rejects updatedMCPToolOutput outright (fails open).
-    expect(resolved.matrix?.["tool.after.output.replace"]?.level).toBe("unsupported");
+    // rejects updatedMCPToolOutput outright (fails open). Stated in each
+    // profile, which is where its rationale lives.
+    for (const profile of codexCapabilityProfiles) {
+      expect(profile.matrix["tool.after.output.replace"]?.level, profile.range).toBe("unsupported");
+    }
+    expect(resolved.matrix?.["tool.after.output.replace"]?.level ?? "unsupported").toBe("unsupported");
     expect(resolved.matrix?.["tool.error.observe"]).toBeUndefined();
-    expect(resolved.matrix?.["context.compact.before.block"]).toBeUndefined();
+    // continue:false skips the compaction and interrupts the turn, on every
+    // build probed from 0.148.0 (.capture/codex-model-request).
+    expect(resolved.matrix?.["context.compact.before.block"]?.level).toBe("approximate");
+    // The recommended range reaches back before 0.171.0, where PreModelRequest
+    // misses the compaction request or does not exist.
+    expect(resolved.matrix?.["model.request.before.observe"]).toBeUndefined();
     // The rationale sweep lives in the shared adapter contract
     // (@hooknostic/testkit), so it covers a third-party adapter too. These
     // assertions stay because they pin THIS adapter's specific ratings.

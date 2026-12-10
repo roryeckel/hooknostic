@@ -217,3 +217,27 @@ gate's own process breaks. They also get the cost of that:
 A playback drive breaks one entry's runtime path and requires the block from
 the build the profiles' live-probe record names. A default build, as the
 control, must fail open.
+
+## Amendment — 2026-12-10: Codex PreCompact
+
+Codex now rates `context.compact.before.block`. A PreCompact reply of
+`continue: false` skips the compaction and interrupts the turn, on every build
+probed from 0.148.0 (`.capture/codex-model-request`). So by point 2 of the
+2026-12-08 amendment, Codex's PreCompact entry gets the switch too. It was
+emitted only after the native half was observed: on an auto-compaction over the
+loopback model, codex-cli 0.173.0 and 0.175.0 were each driven with three arms
+per failure:
+
+- a PreCompact hook that exited 1, or that outlived its 3 s timeout, under
+  `onFailure: "block"`: the compaction was skipped and the turn interrupted. No
+  compaction request was sent, PostCompact and Stop did not run, and `codex exec`
+  exited 1. That is the same outcome as `continue: false`;
+- the same failure with the key unset or `"continue"`: the compaction ran;
+- a hook that succeeded under `"block"`: the compaction ran.
+
+The observations are in `.capture/hook-on-failure/observations.json`. Point 2's
+list therefore reads PreToolUse, UserPromptSubmit, PermissionRequest and
+PreCompact on both harnesses, and the guarantee holds for Codex PreCompact
+whichever side of the process boundary fails. A manual `/compact`, and the builds
+between 0.173.0 and 0.175.0, were not driven. Builds before 0.173.0 ignore the
+key, as point 4 says. The Codex trust consequence now covers four entries.
