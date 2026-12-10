@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPluginIR } from "@hooknostic/core";
-import { block, definePlugin, hook } from "@hooknostic/sdk";
+import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
+import { block, definePlugin, hook, requestApproval } from "@hooknostic/sdk";
 
 import { CODEX_NATIVE_MATCHER_RANGE, CODEX_PLUGIN_MODE_RANGE, generateCodexArtifacts } from "./generate.js";
 import { codexHarness } from "./harness.js";
@@ -205,7 +205,9 @@ describe("codexAdapter capability data", () => {
   it("resolves the 0.14x profile with rationale on every non-exact cell", () => {
     const resolved = codexAdapter().capabilities(TARGET);
     expect(resolved.diagnostics).toEqual([]);
-    expect(resolved.matrix?.["tool.before.requestApproval"]?.level).toBe("exact");
+    // Live-probed on 0.148.0 and 0.174.0 (.capture/codex-hook-ask): the hook
+    // engine rejects permissionDecision "ask" and the call runs unprompted.
+    expect(resolved.matrix?.["tool.before.requestApproval"]?.level).toBe("unsupported");
     // Captured live on 0.151.0 (.capture/codex-tools): the hook engine
     // rejects updatedMCPToolOutput outright (fails open).
     expect(resolved.matrix?.["tool.after.output.replace"]?.level).toBe("unsupported");
@@ -214,6 +216,46 @@ describe("codexAdapter capability data", () => {
     // The rationale sweep lives in the shared adapter contract
     // (@hooknostic/testkit), so it covers a third-party adapter too. These
     // assertions stay because they pin THIS adapter's specific ratings.
+  });
+
+  it("reports a requestApproval hook under the unsupported-capability policy", () => {
+    // Before the re-rating the build accepted this hook silently, and Codex
+    // then ran every call the hook asked about (.capture/codex-hook-ask).
+    const analyze = (requested: "required" | "optional") =>
+      analyzeCapabilities(
+        buildPluginIR(
+          definePlugin({
+            name: "approval",
+            hooks: [
+              hook("tool.before", {
+                id: "ask-first",
+                capabilities: { requestApproval: requested },
+                run: () => requestApproval("confirm this"),
+              }),
+            ],
+          }),
+        ).ir!,
+        { entry: "./hooks.ts", targets: { codex: { version: TARGET.version, delivery: "project", output: "." } } },
+        { codex: codexAdapter() },
+      );
+
+    const required = analyze("required");
+    expect(required.ok).toBe(false);
+    expect(required.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN201",
+        severity: "error",
+        capability: "tool.before.requestApproval",
+        support: "unsupported",
+        rationale: expect.stringContaining("unsupported permissionDecision:ask"),
+      }),
+    );
+
+    const optional = analyze("optional");
+    expect(optional.ok).toBe(true);
+    expect(optional.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN102", capability: "tool.before.requestApproval", support: "unsupported" }),
+    );
   });
 
   it("errors on tool.error requirements through analysis (event unavailable)", () => {

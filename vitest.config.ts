@@ -19,6 +19,9 @@ export default defineConfig({
     ],
     // Smoke tests drive real installed harnesses and are opt-in via env flag.
     exclude: ["**/node_modules/**", "**/dist/**"],
+    // Refuse a torn dist/ before any test runs, and wait out a build still
+    // publishing one (scripts/dist-output.mjs).
+    globalSetup: ["./scripts/vitest-dist-check.mjs"],
     testTimeout: 30_000,
   },
 });

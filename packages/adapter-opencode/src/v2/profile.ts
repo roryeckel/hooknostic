@@ -372,6 +372,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: "packages/cli/test/opencode-v2-playback.test.ts",
           what: "The 2.0.17 replaceInput(null) playback repeated, with the same results before and after the shim refused the rewrite.",
         },
+        {
+          version: "2.5.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/remote/observations-sse-retry.json",
+          what: "Windows loopback remote MCP drives, after harness-watch dry run 48244350624 failed the SSE playback assertion. Under default protocol selection the legacy SSE endpoint gets two connection attempts, each a server/discover POST and an initialize POST answered 405, and still no fallback GET; with protocol legacy it gets one initialize, as before. Six runs agreed. 2.4.6, the build before, made one attempt (discover, initialize) and 2.0.17 one initialize. The Streamable HTTP server is initialized twice and probed once. The release notes mention remote MCP connection pooling; that it causes this is not established. No decoder, shim or capability change.",
+        },
       ],
     },
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18

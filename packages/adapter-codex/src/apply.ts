@@ -94,6 +94,13 @@ export function applyCodex(
       break;
     }
     case "requestApproval": {
+      // "ask" is in the PreToolUse output schema, but the hook engine REJECTS
+      // it at runtime: the run is marked failed and the call runs unprompted
+      // (live-probed on 0.148.0 and 0.174.0, .capture/codex-hook-ask). The
+      // profile rates the cell unsupported, so dispatch gates this effect off
+      // (HN401) before it gets here. The encoding stays as defensive wire, as
+      // updatedMCPToolOutput does; the tool-before-approval playback drive
+      // sends it natively as an inverted watch.
       hookSpecificOutput["permissionDecision"] = "ask";
       if (terminal.reason !== undefined) {
         hookSpecificOutput["permissionDecisionReason"] = terminal.reason;

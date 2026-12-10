@@ -79,7 +79,8 @@ One distinction is worth stating on its own, because it has already caught this
 project out: **a router log is evidence about the router, and a hook capture is
 evidence about the hook boundary.** They are not interchangeable. Codex routes a
 call with one tool name and argument shape, then hands the hook a translated
-payload with a different name, a different key, and one field dropped entirely.
+payload with a different name, a different key, and one field missing from the
+tool input (newer builds report it elsewhere in the payload).
 File them as different provenance.
 
 The procedure for producing evidence is in

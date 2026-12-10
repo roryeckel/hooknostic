@@ -29,6 +29,8 @@ import { readEventRecords } from "../../../.capture/opencode-v2/lifecycle.mjs";
 import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { deleteNames } from "../../../scripts/environment-names.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -82,6 +84,30 @@ const subagentResultTag = () => {
   return semver.gte(version, backgroundResultCapture!.version)
     ? { open: '<background-result kind="subagent"', close: "</background-result>" }
     : { open: "<subagent", close: "</subagent>" };
+};
+// The first builds captured probing a remote MCP server with `server/discover`
+// before `initialize` (2.4.0), and attempting a legacy SSE server that refuses
+// POST twice (2.5.0), likewise read from their validation records. 2.3.2 sent
+// `initialize` alone; 2.4.6 made one attempt.
+const remoteFixture = (file: string) =>
+  opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((record) => record.artifact === `fixtures/opencode/2.0/remote/${file}`);
+const discoverCapture = remoteFixture("observations-server-discover.json");
+const sseRetryCapture = remoteFixture("observations-sse-retry.json");
+/** The POSTs this build sends the legacy SSE endpoint, which answers each 405. */
+const legacySsePosts = (mode: "remote" | "remote-legacy") => {
+  expect(discoverCapture).toBeDefined();
+  expect(sseRetryCapture).toBeDefined();
+  // `protocol: "legacy"` skips discovery, and every captured build made one attempt.
+  if (mode === "remote-legacy") return [["POST", "initialize"]];
+  const attempt = semver.gte(version, discoverCapture!.version)
+    ? [
+        ["POST", "server/discover"],
+        ["POST", "initialize"],
+      ]
+    : [["POST", "initialize"]];
+  return semver.gte(version, sseRetryCapture!.version) ? [...attempt, ...attempt] : attempt;
 };
 
 async function toolModelDelta(baseUrl: string, messages: unknown[]) {
@@ -1688,7 +1714,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     },
     70000,
   );
-  it.each(["remote", "remote-legacy"])(
+  it.each(["remote", "remote-legacy"] as const)(
     "%s records the missing legacy SSE fallback",
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
@@ -1700,13 +1726,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       expect(result.code, result.stdout + result.stderr).toBe(0);
       const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
       const requests = JSON.parse(await readFile(join(root, "remote.json"), "utf8"));
-      // One failed initialize POST and no fallback GET. From 2.4.0 an MCP
-      // server/discover POST precedes it (remote/observations-server-discover.json).
+      // The build's captured POSTs, each refused, and never the fallback GET
+      // that would open the event stream (legacySsePosts).
       const sse = requests.filter((row: { path: string }) => row.path.startsWith("/sse"));
-      expect(sse.map((row: { method: string; body: { method?: string } }) => [row.method, row.body.method])).toEqual([
-        ...sse.slice(0, -1).map(() => ["POST", "server/discover"]),
-        ["POST", "initialize"],
-      ]);
+      expect(sse.filter((row: { method: string }) => row.method === "GET")).toEqual([]);
+      expect(sse.map((row: { method: string; body: { method?: string } }) => [row.method, row.body.method])).toEqual(
+        legacySsePosts(mode),
+      );
       const records = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
         .trim()
         .split("\n")
@@ -1842,135 +1868,141 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     "%s reaches its observable effect",
     async (effect) => {
       const root = await mkdtemp(join(await realpath(tmpdir()), "hooknostic-v2-playback-"));
-      const project = join(root, "project");
-      await mkdir(project);
-      // A refused rewrite, under each error policy: the original call goes on
-      // with the report, or is blocked.
-      const unwritable = effect === "unwritable-rewrite" || effect === "unwritable-rewrite-blocked";
-      const reported = effect === "handler-error" || effect === "internal-error" || unwritable;
-      const artifact = await buildPlaybackArtifact(
-        adapter,
-        project,
-        effect === "unwritable-rewrite-blocked" ? { onHookError: "block" } : {},
-      );
-      const model = await startModelPlayback("openai-chat", effect === "block" ? "block" : "rewrite");
       try {
-        await writeFile(
-          join(project, "opencode.json"),
-          JSON.stringify({
-            model: "playback/hooknostic-playback",
-            providers: {
-              playback: {
-                env: ["HKN_PLAYBACK_KEY"],
-                package: "@opencode/ai/providers/openai-compatible",
-                settings: { baseURL: model.baseUrl + "/v1" },
-                models: { "hooknostic-playback": { limit: { context: 128000, output: 4096 } } },
+        const project = join(root, "project");
+        await mkdir(project);
+        // A refused rewrite, under each error policy: the original call goes on
+        // with the report, or is blocked.
+        const unwritable = effect === "unwritable-rewrite" || effect === "unwritable-rewrite-blocked";
+        const reported = effect === "handler-error" || effect === "internal-error" || unwritable;
+        const artifact = await buildPlaybackArtifact(
+          adapter,
+          project,
+          effect === "unwritable-rewrite-blocked" ? { onHookError: "block" } : {},
+        );
+        const model = await startModelPlayback("openai-chat", effect === "block" ? "block" : "rewrite");
+        try {
+          await writeFile(
+            join(project, "opencode.json"),
+            JSON.stringify({
+              model: "playback/hooknostic-playback",
+              providers: {
+                playback: {
+                  env: ["HKN_PLAYBACK_KEY"],
+                  package: "@opencode/ai/providers/openai-compatible",
+                  settings: { baseURL: model.baseUrl + "/v1" },
+                  models: { "hooknostic-playback": { limit: { context: 128000, output: 4096 } } },
+                },
               },
-            },
-          }),
-        );
-        const env: NodeJS.ProcessEnv = {
-          ...process.env,
-          PWD: project,
-          HOME: root,
-          USERPROFILE: root,
-          XDG_CONFIG_HOME: join(root, "config"),
-          XDG_DATA_HOME: join(root, "data"),
-          XDG_CACHE_HOME: join(root, "cache"),
-          XDG_STATE_HOME: join(root, "state"),
-          HKN_PLAYBACK_KEY: "loopback",
-          HOOKNOSTIC_PLAYBACK_TRACE: artifact.tracePath,
-          HOOKNOSTIC_PLAYBACK_EFFECTS:
-            effect === "context"
-              ? "context-add"
-              : effect === "output"
-                ? "replace-outputs"
-                : effect === "block-prompt"
-                  ? "block-prompt"
-                  : effect === "handler-error" || effect === "internal-error"
-                    ? effect
-                    : unwritable
-                      ? "unwritable-rewrite"
-                      : "",
-        };
-        for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
-        // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
-        Object.assign(env, playbackQuiet.opencodeV2Env);
-        const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
-        const detected = await runProcess(binary, ["--version"], { cwd: root, env });
-        expect(detected.stdout.trim()).toBe(`opencode v${version}`);
-        const result = await runProcess(
-          binary,
-          [
-            "run",
-            "--standalone",
-            "--auto",
-            "--format",
-            "json",
-            // Observed on 2.0.17 and 2.2.7: run loads plugins in the
-            // `serve --stdio` process it starts, and their console.error
-            // reached run's stderr with --print-logs and neither stream nor
-            // the log file without it (.capture/opencode-v2-plugin-stderr).
-            ...(reported ? ["--print-logs"] : []),
-            effect === "block-prompt" ? "hooknostic-block-this-prompt" : "Use the shell once, then stop.",
-          ],
-          { cwd: project, env, timeoutMs: 45000 },
-        );
-        if (effect === "block-prompt") {
-          expect(result.code).not.toBe(0);
-          expect(model.requests).toHaveLength(0);
-          expect(await traceEvents(artifact.tracePath)).toContain("prompt.before");
-          return;
-        }
-        expect(result.code, result.stdout + result.stderr).toBe(0);
-        expect(model.errors).toEqual([]);
-        const events = await traceEvents(artifact.tracePath);
-        expect(events).toContain("tool.before");
-        expect(events).toContain("prompt.before");
-        expect(events).toContain("turn.stop");
-        // Session-start delivery is checked after lazy setup in the sessions
-        // probe; the first standalone session can precede plugin subscription.
-        const blocked = effect === "block" || effect === "unwritable-rewrite-blocked";
-        if (!blocked) expect(events).toContain("tool.after");
-        expect(model.requests.length).toBeGreaterThan(1);
-        if (effect === "block")
-          expect(await readFile(join(project, "hooknostic-blocked.txt"), "utf8").catch(() => null)).toBeNull();
-        // Under onHookError: block, the refusal blocks the original call too.
-        else if (effect === "unwritable-rewrite-blocked")
-          expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8").catch(() => null)).toBeNull();
-        // The throw comes before the rewrite, so failing open runs the call as the
-        // model sent it. An internal error is the rewrite itself failing: without
-        // the shim's guard the host denies the call and no file is written
-        // (.capture/opencode-v2-plugin-throw). A refused rewrite never changed
-        // the input, so the original call is the one in force.
-        else
-          expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8")).toContain(
-            effect === "handler-error" || effect === "internal-error" || effect === "unwritable-rewrite"
-              ? "hooknostic-original"
-              : "hooknostic-rewritten",
+            }),
           );
-        if (unwritable) {
-          expect(result.stderr).toMatch(PLAYBACK_UNWRITABLE_REWRITE_LINE);
-          // A refusal the hook caused, not a Hooknostic defect.
-          expect(result.stderr).not.toMatch(/^hooknostic internal/m);
+          const env: NodeJS.ProcessEnv = {
+            ...process.env,
+            PWD: project,
+            HOME: root,
+            USERPROFILE: root,
+            XDG_CONFIG_HOME: join(root, "config"),
+            XDG_DATA_HOME: join(root, "data"),
+            XDG_CACHE_HOME: join(root, "cache"),
+            XDG_STATE_HOME: join(root, "state"),
+            HKN_PLAYBACK_KEY: "loopback",
+            HOOKNOSTIC_PLAYBACK_TRACE: artifact.tracePath,
+            HOOKNOSTIC_PLAYBACK_EFFECTS:
+              effect === "context"
+                ? "context-add"
+                : effect === "output"
+                  ? "replace-outputs"
+                  : effect === "block-prompt"
+                    ? "block-prompt"
+                    : effect === "handler-error" || effect === "internal-error"
+                      ? effect
+                      : unwritable
+                        ? "unwritable-rewrite"
+                        : "",
+          };
+          deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/]);
+          // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
+          Object.assign(env, playbackQuiet.opencodeV2Env);
+          const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
+          const detected = await runProcess(binary, ["--version"], { cwd: root, env });
+          expect(detected.stdout.trim()).toBe(`opencode v${version}`);
+          const result = await runProcess(
+            binary,
+            [
+              "run",
+              "--standalone",
+              "--auto",
+              "--format",
+              "json",
+              // Observed on 2.0.17 and 2.2.7: run loads plugins in the
+              // `serve --stdio` process it starts, and their console.error
+              // reached run's stderr with --print-logs and neither stream nor
+              // the log file without it (.capture/opencode-v2-plugin-stderr).
+              ...(reported ? ["--print-logs"] : []),
+              effect === "block-prompt" ? "hooknostic-block-this-prompt" : "Use the shell once, then stop.",
+            ],
+            { cwd: project, env, timeoutMs: 45000 },
+          );
+          if (effect === "block-prompt") {
+            expect(result.code).not.toBe(0);
+            expect(model.requests).toHaveLength(0);
+            expect(await traceEvents(artifact.tracePath)).toContain("prompt.before");
+            return;
+          }
+          expect(result.code, result.stdout + result.stderr).toBe(0);
+          expect(model.errors).toEqual([]);
+          const events = await traceEvents(artifact.tracePath);
+          expect(events).toContain("tool.before");
+          expect(events).toContain("prompt.before");
+          expect(events).toContain("turn.stop");
+          // Session-start delivery is checked after lazy setup in the sessions
+          // probe; the first standalone session can precede plugin subscription.
+          const blocked = effect === "block" || effect === "unwritable-rewrite-blocked";
+          if (!blocked) expect(events).toContain("tool.after");
+          expect(model.requests.length).toBeGreaterThan(1);
+          if (effect === "block")
+            expect(await readFile(join(project, "hooknostic-blocked.txt"), "utf8").catch(() => null)).toBeNull();
+          // Under onHookError: block, the refusal blocks the original call too.
+          else if (effect === "unwritable-rewrite-blocked")
+            expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8").catch(() => null)).toBeNull();
+          // The throw comes before the rewrite, so failing open runs the call as the
+          // model sent it. An internal error is the rewrite itself failing: without
+          // the shim's guard the host denies the call and no file is written
+          // (.capture/opencode-v2-plugin-throw). A refused rewrite never changed
+          // the input, so the original call is the one in force.
+          else
+            expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8")).toContain(
+              effect === "handler-error" || effect === "internal-error" || effect === "unwritable-rewrite"
+                ? "hooknostic-original"
+                : "hooknostic-rewritten",
+            );
+          if (unwritable) {
+            expect(result.stderr).toMatch(PLAYBACK_UNWRITABLE_REWRITE_LINE);
+            // A refusal the hook caused, not a Hooknostic defect.
+            expect(result.stderr).not.toMatch(/^hooknostic internal/m);
+          }
+          // #175: in-process, the report's channel is console.error.
+          if (effect === "handler-error") expect(result.stderr).toMatch(PLAYBACK_HANDLER_ERROR_LINE);
+          if (effect === "internal-error") {
+            expect(result.stderr).toMatch(PLAYBACK_INTERNAL_ERROR_LINE);
+            // Only the constructed failure: nothing else, such as the subscription
+            // ending as the host shuts down, may be reported as a defect.
+            expect(result.stderr).not.toMatch(PLAYBACK_STRAY_INTERNAL_ERROR_LINE);
+          }
+          if (effect === "context")
+            expect(
+              model.requests.every((request) =>
+                JSON.stringify(request).includes("hooknostic-context [model.request.before]"),
+              ),
+            ).toBe(true);
+          if (effect === "output") expect(JSON.stringify(model.requests)).toContain("hooknostic-replaced-tool-output");
+        } finally {
+          await model.close();
         }
-        // #175: in-process, the report's channel is console.error.
-        if (effect === "handler-error") expect(result.stderr).toMatch(PLAYBACK_HANDLER_ERROR_LINE);
-        if (effect === "internal-error") {
-          expect(result.stderr).toMatch(PLAYBACK_INTERNAL_ERROR_LINE);
-          // Only the constructed failure: nothing else, such as the subscription
-          // ending as the host shuts down, may be reported as a defect.
-          expect(result.stderr).not.toMatch(PLAYBACK_STRAY_INTERNAL_ERROR_LINE);
-        }
-        if (effect === "context")
-          expect(
-            model.requests.every((request) =>
-              JSON.stringify(request).includes("hooknostic-context [model.request.before]"),
-            ),
-          ).toBe(true);
-        if (effect === "output") expect(JSON.stringify(model.requests)).toContain("hooknostic-replaced-tool-output");
       } finally {
-        await model.close();
+        // The run's own scratch: no artifact step collects it and no message
+        // names it, so it goes. Retried while the exited harness lets go of it.
+        await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       }
     },
     60000,
