@@ -442,6 +442,261 @@ each runs in a temporary directory that is removed afterwards. The probe
 gained the option after the runs above, which ran without it, as the probe
 still does when the option is absent. They were not repeated.
 
+## Prevention after an incomplete or stale run (0.84.4, 1.3.0, 1.8.0, Windows, 2026-12-09)
+
+Question: when a `turn.stop` hook prevents the stop, does the generated
+extension restart a run that the user cancelled or that failed? Does a
+prevention decided for one run reach a later one?
+
+`probe-abort-prevent.mjs` builds the generated extension with Pi playback's
+hook. The hook prevents the first stop of a session (`prevent-stop-once`); in
+the `stale-*` cases it first waits 2 s (`slow-stop`), and the probe acts while
+it waits. The extension loads as project delivery, with these alongside it:
+
+- the passive tee;
+- an observer that logs each run's own events (`agent_start`, `message_end`,
+  `agent_end`, `agent_settled` with `isIdle()` and the branch tip) and offers a
+  `/hkn-tree` command that calls `navigateTree`;
+- `hkn_wait`, a tool that returns only when pi aborts it.
+
+pi then runs against a loopback chat server. Each case ran in a disposable
+home, agent directory, and project, with no inherited `PI_*` variable. Each
+build was a scratch install, started from its own `bin.pi` entry
+(`isolated-pi.mjs`). No model provider was contacted.
+
+The evidence is `abort-prevent-evidence/<phase>-<revision>/<version>.json`.
+Each file is one redacted summary per build: for every case, the model
+requests, `turn.stop` dispatches, persisted messages, and observer events,
+plus the digest of the generated extension the build ran. For each phase the
+probe checked that the working tree's extension sources equalled the revision
+it names:
+
+- `before-1e2e250b`: master, which posted every prevention.
+- `reviewed-7cc96914`: withheld after an `aborted` flag or an `aborted` or
+  `error` branch tip, read when posting.
+- `after-0949b3db`: judges the run by its own events when the settle arrives,
+  refuses `preventStop` in dispatch for an incomplete run, and posts only
+  while pi still holds the settled run.
+- `reviewed-5e47d9ef`: as `0949b3db`, and also refuses a settle with no
+  assistant message since the previous one. `held-settles` was added here.
+- `after-9496b4eb`: attributes each settle to its run and refuses it when no
+  run is open, or more than one is.
+
+Model requests per case, on 0.84.4 / 1.3.0 / 1.8.0, by revision. A request
+beyond the run's own means pi ran a continuation; "-" means not run:
+
+| Case | The run | `1e2e250b` | `7cc96914` | `0949b3db` | `5e47d9ef` | `9496b4eb` |
+|---|---|---|---|---|---|---|
+| `control` | answered | 2 2 2 | 2 2 2 | 2 2 2 | 2 2 2 | 2 2 2 |
+| `rpc-abort` | RPC `abort` while the request is held | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `tui-esc` | Esc in the TUI (ConPTY) while the request is held | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-abort-tool` | the model calls `hkn_wait`; RPC `abort` while it runs | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-error` | HTTP 400, not retried | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-retry-abort` | HTTP 503, then `abort_retry` in the backoff | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `rpc-retry-exhausted` | HTTP 503 on the attempt and its one retry | 3 3 3 | 2 2 2 | 2 2 2 | 2 2 2 | 2 2 2 |
+| `queued-bash-abort` | RPC `bash` while the request is held, then `abort` | 2 2 2 | 2 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `queued-bash-error` | RPC `bash` while the request is held, then HTTP 400 | 2 2 2 | 2 2 2 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `stale-prompt` | answered; a new prompt while the stop hook waits | 3 3 3 | 3 3 3 | 2 3 3 | 2 3 3 | 2 3 3 |
+| `stale-error` | HTTP 400; a new prompt while the stop hook waits | 3 3 3 | 3 2 2 | 2 2 2 | 2 2 2 | 2 2 2 |
+| `stale-tree` | answered; `/hkn-tree` while the stop hook waits | 2 2 2 | 2 2 2 | 1 2 2 | 1 2 2 | 1 2 2 |
+| `stale-session` | answered; `new_session` while the stop hook waits | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 | 1 1 1 |
+| `held-settles` | HTTP 400; an earlier project extension holds both settles (2 s, 3 s) while a second prompt runs | - | - | - | 3 2 2 | 2 2 2 |
+
+In `held-settles`, the holding extension sorts before the generated one in
+`.pi/extensions`; pi loads that directory in directory order and before `-e`
+paths (installed loader, schema-derived).
+
+- **0.84.4 at `5e47d9ef`.** The generated extension judged the failed run's
+  settle, released after run 2's reply, by that reply, and continued the run.
+- **0.84.4 at `9496b4eb`.** Two runs were open when the first settle arrived,
+  so both settles were refused.
+- **1.3.0 and 1.8.0.** pi held the prompt, so there was no overlap.
+`turn.stop` was dispatched once per settle in every case and phase. In
+`control`, the continuation's `agent_start` arrived 0 to 10 ms after the
+first settle.
+
+What the observer showed, on every build unless named:
+
+- **A queued shell result follows the run's outcome.** In `queued-bash-*`,
+  pi appended the RPC `bash` result as a `bashExecution` message after the
+  run's last assistant message and before `agent_settled`, so the branch tip
+  at the settle was `bashExecution`. No `message_end` reported it, and
+  `agent_end` did not list it. The reviewed guard therefore restarted the
+  0.84.4 abort, which carries no flag, and the failed request on every build,
+  which settles with `aborted: false`.
+- **The run's own events carry the outcome.** `message_end` reported every
+  assistant message, including the `aborted` and `error` ones. `agent_start`
+  fired for each attempt: `rpc-retry-exhausted` had two.
+- **A tool abort ends differently by build.** It ended on an `error` assistant
+  message on 0.84.4 and 1.3.0, and on an `aborted` one on 1.8.0. 1.x flagged
+  it `aborted: true`.
+- **pi reported itself idle at every settle** (`isIdle()` true), before its
+  extension handlers had returned.
+- **0.84.4 acts at once while a stop hook waits.** A new prompt started its
+  run within 30 ms of the first settle. In `stale-error`, the reviewed guard
+  read that run's `stop` tip and restarted the earlier failed run. Navigation
+  and `new_session` also ran during the hook.
+- **1.3.0 and 1.8.0 wait.** They hold a prompt, including an extension
+  command, that arrives while `agent_settled` handlers run, and they also hold
+  a `sendMessage({triggerTurn: true})` made during them. Both run afterwards,
+  in arrival order: the new prompt's run began just after the hook resumed,
+  and the continuation followed that run. The installed `AgentSession` queues
+  both in `_deferredSettledActions` (schema-derived). `new_session` was not
+  held.
+- **A continuation posted after `new_session` replaced the session never ran**,
+  in any phase. When `new_session` ran during the first settle, stdout carried
+  no `agent_settled` row for it, so the probe waits on the observer.
+- Once the TUI is killed, node-pty's console-list helper can print
+  "AttachConsole failed". The record has already been written by then.
+
+Consequence (`packages/adapter-pi/src/settle.ts`, `shim.ts`):
+
+- **Judging the run.** The shim follows runs when a `turn.stop` hook declares
+  `turn.stop.prevent`.
+  - A run opens at the `agent_start` after a `before_agent_start`, or at an
+    `agent_start` when none is open. Another `agent_start` while one is open
+    is a retry of it and clears its outcome.
+  - Each assistant `message_end` sets the newest open run's outcome.
+  - `agent_settled` claims the oldest open run before any hook runs. The run
+    is incomplete when it is flagged `aborted` or its last assistant message
+    stopped on `aborted` or `error`. The branch is not read for this.
+  - A settle is unattributed when no run is open, or when more than one is:
+    the late and out-of-order deliveries of `late-settle`, `held-both` and
+    `held-settles` ("Settle delivery and held continuations"). So is every
+    settle after it until those runs have settled.
+- **Refusing.** For an incomplete or unattributed run, `validateEffect`
+  refuses `preventStop` as an HN401 before it can end the dispatch, so the
+  hooks after it still run and nothing is posted. A completed run's
+  `preventStop` still ends the dispatch.
+- **Posting.** After the hooks, the shim posts only if no run started, pi is
+  idle, the session id is unchanged, and the settled leaf is still on the
+  branch. A read that throws counts as a change.
+- **The residual, on 1.x.** A prompt or command sent during the hooks is
+  invisible when the shim posts. pi runs it first and the continuation after
+  it (`stale-prompt` and `stale-tree` on 1.3.0 and 1.8.0), even when that run
+  was cancelled or failed, and nothing can withdraw the continuation then
+  ("Settle delivery and held continuations"). So `turn.stop.prevent` is rated
+  `approximate` on `>=1 <2`. It is approximate on `>=0.84 <1` too, where a run
+  another extension starts cannot be told from a retry of a held stop's run
+  (`held-triggered`). On both lines, under the default minimum fidelity (`emulated`),
+  a hook that requires it fails the build with HN201, and one that declares it
+  optional finds it unavailable at runtime. `targets.pi.compatibility:
+  { minimum: "approximate" }` accepts the gap. TUI `/tree` calls
+  `navigateTree` directly rather than through `prompt()` (schema-derived), so
+  it is not held, and the branch check sees it.
+
+`turn.stop` is still dispatched for incomplete runs. Narrowing which runs it
+covers changes the semantic model, and is left to an ADR. Pi playback repeats
+the RPC cases on every lane, three at a time, with a 2.5 s watch.
+
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT`, `HKN_PI_BINARY`, and `HKN_PI_EXPECTED_VERSION`
+naming a scratch build:
+
+```sh
+node --experimental-strip-types .capture/pi/probe-abort-prevent.mjs --phase <phase> [--revision <rev>] [case...] [--scratch <dir>]
+```
+
+The probe refuses to run unless the extension's sources in the working tree
+equal `<rev>` (default `HEAD`). For an earlier phase, check out that
+revision's `packages/*/src` files (removing files it lacks), bundle, and pass
+`--revision`. A run of every case writes a redacted summary to
+`abort-prevent-evidence/<phase>-<rev>/<version>.json` and will not replace
+one. A run of named cases only prints its records.
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). The version check, the extension build
+and each case then run in a new subdirectory of their own there, which the
+probe leaves in place. Without it, each runs in a temporary directory that is
+removed afterwards. The probe also now sets every variable it gives pi
+(`HKN_CAPTURE_DIR`, `HKN_PI_PROBE`, `HKN_OBSERVE_FILE`, `HKN_HOLDS` and the
+`HOOKNOSTIC_PLAYBACK_*` settings) through `isolatedPiEnvironment`, which
+first removes every inherited spelling of each, where it used to spread the
+environment and set them after it. Both changes came after the runs above,
+which ran without the option and with the earlier environment. They were not
+repeated.
+
+## Settle delivery and held continuations (0.84.4, 1.3.0, 1.8.0, Windows, 2026-12-09)
+
+`probe-settle-delivery.mjs` drives plain pi in RPC mode against the loopback
+chat server, with no generated extension. It uses the same isolation as the
+other probes. The evidence is one redacted summary per build in
+`settle-delivery-evidence/<version>.json`.
+
+**Can a later extension tell which run a settle ends?** A holding extension
+loads before a later one. The later one logs what it is handed:
+`before_agent_start`, `agent_start`, each assistant `message_end`, and
+`agent_settled` with `isIdle()` and the branch tip.
+
+| Case | What happens | 0.84.4 | 1.3.0 and 1.8.0 |
+|---|---|---|---|
+| `late-settle` | The first settle is held 2 s; a second prompt is sent meanwhile | The second prompt ran at once, and its run's settle reached the later extension first (+76 ms). Run 1's followed after the release (+2049 ms) | pi held the prompt until the handlers returned, so the settles came in order |
+| `held-both` | The first settle is held 2 s and the second 3 s; a second prompt is sent meanwhile | Both runs' `before_agent_start`, `agent_start` and `message_end` came first. Then run 1's settle arrived, after run 2's reply (+2039 ms), and run 2's settle last. Both settles saw run 2's reply at the tip | In order |
+| `held-triggered` | A third extension, loaded first, continues the first run at once with `sendMessage({triggerTurn: true})`; the first settle is held 2 s | The continuation's `agent_start` came with no `before_agent_start`, exactly as a retry's does, and its settle arrived before the held one | In order; the continuation fired `before_agent_start` (`messageType: "custom"`) after run 1's settle |
+
+0.84.4 has no retry event for extensions; its `ExtensionEvent` types list none
+(schema-derived). So on 0.84.4 a later extension cannot always tell which run
+a settle ends:
+
+- **Overlapping prompts are detectable.** Each prompt fires its own
+  `before_agent_start`, so two runs are seen to be open when a settle arrives.
+- **A run another extension starts is not.** It looks like a retry of the run
+  whose settle is still held.
+
+`isIdle()` was true at every settle.
+**Can an extension drop a continuation that pi 1.x held behind another
+prompt?** The extension holds the first settle for 2 s and the probe sends a
+second prompt meanwhile. The extension then posts a hidden continuation
+(`sendMessage({triggerTurn: true})`), and when that run starts it either does
+nothing (`none`, and `none-fail`, where the second prompt's request fails),
+throws from the continuation's `before_agent_start` (`throw`), or calls
+`ctx.abort()` there (`abort-before`) or at the following `agent_start`
+(`abort-start`). A third prompt follows.
+
+| Case | 1.3.0 and 1.8.0 |
+|---|---|
+| `none` | The second prompt's run, then the continuation's, with a model request |
+| `none-fail` | The same: the continuation ran after the failed intervening run |
+| `throw` | pi reported an `extension_error` and ran the continuation anyway |
+| `abort-before`, `abort-start` | No model request for the continuation, but pi recorded an assistant message for it (`error` on 1.3.0, `aborted` on 1.8.0) and settled it `aborted: true`. The third prompt's request still carried the hidden continuation to the model |
+
+`before_agent_start` results carry only `message` and `systemPrompt`, and
+the runner catches a handler's throw (installed 1.3.0 and 1.8.0 types and
+`ExtensionRunner.emitBeforeAgentStart`, schema-derived). On 0.84.4 the
+second prompt ran at once and the continuation followed it. No
+`before_agent_start` fired for the continuation, so none of the modes could
+act.
+
+Consequence: once pi 1.x holds a continuation behind another prompt, no
+extension can withdraw it. Aborting it only replaces its run with an aborted
+one, and leaves its message in the model's context for the user's next turn.
+The shim therefore does not try, and `turn.stop.prevent` is rated
+`approximate` on `>=1 <2`. The 0.84 line holds nothing behind the stop hooks,
+but it cannot always say which run a stop ends. Overlapping prompts are
+detected, and their stops are refused as unattributed ("Prevention after an
+incomplete or stale run"). A run another extension starts looks like a retry,
+so `turn.stop.prevent` is `approximate` on `>=0.84 <1` too.
+
+Reproduce from the repository root after `pnpm run bundle`, with the
+scratch-build variables above:
+
+```sh
+node --experimental-strip-types .capture/pi/probe-settle-delivery.mjs [case...] [--scratch <dir>]
+```
+
+A run of every case writes `settle-delivery-evidence/<version>.json` and will
+not replace one. A run of named cases only prints.
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). The version check and each case then
+run in a new subdirectory of their own there, which the probe leaves in
+place. Without it, each runs in a temporary directory that is removed
+afterwards. The probe also now sets `HKN_LOG`, `HKN_MODE` and `HKN_HOLDS`
+through `isolatedPiEnvironment`, which first removes every inherited spelling
+of each, where it used to spread the environment and set them after it. Both
+changes came after the runs above, which ran without the option and with the
+earlier environment. They were not repeated.
+
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 
 All "verified by effect" claims below were observed as changes in model
