@@ -6,13 +6,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { deleteNames } from "../../scripts/environment-names.mjs";
+import { canonicalPath } from "../codex-model-request/runner.mjs";
+import { checkLaunch, isIsolatedMode, openCodeCase, openCodeEnvironment } from "./isolation.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
 const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
+// The modes this capture added for plugin routes (approval, prompt-context and
+// each route-* mode) run with scratch folders and a scrubbed environment
+// (isolation.mjs): the root is refused unless absolute and free of .., and every
+// folder is checked inside it by real location before any is created.
+const isolated = isIsolatedMode(effect);
+if (isolated) canonicalPath(root);
 await mkdir(root, { recursive: true });
+const project = join(root, "project");
+const caseFolders = isolated ? openCodeCase(root, project) : undefined;
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
 const diagnostics = createPlaybackDiagnostics(root, effect);
@@ -33,7 +43,6 @@ async function runCaptureProcess(phase, command, args, options) {
 // The native tool set can depend on the model id (a GPT-like id swaps edit/write
 // for apply_patch on v1), so a capture may ask for a different one.
 const modelId = process.env.HKN_MODEL_ID ?? "hooknostic-playback";
-const project = join(root, "project");
 diagnostics.start("prepare-project");
 // HKN_REMOTE_MCP_ERA=modern makes the remote peer a 2026-07-28 server (remote-mcp.mjs).
 const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp({ era: process.env.HKN_REMOTE_MCP_ERA ?? "legacy" }) : undefined;
@@ -290,10 +299,8 @@ await writeFile(
     },
   }),
 );
-const env = {
-  ...process.env,
-  HOME: root,
-  USERPROFILE: root,
+// The drive's own settings, which every mode's harness gets.
+const driveSettings = {
   PWD: project,
   HKN_NODE_BINARY: process.execPath,
   HKN_CAPTURE_DIR: join(root, "captured"),
@@ -307,10 +314,28 @@ const env = {
   HKN_MCP_GUARD: effect === "mcp-block" ? "block" : "allow",
   HKN_ROUTE_CONTROL: join(root, "route-control.json"),
   ...(remote ? { HKN_REMOTE_ORIGIN: remote.url, HKN_REMOTE_HEADER: "remote-expanded" } : {}),
+};
+// An isolated mode's values: its scratch folders, the drive's settings, and no
+// model catalog fetch or update check (.capture/network-egress). Every child it
+// starts must carry exactly these (checkLaunch, below).
+const caseValues = isolated ? { ...caseFolders, ...driveSettings, ...playbackQuiet.opencodeV2Env } : undefined;
+const env = isolated ? openCodeEnvironment(process.env, caseValues) : {
+  ...process.env,
+  HOME: root,
+  USERPROFILE: root,
+  ...driveSettings,
   XDG_DATA_HOME: join(root, "data"),
   XDG_CONFIG_HOME: join(root, "config"),
   XDG_CACHE_HOME: join(root, "cache"),
   XDG_STATE_HOME: join(root, "state"),
+};
+/**
+ * In an isolated mode, throws unless a child may start in `cwd` with
+ * `childEnv`: `added` names what that one launch sets beyond the case's values.
+ * The other modes start children as they always have.
+ */
+const launch = (cwd, childEnv, added = {}) => {
+  if (isolated) checkLaunch({ cwd, env: childEnv, root, values: caseValues, added });
 };
 if (registry) {
   await writeFile(join(root, ".npmrc"), `registry=${registry.baseUrl}/\n`);
@@ -319,13 +344,15 @@ if (registry) {
   env.npm_config_userconfig = join(root, ".npmrc");
   env.npm_config_cache = join(root, "npm-cache");
 }
-// Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
-deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
-// The drive's own settings, after the strip that removes the host's: no model
-// catalog fetch and no update check (.capture/network-egress). Every harness
-// process below inherits this env: `run` here, `serve --stdio` in lifecycle.mjs
-// and nested.mjs, and the TUI in notification-drive.mjs.
-Object.assign(env, playbackQuiet.opencodeV2Env);
+if (!isolated) {
+  // Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
+  deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
+  // The drive's own settings, after the strip that removes the host's: no model
+  // catalog fetch and no update check (.capture/network-egress). Every harness
+  // process below inherits this env: `run` here, `serve --stdio` in lifecycle.mjs
+  // and nested.mjs, and the TUI in notification-drive.mjs.
+  Object.assign(env, playbackQuiet.opencodeV2Env);
+}
 // Applied after the strip, which removes every OPENCODE* name: a host layer that
 // switches one projected server off (or leaves it on at its own address).
 if (twoServers) {
@@ -375,7 +402,17 @@ if (process.platform === "win32" && !process.env.HKN_OPENCODE_BINARY) {
   const native = await diagnostics.run("native-lookup", () => resolveNativeExecutable("opencode", env, project));
   if (native) executable = native;
   else {
-    const npmRoot = await runCaptureProcess("npm-root", "npm", ["root", "--global"], { cwd: project, env });
+    // An isolated mode's npm reads no user configuration (its home is scratch)
+    // and is told only where global packages live: the host's npm_config_prefix,
+    // or npm's Windows default under the host's APPDATA, which the scratch
+    // APPDATA would otherwise replace. A location, not a credential.
+    const hostPrefix =
+      Object.entries(process.env).find(([name]) => name.toLowerCase() === "npm_config_prefix")?.[1] ??
+      (process.env.APPDATA ? join(process.env.APPDATA, "npm") : undefined);
+    const prefix = isolated && hostPrefix ? { npm_config_prefix: hostPrefix } : {};
+    const npmEnv = { ...env, ...prefix };
+    launch(project, npmEnv, prefix);
+    const npmRoot = await runCaptureProcess("npm-root", "npm", ["root", "--global"], { cwd: project, env: npmEnv });
     executable = join(npmRoot.stdout.trim(), "@opencode/cli/bin/opencode.exe");
   }
 }
@@ -384,6 +421,7 @@ if (process.env.HOOKNOSTIC_PLAYBACK === "opencode-v2") {
   // here rather than as a misleading behavior assertion (issue #151).
   const { opencodeV2Harness } = await import("../../packages/adapter-opencode/src/index.ts");
   const expected = `opencode v${process.env.HOOKNOSTIC_PLAYBACK_VERSION ?? opencodeV2Harness.referenceVersion}`;
+  launch(project, env);
   const reported = (await runCaptureProcess("native-version", executable, ["--version"], { cwd: project, env })).stdout.trim();
   if (reported !== expected) throw new Error(`opencode-v2 playback binary mismatch: ${executable} reports "${reported}", expected "${expected}"; set HKN_OPENCODE_BINARY to the intended build`);
 }
@@ -431,7 +469,9 @@ if (effect === "notifications") {
 if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "approval" || effect === "prompt-context" || (route && !routeRun) || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
   const { driveLifecycle } = await import("./lifecycle.mjs");
   try {
-    await diagnostics.run("native-lifecycle", () => driveLifecycle({ executable, root, project, env, model, remote }));
+    await diagnostics.run("native-lifecycle", () =>
+      driveLifecycle({ executable, root, project, env, model, remote, ...(isolated ? { launch } : {}) }),
+    );
   } finally {
     clearInterval(snapshotTimer);
     snapshotRequests();
@@ -442,6 +482,7 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
   process.exit(0);
 }
 diagnostics.start("native-run", { command: executable, cwd: project });
+launch(project, env);
 const child = spawn(
   executable,
   ["run", "--standalone", ...(effect === "route-assert-run-manual" ? [] : ["--auto"]), "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."],

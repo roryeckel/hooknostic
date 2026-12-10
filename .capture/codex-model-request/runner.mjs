@@ -146,10 +146,12 @@ function insideCanonical(path, root) {
  * @param {Record<string, string | undefined>} env
  * @param {string} scratch
  * @param {Record<string, string>} expected what the runner set for this case ({@link isolatedHome})
+ * @param {readonly string[]} [names] the names that must resolve inside scratch: {@link ISOLATED_NAMES}
+ *   by default, or another harness's own list (.capture/opencode-v2/isolation.mjs)
  */
-export function assertIsolated(env, scratch, expected) {
+export function assertIsolated(env, scratch, expected, names = ISOLATED_NAMES) {
   if (expected === null || typeof expected !== "object") throw new Error("assertIsolated needs the case's expected values");
-  for (const name of ISOLATED_NAMES) {
+  for (const name of names) {
     if (typeof expected[name] !== "string") throw new Error(`the expected values name no ${name}`);
   }
   for (const [name, value] of Object.entries(REQUIRED_VALUES)) {
@@ -172,7 +174,7 @@ export function assertIsolated(env, scratch, expected) {
     }
     if (env[name] !== value) throw new Error(`${name}=${env[name]} is not this case's ${JSON.stringify(value)}`);
   }
-  for (const name of ISOLATED_NAMES) {
+  for (const name of names) {
     if (!insideCanonical(env[name], scratch)) {
       throw new Error(`${name}=${env[name]} is not inside the scratch folder ${scratch}`);
     }
@@ -185,12 +187,12 @@ export function assertIsolated(env, scratch, expected) {
  * A child with no working folder would inherit the runner's, which is the
  * checkout.
  *
- * @param {{ cwd?: string, env: Record<string, string | undefined>, scratch: string, expected: Record<string, string> }} launch
+ * @param {{ cwd?: string, env: Record<string, string | undefined>, scratch: string, expected: Record<string, string>, names?: readonly string[] }} launch
  */
-export function assertLaunch({ cwd, env, scratch, expected }) {
+export function assertLaunch({ cwd, env, scratch, expected, names }) {
   if (typeof cwd !== "string" || cwd === "") throw new Error("a child needs a working folder inside the scratch folder");
   if (!insideCanonical(cwd, scratch)) throw new Error(`working folder ${cwd} is not inside the scratch folder ${scratch}`);
-  assertIsolated(env, scratch, expected);
+  assertIsolated(env, scratch, expected, names);
 }
 
 /**

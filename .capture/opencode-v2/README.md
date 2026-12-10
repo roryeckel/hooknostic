@@ -1456,6 +1456,20 @@ drives ask the harness is unchanged:
   `tool-each-turn`, `slow`, `approval`). Its default replies are unchanged.
 - `lifecycle.mjs` gives the `approval` drive the `request-approval` playback
   effect. Every other drive's effects are unchanged.
+- The modes added for plugin routes (`approval`, `prompt-context` and every
+  `route-*` mode) now run with scratch folders and a scrubbed environment
+  (`isolation.mjs`, the approach of `.capture/codex-model-request/runner.mjs`):
+  a home with its own `AppData\Roaming` and `AppData\Local`, a temp folder,
+  an empty git global config, and OpenCode's XDG config, data, state and
+  cache folders beside the project, each checked inside the case's root by
+  real location before any is created. Credentials by name and shape,
+  credential selectors, an enclosing agent session's variables, the host's
+  `OPENCODE*`, `GIT_*`, `NODE_*`, `XDG_*`, proxy and `npm_*` variables are
+  removed in every spelling, and every child is checked against exactly the
+  case's values, with the project as its working folder, before it starts.
+  Their committed observations were recorded before this, with the drive's
+  earlier environment: `HOME`, `USERPROFILE` and the XDG folders redirected,
+  everything else inherited. The other modes are unchanged.
 - `promote-audits.mjs approval` and `prompt-context` write through
   `promote-files.mjs`: all of a promotion's files or none, under a lock, each
   by rename, never replacing another record. The files they promoted were

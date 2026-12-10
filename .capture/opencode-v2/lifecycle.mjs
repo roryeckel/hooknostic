@@ -12,15 +12,19 @@ export async function readEventRecords(path) {
     .map(JSON.parse);
 }
 
-export async function driveLifecycle({ executable, root, project, env, model, remote }) {
+// `launch`, when given (drive.mjs's isolated modes), checks the server's working
+// folder and environment before it starts, with what this file adds to it.
+export async function driveLifecycle({ executable, root, project, env, model, remote, launch }) {
   let server, done;
   let stdout = "",
     stderr = "";
+  const added = { OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "approval" ? "request-approval" : env.HKN_PROBE_EFFECT === "decline" ? "permission-deny,prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "decline-reply" ? "prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" };
   // Started again, with the same state, by a drive that restarts the server (#236).
   const start = () => {
+    launch?.(project, { ...env, ...added }, added);
     server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
       cwd: project,
-      env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "approval" ? "request-approval" : env.HKN_PROBE_EFFECT === "decline" ? "permission-deny,prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "decline-reply" ? "prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" },
+      env: { ...env, ...added },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
