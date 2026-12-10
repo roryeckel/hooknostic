@@ -598,3 +598,63 @@ describe("file-tools", () => {
     expect(readFileSync(join(earlier, "discovery.json"), "utf8")).toBe("an earlier run's\n");
   }, 90_000);
 });
+
+// .capture/claude-hook-surface/mcp.mjs, started as its README says
+// (HOOKNOSTIC_CLAUDE_BIN), with a stand-in claude that answers --version and
+// records every start: it imports, and reaches its first session launch (-p)
+// in a run folder of its own, writing only under HKN_PROBE_OUT.
+describe("claude-hook-surface mcp", () => {
+  it("imports and reaches its first session launch, a stand-in claude", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hooknostic-hook-surface-mcp-")));
+    temp.push(dir);
+    const log = join(dir, "starts.jsonl");
+    const script = join(dir, "stand-in.mjs");
+    writeFileSync(
+      script,
+      `import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
+if (args.includes("--version")) console.log("2.1.999 (Claude Code)");
+`,
+    );
+    const standIn = join(dir, process.platform === "win32" ? "claude.cmd" : "claude");
+    writeFileSync(
+      standIn,
+      process.platform === "win32"
+        ? batchFile(`@${batchWord(process.execPath)} ${batchWord(script)} %*`)
+        : `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(script)} "$@"\n`,
+    );
+    if (process.platform !== "win32") chmodSync(standIn, 0o755);
+    const runs = join(dir, "runs");
+    const out = join(dir, "out");
+    const checkout = join(repo, ".capture", "claude-hook-surface", "captured");
+    const before = existsSync(checkout) ? readdirSync(checkout, { recursive: true }).map(String).sort() : [];
+    const result = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", join(repo, ".capture", "claude-hook-surface", "mcp.mjs")],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 120_000,
+        env: { ...process.env, HOOKNOSTIC_CLAUDE_BIN: standIn, HKN_PROBE_OUT: out, HKN_PROBE_SCRATCH: runs },
+      },
+    );
+    const output = `${result.stdout}\n${result.stderr}`.slice(-3000);
+    const starts = existsSync(log)
+      ? readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : [];
+    expect(
+      starts.some((start) => start.args.includes("--version")),
+      output,
+    ).toBe(true);
+    const sessions = starts.filter((start) => start.args.includes("-p"));
+    expect(sessions.length, output).toBeGreaterThan(0);
+    for (const start of sessions) {
+      expect(relative(realLocation(runs), realLocation(start.cwd)).startsWith(".."), start.cwd).toBe(false);
+    }
+    expect(existsSync(checkout) ? readdirSync(checkout, { recursive: true }).map(String).sort() : []).toEqual(before);
+  }, 150_000);
+});
