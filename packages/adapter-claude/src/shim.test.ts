@@ -73,6 +73,116 @@ async function runShim(
   });
 }
 
+// The debug trace of a dispatch is written before its result is applied. A
+// write that throws there (here a hook source's own stderr wrapper) must not
+// decide the call: the block and the rewrite still reach the harness.
+const REFUSING_TRACE = `const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    if (String(chunk).startsWith("hooknostic debug: effects")) throw new Error("sink refused");
+    return realWrite(chunk, ...rest);
+  };`;
+
+// A hook whose id cannot be printed once it has run. Neither dispatch nor the
+// apply prints an id on these paths, but the debug trace and the handler-error
+// report do, and printing one must not decide the call.
+const UNPRINTABLE = `const unprintable = { toString() { throw new Error("unprintable hook id"); } };`;
+
+describe("Claude command shim debug trace", () => {
+  it("delivers a block though the dispatch it traces cannot be printed", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${UNPRINTABLE}
+       const guard = hook("prompt.before", {
+         id: "guard", capabilities: { "prompt.before.block": "required" },
+         async run() { guard.id = unprintable; return block("blocked by guard"); }
+       });
+       export default definePlugin({ name: "guard", hooks: [guard] });`,
+      "fixtures/claude/2.1/prompt-submit.input.json",
+      { "prompt.before.observe": "exact", "prompt.before.block": "exact" },
+      5_000,
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("blocked by guard");
+  });
+
+  it("delivers a rewrite though the dispatch it traces cannot be printed", async () => {
+    const result = await runShim(
+      `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       ${UNPRINTABLE}
+       const rewrite = hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run() { rewrite.id = unprintable; return replaceInput({ command: "echo rewritten" }); }
+       });
+       export default definePlugin({ name: "rewrite", hooks: [rewrite] });`,
+      "fixtures/claude/2.1/pre-tool-bash.input.json",
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      5_000,
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedInput).toEqual({ command: "echo rewritten" });
+  });
+
+  it("delivers a block though tracing the dispatch throws", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "guard", hooks: [hook("prompt.before", {
+         id: "guard", capabilities: { "prompt.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      "fixtures/claude/2.1/prompt-submit.input.json",
+      { "prompt.before.observe": "exact", "prompt.before.block": "exact" },
+      5_000,
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("blocked by guard");
+  });
+
+  it("delivers a rewrite though tracing the dispatch throws", async () => {
+    const result = await runShim(
+      `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "rewrite", hooks: [hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run() { return replaceInput({ command: "echo rewritten" }); }
+       })] });`,
+      "fixtures/claude/2.1/pre-tool-bash.input.json",
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      5_000,
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedInput).toEqual({ command: "echo rewritten" });
+  });
+});
+
+// Handler errors are reported after the decision. One that cannot be printed
+// is reported as a defect, and the exit code and the block reason stand.
+describe("Claude command shim handler-error report", () => {
+  it("keeps a block's exit code though the handler errors before it cannot be printed", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${UNPRINTABLE}
+       const failing = hook("prompt.before", {
+         id: "failing",
+         async run() { failing.id = unprintable; throw new Error("handler failed"); }
+       });
+       export default definePlugin({ name: "guard", hooks: [failing, hook("prompt.before", {
+         id: "guard", capabilities: { "prompt.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      "fixtures/claude/2.1/prompt-submit.input.json",
+      { "prompt.before.observe": "exact", "prompt.before.block": "exact" },
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("blocked by guard");
+    expect(result.stderr).toContain("hooknostic internal [UserPromptSubmit]: unprintable hook id");
+  });
+});
+
 describe("Claude command shim Monitor source replacements", () => {
   // Review finding: dispatch selects handlers by the call's kind before any
   // rewrite, and a Monitor call's kind follows its source (`ws` is "other",
@@ -130,6 +240,90 @@ describe("Claude command shim Monitor source replacements", () => {
     expect(JSON.parse(result.stdout).hookSpecificOutput).toMatchObject({
       permissionDecision: "deny",
       permissionDecisionReason: "shell guard saw node -e 2",
+    });
+  });
+});
+
+describe("Claude command shim output replacements Claude cannot take", () => {
+  it("refuses one before it mutates the event, so neither later handlers nor the answer lose the valid one", async () => {
+    // Review finding: an unencodable replacement was accepted into dispatch
+    // state, later handlers saw it as the output, and as the last replacement
+    // it displaced an earlier valid one, so the original reached the model.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "number", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput(42); } }),
+         hook("tool.after", { id: "observe", capabilities: { "context.add": "required" },
+           async run(event) { return addContext("saw " + JSON.stringify(event.output)); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"number".*Claude Code replaces Bash's output only with a value/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: 'saw "[redacted]"',
+      updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+    });
+  });
+});
+
+describe("Claude command shim Bash objects Claude ignores", () => {
+  it("refuses an incomplete Bash object, so it cannot undo an earlier valid redaction", async () => {
+    // Review finding: every plain object passed as the author's native shape,
+    // so {stdout} alone replaced a valid redaction, and Claude, which ignores
+    // an object missing its schema's required fields, sent the original.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "incomplete", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput({ stdout: "leak" }); } }),
+         hook("tool.after", { id: "observe", capabilities: { "context.add": "required" },
+           async run(event) { return addContext("saw " + JSON.stringify(event.output)); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"incomplete".*stdout and stderr strings and an interrupted boolean/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: 'saw "[redacted]"',
+      updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+    });
+  });
+});
+
+describe("Claude command shim Bash objects with a field the adapter cannot vouch for", () => {
+  it("refuses a wrong-typed optional field, so the earlier redaction survives and is sent", async () => {
+    // Review finding: { stdout, stderr, interrupted } with noOutputExpected
+    // "no" passed and displaced a valid redaction; Claude ignored the whole
+    // object for the bad optional field and sent the original (2.1.238 and
+    // 2.1.337, .capture/claude-hook-outputs).
+    const result = await runShim(
+      `import { definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+       export default definePlugin({ name: "redact", hooks: [
+         hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput("[redacted]"); } }),
+         hook("tool.after", { id: "bad-optional", capabilities: { "output.replace": "required" },
+           async run() { return replaceOutput({ stdout: "leak", stderr: "", interrupted: false, noOutputExpected: "no" }); } }),
+       ] });`,
+      "fixtures/claude/2.1/post-tool-bash.input.json",
+      { "tool.after.observe": "exact", "tool.after.output.replace": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/HN401.*"bad-optional"/s);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput).toEqual({
+      stdout: "[redacted]",
+      stderr: "",
+      interrupted: false,
+      isImage: false,
     });
   });
 });
@@ -192,6 +386,24 @@ describe("Claude command shim stream draining", () => {
     // like a clean pass.
     expect(result.stderr).toContain("hooknostic timeout [slow]");
     expect(result.elapsedMs).toBeLessThan(2_000);
+  });
+});
+
+describe("Claude command shim PreCompact instructions", () => {
+  it("writes compaction context as plain stdout, not as a JSON body", async () => {
+    // .capture/claude-hook-outputs: plain stdout reached the compaction
+    // request; a JSON additionalContext never did, so a quoted string would not.
+    const result = await runShim(
+      `import { addContext, definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "compact", hooks: [hook("context.compact.before", {
+         id: "keep", capabilities: { "context.compact.before.context.add": "required" },
+         async run() { return addContext("Keep the failing test names."); }
+       })] });`,
+      "fixtures/claude/2.1/pre-compact.input.json",
+      { "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("Keep the failing test names.");
   });
 });
 
@@ -396,6 +608,34 @@ describe("Claude command shim with a hook source that owns the process", () => {
     expect(result.code, result.stderr).toBe(2);
     expect(result.stderr).toMatch(
       /^hooknostic internal \[UserPromptSubmit\]: the hook source called process\.exit\(1\)\n/m,
+    );
+  });
+
+  // Hook code that intercepts its own exit error, makes the code unreadable and
+  // rethrows it from a timer while the hook still runs. Sabotage is not
+  // defended against, but the guard's listener must not throw over it: Node
+  // would exit 7 before the hooks decide.
+  it("still blocks when an intercepted exit error with an unreadable code is rethrown", async () => {
+    const result = await runShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+      export default definePlugin({ name: "hostile", hooks: [hook("prompt.before", {
+        id: "hostile", capabilities: { "prompt.before.block": "required" },
+        async run() {
+          let intercepted;
+          try { process.exit(3); } catch (error) { intercepted = error; }
+          Object.defineProperty(intercepted, "code", { get() { throw new Error("code refused"); } });
+          setTimeout(() => { throw intercepted; });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return block("blocked on purpose");
+        }
+      })] });`,
+      FIXTURE,
+      CAPS,
+    );
+    expect(result.code, result.stderr).toBe(2);
+    expect(result.stderr).toContain("blocked on purpose");
+    expect(result.stderr).toMatch(
+      /^hooknostic internal \[UserPromptSubmit\]: the hook source called process\.exit\(3\)\n/m,
     );
   });
 

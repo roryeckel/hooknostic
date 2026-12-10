@@ -60,8 +60,11 @@ const record = {
 
 appendFileSync(OUT, JSON.stringify(record) + "\n", "utf8");
 
-// A minimal stdio MCP server: answer `initialize` and `tools/list`, ignore the
-// rest. Nothing is written to stdout but JSON-RPC frames.
+// A minimal stdio MCP server: answer `initialize`, `ping` and `tools/list`.
+// Nothing is written to stdout but JSON-RPC frames. It is a legacy (MCP
+// 2025-11-25 or earlier) server: a request it does not serve,
+// `server/discover` included, gets JSON-RPC error -32601, so a client that
+// probes for MCP 2026-07-28 falls back to `initialize`.
 let buffer = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
@@ -87,7 +90,13 @@ process.stdin.on("data", (chunk) => {
           }
         : message.method === "tools/list"
           ? { tools: [] }
-          : {};
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\n");
+          : message.method === "ping"
+            ? {}
+            : undefined;
+    const answer =
+      result === undefined
+        ? { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } }
+        : { jsonrpc: "2.0", id: message.id, result };
+    process.stdout.write(JSON.stringify(answer) + "\n");
   }
 });

@@ -171,12 +171,28 @@ export function rangeCoversVersion(range: string, version: string): boolean {
   return semver.satisfies(version, range, { includePrerelease: true });
 }
 
+export interface CapabilityResolutionOptions {
+  /**
+   * What the adapter adds to the remediation of an HN203 for a requested
+   * range its capability data does not fully cover: why the data starts or
+   * ends where it does, and what a user changes. Called with the requested
+   * range; its text is appended after the generic remediation. An adapter that
+   * sets nothing, or returns nothing for a range, keeps that text unchanged.
+   */
+  rangeRemediation?: (requestedRange: string) => string | undefined;
+}
+
 export function resolveCapabilityMatrix(
   adapterId: string,
   profiles: readonly CapabilityProfile[],
   requestedRange: string,
+  options: CapabilityResolutionOptions = {},
 ): CapabilityResolutionResult {
   const diagnostics: Diagnostic[] = [];
+  const withRangeRemediation = (generic: string) => {
+    const extra = options.rangeRemediation?.(requestedRange);
+    return extra === undefined ? generic : `${generic} ${extra}`;
+  };
 
   if (!semver.validRange(requestedRange)) {
     diagnostics.push({
@@ -197,8 +213,9 @@ export function resolveCapabilityMatrix(
       severity: "error",
       target: adapterId,
       message: `requested version range "${requestedRange}" is outside the adapter's validated capability data (${profiles.map((p) => p.range).join(", ") || "none"}).`,
-      remediation:
+      remediation: withRangeRemediation(
         "narrow the target's version range to a validated range, or update the adapter's capability profiles.",
+      ),
     });
     return { profilesUsed: [], diagnostics };
   }
@@ -214,8 +231,9 @@ export function resolveCapabilityMatrix(
       severity: "error",
       target: adapterId,
       message: `requested version range "${requestedRange}" is not fully covered by the adapter's validated capability data (${profiles.map((p) => p.range).join(", ") || "none"}).`,
-      remediation:
+      remediation: withRangeRemediation(
         "add explicit lower and upper bounds that stay within validated profiles, or update the adapter's capability data.",
+      ),
     });
     return { profilesUsed: [...used], diagnostics };
   }
@@ -242,6 +260,11 @@ export function resolveCapabilityMatrix(
  * Least-capable guaranteed intersection: an id's level is the lowest level
  * across all intersecting profiles; missing entries are unsupported. Shared by
  * capabilities and event fields, which resolve by the same rule (ADR-0027).
+ *
+ * A profile's own `unsupported` entry stays in the result, as it does when one
+ * profile resolves alone, so the reason it states reaches `inspect` for a range
+ * spanning several profiles too. An id no intersecting profile states as
+ * unsupported is left out.
  */
 function leastCapableMatrix<Id extends CapabilityId | EventFieldId>(
   ids: readonly Id[],
@@ -250,15 +273,30 @@ function leastCapableMatrix<Id extends CapabilityId | EventFieldId>(
   const matrix: Partial<Record<Id, CapabilityEntry>> = {};
   for (const id of ids) {
     let entry: CapabilityEntry | undefined;
+    let stated = false;
     for (const profileMatrix of matrices) {
-      const candidate = profileMatrix[id] ?? { level: "unsupported" as const };
+      const own = profileMatrix[id];
+      const candidate = own ?? { level: "unsupported" as const };
       if (entry === undefined) {
         entry = candidate;
-      } else if (leastCapable(entry.level, candidate.level) === candidate.level) {
-        entry = candidate;
+        stated = own !== undefined;
+        continue;
       }
+      if (leastCapable(entry.level, candidate.level) !== candidate.level) continue;
+      // Between two unsupported entries, keep the one that says why, and a
+      // profile's own entry over an absent one.
+      if (
+        entry.level === "unsupported" &&
+        candidate.level === "unsupported" &&
+        candidate.rationale === undefined &&
+        (entry.rationale !== undefined || own === undefined)
+      ) {
+        continue;
+      }
+      entry = candidate;
+      stated = own !== undefined;
     }
-    if (entry && entry.level !== "unsupported") {
+    if (entry && (entry.level !== "unsupported" || stated)) {
       matrix[id] = entry;
     }
   }

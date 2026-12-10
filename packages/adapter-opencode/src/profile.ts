@@ -27,6 +27,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "@opencode-ai/plugin published Hooks type definitions (dist/index.d.ts)",
         },
         {
+          id: "opencode-client-1.18.25",
           version: "1.18.25",
           date: "2026-08-29",
           method: "live-probe",
@@ -48,7 +49,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           method: "captured",
           artifact: ".capture/opencode-permission",
           what:
-            "permission.ask plugin hook NEVER fires (upstream anomalyco/opencode #9229): " +
+            "permission.ask plugin hook NEVER fires (upstream anomalyco/opencode #7006, which #9229 duplicates): " +
             "observe arrives via the permission.asked bus event on the generic event " +
             "callback, and denial works via client.postSessionIdPermissionsPermissionId " +
             'response "reject" (API true, command not executed, turn halts). The 1.18 ' +
@@ -226,6 +227,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "macOS runner shell interpreter recapture: with SHELL naming bash, the bash tool ran bash and the tool.definition hook stated bash before the call, naming the platform darwin. No other macOS configuration was captured.",
         },
         {
+          id: "opencode-notice-1.18.18",
           version: "1.18.18",
           date: "2026-10-30",
           method: "live-probe",
@@ -233,14 +235,39 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           what: "Windows loopback session-start notice probe: client.tui.showToast and tui.publish(tui.toast.show) at session.created render on the TUI screen, local or attached to serve, and appear in no model request. Under opencode run they return true and nothing appears; under serve they are only tui.toast.show events. A toast sent during plugin init is lost under the TUI, and awaiting it inside init hung opencode run. promptAsync noReply is shown as a user message and reaches the model.",
         },
         {
+          id: "opencode-notice-1.19.5",
           version: "1.19.5",
           date: "2026-10-30",
           method: "live-probe",
           artifact: ".capture/opencode-notice",
           what: "The 1.18.18 session-start notice probe repeated on the latest 1.x with the same results: the TUI-only toast at session.created is shown and is invisible to the model, it is inert under run, appendPrompt text reaches the model with the next submission, and noReply reaches the model.",
         },
+        {
+          version: "1.18.18",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/harness-playback.test.ts",
+          what: "Windows loopback playback, isolated state: a tool.execute.before hook answered the shell call with replaceInput(null), built with onHookError block. Before the shim refused such a rewrite it assigned output.args = null, and the original command still ran, unreported: OpenCode ignored the reassigned args. Refused at dispatch as HN401, the call was blocked and the command did not run.",
+        },
+        {
+          version: "1.15.11",
+          date: "2026-12-08",
+          method: "type-derived",
+          artifact: ".capture/opencode-dispose",
+          what: "@opencode-ai/plugin dist/index.d.ts first declares Hooks.dispose?: () => Promise<void> at 1.15.11 (1.15.10 has none). The type does not establish whether or when a host calls it; that rests on the 1.18.33 live probe.",
+        },
+        {
+          version: "1.19.6",
+          date: "2026-12-08",
+          method: "type-derived",
+          artifact: ".capture/opencode-dispose",
+          what: "@opencode-ai/plugin dist/index.d.ts still declares Hooks.dispose?: () => Promise<void> at the latest 1.x, as at 1.18.18 and 1.18.33.",
+        },
       ],
-      notes: ["https://opencode.ai/docs/plugins (fetched 2026-08-20)"],
+      notes: [
+        "https://opencode.ai/docs/plugins (fetched 2026-08-20); that page now documents v2, and the v1 plugin docs are at https://opencode.ai/v1/docs/plugins/ (read 2026-12-08)",
+        'anomalyco/opencode#7006 (#9229 is its duplicate) was closed on 2026-10-01: upstream replaced permission.ask with permission.evaluate in v2 only, and "The 1.x permission.ask hook still doesn\'t fire" (.capture/opencode-permission/README.md)',
+      ],
     },
     // Optional event fields (ADR-0027). Tool callbacks carry callID; the
     // permission.asked bus event carries tool.callID. The turn fields rest on
@@ -276,6 +303,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         level: "approximate",
         rationale:
           "client.tui.showToast at session.created is user-only, but only under a TUI, local or attached to serve: it reached no model request, and under opencode run the call succeeds and nothing appears. The toast is transient and a newer toast replaces it. Best-effort: a silent no-op without a client or if the call fails (.capture/opencode-notice).",
+        evidence: [{ record: "opencode-notice-1.18.18" }, { record: "opencode-notice-1.19.5" }],
       },
 
       "session.end.observe": {
@@ -324,7 +352,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
       // No ask-from-hook mechanism → requestApproval unsupported.
       "tool.before.input.replace": {
         level: "exact",
-        rationale: "mutating output.args in tool.execute.before rewrites the tool input.",
+        rationale:
+          "mutating output.args in tool.execute.before rewrites the tool input. OpenCode ignores a reassigned output.args (1.18.18), so the replacement is written into it in place, and only a plain object replacing plain-object args can be: null, a string, a number or an array, or any replacement for args that are not a plain object, is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on with the last input accepted; under block it is blocked. A write that cannot complete (args that take no new keys, have a key that cannot be removed, or were replaced in output.args by a hook) is checked before anything changes and reported as an internal error, with the args left whole.",
       },
       // No model-visible context channel on tool events → context.add unsupported.
 
@@ -343,7 +372,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         rationale:
           "observed via the permission.asked bus event on the generic event callback -- NOT " +
           "via the documented permission.ask hook, which never fires on 1.18.x (captured live " +
-          "on 1.18.25, .capture/opencode-permission; upstream anomalyco/opencode #9229). The " +
+          "on 1.18.25, .capture/opencode-permission; upstream anomalyco/opencode #7006, closed " +
+          'for 1.x as "The 1.x permission.ask hook still doesn\'t fire"). The ' +
           "emulation covers the normalizing view only: a permission.ask registration in a " +
           "user plugin would also never fire.",
       },
@@ -355,7 +385,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           "the command does not run, the turn halts). Approximate because it is a round-trip " +
           "through the server API rather than an in-callback mutation, it is a silent no-op " +
           "without a client, and the documented output.status channel is unreachable on " +
-          "1.18.x (the permission.ask callback never fires; upstream anomalyco/opencode #9229).",
+          "1.18.x (the permission.ask callback never fires; upstream anomalyco/opencode #7006, " +
+          "where upstream replaced it only in v2, with permission.evaluate).",
       },
 
       "context.compact.before.observe": {
@@ -390,6 +421,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         level: "approximate",
         rationale:
           "no native stop-prevention channel; the reason is posted back into the session with client.session.promptAsync (no noReply), which makes the agent take another turn. Requires a session that outlives the event: under `opencode run` the process exits at session.idle before the posted turn can start, so prevention is inert there -- it works in an interactive session or against `opencode serve`. Also a silent no-op if the host supplies no client, if the bus event carries no session id, or if the post fails. Unlike Claude and Codex there is no stop_hook_active flag and no block cap, so a hook that always prevents will loop -- it must carry its own terminating condition.",
+        evidence: [{ record: "opencode-client-1.18.25" }],
       },
 
       "turn.stop.notify": {

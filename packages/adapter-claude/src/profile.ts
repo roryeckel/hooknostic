@@ -1,6 +1,13 @@
 import type { CapabilityProfile } from "@hooknostic/core";
 
 /**
+ * The first Claude Code build that runs this adapter's exec-form entries
+ * (`command` plus `args`): the version of the `.capture/claude-exec-form`
+ * record below. Earlier builds drop the `args`, so no generated hook runs.
+ */
+export const CLAUDE_EXEC_FORM_FLOOR = "2.1.139";
+
+/**
  * Claude Code capability data. Non-exact levels carry rationale; per-fixture
  * provenance (captured vs doc-derived cells) lives in
  * fixtures/claude/2.1/README.md. Version facts live in `source.validatedOn`,
@@ -8,10 +15,19 @@ import type { CapabilityProfile } from "@hooknostic/core";
  */
 export const claudeCapabilityProfiles: CapabilityProfile[] = [
   {
-    range: ">=2.0 <3",
+    // From the first build that runs this adapter's exec-form entries: the
+    // 2.1.139 record below. Below it no hook runs, so no capability holds.
+    range: ">=2.1.139 <3",
     source: {
       date: "2026-08-29",
       validatedOn: [
+        {
+          version: CLAUDE_EXEC_FORM_FLOOR,
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-exec-form",
+          what: 'Exec-form entries ({command: "node", args: [...]}, the form this adapter generates) ran on SessionStart, UserPromptSubmit and PreToolUse from project .claude/settings.json and from plugin hooks/hooks.json, with their args. On 2.1.138 and 2.1.100 the same entries never ran on either route: the args were dropped and node read the hook payload as a script ([stdin]:1 syntax error, a non-blocking hook failure), while a shell-form entry beside them ran. On 2.0.0 no exec-form entry ran while the shell form did, but its stream reported no hook error, and it has no --plugin-dir, so only the project route was tried. 2.1.200 and 2.1.238 ran them. The adapter\'s generated entries, args through ${CLAUDE_PROJECT_DIR} with the non-numeric timeoutSec in project settings and through ${CLAUDE_PLUGIN_ROOT} in a plugin, ran on SessionStart and PreToolUse on 2.1.139 and failed the same way on 2.1.138 (drive.mjs --generated, the runtime replaced by a probe). The CHANGELOG adds the args field in 2.1.139.',
+        },
         {
           version: "2.1.306",
           date: "2026-10-21",
@@ -62,6 +78,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "hook payload fixtures for every observable event, captured on Windows",
         },
         {
+          id: "claude-output-stop-2.1.250",
           version: "2.1.250",
           date: "2026-08-29",
           method: "live-probe",
@@ -180,6 +197,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "A -p run's first model request preceded a plugin stdio MCP server's connection: it listed WaitForMcpServers and the plugin's HTTP and SSE tools, and not the stdio tool. After a WaitForMcpServers call with no arguments the next request listed it, and the server had started with the projected root, working directory and data directory. The Claude playback lane passes on this build once its model makes that call.",
         },
         {
+          id: "claude-output-session-start-2.1.312",
           version: "2.1.312",
           date: "2026-10-29",
           method: "live-probe",
@@ -187,6 +205,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "SessionStart output over the loopback model: hookSpecificOutput.additionalContext reached the model's request for source startup, resume and compact; systemMessage reached no request, rendered under the input line of the interactive TUI at startup, and in headless -p streamed as a system informational notice only for source compact. The same held on 2.1.296 (2026-10-12).",
         },
         {
+          id: "claude-output-session-start-tui-2.1.238",
           version: "2.1.238",
           date: "2026-10-30",
           method: "live-probe",
@@ -292,6 +311,181 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
         },
         {
           version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "PostToolUse updatedToolOutput over the loopback model, by what the next model request carried: Bash took a replacement as {stdout, stderr, interrupted, isImage} or as its own tool_response with stdout changed, and kept the original for a bare string, {stdout} alone, a foreign object and updatedMCPToolOutput; Read took its own tool_response with file.content changed and kept the original for a string; the MCP fixture tool took a string, content blocks, updatedMCPToolOutput and an object, which reached the model JSON-encoded. No rejection was reported anywhere.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same updatedToolOutput probe on the reference build, with the same results except one: an object replacement for the MCP fixture tool failed the call, and the model read 'e.reduce is not a function' as an error result.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "PostToolUse payloads for the MCP fixture tool (post-tool-mcp: tool_response a content-block array) and Read (post-tool-read: tool_response {type text, file {filePath, content, numLines, startLine, totalLines}}), the shapes a replacement has to keep.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A manual /compact over the loopback model, headless (-p /compact on a resumed session) and in an interactive pty, by what the compaction request carried: a PreCompact hook's plain stdout on exit 0 appeared under Additional Instructions after the user's /compact text, JSON-shaped text included; a JSON hookSpecificOutput.additionalContext appeared nowhere. Stdout of 12,058 characters was cut at 10,000 and followed by a marker naming the hook's command. PostCompact fired.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same /compact probe on the reference build in an interactive pty, with the same placement of plain stdout and no trace of additionalContext. Headless -p /compact answered 'Not enough messages to compact.' after four exchanges, so the cap was not observed here.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A session.end hook built by the CLI, package-delivered with --plugin-dir (generated timeout 20 s), ended headless and by /exit in a pty: doing no work it finished 31 to 40 ms after its process started; 1 s of work finished; 3 s of work was cancelled, its last heartbeat 2.34 s after start, with SessionEnd hook ... failed: Hook cancelled. With CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=8000, and as a project-delivered settings-file hook, 3 s of work finished.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same SessionEnd budget probe on the reference build: no work finished 35 to 213 ms after start, 1 s of work finished, 3 s was cancelled (last heartbeat 2.45 to 2.57 s), and the variable and project delivery each let it finish.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: 'Headless manual /compact: PreCompact stdout that parses as a hook object, {"decision":"block","reason":...} with or without leading whitespace, blocked the compaction (Compaction blocked by PreCompact hook; no compaction request, no PostCompact). The adapter\'s encoding of the same text as context, with its plain-text prefix, compacted and reached Additional Instructions.',
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PreCompact decision probe in an interactive pty: the hook-object stdout, spaced or not, blocked the compaction; the adapter's prefixed encoding compacted, PostCompact fired and the text reached the compaction request.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "PostToolUse over the loopback model: a Bash replacement without isImage reached the model; one JSON answer carrying updatedToolOutput and a top-level decision block with a reason put the replacement in the tool result and the reason in the same request, for Bash and the MCP fixture tool; a text block without its text reached the model as given.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PostToolUse probe on the reference build: the same results, except that a text block without its text failed the call and the model read 'undefined is not an object (evaluating r.text.length)' as an error result.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "Headless manual /compact: a PreCompact hook that printed text on stdout and other text on stderr and exited 0 put the stdout in the compaction request and none of the stderr.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PreCompact stdout-and-stderr probe in an interactive pty: the stdout reached the compaction request, the stderr did not.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A Bash replacement {stdout, stderr} without interrupted left the original output in front of the model, as {stdout} alone did again.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same: a Bash replacement {stdout, stderr} without interrupted, and {stdout} alone, left the original output in front of the model.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "schema-derived",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The binary's Bash output schema: stdout and stderr required strings, interrupted a required boolean, isImage an optional boolean, every other field optional.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "schema-derived",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same Bash output schema in the reference build's binary: stdout, stderr and interrupted required, isImage and the rest optional.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A Bash replacement {stdout, stderr, interrupted} with noOutputExpected 'no' left the original in front of the model, as a wrong-typed optional field fails the whole object; with an extra field the schema does not name it reached the model, that field stripped.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same: a wrong-typed noOutputExpected left the original in front of the model, and a field the schema does not name was stripped and the replacement taken.",
+        },
+        {
+          version: "2.1.295",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: 'Native onFailure "block" over the loopback model, headless -p: a hook exiting 1 blocked the PreToolUse call (plugin hooks.json and project settings alike), the UserPromptSubmit prompt (no model request) and the PreCompact compaction, and denied the PermissionRequest; unset and "continue" let the call run.',
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: "The same onFailure probe with every failure mode on PreToolUse: a timeout, exit 1, invalid JSON and a missing executable each blocked the call, and the model got the hook's command followed by 'failed; blocking because onFailure is \"block\"' (or 'timed out'); a hook that succeeded let it run. Stop and SessionStart were unaffected; PostToolUse reported a blocking error after the tool had run.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: 'A handler carrying onFailure "block" on a build without the feature: it still loaded and its deny applied, the file\'s other entries ran, and a failing hook failed open; the same in plugin hooks.json and project settings.',
+        },
+        {
+          version: "2.1.294",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: "The onFailure tolerance probe on the last build before the feature: as 2.1.238, the key was ignored and the entry ran, in plugin hooks.json and project settings.",
+        },
+        {
+          version: "2.1.200",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/exec-form.json",
+          what: "The onFailure probe's entries in exec form (command plus args, as this adapter generates) ran on 2.1.200 and 2.1.238, as they do from 2.1.139 (the .capture/claude-exec-form record). The builds below the range it also tried ran none of them.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: 'Headless manual /compact with the generated PreCompact entry, built by the CLI under runtime.onHookError "block" so it carries onFailure "block": a hook adding context through context.compact.before compacted with compact_result success, Claude Code reported the hook completed successfully, the context reached the compaction request under Additional Instructions, and PostCompact fired. The same build with its runtime replaced by one exiting 1 blocked the compaction (failed; blocking because onFailure is "block"), and PostCompact did not fire.',
+        },
+        {
+          version: "2.1.337",
           date: "2026-12-09",
           method: "live-probe",
           artifact: ".capture/claude-auto-mode-rewrite",
@@ -343,17 +537,30 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
+      // ADR-0043 worked examples: what establishes a rating, here
+      // and on prompt.before.block and turn.stop.prevent below.
+      "session.start.context.add": {
+        level: "exact",
+        evidence: [{ record: "claude-output-session-start-2.1.312" }, { scenario: "session-start-context-add" }],
+      },
       "session.start.notify": {
         level: "approximate",
         rationale:
           "systemMessage on SessionStart is user-only: it reached no model request on any source, and the interactive TUI shows it for startup, clear, compact and resume. Headless -p streams it only for source compact, so a startup or resume notice is lost to a -p or SDK consumer. The TUI redraws earlier notices when a session is resumed (.capture/claude-output).",
+        evidence: [
+          { record: "claude-output-session-start-2.1.312" },
+          { record: "claude-output-session-start-tui-2.1.238" },
+        ],
       },
 
-      "session.end.observe": { level: "exact" },
+      "session.end.observe": {
+        level: "exact",
+        rationale:
+          "The event is observed exactly, within Claude Code's SessionEnd time budget: by default 1.5 s shared by every SessionEnd hook, which a settings-file hook's timeout raises for the session up to 60 s (project delivery) and a plugin's does not (package delivery), unless the user sets CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS. A package-delivered generated hook doing no work finished 31 to 213 ms after its process started; one doing 3 s of work was cancelled, its last heartbeat 2.3 to 2.6 s after it started (no 1.5 s cutoff was measured), its timeout of 20 s notwithstanding, and Claude Code reported Hook cancelled (2.1.238 and 2.1.337, headless and on /exit).",
+      },
 
       "prompt.before.observe": { level: "exact" },
-      "prompt.before.block": { level: "exact" },
+      "prompt.before.block": { level: "exact", evidence: [{ scenario: "prompt-before-block" }] },
       "prompt.before.context.add": { level: "exact" },
 
       // Claude Code exposes no per-model-request lifecycle point: no hook sits
@@ -379,12 +586,15 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.context.add": { level: "exact" },
 
       "tool.after.observe": { level: "exact" },
-      // No documented tool_response replacement channel on PostToolUse.
-      // (tool.after.output.replace intentionally absent → unsupported.)
+      "tool.after.output.replace": {
+        level: "approximate",
+        rationale:
+          "hookSpecificOutput.updatedToolOutput, for every tool across the supported range (the CHANGELOG extends it past MCP tools in 2.1.121, before the range starts), which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or text blocks carrying their text; the adapter JSON-encodes any other value (2.1.238 failed the call on a text block without its text). For a built-in tool an object passes through as the author's native shape, except for Bash, where the adapter passes only fields it checks against both captured builds' schemas (stdout and stderr strings, an interrupted boolean, optional isImage and noOutputExpected booleans) and refuses any other object: Claude ignores one missing a required field or carrying a wrong-typed optional one; a string lands only where the tool's shape is captured: for Bash an allowlisted result (the string as stdout, stderr empty, the original's interrupted flag, isImage false), so no other field of the original, such as structuredContent or a persisted output path, rides along; for a text Read the file content. A value the adapter cannot shape, such as a string for any other built-in tool, is refused before it applies (HN401 under onHookError), so later handlers and the answer keep the last replacement that can be sent. With none, the original output reaches the model, and onHookError block cannot make a redaction fail closed: tool.after has no portable block.",
+      },
       "tool.after.blockContinuation": {
         level: "approximate",
         rationale:
-          "PostToolUse cannot block (the tool already ran, exit 2 is not honored); the reason is surfaced to the model via stderr, which usually but not deterministically stops continuation.",
+          "PostToolUse cannot block (the tool already ran, exit 2 is not honored); the reason is surfaced to the model via stderr, which usually but not deterministically stops continuation. When an output replacement is also recorded, the reason goes instead as a top-level decision block beside updatedToolOutput, one JSON answer that carried both to the model on 2.1.238 and 2.1.337, so the replacement is not discarded.",
       },
       "tool.after.context.add": { level: "exact" },
 
@@ -405,18 +615,27 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
 
       "context.compact.before.observe": { level: "exact" },
       "context.compact.before.block": { level: "exact" },
-      // No context-injection channel at PreCompact → context.add unsupported.
+      "context.compact.before.context.add": {
+        level: "exact",
+        rationale:
+          'Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user\'s own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook\'s context joins into the one generated command\'s stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337), and whose excess could fail the compaction before it. The adapter cuts it there first, below the portable context budget, counting the line breaks between hooks and any prefix, and reports each hook that lost text as HN103 on stderr, which never reached the compaction request on either build. Under onHookError "block" the entry carries onFailure "block", and Claude Code still took this plain stdout as a successful reply: the context arrived and the compaction ran, while a failing process under the same entry blocked it (2.1.337).',
+      },
 
       "context.compact.after.observe": { level: "exact" },
 
       "agent.start.observe": { level: "exact" },
 
       "agent.stop.observe": { level: "exact" },
-      "agent.stop.prevent": { level: "exact" },
-      "agent.stop.notify": { level: "exact" },
+      // SubagentStop was driven on its own, with a forced subagent: a block
+      // gave two dispatches, and systemMessage the same user-only notice.
+      "agent.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
+      "agent.stop.notify": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
+      // Not the stop-prevent scenario: on Claude Code its drive accepts the two
+      // model requests its script produces without any prevention. The probe
+      // counts Stop dispatches against an exit-2 control.
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
       "turn.stop.notify": { level: "exact" },
     },
   },

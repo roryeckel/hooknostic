@@ -24,9 +24,20 @@ import { classifyClaudeTool, CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolma
 /**
  * Native events whose timeout the harness caps regardless of what we ask for.
  *
- * Claude: "SessionEnd hooks of any type share a 1.5-second budget. If your
- * settings set a longer per-hook timeout, Claude Code raises the budget to
- * match, up to 60 seconds." (hooks guide, Limitations.)
+ * Claude's SessionEnd hooks share a default budget of 1.5 seconds. The
+ * highest per-hook `timeout` in a settings file raises it for the session, up
+ * to 60 seconds: that is the cap below, and it holds for project delivery,
+ * whose hooks are settings-file hooks. "Timeouts set on plugin-provided hooks
+ * don't raise the budget" (hooks reference, SessionEnd), so a package-delivered
+ * SessionEnd hook runs under the default whatever `timeout` this emits, unless
+ * the user sets CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS. Captured on 2.1.238
+ * and 2.1.337 (.capture/claude-hook-outputs, session-end.mjs): with `timeout:
+ * 20` a plugin hook doing 3 s of work was cancelled, its last heartbeat 2.3 to
+ * 2.6 s after its process started (no 1.5 s cutoff was measured), and the same
+ * hook from a project's settings finished. The cap is not
+ * lowered for package delivery: it is soft (the variable lifts it), and the
+ * refusal `assertNativeTimeoutFits` would give fails every default-budget
+ * session.end hook; the session.end.observe rationale states the limit.
  */
 export const CLAUDE_NATIVE_TIMEOUT_CEILING_SECONDS: Record<string, number | undefined> = {
   SessionEnd: 60,
@@ -51,6 +62,37 @@ export const CLAUDE_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
   // Capability analysis rejects a hook on it first (HN202).
   "model.request.before": undefined,
 };
+
+/**
+ * Native events that get `onFailure: "block"` when `runtime.onHookError` is
+ * `"block"`: Claude Code then treats a hook process that cannot start, exits
+ * with a code other than 0 or 2, times out, or prints a malformed structured
+ * reply (output that "looks like a JSON object but is not valid JSON") as the
+ * event's block, which is what the dispatcher does for a failing handler.
+ * PreCompact context is plain stdout by design, not a structured reply, and
+ * succeeds on exit 0; apply.ts prefixes any that would open with `{` or `[`
+ * (.capture/claude-hook-outputs). With onFailure "block" on the entry, 2.1.337
+ * still reported it completed successfully and compacted with the context,
+ * while a process exiting 1 under the same entry blocked the compaction
+ * (.capture/claude-hook-outputs, section 2a). They
+ * are exactly the events whose `<event>.block` capability this target rates
+ * (a test holds the two together). Live-probed on 2.1.295 and 2.1.337
+ * (.capture/hook-on-failure): PreToolUse blocks the call, UserPromptSubmit the
+ * prompt, PreCompact the compaction, and PermissionRequest denies.
+ *
+ * Not elsewhere: Stop and SubagentStop ignore the field, SessionStart cannot
+ * block, and on PostToolUse a failure only reports a result the tool already
+ * produced. It is emitted whatever the target range: 2.1.238 and 2.1.294
+ * ignore the key and still run the entry, with the rest of the file applied
+ * (plugin hooks.json and project settings). 2.1.139 through 2.1.237 was not
+ * tried (ADR-0039).
+ */
+export const CLAUDE_ON_FAILURE_BLOCK_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "UserPromptSubmit",
+  "PermissionRequest",
+  "PreCompact",
+]);
 
 const RUNTIME_PATH = "runtime/hooknostic.mjs";
 
@@ -199,6 +241,9 @@ export function generateClaudeArtifacts(
                       : `\${CLAUDE_PROJECT_DIR}/${RUNTIME_PATH}`,
                   ],
                   timeout: claudeNativeTimeout(nativeEvent, reaching, options.runtime),
+                  ...(options.runtime.onHookError === "block" && CLAUDE_ON_FAILURE_BLOCK_EVENTS.has(nativeEvent)
+                    ? { onFailure: "block" }
+                    : {}),
                 },
               ],
             },

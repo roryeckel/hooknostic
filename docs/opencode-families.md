@@ -9,6 +9,49 @@ family. Supported ranges and exact capture baselines are generated in
 [Harness support](harness-support.md). V2's npm package is `@opencode/cli`;
 v1's is `opencode-ai`.
 
+OpenCode 2 is the current upstream release. The 1.x line still ships
+releases, but stays on 1.x: from 1.19.2 its update checks follow only
+`opencode-ai`'s latest version, so a 1.x install is never offered a 2.x
+build as a regular update, and moving to 2 is an explicit choice through
+`/update` or `opencode upgrade --major`
+([changelog](https://opencode.ai/changelog/v1.19.3)). From 1.19.6 the desktop
+app also offers the upgrade to 2.0, which installs only when the user chooses
+([release notes](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)).
+Upstream's migration guide says V1 plugin implementations do not run in V2
+([migration guide](https://opencode.ai/docs/migrate-v1), doc-derived). A v1
+target generates such plugins in two ways:
+
+- A configuration with hooks (an `entry`) compiles a hook plugin for every
+  target. It stops running, with every hook, when its user upgrades.
+- Components can be registered through a generated plugin too. Package
+  delivery always registers them that way (`hooknostic-agent-plugin.js`,
+  exported as `HooknosticComponents`), skills included. Project delivery
+  copies skills to `.agents/skills` as files, and generates
+  `.opencode/plugins/hooknostic-components.js` only for MCP servers or skill
+  invocation policies.
+
+A configuration with components only therefore compiles no hook plugin, but
+may still depend on a components plugin. Build a v2 target for users who
+upgrade. The same guide says existing skills and other `.opencode/` files
+should continue to work, and nothing here establishes the reverse direction.
+
+Each family's metadata declares which builds belong to it: every 1.x build is
+v1 and every 2.x build v2, validated or not. For each target a configuration
+resolves, `hooknostic doctor` uses that to report an installed build of the
+other family as such, with the range to target (`installedFamily` in
+`--json`), including a 2.x build older than any validated v2 build. When the
+installed build is outside that range too, it says to upgrade the build as
+well as retarget. For a v1 target on a 2.x build it adds the migration
+guide's statement, with its source, and names what it applies to in that
+configuration: the compiled hook plugin when there are hooks, and a plugin
+registering the target's components when the target receives components. For
+a v2 target on a 1.x build it reports only the mismatch. Without a
+configuration there is no target to retarget, and doctor gives no such
+advice. The v1
+plugin documentation moved to
+[opencode.ai/v1/docs/plugins](https://opencode.ai/v1/docs/plugins/);
+`opencode.ai/docs/plugins` now documents v2.
+
 One output targets one family. To produce both, configure two named targets
 with `adapter: "opencode"`, each using that family's supported range and a
 distinct output directory. A range spanning both families is rejected with
@@ -27,12 +70,21 @@ V2 currently verifies prompt observation/blocking, shell observation/blocking
 and rewriting, model-visible tool output replacement, ordinary/title/generation/
 compaction context injection, compaction lifecycle, ask-only permission denial,
 successful/failed/interrupted execution completion, skills, local stdio MCP
-and remote Streamable HTTP. Context
+and remote Streamable HTTP. Compaction is verified for compaction requested
+through the API (manual), last on 2.4.6, where it runs as an execution of its
+own; automatic compaction, which upstream runs in the background by default
+from 2.3.1, was not driven, so the `context.compact.*` ratings rest on the
+manual route and the automatic one is inconclusive. Context
 coverage and output conversion are explicitly approximate; inspect shows the
 details. The first server-created session can precede plugin setup; session-start
 observation is approximate for this reason. Permission evaluation lacks tool
 identity/input: use `raw` for its action/resources, or `tool.before` for tool
-guards. Only pending ask decisions are intercepted. Stop prevention and
+guards. Only pending ask decisions are intercepted. A `permission.request` block
+fails only that call, as a `tool.error`: the turn goes on, succeeds, and can
+still be prevented. A user's decline of the same prompt ends the turn as
+interrupted instead, and from 2.4.5 also stops the step's other tool calls,
+which then report neither `tool.after` nor `tool.error`
+([capture](../.capture/opencode-v2/README.md)). Stop prevention and
 notification are approximate: both are admitted with `session.synthetic` after a
 succeeded execution of a top-level session, prevention with `resume` and a
 notice without it, and both become user-role messages the model reads. A notice
@@ -184,7 +236,8 @@ opt-in `background` argument, a child still running when
 [Capture](../.capture/opencode-v2-audit/README.md). Legacy SSE
 remains unsupported. SSE receives no fallback
 GET after a failed POST in the captured baseline; from 2.4.0 a
-`server/discover` POST precedes the failed `initialize`, and still no GET
+`server/discover` POST precedes the failed `initialize`, and from 2.5.0 that
+pair is attempted twice under default protocol selection. Still no GET
 follows. Default MCP OAuth discovery, PKCE and refresh are verified against a
 local issuer through project and packed delivery. Provider OAuth and custom
 OAuth options remain unverified. Context
@@ -266,7 +319,25 @@ unaffected. A same-named entry the host left enabled is still replaced, which
 is the ADR-0015 default. [Capture](../.capture/opencode-disabled-mcp/README.md).
 
 Tool classification covers captured file read/write/edit/glob/grep, webfetch,
-websearch and subagent names; shell normalization includes `workdir`. Websearch
+websearch and subagent names; shell normalization includes `workdir`. OpenCode
+repairs some model calls to its built-in shell. From 2.2.5 a model call to
+`bash`, when no tool has that name, runs as the built-in `shell`; earlier
+builds refuse it unrun. In every configuration probed (Windows, 2.2.5 to
+2.4.6: project wiring, a packed hooks-only package, and a `kind: "shell"`
+matcher, with one other project plugin loaded) the repair ran before the
+generated hooks, which saw and guarded the call as `shell`. That was not
+established for every plugin ordering. A plugin that registers its own `bash`
+tool is not repaired: its calls run that tool, reach hooks as
+`kind: "other"`, and a `kind: "shell"` hook does not guard them. A shell
+call's `cwd` is renamed to `workdir` from 2.4.5, and dropped before that, when
+the command runs in the session directory. In the same configurations
+`tool.shell.cwd` named where the command ran, or was absent when that was the
+session directory. A shell command that runs in the
+background (the tool's `background` argument, or from 2.3.1 one that outlives
+its `timeout`, which earlier builds killed) reports its launch notice to
+`tool.after`; its output reaches the session later as a message no tool hook
+sees, and starts another execution, which reports its own `turn.stop`.
+[Capture](../.capture/opencode-v2/README.md). Websearch
 coverage is limited to admission. A subagent runs in a separate session. Up to
 2.2.7 it runs in the foreground by default, and `tool.after` carries its result.
 From 2.3.0 it always runs in the background, as it did on 2.0.17 and 2.2.6
@@ -276,7 +347,13 @@ child's result reaches the parent later as a user-role `<subagent>` message
 (`<background-result kind="subagent">` from 2.4.0) that no tool hook reports.
 In both cases the child's completion is reported as `agent.stop`, whose
 `lastMessage` carries the child's last text. Code Mode MCP
-calls emit both the outer `execute` and an inner native tool hook. Both remain
+calls emit both the outer `execute` and an inner native tool hook. From
+2.3.1 each inner call has a `correlation.toolCallId` of its own (up to 2.3.0
+all shared the outer call's), but a permission prompt an inner call raises
+still carries the outer `execute` call's id, so it joins to that call's
+`tool.before` and no inner one's. Do not infer the inner call from the
+prompt's `action` (the inner tool's name): nothing tells two concurrent calls
+of one tool apart. Both remain
 `kind: "other"` because reliable MCP identity normalization is not implemented;
 hooks matching `kind: "mcp"` do not cover those calls. Raw inputs and names
 remain available. Native and injected skill calls and a local MCP call have

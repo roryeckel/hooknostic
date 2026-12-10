@@ -7,17 +7,18 @@ import {
   describeDecodedEvent,
   describeHookResult,
   dispatch,
-  formatHandlerErrors,
   formatInternalError,
   guardCommandShim,
   isInstance,
   loadCommandPlugin,
+  writeHandlerErrors,
 } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCodex } from "./apply.js";
 import { CodexDecodeError, decodeCodex } from "./decode.js";
 import { codexFileCodec, codexShellCodec } from "./toolmap.js";
+import { validateCodexEffect } from "./validate.js";
 
 export interface CodexShimOptions {
   targetId?: string;
@@ -57,7 +58,6 @@ export async function runCodexCommandShim(source: CommandPluginSource, options: 
   const guard = guardCommandShim((error) =>
     formatInternalError(error, { ...(hook !== undefined ? { hook } : {}), stack: debugEnabled() }),
   );
-  let exitCode = 0;
   const stdout = claimProtocolStdout();
   const trace = debugTracer();
   try {
@@ -76,7 +76,7 @@ export async function runCodexCommandShim(source: CommandPluginSource, options: 
       ...(options.harnessVersion !== undefined ? { harnessVersion: options.harnessVersion } : {}),
     };
     const event = decodeCodex(nativeEvent, invocation);
-    trace?.(describeDecodedEvent(event));
+    trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "codex",
       harness: event.harness,
@@ -87,36 +87,31 @@ export async function runCodexCommandShim(source: CommandPluginSource, options: 
       ...(options.policy !== undefined ? { policy: options.policy } : {}),
       shellCodec: codexShellCodec,
       fileCodec: codexFileCodec,
+      validateEffect: validateCodexEffect,
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
-    trace?.(describeHookResult(result));
+    trace?.(() => describeHookResult(result));
     const native = await applyCodex(result, nativeEvent, invocation);
-    // The decision: a stray failure from here on keeps this code, so a block stays one.
-    exitCode = native.exitCode ?? 0;
-    guard.decide(exitCode);
+    // The decision, held by the guard alone: no failure from here on, stray or
+    // thrown, changes this code, so a block stays one.
+    guard.decide(native.exitCode ?? 0);
     if (native.body !== undefined) await stdout.writeReply(JSON.stringify(native.body));
     if (native.stderr !== undefined) await guard.write(native.stderr);
     // Handler failures go to stderr on the exit-0 path. Both harnesses capture
     // it, and it must not go in the JSON body: Codex's wire schemas are
     // additionalProperties:false, so an unknown field is a hard vendor error.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) {
-      // Separator guard: a native stderr payload (e.g. a block reason) need
-      // not end in a newline, and concatenating onto it would corrupt the
-      // machine-greppable "hooknostic HNxxx" prefix.
-      const separator = native.stderr !== undefined && !native.stderr.endsWith("\n") ? "\n" : "";
-      await guard.write(`${separator}${diagnostics}\n`);
-    }
+    await writeHandlerErrors(guard, result, native.stderr);
   } catch (error) {
-    if (isInstance(error, CodexDecodeError)) trace?.(`ignored payload: ${error.message}`);
+    if (isInstance(error, CodexDecodeError)) trace?.(() => `ignored payload: ${error.message}`);
     else {
       // A Hooknostic defect, not a hook's: the same line the in-process shims report.
       await guard.report(error);
     }
-    exitCode = 0; // fail-open
+    // Fail open: before the decision the guard leaves with 0, and after it
+    // the decision stands.
   }
   await stdout.release().catch(() => {});
-  guard.finish(exitCode);
+  guard.finish();
 }
 
 // The generated entry resolves `pluginRoot` with this; it imports only the

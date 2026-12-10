@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
@@ -33,7 +35,8 @@ async function runCaptureProcess(phase, command, args, options) {
 const modelId = process.env.HKN_MODEL_ID ?? "hooknostic-playback";
 const project = join(root, "project");
 diagnostics.start("prepare-project");
-const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp() : undefined;
+// HKN_REMOTE_MCP_ERA=modern makes the remote peer a 2026-07-28 server (remote-mcp.mjs).
+const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp({ era: process.env.HKN_REMOTE_MCP_ERA ?? "legacy" }) : undefined;
 const remoteServers = remote ? Object.fromEntries(["http"].map(type => [type, {
   type: type === "http" ? "streamable-http" : "sse",
   url: remote.url + "/" + ((effect === "project-remote" || effect === "project-oauth") ? "${HKN_REMOTE_PATH:-http}" : type),
@@ -60,6 +63,14 @@ const otherProbe = Buffer.from(
     .replace('new URL("./startup.json", import.meta.url)', 'new URL("./startup-other.json", import.meta.url)'),
 );
 const twoServers = effect === "project-components-host-disabled" || effect === "project-components-host-enabled";
+// README, "bash and cwd repair": a model call to `bash`, and a shell call with
+// `cwd`, through project wiring (`alias`), a `kind: "shell"` matcher
+// (`alias-match`) and a packed hooks-only package (`package-hooks-alias`);
+// `alias-plugin-bash` adds a plugin's own `bash` tool, which the repair leaves.
+const alias = ["alias", "alias-match", "package-hooks-alias", "alias-plugin-bash"].includes(effect);
+// README, "Shell timeouts and background commands".
+const shellBackground = effect === "shell-background";
+const hooksOnlyPackage = effect === "package-hooks" || effect === "package-hooks-alias";
 let packagePath, registry;
 diagnostics.complete("prepare-project");
 if (effect === "notifications") {
@@ -74,6 +85,8 @@ if (effect === "notifications") {
 }
 if (
   effect === "artifact" ||
+  alias ||
+  shellBackground ||
   effect === "results" ||
   effect.startsWith("subagent") ||
   effect === "tools" ||
@@ -81,6 +94,8 @@ if (
   effect === "lifecycle" ||
   effect.startsWith("provider-") ||
   effect.startsWith("sessions") ||
+  effect.startsWith("decline") ||
+  effect === "codemode-ask" ||
   effect === "stop" ||
   effect === "project-components" ||
   effect === "project-components-host-disabled" ||
@@ -150,10 +165,11 @@ if (
   await diagnostics.run("build-artifact", () => buildPlaybackArtifact(adapter, output, {
     delivery: target.delivery,
     ...(components ? { project: true, components, componentOptions: { mcpStartupTimeoutMs: { greeter: 10000 } } } : {}),
+    ...(effect === "alias-match" ? { shellMatch: true } : {}),
   }));
   if (effect.startsWith("mcp-")) await diagnostics.run("build-mcp-guard", async () => (await import("../opencode-v2-mcp/build-guard.mjs")).buildGuard(adapter, output));
   if (effect === "results") await diagnostics.run("build-results", async () => (await import("./build-results.mjs")).buildResults(adapter, output));
-  if (effect.startsWith("package") && effect !== "package-hooks") {
+  if (effect.startsWith("package") && !hooksOnlyPackage) {
     diagnostics.start("load-agent-plugin");
     const { loadAgentPlugin } = await import("../../packages/agent-plugin/src/index.ts");
     const source = await loadAgentPlugin({
@@ -215,7 +231,11 @@ if (
 diagnostics.start("prepare-native-config");
 // The patch probe updates a file that must already exist.
 if (effect === "tools-patch") await writeFile(join(project, "probe.txt"), "hooknostic-before-edit\n");
-if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) {
+if (alias) await mkdir(join(project, "working directory"), { recursive: true });
+// README, "Code Mode call ids and permission prompts": the MCP fixture and the
+// custom tool beside it, as the mcp- drives have them, with the calls logged.
+const codemode = effect === "codemode-ask";
+if (effect === "components" || effect === "tools" || effect.startsWith("mcp-") || codemode) {
   await mkdir(join(project, "working directory"), { recursive: true });
   for (const dir of [".agents/skills/native", "injected"]) {
     await mkdir(join(project, dir), { recursive: true });
@@ -228,15 +248,15 @@ if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) 
     new URL("../../packages/cli/test/mcp-fixture-server.mjs", import.meta.url),
     join(project, "server.mjs"),
   );
-  if (effect.startsWith("mcp-")) {
+  if (effect.startsWith("mcp-") || codemode) {
     const server = await readFile(join(project, "server.mjs"), "utf8");
     await writeFile(join(project, "server.mjs"), server
       .replace('import { createInterface }', 'import { appendFileSync } from "node:fs";\nimport { createInterface }')
       .replace('case "tools/call":', 'case "tools/call":\n      appendFileSync(process.env.HKN_MCP_CALLS, JSON.stringify(request) + "\\n");'));
   }
 }
-const model = effect.startsWith("sessions") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent")
-  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
+const model = effect.startsWith("sessions") || effect.startsWith("decline") || effect === "stop" || effect === "nested" ? await (await import("./session-model.mjs")).startSessionModel() : effect === "tools" || effect === "tools-patch" || effect.startsWith("mcp-") || remote || effect.startsWith("results") || effect.startsWith("subagent") || alias || codemode || shellBackground
+  ? await (await import("./tool-model.mjs")).startToolModel(project, effect.startsWith("mcp-"), remote ? effect : false, alias ? "alias" : codemode ? "codemode" : shellBackground ? "shell-background" : effect.startsWith("subagent") ? effect : effect === "tools-patch" ? "patch" : effect.startsWith("results"), join(root, "captured"))
   : await startModelPlayback(effect === "provider-anthropic" ? "anthropic-messages" : effect === "provider-responses" ? "openai-responses" : "openai-chat", effect === "fail" ? "fail" : "rewrite", effect === "lifecycle" || effect.startsWith("provider-") ? [
       { kind: "tool", disposition: "rewrite" },
       { kind: "text", text: "## Objective\n- Exercise offline hooks.\n## Requirements\n- Use the loopback model.\n## Decisions\n- Keep the probe isolated.\n## Work State\n### Completed\n- Ran the shell probe.\n### Active\n- None.\n### Blocked\n- None.\n## Next Move\n1. Finish the probe.\n## Relevant Files\n- hooknostic-tool.txt\n## Important Context\n- hooknostic-valid-compaction-summary" },
@@ -285,9 +305,8 @@ if (registry) {
   env.npm_config_userconfig = join(root, ".npmrc");
   env.npm_config_cache = join(root, "npm-cache");
 }
-for (const name of Object.keys(env)) {
-  if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/.test(name) && name !== "HKN_PLAYBACK_KEY") delete env[name];
-}
+// Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
+deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
 // The drive's own settings, after the strip that removes the host's: no model
 // catalog fetch and no update check (.capture/network-egress). Every harness
 // process below inherits this env: `run` here, `serve --stdio` in lifecycle.mjs
@@ -371,7 +390,7 @@ if (effect === "notifications") {
   if (model.requests.length) throw new Error("Notification probe made a model request");
   process.exit(0);
 }
-if (effect === "lifecycle" || effect.startsWith("sessions") || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
+if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
   const { driveLifecycle } = await import("./lifecycle.mjs");
   try {
     await diagnostics.run("native-lifecycle", () => driveLifecycle({ executable, root, project, env, model, remote }));
@@ -447,6 +466,17 @@ try {
       rewritten: await readFile(join(project, "hooknostic-rewritten.txt"), "utf8").catch(() => null),
       contextRequests: model.requests.filter((r) => JSON.stringify(r).includes("hooknostic-v2-context-marker")).length,
       replacedOutput: model.requests.some((r) => JSON.stringify(r).includes("hooknostic-v2-replaced-output")),
+      ...(shellBackground ? {
+        timeoutFinished: await readFile(join(project, "timeout-finished.txt"), "utf8").catch(() => null),
+        backgroundFinished: await readFile(join(project, "background-finished.txt"), "utf8").catch(() => null),
+      } : {}),
+      ...(alias ? {
+        blockedRan: await readFile(join(project, "hooknostic-blocked.txt"), "utf8").then(() => true, () => false),
+        cwdProbe: {
+          project: await readFile(join(project, "cwd-probe.txt"), "utf8").catch(() => null),
+          workingDirectory: await readFile(join(project, "working directory", "cwd-probe.txt"), "utf8").catch(() => null),
+        },
+      } : {}),
     }),
   );
   diagnostics.complete("write-results");

@@ -23,6 +23,8 @@ const CASES = [
   "pre-tool-monitor-ws",
   "pre-tool-mcp",
   "post-tool-bash",
+  "post-tool-mcp",
+  "post-tool-read",
   "post-tool-failure",
   "permission-request",
   "permission-request-mcp",

@@ -1,13 +1,14 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { dispatch, isInstance, reportHandlerErrors, reportInternalError } from "@hooknostic/runtime";
 import type { HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
-import { hookAppliesToTarget } from "@hooknostic/sdk";
+import { copyJsonValue, hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { type PiApplication, planPiApplication } from "./apply.js";
 import type { PiEnrichment, PiNativeEvent } from "./decode.js";
 import { decodePi, PiDecodeError } from "./decode.js";
+import { PiRunTracker, type PiSettledRun } from "./settle.js";
 import { PI_MCP_PREFIX, piFileCodec, piShellCodec } from "./toolmap.js";
 import { isPlainRecord, validatePiEffect } from "./validate.js";
 
@@ -51,6 +52,19 @@ function registeredToolSource(pi: PiExtensionApi, name: string): unknown {
   return isPlainRecord(registered) ? registered["sourceInfo"] : undefined;
 }
 
+/**
+ * The settled session's branch, from ctx.sessionManager.getBranch(), or
+ * undefined when ctx cannot give it: ctx is the host's live object and may be
+ * stale (.capture/pi/README.md), so it is read here, never cached.
+ */
+function settledBranch(ctx: unknown): unknown {
+  try {
+    return (ctx as { sessionManager?: { getBranch?: () => unknown } } | undefined)?.sessionManager?.getBranch?.();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The subscription set returned by `createHooknosticExtension`. */
 export interface HooknosticExtension {
   (pi: PiExtensionApi): void;
@@ -70,8 +84,10 @@ function isMutablePlainRecord(value: unknown): value is Record<string, unknown> 
  * Build the pi event subscriptions for a portable plugin. pi imports the
  * extension module in-process and calls the default factory with the
  * ExtensionAPI; every handler invocation decodes and dispatches independently
- * (ADR-0002) and nothing is cached across invocations, respecting pi's
+ * (ADR-0002) and no ctx is cached across invocations, respecting pi's
  * stale-ctx discipline (captured: a captured ctx used after a reload errors).
+ * The one thing kept between pi events is the run tracker (settle.ts), which
+ * decides how a stop prevention lowers and is never shown to a hook.
  */
 export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOptions): HooknosticExtension {
   const targetId = options.targetId ?? "pi";
@@ -89,6 +105,12 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       hookAppliesToTarget(h, targetId) &&
       h.fields?.some((field) => field === "turn.stop.lastMessage" || field === "turn.stop.correlation.turnId"),
   );
+  // Only a hook that declares turn.stop.prevent can have its stop lowered to a
+  // continuation, so only then does the shim follow pi's runs.
+  const mayPreventStop = plugin.hooks.some(
+    (h) =>
+      h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.capabilities["turn.stop.prevent"] !== undefined,
+  );
 
   /**
    * One dispatch: decode → dispatch → plan. Returns the native handler
@@ -98,6 +120,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
   const run = async (
     native: PiNativeEvent,
     enrichment: PiEnrichment,
+    settledRun: PiSettledRun | undefined,
   ): Promise<{ result: unknown; application: PiApplication }> => {
     let event;
     try {
@@ -125,6 +148,17 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         if (effect.kind === "replaceInput" && !isMutablePlainRecord(native.event["input"])) {
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
         }
+        // Refused here, before preventStop becomes terminal, so the hooks
+        // after it still run on a run that did not complete, or on a stop with
+        // no run of its own to judge; a continuation would restart a run or
+        // continue a newer one (.capture/pi/README.md). The refusal is an
+        // HN401, as for the rewrite above.
+        if (effect.kind === "preventStop" && settledRun?.outcome === "incomplete") {
+          return "the run did not complete (it was aborted or failed), and continuing would restart it";
+        }
+        if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
+          return "the shim cannot tell which run this stop ends (pi 0.84 delivers stops late and out of order behind a slower extension), so continuing could restart a run that did not complete";
+        }
         return validatePiEffect(effect);
       },
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
@@ -133,8 +167,7 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
 
     // In-process: no stdout of our own, and a stray write corrupts the TUI's
     // alternate screen mid-turn. console.error is the one channel that does not.
-    const diagnostics = formatHandlerErrors(dispatchResult);
-    if (diagnostics !== undefined) console.error(diagnostics);
+    reportHandlerErrors(dispatchResult);
 
     const piEvent = native.event as Record<string, unknown>;
 
@@ -156,7 +189,10 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
       if (!isMutablePlainRecord(existing) || !isPlainRecord(replacement)) {
         throw new Error("pi input replacement escaped dispatch validation");
       }
-      const replacementSnapshot = { ...replacement };
+      // A deep copy that keeps every value as the hook wrote it (-0, null
+      // prototypes): dispatch's copy is frozen all the way down, and pi may
+      // write into the live JavaScript arguments it runs.
+      const replacementSnapshot = copyJsonValue(replacement, { freeze: false }) as Record<string, unknown>;
       for (const key of Reflect.ownKeys(existing)) {
         delete existing[key as keyof typeof existing];
       }
@@ -199,10 +235,11 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
   const runFailingOpen = async (
     name: string,
     prepare: () => { native: PiNativeEvent; enrichment: PiEnrichment },
+    settledRun?: PiSettledRun,
   ): Promise<{ result: unknown; application: PiApplication }> => {
     try {
       const { native, enrichment } = prepare();
-      return await run(native, enrichment);
+      return await run(native, enrichment, settledRun);
     } catch (error) {
       reportInternalError(error, name);
       return { result: undefined, application: {} };
@@ -210,46 +247,68 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
   };
 
   return (pi: PiExtensionApi) => {
+    const runs = new PiRunTracker();
+    /** A tracker update, failing open: it reads the host's live event. */
+    const tracking =
+      (update: (event: unknown) => void): PiHandler =>
+      (event) => {
+        try {
+          update(event);
+        } catch (error) {
+          reportInternalError(error, "run tracking");
+        }
+        return undefined;
+      };
+
     const handler =
       (name: string): PiHandler =>
       async (event, ctx) => {
-        const { result, application } = await runFailingOpen(name, () => {
-          const ctxCwd = (ctx as { cwd?: unknown } | undefined)?.cwd;
-          const ctxMode = (ctx as { mode?: unknown } | undefined)?.mode;
-          const eventCwd = (event as { cwd?: unknown }).cwd;
-          const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
-          const native: PiNativeEvent = {
-            event: event as Record<string, unknown>,
-            ctx: { cwd, ...(typeof ctxMode === "string" ? { mode: ctxMode } : {}) },
-          };
-          const enrichment: PiEnrichment = {};
-          if (name === "agent_settled" && readsTurnFields) {
-            try {
-              const manager = (ctx as { sessionManager?: { getBranch?: () => unknown } } | undefined)?.sessionManager;
-              const branch = manager?.getBranch?.();
-              if (branch !== undefined) enrichment.branch = branch;
-            } catch {
+        // Judged as the settle arrives, before any hook runs or awaits.
+        let settledRun: PiSettledRun | undefined;
+        if (name === "agent_settled" && mayPreventStop) {
+          try {
+            settledRun = runs.settled(event, ctx);
+          } catch (error) {
+            reportInternalError(error, name);
+          }
+        }
+        const { result, application } = await runFailingOpen(
+          name,
+          () => {
+            const ctxCwd = (ctx as { cwd?: unknown } | undefined)?.cwd;
+            const ctxMode = (ctx as { mode?: unknown } | undefined)?.mode;
+            const eventCwd = (event as { cwd?: unknown }).cwd;
+            const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
+            const native: PiNativeEvent = {
+              event: event as Record<string, unknown>,
+              ctx: { cwd, ...(typeof ctxMode === "string" ? { mode: ctxMode } : {}) },
+            };
+            const enrichment: PiEnrichment = {};
+            if (name === "agent_settled" && readsTurnFields) {
               // An unavailable native read leaves optional fields absent; the hook still runs.
+              const branch = settledBranch(ctx);
+              if (branch !== undefined) enrichment.branch = branch;
             }
-          }
-          // Whose `details` an MCP-named result carries: pi's MCP extension, or
-          // another extension under the same kind of name (.capture/pi-mcp).
-          const toolName = (event as { toolName?: unknown }).toolName;
-          if (
-            name === "tool_result" &&
-            options.nativeMcp !== false &&
-            typeof toolName === "string" &&
-            toolName.startsWith(PI_MCP_PREFIX)
-          ) {
-            try {
-              const source = registeredToolSource(pi, toolName);
-              if (source !== undefined) enrichment.toolSource = source;
-            } catch {
-              // An unavailable native read leaves the split absent; the hook still runs.
+            // Whose `details` an MCP-named result carries: pi's MCP extension, or
+            // another extension under the same kind of name (.capture/pi-mcp).
+            const toolName = (event as { toolName?: unknown }).toolName;
+            if (
+              name === "tool_result" &&
+              options.nativeMcp !== false &&
+              typeof toolName === "string" &&
+              toolName.startsWith(PI_MCP_PREFIX)
+            ) {
+              try {
+                const source = registeredToolSource(pi, toolName);
+                if (source !== undefined) enrichment.toolSource = source;
+              } catch {
+                // An unavailable native read leaves the split absent; the hook still runs.
+              }
             }
-          }
-          return { native, enrichment };
-        });
+            return { native, enrichment };
+          },
+          settledRun,
+        );
 
         // Warning, not info: Pi's own status line replaced an info notice after
         // reload, resume and fork (.capture/pi/README.md). Print mode has no UI
@@ -269,7 +328,20 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         // preventStop posts back into the session after the settled run.
         // Verified by effect (.capture/pi): sendMessage({triggerTurn: true})
         // starts another turn. A missing sendMessage is a silent no-op.
-        if (name === "agent_settled" && application.sendMessage !== undefined) {
+        // Only after a run that completed: after one that did not, that turn
+        // would restart work the user cancelled or a request that failed, as
+        // it did by effect on 0.84.4, 1.3.0 and 1.8.0 (.capture/pi/README.md).
+        // Dispatch already refused preventStop for such a run (validateEffect
+        // above), so no sendMessage is planned for it.
+        // And only while pi still holds that run: the hooks awaited, and pi
+        // had already marked it idle, so a newer run, session or branch would
+        // otherwise get a stale continuation (settle.ts, stillCurrent).
+        if (
+          name === "agent_settled" &&
+          application.sendMessage !== undefined &&
+          settledRun?.outcome === "completed" &&
+          runs.stillCurrent(settledRun, ctx)
+        ) {
           for (const message of application.sendMessage) {
             try {
               pi.sendMessage?.(
@@ -288,6 +360,21 @@ export function createHooknosticExtension(plugin: PluginSpec, options: PiShimOpt
         return result;
       };
 
+    // Run tracking first, so a run is known before any hook of this extension sees its events.
+    if (events.has("turn.stop") && mayPreventStop) {
+      pi.on?.(
+        "before_agent_start",
+        tracking(() => runs.runRequested()),
+      );
+      pi.on?.(
+        "agent_start",
+        tracking(() => runs.runStarted()),
+      );
+      pi.on?.(
+        "message_end",
+        tracking((event) => runs.messageEnded(event)),
+      );
+    }
     if (events.has("session.start")) pi.on?.("session_start", handler("session_start"));
     if (events.has("session.end")) pi.on?.("session_shutdown", handler("session_shutdown"));
     if (events.has("prompt.before")) pi.on?.("before_agent_start", handler("before_agent_start"));

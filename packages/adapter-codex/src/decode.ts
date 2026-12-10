@@ -52,6 +52,10 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
     },
     session: {
       ...(typeof payload.session_id === "string" ? { id: payload.session_id } : {}),
+      // As reported. From 0.166.0 a tool event's `cwd` is the call's working
+      // directory, not the session's (.capture/codex-tool-cwd). Only 0.175.0's
+      // intercepted apply_patch also states the session's (`workspace_cwd`),
+      // and its paths resolve against `cwd`. Open decision, kept in `raw`.
       cwd: payload.cwd,
     },
     correlation: {
@@ -118,6 +122,19 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
         event: "turn.stop",
         ...(typeof payload.last_assistant_message === "string" ? { lastMessage: payload.last_assistant_message } : {}),
       };
+    // Before each observed sampling or auto-compaction request attempt
+    // (`kind`; memory-consolidation requests run no project or plugin hooks);
+    // the payload's request_id, attempt_number and model stay in raw
+    // (fixtures/codex/0.171).
+    case "PreModelRequest":
+      return { ...base, event: "model.request.before" };
+    // The outcome of a request attempt (status, error, token_usage,
+    // response_id). No portable event names a model response, so it is
+    // declined rather than mapped onto one it would only approximate.
+    case "PostModelRequest":
+      throw new CodexDecodeError(
+        "PostModelRequest is declined: it reports a model request's outcome, and no portable event names a model response",
+      );
     default:
       throw new CodexDecodeError(`unmapped native event "${nativeName}"`);
   }

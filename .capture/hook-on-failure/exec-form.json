@@ -1,0 +1,124 @@
+[
+  {
+    "harness": "claude",
+    "version": "2.0.0",
+    "case": "tol-deny-block@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "deny:block"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.0.0",
+    "case": "tol-deny-unset@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "deny:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.0.0",
+    "case": "tol-exit1-block@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.0.77",
+    "case": "tol-deny-unset@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "deny:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 5,
+    "hookRuns": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.0",
+    "case": "tol-deny-unset@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "deny:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 5,
+    "hookRuns": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.100",
+    "case": "tol-deny-unset@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "deny:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.200",
+    "case": "tol-deny-unset@project",
+    "commandForm": "exec",
+    "hooks": {
+      "PreToolUse": [
+        "deny:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:deny"
+    ]
+  }
+]

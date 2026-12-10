@@ -190,3 +190,21 @@ for a load failure at the top level:
   `dispatchEvents()` and the exported `runCli`, which install nothing; and a
   load that never settles while a handle it leaked keeps the loop alive,
   which still hangs (design A10.3).
+
+## Amendments — 2026-12-09
+
+**A stand-in for the native payload.** An adapter whose effect validator or
+`apply()` reads the native payload can implement the optional
+`RuntimeAdapter.nativeStandIn(event)`.
+
+- **When it is used.** For an event without a payload (`raw` null or
+  undefined), dispatch calls it once, on a copy of the event taken before any
+  hook runs.
+- **Adapter-only.** The snapshot takes `raw`'s place for that adapter's
+  `validateEffect` and `apply()` and nothing else. Hooks still see the event's
+  own `raw`, and no decoder reads the snapshot.
+- **Otherwise unchanged.** An event that carries `raw`, or a target whose
+  adapter lacks the method, passes `raw` through unchanged.
+- **Claude.** Its stand-in holds `tool_name`, `tool_input` and, on
+  `tool.after`, `tool_response`. Its output-replacement checks therefore read
+  the original output, whatever earlier hooks replaced.

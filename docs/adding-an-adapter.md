@@ -30,6 +30,12 @@ Capture techniques that worked: stdin-teeing command hooks
 (`.capture/claude`, `.capture/codex`), embedded JSON Schemas extracted from
 vendor binaries, and published plugin type definitions (`@opencode-ai/plugin`).
 
+The new harness's drive scripts and tees follow the conventions every capture
+runner shares (`.capture/README.md`). `--scratch <dir>` names the folder the
+harness runs in. `HKN_CAPTURE_DIR` names the folder a tee writes its records
+to. A runner that owns its run decides that folder for its tee, and never lets
+an inherited value through.
+
 Also capture which other harnesses' project files the new harness loads, and
 which harnesses load its output. A harness runs only the output generated for
 its own target; fence every foreign read, as ADR-0033 describes.
@@ -279,8 +285,19 @@ capability is never silently assumed.
 
 A projector is `AgentPluginProjector` from `@hooknostic/agent-plugin`:
 `namespace`, `profiles`, and `project(source, context)` returning
-`{ files, directories?, issues, summary }`. Core stages `files` as the target's
-entire output.
+`{ files, directories?, issues, summary, launcherServers? }`. Core stages
+`files` as the target's entire output.
+
+`launcherServers` is required whenever the projection generates Hooknostic's
+self-resolving MCP launcher: return the exact server list written into the
+launcher's document. Core computes `HN105` (a declared `env` key Node's spawn
+merges with a name the launcher passes, so it never reaches the server on
+Windows) from that list alone, never by reading `files` back, because a package
+may ship authored files with the launcher's names. Project delivery follows the
+same rule: `projectComponents` returns `launcherServers` (`projectMcpLauncher`
+sets it; pass it through), and `projectIntegration`, which places hook
+artifacts and never sees a server, cannot carry the field, so a list returned
+in the wrong place fails to compile rather than being ignored.
 
 - **Emit the harness's format, not the portable one.** A harness that appears to
   read Agent Plugins directly is the trap, not the shortcut: Codex installs a

@@ -456,7 +456,7 @@ export default defineConfig({
   },
 
   targets: {
-    claude:   { version: ">=2.1 <3",  delivery: "package", output: "./dist/claude" },
+    claude:   { version: ">=2.1.139 <3",  delivery: "package", output: "./dist/claude" },
     codex:    { version: ">=0.153 <1", delivery: "package", output: "./dist/codex" },
     opencode: { version: ">=1.18 <2", delivery: "package",  output: "./dist/opencode" },
   },
@@ -599,7 +599,7 @@ delivery (`package.json` plus `exports["./server"]`); the emitted shape follows
     "claude": {
       "status": "success",
       "adapter": "@hooknostic/adapter-claude@0.1.0",
-      "requestedVersion": ">=2.1 <3",
+      "requestedVersion": ">=2.1.139 <3",
       "capabilities": { "exact": 11, "emulated": 1, "approximate": 0, "unsupported": 0 },
       "projection": {
         "status": "success",
@@ -686,7 +686,13 @@ error (#247).
 **HN104** a declared executable mode cannot apply to a skill the target discovers
 in place. **HN105** a declared MCP environment names a server that cannot receive
 it -- one `mcp.json` does not declare, or a remote server with no child to
-receive a value -- so nothing is forwarded for that name. **HN106** an emitted
+receive a value -- so nothing is forwarded for that name; or a stdio server's
+`env` declares a key that Windows treats as its own variable but Node's spawn
+merges with another the generated launcher passes, such as `PLUGıN_ROOT` beside
+`PLUGIN_ROOT`, so on Windows it never reaches the server. That one is reported
+after projection, for each target whose output starts the server through the
+self-resolving launcher, and only for a pair Windows was captured keeping apart.
+Both are warnings. **HN106** an emitted
 Agent Plugin component instance that the target harness treats differently from
 the specification. Each is a deviation declared on the adapter's profile, and it
 is fatal under `components.onDeviation: "error"` (ADR-0019). **HN107** project
@@ -890,14 +896,33 @@ composed HookResult
 ### 10.2 Composition rules (v0.1)
 
 1. Sequential execution in declaration order after matcher filtering.
-2. Input replacements apply immediately; later handlers see updated input.
+2. Input replacements apply immediately; later handlers see updated input. A
+   replacement is read once, when accepted, into a frozen structural copy that keeps
+   every value as the hook wrote it (`-0` included): the value the target validates,
+   later handlers see, and the adapter emits. A later handler changes it only by
+   returning a replacement of its own (ADR-0003, 2026-12-09 amendment). A payload
+   that is not a JSON value is refused as HN401 when it is read. That includes an
+   object the engine or host made with state no own property shows, whatever its
+   prototype, for the kinds the runtime can tell. On every supported runtime, by
+   checks that do not depend on Bun's engine-class self-check: typed arrays, `Date`,
+   `Map`, `Set`, `Promise`, errors and most boxed primitives. On Node by those
+   checks, but on Bun only while its engine-class check passes its load-time check
+   and lists the class: `Blob`, `File`, web streams and event and encoding objects.
+   On Bun only, under that same condition: `URL`, `Headers`, `WeakRef` and other
+   natively implemented objects. On a Bun build nobody has observed, the union of the
+   observed builds' lists applies once the load-time check passes there, an unlisted
+   class refuses nothing, and a kind that build names differently is accepted until
+   it is observed and listed. ADR-0003's 2026-12-10 note lists each kind tested per
+   runtime, and the ones not detected (the `Intl` kinds tested, and `Temporal.Instant`
+   on Bun 1.4.2 and 1.4.4). For any other object the copy, and so what an adapter
+   writes, is only its own enumerable JSON data.
 3. Context additions and notifications accumulate in declaration order, each under
    its own conservative configurable size cap.
 4. `block`, `requestApproval`, `preventStop` and `blockContinuation` are terminal;
    `replaceInput`, `replaceOutput`, `updateShell`, `addContext` and `notify` are not. An effect is
    terminal iff applying it makes every later handler's decision unsound
    (ADR-0005, superseding the earlier rules 4-6).
-5. Post-tool: output replacements apply immediately.
+5. Post-tool: output replacements apply immediately, read once as in rule 2.
 6. Reserved (folded into rule 4 by ADR-0005).
 7. No effect = continue unchanged. A returned list applies element by element under
    rules 1–6, each element validated on its own; a terminal effect before the end of
@@ -920,13 +945,38 @@ Fail-open by default; security-sensitive users may opt into `onHookError: "block
 for events where the adapter can reliably block. The runtime provides an `AbortSignal`
 and translates the timeout to native hook timeout settings where possible.
 
+`onHookError: "block"` also covers a failure of the hook *process*, where a harness has
+a switch for it. Such a failure is one the dispatcher never sees: the process cannot
+start, crashes, passes its native deadline, or prints an invalid reply. The Claude Code
+and Codex generators then emit `onFailure: "block"`, only on the native events whose
+`<event>.block` capability the target rates:
+
+- PreToolUse, UserPromptSubmit, PermissionRequest and PreCompact, on both (Codex
+  PreCompact observed on 0.173.0 and 0.175.0, ADR-0039's 2026-12-10 amendment).
+
+A failed process then blocks what a failing handler blocks. So does a reply the
+harness rejects, which is why every reply an adapter can send must be one its
+harness accepts (`.capture/codex-reply-acceptance`). Claude Code honours this
+from 2.1.295 and Codex from 0.173.0. It is emitted whatever the target range, because
+the earlier builds that were tried ignore the key and keep failing open: Claude Code
+2.1.238 and 2.1.294, and Codex 0.148.0 and 0.172.0. Claude Code 2.1.139 through 2.1.237
+was not tried, and Codex 0.140.0 and 0.147.0 rest on a source read. The default emits
+nothing. Other events
+never get the switch: on Codex it would drop a SessionEnd handler, make a failing Stop
+hook loop, and end the turn on SessionStart (ADR-0039, 2026-12-08 amendment;
+`.capture/hook-on-failure`).
+
 Shims also fail open on their own internal errors: a defect in Hooknostic, such as a
 rewrite the host object will not take, must not become a block. A deliberate block is
 the one exception. The OpenCode shims, where a block is a throw, tell the two apart by
 throwing blocks as a dedicated class. Every shim asks its block and decode-error class
 checks through the runtime's `isInstance`, which answers false where `instanceof` would
 throw, as it does on a revoked proxy.
-`onHookError: "block"` governs hook failures only, not internal errors.
+`onHookError: "block"` governs hook failures only, not internal errors. A command shim
+that catches its own internal error still exits 0 with an empty or valid reply, so the
+native switch above cannot turn it into a block. An error the shim cannot catch, such
+as a bundle that fails to load or a process that dies, is a process failure, and blocks
+where the switch is emitted.
 
 Every shim reports what it fails open over, as
 `hooknostic internal [<native hook>]: <message>`, with the stack on the following lines
@@ -1456,8 +1506,8 @@ beside them judges an SDK that lookup found (#257).
 ## 20. Deferred work
 
 Persistent storage API; fallback graphs (`requestApproval → block`); third-party adapter
-SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Copilot CLI, Goose,
-Qwen Code); fixture recording command; persistent-runtime performance mode; additional
+SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Antigravity CLI, Kiro CLI,
+Goose, Qwen Code); fixture recording command; persistent-runtime performance mode; additional
 normalized events; formal Agent Plugins proposal.
 
 ## 21. Implementation sequence
@@ -1540,7 +1590,7 @@ export default defineConfig({
   runtime: { onHookError: "continue", timeoutMs: 5_000 },
   targets: {
     claude: {
-      version: ">=2.1 <3", delivery: "package", output: "./dist/claude",
+      version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude",
       // Claude's input.replace is approximate (auto-mode review of rewritten calls).
       compatibility: { minimum: "approximate" },
     },

@@ -49,6 +49,34 @@ describe("resolveCapabilityMatrix", () => {
     expect(result.matrix?.["tool.before.observe"]?.level).toBe("exact");
   });
 
+  it("keeps a profile's stated unsupported entry and its reason across profiles", () => {
+    const why = { level: "unsupported", rationale: "shown to nobody" } as const;
+    const stating = (profile: CapabilityProfile): CapabilityProfile => ({
+      ...profile,
+      matrix: { ...profile.matrix, "turn.stop.notify": why },
+      fields: { "turn.stop.lastMessage": why },
+    });
+    // Stated by one profile, absent from the other, in either order; and
+    // stated by the older profile against a level the newer supports.
+    for (const profiles of [
+      [stating(older), newer],
+      [older, stating(newer)],
+      [stating(older), { ...newer, matrix: { ...newer.matrix, "turn.stop.notify": { level: "exact" } } }],
+    ] as const) {
+      const result = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2");
+      expect(result.diagnostics).toEqual([]);
+      expect(result.matrix?.["turn.stop.notify"]).toEqual(why);
+      expect(result.fields?.["turn.stop.lastMessage"]).toEqual(why);
+      // An id no profile states stays absent.
+      expect(result.matrix?.["tool.before.input.replace"]).toBeUndefined();
+    }
+    // A reason survives a later profile that states the id without one.
+    const bare = { ...newer, matrix: { ...newer.matrix, "turn.stop.notify": { level: "unsupported" as const } } };
+    expect(resolveCapabilityMatrix("fake", [stating(older), bare], ">=1.0 <2").matrix?.["turn.stop.notify"]).toEqual(
+      why,
+    );
+  });
+
   it.each([
     [">=0.9 <1.2", "leading partial overlap"],
     [">=1.8 <2.1", "trailing partial overlap"],
@@ -58,6 +86,33 @@ describe("resolveCapabilityMatrix", () => {
     expect(result.matrix).toBeUndefined();
     expect(result.diagnostics[0]).toMatchObject({ code: "HN203", severity: "error" });
     expect(result.diagnostics[0]?.message).toContain("not fully covered");
+  });
+
+  it("appends an adapter's range remediation to both coverage HN203s, and only when given", () => {
+    const outside =
+      "narrow the target's version range to a validated range, or update the adapter's capability profiles.";
+    const partial =
+      "add explicit lower and upper bounds that stay within validated profiles, or update the adapter's capability data.";
+    const remediation = (range: string, options?: Parameters<typeof resolveCapabilityMatrix>[3]) =>
+      resolveCapabilityMatrix("fake", [older, newer], range, options).diagnostics[0]?.remediation;
+    // An adapter that supplies nothing keeps the generic text exactly.
+    expect(remediation(">=3 <4")).toBe(outside);
+    expect(remediation(">=0.9 <1.2")).toBe(partial);
+    const seen: string[] = [];
+    const extra = "Fake builds before 1.0 never ran hooks; see docs/fake.md.";
+    const options = {
+      rangeRemediation: (range: string) => {
+        seen.push(range);
+        return range.startsWith(">=0") ? extra : undefined;
+      },
+    };
+    expect(remediation(">=0.1 <0.5", options)).toBe(`${outside} ${extra}`);
+    expect(remediation(">=0.9 <1.2", options)).toBe(`${partial} ${extra}`);
+    // A range the adapter has nothing to say about keeps the generic text.
+    expect(remediation(">=3 <4", options)).toBe(outside);
+    expect(seen).toEqual([">=0.1 <0.5", ">=0.9 <1.2", ">=3 <4"]);
+    // A covered range has no HN203 to append to.
+    expect(resolveCapabilityMatrix("fake", [older, newer], ">=1.0 <2", options).diagnostics).toEqual([]);
   });
 
   it("rejects an internal gap between validated profiles", () => {

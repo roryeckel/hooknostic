@@ -8,8 +8,12 @@ ship a hook that other people will run.
 ## Keep stdout for the harness
 
 Claude Code and Codex run your artifact as a command and read its **stdout as the
-hook's reply**, parsed as JSON. Anything else written there stops the reply parsing, so
-the `block` or rewrite it carried cannot be relied on.
+hook's reply**. Almost always that is a structured reply, a JSON object; anything else
+written there stops it parsing, so the `block` or rewrite it carried cannot be relied
+on. One reply is plain text by design: context for Claude Code's PreCompact, which it
+adds to the compaction instructions, and which succeeds on exit 0
+([capture](../.capture/claude-hook-outputs/README.md)). Stray output there would land
+in those instructions.
 
 The generated command shims claim stdout before your plugin's modules even load:
 `process.stdout` and the global `console` are pointed at a stream that forwards to
@@ -378,3 +382,102 @@ merely slow to start; raise it on a host where starting Node is slow
 ([ADR-0039](decisions/0039-process-allowance.md)). A hook that declares a small
 `timeoutMs` still gets that same allowance on top, and a harness that caps an event's
 timeout takes the smaller of the two.
+
+One cap is not yours to raise from a package. Claude Code's `SessionEnd` hooks
+share a default budget of 1.5 seconds. A hook's `timeout` in a settings file raises
+that budget for the session, up to 60 seconds; a plugin's own `timeout` does not.
+So a `session.end` hook delivered as a Claude package (`delivery: "package"`) runs
+under the default budget whatever its `timeoutMs`. In the captures, such a hook
+doing 3 seconds of work was cancelled with its last heartbeat 2.3 to 2.6 seconds
+after its process started (when the budget starts counting is not established, so
+that is no measured 1.5-second cutoff), and Claude Code reported
+`SessionEnd hook [...] failed: Hook cancelled`.
+A hook that records the event and returns finishes far inside it: tens of
+milliseconds after its process starts
+([capture](../.capture/claude-hook-outputs/README.md)). For slower work at session
+end, deliver the project way, whose settings-file hook carries the generated
+timeout, or have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (milliseconds).
+
+## Fail closed when the hook process itself fails
+
+`runtime.onHookError: "block"` turns a handler that throws or times out into a block
+wherever the target can block that event. The dispatcher can only do that while its
+process runs. When the process itself fails, only the harness sees it. That happens
+when Node cannot start it, the bundle cannot load, the harness kills it at the native
+deadline, it crashes, or its structured reply on stdout is malformed: Claude Code
+reports output that "looks like a JSON object but is not valid JSON". Plain
+PreCompact instructions are not a structured reply, and succeed on exit 0 (above).
+The Claude adapter prefixes any that would start with `{` or `[`, so they never
+look like one. With the switch below on, Claude Code 2.1.337 still reported them
+as completed successfully, put them in the compaction request and compacted,
+while a PreCompact process exiting 1 under the same entry blocked the compaction
+([capture](../.capture/claude-hook-outputs/README.md)).
+
+Claude Code 2.1.295 and later, and Codex 0.173.0 and later, let a hook entry say what
+happens then. Under `onHookError: "block"` the generated entries ask them to block, on
+the same events where a failing handler blocks:
+
+- PreToolUse blocks the call.
+- UserPromptSubmit blocks the prompt.
+- PermissionRequest denies the request.
+- PreCompact blocks the compaction.
+
+On Codex, PreCompact behaves the same whichever of the two failed. A handler that
+throws makes the dispatcher answer `continue: false`. A PreCompact hook process that
+exits 1 or outlives its timeout fails natively, and the `onFailure` entry turns that
+into the same block. Either way Codex skips the compaction and interrupts the turn:
+no compaction request is sent, PostCompact and Stop do not run, and `codex exec`
+exits 1. This was observed on an auto-compaction on codex-cli 0.173.0 and 0.175.0. On
+both builds, the same failing process with no `onFailure`, or with `"continue"`, let
+the compaction run, as did a hook that succeeded under `"block"`
+([capture](../.capture/codex-model-request/README.md)). A manual `/compact`, and
+Codex builds in between, were not driven.
+
+The model is told why, in the harness's own words: Claude Code says
+`failed; blocking because onFailure is "block"`, and Codex says
+`This hook is configured to block continuation on failure`. The earlier builds that
+were tried ignore the request and keep failing open: Claude Code 2.1.238 and 2.1.294,
+and Codex 0.148.0 and 0.172.0. Claude Code 2.1.139 through 2.1.237 was not tried. The
+default, `onHookError: "continue"`, emits nothing
+([capture](../.capture/hook-on-failure/README.md),
+[ADR-0039](decisions/0039-process-allowance.md)).
+
+What that changes once you choose `"block"`:
+
+- **On Codex, re-approve the changed entries first.** From codex-cli 0.173.0 an
+  entry's trust hash includes its `onFailure` (by upstream source: the test
+  `failure_policy_is_preserved_in_discovery_and_trust_hashes` in codex-rs
+  `hooks/src/engine/discovery.rs`). The PreToolUse, UserPromptSubmit,
+  PermissionRequest and PreCompact entries therefore need trust again when you switch to or from
+  `"block"`, and also when a project that already uses `"block"` is rebuilt or synced
+  by a release that emits `onFailure`, with no change to your config. Until they are
+  trusted again Codex can skip them, so the guards fail open, the opposite of what you
+  asked for. Approve each one, then make a harmless call one of your guards denies and
+  check by its effect that it is refused
+  ([installing artifacts](installing-artifacts.md#codex-cli)).
+- **A broken installation blocks every call its native entry receives.** What breaks
+  depends on the route:
+  - Claude Code, from plugin `hooks.json` or project settings, runs the runtime file
+    directly. A missing Node or runtime file blocks; an edited runtime is not
+    detected and runs as edited.
+  - Codex entries written by `hooknostic sync` start through a bootstrap that refuses
+    an owned file that is missing or edited, so an edited runtime blocks too, until
+    `hooknostic sync` restores it. Other Codex entries run the runtime file directly,
+    as on Claude Code.
+
+  The native entry, not your hook's `match`, decides which calls reach the process. On
+  Claude Code a tool event's entry is narrowed to the tools your hooks match. On Codex
+  the PreToolUse entry is narrowed only on project delivery for a target range that
+  starts at 0.153.0 or later; the recommended range starts lower, so there every tool
+  call reaches it, and a broken dispatcher whose only hook guards shell calls blocks
+  every tool call. The generated `hooks.json` shows each entry's `matcher`.
+- **A slow start blocks.** A process still starting when the native deadline passes
+  blocks the call instead of letting it through. On a slow or busy host, raise
+  `processAllowanceMs` rather than live with the blocks.
+- **What the shims cannot catch blocks these events too.** That covers the process
+  endings listed under "Keep imported modules free of side effects", such as
+  `process.abort()` or a reply cut short. It also covers a child process writing to the
+  inherited stdout ("Keep stdout for the harness").
+- **Other events stay fail-open.** A Stop, session or PostToolUse entry gets no switch.
+  On Codex, a Stop hook that keeps failing under `"block"` keeps the turn going without
+  end, and a SessionEnd handler that asks for it is dropped.

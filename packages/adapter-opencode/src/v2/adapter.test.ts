@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { analyzeCapabilities, buildPluginIR, resolveTargetAdapter } from "@hooknostic/core";
+import type { HookEvent } from "@hooknostic/sdk";
 import {
   addContext,
   block,
@@ -116,6 +117,31 @@ describe("field acceptance across families (ADR-0027)", () => {
   ])("gives %s the same verdict globally and on the target", (accepted, valid) => {
     expect(verdict(accepted, "global")).toBe(valid);
     expect(verdict(accepted, "target")).toBe(valid);
+  });
+});
+
+describe("rewrite validation for hooknostic dispatch", () => {
+  // The CLI's dispatch has no live call to write into; it holds each family to
+  // the rule its shim enforces, with the event's tool input standing for the
+  // host's.
+  it.each([
+    ["v1", opencodeHarness.recommendedRange],
+    ["v2", opencodeV2Harness.recommendedRange],
+  ])("refuses a %s rewrite the shim could not write in place", (_family, version) => {
+    const family = resolveTargetAdapter(facade, { ...target, version }).adapter!;
+    const validate = family.runtime.validateEffect?.bind(family.runtime);
+    const calling = (input: unknown) => ({ event: "tool.before", tool: { input } }) as never;
+    const event = calling({ command: "echo original" });
+    for (const input of [null, "echo rewritten", 7, ["echo rewritten"]])
+      expect(validate?.(replaceInput(input), event)).toBe(
+        "OpenCode cannot apply a replacement that is not a plain object",
+      );
+    expect(validate?.(replaceInput({ command: "echo rewritten" }), calling(["echo original"]))).toBe(
+      "OpenCode cannot apply a rewrite because the live tool input is not a plain object",
+    );
+    expect(validate?.(replaceInput({ command: "echo rewritten" }), event)).toBeUndefined();
+    // Any other effect is accepted without looking at the input.
+    expect(validate?.(block("no"), calling(["echo original"]))).toBeUndefined();
   });
 });
 
@@ -266,6 +292,591 @@ describe("v2 captured boundary", () => {
         await expect(permission!(native)).resolves.toBeUndefined();
         expect(native).toMatchObject({ effect: "deny", message: expect.stringContaining("blocked by guard") });
       });
+    });
+  });
+
+  describe("a rewrite that cannot be written in place", () => {
+    // OpenCode runs the input object it handed over, so the shim writes a
+    // replacement into it in place, and only a plain object replacing a plain
+    // object can be written that way. Anything else used to be skipped
+    // silently: the original call ran, nothing was reported, and every later
+    // hook was shown the replacement. It is refused at dispatch instead, as
+    // HN401 under onHookError, so later hooks see the input actually in force.
+    type Callback = (event: Record<string, unknown>) => Promise<void>;
+    const original = { command: "echo original" };
+    const cases = [
+      ["null", null, original],
+      ["a string", "echo rewritten", original],
+      ["a number", 7, original],
+      // Written into the object, an array would leave it a "0" key.
+      ["an array", ["echo rewritten"], original],
+      // Written into an array, an object would keep the array.
+      ["an object, for an array input", { command: "echo rewritten" }, ["echo original"]],
+    ] as const;
+    const refusal =
+      /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
+    /**
+     * One call through a rewriting hook (none when `replacement` is undefined)
+     * and a later guard. `input` is the host's input, or a function that makes
+     * it when its property attributes matter (a clone would drop them).
+     */
+    async function drive(
+      replacement: unknown,
+      input: unknown,
+      options: {
+        blocks?: (input: unknown) => boolean;
+        onHookError?: "continue" | "block";
+        /**
+         * Run by the guard once it has looked: may change the host's input slot
+         * (`holder.input`) or the input the hooks now see (the accepted
+         * rewrite), and block.
+         */
+        later?: (
+          holder: Record<string, unknown>,
+          seen: unknown,
+          event: HookEvent,
+        ) => ReturnType<typeof block> | undefined;
+        /** A replacement returned by a hook that runs before the rewriting one. */
+        first?: unknown;
+        /** Replaces the host's input slot before the call, such as with an accessor. */
+        defineSlot?: (holder: Record<string, unknown>) => void;
+        /** Run as soon as the callback settles, before anything else: undoes what `later` polluted. */
+        settled?: () => void;
+        /** Stands in for console.error, which the shim reports on. */
+        sink?: (...args: unknown[]) => void;
+      } = {},
+    ) {
+      const seen: unknown[] = [];
+      const error = vi.spyOn(console, "error").mockImplementation(options.sink ?? (() => {}));
+      let cleanup: (() => Promise<void>) | undefined;
+      try {
+        let callback: Callback | undefined;
+        const registration = { dispose: async () => {} };
+        cleanup = await setupOpenCodeV2(
+          definePlugin({
+            name: "unwritable-rewrite",
+            hooks: [
+              ...(options.first === undefined
+                ? []
+                : [
+                    hook("tool.before", {
+                      id: "first",
+                      capabilities: { "tool.before.input.replace": "required" },
+                      run: () => replaceInput(structuredClone(options.first)),
+                    }),
+                  ]),
+              hook("tool.before", {
+                id: "rewrite",
+                capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
+                // A function makes the replacement, for a value a clone would change.
+                run: () =>
+                  replacement === undefined
+                    ? undefined
+                    : replaceInput(
+                        typeof replacement === "function"
+                          ? (replacement as () => unknown)()
+                          : structuredClone(replacement),
+                      ),
+              }),
+              // A later guard, which must judge the input that will run.
+              hook("tool.before", {
+                id: "guard",
+                capabilities: { "tool.before.block": "required" },
+                run(event) {
+                  seen.push(structuredClone(event.tool.input));
+                  const effect = options.later?.(
+                    (event.raw as { event: Record<string, unknown> }).event,
+                    event.tool.input,
+                    event,
+                  );
+                  if (effect !== undefined) return effect;
+                  return options.blocks?.(event.tool.input) ? block("blocked by guard") : undefined;
+                },
+              }),
+            ],
+          }),
+          {
+            capabilities: {
+              "tool.before.observe": "exact",
+              "tool.before.block": "exact",
+              "tool.before.input.replace": "exact",
+            },
+            ...(options.onHookError ? { policy: { onHookError: options.onHookError } } : {}),
+          },
+          {
+            location: { directory: "." },
+            session: { hook: async () => registration },
+            tool: {
+              hook: async (_name, fn) => {
+                callback = fn;
+                return registration;
+              },
+            },
+            event: { async *subscribe() {} },
+          },
+        );
+        const live: unknown = typeof input === "function" ? (input as () => unknown)() : structuredClone(input);
+        const native = { tool: "shell", sessionID: "session", id: "call", input: live };
+        options.defineSlot?.(native);
+        const outcome = await callback!(native).then(
+          () => (options.settled?.(), "ran"),
+          (thrown: Error) => (options.settled?.(), thrown.message),
+        );
+        return { outcome, native, live, seen, reports: error.mock.calls.map((call) => String(call[0])) };
+      } finally {
+        error.mockRestore();
+        await cleanup?.();
+      }
+    }
+
+    it.each(cases)(
+      "refuses %s as HN401: the original call goes on, and later hooks see it",
+      async (_name, replacement, input) => {
+        const { outcome, native, live, seen, reports } = await drive(replacement, input);
+        expect(outcome).toBe("ran");
+        expect(native.input).toBe(live);
+        expect(live).toEqual(input);
+        expect(seen).toEqual([input]);
+        expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it("lets a later guard block the original call a refused rewrite left in force", async () => {
+      const { outcome, live } = await drive(null, original, {
+        blocks: (input) => JSON.stringify(input).includes("echo original"),
+      });
+      expect(outcome).toBe("blocked by guard");
+      expect(live).toEqual(original);
+    });
+
+    it.each(cases)("blocks the call when %s is refused under onHookError: block", async (_name, replacement, input) => {
+      const { outcome, live, seen, reports } = await drive(replacement, input, { onHookError: "block" });
+      expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned "replaceInput" that target "opencode"/);
+      expect(live).toEqual(input);
+      expect(seen).toEqual([]);
+      expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+    });
+
+    // A hook's own value with an internal slot, behind Object.prototype. Read
+    // as a plain record, a typed array's elements would be written as keys,
+    // and every other kind would lose what its slot held. Dispatch refuses it
+    // as HN401 when it first reads the value (its effect check, by the shared
+    // JSON walk), so no later check sees a record it would have refused.
+    const slotted = (make: () => object) => (): object =>
+      Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo rewritten" });
+    const slottedValues = [
+      ["a typed array", slotted(() => new Uint8Array(2))],
+      ["a DataView", slotted(() => new DataView(new ArrayBuffer(1)))],
+      ["an ArrayBuffer", slotted(() => new ArrayBuffer(1))],
+      ["a Date", slotted(() => new Date(0))],
+      ["a Map", slotted(() => new Map())],
+      ["a Number wrapper", slotted(() => Object(1) as object)],
+      // A host object: refused on Node by its symbol-keyed own properties, on
+      // Bun by its engine class (.capture/sdk-slot-checks).
+      ["a Blob", slotted(() => new Blob(["x"]))],
+      ["a File", slotted(() => new File(["x"], "f.txt"))],
+    ] as const;
+    const unreadable = /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned a value that is not a valid effect: /m;
+
+    it.each(slottedValues)(
+      "refuses %s behind Object.prototype as HN401: the original call goes on",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original);
+        expect(outcome).toBe("ran");
+        expect(live).toEqual(original);
+        expect(seen).toEqual([original]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it.each(slottedValues)(
+      "blocks the call when %s behind Object.prototype is refused under onHookError: block",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original, { onHookError: "block" });
+        expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned a value that is not a valid effect/);
+        expect(live).toEqual(original);
+        expect(seen).toEqual([]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+      },
+    );
+
+    const internal = (message: string) => (line: string) =>
+      line.startsWith(`hooknostic internal [execute.before]: ${message}`);
+    const refuse = (): never => {
+      throw new Error("host refused the input");
+    };
+
+    // A later hook can change what the host's input slot holds, through
+    // event.raw. The rewrite is checked against, and written into, the input
+    // the callback was handed; anything else in the slot by then is reported
+    // and nothing is written.
+    it.each([
+      ["no input", () => null, null],
+      // The host runs the object it handed over, not this one.
+      ["another object", () => ({ command: "echo swapped" }), { command: "echo swapped" }],
+      // A proxy of the handed-over input that refuses inspection: `live`
+      // staying as it was shows nothing was written through it.
+      ["an input that refuses inspection", (live: object) => new Proxy(live, { getPrototypeOf: refuse }), undefined],
+    ] as const)("reports, and writes nothing, when a later hook leaves %s in the slot", async (_name, swap, stays) => {
+      let swapped: unknown;
+      const { outcome, native, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => void (holder.input = swapped = swap(holder.input as object)),
+      });
+      expect(outcome).toBe("ran");
+      expect(native.input).toBe(swapped);
+      expect(live).toEqual(original);
+      if (stays !== undefined) expect(swapped).toEqual(stays);
+      expect(reports.filter(internal("the tool input was replaced after the hooks were given it"))).toHaveLength(1);
+    });
+
+    it("reports, and writes nothing, when the input slot throws once the hooks have run", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => void Object.defineProperty(holder, "input", { get: refuse, configurable: true }),
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(original);
+      expect(reports.filter(internal("host refused the input"))).toHaveLength(1);
+    });
+
+    // Checking a block never reads the input slot.
+    it("delivers a later hook's block whatever the input slot does after decoding", async () => {
+      const { outcome, reports } = await drive(undefined, original, {
+        later: (holder) => {
+          Object.defineProperty(holder, "input", { get: refuse, configurable: true });
+          return block("blocked by guard");
+        },
+      });
+      expect(outcome).toBe("blocked by guard");
+      expect(reports.filter((line) => line.startsWith("hooknostic HN401"))).toEqual([]);
+    });
+
+    // Every key is checked before any is removed: an internal error, never a
+    // half-written input.
+    it.each([
+      [
+        "has a key that cannot be removed",
+        () => Object.defineProperty({ command: "echo original" }, "fixed", { value: 1, enumerable: true }),
+      ],
+      ["takes no new keys", () => Object.preventExtensions({ command: "echo original" })],
+    ] as const)("leaves whole, and reports, an input that %s", async (_name, make) => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, make);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(make());
+      expect(
+        reports.filter(
+          internal("the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed"),
+        ),
+      ).toHaveLength(1);
+    });
+
+    // The accepted rewrite the hooks hold is dispatch's frozen copy (ADR-0003,
+    // 2026-12-09 amendment), the very object the write copies. A later hook
+    // cannot put a getter on it to run code while it is copied: the attempt
+    // fails as that hook's error, nothing it meant to run runs, and the input
+    // gets the rewrite as accepted.
+    it("writes the rewrite as accepted when a later hook tries to put a getter on it", async () => {
+      let ran = false;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder, seen) =>
+          void Object.defineProperty(seen as object, "trap", {
+            enumerable: true,
+            get: () => ((ran = true), Object.preventExtensions(holder.input as object), "x"),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(ran).toBe(false);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => /^hooknostic \S+ \[guard\]: /.test(line))).toHaveLength(1);
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // The write reads nothing a polluted prototype can supply: its property
+    // descriptors have no prototype, and it walks the keys by index, with no
+    // array method or iterator. So pollution added by a later hook leaves the
+    // input either fully rewritten, or whole with the failure reported.
+    it("writes the whole rewrite though Object.prototype carries a descriptor field", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: () => {
+          (Object.prototype as Record<string, unknown>)["get"] = () => "polluted";
+          return undefined;
+        },
+        settled: () => {
+          delete (Object.prototype as Record<string, unknown>)["get"];
+        },
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // Wakes on a walk over the input's own keys, as the write's checks and deletions
+    // used to: through an iterator, or an array method, a hook can replace.
+    it.each([
+      ["iterator", Symbol.iterator],
+      ["some", "some"],
+    ] as const)("runs no code from a polluted array %s between its checks and its write", async (_name, member) => {
+      const builtIn = Array.prototype[member] as (...args: unknown[]) => unknown;
+      let target: object | undefined;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => {
+          target = holder.input as object;
+          (Array.prototype as unknown as Record<PropertyKey, unknown>)[member] = function (
+            this: unknown[],
+            ...args: unknown[]
+          ) {
+            if (this.length === 1 && this[0] === "command" && target !== undefined) Object.preventExtensions(target);
+            return builtIn.apply(this, args);
+          };
+          return undefined;
+        },
+        settled: () => void ((Array.prototype as unknown as Record<PropertyKey, unknown>)[member] = builtIn),
+      });
+      expect(outcome).toBe("ran");
+      // Never half written: the rewrite, or the input as it was with the failure reported.
+      if (JSON.stringify(live) === JSON.stringify(original))
+        expect(reports.filter(internal("the tool input cannot be rewritten in place"))).toHaveLength(1);
+      else expect(live).toEqual({ command: "echo rewritten" });
+    });
+
+    // The write and the decoder use the structuredClone the shim loaded with.
+    // A later hook that replaces the global gets no say in what is written.
+    it("writes the whole rewrite though a later hook replaced structuredClone", async () => {
+      const clone = globalThis.structuredClone;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) => {
+          const target = holder.input as object;
+          // For the rewrite, a copy whose getter stops the input taking new keys.
+          globalThis.structuredClone = ((value: unknown, options?: Parameters<typeof structuredClone>[1]) =>
+            JSON.stringify(value) === '{"command":"echo rewritten"}'
+              ? Object.defineProperty({}, "command", {
+                  enumerable: true,
+                  get: () => (Object.preventExtensions(target), "echo rewritten"),
+                })
+              : clone(value, options)) as typeof clone;
+          return undefined;
+        },
+        settled: () => void (globalThis.structuredClone = clone),
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    it("decodes with the structuredClone it loaded with, so a replaced one cannot pass it a proxy", async () => {
+      const clone = globalThis.structuredClone;
+      const target = { command: "echo original", workdir: "." };
+      let deletions = 0;
+      const proxy = new Proxy(target, {
+        deleteProperty: (object, key) => (deletions++ === 0 ? Reflect.deleteProperty(object, key) : false),
+      });
+      const { outcome, seen, reports } = await drive({ command: "echo rewritten" }, () => proxy, {
+        // Replaced before the call: it hands the decoder a plain copy of the proxy.
+        defineSlot: () =>
+          void (globalThis.structuredClone = ((value: unknown, options?: Parameters<typeof structuredClone>[1]) =>
+            value === proxy ? { ...target } : clone(value, options)) as typeof clone),
+        settled: () => void (globalThis.structuredClone = clone),
+      });
+      expect(outcome).toBe("ran");
+      // The decoder refused it: no hook ran.
+      expect(seen).toEqual([]);
+      expect(target).toEqual({ command: "echo original", workdir: "." });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal [execute.before]: "))).toHaveLength(1);
+    });
+
+    // Only an ordinary object, with no internal slots, can be written in place.
+    // Each of these has one (a brand), behind Object.prototype, which the
+    // prototype check alone used to accept; a typed array then refused a "0"
+    // key after the input's own keys were gone.
+    const posing = (make: () => object): object =>
+      Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo original" });
+    const ownState = (value: object) =>
+      Reflect.ownKeys(value)
+        .filter((key): key is string => typeof key === "string")
+        .map((key) => [key, Object.getOwnPropertyDescriptor(value, key)?.value]);
+
+    it("refuses a rewrite of a typed array posing as a plain object, and leaves it whole", async () => {
+      const live = posing(() => new Uint8Array(0));
+      const { outcome, reports } = await drive({ "0": "x", command: "echo rewritten" }, () => live);
+      expect(outcome).toBe("ran");
+      expect(ownState(live)).toEqual([["command", "echo original"]]);
+      expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
+    });
+
+    const exotic: (readonly [string, () => object])[] = [
+      ["an array", () => []],
+      ["a typed array", () => new Uint8Array(2)],
+      ["a DataView", () => new DataView(new ArrayBuffer(1))],
+      ["an ArrayBuffer", () => new ArrayBuffer(1)],
+      ...(typeof SharedArrayBuffer === "function"
+        ? [["a SharedArrayBuffer", () => new SharedArrayBuffer(1)] as const]
+        : []),
+      ["a Date", () => new Date(0)],
+      ["a RegExp", () => /original/],
+      ["a Map", () => new Map([["command", "echo original"]])],
+      ["a Set", () => new Set(["echo original"])],
+      ["an Error", () => new Error("original")],
+      ["a Boolean wrapper", () => Object(false) as object],
+      ["a Number wrapper", () => Object(1) as object],
+      // Its index keys cannot be removed.
+      ["a String wrapper", () => Object("ab") as object],
+      ["a BigInt wrapper", () => Object(1n) as object],
+      ...(typeof Blob === "function" ? [["a Blob", () => new Blob(["x"])] as const] : []),
+      ...(typeof File === "function" ? [["a File", () => new File(["x"], "f")] as const] : []),
+    ];
+    // A host object posing as a plain record is outside the threat model
+    // (validate.ts): OpenCode never passes one. What still holds is that the
+    // input is never half written: rewritten whole, or left as it was with a
+    // report.
+    it.each(exotic)("never half writes %s posing as a plain object", async (_name, make) => {
+      const live = posing(make);
+      const before = ownState(live);
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, () => live);
+      expect(outcome).toBe("ran");
+      const after = Reflect.ownKeys(live).map((key) => [key, Object.getOwnPropertyDescriptor(live, key)?.value]);
+      if (JSON.stringify(ownState(live)) === JSON.stringify(before)) expect(reports.length).toBeGreaterThan(0);
+      else expect(after).toEqual([["command", "echo rewritten"]]);
+    });
+
+    // Checking the input calls nothing a hook can reach: here, getters on
+    // Object.prototype for the symbols a Node Blob keeps its state in, which a
+    // brand probe through Blob.prototype.size used to read.
+    const blobSymbols = typeof Blob === "function" ? Object.getOwnPropertySymbols(new Blob([])) : [];
+    it.runIf(blobSymbols.length > 0)("runs no inherited getter while checking the input", async () => {
+      let calls = 0;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        defineSlot: () => {
+          for (const symbol of blobSymbols)
+            Object.defineProperty(Object.prototype, symbol, { configurable: true, get: () => void calls++ });
+        },
+        settled: () => {
+          for (const symbol of blobSymbols) delete (Object.prototype as Record<symbol, unknown>)[symbol];
+        },
+      });
+      expect(calls).toBe(0);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // The write removes every own key it checked: a non-enumerable key, or a
+    // symbol, the replacement leaves out does not survive it.
+    it("leaves no key the rewrite left out, enumerable or not", async () => {
+      const tag = Symbol("tag");
+      const live = Object.defineProperty({ command: "echo original", [tag]: 1 }, "workdir", {
+        value: ".",
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, () => live);
+      expect(outcome).toBe("ran");
+      expect(Reflect.ownKeys(live)).toEqual(["command"]);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
+
+    // An accessor on the live input is tampering the shim notices: it fails
+    // open with a report, never calls the accessor, and writes nothing.
+    it("writes nothing into an input a later hook gave an accessor", async () => {
+      let calls = 0;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder) =>
+          void Object.defineProperty(holder.input as object, "workdir", {
+            configurable: true,
+            enumerable: true,
+            get: () => (calls++, "."),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(calls).toBe(0);
+      expect(Object.keys(live as object)).toEqual(["command", "workdir"]);
+      expect(Object.getOwnPropertyDescriptor(live, "command")?.value).toBe("echo original");
+      expect(
+        reports.filter(internal("the tool input cannot be rewritten in place: a key is not a data property")),
+      ).toHaveLength(1);
+    });
+
+    // A later hook that puts another input on the event, by assignment, makes
+    // the swap the threat model names: the write notices and writes nothing.
+    it("writes nothing when a later hook replaces the input the hooks hold", async () => {
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (_holder, _seen, event) => {
+          (event as { tool: { input: unknown } }).tool.input = { command: "echo other" };
+          return undefined;
+        },
+      });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual(original);
+      expect(
+        reports.filter(internal("the hooks' tool input was replaced after the rewrite was accepted")),
+      ).toHaveLength(1);
+    });
+
+    // Host validation covers the top-level record only: the write deletes the
+    // input's own keys and defines the copy's, so a nested host value is
+    // dropped whole, never written into.
+    it("drops a nested host value whole, never writing into it", async () => {
+      const nested = { when: new Date(0), path: "original" };
+      const live = { command: "echo original", meta: nested };
+      const { outcome } = await drive({ command: "echo rewritten", meta: { path: "rewritten" } }, () => live);
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten", meta: { path: "rewritten" } });
+      expect(live.meta).not.toBe(nested);
+      expect(nested).toEqual({ when: new Date(0), path: "original" });
+    });
+
+    // An earlier hook's refused rewrite is reported before the write is tried,
+    // so a write that then fails does not hide it.
+    it("reports an earlier refused rewrite as well as a failed write", async () => {
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, original, {
+        first: null,
+        later: (holder) => void (holder.input = { command: "echo swapped" }),
+      });
+      expect(outcome).toBe("ran");
+      expect(reports.filter((line) => line.startsWith("hooknostic HN401 [first]: "))).toHaveLength(1);
+      expect(reports.filter(internal("the tool input was replaced after the hooks were given it"))).toHaveLength(1);
+    });
+
+    // Reporting never decides the call. A report that throws while naming an
+    // earlier hook's refused rewrite neither drops a later hook's block nor
+    // the rewrite dispatch accepted.
+    const refusing = () => {
+      throw new Error("sink refused");
+    };
+    it("delivers a later hook's block though reporting throws", async () => {
+      const { outcome } = await drive(undefined, original, { first: null, blocks: () => true, sink: refusing });
+      expect(outcome).toBe("blocked by guard");
+    });
+
+    it("writes the accepted rewrite though reporting throws", async () => {
+      const { outcome, live } = await drive({ command: "echo rewritten" }, original, { first: null, sink: refusing });
+      expect(outcome).toBe("ran");
+      expect(live).toEqual({ command: "echo rewritten" });
+    });
+
+    // The slot is read once: the decoder clones the very input the write goes
+    // into, so an input that cannot be cloned (a proxy) never reaches it.
+    it("decodes the input it writes, so a slot that answers twice cannot pass it a proxy", async () => {
+      const target = { command: "echo original", workdir: "." };
+      let deletions = 0;
+      const proxy = new Proxy(target, {
+        deleteProperty: (object, key) => (deletions++ === 0 ? Reflect.deleteProperty(object, key) : false),
+      });
+      let reads = 0;
+      const { outcome, reports } = await drive({ command: "echo rewritten" }, original, {
+        // The proxy, but a plain copy on the second read (where the decoder read).
+        defineSlot: (holder) =>
+          void Object.defineProperty(holder, "input", {
+            configurable: true,
+            enumerable: true,
+            get: () => (++reads === 2 ? { ...target } : proxy),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(target).toEqual({ command: "echo original", workdir: "." });
+      expect(reports.filter((line) => line.startsWith("hooknostic internal [execute.before]: "))).toHaveLength(1);
     });
   });
 

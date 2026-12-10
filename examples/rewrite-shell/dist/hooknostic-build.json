@@ -5,7 +5,7 @@
     "claude": {
       "status": "success",
       "adapter": "claude@0.14.2",
-      "requestedVersion": ">=2.1 <3",
+      "requestedVersion": ">=2.1.139 <3",
       "output": "./dist/claude",
       "capabilities": {
         "exact": 2,

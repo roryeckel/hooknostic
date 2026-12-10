@@ -30,10 +30,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { withoutClaudeSession } from "../../scripts/environment-names.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { prepareScratch, withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { driveEnvironment, prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const pty = createRequire(join(REPO, "packages/cli/package.json"))("node-pty");
 
 const OUT = join(REPO, ".capture/claude-output/captured/session-start-pty");
@@ -74,13 +76,10 @@ function claudeBinary() {
 }
 
 function environment(baseUrl, configDir, variant) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    const inherited = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") env[name] = value;
-  }
+  // An enclosing Claude session's variables go in every spelling a Windows
+  // child reads; the Git Bash locator stays.
   return {
-    ...env,
+    ...withoutClaudeSession(driveEnvironment()),
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_CONFIG_DIR: configDir,

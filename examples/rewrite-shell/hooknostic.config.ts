@@ -16,7 +16,7 @@ export default defineConfig({
 
   targets: {
     claude: {
-      version: ">=2.1 <3",
+      version: ">=2.1.139 <3",
       delivery: "package",
       output: "./dist/claude",
       // Claude rewrites are approximate: in auto mode Claude Code can refuse

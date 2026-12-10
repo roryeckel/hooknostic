@@ -23,11 +23,29 @@ const CASES = [
   "pre-tool-view-image",
   "pre-tool-code-mode",
   "post-tool-code-mode",
+  "pre-tool-workdir",
+  "post-tool-workdir",
+  "pre-tool-apply-patch-intercepted",
+  "post-tool-apply-patch-intercepted",
   "permission-request",
+  "permission-request-workdir",
   "subagent-start",
   "subagent-stop",
   "pre-compact",
+  "pre-compact-auto",
+  "post-compact-auto",
   "stop",
+] as const;
+
+/**
+ * Fixtures from the builds of CODEX_MODEL_REQUEST_RANGE (fixtures/codex/0.171):
+ * events the 0.148 reference build does not fire, so they stay out of the
+ * reference fixture directory the contract and the replay drive read.
+ */
+const MODEL_REQUEST_CASES = [
+  "pre-model-request-sampling",
+  "pre-model-request-compaction",
+  "pre-model-request-retry",
 ] as const;
 
 describe("decodeCodex fixtures", () => {
@@ -45,11 +63,51 @@ describe("decodeCodex fixtures", () => {
     });
   }
 
+  for (const name of MODEL_REQUEST_CASES) {
+    it(`decodes ${name} (0.175.0) to its canonical event`, () => {
+      const input = loadFixture("codex", "0.171", `${name}.input.json`);
+      const canonical = loadFixture<Record<string, unknown>>("codex", "0.171", `${name}.canonical.json`);
+      const decoded = decodeCodex(input, INVOCATION);
+      expect(decoded).toEqual({
+        ...canonical,
+        harness: { ...(canonical["harness"] as object), version: codexHarness.referenceVersion },
+        raw: input,
+      });
+      expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
+    });
+  }
+
+  it("declines PostModelRequest with its reason, rather than mapping a response onto another event", () => {
+    const input = loadFixture("codex", "0.171", "post-model-request.input.json");
+    expect(() => decodeCodex(input, INVOCATION)).toThrow(CodexDecodeError);
+    expect(() => decodeCodex(input, INVOCATION)).toThrow(/PostModelRequest is declined/);
+  });
+
   it("tolerates additive vendor fields and preserves raw", () => {
     const input = loadFixture<Record<string, unknown>>("codex", "0.148", "pre-tool-bash.input.json");
     const decoded = decodeCodex({ ...input, future_field: 42 }, INVOCATION);
     expect(decoded.event).toBe("tool.before");
     expect((decoded.raw as Record<string, unknown>)["future_field"]).toBe(42);
+  });
+
+  it("keeps a captured PermissionRequest's extra tool_input key verbatim beside the shell view", () => {
+    // Captured live on 0.148.0 (.capture/codex-hook-ask, native control): the
+    // payload's tool_input carries the call's justification as `description`,
+    // which the schema-derived fixture it replaced never had, and there is no
+    // tool_use_id. Normalization is additive: the key stays in `input`.
+    const input = loadFixture<{ tool_input: Record<string, unknown> }>(
+      "codex",
+      "0.148",
+      "permission-request.input.json",
+    );
+    const decoded = decodeCodex(input, INVOCATION) as {
+      tool: { input: unknown; shell?: { command: string } };
+      correlation: { toolCallId?: string };
+    };
+    expect(Object.keys(input.tool_input).sort()).toEqual(["command", "description"]);
+    expect(decoded.tool.input).toBe(input.tool_input);
+    expect(decoded.tool.shell?.command).toBe(input.tool_input["command"]);
+    expect(decoded.correlation.toolCallId).toBeUndefined();
   });
 
   it("handles null last_assistant_message without inventing values", () => {
@@ -94,6 +152,43 @@ describe("shell argument normalization", () => {
   it("never replaces the verbatim input", () => {
     const input = { cmd: "echo four", workdir: "C:/proj", login: false };
     expect(classifyCodexTool("exec_command", input).input).toBe(input);
+  });
+
+  it("passes a tool event's cwd through as reported, without deriving a shell cwd from it", () => {
+    // From 0.166.0 a tool event's `cwd` names the call's working directory,
+    // not the session's (.capture/codex-tool-cwd). Whether that belongs in
+    // `session.cwd` or a tool-scoped field is an open normalization decision;
+    // until it is made, the decoder must neither guess the session directory
+    // nor promote the envelope into `tool.shell`, whose cwd comes from a key.
+    const input = loadFixture<{ cwd: string }>("codex", "0.148", "pre-tool-workdir.input.json");
+    const decoded = decodeCodex(input, INVOCATION);
+    expect(input.cwd).toMatch(/\\project\\sub$/);
+    expect(decoded.session.cwd).toBe(input.cwd);
+    expect((decoded as { tool: { shell?: object } }).tool.shell).toEqual({
+      command: "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+      commandKey: "command",
+    });
+  });
+
+  it("keeps 0.175.0's intercepted-patch fields in raw only, pending the same decision", () => {
+    // 0.175.0 adds workspace_cwd (the session's directory) and
+    // parent_tool_use_id, but only on an apply_patch Codex intercepts from a
+    // shell command, whose relative paths resolve against `cwd`, not against
+    // workspace_cwd (.capture/codex-tool-cwd). Promoting either changes what a
+    // normalized field means, so both stay in `raw` until that is decided.
+    const input = loadFixture<{ cwd: string; workspace_cwd: string; parent_tool_use_id: string }>(
+      "codex",
+      "0.148",
+      "pre-tool-apply-patch-intercepted.input.json",
+    );
+    const decoded = decodeCodex(input, INVOCATION);
+    expect(input.workspace_cwd).not.toBe(input.cwd);
+    expect(decoded.session.cwd).toBe(input.cwd);
+    expect(decoded.correlation).toEqual({
+      turnId: expect.any(String),
+      toolCallId: "01a258ab-3175-7bc3-8048-00cfa72ab57a",
+    });
+    expect(decoded.raw).toBe(input);
   });
 });
 

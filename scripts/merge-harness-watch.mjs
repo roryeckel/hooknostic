@@ -61,20 +61,24 @@ export function assertValidationOnly({
   }
 }
 
-export function assertEvidence(entry, outcome, drift, forceDrift = false) {
+/**
+ * A lane's evidence for merging its record PR: a matching passing playback, and
+ * a matching clean drift verdict. Drift runs for every lane whose playback
+ * step ran, patch jumps included, so a missing, drifted or inconclusive
+ * verdict holds the PR whatever the jump.
+ */
+export function assertEvidence(entry, outcome, drift) {
   if (!harnessLanes[entry.harness] || !semver.valid(entry.latest)) throw new Error("Unknown harness/version");
   if (outcome?.harness !== entry.harness || outcome.latest !== entry.latest || outcome.outcome !== "pass") {
     throw new Error("Missing matching successful playback outcome");
   }
-  if (forceDrift || entry.jump !== "patch" || drift !== undefined) {
-    if (
-      drift?.harness !== entry.harness ||
-      drift.latest !== entry.latest ||
-      drift.verdict !== "clean" ||
-      String(drift.exitCode) !== "0"
-    ) {
-      throw new Error("Applicable drift must have a matching clean verdict");
-    }
+  if (
+    drift?.harness !== entry.harness ||
+    drift.latest !== entry.latest ||
+    drift.verdict !== "clean" ||
+    String(drift.exitCode) !== "0"
+  ) {
+    throw new Error("Missing matching clean drift verdict");
   }
 }
 
@@ -359,12 +363,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     const lane = `${entry.harness} ${entry.latest}`;
     let result;
     try {
-      assertEvidence(
-        entry,
-        read(`watch-outcome-${entry.harness}.json`),
-        read(`drift-verdict-${entry.harness}.json`),
-        process.env.WATCH_FORCE_DRIFT === "true",
-      );
+      assertEvidence(entry, read(`watch-outcome-${entry.harness}.json`), read(`drift-verdict-${entry.harness}.json`));
       result = await mergeCandidate({
         entry,
         client: githubClient(repo),

@@ -119,14 +119,17 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   },
   {
     id: "tool-before-approval",
-    title: "asking for approval surfaces the harness's native interactive prompt",
+    title:
+      "asking for approval surfaces the harness's native interactive prompt (or stays rejected where explicitly unsupported)",
     covers: ["tool.before.requestApproval"],
     driver: "pty-approval",
-    // Codex has the capability, but this suite has no captured interactive
-    // driver for its approval UI. Do not let a skipped Claude-only pty test
-    // masquerade as scheduled Codex coverage.
+    // Live-probed on 0.148.0, 0.174.0 and 0.175.0, exec and TUI
+    // (.capture/codex-hook-ask): Codex's hook engine rejects permissionDecision
+    // "ask" (the hook run fails, no prompt, the call runs), so the cell is
+    // unsupported. Its lane is a headless inverted watch over the native `ask`
+    // wire under approval_policy "on-request"; a TUI-only change is outside it.
+    driverByHarness: { codex: "loopback" },
     inconclusiveByHarness: {
-      codex: "the scheduled playback suite has no captured Codex interactive approval driver",
       copilot:
         "the scheduled playback suite has no captured Copilot interactive approval driver; a manual pty probe captured the prompt and both user choices",
     },
@@ -178,7 +181,8 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     // permission ask surfaces as the permission.asked bus event whether or
     // not a terminal is attached, and the deny is delivered via the client
     // reply API -- so the serve lane drives it headlessly (the dedicated
-    // permission.ask callback never fires; upstream anomalyco/opencode #9229).
+    // permission.ask callback never fires; upstream anomalyco/opencode #7006,
+    // closed for 1.x as "The 1.x permission.ask hook still doesn't fire").
     driverByHarness: { opencode: "opencode-serve" },
     // Codex permission prompts need their own interactive drive. The Claude
     // pty recipe cannot establish Codex behavior, so scheduled playback must
@@ -200,12 +204,14 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     // The loopback transport cannot fill the real context window
     // deterministically. A separate live validation/capture is required; do
     // not present a skipped loopback case as a runnable manual "force" lane.
+    // Codex needs no fill: a reported usage above model_auto_compact_token_limit
+    // makes it compact (.capture/codex-model-request), so its drive runs.
     inconclusiveByHarness: {
       claude: "loopback playback cannot deterministically fill Claude's context window",
-      codex: "loopback playback cannot deterministically fill Codex's context window",
       copilot:
         "loopback playback cannot deterministically fill Copilot's context window; a manual interactive /compact probe captured preCompact",
-      opencode: "loopback playback cannot deterministically fill OpenCode's context window",
+      opencode:
+        "loopback playback cannot deterministically fill OpenCode's context window, so automatic compaction (background by default from v2 2.3.1, by upstream's notes) is not driven; v2's lifecycle drive covers only compaction requested through the API",
       pi: "loopback playback cannot deterministically fill pi's context window (the compaction cells are live-verified: .capture/pi compact-cancel/compact-run probes)",
     },
   },
