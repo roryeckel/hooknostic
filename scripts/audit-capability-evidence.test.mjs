@@ -559,7 +559,9 @@ describe("the drive table", () => {
     // The bash-repair drive checks the rewrite and the block only from 2.2.5;
     // at the reference build the host refuses the call, so neither is decided
     // there. The decline drive checks that a posted notice exists, not that it
-    // reaches the model. The Code Mode drive requires one non-empty id per hook.
+    // reaches the model, and that a prevention's reason is enqueued, not that
+    // the continuation's request carries it. The Code Mode drive requires one
+    // non-empty id per hook.
     const declared = (title) => {
       const entry = OPENCODE_V2_ASSERTIONS.find((test) => test.test.startsWith(title));
       expect(entry, title).toBeDefined();
@@ -573,7 +575,7 @@ describe("the drive table", () => {
     });
     expect(kinds(declared("%s: a denied ask fails only its call"))).toMatchObject({
       "permission.request.block": "effect",
-      "turn.stop.prevent": "effect",
+      "turn.stop.prevent": "partial",
       "turn.stop.notify": "partial",
     });
     expect(declared("keeps a Code Mode prompt on the program's call id").fields).toEqual([

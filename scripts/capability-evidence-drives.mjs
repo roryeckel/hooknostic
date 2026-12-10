@@ -238,14 +238,13 @@ export const OPENCODE_V2_ASSERTIONS = [
     // ran), a parallel call reports tool.after, and the succeeded execution
     // takes the prevention post and a second execution. decline-reply: one
     // interrupted execution, one turn.stop, nothing posted. That the notice
-    // reaches the model is not checked here.
+    // or the prevention's reason reaches the model is not checked here, and no
+    // control runs without the prevention.
     test: "%s: a denied ask fails only its call, a declined one stops the execution, and only success takes posts",
     asserts: [
-      ...effect(
-        "permission.request.block",
-        "tool.error.observe",
-        "tool.after.observe",
-        "turn.stop.observe",
+      ...effect("permission.request.block", "tool.error.observe", "tool.after.observe", "turn.stop.observe"),
+      ...partial(
+        "checks only that the reason is enqueued and a second execution succeeds, not the continuation's request, and has no control without the prevention",
         "turn.stop.prevent",
       ),
       ...partial("checks only that the notice is posted, not that it reaches the model", "turn.stop.notify"),
