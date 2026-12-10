@@ -4,7 +4,13 @@
 // repository boundary, the scripted loopback model, and the passive tee (or
 // one of its probe modes). Raw JSONL stays in ignored captured-sessions/.
 // Run with Node's type stripping, after `pnpm run bundle`:
-//   node --experimental-strip-types .capture/pi/probe-sessions.mjs [session...] [--runs <n>] [--evidence]
+//   node --experimental-strip-types .capture/pi/probe-sessions.mjs [--scratch <dir>] [session...] [--runs <n>] [--evidence]
+// With `--scratch <dir>` every case, the version check, the git check, and
+// the generated extension's build run in a new folder of their own under it,
+// and are left there; without it, in temporary folders that are removed. Every
+// child gets isolatedPiEnvironment with nothing inherited from the PI_*, HKN_*,
+// HOOKNOSTIC_* or GIT_* families, and the runner refuses a home or state
+// location outside that folder (probe-sessions-runner.mjs, .capture/README.md).
 //
 // The stop-prevent-* sessions run only when named. Each loads the generated
 // extension as project delivery, built for the build under test with Pi
@@ -12,7 +18,7 @@
 // (prevent-stop-once). The run it stops finished normally. Each session asks
 // whether pi continues: does the hook's reason reach a later model request?
 // One session per surface: print mode, RPC, and the interactive TUI under
-// node-pty. `--runs <n>` repeats each named session. `--evidence` records a
+// node-pty. They need `--scratch`. `--runs <n>` repeats each named session. `--evidence` records a
 // build that has no record yet: it writes their redacted summary to
 // stop-prevent-evidence/<version>.json, refuses while that file exists, and
 // refuses a working tree whose extension sources differ from HEAD, because the
@@ -23,9 +29,9 @@
 // folder in its own install's node_modules on Windows.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -41,8 +47,16 @@ const { piAdapter } = await import("../../packages/adapter-pi/src/index.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 // A scratch install only, every pi started without inherited PI_* variables
 // and with a disposable home (isolated-pi.mjs).
-const { isolatedPiVersion, scratchPiBinary, withoutPiVariables } = await import("./isolated-pi.mjs");
-const pi = scratchPiBinary();
+const { caseRoot, isolatedPiVersion, removeCaseRoot, scratchPiBinary } = await import("./isolated-pi.mjs");
+const {
+  assertInside,
+  childEnvironment,
+  parseSessionArguments,
+  runnerBaseEnvironment,
+  sessionEnvironment,
+  withProcessEnvironment,
+  writeNewRecord,
+} = await import("./probe-sessions-runner.mjs");
 const out = resolve(process.env.HKN_PI_SESSION_OUTPUT ?? join(repo, ".capture/pi/captured-sessions", process.platform));
 
 const bash = (command) => ({ kind: "tool", toolName: "bash", arguments: { command } });
@@ -140,34 +154,43 @@ const SESSIONS = {
   "stop-prevent-tui": { ...STOP_PREVENT, tui: true },
 };
 
-const argv = process.argv.slice(2);
-const runsAt = argv.indexOf("--runs");
-const runs = runsAt === -1 ? 1 : Number(argv[runsAt + 1]);
-if (!Number.isInteger(runs) || runs < 1) throw new Error("--runs takes a positive integer");
-const writeEvidence = argv.includes("--evidence");
-const named = argv.filter((value, index) => !value.startsWith("--") && argv[index - 1] !== "--runs");
-for (const label of named) if (!(label in SESSIONS)) throw new Error("Unknown session: " + label);
-const selected = Object.entries(SESSIONS).filter(([label, config]) =>
-  named.length > 0 ? named.includes(label) : config.named !== true,
-);
-const stopPreventLabels = selected.filter(([, config]) => config.hook !== undefined).map(([label]) => label);
-if (writeEvidence && stopPreventLabels.length === 0) throw new Error("--evidence needs a stop-prevent-* session");
+// `--scratch` and `--runs` and their operands are taken out before any
+// argument names a session (probe-sessions-runner.mjs).
+const { scratch, runs, evidence: writeEvidence, selected } = parseSessionArguments(process.argv.slice(2), SESSIONS);
+const pi = scratchPiBinary();
+/** No credentials and no inherited PI_*, HKN_*, HOOKNOSTIC_* or GIT_* name reach any child. */
+const baseEnv = runnerBaseEnvironment(withoutCredentials());
 
-const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
-/** HEAD, once the working tree's extension sources are shown to equal it. */
+/** A child's case folder, with its environment checked against the boundary before it starts. */
+function childRoot(label, prefix) {
+  const root = caseRoot(scratch, prefix, label);
+  const env = childEnvironment(baseEnv, root);
+  assertInside(scratch ?? root, env, [root]);
+  return { root, env };
+}
+
+/** git in the checkout, with a disposable home: no inherited git or user configuration redirects it. */
 function cleanRevision() {
-  const sources = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
-  const differing = [
-    git(["diff", "--name-only", "HEAD", "--", ...sources]),
-    git(["ls-files", "--others", "--exclude-standard", "--", ...sources]),
-  ].filter(Boolean);
-  if (differing.length > 0) throw new Error(`Extension sources differ from HEAD:\n${differing.join("\n")}`);
-  return git(["rev-parse", "--short", "HEAD"]);
+  const { root, env } = childRoot("git", "hkn-pi-sessions-git-");
+  try {
+    const git = (args) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" }).trim();
+    const sources = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
+    const differing = [
+      git(["diff", "--name-only", "HEAD", "--", ...sources]),
+      git(["ls-files", "--others", "--exclude-standard", "--", ...sources]),
+    ].filter(Boolean);
+    if (differing.length > 0) throw new Error(`Extension sources differ from HEAD:\n${differing.join("\n")}`);
+    return git(["rev-parse", "--short", "HEAD"]);
+  } finally {
+    removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });
+  }
 }
 const revision = writeEvidence ? cleanRevision() : undefined;
 
 mkdirSync(out, { recursive: true });
-const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
+// isolatedPiVersion runs `--version` in a case folder under --scratch, in
+// isolatedPiEnvironment (isolated-pi.mjs).
+const version = await isolatedPiVersion(runProcess, pi, baseEnv, scratch);
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const evidencePath = join(repo, ".capture/pi/stop-prevent-evidence", `${version}.json`);
@@ -188,8 +211,11 @@ writeFileSync(join(out, "metadata.json"), JSON.stringify(metadata, null, 2) + "\
 let template;
 async function generatedExtension() {
   if (template !== undefined) return template;
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-sessions-template-"));
-  const build = await buildPlaybackArtifact(piAdapter(), join(root, "project"), { version });
+  const { root, env } = childRoot("template", "hkn-pi-sessions-template-");
+  // The bundler starts esbuild's service with the process environment.
+  const build = await withProcessEnvironment(env, () =>
+    buildPlaybackArtifact(piAdapter(), join(root, "project"), { version }),
+  );
   const hash = createHash("sha256");
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -201,13 +227,6 @@ async function generatedExtension() {
   walk(join(build.artifactDir, ".pi", "extensions"));
   template = { root, artifactDir: build.artifactDir, sha256: hash.digest("hex") };
   return template;
-}
-
-/** An environment with no inherited Pi or capture variable: the session sets its own. */
-function isolatedEnvironment(root) {
-  const env = withoutPiVariables(withoutCredentials());
-  for (const name of Object.keys(env)) if (/^(?:HKN_|HOOKNOSTIC_)/i.test(name)) delete env[name];
-  return { ...env, HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: join(root, "agent") };
 }
 
 const lines = (path) =>
@@ -305,8 +324,8 @@ async function runTui(args, options) {
   } finally {
     if (process.platform === "win32" && child.pid) {
       await runProcess("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-        cwd: tmpdir(),
-        env: withoutCredentials(),
+        cwd: options.root,
+        env: childEnvironment(baseEnv, options.root),
         timeoutMs: 5000,
       }).catch(() => {});
     }
@@ -341,7 +360,7 @@ const records = {};
 for (const [label, config] of selected) {
   if (config.platforms && !config.platforms.includes(process.platform)) continue;
   for (let run = 1; run <= runs; run++) {
-    const root = mkdtempSync(join(tmpdir(), "hkn-pi-sessions-"));
+    const root = caseRoot(scratch, "hkn-pi-sessions-", runs === 1 ? label : `${label}-${run}`);
     try {
       const project = join(root, "project");
       const capture = join(root, "captured");
@@ -356,21 +375,17 @@ for (const [label, config] of selected) {
       writeFileSync(settingsPath, JSON.stringify({ ...existing, ...config.settings }));
       cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
       config.setup?.(project);
-      const env = {
-        ...isolatedEnvironment(root),
+      // Every name the session sets goes through `set`, so no inherited
+      // spelling of one sits beside it; isolatedPiEnvironment also keeps pi
+      // offline, so the loopback model is its only traffic (.capture/README.md).
+      const env = sessionEnvironment(baseEnv, root, {
         HKN_CAPTURE_DIR: capture,
         HKN_PI_PROBE: config.probe ?? "tee",
-        // A hook session also keeps pi off the network, so the loopback model
-        // is its only traffic (both variables are read by 0.84.4 and 1.x).
         ...(config.hook === undefined
           ? {}
-          : {
-              HOOKNOSTIC_PLAYBACK_TRACE: tracePath,
-              HOOKNOSTIC_PLAYBACK_EFFECTS: config.hook.join(","),
-              PI_OFFLINE: "1",
-              PI_SKIP_VERSION_CHECK: "1",
-            }),
-      };
+          : { HOOKNOSTIC_PLAYBACK_TRACE: tracePath, HOOKNOSTIC_PLAYBACK_EFFECTS: config.hook.join(",") }),
+      });
+      assertInside(scratch ?? root, env, [project]);
       const server = await startModelPlayback("openai-chat", "rewrite", config.turns);
       let result;
       try {
@@ -391,7 +406,7 @@ for (const [label, config] of selected) {
         result = config.rpc
           ? await runRpc(args, { cwd: project, env, prompt: config.prompt, after: config.rpc })
           : config.tui
-            ? await runTui(args, { cwd: project, env, prompt: config.prompt, capture })
+            ? await runTui(args, { cwd: project, env, prompt: config.prompt, capture, root })
             : await runProcess(pi.command, [...pi.args, ...args, "--no-session", "-p", config.prompt], {
                 cwd: project,
                 env,
@@ -462,11 +477,11 @@ for (const [label, config] of selected) {
       if (!config.tui && result.code !== 0) throw new Error(`${label}: Pi exited ${result.code}: ${result.stderr}`);
       if (config.hook !== undefined) (records[label] ??= []).push(observation);
     } finally {
-      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });
     }
   }
 }
-if (template !== undefined) rmSync(template.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+if (template !== undefined) removeCaseRoot(scratch, template.root, { maxRetries: 10, retryDelay: 200 });
 
 if (writeEvidence) {
   const redaction = createRedaction(metadata.account);
@@ -489,8 +504,8 @@ if (writeEvidence) {
       ]),
     ),
   };
-  mkdirSync(join(repo, ".capture/pi/stop-prevent-evidence"), { recursive: true });
-  writeFileSync(evidencePath, redaction.published(JSON.stringify(redaction.redact(summary), null, 2) + "\n"));
+  // Whole or not at all, and never over an existing record.
+  writeNewRecord(evidencePath, redaction.published(JSON.stringify(redaction.redact(summary), null, 2) + "\n"));
   console.log(`wrote ${evidencePath}`);
 }
 // node-pty can keep the event loop alive after the TUI session.

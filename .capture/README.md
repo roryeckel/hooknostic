@@ -26,6 +26,9 @@ A runner's `--scratch` option names the folder its harness process runs in.
   `pi/probe-abort-prevent.mjs`, and `pi/probe-settle-delivery.mjs` run each case
   in a new subdirectory of their own under it, and leave it there. Without
   the option, each case runs in a temporary folder that is then removed.
+- `pi/probe-sessions.mjs` does the same, and its `stop-prevent-*` sessions
+  require the option. Its version check, git check, and the generated
+  extension's build also run in folders of their own under it.
 
 A runner resolves a relative `--scratch` and a relative record folder against
 its own working folder, then passes absolute paths to anything that runs

@@ -31,9 +31,11 @@ contracts introduced on master after the original Pi adapter.
   compaction, and a stop-prevention continuation), writing to ignored
   `captured-sessions/<platform>/`. `promote-sessions.mjs` curates them into
   the reference fixture directory. See [pi 1.3.0 recapture](#pi-130-recapture-windows-and-linux-2026-10-19).
-  Its `stop-prevent-*` sessions, run only when named, drive the generated
-  extension's stop prevention in print mode, over RPC, and in the TUI, and
-  write `stop-prevent-evidence/<version>.json`. See
+  Its `stop-prevent-*` sessions, run only when named and only with
+  `--scratch <dir>`, drive the generated extension's stop prevention in print
+  mode, over RPC, and in the TUI, and write `stop-prevent-evidence/<version>.json`
+  (`probe-sessions-runner.mjs` holds what the runner decides before starting
+  pi). See
   [Stop prevention on 0.84.4](#stop-prevention-on-0844-windows-2026-12-09).
 - `probe-session-start-notice.mjs` — model-free probe that tests whether
   `ctx.ui` notices from `session_start` reach the user and the model, across
@@ -259,18 +261,48 @@ each surface matched the table above. A canary in the scratch quarantine
 folder was removed, and the global install and the real `~/.pi` were left
 unchanged.
 
+**The committed observation predates the runner's current form.** The five
+runs per surface and the confirming run above were made by the runner at
+`f27cc71c` and earlier. On 2026-12-10, after #334 and #347 merged, the runner
+was brought to `.capture/README.md`'s conventions, and the capture was not
+re-run:
+- pi is started only from a scratch install under `HKN_PI_SCRATCH_ROOT`
+  (`isolated-pi.mjs`), and these sessions require `--scratch <dir>`, taken
+  out of the arguments with its operand before any session is read.
+- Every case, the version check, the git check, and the generated
+  extension's build run in their own folder under it. The runner refuses a
+  home or state location outside it (`probe-sessions-runner.mjs`).
+- Every child, git, taskkill and the bundler's esbuild service included,
+  gets `isolatedPiEnvironment`. Every name the runner sets is set once, in
+  any spelling a Windows child reads, and nothing is inherited from the
+  `PI_*`, `HKN_*`, `HOOKNOSTIC_*` or `GIT_*` families. Every session, not
+  only the stop-prevent ones, now runs with `PI_OFFLINE` and
+  `PI_SKIP_VERSION_CHECK`.
+- `--evidence` writes its record atomically, and never over one.
+
+The committed runs differed in these ways:
+- They ran the global install, through `pi` on PATH.
+- They ran in temporary folders.
+- Their sessions spread the environment before setting their own names.
+- Their `git` check ran with the inherited environment.
+- Their detection ran with the real home.
+
 Reproduce from the repository root after `pnpm run bundle`, with the build
-under test installed into a scratch prefix, outside the checkout:
+under test installed into a scratch prefix under `HKN_PI_SCRATCH_ROOT`,
+outside the checkout and every global prefix (`isolated-pi.mjs`):
 
 ```sh
-npm install --prefix <scratch> --ignore-scripts @earendil-works/pi-coding-agent@0.84.4
-HKN_PI_BINARY=<scratch>/node_modules/.bin/pi HKN_PI_EXPECTED_VERSION=0.84.4 \
-  node --experimental-strip-types .capture/pi/probe-sessions.mjs \
+npm install --prefix <root>/pi-0.84.4 --ignore-scripts @earendil-works/pi-coding-agent@0.84.4
+HKN_PI_SCRATCH_ROOT=<root> HKN_PI_BINARY=<root>/pi-0.84.4/node_modules/.bin/pi \
+  HKN_PI_EXPECTED_VERSION=0.84.4 \
+  node --experimental-strip-types .capture/pi/probe-sessions.mjs --scratch <root>/runs \
   stop-prevent-print stop-prevent-rpc stop-prevent-tui --runs 5
 ```
 
-On Windows, name `pi.cmd`. This prints one line per run and writes ignored
-`captured-sessions/`; the committed record is not touched. `--evidence`
+On Windows, name `pi.cmd`; the probe starts the package's own `bin.pi` entry
+with this Node, never the launcher. This prints one line per run, leaves each
+case's folder under `--scratch`, and writes ignored `captured-sessions/`; the
+committed record is not touched. `--evidence`
 records a build that has no record yet: it writes
 `stop-prevent-evidence/<version>.json`, refuses while that file exists, and
 refuses a working tree whose extension sources differ from HEAD. The
