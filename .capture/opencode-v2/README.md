@@ -1437,3 +1437,26 @@ Consequence: no decoder, shim or capability change; 2.5.0 stays inside the
 sequence from the 2.4.0 discovery record and the 2.5.0 record: one attempt
 before 2.5.0, two from it under default protocol selection, one with
 `protocol: "legacy"`. It still asserts that no GET reaches the endpoint.
+
+## Runner changes after these observations (2026-12)
+
+This branch changed the drive after the observations above were recorded,
+through "Compaction on 2.4.6" and "2.5.0", and they were not captured again.
+The approval, prompt-context and route drives ("Approval from a tool.before
+hook", "Prompt context as an instruction entry", and
+`.capture/opencode-v2-routes`) ran with these changes. What the earlier
+drives ask the harness is unchanged:
+
+- Every drive's environment now carries `HKN_ROUTE_CONTROL`, a path in the
+  drive's root. Only the routes probe plugin reads it, and only the `route-*`
+  drives install that plugin.
+- `HKN_TARGET_VERSION`, when set, builds the generated artifact for that
+  build instead of the reference build. Unset, the artifact is as before.
+- `session-model.mjs` has more reply modes (`text`, `summary`,
+  `tool-each-turn`, `slow`, `approval`). Its default replies are unchanged.
+- `lifecycle.mjs` gives the `approval` drive the `request-approval` playback
+  effect. Every other drive's effects are unchanged.
+- `promote-audits.mjs approval` and `prompt-context` write through
+  `promote-files.mjs`: all of a promotion's files or none, under a lock, each
+  by rename, never replacing another record. The files they promoted were
+  written before that, by plain writes, with the same content.
