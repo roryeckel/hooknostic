@@ -202,6 +202,10 @@ redacted at its first write:
   `.claude/settings.json` and `mcp.json`, and replaces any run of token
   characters whose window of that length hashes to the digest
   (`redact-secret.mjs`). Neither reads a credential from its environment.
+- The committed entry: the run records the token's digest and length in its
+  summary (never the token), and promotion (`promote-run.mjs`) redacts the
+  run's entry by them once more before it reaches
+  `observations-<version>.json`.
 
 Claude Code's own files are not the runner's and are not redacted: its
 transcript under `<run>/claude-config/projects/`, and its state in

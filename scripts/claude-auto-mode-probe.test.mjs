@@ -39,6 +39,7 @@ import {
   SPEND_FLAG,
   within,
 } from "../.capture/claude-auto-mode-rewrite/preflight.mjs";
+import { runEntry } from "../.capture/claude-auto-mode-rewrite/promote-run.mjs";
 import {
   digestArgs,
   digestRedactor,
@@ -478,6 +479,38 @@ describe("records the runner owns, redacted at their first write", () => {
       expect(text).toContain(REDACTED);
     });
   }, 30_000);
+
+  // Sweep finding: promotion wrote the committed entry redacting home paths
+  // only. It now redacts by the run's recorded digest too, so a token that
+  // reached the run folder still never reaches the committed file.
+  it("promotion redacts a run's entry by the digest the run recorded", () => {
+    withScratch((dir) => {
+      const summary = {
+        mode: "paid-flags-on",
+        redaction: readDigestArgs(digestArgs(TOKEN)).target,
+        command: "claude",
+        env: {},
+        prompt: "p",
+        promptSent: false,
+        exitedOnItsOwn: true,
+        preToolUse: [{ tool: "Bash", input: { command: `echo ${TOKEN}` }, rewrote: null }],
+        postToolUse: [],
+        permissionDenied: [],
+        permissionRequest: [],
+        mcpServerRan: [],
+        toolUses: [],
+        toolResults: [{ tool_use_id: "t", is_error: false, content: `out ${TOKEN}` }],
+        denialTextSeen: false,
+      };
+      writeFileSync(
+        join(dir, "transcript.jsonl"),
+        `${JSON.stringify({ type: "assistant", message: { id: "m", model: "x", usage: {}, content: [{ type: "text", text: TOKEN }] } })}\n`,
+      );
+      const entry = JSON.stringify(runEntry(dir, summary));
+      expect(entry.includes(TOKEN)).toBe(false);
+      expect(entry.split(REDACTED)).toHaveLength(4);
+    });
+  });
 
   it("finds the token by digest anywhere in a run of token characters, and leaves other text alone", () => {
     const redact = digestRedactor(readDigestArgs(digestArgs(TOKEN)).target);

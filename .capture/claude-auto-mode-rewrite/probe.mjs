@@ -79,7 +79,7 @@ const { startModelPlayback } = await import("../claude-hook-outputs/common.mjs")
 const { createScreen, SETTLE_MS, sleep, until, walk } = await import("../claude-hook-outputs/pty.mjs");
 const { startPtyHost } = await import("../../scripts/pty-process.mjs");
 const { costModels, featureFlagRecord, FLAG_FETCH_OFF, statusRow } = await import("./flag-fetch.mjs");
-const { digestArgs, exactRedactor } = await import("./redact-secret.mjs");
+const { digestArgs, exactRedactor, readDigestArgs } = await import("./redact-secret.mjs");
 const { verifyBinary } = await import("./binary.mjs");
 
 const HERE = resolve(fileURLToPath(new URL(".", import.meta.url)));
@@ -330,6 +330,9 @@ const billedModels = costModels(snapshots.cost ?? "");
 const observation = {
   mode: plan.mode,
   version,
+  // The token's digest and length (never the token), so promotion redacts the
+  // run's entry once more (promote-run.mjs).
+  redaction: token === undefined ? null : readDigestArgs(redactArgs).target,
   binary: plan.claude,
   command: [plan.claude.replace(/.*[\\/]/, ""), ...argv.map((arg) => (arg === mcpConfig ? "<scratch>/mcp.json" : arg))].join(" "),
   env: !plan.paid
