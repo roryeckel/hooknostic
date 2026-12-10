@@ -1,9 +1,18 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { types } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
 import type { SlotCheck, SlotRuntime } from "./slots.js";
-import { RUNTIME_SLOT_CHECKS, slotChecksFor } from "./slots.js";
+import {
+  ORDINARY_ENGINE_CLASS_NAMES,
+  REFUSED_ENGINE_CLASSES,
+  REFUSED_ENGINE_CLASSES_BY_BUN,
+  RUNTIME_SLOT_CHECKS,
+  slotChecksFor,
+} from "./slots.js";
+
+const ORDINARY = new Set(ORDINARY_ENGINE_CLASS_NAMES);
 
 const tells = (checks: readonly SlotCheck[], value: object) => checks.some((check) => check(value));
 const posed = (value: object, prototype: object | null) =>
@@ -156,6 +165,117 @@ describe("the engine-class check on Bun", () => {
     );
     expect(tells(checks, posed(new HostBlob(), Object.prototype))).toBe(true);
     expect(tells(checks, odd)).toBe(false);
+  });
+
+  // A Bun build that gives some valid record a class name no observation
+  // has seen must not block the call: only listed names are refused, and
+  // anything else is left to the walk's own rules.
+  it.each(["SomeNewRecordClass", "JSFinalObject", "Object ", "Arguments"])(
+    "refuses no object the engine names %j, which is on no list",
+    (name) => {
+      const unlisted = new WeakSet<object>();
+      const checks = slotChecksFor(runtime({ jsc: bunJsc((value) => (unlisted.has(value) ? name : jscClass(value))) }));
+      expect(checks).toHaveLength(slotChecksFor(runtime({})).length + 1);
+      const record = { command: "x" };
+      unlisted.add(record);
+      expect(tells(checks, record)).toBe(false);
+      const bare = posed({}, null);
+      unlisted.add(bare);
+      expect(tells(checks, bare)).toBe(false);
+      expect(tells(checks, posed(new HostBlob(), Object.prototype))).toBe(true);
+    },
+  );
+
+  // Anything missing, any throw and any other answer while the check
+  // proves itself disables it, and only it: slotChecksFor still returns
+  // the other checks, and plain records stay accepted.
+  const throwing = () => {
+    throw new Error("refused at load");
+  };
+  const guarded: [string, Partial<SlotRuntime>][] = [
+    ["Blob is missing", { jsc: bunJsc(), Blob: undefined }],
+    [
+      "the Blob constructor throws",
+      {
+        jsc: bunJsc(),
+        Blob: function ThrowingBlob() {
+          throwing();
+        } as unknown as SlotRuntime["Blob"],
+      },
+    ],
+    ["setPrototypeOf throws", { jsc: bunJsc(), setPrototypeOf: throwing }],
+    ["jscDescribe throws", { jsc: { jscDescribe: throwing } }],
+    [
+      "jscDescribe throws for the Blob only",
+      { jsc: { jscDescribe: (value: object) => (hostObjects.has(value) ? throwing() : bunJsc().jscDescribe(value)) } },
+    ],
+    ["jscDescribe answers something unparseable", { jsc: { jscDescribe: () => "Object: 0x0 garbled" } }],
+    ["jscDescribe answers a non-string", { jsc: { jscDescribe: () => 42 } }],
+  ];
+  it.each(guarded)("is disabled, and nothing else, when %s", (_name, overrides) => {
+    let checks: SlotCheck[] = [];
+    expect(() => (checks = slotChecksFor(runtime(overrides)))).not.toThrow();
+    expect(checks).toHaveLength(slotChecksFor(runtime({})).length);
+    for (const [, value] of plain()) expect(tells(checks, value)).toBe(false);
+    expect(tells(checks, posed(new HostBlob(), Object.prototype))).toBe(false);
+    expect(tells(checks, posed(new Date(0), Object.prototype))).toBe(true);
+  });
+});
+
+// The list of refused engine classes and the evidence for it cannot drift
+// apart: each Bun build's list is what that build's observation file shows.
+describe("REFUSED_ENGINE_CLASSES_BY_BUN", () => {
+  const observations = new URL("../../../.capture/sdk-slot-checks/observations/", import.meta.url);
+  interface Judged {
+    engineClass: string | null;
+    refusedWithoutEngineBy: string | null;
+  }
+  interface Observation {
+    runtime: string;
+    rows: { kind: string; available: boolean; objectPrototype?: Judged; nullPrototype?: Judged }[];
+    walkAcceptsControls: Record<string, boolean>;
+    controlEngineClasses: Record<string, string | null>;
+  }
+  const read = (build: string) =>
+    JSON.parse(readFileSync(new URL(`bun-${build}.json`, observations), "utf8")) as Observation;
+  const builds = readdirSync(observations)
+    .map((file) => /^bun-(.+)\.json$/.exec(file)?.[1])
+    .filter((build): build is string => build !== undefined)
+    .sort();
+
+  it("has a list for exactly the Bun builds observed", () => {
+    expect(Object.keys(REFUSED_ENGINE_CLASSES_BY_BUN).sort()).toEqual(builds);
+  });
+
+  it.each(builds)("lists, for Bun %s, the classes of the kinds only the engine-class check refuses", (build) => {
+    const observed = read(build);
+    expect(observed.runtime).toBe(`bun ${build}`);
+    const needed = new Set<string>();
+    for (const row of observed.rows) {
+      if (!row.available) continue;
+      for (const judged of [row.objectPrototype!, row.nullPrototype!]) {
+        if (judged.refusedWithoutEngineBy !== null) continue;
+        // Intl and Temporal objects: named Object, undetectable, never listed.
+        if (judged.engineClass === null || ORDINARY.has(judged.engineClass)) continue;
+        needed.add(judged.engineClass);
+      }
+    }
+    expect([...REFUSED_ENGINE_CLASSES_BY_BUN[build]!].sort()).toEqual([...needed].sort());
+  });
+
+  it.each(builds)("names no record Bun %s's walk must accept with a refused class", (build) => {
+    const observed = read(build);
+    expect(Object.values(observed.walkAcceptsControls).every(Boolean)).toBe(true);
+    for (const name of Object.values(observed.controlEngineClasses)) {
+      expect(name === null ? null : ORDINARY.has(name)).toBe(true);
+      expect(REFUSED_ENGINE_CLASSES).not.toContain(name);
+    }
+  });
+
+  it("refuses on any Bun the union of every build's list", () => {
+    expect([...REFUSED_ENGINE_CLASSES]).toEqual(
+      [...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort(),
+    );
   });
 });
 

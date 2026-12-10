@@ -18,6 +18,22 @@
     "Proxy of a record": true,
     "record with BigInt and Symbol keys": true
   },
+  "controlEngineClasses": {
+    "plain record": null,
+    "null-prototype record": null,
+    "parsed record": null,
+    "frozen record": null,
+    "sealed record": null,
+    "non-extensible record": null,
+    "dictionary-mode record": null,
+    "record with 5000 keys": null,
+    "record with numeric keys": null,
+    "structured-cloned record": null,
+    "null-prototype record from another realm": null,
+    "the SDK's own frozen copy": null,
+    "Proxy of a record": null,
+    "record with BigInt and Symbol keys": null
+  },
   "crossRealmRecordRefusedAt": "$",
   "rows": [
     {
@@ -25,11 +41,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "ArrayBuffer.isView"
+        "by": "ArrayBuffer.isView",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "ArrayBuffer.isView"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "ArrayBuffer.isView"
+        "by": "ArrayBuffer.isView",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "ArrayBuffer.isView"
       }
     },
     {
@@ -37,11 +57,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "ArrayBuffer.isView"
+        "by": "ArrayBuffer.isView",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "ArrayBuffer.isView"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "ArrayBuffer.isView"
+        "by": "ArrayBuffer.isView",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "ArrayBuffer.isView"
       }
     },
     {
@@ -49,11 +73,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isAnyArrayBuffer"
+        "by": "node:util isAnyArrayBuffer",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isAnyArrayBuffer"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isAnyArrayBuffer"
+        "by": "node:util isAnyArrayBuffer",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isAnyArrayBuffer"
       }
     },
     {
@@ -61,11 +89,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isAnyArrayBuffer"
+        "by": "node:util isAnyArrayBuffer",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isAnyArrayBuffer"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isAnyArrayBuffer"
+        "by": "node:util isAnyArrayBuffer",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isAnyArrayBuffer"
       }
     },
     {
@@ -73,11 +105,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       }
     },
     {
@@ -85,11 +121,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       }
     },
     {
@@ -97,11 +137,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       }
     },
     {
@@ -109,11 +153,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       }
     },
     {
@@ -121,11 +169,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isBoxedPrimitive"
+        "by": "node:util isBoxedPrimitive",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isBoxedPrimitive"
       }
     },
     {
@@ -133,11 +185,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isDate"
+        "by": "node:util isDate",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isDate"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isDate"
+        "by": "node:util isDate",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isDate"
       }
     },
     {
@@ -145,11 +201,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isRegExp"
+        "by": "node:util isRegExp",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isRegExp"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isRegExp"
+        "by": "node:util isRegExp",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isRegExp"
       }
     },
     {
@@ -157,11 +217,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isMap"
+        "by": "node:util isMap",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isMap"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isMap"
+        "by": "node:util isMap",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isMap"
       }
     },
     {
@@ -169,11 +233,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isSet"
+        "by": "node:util isSet",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isSet"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isSet"
+        "by": "node:util isSet",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isSet"
       }
     },
     {
@@ -181,11 +249,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isWeakMap"
+        "by": "node:util isWeakMap",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isWeakMap"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isWeakMap"
+        "by": "node:util isWeakMap",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isWeakMap"
       }
     },
     {
@@ -193,11 +265,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isWeakSet"
+        "by": "node:util isWeakSet",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isWeakSet"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isWeakSet"
+        "by": "node:util isWeakSet",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isWeakSet"
       }
     },
     {
@@ -205,11 +281,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isMapIterator"
+        "by": "node:util isMapIterator",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isMapIterator"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isMapIterator"
+        "by": "node:util isMapIterator",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isMapIterator"
       }
     },
     {
@@ -217,11 +297,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isSetIterator"
+        "by": "node:util isSetIterator",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isSetIterator"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isSetIterator"
+        "by": "node:util isSetIterator",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isSetIterator"
       }
     },
     {
@@ -229,11 +313,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isGeneratorObject"
+        "by": "node:util isGeneratorObject",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isGeneratorObject"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isGeneratorObject"
+        "by": "node:util isGeneratorObject",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isGeneratorObject"
       }
     },
     {
@@ -241,11 +329,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isGeneratorObject"
+        "by": "node:util isGeneratorObject",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isGeneratorObject"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isGeneratorObject"
+        "by": "node:util isGeneratorObject",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isGeneratorObject"
       }
     },
     {
@@ -253,11 +345,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isPromise"
+        "by": "node:util isPromise",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isPromise"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isPromise"
+        "by": "node:util isPromise",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isPromise"
       }
     },
     {
@@ -265,11 +361,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isNativeError"
+        "by": "node:util isNativeError",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isNativeError"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isNativeError"
+        "by": "node:util isNativeError",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isNativeError"
       }
     },
     {
@@ -277,12 +377,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -293,12 +397,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -309,12 +417,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -325,12 +437,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -341,12 +457,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -357,12 +477,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -373,12 +497,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -389,12 +517,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -405,12 +537,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -421,12 +557,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -437,12 +577,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -453,12 +597,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -469,12 +617,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -489,12 +641,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -505,12 +661,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -521,12 +681,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -537,12 +701,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -553,12 +721,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -569,11 +741,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kHandle)"
+        "by": "rule (c): own symbol key Symbol(kHandle)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kHandle)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kHandle)"
+        "by": "rule (c): own symbol key Symbol(kHandle)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kHandle)"
       }
     },
     {
@@ -581,11 +757,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kHandle)"
+        "by": "rule (c): own symbol key Symbol(kHandle)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kHandle)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kHandle)"
+        "by": "rule (c): own symbol key Symbol(kHandle)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kHandle)"
       }
     },
     {
@@ -593,12 +773,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -609,12 +793,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -625,12 +813,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -641,11 +833,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(dispatcher)"
+        "by": "rule (c): own symbol key Symbol(dispatcher)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(dispatcher)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(dispatcher)"
+        "by": "rule (c): own symbol key Symbol(dispatcher)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(dispatcher)"
       }
     },
     {
@@ -653,11 +849,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(state)"
+        "by": "rule (c): own symbol key Symbol(state)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(state)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(state)"
+        "by": "rule (c): own symbol key Symbol(state)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(state)"
       }
     },
     {
@@ -665,11 +865,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(state)"
+        "by": "rule (c): own symbol key Symbol(state)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(state)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(state)"
+        "by": "rule (c): own symbol key Symbol(state)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(state)"
       }
     },
     {
@@ -677,11 +881,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kType)"
+        "by": "rule (c): own symbol key Symbol(kType)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kType)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kType)"
+        "by": "rule (c): own symbol key Symbol(kType)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kType)"
       }
     },
     {
@@ -689,11 +897,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kType)"
+        "by": "rule (c): own symbol key Symbol(kType)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kType)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kType)"
+        "by": "rule (c): own symbol key Symbol(kType)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kType)"
       }
     },
     {
@@ -701,11 +913,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kType)"
+        "by": "rule (c): own symbol key Symbol(kType)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kType)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kType)"
+        "by": "rule (c): own symbol key Symbol(kType)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kType)"
       }
     },
     {
@@ -713,12 +929,16 @@
       "available": true,
       "objectPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
       },
       "nullPrototype": {
         "refused": false,
+        "engineClass": null,
+        "refusedWithoutEngineBy": null,
         "copy": {
           "command": "x"
         }
@@ -729,11 +949,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       }
     },
     {
@@ -741,11 +965,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       }
     },
     {
@@ -753,11 +981,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(type)"
+        "by": "rule (c): own symbol key Symbol(type)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(type)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(type)"
+        "by": "rule (c): own symbol key Symbol(type)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(type)"
       }
     },
     {
@@ -765,11 +997,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(encoder)"
+        "by": "rule (c): own symbol key Symbol(encoder)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(encoder)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(encoder)"
+        "by": "rule (c): own symbol key Symbol(encoder)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(encoder)"
       }
     },
     {
@@ -777,11 +1013,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(decoder)"
+        "by": "rule (c): own symbol key Symbol(decoder)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(decoder)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(decoder)"
+        "by": "rule (c): own symbol key Symbol(decoder)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(decoder)"
       }
     },
     {
@@ -789,11 +1029,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "node:util isNativeError"
+        "by": "node:util isNativeError",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isNativeError"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "node:util isNativeError"
+        "by": "node:util isNativeError",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "node:util isNativeError"
       }
     },
     {
@@ -801,11 +1045,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "nested value at $.port1"
+        "by": "nested value at $.port1",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "nested value at $.port1"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "nested value at $.port1"
+        "by": "nested value at $.port1",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "nested value at $.port1"
       }
     },
     {
@@ -813,11 +1061,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       }
     },
     {
@@ -825,11 +1077,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "rule (c): own symbol key Symbol(kEvents)"
+        "by": "rule (c): own symbol key Symbol(kEvents)",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "rule (c): own symbol key Symbol(kEvents)"
       }
     },
     {
@@ -837,11 +1093,15 @@
       "available": true,
       "objectPrototype": {
         "refused": true,
-        "by": "ArrayBuffer.isView"
+        "by": "ArrayBuffer.isView",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "ArrayBuffer.isView"
       },
       "nullPrototype": {
         "refused": true,
-        "by": "ArrayBuffer.isView"
+        "by": "ArrayBuffer.isView",
+        "engineClass": null,
+        "refusedWithoutEngineBy": "ArrayBuffer.isView"
       }
     }
   ]

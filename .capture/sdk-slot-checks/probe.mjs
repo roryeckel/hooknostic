@@ -106,20 +106,35 @@ const present = slots.UTIL_SLOT_PREDICATES.filter((name) => typeof types[name] =
 const engineCheck =
   slots.RUNTIME_SLOT_CHECKS.length === 1 + present.length + 1 ? slots.RUNTIME_SLOT_CHECKS.at(-1) : undefined;
 
-/** What decided a refusal at `$`, asked in the walk's order. */
-function decidedBy(value) {
+// The engine's class for an object, read straight from bun:jsc with the
+// pattern slots.ts parses, independent of which classes the SDK refuses.
+const getBuiltinModule = process.getBuiltinModule;
+const jsc = typeof getBuiltinModule === "function" ? getBuiltinModule.call(process, "bun:jsc") : undefined;
+const engineClassOf = (value) => {
+  if (typeof jsc?.jscDescribe !== "function") return null;
+  return slots.JSC_CLASS.exec(String(jsc.jscDescribe(value)))?.[1] ?? null;
+};
+
+/**
+ * What refuses `value` without the engine-class check, asked in the walk's
+ * order, or null when only that check could: `ArrayBuffer.isView`, a
+ * `node:util` predicate, an own key rules (c) or (e) refuse, or an own value
+ * that is itself refused.
+ */
+function refusedWithoutEngineBy(value) {
   if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return "rule (a)";
   if (ArrayBuffer.isView(value)) return "ArrayBuffer.isView";
   const predicate = present.find((name) => types[name](value));
   if (predicate !== undefined) return `node:util ${predicate}`;
-  if (engineCheck?.(value)) return "engine class (bun:jsc)";
   for (const key of Reflect.ownKeys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (typeof key === "symbol") return `rule (c): own symbol key ${key.toString()}`;
     if (!descriptor.enumerable) return `rule (c): own non-enumerable key ${key}`;
     if (!("value" in descriptor)) return `rule (e): own accessor ${key}`;
+    const nested = sdk.findNonJsonPath(descriptor.value);
+    if (nested !== undefined) return `nested value at $.${key}`;
   }
-  return "other";
+  return null;
 }
 
 const judge = (make, prototype) => {
@@ -129,11 +144,18 @@ const judge = (make, prototype) => {
   } catch {
     // Not extensible: judged without the extra key.
   }
+  const engineClass = engineClassOf(value);
+  const withoutEngine = refusedWithoutEngineBy(value);
   const path = sdk.findNonJsonPath(value);
-  if (path === undefined) return { refused: false, copy: sdk.copyJsonValue(value, { freeze: false }) };
-  return { refused: true, by: path === "$" ? decidedBy(value) : `nested value at ${path}` };
+  if (path === undefined)
+    return { refused: false, engineClass, refusedWithoutEngineBy: withoutEngine, copy: sdk.copyJsonValue(value, { freeze: false }) };
+  return {
+    refused: true,
+    by: withoutEngine ?? (engineCheck?.(value) ? `engine class ${engineClass}` : "other"),
+    engineClass,
+    refusedWithoutEngineBy: withoutEngine,
+  };
 };
-
 const rows = [];
 for (const [kind, make] of Object.entries(kinds)) {
   if (make === undefined) {
@@ -174,6 +196,9 @@ const crossRealmRecordRefusedAt = sdk.findNonJsonPath(vm.runInNewContext('({ com
 const walkAcceptsControls = Object.fromEntries(
   Object.entries(controls).map(([name, value]) => [name, sdk.findNonJsonPath(value) === undefined]),
 );
+const controlEngineClasses = Object.fromEntries(
+  Object.entries(controls).map(([name, value]) => [name, engineClassOf(value)]),
+);
 for (const close of opened) close();
 writeFileSync(
   out,
@@ -183,6 +208,7 @@ writeFileSync(
       utilPredicatesMissing: slots.UTIL_SLOT_PREDICATES.filter((name) => !present.includes(name)),
       engineClassCheckInUse: engineCheck !== undefined,
       walkAcceptsControls,
+      controlEngineClasses,
       crossRealmRecordRefusedAt,
       rows,
     },

@@ -903,11 +903,14 @@ composed HookResult
    returning a replacement of its own (ADR-0003, 2026-12-09 amendment). A payload
    that is not a JSON value is refused as HN401 when it is read. That includes an
    object the engine or host made with state no own property shows, whatever its
-   prototype, for the kinds the runtime can tell: everywhere, typed arrays, `Date`,
-   `Map`, boxed primitives, `Blob` and the like; on Bun, while its engine-class check
-   passes its load-time check, also `URL`, `Headers`, `WeakRef` and other natively
-   implemented objects (ADR-0003, 2026-12-10 note, which lists each kind per
-   runtime). For any other object the copy, and so what an adapter writes, is only its
+   prototype, for the kinds the runtime can tell. On every supported runtime, by
+   checks that do not depend on Bun's engine-class self-check: typed arrays, `Date`,
+   `Map`, `Set`, `Promise`, errors and most boxed primitives. On Node by those
+   checks, but on Bun only while its engine-class check passes its load-time check
+   and lists the class: `Blob`, `File`, web streams and event and encoding objects.
+   On Bun only, under that same condition: `URL`, `Headers`, `WeakRef` and other
+   natively implemented objects. ADR-0003's 2026-12-10 note lists each kind per
+   runtime. For any other object the copy, and so what an adapter writes, is only its
    own enumerable JSON data.
 3. Context additions and notifications accumulate in declaration order, each under
    its own conservative configurable size cap.

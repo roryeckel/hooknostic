@@ -126,40 +126,54 @@ but a plain record, accepted such a rewrite and wrote it.
 The walk now also asks, once per object, whether the engine or the host made it with
 state no own property shows, with checks taken when the SDK loads that read no property,
 run no Proxy trap and throw nothing (`packages/sdk/src/slots.ts`): `ArrayBuffer.isView`
-and `node:util`'s `types` predicates everywhere, and on Bun the engine's own class for
-the object, from `bun:jsc`'s `jscDescribe`, where anything but an ordinary `Object`, a
-`ProxyObject` or an `Array` is refused. Such an object is refused as HN401 whatever its
-prototype. The check and the copy are still one walk, so they cannot disagree, and every
-adapter gets the refusal.
+and `node:util`'s `types` predicates everywhere, and on Bun an engine-class check. That
+check reads the engine's own class for the object from `bun:jsc`'s `jscDescribe` and
+refuses only the class names on a committed list, built per Bun build from the
+observations below for kinds nothing else refuses, and checked against them by a test.
+Any other name refuses nothing and leaves the object to the walk's own rules, so a Bun
+build that names some valid record differently cannot block a call. Such an object is
+refused as HN401 whatever its prototype. The check and the copy are still one walk, so
+they cannot disagree, and every adapter gets the refusal.
 
-What is refused depends on the runtime. Each kind was observed with `Object.prototype`
-and with null, on Node 22.22.2 and 24.23.0 and on Bun 1.3.14, 1.4.2 and 1.4.4, the Bun
-builds OpenCode 1.18.18, 2.0.17 and 1.19.6 to 2.5.0 name in their `packageManager`
-(`.capture/sdk-slot-checks`, which has the table):
+`jscDescribe` is a debugging aid, so the engine-class check is used only after showing,
+when the SDK loads, that it names plain, null-prototype, parsed and frozen records
+`Object` and a Proxy `ProxyObject`, and a boxed BigInt, a boxed Symbol and a `Blob`,
+each with either prototype, by a listed name. Anything missing during that check (no
+`bun:jsc`, no `Blob`), any throw, and any other answer disables the engine-class check
+and nothing else: the SDK still loads and plain records are still accepted.
 
-- **Everywhere:** a typed array (a `Buffer` too) or `DataView`, an `ArrayBuffer` or
-  `SharedArrayBuffer`, a boxed primitive, a `Date`, `RegExp`, `Map`, `Set`, `WeakMap` or
-  `WeakSet`, a `Map` or `Set` iterator, a generator or async generator, a `Promise`, a
-  native error or `DOMException`; and a `Blob`, `File`, stream, `EventTarget`,
-  `AbortSignal`, `Event`, `MessageChannel`, `MessagePort`, `BroadcastChannel`,
-  `TextEncoder` or `TextDecoder`, which Node implements with symbol-keyed own properties
-  the walk already refuses.
-- **On Bun, only while the engine-class check passes its load-time check:** also a
-  `URL`, `URLSearchParams`, `Headers`, `Request`, `Response`, `FormData`,
-  `AbortController`, `WeakRef`, `FinalizationRegistry`, an array or string iterator, and
-  `WebAssembly` objects; and on Bun 1.3.14 a boxed BigInt or Symbol, which its
-  `node:util` cannot tell once the prototype changed. `jscDescribe` is a debugging aid,
-  so the check is used only after showing, when the SDK loads, that it names a plain, a
-  null-prototype, a parsed and a frozen record and a Proxy as ordinary, and a boxed
-  BigInt, a boxed Symbol and a `Blob`, each with either prototype, as something else.
-  If it cannot, the check is not used, and those kinds are accepted there like the ones
-  below.
-- **Not detected:** `Intl` and `Temporal` objects, which Bun names `Object`; and on
-  Node, a `URL`, `URLSearchParams`, `Headers`, `AbortController`, `WeakRef`,
-  `FinalizationRegistry`, array or string iterator, `WebAssembly` object, and on Node 24
-  a `Request`, `Response` or `FormData`. Node keeps their state in private fields or
-  internal slots that only a throwing brand check or a property read could see.
+What is refused depends on the runtime, and how. Each kind was observed on 2026-12-10,
+with `Object.prototype` and with null, on Node 22.22.2 and 24.23.0 and on Bun 1.3.14,
+1.4.2 and 1.4.4, the Bun builds OpenCode 1.18.18, 2.0.17 and 1.19.6 to 2.5.0 name in
+their `packageManager` (`.capture/sdk-slot-checks`, which has the table):
 
+- **Refused on every one of those runtimes by checks that do not depend on Bun's
+  self-check:** a typed array (a `Buffer` too) or `DataView`, an `ArrayBuffer` or
+  `SharedArrayBuffer`, a Boolean, Number or String wrapper, a `Date`, `RegExp`, `Map`,
+  `Set`, `WeakMap` or `WeakSet`, a `Map` or `Set` iterator, a generator or async
+  generator, a `Promise`, an `Error`, and an `Event` (on Bun its own `isTrusted`
+  accessor, which rule (e) refuses). A BigInt or Symbol wrapper is refused this way
+  everywhere but Bun 1.3.14.
+- **Refused on Node by those checks, and on Bun only while the self-check passes:** a
+  `Blob`, `File`, `ReadableStream`, `WritableStream` or `TransformStream`, an
+  `AbortSignal`, `EventTarget`, `TextEncoder`, `TextDecoder`, `DOMException`,
+  `MessageChannel`, `MessagePort` or `BroadcastChannel`. Node refuses most of them by
+  the symbol-keyed own properties it gives them, and a `DOMException` as a native
+  error. A `Request`, `Response` or `FormData` falls here on Node 22.22.2, and is not
+  detected on Node 24.23.0, whose undici keeps their state in private fields.
+- **Refused on Bun only while the self-check passes, and not detected on Node:** a
+  `URL`, `URLSearchParams`, `Headers`, `AbortController`, `WeakRef`,
+  `FinalizationRegistry`, an array or string iterator, and `WebAssembly` objects; and
+  on Bun 1.3.14 a BigInt or Symbol wrapper, which its `node:util` cannot tell once the
+  prototype changed. Node keeps these kinds' state in private fields or internal slots
+  that only a throwing brand check or a property read could see.
+- **Not detected:** `Intl` objects on every runtime, since Bun names their class
+  `Object`. `Temporal` objects were observed only where the runtime has them, on Bun
+  1.4.2 and 1.4.4, and are not detected there.
+
+A refusal on Bun by the engine-class check holds only while it passes its load-time
+check and for the names on its list. If the check is disabled, or a Bun build names one
+of these kinds differently, the kind is accepted on that build as below.
 For anything not refused, the copy, and so what an adapter writes, is only the object's
 own enumerable data properties, each a JSON value by the walk's rules.
 

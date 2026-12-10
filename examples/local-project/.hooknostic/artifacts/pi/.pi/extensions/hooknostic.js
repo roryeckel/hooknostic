@@ -229,68 +229,176 @@ var UTIL_SLOT_PREDICATES = [
   "isNativeError",
   "isModuleNamespaceObject"
 ];
-var ORDINARY_ENGINE_CLASSES = Object.freeze(["Object", "ProxyObject", "Array"]);
-var { setPrototypeOf, freeze } = Object;
-var { parse } = JSON;
+var REFUSED_ENGINE_CLASSES_BY_BUN = Object.freeze({
+  "1.3.14": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "BigInt",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "Symbol",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ]),
+  "1.4.2": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ]),
+  "1.4.4": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ])
+});
+var ORDINARY_ENGINE_CLASS_NAMES = Object.freeze(["Object", "ProxyObject", "Array"]);
+var REFUSED_ENGINE_CLASSES = Object.freeze([...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort());
+var refusedName = /* @__PURE__ */ Object.create(null);
+for (const name of REFUSED_ENGINE_CLASSES)
+  refusedName[name] = true;
 var regExpExec = RegExp.prototype.exec;
 var { call } = Function.prototype;
 var JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
-function engineClassCheck(jsc, Blob) {
-  const describe2 = jsc?.jscDescribe;
-  if (typeof describe2 !== "function")
-    return void 0;
-  const classOf = (value) => {
-    try {
+var ORDINARY_CONTROLS = [
+  [() => ({ command: "x" }), "Object"],
+  [() => Object.assign(/* @__PURE__ */ Object.create(null), { command: "x" }), "Object"],
+  [() => JSON.parse('{"command":"x"}'), "Object"],
+  [() => Object.freeze({ command: "x" }), "Object"],
+  [() => new Proxy({}, {}), "ProxyObject"]
+];
+function engineClassCheck(runtime) {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe2 = jsc?.jscDescribe;
+    if (typeof describe2 !== "function" || typeof Blob !== "function")
+      return void 0;
+    const strictClassOf = (value) => {
       const line = call.call(describe2, jsc, value);
       if (typeof line !== "string")
         return void 0;
-      const match = call.call(regExpExec, JSC_CLASS, line);
-      return match?.[1];
-    } catch {
-      return void 0;
-    }
-  };
-  const check = (value) => {
-    const name = classOf(value);
-    return name !== void 0 && name !== "Object" && name !== "ProxyObject" && name !== "Array";
-  };
-  const ordinary = [
-    { command: "x" },
-    setPrototypeOf({ command: "x" }, null),
-    parse('{"command":"x"}'),
-    freeze({ command: "x" }),
-    new Proxy({}, {})
-  ];
-  if (!ordinary.every((value) => ORDINARY_ENGINE_CLASSES.includes(classOf(value) ?? "")))
-    return void 0;
-  const special = [() => Object(1n), () => Object(/* @__PURE__ */ Symbol("slot"))];
-  if (typeof Blob === "function")
-    special.push(() => new Blob(["x"]));
-  for (const make of special)
-    for (const prototype of [Object.prototype, null])
-      if (!check(setPrototypeOf(make(), prototype)))
+      return call.call(regExpExec, JSC_CLASS, line)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS)
+      if (strictClassOf(make()) !== expected)
         return void 0;
-  return check;
+    const special = [
+      () => Object(1n),
+      () => Object(/* @__PURE__ */ Symbol("slot")),
+      () => new Blob(["x"])
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === void 0 || refusedName[name] !== true)
+          return void 0;
+      }
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== void 0 && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return void 0;
+  }
 }
 function slotChecksFor(runtime) {
   const { isView } = runtime;
   const checks = [(value) => isView(value)];
-  for (const name of UTIL_SLOT_PREDICATES) {
-    const predicate = runtime.types?.[name];
-    if (typeof predicate === "function")
-      checks.push(predicate);
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function")
+        checks.push(predicate);
+    }
+  } catch {
   }
-  const engine = engineClassCheck(runtime.jsc, runtime.Blob);
+  const engine = engineClassCheck(runtime);
   if (engine !== void 0)
     checks.push(engine);
   return checks;
 }
 function loadJsc() {
-  const host = globalThis;
-  const getBuiltinModule = host.process?.getBuiltinModule;
-  if (typeof getBuiltinModule !== "function")
-    return void 0;
   try {
+    const host = globalThis;
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function")
+      return void 0;
     return call.call(getBuiltinModule, host.process, "bun:jsc");
   } catch {
     return void 0;
@@ -1804,17 +1912,17 @@ var validateAsync = async (schema, value, _ctx) => {
   return result.issues.length === 0;
 };
 var _encode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse2 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
-    return parse3(schema, value, ctx, finalizeParams(fn, _params));
+    return parse2(schema, value, ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
 var _decode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse2 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
-    return parse3(schema, value, _ctx, finalizeParams(fn, _params));
+    return parse2(schema, value, _ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
@@ -2811,7 +2919,7 @@ function capSize(inst, size) {
   if (!caps.length)
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
-  const parse3 = inst._zod.parse;
+  const parse2 = inst._zod.parse;
   inst._zod.parse = (payload, ctx) => {
     const n = size(payload.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
@@ -2825,7 +2933,7 @@ function capSize(inst, size) {
         }
       }
     }
-    return parse3(payload, ctx);
+    return parse2(payload, ctx);
   };
 }
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -5961,7 +6069,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
 });
 
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/parse.js
-var parse2 = /* @__PURE__ */ _parse(ZodRealError);
+var parse = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
@@ -6098,7 +6206,7 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
     util_exports.own(this, "~standard", value);
   },
   parse: function _parse2(data, params) {
-    return parse2(this, data, params, { callee: _parse2 });
+    return parse(this, data, params, { callee: _parse2 });
   },
   parseAsync: async function _parseAsync2(data, params) {
     return await parseAsync(this, data, params, { callee: _parseAsync2 });

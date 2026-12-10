@@ -15,18 +15,23 @@ import * as util from "node:util";
  * - `ArrayBuffer.isView` and `node:util`'s `types` predicates, on every
  *   runtime that has them.
  * - On Bun, the engine's own class for the object, from `bun:jsc`'s
- *   `jscDescribe`: an object the engine does not call an ordinary `Object`,
- *   a `ProxyObject` or an `Array` is refused. That catches host objects Bun implements
- *   natively (Blob, File, URL, Headers, Request, Response, the streams,
- *   AbortController, TextEncoder, WebAssembly objects…), and WeakRef,
- *   FinalizationRegistry and the built-in iterators, which no `node:util`
- *   predicate tells. `jscDescribe` is a debugging aid, not a documented API,
- *   so this check is used only once it has shown, when the SDK loads, that it
- *   names a plain record, a null-prototype one, a parsed one and a Proxy as
- *   ordinary, and a boxed BigInt, a boxed Symbol and a Blob, each given
- *   Object.prototype and null, as something else. If it cannot show that,
- *   the check is not used, and the kinds only it tells go undetected on
- *   that runtime. A description it cannot parse tells nothing.
+ *   `jscDescribe`. An object is refused only when that class is one of
+ *   REFUSED_ENGINE_CLASSES: names observed on the Bun builds below for kinds
+ *   that must be refused and that nothing else refuses. Any other name,
+ *   known or not, refuses nothing, and the walk's own rules judge the
+ *   object as usual, so a Bun build that names some plain record
+ *   differently cannot block a valid call.
+ *
+ * `jscDescribe` is a debugging aid, not a documented API. So the engine-class
+ * check is used only once it has shown, when the SDK loads, that it names a
+ * plain, a null-prototype, a parsed and a frozen record `Object` and a Proxy
+ * `ProxyObject`, and a boxed BigInt, a boxed Symbol and a Blob, each given
+ * Object.prototype and null, by a refused name. Anything missing, any throw
+ * and any other answer during that check disables the engine-class check,
+ * and nothing else: the SDK still loads, and plain records are still
+ * accepted. The kinds only it tells are then accepted on that runtime, as
+ * their own enumerable data. A description it cannot parse later refuses
+ * nothing.
  *
  * A runtime may lack some checks. Each one missing is left out, the kinds
  * only it tells go undetected there, and the SDK still loads: a shim that
@@ -53,8 +58,10 @@ export interface SlotRuntime {
   types: Readonly<Record<string, unknown>> | undefined;
   /** Bun's `bun:jsc` module, where the runtime has one. */
   jsc: { readonly jscDescribe?: unknown } | undefined;
-  /** This runtime's `Blob`, for the engine-class check's load-time check, where it has one. */
+  /** This runtime's `Blob`, which the engine-class check's load-time check needs. */
   Blob?: (new (parts: string[]) => object) | undefined;
+  /** `Object.setPrototypeOf`, unless a test stands in for it. */
+  setPrototypeOf?: (value: object, prototype: object | null) => object;
 }
 
 /** The `node:util` predicates asked, in this order. */
@@ -76,14 +83,128 @@ export const UTIL_SLOT_PREDICATES = [
 ] as const;
 
 /**
- * The engine classes the engine-class check never refuses: an ordinary
- * object, a Proxy, and an array (which the walk never asks it about: rules
- * (a) and (b) judge arrays).
+ * Per Bun build, the engine classes `jscDescribe` gave the kinds in
+ * .capture/sdk-slot-checks that must be refused and that nothing but the
+ * engine-class check refuses there (no `ArrayBuffer.isView`, no `node:util`
+ * predicate, no own key rule (c) or (e) refuses, no own value refused).
+ * `slots.test.ts` derives each list from that build's observation file and
+ * requires it to match, so the list and the evidence cannot drift apart.
  */
-export const ORDINARY_ENGINE_CLASSES: readonly string[] = Object.freeze(["Object", "ProxyObject", "Array"]);
+export const REFUSED_ENGINE_CLASSES_BY_BUN: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  "1.3.14": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "BigInt",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "Symbol",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream",
+  ]),
+  "1.4.2": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream",
+  ]),
+  "1.4.4": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream",
+  ]),
+});
 
-const { setPrototypeOf, freeze } = Object;
-const { parse } = JSON;
+/**
+ * The classes `jscDescribe` gave every record the walk must accept (`Object`),
+ * a Proxy (`ProxyObject`) and an array (`Array`) on the builds observed. The
+ * check never refuses them, being on no list; tests use them to keep the
+ * lists and the observations apart from each other's mistakes.
+ */
+export const ORDINARY_ENGINE_CLASS_NAMES: readonly string[] = Object.freeze(["Object", "ProxyObject", "Array"]);
+
+/**
+ * The names the engine-class check refuses on any Bun: every build's, so a
+ * build not observed here refuses what an observed one did.
+ */
+export const REFUSED_ENGINE_CLASSES: readonly string[] = Object.freeze(
+  [...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort(),
+);
+
+/** A refused name looked up with no prototype, so nothing a hook replaces later takes part. */
+const refusedName: Record<string, true> = Object.create(null) as Record<string, true>;
+for (const name of REFUSED_ENGINE_CLASSES) refusedName[name] = true;
+
 const regExpExec = RegExp.prototype.exec;
 const { call } = Function.prototype;
 
@@ -93,65 +214,82 @@ const { call } = Function.prototype;
  * `WebAssembly.Module`. The structure header comes before the property
  * table, so a property name cannot be taken for it.
  */
-const JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+export const JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+
+/** What the load-time check requires `jscDescribe` to name an ordinary record, and a Proxy. */
+const ORDINARY_CONTROLS: readonly (readonly [() => object, string])[] = [
+  [() => ({ command: "x" }), "Object"],
+  [() => Object.assign(Object.create(null) as object, { command: "x" }), "Object"],
+  [() => JSON.parse('{"command":"x"}') as object, "Object"],
+  [() => Object.freeze({ command: "x" }), "Object"],
+  [() => new Proxy({}, {}), "ProxyObject"],
+];
 
 /**
  * The engine-class check from `bun:jsc`, or undefined unless it passes its
- * load-time check (see above).
+ * load-time check. Never throws.
  */
-function engineClassCheck(jsc: SlotRuntime["jsc"], Blob: SlotRuntime["Blob"]): SlotCheck | undefined {
-  const describe = jsc?.jscDescribe;
-  if (typeof describe !== "function") return undefined;
-  const classOf = (value: object): string | undefined => {
-    try {
+function engineClassCheck(runtime: SlotRuntime): SlotCheck | undefined {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe = jsc?.jscDescribe;
+    if (typeof describe !== "function" || typeof Blob !== "function") return undefined;
+    // Throws are left to the guard around the whole load-time check.
+    const strictClassOf = (value: object): string | undefined => {
       const line: unknown = call.call(describe, jsc, value);
       if (typeof line !== "string") return undefined;
-      const match = call.call(regExpExec, JSC_CLASS, line) as RegExpExecArray | null;
-      return match?.[1];
-    } catch {
-      return undefined;
-    }
-  };
-  // Compared directly, so nothing a hook can replace later runs here.
-  const check: SlotCheck = (value) => {
-    const name = classOf(value);
-    return name !== undefined && name !== "Object" && name !== "ProxyObject" && name !== "Array";
-  };
-  const ordinary: object[] = [
-    { command: "x" },
-    setPrototypeOf({ command: "x" }, null) as object,
-    parse('{"command":"x"}') as object,
-    freeze({ command: "x" }),
-    new Proxy({}, {}),
-  ];
-  if (!ordinary.every((value) => ORDINARY_ENGINE_CLASSES.includes(classOf(value) ?? ""))) return undefined;
-  const special: (() => object)[] = [() => Object(1n) as object, () => Object(Symbol("slot")) as object];
-  if (typeof Blob === "function") special.push(() => new Blob(["x"]));
-  for (const make of special)
-    for (const prototype of [Object.prototype, null])
-      if (!check(setPrototypeOf(make(), prototype) as object)) return undefined;
-  return check;
+      return (call.call(regExpExec, JSC_CLASS, line) as RegExpExecArray | null)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS) if (strictClassOf(make()) !== expected) return undefined;
+    const special: (() => object)[] = [
+      () => Object(1n) as object,
+      () => Object(Symbol("slot")) as object,
+      () => new Blob(["x"]),
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === undefined || refusedName[name] !== true) return undefined;
+      }
+    // From here on, a describe call that throws, or a line that does not
+    // parse, refuses nothing.
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== undefined && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return undefined;
+  }
 }
 
-/** The slot checks this runtime (or the one given) can make, in the order the walk asks them. */
+/** The slot checks this runtime (or the one given) can make, in the order the walk asks them. Never throws. */
 export function slotChecksFor(runtime: SlotRuntime): SlotCheck[] {
   const { isView } = runtime;
   const checks: SlotCheck[] = [(value) => isView(value)];
-  for (const name of UTIL_SLOT_PREDICATES) {
-    const predicate = runtime.types?.[name];
-    if (typeof predicate === "function") checks.push(predicate as SlotCheck);
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function") checks.push(predicate as SlotCheck);
+    }
+  } catch {
+    // A types object that throws when read leaves the predicates read so far.
   }
-  const engine = engineClassCheck(runtime.jsc, runtime.Blob);
+  const engine = engineClassCheck(runtime);
   if (engine !== undefined) checks.push(engine);
   return checks;
 }
 
 /** `bun:jsc`, where this runtime has it: `process.getBuiltinModule` answers undefined on Node. */
 function loadJsc(): SlotRuntime["jsc"] {
-  const host = globalThis as { process?: { getBuiltinModule?: unknown } };
-  const getBuiltinModule = host.process?.getBuiltinModule;
-  if (typeof getBuiltinModule !== "function") return undefined;
   try {
+    const host = globalThis as { process?: { getBuiltinModule?: unknown } };
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function") return undefined;
     return call.call(getBuiltinModule, host.process, "bun:jsc") as SlotRuntime["jsc"];
   } catch {
     return undefined;
