@@ -36,7 +36,12 @@ export { COPILOT_EXCLUSION } from "./project.js";
 
 export { applyClaude } from "./apply.js";
 export { ClaudeDecodeError, decodeClaude } from "./decode.js";
-export { CLAUDE_NATIVE_EVENT, generateClaudeArtifacts } from "./generate.js";
+export {
+  CLAUDE_NATIVE_EVENT,
+  CLAUDE_PLUGIN_SESSION_END_BUDGET_MS,
+  claudeSessionEndBudgetBuilds,
+  generateClaudeArtifacts,
+} from "./generate.js";
 export { CLAUDE_EXEC_FORM_FLOOR, claudeCapabilityProfiles } from "./profile.js";
 
 /**

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { readFileSync } from "node:fs";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -17,7 +17,7 @@ const ROOT_VERSION = (
     version: string;
   }
 ).version;
-import { claudeHarness } from "@hooknostic/adapter-claude";
+import { claudeHarness, claudeSessionEndBudgetBuilds } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE } from "@hooknostic/adapter-codex";
 import { copilotHarness } from "@hooknostic/adapter-copilot";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
@@ -287,6 +287,284 @@ describe("MCP command descriptions", () => {
       "  local: command ./bin/server is resolved relative to the project MCP source",
       "  bare: command external-runner uses ambient executable lookup (Windows launcher cwd before PATH; otherwise PATH)",
     ]);
+  });
+});
+
+describe("HN111: a Claude package's SessionEnd budget", () => {
+  // .capture/claude-hook-outputs, section 3: a plugin's own timeout does not
+  // raise Claude Code's shared SessionEnd budget, so a package target warns
+  // when its SessionEnd handler budgets exceed the default. Never an error.
+  const SDK = { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } };
+  const claudePackage = (output = "./dist/claude") =>
+    `{ version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "package", output: "${output}" }`;
+
+  async function build(hooks: string, targets: string) {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-session-end-budget-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "teardown", hooks: [${hooks}] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default { entry: "./hooks.ts", targets: { ${targets} } };`,
+    );
+    const capture = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: defaultAdapterRegistry(),
+      io: capture.io,
+      evaluate: SDK,
+    });
+    const report = JSON.parse(capture.out());
+    const budgetWarnings = report.diagnostics.filter((d: { code: string }) => d.code === "HN111");
+    return { dir, code, report, budgetWarnings };
+  }
+
+  const sessionEnd = (id: string, timeoutMs?: number) =>
+    `hook("session.end", { id: "${id}", ${timeoutMs === undefined ? "" : `timeoutMs: ${timeoutMs}, `}async run() {} })`;
+
+  it("warns once for a package target, naming the hook, its budget, the timeout and the three ways out", async () => {
+    const { dir, code, report, budgetWarnings } = await build(sessionEnd("flush", 3_000), `claude: ${claudePackage()}`);
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(budgetWarnings).toEqual([
+      expect.objectContaining({
+        code: "HN111",
+        severity: "warn",
+        target: "claude",
+        event: "session.end",
+        hookId: "flush",
+      }),
+    ]);
+    const [warning] = budgetWarnings;
+    expect(warning.message).toBe(
+      'session.end hook "flush" has a 3000 ms budget, but Claude Code gives a plugin\'s SessionEnd hooks 1500 ms in ' +
+        "all by default, which this package's own timeout of 8 s does not raise, so Claude Code can cancel the hook " +
+        "before it finishes.",
+    );
+    expect(warning.remediation).toMatch(/Do less work at session end and lower timeoutMs .* 1500 ms or less/);
+    expect(warning.remediation).toContain('delivery: "project"');
+    expect(warning.remediation).toContain("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS");
+    // The builds it cites are the profile's SessionEnd budget records.
+    for (const build of claudeSessionEndBudgetBuilds()) expect(warning.rationale).toContain(build);
+    expect(warning.rationale).toContain(".capture/claude-hook-outputs");
+    // The artifact is what it would be without the warning: same timeout, written.
+    const hooksJson = JSON.parse(await readFile(join(dir, "dist/claude/hooks/hooks.json"), "utf8"));
+    expect(hooksJson.hooks.SessionEnd[0].hooks[0].timeout).toBe(8);
+    expect(report.targets.claude.status).toBe("success");
+  });
+
+  it("adds budgets that each fit alone and warns once when together they exceed the shared budget", async () => {
+    // 800 ms each is inside 1,500 ms; one dispatch runs both in turn under the
+    // one shared budget, so 1,600 ms is what counts. A check of each hook alone
+    // stays silent here.
+    const { code, budgetWarnings } = await build(
+      `${sessionEnd("flush", 800)}, ${sessionEnd("upload", 800)}`,
+      `claude: ${claudePackage()}`,
+    );
+    expect(code).toBe(0);
+    expect(budgetWarnings).toHaveLength(1);
+    expect(budgetWarnings[0]).not.toHaveProperty("hookId");
+    expect(budgetWarnings[0].message).toMatch(
+      /^session\.end hooks "flush" \(800 ms\) and "upload" \(800 ms\) run in one SessionEnd dispatch with 1600 ms of budget in all, but /,
+    );
+  });
+
+  it("is silent when shared budgets total exactly 1,500 ms and warns at 1,501 ms", async () => {
+    const at = await build(`${sessionEnd("flush", 700)}, ${sessionEnd("upload", 800)}`, `claude: ${claudePackage()}`);
+    expect(at.code).toBe(0);
+    expect(at.budgetWarnings).toEqual([]);
+    const over = await build(`${sessionEnd("flush", 700)}, ${sessionEnd("upload", 801)}`, `claude: ${claudePackage()}`);
+    expect(over.code).toBe(0);
+    expect(over.budgetWarnings).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("with 1501 ms of budget in all") }),
+    ]);
+  });
+
+  it("counts a hook without timeoutMs at runtime.timeoutMs, in the one warning", async () => {
+    // "upload" declares no budget, so it inherits the 5,000 ms default, which
+    // alone exceeds the shared budget; the message names where it came from.
+    const { budgetWarnings } = await build(
+      `${sessionEnd("flush", 1_000)}, ${sessionEnd("upload")}`,
+      `claude: ${claudePackage()}`,
+    );
+    expect(budgetWarnings).toHaveLength(1);
+    expect(budgetWarnings[0]).not.toHaveProperty("hookId");
+    expect(budgetWarnings[0].message).toMatch(
+      /^session\.end hooks "flush" \(1000 ms\) and "upload" \(5000 ms from runtime\.timeoutMs\) run in one SessionEnd dispatch with 6000 ms of budget in all, but /,
+    );
+  });
+
+  it("is silent at or below the budget", async () => {
+    const at = await build(sessionEnd("flush", 1_500), `claude: ${claudePackage()}`);
+    expect(at.code).toBe(0);
+    expect(at.budgetWarnings).toEqual([]);
+    const shared = await build(`${sessionEnd("a", 500)}, ${sessionEnd("b", 1_000)}`, `claude: ${claudePackage()}`);
+    expect(shared.budgetWarnings).toEqual([]);
+  });
+
+  it("warns for the package target only: not for project delivery, other harnesses or other events", async () => {
+    const { code, report, budgetWarnings } = await build(
+      `${sessionEnd("flush", 2_000)}, hook("turn.stop", { id: "slow-stop", timeoutMs: 60000, async run() {} })`,
+      [
+        `claude: ${claudePackage()}`,
+        `local: { adapter: "claude", version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "project", output: "./dist/local" }`,
+        `codex: { version: ${JSON.stringify(CODEX_PLUGIN_MODE_RANGE)}, delivery: "project", output: "./dist/codex" }`,
+        `copilot: { version: ${JSON.stringify(copilotHarness.recommendedRange)}, delivery: "package", output: "./dist/copilot" }`,
+      ].join(", "),
+    );
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(budgetWarnings).toEqual([expect.objectContaining({ target: "claude", hookId: "flush" })]);
+    for (const id of ["claude", "local", "codex", "copilot"]) expect(report.targets[id].status).toBe("success");
+  });
+
+  it("stays a warning under the strictest components and compatibility settings", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-session-end-strict-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "plugin.json"),
+      JSON.stringify({ $schema: AGENT_PLUGIN_MANIFEST_SCHEMA, name: "strict" }),
+    );
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "strict", hooks: [${sessionEnd("flush", 3_000)}] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default ${JSON.stringify({
+        entry: "./hooks.ts",
+        compatibility: { minimum: "exact", onBelowMinimum: "error", optionalUnavailable: "warn" },
+        components: {
+          root: ".",
+          onDeviation: "error",
+          onDegraded: "error",
+          onUnsupported: "error",
+          onInvalid: "error",
+        },
+        targets: { claude: { version: claudeHarness.recommendedRange, delivery: "package", output: "dist/claude" } },
+      })};`,
+    );
+    const capture = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: defaultAdapterRegistry(),
+      io: capture.io,
+      evaluate: SDK,
+    });
+    const report = JSON.parse(capture.out());
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(report.diagnostics.filter((d: { code: string }) => d.code === "HN111")).toEqual([
+      expect.objectContaining({ severity: "warn", target: "claude" }),
+    ]);
+  });
+
+  it("is recorded in the build report while the target's artifacts stay byte-identical", async () => {
+    // The same project built twice in one directory: once by a Claude adapter
+    // that never sees `warn` (so it raises nothing), once by the real one.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-session-end-bytes-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "teardown", hooks: [${sessionEnd("flush", 3_000)}] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default { entry: "./hooks.ts", targets: { claude: ${claudePackage()} } };`,
+    );
+    const real = defaultAdapterRegistry();
+    const claude = real.claude!;
+    const unwarned = {
+      ...real,
+      claude: {
+        ...claude,
+        compile: (ir, target, bundle, options) => claude.compile(ir, target, bundle, { runtime: options.runtime }),
+      },
+    } satisfies Record<string, HarnessAdapter>;
+    const snapshot = async (registry: Record<string, HarnessAdapter>) => {
+      const code = await runBuild({
+        config: join(dir, "hooknostic.config.ts"),
+        json: true,
+        registry,
+        io: captureIO().io,
+        evaluate: SDK,
+      });
+      const output = join(dir, "dist/claude");
+      const files: Record<string, string> = {};
+      for (const entry of await readdir(output, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const path = join(entry.parentPath, entry.name);
+        files[relative(output, path).replaceAll("\\", "/")] = (await readFile(path)).toString("base64");
+      }
+      const report = JSON.parse(await readFile(join(dir, "hooknostic-build.json"), "utf8"));
+      return { code, files, report };
+    };
+    const without = await snapshot(unwarned);
+    const withWarning = await snapshot(real);
+
+    expect(without.code).toBe(0);
+    expect(withWarning.code).toBe(0);
+    expect(Object.keys(withWarning.files)).toContain("hooks/hooks.json");
+    expect(withWarning.files).toEqual(without.files);
+    // The report on disk records it; nothing else in the report differs.
+    const hn111 = (report: { diagnostics: { code: string }[] }) => report.diagnostics.filter((d) => d.code === "HN111");
+    expect(hn111(without.report)).toEqual([]);
+    expect(hn111(withWarning.report)).toEqual([
+      expect.objectContaining({ code: "HN111", severity: "warn", target: "claude", hookId: "flush" }),
+    ]);
+    expect({
+      ...withWarning.report,
+      diagnostics: withWarning.report.diagnostics.filter((d: { code: string }) => d.code !== "HN111"),
+    }).toEqual(without.report);
+  });
+
+  it("stamps the target and the warn severity itself, whatever an adapter passes to warn", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-compile-warn-stamp-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "stamped", hooks: [hook("session.start", { id: "s", async run() {} })] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default { entry: "./hooks.ts", targets: { mine: { adapter: "fake", version: ">=1.0 <2", delivery: "package", output: "./dist/mine" } } };`,
+    );
+    const fake = makeFakeAdapter({
+      id: "fake",
+      profiles: [
+        { range: ">=1.0 <2", source: syntheticSource(), matrix: { "session.start.observe": { level: "exact" } } },
+      ],
+      shimEntry: "export {};",
+      compile: (_plugin, _target, _bundle, options) => {
+        // A type-erased adapter can hand over anything; the build must not trust it.
+        options.warn?.({
+          code: "HN111",
+          message: "from the fake",
+          severity: "error",
+          target: "elsewhere",
+        } as unknown as Parameters<NonNullable<typeof options.warn>>[0]);
+        return [{ path: "fake.json", contents: "{}" }];
+      },
+    });
+    const capture = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: { fake },
+      io: capture.io,
+      evaluate: SDK,
+    });
+    const report = JSON.parse(capture.out());
+    expect(code, JSON.stringify(report.diagnostics)).toBe(0);
+    expect(report.diagnostics.filter((d: { code: string }) => d.code === "HN111")).toEqual([
+      expect.objectContaining({ message: "from the fake", severity: "warn", target: "mine" }),
+    ]);
+    expect(report.targets.mine.status).toBe("success");
   });
 });
 

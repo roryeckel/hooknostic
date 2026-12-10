@@ -324,7 +324,19 @@ export interface RuntimeBundle {
 /** Effective build-wide inputs adapters may translate into native manifests. */
 export interface AdapterCompileOptions {
   runtime: Required<RuntimePolicy>;
+  /**
+   * Hands the build a warning about what this compile emitted, decided where
+   * the generator decides it, never by reading the artifacts back. The build
+   * stamps the target and the severity: a generator cannot raise an error
+   * here (it throws, which the build reports as HN301), and no `components.*`
+   * or `compatibility` setting changes what it reports. Absent outside a
+   * build, as in the contract suite and playback.
+   */
+  warn?(diagnostic: AdapterCompileWarning): void;
 }
+
+/** A compile warning before the build stamps it (see {@link AdapterCompileOptions.warn}). */
+export type AdapterCompileWarning = Omit<Diagnostic, "severity" | "target">;
 
 /** Per-invocation context handed to runtime decode/apply. */
 export interface InvocationContext {
