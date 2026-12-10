@@ -152,10 +152,20 @@ afterAll(async () => {
 });
 
 /**
+ * Variables a peer writes a record to the path of, when set, and which the
+ * test leaves unset so a peer writes nothing outside its directory:
+ * plugin-mcp-env-fixture.mjs overwrites CAPTURE_PATH at startup, and the pi
+ * recording server appends to HKN_MCP_RECORD at startup and to HKN_MCP_CALLS
+ * on each tools/call.
+ */
+const PEER_RECORD_NAMES = ["CAPTURE_PATH", "HKN_MCP_RECORD", "HKN_MCP_CALLS"];
+
+/**
  * The environment a stdio peer runs with: `env` with its temp directories and
- * the path recorder's output pointed into `dir`. Every inherited spelling of
- * those names goes first: on Windows a child reads an inherited `Tmp` as
- * `TMP`, and which of two spellings it sees is not ours to pick.
+ * the path recorder's output pointed into `dir`, and without the record
+ * variables above. Every inherited spelling of each name goes: on Windows a
+ * child reads an inherited `Tmp` as `TMP`, and which of two spellings it sees
+ * is not ours to pick.
  */
 function peerEnvironment(
   env: Record<string, string | undefined>,
@@ -163,7 +173,7 @@ function peerEnvironment(
   platform: string = process.platform,
 ): Record<string, string | undefined> {
   const set = { TEMP: dir, TMP: dir, TMPDIR: dir, PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl") };
-  return { ...withoutNames(env, Object.keys(set), { platform }), ...set };
+  return { ...withoutNames(env, [...Object.keys(set), ...PEER_RECORD_NAMES], { platform }), ...set };
 }
 
 describe("a stdio peer's environment", () => {
@@ -172,6 +182,12 @@ describe("a stdio peer's environment", () => {
     const env = peerEnvironment(outside, "inside", "win32");
     expect(Object.entries(env).filter(([, value]) => value === "outside")).toEqual([]);
     expect(env).toMatchObject({ TEMP: "inside", TMP: "inside", TMPDIR: "inside", Path: "p" });
+  });
+  it("drops every inherited spelling of the names a peer writes a record to", () => {
+    const outside = { Capture_Path: "outside", hkn_mcp_record: "outside", Hkn_Mcp_Calls: "outside", Path: "p" };
+    const env = peerEnvironment(outside, "inside", "win32");
+    expect(Object.entries(env).filter(([, value]) => value === "outside")).toEqual([]);
+    expect(env).toMatchObject({ Path: "p" });
   });
   it("keeps other spellings elsewhere, where they are other variables", () => {
     const env = peerEnvironment({ Temp: "kept" }, "inside", "linux");
