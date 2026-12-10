@@ -18,6 +18,7 @@ import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 import { applyCodex } from "./apply.js";
 import { CodexDecodeError, decodeCodex } from "./decode.js";
 import { codexFileCodec, codexShellCodec } from "./toolmap.js";
+import { validateCodexEffect } from "./validate.js";
 
 export interface CodexShimOptions {
   targetId?: string;
@@ -86,6 +87,7 @@ export async function runCodexCommandShim(source: CommandPluginSource, options: 
       ...(options.policy !== undefined ? { policy: options.policy } : {}),
       shellCodec: codexShellCodec,
       fileCodec: codexFileCodec,
+      validateEffect: validateCodexEffect,
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     trace?.(() => describeHookResult(result));
