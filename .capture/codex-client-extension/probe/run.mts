@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withoutNames } from "../../../scripts/environment-names.mjs";
+
 register(new URL("../../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import("../../../packages/cli/test/harness-playback.ts");
 
@@ -14,8 +16,8 @@ const project = join(scratch, "project");
 const userHome = join(scratch, "user-home");
 await Promise.all([mkdir(codexHome), mkdir(project), mkdir(userHome)]);
 
-const withoutCredentials = { ...process.env };
-for (const name of [
+// Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
+const withoutCredentials = withoutNames(process.env, [
   "OPENAI_API_KEY",
   "OPENROUTER_API_KEY",
   "AZURE_OPENAI_API_KEY",
@@ -23,9 +25,7 @@ for (const name of [
   "AWS_SECRET_ACCESS_KEY",
   "AWS_SESSION_TOKEN",
   "GOOGLE_APPLICATION_CREDENTIALS",
-]) {
-  delete withoutCredentials[name];
-}
+]);
 const environment = {
   ...withoutCredentials,
   CODEX_HOME: codexHome,

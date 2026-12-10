@@ -40,7 +40,7 @@
     "./schemas/1.0.0/mcp.schema.json": "./schemas/1.0.0/mcp.schema.json"
   },
   "scripts": {
-    "bundle": "node --input-type=commonjs -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json"
+    "bundle": "node ../../scripts/build-package-dist.mjs"
   },
   "dependencies": {
     "minimatch": "catalog:",

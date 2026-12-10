@@ -25,6 +25,8 @@ import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { deleteNames, withoutClaudeSession, withoutNames } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error Repository lane metadata is plain JavaScript.
 import { isKnownLane } from "../../../scripts/harness-lanes.mjs";
 // @ts-expect-error Repository release tooling is plain JavaScript.
@@ -561,9 +563,9 @@ describe("model playback cleanup", () => {
   });
 });
 
+/** This environment without model credentials: on Windows, in any spelling a child reads. */
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of [
+  return withoutNames(process.env, [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "AWS_ACCESS_KEY_ID",
@@ -576,10 +578,7 @@ function withoutCredentials(): NodeJS.ProcessEnv {
     "GOOGLE_APPLICATION_CREDENTIALS",
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
-  ]) {
-    delete env[name];
-  }
-  return env;
+  ]);
 }
 
 function tomlLiteral(value: string): string {
@@ -1311,10 +1310,7 @@ async function runOpenCodeServePlayback(
     OPENCODE_SERVER_PASSWORD: servePassword,
     OPENCODE_SERVER_USERNAME: "hooknostic",
   };
-  delete serveEnv["OPENCODE"];
-  delete serveEnv["OPENCODE_PID"];
-  delete serveEnv["OPENCODE_BINARY"];
-  delete serveEnv["OPENCODE_CONFIG_CONTENT"];
+  deleteNames(serveEnv, ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"]);
   const authHeaders = {
     authorization: `Basic ${Buffer.from(`hooknostic:${servePassword}`).toString("base64")}`,
   };
@@ -1651,8 +1647,9 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
     : ptyModule!.spawn(binary, argv, options);
 }
 
-/**
- * The inherited environment for a pty drive: no credentials, and none of an
+/*
+ * A pty drive inherits withoutClaudeSession(withoutCredentials()), from
+ * scripts/environment-names.mjs: no credentials, and none of an
  * enclosing Claude session's variables, so the drive starts a fresh top-level
  * session as CI does. Run from inside Claude, the child otherwise inherits the
  * parent's markers: the harness sets CLAUDECODE, CLAUDE_CODE_CHILD_SESSION,
@@ -1666,16 +1663,6 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
  * sets what it needs. CLAUDE_CODE_GIT_BASH_PATH stays: it locates the Windows
  * shell the harness needs, not a session.
  */
-function withoutClaudeSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(env)) {
-    const inherited =
-      name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") result[name] = value;
-  }
-  return result;
-}
-
 describe("Claude PTY environment", () => {
   it("drops an enclosing Claude session's variables and keeps the rest", () => {
     expect(
