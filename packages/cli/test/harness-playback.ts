@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -1250,6 +1251,46 @@ export function assertScratchFile(
   const real = realpathSync.native(path);
   if (fold(real) !== fold(standing)) refuse(`it is a reparse point whose real location is ${real}`);
   if (!within(fold(real))) refuse(`its real location ${real} lies outside the scratch folder`);
+}
+
+/**
+ * Throws unless `folder`, which a drive is about to create, clear or write
+ * into, lies inside `root`, the folder its caller authorized, where both are
+ * on disk (canonicalLocation), and is not itself a symbolic link or junction,
+ * which clearing would remove and writing would follow. A link on the way to
+ * it that leads out of the root fails the first check. Checked against the
+ * caller's root, never against a folder inside it, which a link could move.
+ */
+export function assertScratchSubfolder(folder: string, root: string | readonly string[]): void {
+  const where = [root].flat().join(", ");
+  let stat: ReturnType<typeof lstatSync> | undefined;
+  try {
+    stat = lstatSync(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (stat?.isSymbolicLink()) {
+    throw new Error(
+      `Refusing to use ${folder}: it is a symbolic link or junction. A drive uses only folders inside ${where}.`,
+    );
+  }
+  if (stat !== undefined && !stat.isDirectory()) throw new Error(`Refusing to use ${folder}: it is not a folder.`);
+  try {
+    assertScratchFolder(folder, root);
+  } catch (error) {
+    throw new Error(`Refusing to use ${folder}: on disk it lies outside ${where}.`, { cause: error });
+  }
+}
+
+/**
+ * `folder` created inside `root` after assertScratchSubfolder, and with
+ * `reset` cleared first: a reused scratch folder's previous records go.
+ */
+export function scratchSubfolder(folder: string, root: string | readonly string[], { reset = false } = {}): string {
+  assertScratchSubfolder(folder, root);
+  if (reset) rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  return folder;
 }
 
 /** writeFileSync, after assertScratchFile has checked `path` against `root`. */

@@ -132,7 +132,7 @@ function casesFor(harness, tools, scratch) {
 async function session(harness, script, modelLabel = "hooknostic-playback") {
   const teeHarness = harness === "opencode-v1" ? "opencode" : harness;
   const scratch = join(mkdtempSync(join(tmpdir(), "hkn-file-tools-")), teeHarness);
-  prepareScratch(REPO, teeHarness, scratch);
+  prepareScratch(REPO, teeHarness, scratch, { root: dirname(scratch) });
   seed(scratch);
   if (harness === "opencode-v1") {
     const version = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
@@ -142,7 +142,8 @@ async function session(harness, script, modelLabel = "hooknostic-playback") {
   const server = await startModelPlayback(PROTOCOL[harness], "rewrite", typeof script === "function" ? script(scratch) : script);
   let result;
   try {
-    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, PROMPT);
+    if (harness === "claude")
+      result = await driveClaude(scratch, { url: server.baseUrl }, PROMPT, { scratchRoot: dirname(scratch) });
     else if (harness === "codex")
       result = await driveCodex(scratch, { baseUrl: `${server.baseUrl}/v1`, name: "hooknostic-playback" }, PROMPT, {
         scratchRoot: dirname(scratch),

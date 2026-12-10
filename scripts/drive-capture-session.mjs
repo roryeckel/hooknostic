@@ -27,20 +27,14 @@
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  flattenCaptured,
-  isEntrypoint,
-  listCaptured,
-  openCodeV2Drive,
-  resetCaptureDir,
-} from "./drive-capture-session-utils.mjs";
+import { flattenCaptured, isEntrypoint, listCaptured, openCodeV2Drive } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
 
@@ -58,6 +52,7 @@ register(hookUrl);
 const {
   assertScratchFolder,
   checkedEnvValue,
+  assertScratchSubfolder,
   codexPlaybackEnv,
   copyIntoScratch,
   createCodexLocations,
@@ -65,12 +60,14 @@ const {
   copilotPlaybackEnv,
   helperProcessEnv,
   openCodeV1HomeEnv,
+  openCodePlaybackConfigHome,
   prepareClaudeConfigDir,
   prepareOpenCodePluginDependency,
   startModelPlayback,
   runProcess,
   withOwnSettings,
   withoutCredentials: playbackWithoutCredentials,
+  scratchSubfolder,
   writeCodexAccountSkillRules,
   writeScratchFile,
   writePiProviderExtension,
@@ -141,7 +138,16 @@ const TEE_TEMPLATE_DIRS = {
   opencode: ".capture/opencode-capture",
 };
 
-export function prepareScratch(repo, harness, scratchOverride) {
+/**
+ * Prepares a drive's project folder `scratchOverride` (by default a new
+ * temporary one) for `harness`. `root` is the folder its caller authorized,
+ * which holds the project, and is required for a named one. Every folder this
+ * creates, clears or writes into, the project included, is checked against
+ * `root` first (scratchSubfolder, copyIntoScratch, writeScratchFile), so a
+ * link planted in a reused scratch folder cannot move a reset or a write out of
+ * it. On a reused folder each record folder is cleared.
+ */
+export function prepareScratch(repo, harness, scratchOverride, { root } = {}) {
   // A Codex drive on Windows outside CI's lane account refuses here, before its
   // scratch folder's previous records or hooks are cleared or overwritten, and
   // so before any Codex process starts (codexWindowsAccountRefusal).
@@ -149,15 +155,30 @@ export function prepareScratch(repo, harness, scratchOverride) {
     const refusal = codexWindowsAccountRefusal();
     if (refusal !== undefined) throw new Error(refusal);
   }
+  if (scratchOverride !== undefined && root === undefined) {
+    throw new Error(
+      "prepareScratch needs the caller's root for a named scratch folder: every folder it uses is checked against it.",
+    );
+  }
   const scratch = resolve(scratchOverride ?? join(mkdtempSync(join(tmpdir(), "hkn-drift-")), harness));
+  // The new temporary folder it made, when it was named none.
+  const authorized = root ?? dirname(scratch);
+  scratchSubfolder(scratch, authorized);
+  // The project's Git folder, which git init (Codex, OpenCode) or this
+  // function (Pi) creates.
+  assertScratchSubfolder(join(scratch, ".git"), authorized);
   if (harness === "pi") {
     // Copy only the passive tee, never ignored captures or user settings.
-    mkdirSync(scratch, { recursive: true });
     // Stop Pi's project skill discovery before it reaches ancestor directories.
-    mkdirSync(join(scratch, ".git"), { recursive: true });
-    copyIntoScratch(join(repo, ".capture/pi/hooknostic-capture.ts"), join(scratch, "hooknostic-capture.ts"), scratch);
-    rmSync(join(scratch, "captured"), { recursive: true, force: true });
-    mkdirSync(join(scratch, "captured"), { recursive: true });
+    scratchSubfolder(join(scratch, ".git"), authorized);
+    // Pi's PI_CODING_AGENT_DIR (drivePi), which Pi itself creates and writes.
+    assertScratchSubfolder(join(scratch, "pi-home"), authorized);
+    copyIntoScratch(
+      join(repo, ".capture/pi/hooknostic-capture.ts"),
+      join(scratch, "hooknostic-capture.ts"),
+      authorized,
+    );
+    scratchSubfolder(join(scratch, "captured"), authorized, { reset: true });
     return scratch;
   }
   if (harness === "copilot") {
@@ -165,10 +186,11 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // gates them on folder trust. The tee writes to an absolute capture path so
     // no project-directory variable is needed in a hook argument (Copilot
     // expands none there).
-    mkdirSync(join(scratch, ".github", "hooks"), { recursive: true });
-    resetCaptureDir(join(scratch, "captured"));
-    mkdirSync(join(scratch, ".copilot-home"), { recursive: true });
-    copyIntoScratch(join(repo, ".capture/copilot/tee.mjs"), join(scratch, "capture-tee.mjs"), scratch);
+    scratchSubfolder(join(scratch, ".github"), authorized);
+    scratchSubfolder(join(scratch, ".github", "hooks"), authorized);
+    scratchSubfolder(join(scratch, "captured"), authorized, { reset: true });
+    scratchSubfolder(join(scratch, ".copilot-home"), authorized);
+    copyIntoScratch(join(repo, ".capture/copilot/tee.mjs"), join(scratch, "capture-tee.mjs"), authorized);
     const tee = (event) => ({
       type: "command",
       exec: "node",
@@ -196,14 +218,13 @@ export function prepareScratch(repo, harness, scratchOverride) {
         null,
         2,
       )}\n`,
-      scratch,
+      authorized,
     );
     return scratch;
   }
   const template = join(repo, TEE_TEMPLATE_DIRS[harness]);
-  copyIntoScratch(template, scratch, scratch);
-  rmSync(join(scratch, "captured"), { recursive: true, force: true });
-  mkdirSync(join(scratch, "captured"), { recursive: true });
+  copyIntoScratch(template, scratch, authorized);
+  scratchSubfolder(join(scratch, "captured"), authorized, { reset: true });
   if (harness === "codex") {
     // Instantiate the hooks template with the scratch path (the
     // ${CAPTURE_DIR} placeholder pattern; codex hook commands carry no
@@ -212,7 +233,7 @@ export function prepareScratch(repo, harness, scratchOverride) {
     writeScratchFile(
       join(scratch, ".codex", "hooks.json"),
       tpl.replaceAll("${CAPTURE_DIR}", scratch.replaceAll("\\", "/")),
-      scratch,
+      authorized,
     );
   }
   if (harness === "opencode") {
@@ -220,13 +241,17 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // root copy is documentation; the loadable copy goes where the harness
     // looks (smoke-proven layout from the step-6 template README). The plugin
     // tees relative to its own directory (driveEnvironment clears
-    // HKN_CAPTURE_DIR), so point the comparator at the load location's
-    // captured/ dir.
-    mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
+    // HKN_CAPTURE_DIR), so its records, which the comparator reads, go to
+    // .opencode/plugins/captured: cleared here on a reused folder. Its config
+    // home is in the project too (openCodePlaybackConfigHome).
+    scratchSubfolder(join(scratch, ".opencode"), authorized);
+    scratchSubfolder(join(scratch, ".opencode", "plugins"), authorized);
+    scratchSubfolder(join(scratch, ".opencode", "plugins", "captured"), authorized, { reset: true });
+    scratchSubfolder(openCodePlaybackConfigHome(scratch), authorized);
     copyIntoScratch(
       join(scratch, "hooknostic-capture.js"),
       join(scratch, ".opencode", "plugins", "hooknostic-capture.js"),
-      scratch,
+      authorized,
     );
   }
   return scratch;
@@ -333,6 +358,9 @@ async function probeLlmPath(harness, config) {
 // ---------------------------------------------------------------------------
 
 /**
+ * `scratchRoot` in driveClaude's options is the folder its caller authorized,
+ * which holds the project (the project itself by default).
+ *
  * `settings` in each drive's options are the caller's own variables for this
  * session, such as a capture case's host configuration
  * (.capture/shell-dialects/drive.mjs): they apply after the strip and after the
@@ -340,10 +368,18 @@ async function probeLlmPath(harness, config) {
  * name (withOwnSettings). A case that sets CLAUDE_CODE_SHELL runs with it,
  * though the strip removes every inherited CLAUDE* name.
  */
-export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
+export async function driveClaude(
+  scratch,
+  model,
+  prompt = DRIVE_PROMPT,
+  { settings = {}, scratchRoot = scratch } = {},
+) {
   // Its own config directory: the strip drops an inherited CLAUDE_CONFIG_DIR,
-  // and without one Claude would load the account's settings and hooks.
-  const configDir = await prepareClaudeConfigDir(join(scratch, ".hkn-drift"), model.key ?? "hooknostic-drift");
+  // and without one Claude would load the account's settings and hooks. Both
+  // folders are checked against the caller's root first (scratchSubfolder).
+  const drift = scratchSubfolder(join(scratch, ".hkn-drift"), scratchRoot);
+  scratchSubfolder(join(drift, "claude-config"), scratchRoot);
+  const configDir = await prepareClaudeConfigDir(drift, model.key ?? "hooknostic-drift");
   return runProcess(
     "claude",
     [
@@ -661,7 +697,17 @@ async function main() {
       opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")),
       withoutCredentials(),
     );
-    mkdirSync(drive.scratch, { recursive: true });
+    // The folders .capture/opencode-v2/drive.mjs creates and writes in its
+    // HKN_CAPTURE_ROOT, checked against it before it starts.
+    scratchSubfolder(drive.scratch, drive.scratch);
+    for (const folder of [
+      join(drive.scratch, "project"),
+      join(drive.scratch, "project", ".opencode"),
+      join(drive.scratch, "project", ".opencode", "plugins"),
+      join(drive.scratch, "captured"),
+    ]) {
+      assertScratchSubfolder(folder, drive.scratch);
+    }
     const result = await runProcess(process.execPath, drive.args, {
       cwd: drive.cwd,
       env: drive.env,
@@ -707,7 +753,7 @@ async function main() {
   // folder there, outside the project (OpenCode snapshots its project, and
   // Codex's state must not join its working tree). Nothing goes beside it.
   const root = resolve(opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-")));
-  const scratch = prepareScratch(REPO, opts.harness, join(root, "project"));
+  const scratch = prepareScratch(REPO, opts.harness, join(root, "project"), { root });
   console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${root} project=${scratch}`);
   if (opts.harness === "opencode") {
     const harnessVersion = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
@@ -774,7 +820,7 @@ async function main() {
               key: modelSide.config.proxyKey,
               name: modelSide.config.model,
             };
-      result = await driveClaude(scratch, url);
+      result = await driveClaude(scratch, url, undefined, { scratchRoot: root });
     } else if (opts.harness === "codex") {
       const wired =
         opts.transport === "playback"
@@ -833,6 +879,10 @@ async function main() {
     console.error("[drift] no capture produced — the tee did not fire");
     process.exit(6);
   }
+  // The comparator's copy beside the records, checked against the root before
+  // flattenCaptured clears and refills it.
+  assertScratchSubfolder(capturedDir, root);
+  assertScratchSubfolder(`${capturedDir}-json`, root);
   const { dst, count } = flattenCaptured(capturedDir, opts.harness);
   console.log(`[drift] flattened ${count} payloads`);
 

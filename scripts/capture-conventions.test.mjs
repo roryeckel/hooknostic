@@ -92,7 +92,7 @@ if (name === "opencode") {
   const DRIVE = `import { dirname } from "node:path";
 const [driver, repo, harness, scratch] = process.argv.slice(2);
 const { driveClaude, driveCodex, driveOpencode, prepareScratch } = await import(driver);
-prepareScratch(repo, harness, scratch);
+prepareScratch(repo, harness, scratch, { root: dirname(scratch) });
 const result =
   harness === "claude"
     ? await driveClaude(scratch, { url: "http://127.0.0.1:9" })

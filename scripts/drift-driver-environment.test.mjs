@@ -7,11 +7,12 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -60,7 +61,8 @@ beforeAll(() => {
     join(bin, "record-env.mjs"),
     'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ env: process.env, argv: process.argv.slice(2) }));\n',
   );
-  for (const harness of ["claude", "codex", "copilot", "opencode"]) {
+  // Every harness the driver can start, so no installed one is ever found on PATH.
+  for (const harness of ["claude", "codex", "copilot", "opencode", "pi"]) {
     if (process.platform === "win32") {
       writeFileSync(join(bin, `${harness}.cmd`), '@node "%~dp0\\record-env.mjs" %*\r\n');
     } else {
@@ -199,7 +201,7 @@ it("refuses a drive's hook, tee and config files when one is a symbolic link out
   writeFileSync(
     call,
     "const [driver, repo, harness, scratch] = process.argv.slice(2); const { prepareScratch, writeOpencodeConfig } = await import(driver); " +
-      'if (harness === "opencode") writeOpencodeConfig(scratch, "http://127.0.0.1:9", "key", "label"); else prepareScratch(repo, harness, scratch);\n',
+      'if (harness === "opencode") writeOpencodeConfig(scratch, "http://127.0.0.1:9", "key", "label"); else prepareScratch(repo, harness, scratch, { root: scratch });\n',
   );
   for (const [index, [harness, at]] of cases.entries()) {
     const scratch = join(root, `linked-destination-${index}`);
@@ -229,6 +231,126 @@ it("refuses a drive's hook, tee and config files when one is a symbolic link out
     expect(result.stderr, at.join("/")).toMatch(/symbolic link/);
     expect(readFileSync(target, "utf8"), at.join("/")).toBe("outside\n");
   }
+}, 120_000);
+
+/**
+ * A folder outside every scratch folder, holding a previous run's records, and
+ * its listing (with each file's contents) to compare after a drive.
+ */
+function outsideFolder(name) {
+  const folder = mkdtempSync(join(root, `outside-${name}-`));
+  mkdirSync(join(folder, "captured"));
+  writeFileSync(join(folder, "keep.txt"), "outside\n");
+  writeFileSync(join(folder, "captured", "Stop.jsonl"), "previous\n");
+  const listing = () =>
+    readdirSync(folder, { recursive: true })
+      .map(String)
+      .sort()
+      .map((entry) => {
+        const file = join(folder, entry);
+        return existsSync(file) && !statSync(file).isDirectory() ? `${entry}=${readFileSync(file, "utf8")}` : entry;
+      });
+  return { folder, listing };
+}
+
+/** `at` as a junction (a directory link elsewhere) to `target`, or the test skips where this host cannot make one. */
+function junction(ctx, target, at) {
+  mkdirSync(dirname(at), { recursive: true });
+  try {
+    symlinkSync(target, at, "junction");
+  } catch (error) {
+    ctx.skip(`this host cannot create a directory link (${error.code})`);
+  }
+}
+
+it.for([
+  ["copilot", ["project"]],
+  ["claude", ["project"]],
+  ["claude", ["project", ".hkn-drift"]],
+  ["pi", ["project", "pi-home"]],
+])(
+  "refuses a %s drive whose reused --scratch folder holds a link out of it at %j, and changes nothing outside",
+  async ([harness, at], ctx) => {
+    const outside = outsideFolder(`${harness}-${at.join("-")}`);
+    const before = outside.listing();
+    const requested = join(root, `linked-${harness}-${at.join("-")}`);
+    if (at.length > 1) mkdirSync(join(requested, ...at.slice(0, -1)), { recursive: true });
+    junction(ctx, outside.folder, join(requested, ...at));
+    const record = join(root, `linked-${harness}-${at.join("-")}.json`);
+    const result = await runProcess(
+      process.execPath,
+      ["--experimental-strip-types", driver, harness, "--scratch", requested],
+      {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        timeoutMs: 90_000,
+        env: {
+          ...process.env,
+          PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
+          HKN_ENV_RECORD: record,
+        },
+      },
+    );
+    expect(result.code, result.stdout + result.stderr).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/Refusing/);
+    expect(existsSync(record), `a stand-in ${harness} was started`).toBe(false);
+    expect(outside.listing()).toEqual(before);
+  },
+  120_000,
+);
+
+it("refuses OpenCode v1's reused record folder when it is a link out of the scratch folder, and changes nothing outside", async (ctx) => {
+  const outside = outsideFolder("opencode-sink");
+  const before = outside.listing();
+  const requested = join(root, "linked-opencode-sink");
+  const project = join(requested, "project");
+  junction(ctx, outside.folder, join(project, ".opencode", "plugins", "captured"));
+  const call = join(root, "prepare-opencode.mjs");
+  writeFileSync(
+    call,
+    'const [driver, repo, scratch, root] = process.argv.slice(2); const { prepareScratch } = await import(driver); prepareScratch(repo, "opencode", scratch, { root });\n',
+  );
+  const result = await runProcess(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      call,
+      pathToFileURL(driver).href,
+      fileURLToPath(new URL("..", import.meta.url)),
+      project,
+      requested,
+    ],
+    { cwd: root, env: process.env, timeoutMs: 60_000 },
+  );
+  expect(result.code, result.stdout + result.stderr).not.toBe(0);
+  expect(result.stderr).toMatch(/Refusing/);
+  expect(outside.listing()).toEqual(before);
+}, 120_000);
+
+it("resets OpenCode v1's record folder on a reused scratch folder", async () => {
+  const requested = join(root, "reused-opencode-sink");
+  const project = join(requested, "project");
+  const sink = join(project, ".opencode", "plugins", "captured");
+  mkdirSync(sink, { recursive: true });
+  writeFileSync(join(sink, "chat.message.jsonl"), "previous\n");
+  const call = join(root, "prepare-opencode-reuse.mjs");
+  writeFileSync(
+    call,
+    'const [driver, repo, scratch, root] = process.argv.slice(2); const { prepareScratch } = await import(driver); prepareScratch(repo, "opencode", scratch, { root });\n',
+  );
+  const result = await runProcess(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      call,
+      pathToFileURL(driver).href,
+      fileURLToPath(new URL("..", import.meta.url)),
+      project,
+      requested,
+    ],
+    { cwd: root, env: process.env, timeoutMs: 60_000 },
+  );
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(readdirSync(sink)).toEqual([]);
 }, 120_000);
 
 it("gives the Claude drive its own config directory, never the inherited one or the account's", async () => {

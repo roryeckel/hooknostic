@@ -260,7 +260,7 @@ function inRequests(requests, marker) {
 async function variantRun(binary, version, variant) {
   const root = mkdtempSync(join(tmpdir(), "hkn-session-start-pty-"));
   const scratch = join(root, "claude");
-  prepareScratch(REPO, "claude", scratch);
+  prepareScratch(REPO, "claude", scratch, { root });
   writeFileSync(join(scratch, "notify-probe.mjs"), PROBE, "utf8");
   const settingsPath = join(scratch, ".claude", "settings.json");
   const settings = JSON.parse(readFileSync(settingsPath, "utf8"));

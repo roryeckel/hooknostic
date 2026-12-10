@@ -144,7 +144,7 @@ async function session(label, script, configuration = {}) {
     mkdirSync(join(scratch, ".opencode/plugins"), { recursive: true });
     cpSync(join(repo, ".capture/opencode-v2/capture.js"), join(scratch, ".opencode/plugins/capture.js"));
   } else {
-    prepareScratch(repo, harness === "opencode-v1" ? "opencode" : harness, scratch);
+    prepareScratch(repo, harness === "opencode-v1" ? "opencode" : harness, scratch, { root });
   }
   cpSync(join(repo, ".capture/shell-dialects/interpreter.cjs"), join(scratch, "interpreter.cjs"));
   if (harness === "codex") {
@@ -191,7 +191,7 @@ async function session(label, script, configuration = {}) {
   const server = await startModelPlayback(protocols[harness], "rewrite", script);
   let result;
   try {
-    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { settings });
+    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { settings, scratchRoot: root });
     else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { scratchRoot: root, codexHome: process.env.CODEX_HOME, settings });
     else if (harness === "copilot") {
       result = await driveCopilot(scratch, {
