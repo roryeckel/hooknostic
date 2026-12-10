@@ -51,7 +51,8 @@ Ground truth notes (1.18.x):
   is typed in the SDK but **never fires** on 1.18.x: the active Permission
   module publishes a `permission.asked` bus event instead of triggering the
   plugin hook (captured live on 1.18.25, `.capture/opencode-permission`;
-  upstream anomalyco/opencode #9229). The `permission-ask.type-derived.json`
+  upstream anomalyco/opencode #7006, closed on 2026-10-01 with "The 1.x
+  `permission.ask` hook still doesn't fire"). The `permission-ask.type-derived.json`
    fixture is
   therefore **type-derived** (callback envelope from the published Hooks type
   definitions), not captured; `permission-asked` is captured. Denial works

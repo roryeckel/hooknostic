@@ -48,7 +48,7 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           method: "captured",
           artifact: ".capture/opencode-permission",
           what:
-            "permission.ask plugin hook NEVER fires (upstream anomalyco/opencode #9229): " +
+            "permission.ask plugin hook NEVER fires (upstream anomalyco/opencode #7006, which #9229 duplicates): " +
             "observe arrives via the permission.asked bus event on the generic event " +
             "callback, and denial works via client.postSessionIdPermissionsPermissionId " +
             'response "reject" (API true, command not executed, turn halts). The 1.18 ' +
@@ -239,8 +239,25 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/opencode-notice",
           what: "The 1.18.18 session-start notice probe repeated on the latest 1.x with the same results: the TUI-only toast at session.created is shown and is invisible to the model, it is inert under run, appendPrompt text reaches the model with the next submission, and noReply reaches the model.",
         },
+        {
+          version: "1.15.11",
+          date: "2026-12-08",
+          method: "type-derived",
+          artifact: ".capture/opencode-dispose",
+          what: "@opencode-ai/plugin dist/index.d.ts first declares Hooks.dispose?: () => Promise<void> at 1.15.11 (1.15.10 has none). The type does not establish whether or when a host calls it; that rests on the 1.18.33 live probe.",
+        },
+        {
+          version: "1.19.6",
+          date: "2026-12-08",
+          method: "type-derived",
+          artifact: ".capture/opencode-dispose",
+          what: "@opencode-ai/plugin dist/index.d.ts still declares Hooks.dispose?: () => Promise<void> at the latest 1.x, as at 1.18.18 and 1.18.33.",
+        },
       ],
-      notes: ["https://opencode.ai/docs/plugins (fetched 2026-08-20)"],
+      notes: [
+        "https://opencode.ai/docs/plugins (fetched 2026-08-20); that page now documents v2, and the v1 plugin docs are at https://opencode.ai/v1/docs/plugins/ (read 2026-12-08)",
+        'anomalyco/opencode#7006 (#9229 is its duplicate) was closed on 2026-10-01: upstream replaced permission.ask with permission.evaluate in v2 only, and "The 1.x permission.ask hook still doesn\'t fire" (.capture/opencode-permission/README.md)',
+      ],
     },
     // Optional event fields (ADR-0027). Tool callbacks carry callID; the
     // permission.asked bus event carries tool.callID. The turn fields rest on
@@ -343,7 +360,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         rationale:
           "observed via the permission.asked bus event on the generic event callback -- NOT " +
           "via the documented permission.ask hook, which never fires on 1.18.x (captured live " +
-          "on 1.18.25, .capture/opencode-permission; upstream anomalyco/opencode #9229). The " +
+          "on 1.18.25, .capture/opencode-permission; upstream anomalyco/opencode #7006, closed " +
+          'for 1.x as "The 1.x permission.ask hook still doesn\'t fire"). The ' +
           "emulation covers the normalizing view only: a permission.ask registration in a " +
           "user plugin would also never fire.",
       },
@@ -355,7 +373,8 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           "the command does not run, the turn halts). Approximate because it is a round-trip " +
           "through the server API rather than an in-callback mutation, it is a silent no-op " +
           "without a client, and the documented output.status channel is unreachable on " +
-          "1.18.x (the permission.ask callback never fires; upstream anomalyco/opencode #9229).",
+          "1.18.x (the permission.ask callback never fires; upstream anomalyco/opencode #7006, " +
+          "where upstream replaced it only in v2, with permission.evaluate).",
       },
 
       "context.compact.before.observe": {
