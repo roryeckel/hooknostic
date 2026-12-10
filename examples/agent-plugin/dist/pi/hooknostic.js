@@ -7645,6 +7645,13 @@ function formatHandlerErrors(result) {
   if (result.errors.length === 0) return void 0;
   return result.errors.map((e) => `hooknostic ${e.code ?? e.kind} [${e.hookId}]: ${e.message}`).join("\n");
 }
+function reportHandlerErrors(result) {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
+  } catch {
+  }
+}
 function pluginRootFrom(moduleUrl, offset) {
   return pathResolve(pathDirname(urlToPath(moduleUrl)), offset);
 }
@@ -7976,8 +7983,7 @@ function createHooknosticExtension(plugin, options) {
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planPiApplication(dispatchResult);
-    const diagnostics = formatHandlerErrors(dispatchResult);
-    if (diagnostics !== void 0) console.error(diagnostics);
+    reportHandlerErrors(dispatchResult);
     const piEvent = native.event;
     const result = {
       ...application.block !== void 0 ? { block: true, reason: application.block.reason } : {},
