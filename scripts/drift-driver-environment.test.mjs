@@ -290,7 +290,8 @@ it.for([
       },
     );
     expect(result.code, result.stdout + result.stderr).not.toBe(0);
-    expect(result.stdout + result.stderr).toMatch(/Refusing/);
+    // The link check's refusal, not another one (a launch check, a missing stand-in).
+    expect(result.stdout + result.stderr).toMatch(/Refusing to use .*(symbolic link or junction|lies outside)/);
     expect(existsSync(record), `a stand-in ${harness} was started`).toBe(false);
     expect(outside.listing()).toEqual(before);
   },
@@ -321,7 +322,7 @@ it("refuses OpenCode v1's reused record folder when it is a link out of the scra
     { cwd: root, env: process.env, timeoutMs: 60_000 },
   );
   expect(result.code, result.stdout + result.stderr).not.toBe(0);
-  expect(result.stderr).toMatch(/Refusing/);
+  expect(result.stderr).toMatch(/Refusing to use .*(symbolic link or junction|lies outside)/);
   expect(outside.listing()).toEqual(before);
 }, 120_000);
 

@@ -91,6 +91,7 @@ import {
   withoutCredentials,
   writeCodexAccountSkillRules,
   writePiProviderExtension,
+  writeScratchFile,
 } from "./harness-playback.js";
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
 
@@ -2488,13 +2489,28 @@ process.stdout.write(child.stdout);
       expect(readFileSync(piTarget, "utf8")).toBe("outside\n");
     });
 
-    it("refuses a Git config file that is a dangling symbolic link out of scratch, and creates nothing there", (ctx) => {
+    // One check per test. copilotAccountEnv checks GIT_CONFIG_GLOBAL's location
+    // (assertScratchEnv) before it writes anything, and that check refuses a
+    // dangling link there wherever it points, so the write check behind it is
+    // tested on its own, through writeScratchFile.
+    it("refuses a Git config file that is a dangling symbolic link out of scratch, by its location, and creates nothing there", (ctx) => {
       const scratch = scratchFolder();
       const made = join(dirname(outsideFile()), "made-through-the-link");
       fileLink(ctx, made, join(scratch, "account", ".gitconfig"));
       expect(() =>
         copilotAccountEnv({ scratch, home: join(scratch, "copilot-home"), accountHome: join(scratch, "account") }),
-      ).toThrow(/Refusing/);
+      ).toThrow(/Refusing to start a harness outside its scratch folder .*GIT_CONFIG_GLOBAL/);
+      expect(existsSync(made)).toBe(false);
+    });
+
+    it("refuses to write a file that is a dangling symbolic link inside scratch, and creates nothing through it", (ctx) => {
+      const scratch = scratchFolder();
+      // Its target is inside scratch: the link itself is the only fault.
+      const made = join(scratch, "made-through-the-link");
+      fileLink(ctx, made, join(scratch, ".gitconfig"));
+      expect(() => writeScratchFile(join(scratch, ".gitconfig"), "", scratch)).toThrow(
+        /Refusing to write .*it is a symbolic link or junction/,
+      );
       expect(existsSync(made)).toBe(false);
     });
   });

@@ -259,7 +259,10 @@ describe("OpenCode v2's drive in a reused case root", () => {
       writeFileSync(join(caseRoot, MANIFEST), manifest);
       const result = await runDrive(`copied-${label}`, caseRoot);
       refusedLeavingAll(result);
-      if (label === "other-root") expect(result.output).toMatch(/describes another root/);
+      // Each manifest's one fault: not this drive's format, or another root.
+      expect(result.output, label).toMatch(
+        label === "other-root" ? /describes another root/ : /is not a manifest this drive writes/,
+      );
       expect(readFileSync(join(caseRoot, ".npmrc"), "utf8"), label).toBe(NPMRC);
     }
   }, 400_000);
@@ -287,6 +290,7 @@ describe("OpenCode v2's drive in a reused case root", () => {
       writeFileSync(join(caseRoot, MANIFEST), manifest);
       const result = await runDrive(label, caseRoot);
       refusedLeavingAll(result);
+      expect(result.output, label).toMatch(/run-manifest\.json is not readable JSON/);
       expect(readFileSync(join(caseRoot, MANIFEST), "utf8"), label).toBe(manifest);
       expect(readFileSync(join(caseRoot, "relocated", "kept.txt"), "utf8"), label).toBe("kept\n");
     }

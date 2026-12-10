@@ -103,7 +103,9 @@ describe("a harness launch under a test runner", () => {
     expect(ran("cwd")).not.toContain("working-folder");
     if (process.platform === "win32") {
       // cmd looks in the working folder before PATH: that file is what would start.
-      expect(result.stdout + result.stderr).toMatch(/Refusing to start .*copilot/);
+      expect(result.stdout + result.stderr).toMatch(
+        /Refusing to start .*copilot under the test runner: it is not a stand-in registered/,
+      );
       expect(ran("cwd")).toEqual([]);
     }
   }, 150_000);
@@ -116,7 +118,9 @@ describe("a harness launch under a test runner", () => {
       envWith("v2", [stand], { HKN_OPENCODE_BINARY: binary, HKN_CAPTURE_ROOT: caseRoot }),
     );
     expect(result.code, result.stdout + result.stderr).not.toBe(0);
-    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*opencode/);
+    expect(result.stdout + result.stderr).toMatch(
+      /Refusing to start .*opencode under the test runner: it is not a stand-in registered/,
+    );
     expect(ran("v2")).toEqual([]);
   }, 150_000);
 
@@ -135,7 +139,9 @@ describe("a harness launch under a test runner", () => {
     mkdirSync(scratch);
     const result = await run([outer, inner, pathToFileURL(driver).href, scratch], envWith("nested", [real, stand]));
     expect(result.code).not.toBe(0);
-    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+    expect(result.stdout + result.stderr).toMatch(
+      /Refusing to start .*claude under the test runner: it is not a stand-in registered/,
+    );
     expect(ran("nested")).toEqual([]);
   }, 150_000);
 
@@ -145,7 +151,9 @@ describe("a harness launch under a test runner", () => {
       envWith("wrapped", [real, stand], { HKN_CAPTURE_ROOT: join(root, "wrapped-captured") }),
     );
     expect(result.code).not.toBe(0);
-    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+    expect(result.stdout + result.stderr).toMatch(
+      /Refusing to start .*claude under the test runner: it is not a stand-in registered/,
+    );
     expect(ran("wrapped")).toEqual([]);
   }, 150_000);
 
@@ -155,7 +163,9 @@ describe("a harness launch under a test runner", () => {
       [driver, "pi", "--transport", "playback", "--scratch", scratch],
       envWith("inherited-pi", [real, stand], { HOOKNOSTIC_PLAYBACK: "pi" }),
     );
-    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*pi/);
+    expect(result.stdout + result.stderr).toMatch(
+      /Refusing to start .*pi under the test runner: .*no case granted the real pi/,
+    );
     expect(ran("inherited-pi")).toEqual([]);
   }, 150_000);
 
@@ -170,19 +180,23 @@ describe("a harness launch under a test runner", () => {
 
   it("refuses a granted real harness when no playback lane is selected", async () => {
     const drive = await drivePi("granted-no-lane", { HKN_REAL_HARNESS: "pi" });
-    expect(drive.output).toMatch(/Refusing to start .*pi/);
+    expect(drive.output).toMatch(
+      /Refusing to start .*pi under the test runner: .*does not select the pi lane, though the case granted it/,
+    );
     expect(drive.ran).toEqual([]);
   }, 150_000);
 
   it("refuses a granted real harness when another harness's lane is selected", async () => {
     const drive = await drivePi("granted-other-lane", { HKN_REAL_HARNESS: "pi", HOOKNOSTIC_PLAYBACK: "codex" });
-    expect(drive.output).toMatch(/Refusing to start .*pi/);
+    expect(drive.output).toMatch(
+      /Refusing to start .*pi under the test runner: .*does not select the pi lane, though the case granted it/,
+    );
     expect(drive.ran).toEqual([]);
   }, 150_000);
 
   it("refuses a harness other than the one the case granted, though its lane is selected", async () => {
     const drive = await drivePi("granted-other-harness", { HKN_REAL_HARNESS: "claude", HOOKNOSTIC_PLAYBACK: "pi" });
-    expect(drive.output).toMatch(/Refusing to start .*pi/);
+    expect(drive.output).toMatch(/Refusing to start .*pi under the test runner: .*no case granted the real pi/);
     expect(drive.ran).toEqual([]);
   }, 150_000);
 
@@ -196,7 +210,9 @@ describe("a harness launch under a test runner", () => {
     const result = await driveClaudeFrom(driverCwd, scratch, envWith("relative", ["rel", stand]));
     // The child would have run its own rel/claude: that is what is checked, and refused.
     expect(ran("relative")).not.toContain("child-folder");
-    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+    expect(result.stdout + result.stderr).toMatch(
+      /Refusing to start .*claude under the test runner: it is not a stand-in registered/,
+    );
   }, 150_000);
 
   it("refuses a link in a marked folder that leads to an unmarked program", async (ctx) => {
@@ -215,7 +231,9 @@ describe("a harness launch under a test runner", () => {
     mkdirSync(scratch, { recursive: true });
     const result = await driveClaudeFrom(REPO, scratch, envWith("linked", [folder, stand]));
     expect(ran("linked")).toEqual([]);
-    expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+    expect(result.stdout + result.stderr).toMatch(
+      /Refusing to start .*claude under the test runner: it is not a stand-in registered/,
+    );
   }, 150_000);
 
   it.runIf(process.platform === "win32")(
@@ -235,7 +253,9 @@ describe("a harness launch under a test runner", () => {
       mkdirSync(scratch, { recursive: true });
       const result = await driveClaudeFrom(REPO, scratch, envWith("junction", [junction, stand]));
       expect(ran("junction")).toEqual([]);
-      expect(result.stdout + result.stderr).toMatch(/Refusing to start .*claude/);
+      expect(result.stdout + result.stderr).toMatch(
+        /Refusing to start .*claude under the test runner: it is not a stand-in registered/,
+      );
     },
     150_000,
   );
