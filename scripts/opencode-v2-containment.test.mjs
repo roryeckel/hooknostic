@@ -159,6 +159,22 @@ async function runDrive(name, caseRoot, effect = "observe", { preload, artifacts
   return { ...result, output: result.stdout + result.stderr, started: existsSync(record) };
 }
 
+/**
+ * The environment variables `source` writes a file through, by name: given
+ * straight to a write (process.env.X or process.env["X"]), or first held in a
+ * constant that a write is then given.
+ */
+function environmentWrites(source) {
+  const variable = String.raw`process\.env(?:\.(\w+)|\[\s*["'](\w+)["']\s*\])`;
+  const write = String.raw`(?:appendFile|writeFile)(?:Sync)?\(\s*`;
+  const found = new Set();
+  for (const match of source.matchAll(new RegExp(write + variable, "g"))) found.add(match[1] ?? match[2]);
+  for (const match of source.matchAll(new RegExp(String.raw`const (\w+) = ` + variable, "g"))) {
+    if (new RegExp(write + match[1] + String.raw`\b`).test(source)) found.add(match[2] ?? match[3]);
+  }
+  return found;
+}
+
 /** Every file and folder under `folder`, with each file's bytes and each entry's modification time. */
 function snapshot(folder) {
   return Object.fromEntries(
@@ -336,22 +352,36 @@ describe("OpenCode v2's drive and its case root", () => {
     expect(underProject).toContain(".opencode/plugins/capture.js");
     expect(RUN_FOLDERS).toContain("project");
     // The harness-side writers, which OpenCode, the tee and the MCP servers
-    // run: each writes through a variable the drive sets, which must be a sink
-    // (SINKS), or, the tee, by literal name in its folder (HKN_CAPTURE_DIR).
+    // run, files copied into the root and code generated as text into it
+    // alike: each writes through a variable the drive sets, which must be a
+    // sink (SINKS), or, the tee, by literal name in its folder (HKN_CAPTURE_DIR).
+    const playback = readFileSync(join(REPO, "packages/cli/test/harness-playback.ts"), "utf8");
     const harnessSide = [
       [".capture/opencode-v2/capture.js", "HKN_CAPTURE_DIR"],
       [".capture/opencode-v2/notification-server.js"],
       [".capture/opencode-v2/notification-tui.js"],
       [".capture/opencode-v2/results.ts"],
       [".capture/opencode-v2-mcp/guard.ts"],
-      // The MCP server the drive rewrites to log its calls (HKN_MCP_CALLS).
+      // The MCP server the drive rewrites, as text, to log its calls (HKN_MCP_CALLS).
       [".capture/opencode-v2/drive.mjs"],
+      // The generated playback hooks the drive builds into the project
+      // (buildPlaybackArtifact), which write the trace.
+      [
+        "packages/cli/test/harness-playback.ts: playbackPluginSource",
+        undefined,
+        playback.slice(
+          playback.indexOf("function playbackPluginSource("),
+          playback.indexOf("export async function buildPlaybackArtifact("),
+        ),
+      ],
     ];
     const variables = new Set();
-    for (const [file, folderVariable] of harnessSide) {
-      const source = readFileSync(join(REPO, file), "utf8");
-      for (const match of source.matchAll(/(?:appendFile|writeFile)(?:Sync)?\(\s*process\.env\.(\w+)/g))
-        variables.add(match[1]);
+    for (const [file, folderVariable, text] of harnessSide) {
+      const source = text ?? readFileSync(join(REPO, file), "utf8");
+      const found = environmentWrites(source);
+      expect(source.length, file).toBeGreaterThan(0);
+      if (folderVariable === undefined) expect(found.size, `${file} writes through no variable`).toBeGreaterThan(0);
+      for (const variable of found) variables.add(variable);
       if (folderVariable !== undefined) {
         expect(source, file).toContain(`const root = process.env.${folderVariable};`);
         for (const match of source.matchAll(/(?:appendFile|writeFile)(?:Sync)?\(\s*join\(root, "([^"]+)"\)/g))
@@ -361,6 +391,10 @@ describe("OpenCode v2's drive and its case root", () => {
     expect([...variables].filter((variable) => !(variable in SINKS)).sort()).toEqual([]);
     for (const variable of variables) written.add(SINKS[variable]);
     expect(written).toContain(`${CAPTURE_DIR}/events.jsonl`);
+    // Written relative to the module that writes it, and so in a claimed
+    // folder: the drive's MCP server probe records its startup beside itself
+    // (in the project, or the package it installs). Covered by behaviour.
+    expect(readFileSync(drive, "utf8")).toContain('recordStartup(new URL("./startup.json", import.meta.url)');
     expect([...written].filter((file) => !listed.has(file) && !file.startsWith(".opencode")).sort()).toEqual([]);
     // Each folder the run creates in the root, but the tee's (captured, a caller
     // may keep notes there; its events file is an output) and the files above.
