@@ -452,7 +452,11 @@ in any spelling on Windows too. A probe run by hand is no exemption. Every
 Copilot capture runner builds its environment the same way, through
 `.capture/copilot/isolation.mjs`, `--version` calls included. It checks that
 every home and state location is a scratch one before Copilot starts
-(`assertScratchEnv`), and it passes on only the provider variables a caller
+(`assertScratchEnv`). The check compares where each location is on disk
+(`realpathSync.native`, so links, junctions and 8.3 short names are followed,
+and case is ignored on Windows), and it refuses a location containing `..`.
+The Copilot and Codex playback lanes and drift drives run the same check
+before they create a folder. The runner passes on only the provider variables a caller
 names with `--pass`. The Codex account-skills control
 (`.capture/harness-playback/codex-account-skills.mjs`) runs under a disposable
 profile, and it refuses to run on Windows, where Codex would read the real

@@ -83,19 +83,21 @@ const accountSkills = ["account-probe-one", "account-probe-two"];
  */
 function disposableProfile(caseRoot) {
   const profile = join(caseRoot, "profile");
-  for (const name of accountSkills) skill(join(profile, ".agents", "skills", name), name);
   const codexHome = join(caseRoot, "codex-home");
-  mkdirSync(codexHome, { recursive: true });
   const env = withOwnSettings(
     withoutNames(withoutCredentials(), [/^XDG_/]),
-    scratchHomeEnv(profile),
+    scratchHomeEnv(profile, { create: false }),
     {
       APPDATA: join(profile, "AppData", "Roaming"),
       LOCALAPPDATA: join(profile, "AppData", "Local"),
       CODEX_HOME: codexHome,
     },
   );
+  // Checked where each location is on disk before any folder is made.
+  mkdirSync(caseRoot, { recursive: true });
   assertScratchEnv(env, caseRoot, { required: ["CODEX_HOME", "APPDATA", "LOCALAPPDATA"] });
+  for (const name of ["HOME", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]) mkdirSync(env[name], { recursive: true });
+  for (const name of accountSkills) skill(join(profile, ".agents", "skills", name), name);
   return { profile, codexHome, env };
 }
 

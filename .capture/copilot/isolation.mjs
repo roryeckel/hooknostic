@@ -73,8 +73,9 @@ export function copilotCaptureEnv({
   pass = [],
   extra = {},
 }) {
-  mkdirSync(home, { recursive: true });
-  const env = copilotAccountEnv({ home, accountHome, ...(base === undefined ? {} : { base }), pass, extra });
+  // Checked where each location is on disk before any folder is made
+  // (copilotAccountEnv), and again as the probe starts the harness.
+  const env = copilotAccountEnv({ scratch, home, accountHome, ...(base === undefined ? {} : { base }), pass, extra });
   assertScratchEnv(env, scratch, { required: ["COPILOT_HOME"] });
   return env;
 }

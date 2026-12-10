@@ -1,5 +1,5 @@
 import { execSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Terminal } from "@xterm/headless";
 import type { IPty, spawn as ptySpawn } from "node-pty";
 import semver from "semver";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { applyCodex, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
@@ -804,7 +804,7 @@ async function runCodexPlaybackDrive(
       input: options.prompt ?? playbackPrompt(scenario),
       timeoutMs: 90_000,
       env: codexPlaybackEnv(
-        { codexHome: join(homes, "codex-home"), home: join(homes, "home") },
+        { scratch: homes, codexHome: join(homes, "codex-home"), home: join(homes, "home") },
         {
           ...hookProcessRecorderEnv(hookLog),
           HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
@@ -1001,6 +1001,7 @@ async function runCopilotPlayback(
         cwd: options.harnessCwd ?? build.artifactDir,
         timeoutMs: 120_000,
         env: copilotPlaybackEnv({
+          scratch: build.artifactDir,
           baseUrl: server.baseUrl,
           home,
           accountHome: join(build.artifactDir, "copilot-account-home"),
@@ -1641,7 +1642,13 @@ describe("harness process environment", () => {
   it.each([
     [
       "copilot",
-      () => copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home", accountHome: home("copilot") }),
+      () =>
+        copilotPlaybackEnv({
+          scratch,
+          baseUrl: "http://127.0.0.1:9",
+          home: home("copilot-home"),
+          accountHome: home("copilot"),
+        }),
       {
         COPILOT_MODEL: "hooknostic-playback",
         HOME: home("copilot"),
@@ -1663,7 +1670,7 @@ describe("harness process environment", () => {
     ],
     [
       "codex",
-      () => codexPlaybackEnv({ codexHome: home("codex-home"), home: home("codex") }),
+      () => codexPlaybackEnv({ scratch, codexHome: home("codex-home"), home: home("codex") }),
       { CODEX_HOME: home("codex-home"), HOME: home("codex"), USERPROFILE: home("codex") },
     ],
     [
@@ -1989,8 +1996,9 @@ describe("harness process environment", () => {
     vi.stubEnv("COPILOT_PROVIDER_API_KEY_COMMAND", inherited.COPILOT_PROVIDER_API_KEY_COMMAND);
     try {
       const env = copilotPlaybackEnv({
+        scratch,
         baseUrl: "http://127.0.0.1:9",
-        home: "copilot-home",
+        home: home("copilot-home"),
         accountHome: home("copilot"),
       });
       expect(env["COPILOT_PROVIDER_BASE_URL"]).toBe("http://127.0.0.1:9/v1");
@@ -2079,12 +2087,89 @@ describe("harness process environment", () => {
     ).toThrow(/XDG_CONFIG_HOME=\/account/);
   });
 
+  describe("scratch locations on disk", () => {
+    // A real link inside the scratch folder that leads outside it: a junction on
+    // Windows, a directory symlink elsewhere.
+    const link = (target: string, path: string) =>
+      symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+    const layout = () => {
+      const scratch = mkdtempSync(join(home("disk"), "scratch-folder-with-a-long-name-"));
+      const outside = mkdtempSync(join(home("disk"), "outside-"));
+      link(outside, join(scratch, "escape"));
+      return { scratch, outside };
+    };
+    const located = (dir: string) => ({
+      HOME: join(dir, "home"),
+      USERPROFILE: join(dir, "home"),
+      ...(process.platform === "win32" ? { APPDATA: join(dir, "roaming"), LOCALAPPDATA: join(dir, "local") } : {}),
+    });
+    beforeAll(() => mkdirSync(home("disk"), { recursive: true }));
+
+    it("refuses a location reached through a link inside the scratch folder that leads outside it", () => {
+      const { scratch } = layout();
+      expect(() => assertScratchEnv(located(scratch), scratch)).not.toThrow();
+      expect(() => assertScratchEnv({ ...located(scratch), HOME: join(scratch, "escape", "home") }, scratch)).toThrow(
+        /HOME=/,
+      );
+      // A location that does not exist yet is judged by its nearest existing folder.
+      expect(() =>
+        assertScratchEnv({ ...located(scratch), COPILOT_HOME: join(scratch, "escape", "not", "yet") }, scratch),
+      ).toThrow(/COPILOT_HOME=/);
+    });
+
+    it("accepts the scratch folder named through a link, and a location named through one", () => {
+      const { scratch } = layout();
+      const alias = join(home("disk"), `alias-${basename(scratch)}`);
+      link(scratch, alias);
+      expect(() => assertScratchEnv(located(scratch), alias)).not.toThrow();
+      expect(() => assertScratchEnv(located(alias), scratch)).not.toThrow();
+    });
+
+    it("refuses a location that climbs with ..", () => {
+      const { scratch } = layout();
+      expect(() => assertScratchEnv({ ...located(scratch), HOME: join(scratch, "a") + "/../home" }, scratch)).toThrow(
+        /\.\./,
+      );
+    });
+
+    it.runIf(process.platform === "win32")("accepts the scratch folder's 8.3 short name, in any case", (context) => {
+      const { scratch } = layout();
+      // cmd's own expansion; passed verbatim, since Node would quote the quotes.
+      const short = spawnSync("cmd.exe", ["/d", "/c", `for %I in ("${scratch}") do @echo %~sI`], {
+        encoding: "utf8",
+        windowsVerbatimArguments: true,
+      }).stdout.trim();
+      expect(existsSync(short), `cmd reported ${short}`).toBe(true);
+      // Volumes with short names turned off have none to test.
+      if (short === "" || short.toLowerCase() === scratch.toLowerCase()) context.skip();
+      expect(() => assertScratchEnv(located(short), scratch)).not.toThrow();
+      expect(() => assertScratchEnv(located(scratch), short.toUpperCase())).not.toThrow();
+    });
+
+    it("checks a builder's locations before it creates any of them", () => {
+      const { scratch, outside } = layout();
+      expect(() =>
+        copilotAccountEnv({
+          scratch,
+          home: join(scratch, "copilot-home"),
+          accountHome: join(scratch, "escape", "account"),
+        }),
+      ).toThrow(/Refusing to start a harness outside its scratch folder/);
+      expect(existsSync(join(outside, "account"))).toBe(false);
+      expect(() =>
+        codexPlaybackEnv({ scratch, codexHome: join(scratch, "escape", "codex-home"), home: join(scratch, "home") }),
+      ).toThrow(/CODEX_HOME=/);
+      expect(existsSync(join(outside, "codex-home"))).toBe(false);
+    });
+  });
+
   it("passes on only the variables a caller names, and refuses one that is not set", () => {
     vi.stubEnv("COPILOT_GITHUB_TOKEN", "named-token");
     vi.stubEnv("GH_TOKEN", "unnamed-token");
     vi.stubEnv("COPILOT_PROVIDER_BASE_URL", "https://unnamed.invalid/v1");
     try {
       const env = copilotAccountEnv({
+        scratch,
         home: home("pass-copilot-home"),
         accountHome: home("pass-account"),
         pass: ["COPILOT_GITHUB_TOKEN"],
@@ -2157,7 +2242,13 @@ describe("harness process environment", () => {
       XDG_STATE_HOME: join(account, ".local", "state"),
     };
     const accountHome = home("copilot-account");
-    const env = copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home", accountHome, base });
+    const env = copilotPlaybackEnv({
+      scratch,
+      baseUrl: "http://127.0.0.1:9",
+      home: home("copilot-home"),
+      accountHome,
+      base,
+    });
     const spellings = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name);
     for (const name of ["HOME", "USERPROFILE", ...(process.platform === "win32" ? ["LOCALAPPDATA", "APPDATA"] : [])]) {
       // One variable per name, the drive's: no inherited spelling beside it.
@@ -3271,7 +3362,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         }),
       );
 
-      const codexEnv = codexPlaybackEnv({ codexHome, home: join(dir, "home") });
+      const codexEnv = codexPlaybackEnv({ scratch: dir, codexHome, home: join(dir, "home") });
       const added = await runProcess(
         "codex",
         ["plugin", "marketplace", "add", ...playbackQuiet.codexArgs, marketplace],
@@ -3573,7 +3664,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           plugins: [{ name: "harness-playback", version: "1.0.0", source: "./plugins/harness-playback" }],
         }),
       );
-      const codexEnv = codexPlaybackEnv({ codexHome, home: join(dir, "home") });
+      const codexEnv = codexPlaybackEnv({ scratch: dir, codexHome, home: join(dir, "home") });
       const added = await runProcess(
         "codex",
         ["plugin", "marketplace", "add", ...playbackQuiet.codexArgs, marketplace],

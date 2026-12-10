@@ -456,7 +456,14 @@ export async function driveCodex(
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: withOwnSettings(
         codexPlaybackEnv(
-          { codexHome: codexHomeDir, home: join(home, "home"), base: driveEnvironment() },
+          {
+            // The drive's own scratch home, and a CODEX_HOME the caller
+            // prepared in its own scratch folder.
+            scratch: codexHome === undefined ? home : [home, codexHome],
+            codexHome: codexHomeDir,
+            home: join(home, "home"),
+            base: driveEnvironment(),
+          },
           model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
         ),
         settings,
@@ -489,6 +496,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { sett
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
   const args = ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
+  const accountHome = driveHome("copilot");
   return runProcess("copilot", args, {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
@@ -497,10 +505,13 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { sett
     // directory, and BYOK chat completions against the loopback or proxy, so
     // no GitHub login is involved (copilotPlaybackEnv).
     env: copilotPlaybackEnv({
+      // COPILOT_HOME in the drive's project, and the account home in a scratch
+      // folder of its own.
+      scratch: [scratch, accountHome],
       base: driveEnvironment(),
       baseUrl: model.baseUrl,
       home: join(scratch, ".copilot-home"),
-      accountHome: driveHome("copilot"),
+      accountHome,
       apiKey: model.key ?? "hooknostic-drift",
       model: model.name,
       extra: settings,

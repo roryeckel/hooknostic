@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
 import { userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
@@ -802,8 +802,8 @@ export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise
  * CODEX_HOME and disable the profile's skills (writeCodexAccountSkillRules;
  * .capture/harness-playback/README.md, "Account home").
  */
-export function scratchHomeEnv(home: string): NodeJS.ProcessEnv {
-  mkdirSync(home, { recursive: true });
+export function scratchHomeEnv(home: string, { create = true }: { create?: boolean } = {}): NodeJS.ProcessEnv {
+  if (create) mkdirSync(home, { recursive: true });
   const drive = /^[A-Za-z]:/.exec(home)?.[0];
   return {
     HOME: home,
@@ -820,13 +820,28 @@ export function scratchHomeEnv(home: string): NodeJS.ProcessEnv {
  * both (scripts/without-network.ps1), so no per-user directory of the account
  * reaches the drive. Elsewhere the scratch home already holds its caches.
  */
-export function copilotCacheEnv(home: string): NodeJS.ProcessEnv {
+export function copilotCacheEnv(home: string, { create = true }: { create?: boolean } = {}): NodeJS.ProcessEnv {
   if (process.platform !== "win32") return {};
   const localAppData = join(home, "AppData", "Local");
   const appData = join(home, "AppData", "Roaming");
-  mkdirSync(localAppData, { recursive: true });
-  mkdirSync(appData, { recursive: true });
+  if (create) {
+    mkdirSync(localAppData, { recursive: true });
+    mkdirSync(appData, { recursive: true });
+  }
   return { LOCALAPPDATA: localAppData, APPDATA: appData };
+}
+
+/**
+ * Creates the folders a checked environment names (HOME, the application
+ * data folders, COPILOT_HOME, CODEX_HOME): only after assertScratchEnv has
+ * placed each inside the run's scratch folder, so nothing is ever created
+ * through a link that leads out of it.
+ */
+function createCheckedLocations(env: NodeJS.ProcessEnv, names: readonly string[]): void {
+  for (const name of names) {
+    const value = env[name];
+    if (value !== undefined) mkdirSync(value, { recursive: true });
+  }
 }
 
 /**
@@ -861,20 +876,28 @@ export function passedSettings(
  * (withOwnSettings), and `null` in `extra` unsets one.
  */
 export function copilotAccountEnv(options: {
+  /** The run's scratch folder, or folders: every home and state location must lie in one (assertScratchEnv). */
+  scratch: string | readonly string[];
   home: string;
   accountHome: string;
   base?: NodeJS.ProcessEnv;
   pass?: readonly string[];
   extra?: OwnSettings;
 }): NodeJS.ProcessEnv {
-  return withOwnSettings(
-    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/]) as NodeJS.ProcessEnv,
-    scratchHomeEnv(options.accountHome),
-    copilotCacheEnv(options.accountHome),
+  const env = withOwnSettings(
+    // No inherited account location: XDG_*, and a CODEX_HOME, CLAUDE_CONFIG_DIR
+    // or the like another harness's run left set.
+    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/, ...ACCOUNT_LOCATIONS]) as NodeJS.ProcessEnv,
+    scratchHomeEnv(options.accountHome, { create: false }),
+    copilotCacheEnv(options.accountHome, { create: false }),
     { COPILOT_HOME: options.home },
     passedSettings(options.pass ?? []),
     options.extra ?? {},
   );
+  // Checked before anything is created (assertScratchEnv).
+  assertScratchEnv(env, options.scratch, { required: ["COPILOT_HOME"] });
+  createCheckedLocations(env, ["HOME", "APPDATA", "LOCALAPPDATA", "COPILOT_HOME"]);
+  return env;
 }
 
 /**
@@ -900,25 +923,68 @@ const ACCOUNT_LOCATIONS = [
 ] as const;
 
 /**
+ * Where `path` is on disk: the nearest folder of it that exists, canonical
+ * (realpathSync.native: links and junctions followed, Windows 8.3 short names
+ * expanded, the disk's own case), and the rest of it as written. Throws for a
+ * path with a `..` component, and for one whose nearest existing entry is a
+ * link that leads nowhere, since creating through it could land anywhere.
+ */
+export function canonicalLocation(path: string): string {
+  if (path.split(/[\\/]/).includes("..")) throw new Error(`${path} climbs with ..`);
+  let existing = resolve(path);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      lstatSync(existing);
+      break;
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) break;
+      rest.unshift(basename(existing));
+      existing = parent;
+    }
+  }
+  let real: string;
+  try {
+    real = realpathSync.native(existing);
+  } catch (error) {
+    throw new Error(`${existing} cannot be resolved on disk: ${String(error)}`, { cause: error });
+  }
+  return rest.length === 0 ? real : join(real, ...rest);
+}
+
+/**
  * Throws unless every home and state location `env` gives a harness lies
- * inside `scratch`: each ACCOUNT_LOCATIONS name it sets, in every spelling a
- * child reads, and on Windows HOMEDRIVE plus HOMEPATH. HOME and USERPROFILE,
- * on Windows APPDATA and LOCALAPPDATA, and `required` must be set, since an
- * unset one falls back to the account's. A capture runner calls this before it
- * starts a harness, `--version` included.
+ * inside `scratch` (or one of the folders it lists): each ACCOUNT_LOCATIONS
+ * name it sets, in every spelling a child reads, and on Windows HOMEDRIVE plus
+ * HOMEPATH. Both sides are compared where they are on disk (canonicalLocation),
+ * so a link inside the scratch folder that leads out of it does not pass, while
+ * the folder named through a link or by its 8.3 short name does; on Windows the
+ * comparison ignores case. A location with a `..` component is refused. HOME
+ * and USERPROFILE, on Windows APPDATA and LOCALAPPDATA, and `required` must be
+ * set, since an unset one falls back to the account's. Every builder of a
+ * harness environment calls this before it creates a folder, and every runner
+ * before it starts a harness, `--version` included.
  */
 export function assertScratchEnv(
   env: NodeJS.ProcessEnv,
-  scratch: string,
+  scratch: string | readonly string[],
   { required = [], platform = process.platform }: { required?: readonly string[]; platform?: NodeJS.Platform } = {},
 ): void {
   const folded = platform === "win32";
   const same = (left: string, right: string) => (folded ? left.toUpperCase() === right.toUpperCase() : left === right);
   const values = (name: string) =>
     Object.entries(env).filter(([key, value]) => same(key, name) && value !== undefined) as [string, string][];
+  const fold = (path: string) => (folded ? path.toLowerCase() : path);
+  const roots = (typeof scratch === "string" ? [scratch] : scratch).map((root) => fold(canonicalLocation(root)));
   const inside = (path: string) => {
-    const below = relative(resolve(scratch), resolve(path));
-    return below === "" || (below.split(/[\\/]/)[0] !== ".." && !isAbsolute(below));
+    let location: string;
+    try {
+      location = fold(canonicalLocation(path));
+    } catch {
+      return false;
+    }
+    return roots.some((root) => location === root || location.startsWith(root.endsWith(sep) ? root : root + sep));
   };
   const problems: string[] = [];
   const mustBeSet = ["HOME", "USERPROFILE", ...(folded ? ["APPDATA", "LOCALAPPDATA"] : []), ...required];
@@ -934,7 +1000,7 @@ export function assertScratchEnv(
   }
   if (problems.length > 0) {
     throw new Error(
-      `Refusing to start a harness outside its scratch folder ${scratch}: ${problems.join(", ")}. ` +
+      `Refusing to start a harness outside its scratch folder ${[scratch].flat().join(", ")}: ${problems.join(", ")}. ` +
         "A harness never runs against the account's own home or state.",
     );
   }
@@ -947,6 +1013,8 @@ export function assertScratchEnv(
  * involved, then the caller's `extra`.
  */
 export function copilotPlaybackEnv(options: {
+  /** The run's scratch folder, or folders (copilotAccountEnv). */
+  scratch: string | readonly string[];
   baseUrl: string;
   home: string;
   accountHome: string;
@@ -959,6 +1027,7 @@ export function copilotPlaybackEnv(options: {
 }): NodeJS.ProcessEnv {
   const model = options.model ?? "hooknostic-playback";
   return copilotAccountEnv({
+    scratch: options.scratch,
     home: options.home,
     accountHome: options.accountHome,
     ...(options.base === undefined ? {} : { base: options.base }),
@@ -994,16 +1063,30 @@ export function copilotPlaybackEnv(options: {
  * "Account home").
  */
 export function codexPlaybackEnv(
-  options: { codexHome: string; home: string; base?: NodeJS.ProcessEnv },
+  options: {
+    /** The run's scratch folder, or folders: every home and state location must lie in one (assertScratchEnv). */
+    scratch: string | readonly string[];
+    codexHome: string;
+    home: string;
+    base?: NodeJS.ProcessEnv;
+  },
   extra: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
-  mkdirSync(options.codexHome, { recursive: true });
-  return withOwnSettings(
-    options.base ?? withoutCredentials(),
-    scratchHomeEnv(options.home),
+  const env = withOwnSettings(
+    // No inherited account location, XDG_* among them: each would name the
+    // account's (or another run's) folder.
+    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/, ...ACCOUNT_LOCATIONS]) as NodeJS.ProcessEnv,
+    scratchHomeEnv(options.home, { create: false }),
+    // The Windows application-data folders move into the scratch home too, as
+    // Windows CI's lane wrapper moves them (scripts/without-network.ps1).
+    copilotCacheEnv(options.home, { create: false }),
     { CODEX_HOME: options.codexHome },
     extra,
   );
+  // Checked before anything is created (assertScratchEnv).
+  assertScratchEnv(env, options.scratch, { required: ["CODEX_HOME"] });
+  createCheckedLocations(env, ["HOME", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]);
+  return env;
 }
 
 /**
