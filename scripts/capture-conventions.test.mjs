@@ -101,6 +101,8 @@ if (name === "git")
       nodeOptions: process.env.NODE_OPTIONS ?? null,
     }),
   );
+// silent: the harness starts and exits, and its tee writes nothing.
+if (mode === "silent" && name !== "git") process.exit(0);
 // APPDATA: a home no drive names as its harness's own, on any platform.
 if (mode === "outer" && name !== "git" && process.env.APPDATA)
   put(join(process.env.APPDATA, "stand-in-account-state"), "written outside\\n");
@@ -195,8 +197,9 @@ process.exit(result.code ?? 1);
    * account's, in `account`: never the real ones, which a drive that failed to
    * isolate its harness would otherwise reach.
    */
-  const driveStandIn = (harness, inherited, { expectFailure = false } = {}) => {
-    const root = tempDir("hooknostic-drift-records-");
+  const driveStandIn = (harness, inherited, { expectFailure = false, root: reused } = {}) => {
+    // A reused root runs the drive again in the same scratch folder.
+    const root = reused ?? tempDir("hooknostic-drift-records-");
     const account = join(root, "account");
     const accountHomes = {
       HOME: join(account, "home"),
@@ -211,7 +214,7 @@ process.exit(result.code ?? 1);
     for (const dir of Object.values(accountHomes)) mkdirSync(dir, { recursive: true });
     const bin = join(root, "bin");
     const scratch = join(root, "scratch");
-    mkdirSync(bin);
+    mkdirSync(bin, { recursive: true });
     const standIn = join(root, "stand-in.mjs");
     writeFileSync(standIn, STAND_IN);
     const drive = join(root, "drive.mjs");
@@ -258,6 +261,22 @@ process.exit(result.code ?? 1);
     const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: mode }, { expectFailure: true });
     expect(result.stderr).toMatch(/this run|holds no session|left it empty|kept nothing|no session store/);
   });
+
+  // A reused scratch still holds the earlier run's records, and OpenCode's
+  // store beside it that run's session: a run whose tee wrote nothing must
+  // report no records, not the earlier ones.
+  it.each(["claude", "codex", "opencode"])(
+    "report no records for a %s drive whose tee wrote nothing in a reused scratch",
+    (harness) => {
+      const first = driveStandIn(harness, {});
+      const { result } = driveStandIn(
+        harness,
+        { HKN_STAND_IN_MODE: "silent" },
+        { expectFailure: true, root: first.root },
+      );
+      expect(result.stderr).toMatch(/reported no session/);
+    },
+  );
 
   it.each(standIns)("fail a %s drive whose harness wrote into a home the drive stood in for", (harness) => {
     const { result, account } = driveStandIn(harness, { HKN_STAND_IN_MODE: "outer" }, { expectFailure: true });

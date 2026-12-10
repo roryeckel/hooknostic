@@ -30,6 +30,52 @@ export function resetCaptureDir(dir) {
 }
 
 /**
+ * The folder a drive's tee writes this run's records to, which is the one the
+ * driver must empty before the run and read after it: Claude's, Codex's,
+ * Copilot's and Pi's `<scratch>/captured`; OpenCode v1's plugin tees beside
+ * its load location, `<scratch>/.opencode/plugins/captured`; and OpenCode v2's
+ * drive.mjs sets HKN_CAPTURE_DIR to `<root>/captured`.
+ *
+ * @param {string} harness
+ * @param {string} scratch the scratch folder, or v2's root
+ */
+export function captureSink(harness, scratch) {
+  return harness === "opencode" ? join(scratch, ".opencode", "plugins", "captured") : join(scratch, "captured");
+}
+
+/**
+ * The events v2's tee recorded in `sink` (captureSink("opencode-v2", root)),
+ * one per line, or none when it wrote no file: the driver emptied the sink
+ * before the run, so nothing in it is an earlier run's.
+ */
+export function readV2Events(sink) {
+  const path = join(sink, "events.jsonl");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+}
+
+/**
+ * One v2 drive as the driver runs it: its root and working folder made, its
+ * sink emptied (a reused root's events.jsonl is an earlier run's), `start`
+ * called with the drive, and the events this run's tee wrote, none unless it
+ * exited 0.
+ *
+ * @param {ReturnType<typeof openCodeV2Drive>} drive
+ * @param {(drive: ReturnType<typeof openCodeV2Drive>) => Promise<{ code: number | null }>} start
+ */
+export async function runV2Drive(drive, start) {
+  mkdirSync(drive.scratch, { recursive: true });
+  mkdirSync(drive.cwd, { recursive: true });
+  const sink = captureSink("opencode-v2", drive.scratch);
+  resetCaptureDir(sink);
+  const result = await start(drive);
+  return { result, events: result.code === 0 ? readV2Events(sink) : [] };
+}
+
+/**
  * The names that say where a run records (scripts/isolated-launch.mjs
  * RECORD_LOCATIONS), matched in any letter case: a Windows child reads any
  * spelling, and a POSIX drive started from a Windows-made environment can carry

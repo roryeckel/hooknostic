@@ -16,11 +16,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  captureSink,
   flattenCaptured,
   isEntrypoint,
   listCaptured,
   openCodeV2Drive,
   resetCaptureDir,
+  runV2Drive,
 } from "./drive-capture-session-utils.mjs";
 
 const tempDirs = [];
@@ -145,6 +147,32 @@ describe("the drift driver's OpenCode v2 lane", () => {
       HKN_CAPTURE_ROOT: join(root, "scratch"),
       HKN_RIPGREP_DIR: join(root, "relative-ripgrep"),
     });
+  });
+
+  it("reads no events in a reused root when this run's tee writes nothing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "hooknostic-v2-reused-"));
+    tempDirs.push(root);
+    const drive = openCodeV2Drive(repo, join(root, "scratch"), {}, root);
+    // An earlier run's record, left in the reused root's sink.
+    const sink = captureSink("opencode-v2", drive.scratch);
+    mkdirSync(sink, { recursive: true });
+    writeFileSync(join(sink, "events.jsonl"), `${JSON.stringify({ hook: "earlier-run" })}\n`);
+    const silent = await runV2Drive(drive, async () => ({ code: 0 }));
+    expect(silent.events).toEqual([]);
+    // And this run's own records, when its tee writes them.
+    const recorded = await runV2Drive(drive, async (started) => {
+      writeFileSync(join(captureSink("opencode-v2", started.scratch), "events.jsonl"), '{"hook":"this-run"}\n');
+      return { code: 0 };
+    });
+    expect(recorded.events).toEqual([{ hook: "this-run" }]);
+  });
+
+  it("names each tee's own sink, OpenCode v1's beside its plugin", () => {
+    const scratch = join(tmpdir(), "hooknostic-sink-never-created");
+    expect(captureSink("opencode", scratch)).toBe(join(scratch, ".opencode", "plugins", "captured"));
+    for (const harness of ["claude", "codex", "copilot", "pi", "opencode-v2"]) {
+      expect(captureSink(harness, scratch)).toBe(join(scratch, "captured"));
+    }
   });
 
   it("keeps an absolute --scratch as given", () => {

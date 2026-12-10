@@ -34,11 +34,13 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  captureSink,
   flattenCaptured,
   isEntrypoint,
   listCaptured,
   openCodeV2Drive,
   resetCaptureDir,
+  runV2Drive,
 } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
@@ -346,9 +348,12 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // looks (smoke-proven layout from the step-6 template README). The plugin
     // tees relative to its own directory (the launch clears an inherited
     // HKN_CAPTURE_DIR), so point the comparator at the load location's
-    // captured/ dir.
+    // captured/ dir, emptied for this run: a reused scratch keeps an earlier
+    // run's records there, whose sessions its store beside the scratch still
+    // holds, so they would pass for this run's (captureSink).
     mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
     cpSync(join(scratch, "hooknostic-capture.js"), join(scratch, ".opencode", "plugins", "hooknostic-capture.js"));
+    resetCaptureDir(captureSink("opencode", scratch));
   }
   return scratch;
 }
@@ -643,7 +648,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
   // by default the user's own), and nothing went to the homes it stood in for.
   if (result.code === 0) {
     await expectOpenCodeSessionsIn(
-      join(scratch, ".opencode", "plugins", "captured"),
+      captureSink("opencode", scratch),
       join(launch.values.XDG_DATA_HOME, "opencode", "opencode.db"),
     );
     expectNoOuterWrites("OpenCode", sentinelFolders(launch));
@@ -767,22 +772,17 @@ async function main() {
       opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")),
       withoutCredentials(),
     );
-    mkdirSync(drive.scratch, { recursive: true });
-    // The drive starts in a folder inside its own root, not the checkout.
-    mkdirSync(drive.cwd, { recursive: true });
-    const result = await runProcess(process.execPath, drive.args, {
-      cwd: drive.cwd,
-      env: drive.env,
-      timeoutMs: DRIVE_TIMEOUT_MS,
-    });
+    // The drive starts in a folder inside its own root, not the checkout, with
+    // its sink emptied first (runV2Drive).
+    const { result, events: captured } = await runV2Drive(drive, (started) =>
+      runProcess(process.execPath, started.args, { cwd: started.cwd, env: started.env, timeoutMs: DRIVE_TIMEOUT_MS }),
+    );
     console.log(result.stdout + result.stderr);
-    const path = join(drive.scratch, "captured/events.jsonl");
     if (result.code !== 0) process.exit(6);
-    const captured = readFileSync(path, "utf8")
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    if (captured.length === 0) {
+      console.error("[drift] no capture produced — the tee did not fire");
+      process.exit(6);
+    }
     const { compareCaptures, EXPECTED_VARIANTS, readJsonDir } = await import("./compare-capture-shapes.mjs");
     const comparison = compareCaptures({
       harness: "opencode-v2",
@@ -923,8 +923,7 @@ async function main() {
   // The capture sink differs per tee: claude/codex hook commands write to
   // <scratch>/captured (import.meta.dirname-relative), the opencode plugin
   // tees next to its load location (.opencode/plugins/captured).
-  const capturedDir =
-    opts.harness === "opencode" ? join(scratch, ".opencode", "plugins", "captured") : join(scratch, "captured");
+  const capturedDir = captureSink(opts.harness, scratch);
   const files = listCaptured(capturedDir);
   console.log(`[drift] captured files: ${files.join(", ") || "(NONE)"}`);
   if (files.length === 0) {

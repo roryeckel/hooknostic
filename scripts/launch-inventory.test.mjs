@@ -94,9 +94,9 @@ const INVENTORY = {
   ],
   "scripts/drive-capture-session.mjs": [
     [
-      "const result = await runProcess(process.execPath, drive.args, {",
+      "runProcess(process.execPath, started.args,",
       1,
-      "runner: the drift driver's v2 drive.mjs, started by openCodeV2Drive in its own root's folder",
+      "runner: the drift driver's v2 drive.mjs, started by runV2Drive in its own root's folder (openCodeV2Drive)",
     ],
   ],
   ".capture/agent-plugin-mcp-placeholders/probe.mjs": [
