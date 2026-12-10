@@ -12,7 +12,7 @@
 //   was staged and publishes nothing. A failure while publishing removes the
 //   files this promotion published and what it staged, and the folders it made
 //   that are empty again. A file that existed before is never touched.
-import { lstat, mkdir, open, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, rm, rmdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 
 export const PROMOTE_LOCK = ".promote.lock";
@@ -69,8 +69,15 @@ async function publish(files) {
       made.push(...(await missingFolders(dirname(file.target))));
       await mkdir(dirname(file.target), { recursive: true });
       file.temporary = `${file.target}.${process.pid}.tmp`;
-      await writeFile(file.temporary, file.text, { flag: "wx" });
+      // Ours from the moment the exclusive open creates it, before a byte is
+      // written: a write or close that fails afterwards still leaves it to undo.
+      const handle = await open(file.temporary, "wx");
       staged.push(file.temporary);
+      try {
+        await handle.writeFile(file.text);
+      } finally {
+        await handle.close();
+      }
     }
     for (const file of files) {
       await rename(file.temporary, file.target);

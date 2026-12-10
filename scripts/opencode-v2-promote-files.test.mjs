@@ -9,24 +9,45 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const written = [];
-/** The call, counted from 1, at which writeFile or rename fails; none by default. */
-const failAt = { writeFile: 0, rename: 0 };
-const calls = { writeFile: 0, rename: 0 };
+/**
+ * The call, counted from 1, at which staging or rename fails; none by default.
+ * Staging is an exclusive create of a `.tmp` file, by writeFile with flag
+ * "wx" or by open(path, "wx"); a failing one fails after the file exists, as
+ * a full disk or an interrupted write does.
+ */
+const failAt = { stage: 0, rename: 0 };
+const calls = { stage: 0, rename: 0 };
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal();
-  const failing = (name) => {
-    calls[name] += 1;
-    if (calls[name] === failAt[name]) throw Object.assign(new Error(`${name} failed (test)`), { code: "EIO" });
+  const failure = (name) => Object.assign(new Error(`${name} failed (test)`), { code: "EIO" });
+  const stages = (path, flag) => flag === "wx" && String(path).endsWith(".tmp");
+  const stage = (path) => {
+    calls.stage += 1;
+    written.push(String(path));
+    return calls.stage === failAt.stage;
   };
   return {
     ...actual,
-    writeFile: async (path, ...rest) => {
-      failing("writeFile");
-      written.push(String(path));
-      return actual.writeFile(path, ...rest);
+    writeFile: async (path, data, options) => {
+      if (stages(path, options?.flag) && stage(path)) {
+        await actual.writeFile(path, "", { flag: "wx" });
+        throw failure("staging write");
+      }
+      return actual.writeFile(path, data, options);
+    },
+    open: async (path, flags, ...rest) => {
+      const handle = await actual.open(path, flags, ...rest);
+      if (!stages(path, flags) || !stage(path)) return handle;
+      return {
+        writeFile: async () => {
+          throw failure("staging write");
+        },
+        close: () => handle.close(),
+      };
     },
     rename: async (...args) => {
-      failing("rename");
+      calls.rename += 1;
+      if (calls.rename === failAt.rename) throw failure("rename");
       return actual.rename(...args);
     },
   };
@@ -38,8 +59,8 @@ let directory;
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "hkn-promote-"));
   written.length = 0;
-  failAt.writeFile = failAt.rename = 0;
-  calls.writeFile = calls.rename = 0;
+  failAt.stage = failAt.rename = 0;
+  calls.stage = calls.rename = 0;
 });
 afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
@@ -123,15 +144,25 @@ describe("promoteFiles", () => {
   });
 
   it("publishes nothing when staging fails, and leaves nothing staged", async () => {
-    failAt.writeFile = 2;
+    failAt.stage = 2;
     await expect(
       promoteFiles(directory, [
         ["approval/evaluate-2.0.29.json", "evaluate\n"],
         ["approval/asked-2.0.29.json", "asked\n"],
       ]),
-    ).rejects.toThrow(/writeFile failed/);
+    ).rejects.toThrow(/staging write failed/);
     expect(await tree()).toEqual([]);
     expect(calls.rename, "nothing renamed before every file was staged").toBe(0);
+  });
+
+  it("leaves no .tmp when a staging write fails after the file was created", async () => {
+    failAt.stage = 1;
+    await expect(promoteFiles(directory, [["approval/asked-2.4.6.json", "asked\n"]])).rejects.toThrow(
+      /staging write failed/,
+    );
+    expect(written, "the staged file was created").toHaveLength(1);
+    expect(existsSync(written[0]), "and removed").toBe(false);
+    expect(await tree()).toEqual([]);
   });
 
   it("refuses a file outside its folder before taking the lock", async () => {
