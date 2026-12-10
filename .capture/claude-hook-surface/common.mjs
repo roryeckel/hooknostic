@@ -7,7 +7,7 @@
 // the stdin payload of every dispatch and answers from answers.json, keyed by a
 // per-entry label, so a probe states exactly what each hook emitted.
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,6 +18,32 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
+const { assertCaseLaunch, caseEnvironment, caseLaunch } = await import(
+  pathToFileURL(join(REPO, "scripts/isolated-launch.mjs")).href
+);
+
+/**
+ * A Claude launch in `dir` (scripts/isolated-launch.mjs): its home, application
+ * data, temp, git config and XDG folders in `dir`'s launch folder, the given
+ * CLAUDE_CONFIG_DIR, and none of the host's credentials, other harness or
+ * Claude session settings (the Windows shell locator kept), GIT_*, NODE_* or
+ * proxies.
+ */
+function claudeLaunch(dir, configDir) {
+  return caseLaunch({
+    scratch: dir,
+    caseRoot: join(dir, "launch"),
+    set: { CLAUDE_CONFIG_DIR: configDir },
+    keep: ["CLAUDE_CODE_GIT_BASH_PATH"],
+  });
+}
+
+/** `launch`'s environment with `extra`, checked for a child started in `cwd`. */
+function checkedEnv(launch, cwd, extra = {}) {
+  const { env, expected } = caseEnvironment(launch, extra);
+  assertCaseLaunch(launch, cwd, env, expected);
+  return env;
+}
 
 /** The binary under probe: HOOKNOSTIC_CLAUDE_BIN, else `claude` on PATH. */
 export function claudeBinary() {
@@ -31,15 +57,30 @@ export function claudeBinary() {
   return found;
 }
 
+/** `<binary> --version`, in a launch and working folder of its own, removed afterwards. */
 export function claudeVersion(binary) {
-  const viaShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary);
-  const out = viaShell
-    ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], { encoding: "utf8" })
-    : execFileSync(binary, ["--version"], { encoding: "utf8" });
-  return out.trim().split(/\s/)[0];
+  const dir = mkdtempSync(join(tmpdir(), "hkn-claude-version-"));
+  try {
+    const work = join(dir, "work");
+    const configDir = join(dir, "claude-config");
+    mkdirSync(work);
+    mkdirSync(configDir);
+    const options = { cwd: work, env: checkedEnv(claudeLaunch(dir, configDir), work), encoding: "utf8" };
+    const viaShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary);
+    const out = viaShell
+      ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], options)
+      : execFileSync(binary, ["--version"], options);
+    return out.trim().split(/\s/)[0];
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 }
 
-/** The inherited environment minus model credentials and an enclosing Claude session's variables. */
+/**
+ * The inherited environment minus model credentials and an enclosing Claude
+ * session's variables. Kept for ../claude-auto-mode-rewrite, whose paid mode
+ * runs the account's Claude by design; this directory's probes use a launch.
+ */
 export function cleanEnv() {
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
@@ -52,14 +93,17 @@ export function cleanEnv() {
 }
 
 /**
- * The playback pty lane's environment rule (withoutClaudeSession in
- * harness-playback.test.ts): no model credentials, no enclosing Claude
- * session's variables except the Windows shell locator, then the loopback.
+ * A run's environment (`run` from prepareRun): its launch, checked for a child
+ * started in its project, then the loopback. The launch removes the model
+ * credentials, an enclosing Claude session's variables except the Windows
+ * shell locator, and GIT_*, NODE_*, XDG_* and proxies.
+ *
+ * A config folder in place of `run` is ../claude-auto-mode-rewrite's older
+ * form, which starts Claude in a folder of its own: it gets cleanEnv() with
+ * that folder, unchanged, until that probe moves to a run's launch.
  */
-export function probeEnv(baseUrl, configDir, extra = {}) {
-  return {
-    ...cleanEnv(),
-    CLAUDE_CONFIG_DIR: configDir,
+export function probeEnv(baseUrl, run, extra = {}) {
+  const settings = {
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -68,6 +112,8 @@ export function probeEnv(baseUrl, configDir, extra = {}) {
     DISABLE_TELEMETRY: "1",
     ...extra,
   };
+  if (typeof run === "string") return { ...cleanEnv(), CLAUDE_CONFIG_DIR: run, ...settings };
+  return checkedEnv(run.launch, run.project, settings);
 }
 
 const HOOK = `import { appendFileSync, readFileSync } from "node:fs";
@@ -108,7 +154,8 @@ export function prepareRun(root, name, hooks, answers = {}, settings = {}) {
   const configDir = join(dir, "claude-config");
   const captured = join(dir, "captured");
   for (const path of [project, configDir, captured]) mkdirSync(path, { recursive: true });
-  execSync("git init -q", { cwd: project });
+  const launch = claudeLaunch(dir, configDir);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: checkedEnv(launch, project) });
   const hookPath = join(dir, "hook.mjs");
   writeFileSync(hookPath, HOOK, "utf8");
   writeFileSync(join(captured, "answers.json"), JSON.stringify(answers, null, 2), "utf8");
@@ -135,7 +182,7 @@ export function prepareRun(root, name, hooks, answers = {}, settings = {}) {
       2,
     ),
   );
-  return { dir, project, configDir, captured };
+  return { dir, project, configDir, captured, launch };
 }
 
 export function readLabel(captured, label) {

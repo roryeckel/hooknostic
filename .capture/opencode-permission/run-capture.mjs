@@ -11,9 +11,8 @@ import { join, resolve } from "node:path";
 import { reapAll, reapOnExit, spawnOwned } from "./process-tree.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { openCodePlaybackHomes, prepareOpenCodePluginDependency, runProcess, withoutOpenCodeHostConfig } = await import(
-  "../../packages/cli/test/harness-playback.ts"
-);
+const { assertPlaybackLaunch, launchEnvironment, openCodeLaunch, prepareOpenCodePluginDependency, runLaunched } =
+  await import("../../packages/cli/test/harness-playback.ts");
 
 const mode = process.argv[2] ?? "observe";
 const waitMs = Number(process.argv[3] ?? "60000");
@@ -97,22 +96,26 @@ writeFileSync(
 mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
 writeFileSync(join(scratch, ".opencode", "plugins", "perm-probe.ts"), readFileSync(join(here, ".opencode", "plugins", "perm-probe.ts"), "utf8"));
 
-// None of the host's OpenCode variables, in any spelling on Windows, and
-// OpenCode's homes in the scratch folder: otherwise its sessions go into the
-// store of the user running it.
-const env = {
-  ...withoutOpenCodeHostConfig(process.env),
-  ...openCodePlaybackHomes(scratch),
+// A checked launch (scripts/isolated-launch.mjs): OpenCode's homes beside the
+// scratch project, otherwise its sessions go into the store of the user running
+// it, and none of the host's credentials, OpenCode settings, GIT_*, NODE_* or
+// proxies, in any spelling on Windows.
+const launch = openCodeLaunch(scratch);
+const settings = {
   HKN_PERM_MODE: mode,
   HKN_CAPTURE_DIR: scratch,
   PWD: scratch,
   OPENCODE_SERVER_PASSWORD: "hkn-capture",
   OPENCODE_SERVER_USERNAME: "hooknostic",
 };
+const { env, expected } = launchEnvironment(launch, settings);
+assertPlaybackLaunch(launch, scratch, env, expected);
 // A fresh config home leaves OpenCode waiting on its own plugin dependency
 // install, so prepare it first, for the version the binary reports in this
 // environment (.capture/opencode-capture/README.md).
-const version = (await runProcess("opencode", ["--version"], { cwd: scratch, env, timeoutMs: 60_000 })).stdout.trim();
+const version = (
+  await runLaunched(launch, "opencode", ["--version"], { cwd: scratch, timeoutMs: 60_000, extra: settings })
+).stdout.trim();
 await prepareOpenCodePluginDependency(scratch, version);
 
 const auth = { authorization: `Basic ${Buffer.from("hooknostic:hkn-capture").toString("base64")}` };

@@ -84,7 +84,7 @@ async function run(name, modeArgs, permissionAnswer) {
         "4",
         ...modeArgs,
       ],
-      { cwd: r.project, env: probeEnv(server.baseUrl, r.configDir), timeoutMs: 150_000 },
+      { cwd: r.project, env: probeEnv(server.baseUrl, r), timeoutMs: 150_000 },
     ).catch((error) => ({ code: "timeout", stdout: String(error.message), stderr: "" }));
   } finally {
     await server.close();

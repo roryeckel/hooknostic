@@ -23,14 +23,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
-
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { startModelPlayback, openCodePlaybackConfigHome, prepareOpenCodePluginDependency } = await import(
-  pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
-);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const {
+  assertPlaybackLaunch,
+  launchEnvironment,
+  openCodePlaybackConfigHome,
+  playbackLaunch,
+  prepareOpenCodePluginDependency,
+  startModelPlayback,
+} = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 
 // `--out <dir>` (taken before the positional arguments): where this run's
@@ -64,8 +66,22 @@ const trace = join(root, "trace.jsonl");
 writeFileSync(trace, "");
 
 const model = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
-const env = deleteClaudeNames(withoutCredentials(), [/^OPENCODE/, "AI_AGENT"]);
-Object.assign(env, {
+// Every process this drive starts, the version probe, git and the harness in
+// each mode, runs in one checked launch (scripts/isolated-launch.mjs): the XDG
+// homes in the root as before, v2's home in the root too and v1's beside the
+// project, and none of the host's credentials, OpenCode or Claude settings,
+// GIT_*, NODE_* or proxies.
+const launch = playbackLaunch(project, "opencode", {
+  set: {
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    XDG_STATE_HOME: join(root, "state"),
+    XDG_CONFIG_HOME: family === "v1" ? openCodePlaybackConfigHome(project) : join(root, "config"),
+    ...(family === "v2" ? { HOME: root, USERPROFILE: root } : {}),
+  },
+  roots: [root],
+});
+const { env, expected } = launchEnvironment(launch, {
   PWD: project,
   HKN_NOTICE: NOTICE,
   HKN_NOTICE_VARIANT: variant,
@@ -73,22 +89,20 @@ Object.assign(env, {
   HKN_PLAYBACK_KEY: "hooknostic-playback",
   OPENCODE_SERVER_USERNAME: "opencode",
   OPENCODE_SERVER_PASSWORD: PASSWORD,
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
-  XDG_CONFIG_HOME: family === "v1" ? openCodePlaybackConfigHome(project) : join(root, "config"),
   OPENCODE_DISABLE_AUTOUPDATE: "1",
 });
-// In the session's environment: `--version` alone makes OpenCode's folders in
-// whatever homes it is given.
-const VERSION = execFileSync(BINARY, ["--version"], { encoding: "utf8", env }).trim().replace(/^opencode v/, "");
+assertPlaybackLaunch(launch, project, env, expected);
+// In the session's environment and project: `--version` alone makes
+// OpenCode's folders in whatever homes it is given.
+const VERSION = execFileSync(BINARY, ["--version"], { cwd: project, encoding: "utf8", env })
+  .trim()
+  .replace(/^opencode v/, "");
 if (!VERSION.startsWith(family === "v1" ? "1." : "2.")) throw new Error(`${BINARY} is ${VERSION}, not ${family}`);
 
 // Every config pins a top-level model at the loopback: a v2 config without one
 // silently falls back to OpenCode's hosted provider.
 if (family === "v1") {
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  env.XDG_CONFIG_HOME = openCodePlaybackConfigHome(project);
+  execFileSync("git", ["init", "-q"], { cwd: project, env });
   await prepareOpenCodePluginDependency(project, VERSION);
   writeFileSync(
     join(project, "opencode.json"),
@@ -109,7 +123,6 @@ if (family === "v1") {
     }),
   );
 } else {
-  Object.assign(env, { HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: join(root, "config") });
   writeFileSync(
     join(project, "opencode.json"),
     JSON.stringify({

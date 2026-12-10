@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 const what = process.argv[2] ?? "shape";
 const layer = process.argv[3] ?? "content";
@@ -28,17 +28,11 @@ if (what === "v1" && !/^(?:opencode\s+)?v?1\.\d/.test(harnessVersion)) {
 
 /** In homes of its own, as each run's are: `--version` alone makes OpenCode's folders in the homes it is given. */
 async function version() {
-  const env = await isolated(join(root, "version"), root);
-  const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 60000, env });
+  const work = join(root, "version", "work");
+  await mkdir(work, { recursive: true });
+  const env = await isolated(join(root, "version"), work);
+  const result = spawnSync(binary, ["--version"], { cwd: work, encoding: "utf8", timeout: 60000, env });
   return result.stdout?.trim() || result.stderr?.trim() || String(result.status);
-}
-
-/** Drops every inherited name that could reach a model, a hosted service or the host's own OpenCode state. */
-function isolatedEnv(extra) {
-  const env = withoutNames(process.env, [
-    /^OPENCODE/, /API_KEY|AUTH_TOKEN|SECRET|TOKEN/, "AI_PAT", "EXA_API_KEY", "STRIPE_DEV_SECRET_KEY",
-  ]);
-  return { ...env, ...extra };
 }
 
 function state(root) {
@@ -51,22 +45,35 @@ function state(root) {
   };
 }
 
-async function isolated(root, project, extra) {
+/**
+ * A checked launch's environment for a process started in `project` (inside
+ * `root`): the homes in `root` as before, its application data, temp and git
+ * config in `root`'s launch folder, and none of the host's credentials (by name,
+ * shape and selector), OpenCode or other harness settings, GIT_*, NODE_* or
+ * proxies (scripts/isolated-launch.mjs). `extra` holds the settings the run
+ * means to give, a host layer's OPENCODE_CONFIG_CONTENT included.
+ */
+async function isolated(root, project, extra = {}) {
   const dirs = state(root);
   for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
-  return isolatedEnv({
-    HOME: dirs.home,
-    USERPROFILE: dirs.home,
-    XDG_CONFIG_HOME: dirs.config,
-    XDG_DATA_HOME: dirs.data,
-    XDG_CACHE_HOME: dirs.cache,
-    XDG_STATE_HOME: dirs.state,
-    // XDG_CONFIG_HOME alone did not redirect OpenCode's own config root in the
-    // probe recorded in ../opencode-npm-publish/README.md.
-    OPENCODE_CONFIG_DIR: join(dirs.config, "opencode"),
-    PWD: project,
-    ...extra,
+  const launch = caseLaunch({
+    scratch: root,
+    caseRoot: join(root, "launch"),
+    set: {
+      HOME: dirs.home,
+      USERPROFILE: dirs.home,
+      XDG_CONFIG_HOME: dirs.config,
+      XDG_DATA_HOME: dirs.data,
+      XDG_CACHE_HOME: dirs.cache,
+      XDG_STATE_HOME: dirs.state,
+      // XDG_CONFIG_HOME alone did not redirect OpenCode's own config root in the
+      // probe recorded in ../opencode-npm-publish/README.md.
+      OPENCODE_CONFIG_DIR: join(dirs.config, "opencode"),
+    },
   });
+  const { env, expected } = caseEnvironment(launch, { PWD: project, ...extra });
+  assertCaseLaunch(launch, project, env, expected);
+  return env;
 }
 
 function killTree(child) {
@@ -93,10 +100,11 @@ async function shape() {
     await readFile(new URL("editor-probe.js", import.meta.url)),
   );
   const trace = join(root, "trace.jsonl");
-  const env = await isolated(root, project, { HKN_EDITOR_TRACE: trace });
-  if (layer === "content") {
-    env.OPENCODE_CONFIG_CONTENT = hostConfig;
-  } else {
+  const env = await isolated(root, project, {
+    HKN_EDITOR_TRACE: trace,
+    ...(layer === "content" ? { OPENCODE_CONFIG_CONTENT: hostConfig } : {}),
+  });
+  if (layer !== "content") {
     await mkdir(join(root, "config/opencode"), { recursive: true });
     await writeFile(join(root, "config/opencode/opencode.json"), hostConfig);
   }
@@ -183,19 +191,23 @@ async function v1() {
       );
     }
     const trace = join(project, "trace.jsonl");
-    const env = await isolated(controlRoot, project, { HKN_V1_TRACE: trace });
-    if (control.content !== undefined) {
-      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-        $schema: "https://opencode.ai/config.json",
-        mcp: {
-          probe: {
-            type: "remote",
-            url: `http://127.0.0.1:9/host-${control.content ? "enabled" : "disabled"}`,
-            enabled: control.content,
-          },
-        },
-      });
-    }
+    const env = await isolated(controlRoot, project, {
+      HKN_V1_TRACE: trace,
+      ...(control.content === undefined
+        ? {}
+        : {
+            OPENCODE_CONFIG_CONTENT: JSON.stringify({
+              $schema: "https://opencode.ai/config.json",
+              mcp: {
+                probe: {
+                  type: "remote",
+                  url: `http://127.0.0.1:9/host-${control.content ? "enabled" : "disabled"}`,
+                  enabled: control.content,
+                },
+              },
+            }),
+          }),
+    });
     const result = spawnSync(binary, ["debug", "config"], {
       cwd: project,
       env,

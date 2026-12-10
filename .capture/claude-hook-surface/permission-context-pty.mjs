@@ -165,7 +165,7 @@ async function run(variant) {
   ]);
   const screen = createScreen();
   const argv = ["--permission-mode", "manual", "--model", "hooknostic-playback"];
-  const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: probeEnv(server.baseUrl, r.configDir) };
+  const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: probeEnv(server.baseUrl, r) };
   const term =
     process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary)
       ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, ...argv], options)

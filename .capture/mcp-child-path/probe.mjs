@@ -86,10 +86,17 @@ function localDate(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-function checked(command, args, options = {}) {
+/**
+ * A synchronous child with the working folder and environment the caller names:
+ * no default, so no call starts in the checkout with this process's environment
+ * by accident. A harness call passes its launch's (launchIn); the repository's
+ * own build passes the checkout and this environment on purpose (buildVariants).
+ */
+function checked(command, args, options) {
+  if (!options?.cwd || !options.env) throw new Error(`: a child needs its working folder and environment named`);
   const result = spawnSync(command, args, {
-    cwd: options.cwd ?? repoRoot,
-    env: options.env ?? process.env,
+    cwd: options.cwd,
+    env: options.env,
     encoding: "utf8",
     timeout: options.timeout ?? 60_000,
     shell: shellFor(command),
@@ -127,7 +134,10 @@ function version(command, launch) {
 
 function buildVariants() {
   for (const variant of variants) {
+    // The repository's own build of the probe's artifacts, in the checkout and
+    // this environment on purpose: it starts no harness.
     checked("node", ["packages/cli/bin/hooknostic.mjs", "build", "--config", join(probeRoot, "hooknostic.config.ts")], {
+      cwd: repoRoot,
       env: {
         ...process.env,
         HOOKNOSTIC_CAPTURE_DECLARE_ENVIRONMENT: variant === "declared" ? "1" : "0",

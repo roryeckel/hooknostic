@@ -70,7 +70,7 @@ async function session(name, hooks, answers, script, modeArgs) {
         "6",
         ...modeArgs,
       ],
-      { cwd: r.project, env: probeEnv(server.baseUrl, r.configDir), timeoutMs: 240_000 },
+      { cwd: r.project, env: probeEnv(server.baseUrl, r), timeoutMs: 240_000 },
     ).catch((error) => ({ code: "timeout", stdout: String(error.message), stderr: "" }));
   } finally {
     await server.close();

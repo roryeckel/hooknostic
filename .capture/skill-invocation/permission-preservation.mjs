@@ -6,33 +6,25 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { deleteNames } from "../../scripts/environment-names.mjs";
-
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const {
-  runProcess,
+  openCodeLaunch,
+  playbackLaunch,
+  runLaunched,
   startModelPlayback,
   prepareOpenCodePluginDependency,
   openCodePlaybackConfigHome,
-  openCodePlaybackHomes,
-  withoutOpenCodeHostConfig,
 } = await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials, writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
+const { writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
 const { skillPermissionSource, opencodeProjectSkillPolicyValidation } =
   await import("../../packages/adapter-opencode/src/skill-policy.ts");
 const binary = process.env.HKN_SKILL_HARNESS_BINARY;
 if (!binary) throw new Error("Set HKN_SKILL_HARNESS_BINARY to the reference v1 executable");
-// In homes of its own and without the host's OpenCode variables: `--version`
-// alone makes OpenCode's folders in whatever homes it is given.
+// In a checked launch and a project folder of its own (scripts/isolated-launch.mjs):
+// `--version` alone makes OpenCode's folders in whatever homes it is given.
 const versionHome = mkdtempSync(join(tmpdir(), "hkn-skill-preservation-version-"));
-const versionResult = await runProcess(binary, ["--version"], {
-  cwd: process.cwd(),
-  env: {
-    ...withoutOpenCodeHostConfig(withoutCredentials()),
-    HOME: versionHome,
-    USERPROFILE: versionHome,
-    ...openCodePlaybackHomes(join(versionHome, "project")),
-  },
+mkdirSync(join(versionHome, "project"));
+const versionResult = await runLaunched(openCodeLaunch(join(versionHome, "project")), binary, ["--version"], {
   timeoutMs: 30000,
 });
 rmSync(versionHome, { recursive: true, force: true });
@@ -75,11 +67,15 @@ for (const input of inputs) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: PRESERVE_DESCRIPTION_${name} capture control.\n---\nPRESERVE_BODY_${name}\n`);
     }
-    const env = { ...withoutOpenCodeHostConfig(withoutCredentials()), HOME: root, USERPROFILE: root, PWD: project,
-      XDG_CONFIG_HOME: openCodePlaybackConfigHome(project), XDG_DATA_HOME: join(root, "data"),
-      XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
-    deleteNames(env, ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"]);
-    const git = await runProcess("git", ["init"], { cwd: project, env, timeoutMs: 30000 });
+    // git and OpenCode in one checked launch, the homes in the root as before;
+    // it removes ANTHROPIC_BASE_URL and OPENAI_BASE_URL with every other
+    // harness's setting (scripts/isolated-launch.mjs).
+    const launch = playbackLaunch(project, "opencode", {
+      set: { HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: openCodePlaybackConfigHome(project),
+        XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") },
+      roots: [root],
+    });
+    const git = await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30000 });
     if (git.code !== 0) throw new Error("Could not initialize isolated project");
     await prepareOpenCodePluginDependency(project, version);
     const server = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "capture complete" }]);
@@ -97,7 +93,7 @@ for (const input of inputs) {
         writeFileSync(join(plugins, "policy.js"), generated);
         writeFileSync(new URL(`${label}.plugin.js`, out), generated);
       }
-      result = await runProcess(binary, ["run", "Reply with done.", "--model", "drift/hooknostic-playback"], { cwd: project, env, timeoutMs: 120000 });
+      result = await runLaunched(launch, binary, ["run", "Reply with done.", "--model", "drift/hooknostic-playback"], { cwd: project, timeoutMs: 120000, extra: { PWD: project } });
     } finally {
       await server.close();
     }

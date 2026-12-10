@@ -2154,11 +2154,16 @@ function canonicalEvents(pairs: readonly { canonical: { event: HookEventName } |
 
 export async function replayCommandFixtures(build: PlaybackBuild, fixturesDir: string): Promise<void> {
   const pairs = await fixturePairs(fixturesDir);
+  // The hook runtime runs as a harness would start it, in a checked launch:
+  // no host NODE_OPTIONS preload, credential or harness setting reaches it.
+  const launch = playbackLaunch(build.artifactDir, "replay");
+  const { env, expected } = launchEnvironment(launch, { HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath });
+  assertPlaybackLaunch(launch, build.artifactDir, env, expected);
   for (const fixture of pairs) {
     const result = await runNode([build.runtimePath, ...(fixture.hint === undefined ? [] : [fixture.hint])], {
       cwd: build.artifactDir,
       input: JSON.stringify(fixture.input),
-      env: { ...process.env, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath },
+      env,
     });
     expect(result.code, `${fixture.name}: ${result.stderr}`).toBe(0);
   }
