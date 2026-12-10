@@ -13,7 +13,13 @@
 // Protocol over IPC. In: {type: "spawn", command, args, cwd, cols?, rows?},
 // {type: "write", data}, {type: "kill"}. Out: {type: "spawned", pid,
 // hostCwd}, {type: "exit", exitCode, signal}, {type: "error", message}.
+//
+// A terminal that cannot start is reported with what it had to work with
+// (pty-helper.mjs): on macOS the spawn-helper is checked first, since a
+// non-executable one fails every spawn with only "posix_spawnp failed.".
 import { createRequire } from "node:module";
+
+import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
 
 const pty = createRequire(new URL("../../packages/cli/package.json", import.meta.url))("node-pty");
 
@@ -36,13 +42,24 @@ function send(message) {
 process.on("message", (message) => {
   try {
     if (message.type === "spawn") {
-      child = pty.spawn(message.command, message.args, {
-        name: "xterm-256color",
-        cols: message.cols ?? 120,
-        rows: message.rows ?? 40,
-        cwd: message.cwd,
-        env: process.env,
-      });
+      const details = () => spawnFailureDetails({ command: message.command, cwd: message.cwd });
+      const problem = spawnHelperCheck();
+      if (problem !== undefined) {
+        send({ type: "error", message: `${problem}\n${details()}` });
+        return;
+      }
+      try {
+        child = pty.spawn(message.command, message.args, {
+          name: "xterm-256color",
+          cols: message.cols ?? 120,
+          rows: message.rows ?? 40,
+          cwd: message.cwd,
+          env: process.env,
+        });
+      } catch (error) {
+        send({ type: "error", message: `${String(error)}\n${details()}` });
+        return;
+      }
       child.onData(() => {});
       child.onExit(({ exitCode, signal }) => {
         send({ type: "exit", exitCode, signal: signal ?? null });

@@ -381,6 +381,12 @@ re-run:
   `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
   `lib/windowsPtyAgent.js`), inherit that process's environment and folder,
   not the runner's. node-pty has no option to choose them.
+- On macOS, node-pty 1.1.0 starts every terminal through its `spawn-helper`,
+  which it publishes without the execute bit. The host checks the helper
+  first (`pty-helper.mjs`) and refuses with its path, its mode and the fix.
+  Any other spawn failure is reported with the command, the working folder,
+  the helper, and whether each exists (`docs/testing.md`, "node-pty on
+  macOS").
 
 The committed record shows its exits were the expected ones:
 - **Print mode:** all five print runs record exit code 0, the first reply

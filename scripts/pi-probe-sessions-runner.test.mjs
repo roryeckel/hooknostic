@@ -10,6 +10,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,12 +18,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
@@ -51,7 +53,21 @@ import {
   withProcessEnvironment,
   writeNewRecord,
 } from "../.capture/pi/probe-sessions-runner.mjs";
+import {
+  nodePtyRoot,
+  spawnFailureDetails,
+  spawnHelperCheck,
+  spawnHelperPath,
+  spawnHelperProblem,
+} from "../.capture/pi/pty-helper.mjs";
 import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
+
+// Why this install's node-pty cannot open a terminal, or undefined. Only on
+// macOS, where node-pty 1.1.0's published spawn-helper is not executable
+// (.capture/pi/pty-helper.mjs); a test that needs a real terminal skips with it.
+const ptyUnavailable = spawnHelperCheck();
+// Once in the log, whatever the reporter shows of a skip's note.
+if (ptyUnavailable !== undefined) console.warn(`Skipping the PTY host tests: ${ptyUnavailable}`);
 
 const tempDirs = [];
 const tempDir = (prefix) => {
@@ -464,7 +480,8 @@ childProcess.fork = function (modulePath, args, options) {
     throw new Error(`Timed out: ${label}`);
   };
 
-  it("runs the PTY from a host in the scratch folder, and node-pty's teardown helper starts there, isolated", async () => {
+  it("runs the PTY from a host in the scratch folder, and node-pty's teardown helper starts there, isolated", async (ctx) => {
+    if (ptyUnavailable !== undefined) ctx.skip(ptyUnavailable);
     const scratch = tempDir("hkn-pi-pty-test-");
     const host = join(scratch, "host");
     const project = join(scratch, "project");
@@ -542,7 +559,8 @@ describe("Node's own variables", () => {
     }
   });
 
-  it("cannot preload code into the PTY host or anything it starts", async () => {
+  it("cannot preload code into the PTY host or anything it starts", async (ctx) => {
+    if (ptyUnavailable !== undefined) ctx.skip(ptyUnavailable);
     const scratch = tempDir("hkn-pi-node-test-");
     const host = join(scratch, "host");
     mkdirSync(host);
@@ -908,7 +926,8 @@ describe("observePty", () => {
     }
   };
 
-  it("fails the session, with the exit code, when the PTY's process exits during the observation", async () => {
+  it("fails the session, with the exit code, when the PTY's process exits during the observation", async (ctx) => {
+    if (ptyUnavailable !== undefined) ctx.skip(ptyUnavailable);
     const scratch = tempDir("hkn-pi-observe-test-");
     const host = join(scratch, "host");
     mkdirSync(host);
@@ -927,7 +946,8 @@ describe("observePty", () => {
     }
   });
 
-  it("passes when the PTY's process stays up until the runner's own teardown", async () => {
+  it("passes when the PTY's process stays up until the runner's own teardown", async (ctx) => {
+    if (ptyUnavailable !== undefined) ctx.skip(ptyUnavailable);
     const scratch = tempDir("hkn-pi-observe-test-");
     const host = join(scratch, "host");
     mkdirSync(host);
@@ -1094,5 +1114,105 @@ describe("strayManifests", () => {
         join(outside, ".pnp.data.json"),
       ].sort(),
     );
+  });
+});
+
+describe("node-pty's spawn-helper", () => {
+  // A node-pty folder whose native module loaded from prebuilds/darwin-arm64.
+  const fakeNodePty = (helper) => {
+    const root = tempDir("hkn-pi-node-pty-");
+    mkdirSync(join(root, "lib"));
+    mkdirSync(join(root, "prebuilds", "darwin-arm64"), { recursive: true });
+    writeFileSync(join(root, "package.json"), '{"name":"node-pty","version":"1.1.0"}');
+    writeFileSync(
+      join(root, "lib", "utils.js"),
+      'exports.loadNativeModule = () => ({ dir: "../prebuilds/darwin-arm64/", module: {} });\n',
+    );
+    const path = join(root, "prebuilds", "darwin-arm64", "spawn-helper");
+    if (helper !== undefined) {
+      writeFileSync(path, "");
+      // Windows has no execute bit: there every file reads as not executable.
+      if (process.platform !== "win32") chmodSync(path, helper);
+    }
+    return { root, path };
+  };
+
+  it("is refused when not executable, as node-pty 1.1.0 publishes it (0644), saying how to fix it", () => {
+    const problem = spawnHelperProblem("/pty/prebuilds/darwin-arm64/spawn-helper", 0o100644);
+    expect(problem).toMatch(/not executable \(mode 0644\)/);
+    expect(problem).toMatch(/posix_spawnp failed/);
+    expect(problem).toContain('chmod +x "/pty/prebuilds/darwin-arm64/spawn-helper"');
+    expect(spawnHelperProblem("/pty/spawn-helper", undefined)).toMatch(/missing/);
+    expect(spawnHelperProblem("/pty/spawn-helper", 0o100755)).toBeUndefined();
+  });
+
+  it("is found where node-pty loaded its native module from, and checked there on macOS only", () => {
+    const fake = fakeNodePty(0o644);
+    expect(spawnHelperPath(fake.root)).toBe(fake.path);
+    expect(spawnHelperCheck({ platform: "darwin", root: fake.root })).toMatch(/not executable/);
+    expect(spawnHelperCheck({ platform: "darwin", root: fakeNodePty(undefined).root })).toMatch(/missing/);
+    // Linux uses forkpty and Windows ConPTY: no helper to check.
+    expect(spawnHelperCheck({ platform: "linux", root: fake.root })).toBeUndefined();
+    expect(spawnHelperCheck({ platform: "win32", root: fake.root })).toBeUndefined();
+    // This install: the helper sits beside the pty.node node-pty loads.
+    expect(existsSync(join(dirname(spawnHelperPath()), "pty.node"))).toBe(true);
+    expect(spawnHelperPath().startsWith(nodePtyRoot())).toBe(true);
+  });
+
+  it("is described, with the command and folder, without any environment value", () => {
+    const fake = fakeNodePty(0o644);
+    const missing = join(fake.root, "no-such-folder");
+    const details = spawnFailureDetails({
+      command: process.execPath,
+      cwd: missing,
+      platform: "darwin",
+      root: fake.root,
+    });
+    expect(details).toContain(`file: ${process.execPath} (exists, a file`);
+    expect(details).toContain(`working folder: ${missing} (does not exist)`);
+    expect(details).toContain(`spawn-helper: ${fake.path} (exists, a file`);
+    expect(details).toMatch(/errno: not reported/);
+    expect(spawnFailureDetails({ command: "pi", cwd: fake.root, platform: "linux" })).toBe(
+      `file: pi (not absolute: looked up on the PTY's PATH)\nworking folder: ${fake.root} (exists, a folder, mode ${`0${(statSync(fake.root).mode & 0o7777).toString(8)}`})`,
+    );
+  });
+});
+
+describe("a PTY that cannot start", () => {
+  it("is reported by the host with the file, the folder and whether each exists, and no environment value", async () => {
+    const scratch = tempDir("hkn-pi-pty-fail-");
+    const host = join(scratch, "host");
+    mkdirSync(host);
+    // node-pty's own failure, as pty.cc throws it on macOS.
+    const failing = join(scratch, "failing-spawn.mjs");
+    writeFileSync(
+      failing,
+      `import { createRequire } from "node:module";
+createRequire(${JSON.stringify(pathToFileURL(join(process.cwd(), "packages", "cli", "package.json")).href)})("node-pty").spawn = () => {
+  throw new Error("posix_spawnp failed.");
+};
+`,
+    );
+    const missing = join(scratch, "no-such-folder");
+    const env = sessionEnvironment(process.env, host, { HKN_TEST_MARKER: "hkn-marker-value-7f3" });
+    const child = startPty(process.execPath, [], {
+      cwd: missing,
+      env,
+      hostCwd: host,
+      execArgv: ["--import", pathToFileURL(failing).href],
+    });
+    let message;
+    try {
+      await child.ready.catch((error) => (message = error.message));
+    } finally {
+      if (child.host.connected) child.host.disconnect();
+      await Promise.race([child.exited, delay(10_000)]);
+    }
+    expect(message).toBeDefined();
+    // On a Mac whose helper cannot run, the host refuses before node-pty fails.
+    expect(message).toMatch(ptyUnavailable === undefined ? /posix_spawnp failed\./ : /spawn-helper/);
+    expect(message).toContain(`file: ${process.execPath} (exists, a file`);
+    expect(message).toContain(`working folder: ${missing} (does not exist)`);
+    expect(message).not.toContain("hkn-marker-value-7f3");
   });
 });
