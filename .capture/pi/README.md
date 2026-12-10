@@ -279,6 +279,29 @@ re-run:
   only the stop-prevent ones, now runs with `PI_OFFLINE` and
   `PI_SKIP_VERSION_CHECK`.
 - `--evidence` writes its record atomically, and never over one.
+- No secret reaches a child: the shared credential names, every
+  credential-shaped name, and an enclosing Claude session's names are
+  removed in every spelling (`withoutSecrets`, `scripts/environment-names.mjs`).
+  pi 0.84.4 reads some forty provider credentials, `ANTHROPIC_OAUTH_TOKEN`,
+  `GEMINI_API_KEY` and `COPILOT_GITHUB_TOKEN` among them (installed
+  `pi-ai/dist/env-api-keys.js`, schema-derived). The scratch-root check's
+  `npm prefix -g` keeps npm's real configuration and loses the same secrets
+  (`isolated-pi.mjs`).
+- Each child starts in its own scratch folder. git runs there, pointed at the
+  checkout with `-C`, with no system configuration, an empty global one, and
+  no optional locks. It runs only `status`, `ls-files` and `rev-parse`:
+  porcelain `git diff` rewrote the index after a stat change even with
+  optional locks off. esbuild fixes its service's folder when it loads
+  (0.28.2 `lib/main.js`, `defaultWD = process.cwd()`), so the runner loads the
+  bundler from the template's scratch folder.
+- The location check resolves real paths (junctions, symlinks, 8.3 names)
+  and refuses a location written with `..`.
+- The TUI's PTY is owned by `pty-host.mjs`, forked into the case folder with
+  the session's environment and no execArgv. Under ConPTY the console host,
+  and on kill node-pty's `conpty_console_list_agent` (forked with
+  `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
+  `lib/windowsPtyAgent.js`), inherit that process's environment and folder,
+  not the runner's. node-pty has no option to choose them.
 
 The committed runs differed in these ways:
 - They ran the global install, through `pi` on PATH.

@@ -10,7 +10,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   caseRoot,
+  globalNpmPrefix,
   isolatedPiEnvironment,
+  npmPrefixEnvironment,
   removeCaseRoot,
   scratchOption,
   teeEnvironment,
@@ -143,5 +145,48 @@ describe("caseRoot", () => {
     expect(dirname(root)).toBe(tmpdir());
     removeCaseRoot(undefined, root);
     expect(existsSync(root)).toBe(false);
+  });
+});
+
+describe("npm prefix -g", () => {
+  // npm's real configuration, the credentials pi reads in Windows spellings,
+  // npm auth values, and an enclosing Claude session's names in mixed case.
+  const inherited = {
+    PATH: "/bin",
+    APPDATA: "/real/appdata",
+    USERPROFILE: "/real/profile",
+    npm_config_prefix: "/real/npm-prefix",
+    npm_config_userconfig: "/real/profile/.npmrc",
+    npm_config__authToken: "npm-secret",
+    Anthropic_OAuth_Token: "sk-ant-oat-secret",
+    Gemini_Api_Key: "gemini-secret",
+    Copilot_GitHub_Token: "ghu-secret",
+    OPENAI_API_KEY: "sk-secret",
+    Claude_Code_Entrypoint: "cli",
+    ClaudeCode: "1",
+  };
+
+  it("keeps npm's real configuration and drops everything credential-shaped and the Claude session's names", () => {
+    expect(npmPrefixEnvironment(inherited, { platform: "win32" })).toEqual({
+      PATH: "/bin",
+      APPDATA: "/real/appdata",
+      USERPROFILE: "/real/profile",
+      npm_config_prefix: "/real/npm-prefix",
+      npm_config_userconfig: "/real/profile/.npmrc",
+    });
+  });
+
+  it("runs npm with that environment", () => {
+    const calls = [];
+    const prefix = globalNpmPrefix((command, options) => {
+      calls.push({ command, options });
+      return "/real/npm-prefix\n";
+    }, inherited);
+    expect(prefix).toBe("/real/npm-prefix");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].command).toBe("npm prefix -g");
+    expect(calls[0].options.env).toEqual(npmPrefixEnvironment(inherited));
+    // Credential-shaped names go in any case on every platform.
+    expect(Object.keys(calls[0].options.env).filter((name) => /TOKEN|KEY/i.test(name))).toEqual([]);
   });
 });

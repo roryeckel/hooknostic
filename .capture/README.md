@@ -93,7 +93,12 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   because it is the host's shell configuration, not session state. Elsewhere,
   `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
 - The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
-  so a runner that reuses either one follows the same rule.
+  so a runner that reuses either one follows the same rule. Its credential
+  list is `CREDENTIAL_NAMES` there.
+- A child that needs no secret gets `withoutSecrets(env)`: `CREDENTIAL_NAMES`,
+  every name `CREDENTIAL_SHAPE` matches (key, token, secret, password,
+  credential, `_AUTH`), and `withoutClaudeSession`. Harnesses read credentials
+  under names no list keeps up with: pi alone reads some forty.
 
 ## Older runners' own folder options
 

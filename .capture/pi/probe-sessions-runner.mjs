@@ -2,10 +2,12 @@
 // scripts/pi-probe-sessions-runner.test.mjs can check it without a harness:
 // its arguments, the environment each child gets, where that environment may
 // point, and how a committed record is written (.capture/README.md).
+import { execFileSync, fork } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
 import { isolatedPiEnvironment, scratchOption, within } from "./isolated-pi.mjs";
 
 /**
@@ -51,21 +53,25 @@ export function parseSessionArguments(argv, sessions) {
 }
 
 /**
- * The environment of a pi session in `root`: no credentials (the caller's
- * `baseEnv` is already without them), no inherited PI_*, HKN_*, HOOKNOSTIC_*
- * or GIT_* name in any spelling a child reads, and only what `set` adds beside
- * isolatedPiEnvironment's home, agent directory and offline switches.
+ * The environment of a pi session in `root`: no credential and no enclosing
+ * Claude session's names (withoutSecrets), no inherited PI_*, HKN_*,
+ * HOOKNOSTIC_* or GIT_* name, each in any spelling a child reads, and only
+ * what `set` adds beside isolatedPiEnvironment's home, agent directory and
+ * offline switches.
  */
 export function sessionEnvironment(baseEnv, root, set, { platform = process.platform } = {}) {
   return isolatedPiEnvironment(runnerBaseEnvironment(baseEnv, { platform }), root, { set, platform });
 }
 
 /**
- * `baseEnv` without the runner's families, for a helper that builds its own
- * isolatedPiEnvironment from it (isolatedPiVersion).
+ * `baseEnv` without secrets (the shared credential names, every
+ * credential-shaped name, and an enclosing Claude session's names) and
+ * without the runner's families, for a helper that builds its own
+ * isolatedPiEnvironment from it (isolatedPiVersion). pi needs no secret: the
+ * loopback provider's key is written into its extension.
  */
 export function runnerBaseEnvironment(baseEnv, { platform = process.platform } = {}) {
-  return withoutNames(baseEnv, RUNNER_FAMILIES, { platform });
+  return withoutNames(withoutSecrets(baseEnv, { platform }), RUNNER_FAMILIES, { platform });
 }
 
 /** The environment of any other child (git, taskkill, the bundler): a session's, with nothing set. */
@@ -74,7 +80,14 @@ export function childEnvironment(baseEnv, root, { platform = process.platform } 
 }
 
 /** The names whose values are a home or state location a child reads or writes. */
-const LOCATIONS = ["HOME", "USERPROFILE", "PI_CODING_AGENT_DIR", "HKN_CAPTURE_DIR", "HOOKNOSTIC_PLAYBACK_TRACE"];
+const LOCATIONS = [
+  "HOME",
+  "USERPROFILE",
+  "PI_CODING_AGENT_DIR",
+  "HKN_CAPTURE_DIR",
+  "HOOKNOSTIC_PLAYBACK_TRACE",
+  "GIT_CONFIG_GLOBAL",
+];
 
 /** `path` made comparable: the nearest existing ancestor's real path, case folded on Windows. */
 function comparable(path, platform) {
@@ -101,7 +114,10 @@ export function assertInside(boundary, env, cwds = [], { platform = process.plat
     LOCATIONS.includes(platform === "win32" ? name.toUpperCase() : name),
   );
   for (const [name, value] of [...named, ...cwds.map((cwd) => ["working folder", cwd])]) {
-    if (typeof value !== "string" || value === "" || !within(comparable(value, platform), limit)) {
+    // `..` is refused as written: resolve() drops it before any link is
+    // followed, and a POSIX system follows the link first.
+    const climbs = typeof value === "string" && value.split(/[\\/]+/).includes("..");
+    if (typeof value !== "string" || value === "" || climbs || !within(comparable(value, platform), limit)) {
       throw new Error(`${name} (${value}) is outside ${boundary}: the runner keeps every home and state location there`);
     }
   }
@@ -125,6 +141,106 @@ export function writeNewRecord(path, text) {
   } finally {
     unlinkSync(staged);
   }
+}
+
+/**
+ * The environment git runs in from `root`: a child's (every inherited GIT_*
+ * name gone in any spelling), then, set after that removal, no system
+ * configuration (GIT_CONFIG_NOSYSTEM), a global configuration that is an empty
+ * file in `root` (GIT_CONFIG_GLOBAL, so neither ~/.gitconfig nor an XDG one is
+ * read), and no optional locks (GIT_OPTIONAL_LOCKS=0, so a read-only command
+ * never rewrites the index). Only the checkout's own repository configuration
+ * is read. Creates the empty file.
+ */
+export function gitEnvironment(baseEnv, root, { platform = process.platform } = {}) {
+  const globalConfig = resolve(root, "empty.gitconfig");
+  mkdirSync(root, { recursive: true });
+  if (!existsSync(globalConfig)) writeFileSync(globalConfig, "");
+  return sessionEnvironment(
+    baseEnv,
+    root,
+    { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: globalConfig, GIT_OPTIONAL_LOCKS: "0" },
+    { platform },
+  );
+}
+
+/**
+ * Runs git against the checkout `repo` from `cwd` (a scratch folder, so git's
+ * process starts there), in an environment from {@link gitEnvironment}: `-C`
+ * points it at the checkout, and `--no-optional-locks` keeps `git status`
+ * from writing the refreshed index back. Callers use only commands that never
+ * write otherwise (`status`, `ls-files`, `rev-parse`): porcelain `git diff`
+ * rewrites the index after a stat change whatever the locks setting, which
+ * scripts/pi-probe-sessions-runner.test.mjs showed. `exec` is execFileSync,
+ * or a recorder in tests.
+ */
+export function gitInCheckout(repo, args, { cwd, env, exec = execFileSync }) {
+  return String(exec("git", ["--no-optional-locks", "-C", repo, ...args], { cwd, env, encoding: "utf8" })).trim();
+}
+
+/**
+ * Imports through `load` with this process in `folder`, then returns to its
+ * own folder. A module that reads the working folder when it loads keeps
+ * `folder`: esbuild 0.28.2 sets `defaultWD = process.cwd()` at load and later
+ * starts its service with `cwd: defaultWD` (lib/main.js), so the folder its
+ * service starts in is decided when the bundler is first imported, not when it
+ * first builds.
+ */
+export async function loadInFolder(folder, load) {
+  const saved = process.cwd();
+  process.chdir(folder);
+  try {
+    return await load();
+  } finally {
+    process.chdir(saved);
+  }
+}
+
+/**
+ * Starts `command` in a PTY owned by pty-host.mjs, forked in `hostCwd` (a
+ * scratch folder) with `env` and no execArgv. node-pty passes no environment
+ * or folder to what it starts besides the PTY's own process: under ConPTY the
+ * console host, and on kill the conpty_console_list_agent fork
+ * (WindowsPtyAgent.kill: `child_process.fork(path, [pid])`, no options). So
+ * both inherit the host's isolated environment and scratch folder, not the
+ * runner's. `execArgv` is for tests (a fork recorder).
+ *
+ * Returns `ready` (the PTY's pid and the host's folder), `write`, `kill`, and
+ * `exited` (the PTY's exit code).
+ */
+export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
+  const host = fork(fileURLToPath(new URL("./pty-host.mjs", import.meta.url)), [], {
+    cwd: hostCwd,
+    env,
+    execArgv,
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
+  });
+  let onReady;
+  let onFailure;
+  const ready = new Promise((done, fail) => ((onReady = done), (onFailure = fail)));
+  const exited = new Promise((done) => {
+    host.on("message", (message) => {
+      if (message.type === "spawned") onReady({ pid: message.pid, hostCwd: message.hostCwd });
+      else if (message.type === "error") onFailure(new Error(`pty host: ${message.message}`));
+      else if (message.type === "exit") done(message.exitCode);
+    });
+    host.on("exit", () => {
+      onFailure(new Error("pty host exited before the PTY started"));
+      done(undefined);
+    });
+    host.on("error", (error) => {
+      onFailure(new Error(`pty host did not start: ${error.message}`));
+      done(undefined);
+    });
+  });
+  if (host.connected) host.send({ type: "spawn", command, args, cwd });
+  return {
+    ready,
+    exited,
+    host,
+    write: (data) => host.send({ type: "write", data }),
+    kill: () => host.connected && host.send({ type: "kill" }),
+  };
 }
 
 /**

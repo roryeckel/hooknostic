@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const PACKAGE = "@earendil-works/pi-coding-agent";
@@ -50,16 +50,42 @@ export function within(child, parent) {
   return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !isAbsolute(rel));
 }
 
+/**
+ * The environment `npm prefix -g` runs in: this process's, so npm still reads
+ * the real configuration that decides the global prefix (its npm_config_*
+ * names, the home and AppData folders its .npmrc and default prefix live in),
+ * without anything credential-shaped or an enclosing Claude session's names
+ * (withoutSecrets, scripts/environment-names.mjs). Listing the prefix needs no
+ * secret.
+ */
+export function npmPrefixEnvironment(env = process.env, { platform = process.platform } = {}) {
+  return withoutSecrets(env, { platform });
+}
+
+/**
+ * The global npm prefix, or undefined without npm. `exec` is execSync, or a
+ * recorder in tests.
+ */
+export function globalNpmPrefix(exec = execSync, env = process.env) {
+  try {
+    // A fixed command line: npm is npm.cmd on Windows, which needs a shell.
+    const prefix = exec("npm prefix -g", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: npmPrefixEnvironment(env),
+    });
+    return String(prefix).trim() || undefined;
+  } catch {
+    // No npm on PATH: the environment names forbiddenRoots also reads still apply.
+    return undefined;
+  }
+}
+
 /** Directories no scratch root may be inside or contain: this checkout and global package prefixes. */
 function forbiddenRoots() {
   const roots = [repo];
-  try {
-    // A fixed command line: npm is npm.cmd on Windows, which needs a shell.
-    const npm = execSync("npm prefix -g", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    if (npm) roots.push(npm);
-  } catch {
-    // No npm on PATH: the environment names below still apply.
-  }
+  const npm = globalNpmPrefix();
+  if (npm) roots.push(npm);
   for (const name of ["npm_config_prefix", "PNPM_HOME"]) {
     if (process.env[name]) roots.push(process.env[name]);
   }

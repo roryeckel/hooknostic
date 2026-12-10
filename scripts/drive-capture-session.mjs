@@ -40,7 +40,7 @@ import {
   openCodeV2Drive,
   resetCaptureDir,
 } from "./drive-capture-session-utils.mjs";
-import { deleteNames, withoutNames } from "./environment-names.mjs";
+import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -71,21 +71,7 @@ const DRIVE_TIMEOUT_MS = 120_000;
  * `Openai_Api_Key` as OPENAI_API_KEY.
  */
 export function withoutCredentials() {
-  return withoutNames(process.env, [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AZURE_OPENAI_API_KEY",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_VERTEX",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "HARNESS_LLM_API_KEY",
-  ]);
+  return withoutNames(process.env, CREDENTIAL_NAMES);
 }
 
 /**

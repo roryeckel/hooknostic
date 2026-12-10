@@ -8,9 +8,13 @@
 // With `--scratch <dir>` every case, the version check, the git check, and
 // the generated extension's build run in a new folder of their own under it,
 // and are left there; without it, in temporary folders that are removed. Every
-// child gets isolatedPiEnvironment with nothing inherited from the PI_*, HKN_*,
-// HOOKNOSTIC_* or GIT_* families, and the runner refuses a home or state
-// location outside that folder (probe-sessions-runner.mjs, .capture/README.md).
+// child starts in such a folder with isolatedPiEnvironment, no secret
+// (withoutSecrets), and nothing inherited from the PI_*, HKN_*, HOOKNOSTIC_*
+// or GIT_* families; git reads no configuration outside its folder and
+// writes nothing; the bundler loads from the template's folder; the TUI's PTY
+// lives in pty-host.mjs; and the runner refuses a home or state location
+// outside that folder once links are resolved (probe-sessions-runner.mjs,
+// .capture/README.md).
 //
 // The stop-prevent-* sessions run only when named. Each loads the generated
 // extension as project delivery, built for the build under test with Pi
@@ -27,10 +31,9 @@
 // `HKN_PI_BINARY` names a scratch install under `HKN_PI_SCRATCH_ROOT`
 // (isolated-pi.mjs): every pi start, `--version` included, clears a quarantine
 // folder in its own install's node_modules on Windows.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire, register } from "node:module";
+import { register } from "node:module";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,21 +42,22 @@ import { fileURLToPath } from "node:url";
 import { createRedaction } from "../shell-dialects/redaction.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { buildPlaybackArtifact, runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } =
-  await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
-const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
-const { piAdapter } = await import("../../packages/adapter-pi/src/index.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 // A scratch install only, every pi started without inherited PI_* variables
-// and with a disposable home (isolated-pi.mjs).
+// and with a disposable home (isolated-pi.mjs). Neither module loads the
+// bundler: harness-playback.ts and the adapter load below, once the runner
+// knows its scratch folder.
 const { caseRoot, isolatedPiVersion, removeCaseRoot, scratchPiBinary } = await import("./isolated-pi.mjs");
 const {
   assertInside,
   childEnvironment,
+  gitEnvironment,
+  gitInCheckout,
+  loadInFolder,
   parseSessionArguments,
   runnerBaseEnvironment,
   sessionEnvironment,
+  startPty,
   withProcessEnvironment,
   writeNewRecord,
 } = await import("./probe-sessions-runner.mjs");
@@ -158,8 +162,12 @@ const SESSIONS = {
 // argument names a session (probe-sessions-runner.mjs).
 const { scratch, runs, evidence: writeEvidence, selected } = parseSessionArguments(process.argv.slice(2), SESSIONS);
 const pi = scratchPiBinary();
-/** No credentials and no inherited PI_*, HKN_*, HOOKNOSTIC_* or GIT_* name reach any child. */
-const baseEnv = runnerBaseEnvironment(withoutCredentials());
+/**
+ * No credential, credential-shaped name or enclosing Claude session's name,
+ * and no inherited PI_*, HKN_*, HOOKNOSTIC_* or GIT_* name, reaches any child
+ * (runnerBaseEnvironment: the shared names in scripts/environment-names.mjs).
+ */
+const baseEnv = runnerBaseEnvironment(process.env);
 
 /** A child's case folder, with its environment checked against the boundary before it starts. */
 function childRoot(label, prefix) {
@@ -169,16 +177,33 @@ function childRoot(label, prefix) {
   return { root, env };
 }
 
-/** git in the checkout, with a disposable home: no inherited git or user configuration redirects it. */
+// The generated extension's build starts esbuild's service, in the folder the
+// runner was in when esbuild loaded (loadInFolder). So a run that builds it
+// loads the bundler from the template's own scratch folder.
+const builds = selected.some(([, config]) => config.hook !== undefined);
+const templateRoot = builds ? childRoot("template", "hkn-pi-sessions-template-") : undefined;
+const loadModules = async () => ({
+  ...(await import("../../packages/cli/test/harness-playback.ts")),
+  ...(await import("../../packages/adapter-pi/src/harness.ts")),
+  ...(await import("../../packages/adapter-pi/src/index.ts")),
+});
+const { buildPlaybackArtifact, runProcess, spawnIntact, startModelPlayback, writePiProviderExtension, piHarness, piAdapter } =
+  templateRoot === undefined ? await loadModules() : await loadInFolder(templateRoot.root, loadModules);
+
+/**
+ * git, read-only, against the checkout, started in its own scratch folder with
+ * a disposable home: no inherited git or user configuration redirects it.
+ */
 function cleanRevision() {
-  const { root, env } = childRoot("git", "hkn-pi-sessions-git-");
+  const { root } = childRoot("git", "hkn-pi-sessions-git-");
+  const env = gitEnvironment(baseEnv, root);
+  assertInside(scratch ?? root, env, [root]);
   try {
-    const git = (args) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" }).trim();
+    const git = (args) => gitInCheckout(repo, args, { cwd: root, env });
     const sources = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
-    const differing = [
-      git(["diff", "--name-only", "HEAD", "--", ...sources]),
-      git(["ls-files", "--others", "--exclude-standard", "--", ...sources]),
-    ].filter(Boolean);
+    // Staged, unstaged and untracked changes in one read-only command: status
+    // honours --no-optional-locks, where porcelain diff rewrites the index.
+    const differing = [git(["status", "--porcelain=v1", "--untracked-files=all", "--", ...sources])].filter(Boolean);
     if (differing.length > 0) throw new Error(`Extension sources differ from HEAD:\n${differing.join("\n")}`);
     return git(["rev-parse", "--short", "HEAD"]);
   } finally {
@@ -211,7 +236,7 @@ writeFileSync(join(out, "metadata.json"), JSON.stringify(metadata, null, 2) + "\
 let template;
 async function generatedExtension() {
   if (template !== undefined) return template;
-  const { root, env } = childRoot("template", "hkn-pi-sessions-template-");
+  const { root, env } = templateRoot;
   // The bundler starts esbuild's service with the process environment.
   const build = await withProcessEnvironment(env, () =>
     buildPlaybackArtifact(piAdapter(), join(root, "project"), { version }),
@@ -301,17 +326,21 @@ async function runRpc(args, options) {
 }
 
 /**
- * The interactive TUI under node-pty: type the prompt once the session has
- * started, wait for the run to settle, watch, then end the process tree. The
- * exit code is the kill's, so it is not recorded.
+ * The interactive TUI under node-pty, in a PTY host forked into the case
+ * folder with the session's environment (startPty, pty-host.mjs), so the
+ * console host and node-pty's teardown helper start there too: type the prompt
+ * once the session has started, wait for the run to settle, watch, then kill.
+ * The exit code is the kill's, so it is not recorded.
  */
 async function runTui(args, options) {
-  const pty = createRequire(join(repo, "packages/cli/package.json"))("node-pty");
-  const spawnOptions = { name: "xterm-256color", cols: 120, rows: 40, cwd: options.cwd, env: options.env };
-  const child = pty.spawn(pi.command, [...pi.args, ...args], spawnOptions);
+  const child = startPty(pi.command, [...pi.args, ...args], {
+    cwd: options.cwd,
+    env: options.env,
+    hostCwd: options.root,
+  });
   let stderr = "";
-  child.onData(() => {});
   try {
+    await child.ready;
     await until(() => lines(join(options.capture, "session_start.jsonl")).length > 0, "tui session_start");
     await delay(1500);
     child.write(options.prompt);
@@ -322,17 +351,20 @@ async function runTui(args, options) {
   } catch (error) {
     stderr = String(error);
   } finally {
-    if (process.platform === "win32" && child.pid) {
-      await runProcess("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    // node-pty's kill, in the host: on Windows it forks its console-list
+    // helper there, with the host's environment and folder.
+    child.kill();
+    const exited = await Promise.race([child.exited.then(() => true), delay(10000).then(() => false)]);
+    if (!exited && process.platform === "win32") {
+      // The host did not report the PTY's exit: end its tree, isolated too.
+      const { pid } = await child.ready.catch(() => ({ pid: child.host.pid }));
+      await runProcess("taskkill", ["/pid", String(pid), "/T", "/F"], {
         cwd: options.root,
         env: childEnvironment(baseEnv, options.root),
         timeoutMs: 5000,
       }).catch(() => {});
     }
-    try {
-      child.kill();
-    } catch {}
-    await delay(500);
+    if (child.host.connected) child.host.disconnect();
   }
   if (stderr !== "") throw new Error(stderr);
   return { code: 0, stdout: "", stderr: "" };

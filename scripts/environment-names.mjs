@@ -69,6 +69,51 @@ export function withoutNames(env, names, options) {
 }
 
 /**
+ * The model and cloud credentials the drift driver's `withoutCredentials()`
+ * removes before it starts a harness (scripts/drive-capture-session.mjs), kept
+ * here so a runner that cannot load the driver uses the same list.
+ */
+export const CREDENTIAL_NAMES = Object.freeze([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AZURE_OPENAI_API_KEY",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_VERTEX",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "OPENAI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "HARNESS_LLM_API_KEY",
+]);
+
+/**
+ * A name shaped like a secret: an API key, a token, a secret, a password, a
+ * credential, or an auth value (`npm_config__auth`, `..._AUTH_TOKEN`). A
+ * runner whose child needs no secret at all removes every such name as well
+ * as {@link CREDENTIAL_NAMES}: harnesses read credentials under names no list
+ * keeps up with (pi 0.84.4 reads ANTHROPIC_OAUTH_TOKEN, GEMINI_API_KEY and
+ * COPILOT_GITHUB_TOKEN among some forty, pi-ai dist/env-api-keys.js).
+ */
+export const CREDENTIAL_SHAPE = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|_AUTH/i;
+
+/**
+ * A copy of `env` for a child that needs no secret: without
+ * {@link CREDENTIAL_NAMES}, without any {@link CREDENTIAL_SHAPE} name, and
+ * without an enclosing Claude Code session's variables
+ * ({@link withoutClaudeSession}), each in every spelling on Windows.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {{ platform?: string }} [options]
+ * @returns {Record<string, string | undefined>}
+ */
+export function withoutSecrets(env, { platform = process.platform } = {}) {
+  return withoutClaudeSession(withoutNames(env, [...CREDENTIAL_NAMES, CREDENTIAL_SHAPE], { platform }), { platform });
+}
+
+/**
  * Claude Code's Git Bash locator: where its Windows build finds a shell. It is
  * the host's configuration, which a harness on Windows may need, not a session's.
  */
