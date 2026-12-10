@@ -22,7 +22,7 @@ import type { PluginSpec } from "@hooknostic/sdk";
 
 import { CLI_USAGE, runCli } from "./cli.js";
 import type { DispatchCommandOptions, DispatchEventsOptions, DispatchResult } from "./dispatch.js";
-import { DISPATCH_NATIVE_EVENT, dispatchEvents } from "./dispatch.js";
+import { DISPATCH_NATIVE_EVENT, dispatchEvents, nativeForPortableEvent } from "./dispatch.js";
 import * as api from "./index.js";
 import { defaultAdapterRegistry } from "./registry.js";
 
@@ -144,7 +144,150 @@ const toolBefore = (nativeName: string, input: Record<string, unknown>) => ({
   tool: { nativeName, input },
 });
 
+describe("the native payload a portable event's checks and reply read", () => {
+  const event = (raw: unknown) =>
+    ({
+      schemaVersion: 1,
+      event: "tool.after",
+      harness: { id: "fake", nativeEvent: "hooknostic.dispatch" },
+      session: { id: "s", cwd: "." },
+      correlation: {},
+      tool: { kind: "shell", nativeName: "Bash", input: {} },
+      output: { stdout: "original" },
+      ...(raw === "omit" ? {} : { raw }),
+    }) as unknown as Parameters<typeof nativeForPortableEvent>[1];
+  const standInFrom: unknown[] = [];
+  const withStandIn = {
+    nativeStandIn: (seen: Parameters<typeof nativeForPortableEvent>[1]) => {
+      standInFrom.push(seen);
+      return { standIn: true };
+    },
+  };
+
+  it("builds the stand-in for any event without a payload, from a copy", () => {
+    for (const raw of [null, undefined, "omit"]) {
+      const original = event(raw);
+      expect(nativeForPortableEvent(withStandIn, original), String(raw)).toEqual({
+        native: { standIn: true },
+        standIn: true,
+      });
+      expect(standInFrom.at(-1)).toEqual(original);
+      expect(standInFrom.at(-1)).not.toBe(original);
+    }
+  });
+
+  it("passes raw through exactly otherwise: a payload of its own, or no stand-in to build", () => {
+    const payload = { tool_name: "Bash" };
+    expect(nativeForPortableEvent(withStandIn, event(payload))).toEqual({ native: payload, standIn: false });
+    // An adapter without the method gets the event's raw as it is, undefined
+    // included: not a null put in its place.
+    expect(nativeForPortableEvent({}, event(undefined))).toEqual({ native: undefined, standIn: false });
+    expect(nativeForPortableEvent({}, event(null))).toEqual({ native: null, standIn: false });
+    expect(nativeForPortableEvent({}, event(payload)).native).toBe(payload);
+  });
+});
+
 describe("hooknostic dispatch", () => {
+  it("replaces Claude output for a portable event that carries no native payload", async () => {
+    // Review finding: validation and the native reply read event.raw, which a
+    // portable event leaves null, so valid Bash and MCP string replacements
+    // were refused with HN401. The adapter's stand-in, from the canonical tool
+    // name and the output as it was before dispatch, takes raw's place.
+    const dir = await project(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+export default definePlugin({ name: "redact", hooks: [
+  hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+    run() { return replaceOutput("[redacted]"); } }),
+  hook("tool.after", { id: "again", capabilities: { "output.replace": "required" },
+    run(event) { return event.tool.nativeName === "Bash" ? replaceOutput("[again]") : undefined; } }),
+  hook("tool.after", { id: "raw", capabilities: { "context.add": "required" },
+    run(event) { return addContext("raw " + JSON.stringify(event.raw)); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const toolAfter = (nativeName: string, output: unknown) => ({
+      event: "tool.after",
+      session: { id: "s" },
+      tool: { nativeName, input: {} },
+      output,
+    });
+    const [bash, mcp] = await dispatched(dir, "claude", [
+      toolAfter("Bash", { stdout: "secret", stderr: "", interrupted: false, isImage: false }),
+      toolAfter("mcp__vault__read", [{ type: "text", text: "secret" }]),
+    ]);
+    // The second Bash replacement is checked against the original Bash result,
+    // not the string the first one left in the event.
+    // The stand-in is the checks' and the reply's; the hooks still see raw null.
+    expect(bash!.errors).toEqual([]);
+    expect(bash!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: "raw null",
+          updatedToolOutput: { stdout: "[again]", stderr: "", interrupted: false, isImage: false },
+        },
+      },
+    });
+    expect(mcp!.errors).toEqual([]);
+    expect(mcp!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: "raw null",
+          updatedToolOutput: "[redacted]",
+        },
+      },
+    });
+  });
+
+  it("uses the stand-in for an explicit raw: undefined too, in the checks as in the reply", async () => {
+    // Review finding: the reply took the stand-in for any nullish raw, the
+    // effect check only for raw null, so an explicit undefined got HN401.
+    const dir = await project(
+      `import { definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+export default definePlugin({ name: "redact", hooks: [
+  hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+    run() { return replaceOutput("[redacted]"); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const [result] = await dispatched(dir, "claude", [
+      {
+        event: "tool.after",
+        session: { id: "s" },
+        raw: undefined,
+        tool: { nativeName: "Bash", input: {} },
+        output: { stdout: "secret", stderr: "", interrupted: false, isImage: false },
+      },
+    ]);
+    expect(result!.errors).toEqual([]);
+    expect(result!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+        },
+      },
+    });
+  });
+
   it("refuses a Claude Monitor replacement that switches its source, as the shim does", async () => {
     // A WebSocket watch is not a shell call, so a kind-shell guard is not
     // selected for it; turning it into a command must not slip past that guard.

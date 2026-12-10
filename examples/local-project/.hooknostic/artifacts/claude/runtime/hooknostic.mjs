@@ -8227,83 +8227,6 @@ function describeHookResult(result) {
   const errors = `${result.errors.length} error${result.errors.length === 1 ? "" : "s"}`;
   return `effects [${effects}]${terminated}, ${errors}`;
 }
-var NATIVE_EVENT = {
-  "session.start": "SessionStart",
-  "session.end": "SessionEnd",
-  "prompt.before": "UserPromptSubmit",
-  "tool.before": "PreToolUse",
-  "tool.after": "PostToolUse",
-  "tool.error": "PostToolUseFailure",
-  "permission.request": "PermissionRequest",
-  "context.compact.before": "PreCompact",
-  "context.compact.after": "PostCompact",
-  "agent.start": "SubagentStart",
-  "agent.stop": "SubagentStop",
-  "turn.stop": "Stop"
-};
-function applyClaude(result, _nativeEvent, _invocation) {
-  const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
-  const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
-  const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
-  const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
-  const body = {};
-  const hookSpecificOutput = {
-    hookEventName: NATIVE_EVENT[result.event] ?? result.event
-  };
-  let hasJsonOutput = false;
-  if (context.length > 0) {
-    hookSpecificOutput["additionalContext"] = context.join("\n");
-    hasJsonOutput = true;
-  }
-  if (replacedInput !== void 0) {
-    hookSpecificOutput["updatedInput"] = replacedInput.input;
-    hasJsonOutput = true;
-  }
-  if (notices.length > 0) body["systemMessage"] = notices.join("\n");
-  switch (terminal?.kind) {
-    case "block": {
-      if (result.event === "tool.before") {
-        hookSpecificOutput["permissionDecision"] = "deny";
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
-        delete hookSpecificOutput["updatedInput"];
-        hasJsonOutput = true;
-        break;
-      }
-      if (result.event === "permission.request") {
-        hookSpecificOutput["decision"] = {
-          behavior: "deny",
-          message: terminal.reason
-        };
-        hasJsonOutput = true;
-        break;
-      }
-      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
-    }
-    case "requestApproval": {
-      hookSpecificOutput["permissionDecision"] = "ask";
-      if (terminal.reason !== void 0) {
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
-      }
-      hasJsonOutput = true;
-      break;
-    }
-    case "preventStop": {
-      body["decision"] = "block";
-      body["reason"] = terminal.reason ?? "hooknostic: continue working";
-      break;
-    }
-    case "blockContinuation": {
-      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
-    }
-    default:
-      break;
-  }
-  if (hasJsonOutput) body["hookSpecificOutput"] = hookSpecificOutput;
-  if (Object.keys(body).length === 0) {
-    return Promise.resolve({ exitCode: 0 });
-  }
-  return Promise.resolve({ exitCode: 0, body });
-}
 var CLAUDE_TOOL_KINDS = {
   Bash: "shell",
   PowerShell: "shell",
@@ -8362,6 +8285,177 @@ function classifyClaudeTool(nativeName, input) {
     ...shell !== void 0 ? { shell } : {},
     ...file !== void 0 ? { file } : {}
   };
+}
+function isPlainObject3(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+function isTextBlocks(value) {
+  return Array.isArray(value) && value.length > 0 && value.every((block2) => isPlainObject3(block2) && block2["type"] === "text" && typeof block2["text"] === "string");
+}
+var STRING_SHAPES = {
+  Bash: (response, text) => typeof response["stdout"] === "string" ? { stdout: text, stderr: "", interrupted: response["interrupted"] === true, isImage: false } : void 0,
+  Read: (response, text) => {
+    const file = response["file"];
+    return response["type"] === "text" && isPlainObject3(file) && typeof file["content"] === "string" ? { ...response, file: { ...file, content: text } } : void 0;
+  }
+};
+var BASH_RESULT_FIELDS = {
+  stdout: { type: "string", required: true },
+  stderr: { type: "string", required: true },
+  interrupted: { type: "boolean", required: true },
+  isImage: { type: "boolean", required: false },
+  noOutputExpected: { type: "boolean", required: false }
+};
+function isBashResult(value) {
+  return Object.entries(BASH_RESULT_FIELDS).every(
+    ([field, { type, required: required2 }]) => value[field] === void 0 ? !required2 : typeof value[field] === type
+  ) && Object.keys(value).every((field) => Object.hasOwn(BASH_RESULT_FIELDS, field));
+}
+function encodeClaudeToolOutput(nativeEvent, value) {
+  const payload = isPlainObject3(nativeEvent) ? nativeEvent : {};
+  const tool = typeof payload["tool_name"] === "string" ? payload["tool_name"] : "";
+  if (CLAUDE_MCP_TOOL.test(tool)) {
+    if (typeof value === "string" || isTextBlocks(value)) return { output: value };
+    return { output: JSON.stringify(value) ?? "" };
+  }
+  if (isPlainObject3(value)) {
+    if (tool === "Bash" && !isBashResult(value)) {
+      return {
+        undeliverable: "Claude Code takes a Bash replacement object only with stdout and stderr strings and an interrupted boolean, and the adapter passes only those and the optional isImage and noOutputExpected booleans, each checked against both captured builds' schemas; this one is not that, so it was not sent and the original output reaches the model"
+      };
+    }
+    return { output: value };
+  }
+  const response = payload["tool_response"];
+  const shaped = typeof value === "string" && isPlainObject3(response) && Object.hasOwn(STRING_SHAPES, tool) ? STRING_SHAPES[tool](response, value) : void 0;
+  if (shaped !== void 0) return { output: shaped };
+  return {
+    undeliverable: `Claude Code replaces ${tool || "this tool"}'s output only with a value in that tool's own output shape, which this replacement is not; it was not sent, so the original output reaches the model`
+  };
+}
+var NATIVE_EVENT = {
+  "session.start": "SessionStart",
+  "session.end": "SessionEnd",
+  "prompt.before": "UserPromptSubmit",
+  "tool.before": "PreToolUse",
+  "tool.after": "PostToolUse",
+  "tool.error": "PostToolUseFailure",
+  "permission.request": "PermissionRequest",
+  "context.compact.before": "PreCompact",
+  "context.compact.after": "PostCompact",
+  "agent.start": "SubagentStart",
+  "agent.stop": "SubagentStop",
+  "turn.stop": "Stop"
+};
+var PRECOMPACT_PLAIN_PREFIX = "Compaction instructions from hooks:\n";
+var PRECOMPACT_STDOUT_LIMIT = 1e4;
+function precompactInstructions(contributions) {
+  const joined = contributions.map((contribution) => contribution.context).join("\n");
+  const prefix = /^\s*[{[]/.test(joined) ? PRECOMPACT_PLAIN_PREFIX : "";
+  const full = `${prefix}${joined}`;
+  if (full.length <= PRECOMPACT_STDOUT_LIMIT) return { stdout: full };
+  const lastKept = full.charCodeAt(PRECOMPACT_STDOUT_LIMIT - 1);
+  const cut = lastKept >= 55296 && lastKept <= 56319 ? PRECOMPACT_STDOUT_LIMIT - 1 : PRECOMPACT_STDOUT_LIMIT;
+  const cutShort = [];
+  let start = prefix.length;
+  for (const { hookId, context } of contributions) {
+    if (start + context.length > cut) cutShort.push(hookId);
+    start += context.length + 1;
+  }
+  return {
+    stdout: full.slice(0, cut),
+    stderr: cutShort.map(
+      (hookId) => `hooknostic HN103 [${hookId}]: PreCompact context truncated: Claude Code takes at most ${PRECOMPACT_STDOUT_LIMIT} characters of compaction instructions from one hook, counting every hook's context, the line breaks between them and any plain-text prefix (${full.length} in all).`
+    ).join("\n")
+  };
+}
+function applyClaude(result, nativeEvent, _invocation) {
+  const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
+  const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
+  const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
+  const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
+  if (result.event === "context.compact.before" && terminal?.kind !== "block" && context.length > 0) {
+    const contributions = result.effects.flatMap(
+      (e) => e.effect.kind === "addContext" ? [{ hookId: e.hookId, context: e.effect.context }] : []
+    );
+    return Promise.resolve({ exitCode: 0, ...precompactInstructions(contributions) });
+  }
+  const body = {};
+  const hookSpecificOutput = {
+    hookEventName: NATIVE_EVENT[result.event] ?? result.event
+  };
+  let hasJsonOutput = false;
+  if (context.length > 0) {
+    hookSpecificOutput["additionalContext"] = context.join("\n");
+    hasJsonOutput = true;
+  }
+  if (replacedInput !== void 0) {
+    hookSpecificOutput["updatedInput"] = replacedInput.input;
+    hasJsonOutput = true;
+  }
+  const replacedOutput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceOutput")?.effect;
+  let undeliverable;
+  if (replacedOutput !== void 0 && result.event === "tool.after") {
+    const encoded = encodeClaudeToolOutput(nativeEvent, replacedOutput.output);
+    if ("output" in encoded) {
+      hookSpecificOutput["updatedToolOutput"] = encoded.output;
+      hasJsonOutput = true;
+    } else {
+      undeliverable = `hooknostic: ${encoded.undeliverable}.`;
+    }
+  }
+  if (notices.length > 0) body["systemMessage"] = notices.join("\n");
+  switch (terminal?.kind) {
+    case "block": {
+      if (result.event === "tool.before") {
+        hookSpecificOutput["permissionDecision"] = "deny";
+        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        delete hookSpecificOutput["updatedInput"];
+        hasJsonOutput = true;
+        break;
+      }
+      if (result.event === "permission.request") {
+        hookSpecificOutput["decision"] = {
+          behavior: "deny",
+          message: terminal.reason
+        };
+        hasJsonOutput = true;
+        break;
+      }
+      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
+    }
+    case "requestApproval": {
+      hookSpecificOutput["permissionDecision"] = "ask";
+      if (terminal.reason !== void 0) {
+        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+      }
+      hasJsonOutput = true;
+      break;
+    }
+    case "preventStop": {
+      body["decision"] = "block";
+      body["reason"] = terminal.reason ?? "hooknostic: continue working";
+      break;
+    }
+    case "blockContinuation": {
+      if (hookSpecificOutput["updatedToolOutput"] !== void 0) {
+        body["decision"] = "block";
+        body["reason"] = terminal.reason;
+        break;
+      }
+      return Promise.resolve({ exitCode: 2, stderr: terminal.reason });
+    }
+    default:
+      break;
+  }
+  if (hasJsonOutput) body["hookSpecificOutput"] = hookSpecificOutput;
+  const stderr = undeliverable === void 0 ? {} : { stderr: undeliverable };
+  if (Object.keys(body).length === 0) {
+    return Promise.resolve({ exitCode: 0, ...stderr });
+  }
+  return Promise.resolve({ exitCode: 0, body, ...stderr });
 }
 var ClaudeDecodeError = class extends Error {
 };
@@ -8468,6 +8562,10 @@ function decodeClaude(nativeEvent, invocation) {
       throw new ClaudeDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function refusedOutput(output, event) {
+  const encoded = encodeClaudeToolOutput(event.raw, output);
+  return "undeliverable" in encoded ? encoded.undeliverable : void 0;
+}
 function monitorSource(input) {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return "not an object";
   const command = Object.hasOwn(input, "command");
@@ -8476,6 +8574,7 @@ function monitorSource(input) {
   return command ? "command" : "ws";
 }
 function validateClaudeEffect(effect, event) {
+  if (effect.kind === "replaceOutput" && event.event === "tool.after") return refusedOutput(effect.output, event);
   if (effect.kind !== "replaceInput" || event.event !== "tool.before") return void 0;
   if (event.tool.nativeName !== "Monitor") return void 0;
   const from = monitorSource(event.tool.input);
@@ -8530,6 +8629,7 @@ async function runClaudeCommandShim(source, options) {
     const native = await applyClaude(result, nativeEvent, invocation);
     guard.decide(native.exitCode ?? 0);
     if (native.body !== void 0) await stdout.writeReply(JSON.stringify(native.body));
+    else if (native.stdout !== void 0) await stdout.writeReply(native.stdout);
     if (native.stderr !== void 0) await guard.write(native.stderr);
     await writeHandlerErrors(guard, result, native.stderr);
   } catch (error2) {
@@ -8546,7 +8646,7 @@ async function runClaudeCommandShim(source, options) {
 // hooknostic-shim-entry.ts
 await runClaudeCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "claude",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "approximate", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "exact" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "approximate", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.before.context.add": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "exact" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
 });

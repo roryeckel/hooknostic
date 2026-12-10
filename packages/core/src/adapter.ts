@@ -339,6 +339,11 @@ export interface NativeHookResult {
   exitCode?: number;
   /** Text for stderr, e.g. native blocking-reason channels. */
   stderr?: string;
+  /**
+   * Plain text for stdout, for a native channel that reads stdout as text
+   * rather than as a JSON body (Claude's PreCompact). Never set beside `body`.
+   */
+  stdout?: string;
 }
 
 export interface RuntimeAdapter {
@@ -357,6 +362,15 @@ export interface RuntimeAdapter {
    * Checks requiring a live native object remain in the shim.
    */
   validateEffect?(effect: Effect, event: HookEvent): string | undefined;
+  /**
+   * The native payload a portable event stands for when it carries none
+   * (`raw` null or undefined, as `hooknostic dispatch` leaves it; ADR-0023):
+   * built once from a copy of the event before dispatch, so it holds the
+   * tool's original input and output, and given to validateEffect (as the
+   * event's `raw`) and apply in the payload's place. Hooks never see it.
+   * Absent, both receive `raw` exactly as the event has it.
+   */
+  nativeStandIn?(event: HookEvent): unknown;
 }
 
 /** Build-time inputs for generating a target's shim entry module source. */
