@@ -170,6 +170,20 @@ HKN_CLAUDE_OAUTH_TOKEN=<token> probe.mjs [--scratch <dir>] --paid --spend-model-
 - The binary is pinned: `--claude` names it by absolute path, and its
   `--version` must report `--claude-version`. If it does not, the run stops
   before its project exists.
+- A paid run launches a native executable only, and preflight refuses
+  anything else before anything starts. A wrapper would hand the token to
+  another program before Claude Code. On Windows the pty host runs a `.cmd` or
+  `.bat` through `cmd.exe`, so `cmd.exe` would get the token. On POSIX the
+  kernel runs a `#!` script's interpreter with the script's environment. So,
+  on Windows, a `.cmd` or `.bat` is refused by its extension, and any other
+  file must start with a PE image's `MZ` header. The pinned
+  `~/.local/share/claude/versions/<version>` has no extension and passes. On
+  POSIX a file starting with `#!` is refused. To find the native binary, use
+  `where.exe claude` (a `claude.exe`) or `command -v claude` (resolved
+  through its links), or the pinned file under
+  `~/.local/share/claude/versions`. Nothing here needs a wrapper for a paid
+  run: run 2 launched the pinned native file. The dry run holds no
+  credential and still accepts a wrapper.
 
 **What it takes from the real account.** A paid run's only login is an OAuth
 token from `claude setup-token`, read from `HKN_CLAUDE_OAUTH_TOKEN`. The
@@ -184,15 +198,20 @@ its project is a scratch folder too. Its config starts as
 
 - **The runner process**, in memory: it reads `HKN_CLAUDE_OAUTH_TOKEN`. Before
   it starts any child, preflight refuses a run whose environment holds the
-  token's value under any other name, so `--version`, `git init` and the pty
-  host start from an environment without it.
+  token's value under any other name, or holds the token in a variable's
+  name. Names are compared as a child reads them: any spelling of
+  `HKN_CLAUDE_OAUTH_TOKEN` is that variable on Windows, and only that exact
+  spelling is on POSIX. The refusal names the variables with the token
+  redacted from them. So `--version`, `git init` and the pty host start from
+  an environment without it.
 - **The pty host process**, in memory, never in its environment or on its
   command line. The runner sends `CLAUDE_CODE_OAUTH_TOKEN` over the host's IPC
   channel once, when the host asks (`startPtyHost`'s `privateEnv`). The
   client in the runner then drops its copy; the runner itself keeps the token
   for the whole run, to redact by it. The IPC message is plaintext: a memory
   dump of the runner or the host can hold the token.
-- **node-pty's spawn path**, which differs by platform. In node-pty 1.1.0's
+- **node-pty's spawn path**, which differs by platform. These hold for a native
+  executable, the only kind a paid run launches (below). In node-pty 1.1.0's
   source (`src/win/conpty.cc`, `src/unix/pty.cc`, `src/unix/spawn-helper.cc`):
   - Windows: the host builds the environment block and calls `CreateProcessW`
     for Claude Code itself; no helper process receives the block. This

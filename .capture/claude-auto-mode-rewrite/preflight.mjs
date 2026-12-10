@@ -3,14 +3,15 @@
 // session's environment and its check. No process is started here, so a test
 // can drive every refusal in its own process
 // (scripts/claude-auto-mode-probe.test.mjs).
-import { existsSync } from "node:fs";
+import { Buffer } from "node:buffer";
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import nodePath, { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertIsolatedEnvironment, realLocation, withValues } from "../claude-hook-outputs/environment.mjs";
 import { flagFetchOffVariables } from "./flag-fetch.mjs";
-import { assertRedactable } from "./redact-secret.mjs";
+import { assertRedactable, exactRedactor } from "./redact-secret.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -162,16 +163,56 @@ export function within(path, root, { platform = process.platform, pathModule = n
 }
 
 /**
- * Names (only) of the variables in `env`, other than `except`, whose value
+ * Names of the variables in `env`, other than `except`, whose value or name
  * holds `token`: a credential under another name would reach every child the
- * runner starts, and a child's NODE_DEBUG spawn log would print it.
+ * runner starts, and a child's NODE_DEBUG spawn log would print it. `except`
+ * is matched as a child on `platform` reads names: in any case on Windows,
+ * exactly on POSIX, where `hkn_claude_oauth_token` is a variable of its own.
+ * The names come back with the token redacted from them, for a message.
  */
-export function namesHolding(env, token, except = []) {
-  const skip = new Set(except.map((name) => name.toUpperCase()));
+export function namesHolding(env, token, except = [], { platform = process.platform } = {}) {
+  const fold = platform === "win32" ? (name) => name.toUpperCase() : (name) => name;
+  const skip = new Set(except.map(fold));
+  const redact = exactRedactor(token);
   return Object.entries(env)
-    .filter(([name, value]) => !skip.has(name.toUpperCase()) && typeof value === "string" && value.includes(token))
-    .map(([name]) => name)
+    .filter(([name, value]) => !skip.has(fold(name)) && (name.includes(token) || (typeof value === "string" && value.includes(token))))
+    .map(([name]) => redact(name))
     .sort();
+}
+
+/**
+ * Why `path` is not a native executable a paid run may launch, or undefined.
+ * The pty host gives the terminal's program the token; a wrapper would hand it
+ * to an interpreter first. On Windows the host runs a `.cmd` or `.bat` through
+ * cmd.exe (scripts/pty-process.mjs), so those are refused by extension, and
+ * anything else must start with a PE image's `MZ` (the pinned
+ * ~/.local/share/claude/versions/<version> has no extension). On POSIX a file
+ * starting `#!` is a script the kernel hands to its interpreter. `readHeader`
+ * reads the first bytes; a test can give another.
+ */
+export function wrapperProblem(path, { platform = process.platform, readHeader = firstBytes } = {}) {
+  const how =
+    platform === "win32"
+      ? "pass the native claude.exe (`where.exe claude`) or the pinned file under ~/.local/share/claude/versions"
+      : "pass the native binary (`command -v claude`, resolved through its links) or the pinned file under ~/.local/share/claude/versions";
+  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(path)) {
+    return `${path} is a .cmd or .bat wrapper, which the pty host runs through cmd.exe, so cmd.exe would get the token: ${how}`;
+  }
+  const header = readHeader(path, 2);
+  if (platform === "win32" && header !== "MZ") return `${path} is not a native Windows executable (no MZ header), so another program would get the token first: ${how}`;
+  if (platform !== "win32" && header === "#!") return `${path} is a script, so its interpreter would get the token first: ${how}`;
+  return undefined;
+}
+
+/** The first `count` bytes of `path`, as Latin-1 text. */
+function firstBytes(path, count) {
+  const fd = openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(count);
+    return buffer.toString("latin1", 0, readSync(fd, buffer, 0, count, 0));
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -208,24 +249,30 @@ export function preflight({ argv, env, terminal, platform = process.platform, re
     // Before any child: the launcher keeps every variable not named like a
     // credential, so the token's value under another name would reach
     // `--version` and `git init`.
-    const holding = namesHolding(env, token, [TOKEN_VARIABLE]);
+    const holding = namesHolding(env, token, [TOKEN_VARIABLE], { platform });
     if (holding.length > 0) {
       throw new Error(`refused: ${holding.join(", ")} also ${holding.length === 1 ? "holds" : "hold"} the token's value; unset ${holding.length === 1 ? "it" : "them"} so no child inherits it`);
     }
   }
   if (args.flagsOn) {
-    const conflicting = flagFetchOffVariables(env);
+    const conflicting = flagFetchOffVariables(env, { platform });
     if (conflicting.length > 0) {
       throw new Error(
         `--flags-on needs feature-flag fetching, but the environment sets ${conflicting.join(", ")}, which turns it off: unset ${conflicting.length === 1 ? "it" : "them"} and run again`,
       );
     }
   }
-  const scratch = resolve(args.scratch ?? env["HKN_PROBE_SCRATCH"] ?? tmpdir());
+  const scratch = resolve(args.scratch ?? read(env, "HKN_PROBE_SCRATCH", platform) ?? tmpdir());
   if (within(scratch, repo, { platform })) throw new Error(`the scratch folder is inside the checkout: ${scratch}`);
   if (within(scratch, join(realHome, ".claude"), { platform })) throw new Error(`the scratch folder is inside the real ~/.claude: ${scratch}`);
   if (within(realHome, scratch, { platform })) throw new Error(`the scratch folder holds the real home: ${scratch}`);
   if (!existsSync(args.claude)) throw new Error(`--claude names no file: ${args.claude}`);
+  // A paid run launches a native executable only; the dry run, which holds
+  // no credential, takes a wrapper as before.
+  if (args.paid) {
+    const problem = wrapperProblem(args.claude, { platform });
+    if (problem !== undefined) throw new Error(`refused: ${problem}`);
+  }
   return { ...args, scratch };
 }
 
@@ -269,11 +316,12 @@ export function assertPaidEnvironment(env, privateEnv, { scratch, flagsOn, platf
   if (read(env, SESSION_TOKEN_NAME, platform) !== undefined) {
     throw new Error(`${SESSION_TOKEN_NAME} may not be in the environment the pty host and its children get`);
   }
-  if (Object.values(env).some((value) => String(value).includes(privateEnv[SESSION_TOKEN_NAME]))) {
+  const secret = privateEnv[SESSION_TOKEN_NAME];
+  if (Object.entries(env).some(([name, value]) => name.includes(secret) || String(value).includes(secret))) {
     throw new Error("the token may not be in the environment the pty host and its children get");
   }
   assertIsolatedEnvironment(env, scratch, { platform });
-  const off = flagFetchOffVariables(env);
+  const off = flagFetchOffVariables(env, { platform });
   const expected = flagsOn ? [] : ["CLAUDE_CODE_DISABLE_FEATURE_FLAGS"];
   if (JSON.stringify(off) !== JSON.stringify(expected)) {
     throw new Error(`the paid session's feature-flag setting is ${JSON.stringify(off)}, not ${JSON.stringify(expected)}`);

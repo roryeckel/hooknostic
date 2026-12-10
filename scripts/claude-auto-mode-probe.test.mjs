@@ -90,10 +90,14 @@ async function withScratchAsync(run) {
   }
 }
 
-/** A file to name as --claude (preflight checks only that it exists). */
-function binaryIn(dir) {
-  const path = join(dir, "claude-binary");
-  writeFileSync(path, "");
+/**
+ * A file to name as --claude. It starts with a PE image's "MZ", so a paid
+ * run's native-executable check passes on either platform's rules (Windows
+ * wants MZ, POSIX refuses only "#!"); nothing runs it.
+ */
+function binaryIn(dir, name = "claude-binary", content = "MZ\0\0") {
+  const path = join(dir, name);
+  writeFileSync(path, content);
   return path;
 }
 
@@ -204,6 +208,89 @@ describe("preflight", () => {
       expect(
         namesHolding({ A: TOKEN, B: "x", HKN_CLAUDE_OAUTH_TOKEN: TOKEN }, TOKEN, ["HKN_CLAUDE_OAUTH_TOKEN"]),
       ).toEqual(["A"]);
+    });
+  });
+
+  // Review finding: the exemption folded names on every platform, so on POSIX
+  // a lower-case twin of the token's variable, a variable of its own, passed.
+  it("exempts the token's own variable as each platform reads names", () => {
+    const env = { PATH: "x", HKN_CLAUDE_OAUTH_TOKEN: TOKEN, hkn_claude_oauth_token: TOKEN };
+    expect(namesHolding(env, TOKEN, ["HKN_CLAUDE_OAUTH_TOKEN"], { platform: "linux" })).toEqual([
+      "hkn_claude_oauth_token",
+    ]);
+    expect(namesHolding(env, TOKEN, ["HKN_CLAUDE_OAUTH_TOKEN"], { platform: "win32" })).toEqual([]);
+    withScratch((scratch) => {
+      const folder = join(scratch, "runs");
+      const argv = paidArgs(binaryIn(scratch), "--scratch", folder);
+      // POSIX: the twin is refused, before anything exists.
+      expect(() => run({ argv, env: { ...quiet, hkn_claude_oauth_token: TOKEN }, platform: "linux" })).toThrow(
+        /hkn_claude_oauth_token also holds the token's value/,
+      );
+      expect(existsSync(folder)).toBe(false);
+      // Windows: the lower-case spelling is the token's own variable, and the run goes ahead.
+      expect(run({ argv, env: { PATH: "x", hkn_claude_oauth_token: TOKEN }, platform: "win32" }).paid).toBe(true);
+    });
+  });
+
+  // Review finding: a variable named after the token carried it in its name,
+  // and the refusal would have printed that name.
+  it("refuses a variable whose name holds the token, naming it with the token redacted", () => {
+    withScratch((scratch) => {
+      const argv = paidArgs(binaryIn(scratch), "--scratch", join(scratch, "runs"));
+      for (const platform of ["linux", "win32"]) {
+        const error = (() => {
+          try {
+            run({ argv, env: { ...quiet, [`SAVED_${TOKEN}`]: "1" }, platform });
+          } catch (caught) {
+            return caught;
+          }
+          return undefined;
+        })();
+        expect(error?.message).toMatch(/also holds the token's value/);
+        expect(error.message).toContain(`SAVED_${REDACTED}`);
+        expect(error.message.includes(TOKEN)).toBe(false);
+      }
+      expect(() =>
+        assertPaidEnvironment(
+          { [`SAVED_${TOKEN}`]: "1" },
+          { CLAUDE_CODE_OAUTH_TOKEN: TOKEN },
+          { scratch, flagsOn: true },
+        ),
+      ).toThrow(/the token may not be in the environment/);
+    });
+  });
+
+  // Review finding: on Windows the pty host runs a .cmd or .bat through
+  // cmd.exe, which would then hold the token. A paid run takes a native
+  // executable only; the dry run, which holds no credential, takes a wrapper.
+  it("refuses a .cmd or .bat binary for a paid run, before anything starts, and lets the dry run use one", () => {
+    withScratch((scratch) => {
+      const folder = join(scratch, "runs");
+      for (const name of ["claude.cmd", "claude.bat", "CLAUDE.CMD"]) {
+        const wrapper = binaryIn(scratch, name, "@echo off\r\n");
+        expect(() => run({ argv: paidArgs(wrapper, "--scratch", folder), env: quiet, platform: "win32" })).toThrow(
+          /wrapper, which the pty host runs through cmd\.exe/,
+        );
+        expect(existsSync(folder)).toBe(false);
+        const dry = run({
+          argv: ["--dry-run", "--claude", wrapper, "--claude-version", "9.9.9", "--scratch", folder],
+          env: { PATH: "x" },
+          platform: "win32",
+        });
+        expect(dry.paid).toBe(false);
+      }
+      // Without the extension, the header decides: a PE image or nothing.
+      const script = binaryIn(scratch, "claude-script", "#!/usr/bin/env node\n");
+      expect(() => run({ argv: paidArgs(script, "--scratch", folder), env: quiet, platform: "win32" })).toThrow(
+        /not a native Windows executable/,
+      );
+      expect(() => run({ argv: paidArgs(script, "--scratch", folder), env: quiet, platform: "linux" })).toThrow(
+        /is a script, so its interpreter/,
+      );
+      expect(run({ argv: paidArgs(binaryIn(scratch), "--scratch", folder), env: quiet, platform: "linux" }).paid).toBe(
+        true,
+      );
+      expect(existsSync(folder)).toBe(false);
     });
   });
 
@@ -684,10 +771,11 @@ describe("records the runner owns, redacted at their first write", () => {
 });
 
 describe("flag-fetch.mjs", () => {
-  it("names every set fetch-off variable, in any case, and ignores empty ones", () => {
-    expect(
-      flagFetchOffVariables({ PATH: "x", Do_Not_Track: "0", DISABLE_TELEMETRY: "", DISABLE_GROWTHBOOK: "1" }),
-    ).toEqual(["DISABLE_GROWTHBOOK", "Do_Not_Track"]);
+  it("names every set fetch-off variable as each platform reads names, and ignores empty ones", () => {
+    const env = { PATH: "x", Do_Not_Track: "0", DISABLE_TELEMETRY: "", DISABLE_GROWTHBOOK: "1" };
+    // Windows reads names in any case; on POSIX Do_Not_Track is not DO_NOT_TRACK.
+    expect(flagFetchOffVariables(env, { platform: "win32" })).toEqual(["DISABLE_GROWTHBOOK", "Do_Not_Track"]);
+    expect(flagFetchOffVariables(env, { platform: "linux" })).toEqual(["DISABLE_GROWTHBOOK"]);
   });
 
   it("records a flag-cache write only as indirect evidence, never as a confirmed fetch", () => {

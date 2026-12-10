@@ -17,10 +17,15 @@ export const FLAG_FETCH_OFF = [
   "DO_NOT_TRACK",
 ];
 
-/** Names (as spelled in `env`) of set variables that turn fetching off. Windows names match in any case. */
-export function flagFetchOffVariables(env) {
+/**
+ * Names (as spelled in `env`) of set variables that turn fetching off, matched
+ * as a child on `platform` reads them: in any case on Windows, exactly on
+ * POSIX, where `do_not_track` is a different variable from `DO_NOT_TRACK`.
+ */
+export function flagFetchOffVariables(env, { platform = process.platform } = {}) {
+  const fold = platform === "win32" ? (name) => name.toUpperCase() : (name) => name;
   return Object.entries(env)
-    .filter(([name, value]) => FLAG_FETCH_OFF.includes(name.toUpperCase()) && value !== undefined && value !== "")
+    .filter(([name, value]) => FLAG_FETCH_OFF.includes(fold(name)) && value !== undefined && value !== "")
     .map(([name]) => name)
     .sort();
 }
