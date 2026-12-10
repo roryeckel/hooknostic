@@ -44,8 +44,6 @@ const ROUTES = {
 if (!ROUTES) throw new Error(`unknown ${family} variant ${variant}`);
 
 const BINARY = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
-const VERSION = execFileSync(BINARY, ["--version"], { encoding: "utf8" }).trim().replace(/^opencode v/, "");
-if (!VERSION.startsWith(family === "v1" ? "1." : "2.")) throw new Error(`${BINARY} is ${VERSION}, not ${family}`);
 const NOTICE = `HKN-NOTICE-${randomBytes(4).toString("hex")}`;
 const MODEL_ID = "hooknostic-playback";
 const PASSWORD = "hooknostic-notice";
@@ -71,8 +69,13 @@ Object.assign(env, {
   XDG_DATA_HOME: join(root, "data"),
   XDG_CACHE_HOME: join(root, "cache"),
   XDG_STATE_HOME: join(root, "state"),
+  XDG_CONFIG_HOME: family === "v1" ? openCodePlaybackConfigHome(project) : join(root, "config"),
   OPENCODE_DISABLE_AUTOUPDATE: "1",
 });
+// In the session's environment: `--version` alone makes OpenCode's folders in
+// whatever homes it is given.
+const VERSION = execFileSync(BINARY, ["--version"], { encoding: "utf8", env }).trim().replace(/^opencode v/, "");
+if (!VERSION.startsWith(family === "v1" ? "1." : "2.")) throw new Error(`${BINARY} is ${VERSION}, not ${family}`);
 
 // Every config pins a top-level model at the loopback: a v2 config without one
 // silently falls back to OpenCode's hosted provider.

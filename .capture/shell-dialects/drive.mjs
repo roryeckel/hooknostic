@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
+const { describeTools, openCodePlaybackHomes, prepareOpenCodePluginDependency, runProcess, startModelPlayback, withoutOpenCodeHostConfig } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, withoutCredentials, writeOpencodeConfig } =
   await import("../../scripts/drive-capture-session.mjs");
@@ -59,7 +59,15 @@ if (configured && process.platform === "darwin") throw new Error("The host-confi
 if (configured && harness === "codex" && process.platform !== "linux") throw new Error("The Codex host-configuration comparison is established on Linux only");
 if (configured && harness === "copilot") throw new Error("The Copilot host-configuration comparison is not implemented; use the default capture");
 const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINARY : harness.startsWith("opencode") ? "opencode" : harness;
-const versionResult = await runProcess(versionCommand, ["--version"], { cwd: repo, env: withoutCredentials(), timeoutMs: 30000 });
+// OpenCode's probe runs without the host's OpenCode variables and in homes of
+// its own: `--version` alone makes OpenCode's folders in the homes it is given.
+const versionHome = harness.startsWith("opencode") ? mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-")) : undefined;
+const versionResult = await runProcess(versionCommand, ["--version"], {
+  cwd: repo,
+  env: versionHome ? { ...withoutOpenCodeHostConfig(withoutCredentials()), ...openCodePlaybackHomes(versionHome) } : withoutCredentials(),
+  timeoutMs: 30000,
+});
+if (versionHome) rmSync(versionHome, { recursive: true, force: true });
 if (versionResult.code !== 0) throw new Error("Version detection failed");
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (!version) throw new Error("No version in binary output");
@@ -193,7 +201,7 @@ async function session(label, script, configuration = {}) {
           models: { "hooknostic-playback": { name: "Playback", limit: { context: 128000, output: 4096 } } },
         } },
       }));
-      const env = { ...withoutCredentials(), PWD: scratch,
+      const env = { ...withoutOpenCodeHostConfig(withoutCredentials()), PWD: scratch,
         HKN_CAPTURE_DIR: join(root, "captured"), HKN_PROBE_EFFECT: "observe", HKN_PLAYBACK_KEY: "local-playback",
         XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data"),
         XDG_CACHE_HOME: join(root, "cache"), XDG_STATE_HOME: join(root, "state"),

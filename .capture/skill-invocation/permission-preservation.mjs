@@ -1,6 +1,6 @@
 // Credential-free native discovery controls for the generated v1 policy callback.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,16 +8,33 @@ import { join } from "node:path";
 import { deleteNames } from "../../scripts/environment-names.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { runProcess, startModelPlayback, prepareOpenCodePluginDependency, openCodePlaybackConfigHome } =
-  await import("../../packages/cli/test/harness-playback.ts");
+const {
+  runProcess,
+  startModelPlayback,
+  prepareOpenCodePluginDependency,
+  openCodePlaybackConfigHome,
+  openCodePlaybackHomes,
+  withoutOpenCodeHostConfig,
+} = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials, writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
 const { skillPermissionSource, opencodeProjectSkillPolicyValidation } =
   await import("../../packages/adapter-opencode/src/skill-policy.ts");
 const binary = process.env.HKN_SKILL_HARNESS_BINARY;
 if (!binary) throw new Error("Set HKN_SKILL_HARNESS_BINARY to the reference v1 executable");
+// In homes of its own and without the host's OpenCode variables: `--version`
+// alone makes OpenCode's folders in whatever homes it is given.
+const versionHome = mkdtempSync(join(tmpdir(), "hkn-skill-preservation-version-"));
 const versionResult = await runProcess(binary, ["--version"], {
-  cwd: process.cwd(), env: withoutCredentials(), timeoutMs: 30000,
+  cwd: process.cwd(),
+  env: {
+    ...withoutOpenCodeHostConfig(withoutCredentials()),
+    HOME: versionHome,
+    USERPROFILE: versionHome,
+    ...openCodePlaybackHomes(versionHome),
+  },
+  timeoutMs: 30000,
 });
+rmSync(versionHome, { recursive: true, force: true });
 const version = versionResult.stdout.trim();
 if (versionResult.code !== 0 || version !== opencodeProjectSkillPolicyValidation.version)
   throw new Error("Reference binary mismatch");
@@ -49,10 +66,10 @@ for (const input of inputs) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: PRESERVE_DESCRIPTION_${name} capture control.\n---\nPRESERVE_BODY_${name}\n`);
     }
-    const env = { ...withoutCredentials(), HOME: root, USERPROFILE: root, PWD: project,
+    const env = { ...withoutOpenCodeHostConfig(withoutCredentials()), HOME: root, USERPROFILE: root, PWD: project,
       XDG_CONFIG_HOME: openCodePlaybackConfigHome(project), XDG_DATA_HOME: join(root, "data"),
       XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
-    deleteNames(env, ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_BINARY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"]);
+    deleteNames(env, ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"]);
     const git = await runProcess("git", ["init"], { cwd: project, env, timeoutMs: 30000 });
     if (git.code !== 0) throw new Error("Could not initialize isolated project");
     await prepareOpenCodePluginDependency(project, version);

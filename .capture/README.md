@@ -35,10 +35,15 @@ its own working folder, then passes absolute paths to anything that runs
 somewhere else. A relative path read in the scratch folder, or by a child in
 the checkout, would name a different folder.
 
-A runner that starts OpenCode also points its data, state and cache homes into
-the scratch folder, not just its config home (`openCodePlaybackHomes()` in
-`packages/cli/test/harness-playback.ts`), because OpenCode otherwise keeps each
-session in the store of the user running it.
+A runner that starts OpenCode, a version probe included, also points its data,
+state and cache homes into the scratch folder, not just its config home
+(`openCodePlaybackHomes()` in `packages/cli/test/harness-playback.ts`), because
+OpenCode otherwise keeps each session in the store of the user running it. It
+starts OpenCode without the host's `OPENCODE*` variables
+(`withoutOpenCodeHostConfig()`, or `^OPENCODE` in its own strip through
+`scripts/environment-names.mjs`, below), then sets only the ones it means to.
+`scripts/opencode-capture-runners.test.mjs` runs the runners that need no paid
+model that way, as an OpenCode host would start them.
 
 The folder matters on Windows. There, `cross-spawn` looks a command up in the
 working folder before `PATH`, and it ignores

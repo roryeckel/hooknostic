@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Native project/package skill policy probes. Model replies are scripted on loopback.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,8 +9,15 @@ import { fileURLToPath } from "node:url";
 import { deleteNames } from "../../scripts/environment-names.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { describeTools, runProcess, startModelPlayback, prepareOpenCodePluginDependency, openCodePlaybackConfigHome } =
-  await import("../../packages/cli/test/harness-playback.ts");
+const {
+  describeTools,
+  runProcess,
+  startModelPlayback,
+  prepareOpenCodePluginDependency,
+  openCodePlaybackConfigHome,
+  openCodePlaybackHomes,
+  withoutOpenCodeHostConfig,
+} = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials, writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const harness = process.argv[2];
@@ -29,11 +36,20 @@ if (discoveryDirectory !== undefined && (packaged || !/^\.[a-z]+\/skills?$/.test
   throw new Error("Discovery-root probes require a native project-relative skill directory and no package flag");
 const selectedCase = process.argv.find(argument => argument.startsWith("--case="))?.slice(7);
 const versionHome = mkdtempSync(join(tmpdir(), "hkn-skill-version-"));
+// Every home in a folder of its own, and none of the host's OpenCode variables:
+// OpenCode's `--version` alone makes its folders in whatever homes it is given.
 const versionResult = await runProcess(executable, ["--version"], {
   cwd: repo,
-  env: { ...withoutCredentials(), HOME: versionHome, USERPROFILE: versionHome, XDG_DATA_HOME: versionHome, XDG_STATE_HOME: versionHome, CODEX_HOME: versionHome },
+  env: {
+    ...withoutOpenCodeHostConfig(withoutCredentials()),
+    HOME: versionHome,
+    USERPROFILE: versionHome,
+    ...openCodePlaybackHomes(versionHome),
+    CODEX_HOME: versionHome,
+  },
   timeoutMs: 120000,
 });
+rmSync(versionHome, { recursive: true, force: true });
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (versionResult.code !== 0 || !version) throw new Error(`Could not identify harness version: ${versionResult.stderr} ${versionResult.stdout}`);
 const out = join(repo, ".capture/skill-invocation/captured", `${harness}-${version}${policyProbe ? "-policy" : ""}${packaged ? "-package" : ""}${discoveryDirectory === undefined ? "" : `-discovery-${discoveryDirectory.replaceAll("/", "-")}`}-${Date.now()}`);
@@ -75,7 +91,7 @@ async function session(label, gated, prompt, action) {
     }
   }
   const env = {
-    ...withoutCredentials(),
+    ...withoutOpenCodeHostConfig(withoutCredentials()),
     HOME: root,
     USERPROFILE: root,
     PWD: project,
@@ -96,9 +112,6 @@ async function session(label, gated, prompt, action) {
   ])
     mkdirSync(env[key], { recursive: true });
   deleteNames(env, [
-    "OPENCODE_CONFIG",
-    "OPENCODE_CONFIG_CONTENT",
-    "OPENCODE_CONFIG_DIR",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
     "ANTHROPIC_BASE_URL",

@@ -122,7 +122,12 @@ if (harness === "opencode-v1") {
         },
       }),
     );
-    const env = { ...withoutCredentials(), ...isolated, XDG_CONFIG_HOME: join(root, "config"), HKN_PLAYBACK_KEY: "local" };
+    const env = {
+      ...withoutOpenCodeHostConfig(withoutCredentials()),
+      ...isolated,
+      XDG_CONFIG_HOME: join(root, "config"),
+      HKN_PLAYBACK_KEY: "local",
+    };
     const code = await new Promise((resolvePromise, rejectPromise) => {
       const child = spawn(executable, ["run", "--standalone", "--auto", "--format", "json", "Load the where skill."], {
         cwd: project,

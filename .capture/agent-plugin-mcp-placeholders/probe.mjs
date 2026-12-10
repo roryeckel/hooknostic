@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
+import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 // reproducer's build with HN203. The captured build, 2.1.278, is inside it.
 import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
 import { answer } from "./mcp-answer.mjs";
+
+register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
+const { openCodePlaybackHomes, withoutOpenCodeHostConfig } = await import("../../packages/cli/test/harness-playback.ts");
 
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(captureRoot, "../..");
@@ -97,8 +100,8 @@ function checked(command, args, options = {}) {
   return result;
 }
 
-function version(command) {
-  return checked(command, ["--version"], { env: captureEnvironment() }).stdout.trim();
+function version(command, env = captureEnvironment()) {
+  return checked(command, ["--version"], { env }).stdout.trim();
 }
 
 function asyncRun(command, args, options) {
@@ -406,21 +409,21 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
       2,
     )}\n`,
   );
-  checked("opencode", ["mcp", "list"], {
-    cwd: project,
-    env: {
-      ...captureEnvironment(),
-      HOME: home,
-      PWD: project,
-      USERPROFILE: home,
-      XDG_CONFIG_HOME: xdgConfig,
-      XDG_CACHE_HOME: xdgCache,
-    },
-    timeout: 90_000,
-  });
+  // Every OpenCode home in the project, the probe's too: `--version` alone makes
+  // OpenCode's folders in whatever homes it is given.
+  const env = {
+    ...withoutOpenCodeHostConfig(captureEnvironment()),
+    HOME: home,
+    PWD: project,
+    USERPROFILE: home,
+    ...openCodePlaybackHomes(project),
+    XDG_CONFIG_HOME: xdgConfig,
+    XDG_CACHE_HOME: xdgCache,
+  };
+  checked("opencode", ["mcp", "list"], { cwd: project, env, timeout: 90_000 });
   results.push({
     harness: "opencode-projected",
-    version: version("opencode"),
+    version: version("opencode", env),
     child: readChildRecord(),
     remote: summarizeRequests(requests),
   });

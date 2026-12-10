@@ -10,9 +10,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
+const { openCodePlaybackHomes, withoutOpenCodeHostConfig } = await import("../../packages/cli/test/harness-playback.ts");
 
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(captureRoot, "../..");
@@ -91,8 +95,8 @@ function checked(command, args, options = {}) {
   return result;
 }
 
-function version(command) {
-  return checked(command, ["--version"], { env: captureEnvironment() }).stdout.trim();
+function version(command, env = captureEnvironment()) {
+  return checked(command, ["--version"], { env }).stdout.trim();
 }
 
 function buildVariants() {
@@ -158,7 +162,15 @@ function captureClaude(results, scratch) {
 }
 
 function captureOpenCode(results, scratch) {
-  const harnessVersion = version("opencode");
+  // In homes of its own: `--version` alone makes OpenCode's folders in whatever
+  // homes it is given.
+  const versionHome = join(scratch, "opencode-version");
+  const harnessVersion = version("opencode", {
+    ...withoutOpenCodeHostConfig(captureEnvironment()),
+    HOME: versionHome,
+    USERPROFILE: versionHome,
+    ...openCodePlaybackHomes(versionHome),
+  });
   for (const variant of variants) {
     const project = join(scratch, `opencode-${variant}`);
     const xdgConfig = join(project, "xdg-config");
@@ -173,9 +185,12 @@ function captureOpenCode(results, scratch) {
     const observed = runRecorded(() => {
       checked("opencode", ["mcp", "list"], {
         cwd: project,
+        // Data and state homes in the project too, or OpenCode keeps them in the
+        // real home of the user running the probe.
         env: {
-          ...captureEnvironment(),
+          ...withoutOpenCodeHostConfig(captureEnvironment()),
           SYNTHETIC_MARKER: marker,
+          ...openCodePlaybackHomes(project),
           XDG_CONFIG_HOME: xdgConfig,
           XDG_CACHE_HOME: xdgCache,
         },

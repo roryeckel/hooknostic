@@ -442,6 +442,16 @@ variables from the spawned process and supplies only a dummy credential where
 the harness requires a non-empty value. Model requests are served on
 `127.0.0.1` and never forwarded.
 
+The capture runners under `.capture/` that start OpenCode against the loopback
+model have their own check, run the same way for an OpenCode lane. With
+`HKN_OPENCODE_BINARY` naming the native binary of the build under test (and,
+for `opencode-v1`, that build first on `PATH`),
+`pnpm exec vitest run scripts/opencode-capture-runners.test.mjs` runs each one
+as an OpenCode host would start it. The host passes an `OPENCODE_CONFIG` that
+OpenCode v1 rejects, and points `HOME`, `USERPROFILE` and every XDG home at a
+sentinel folder. A case fails if the runner fails, or if OpenCode reports that
+configuration or makes a folder in the sentinel.
+
 OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise
 download from GitHub into each run's fresh cache. The `tools` drive instead
 places a pinned ripgrep, checked against its SHA-256, in the harness's cache,
