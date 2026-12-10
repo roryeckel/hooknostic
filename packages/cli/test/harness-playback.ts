@@ -23,7 +23,7 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { withoutNames } from "../../../scripts/environment-names.mjs";
+import { deleteNames, withoutNames } from "../../../scripts/environment-names.mjs";
 
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
@@ -722,6 +722,17 @@ export function withoutCredentials(
 }
 
 /**
+ * `base` with `own` set over it: every spelling of an `own` name that a child
+ * reads as that name is removed first (deleteNames, scripts/environment-names.mjs),
+ * so an inherited `LocalAppData` or `Home` on Windows cannot stand beside the
+ * drive's value and leave the child to pick one.
+ */
+export function withOwnSettings(base: NodeJS.ProcessEnv, ...own: NodeJS.ProcessEnv[]): NodeJS.ProcessEnv {
+  const settings = Object.assign({}, ...own) as NodeJS.ProcessEnv;
+  return { ...(deleteNames({ ...base }, Object.keys(settings)) as NodeJS.ProcessEnv), ...settings };
+}
+
+/**
  * Runs `probe` while this process's own environment lacks every name
  * {@link withoutCredentials} strips, then restores it. For a harness process the
  * suite starts through product code that inherits `process.env` rather than
@@ -765,25 +776,31 @@ export function scratchHomeEnv(home: string): NodeJS.ProcessEnv {
 }
 
 /**
- * Copilot's Windows cache directory, under a scratch account home `home`:
- * 1.0.123 writes its search-index runtime and experiment cache under
+ * Copilot's Windows application-data directories, under a scratch account home
+ * `home`: 1.0.123 writes its search-index runtime and experiment cache under
  * %LOCALAPPDATA%\copilot whatever COPILOT_HOME says (.capture/copilot/README.md,
- * "Shared caches"). Elsewhere the scratch home already holds its caches.
+ * "Shared caches"). APPDATA moves with it, as Windows CI's lane wrapper moves
+ * both (scripts/without-network.ps1), so no per-user directory of the account
+ * reaches the drive. Elsewhere the scratch home already holds its caches.
  */
 export function copilotCacheEnv(home: string): NodeJS.ProcessEnv {
   if (process.platform !== "win32") return {};
   const localAppData = join(home, "AppData", "Local");
+  const appData = join(home, "AppData", "Roaming");
   mkdirSync(localAppData, { recursive: true });
-  return { LOCALAPPDATA: localAppData };
+  mkdirSync(appData, { recursive: true });
+  return { LOCALAPPDATA: localAppData, APPDATA: appData };
 }
 
 /**
  * The environment of every Copilot process a drive starts, the playback lane's
  * and the drift driver's alike: `base` (the stripped inheritance by default;
- * the drift driver passes its driveEnvironment()), a scratch account home
- * beside the drive's COPILOT_HOME with Copilot's Windows caches in it
- * (copilotCacheEnv), then BYOK chat completions against `baseUrl`, so no
- * GitHub login or provider key is involved.
+ * the drift driver passes its driveEnvironment()) without any inherited XDG_*
+ * directory, which would name the account's, then a scratch account home
+ * beside the drive's COPILOT_HOME with Copilot's Windows application data in
+ * it (copilotCacheEnv), then BYOK chat completions against `baseUrl`, so no
+ * GitHub login or provider key is involved. Every name set here replaces each
+ * inherited spelling of it (withOwnSettings).
  */
 export function copilotPlaybackEnv(options: {
   baseUrl: string;
@@ -796,11 +813,11 @@ export function copilotPlaybackEnv(options: {
   extra?: NodeJS.ProcessEnv;
 }): NodeJS.ProcessEnv {
   const model = options.model ?? "hooknostic-playback";
-  return {
-    ...(options.base ?? withoutCredentials()),
-    ...scratchHomeEnv(options.accountHome),
-    ...copilotCacheEnv(options.accountHome),
-    ...{
+  return withOwnSettings(
+    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/]) as NodeJS.ProcessEnv,
+    scratchHomeEnv(options.accountHome),
+    copilotCacheEnv(options.accountHome),
+    {
       COPILOT_HOME: options.home,
       COPILOT_PROVIDER_BASE_URL: `${options.baseUrl.replace(/\/$/, "")}/v1`,
       COPILOT_PROVIDER_TYPE: "openai",
@@ -817,8 +834,8 @@ export function copilotPlaybackEnv(options: {
       COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
     },
-    ...options.extra,
-  };
+    options.extra ?? {},
+  );
 }
 
 /**
@@ -837,12 +854,12 @@ export function codexPlaybackEnv(
   extra: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
   mkdirSync(options.codexHome, { recursive: true });
-  return {
-    ...(options.base ?? withoutCredentials()),
-    ...scratchHomeEnv(options.home),
-    CODEX_HOME: options.codexHome,
-    ...extra,
-  };
+  return withOwnSettings(
+    options.base ?? withoutCredentials(),
+    scratchHomeEnv(options.home),
+    { CODEX_HOME: options.codexHome },
+    extra,
+  );
 }
 
 /**
@@ -1030,30 +1047,27 @@ export function openCodeV1HomeEnv(projectDir: string, home: string): NodeJS.Proc
  * The environment of every OpenCode v1 process the lane starts in
  * `projectDir`: the stripped inheritance (every OPENCODE* and OPENCHAMBER_*
  * name, in every spelling a child reads), the network-quiet settings, then the
- * drive's own directories (openCodeV1HomeEnv).
+ * drive's own directories (openCodeV1HomeEnv), each replacing every inherited
+ * spelling of its name (withOwnSettings).
  */
 export function openCodeV1PlaybackEnv(
   projectDir: string,
   home: string,
   extra: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
-  return {
-    ...withoutCredentials(),
-    ...playbackQuiet.opencodeV1Env,
-    ...openCodeV1HomeEnv(projectDir, home),
-    ...extra,
-  };
+  return withOwnSettings(withoutCredentials(), playbackQuiet.opencodeV1Env, openCodeV1HomeEnv(projectDir, home), extra);
 }
 
 /**
  * The environment of every OpenCode v2 process a drive starts: the stripped
  * inheritance (every OPENCODE* name, in every spelling a child reads), the
  * drive's own settings, then the ones that keep OpenCode off the network apart
- * from the model (.capture/network-egress). A drive adds settings of its own
+ * from the model (.capture/network-egress), each replacing every inherited
+ * spelling of its name (withOwnSettings). A drive adds settings of its own
  * after this, such as a host OPENCODE_CONFIG_CONTENT layer.
  */
 export function openCodeV2PlaybackEnv(own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...withoutCredentials(), ...own, ...playbackQuiet.opencodeV2Env };
+  return withOwnSettings(withoutCredentials(), own, playbackQuiet.opencodeV2Env);
 }
 
 /**

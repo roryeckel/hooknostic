@@ -62,6 +62,7 @@ const {
   prepareOpenCodePluginDependency,
   startModelPlayback,
   runProcess,
+  withOwnSettings,
   withoutCredentials: playbackWithoutCredentials,
   writeCodexAccountSkillRules,
   writePiProviderExtension,
@@ -454,8 +455,9 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
     {
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      // PWD, a scratch home, and XDG directories of its own (openCodeV1HomeEnv).
-      env: { ...driveEnvironment(), ...openCodeV1HomeEnv(scratch, driveHome("opencode")) },
+      // PWD, a scratch home, and XDG directories of its own (openCodeV1HomeEnv),
+      // each replacing every inherited spelling of its name.
+      env: withOwnSettings(driveEnvironment(), openCodeV1HomeEnv(scratch, driveHome("opencode"))),
     },
   );
 }
@@ -469,9 +471,9 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
     // The playback lane's own Copilot environment over this drive's: a scratch
-    // home with Copilot's Windows caches in it, and BYOK chat completions
-    // against the loopback or proxy, so no GitHub login is involved
-    // (copilotPlaybackEnv).
+    // home with Copilot's Windows application data in it, no inherited XDG_*
+    // directory, and BYOK chat completions against the loopback or proxy, so
+    // no GitHub login is involved (copilotPlaybackEnv).
     env: copilotPlaybackEnv({
       base: driveEnvironment(),
       baseUrl: model.baseUrl,

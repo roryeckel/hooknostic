@@ -1697,8 +1697,14 @@ describe("harness process environment", () => {
         COPILOT_MODEL: "hooknostic-playback",
         HOME: home("copilot"),
         USERPROFILE: home("copilot"),
-        // Copilot's Windows caches, which COPILOT_HOME does not move.
-        ...(process.platform === "win32" ? { LOCALAPPDATA: join(home("copilot"), "AppData", "Local") } : {}),
+        // Copilot's Windows caches, which COPILOT_HOME does not move, and the
+        // roaming application data beside them.
+        ...(process.platform === "win32"
+          ? {
+              LOCALAPPDATA: join(home("copilot"), "AppData", "Local"),
+              APPDATA: join(home("copilot"), "AppData", "Roaming"),
+            }
+          : {}),
       },
     ],
     [
@@ -2077,6 +2083,46 @@ describe("harness process environment", () => {
       CODEX_HOME: "codex-home",
       HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
     });
+  });
+
+  it("keeps a Copilot drive out of the account's home, XDG and application-data directories", async () => {
+    // The account's directories as a host may spell them. On Windows a child
+    // reads each spelling as the canonical name, so each must go before the
+    // drive sets its own.
+    const account = home("account");
+    const base: NodeJS.ProcessEnv = {
+      PATH: process.env["PATH"],
+      SystemRoot: process.env["SystemRoot"],
+      Home: account,
+      UserProfile: account,
+      LocalAppData: join(account, "AppData", "Local"),
+      AppData: join(account, "AppData", "Roaming"),
+      Xdg_Config_Home: join(account, ".config"),
+      XDG_CONFIG_HOME: join(account, ".config"),
+      XDG_DATA_HOME: join(account, ".local", "share"),
+      XDG_CACHE_HOME: join(account, ".cache"),
+      XDG_STATE_HOME: join(account, ".local", "state"),
+    };
+    const accountHome = home("copilot-account");
+    const env = copilotPlaybackEnv({ baseUrl: "http://127.0.0.1:9", home: "copilot-home", accountHome, base });
+    const spellings = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name);
+    for (const name of ["HOME", "USERPROFILE", ...(process.platform === "win32" ? ["LOCALAPPDATA", "APPDATA"] : [])]) {
+      // One variable per name, the drive's: no inherited spelling beside it.
+      expect(process.platform === "win32" ? spellings(name) : [name], name).toEqual([name]);
+      expect(env[name]?.startsWith(accountHome), name).toBe(true);
+    }
+    for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
+      expect(env[name], name).toBeUndefined();
+    }
+    // And what the spawned process receives: nothing under the account's home.
+    const child = await runProcess(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], {
+      cwd: process.cwd(),
+      env,
+    });
+    const read = readAsChild(JSON.parse(child.stdout) as Record<string, string>);
+    for (const name of ["HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+      expect(read(name)?.startsWith(account) ?? false, name).toBe(false);
+    }
   });
 });
 

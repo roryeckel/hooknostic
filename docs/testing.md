@@ -408,8 +408,9 @@ Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The his
 [OpenCode families](opencode-families.md) for its independently verified
 capabilities and limits. Every harness process the lane, `drive-capture-session.mjs`
 and the loopback capture probes start begins from `withoutCredentials()` in
-`packages/cli/test/harness-playback.ts`. That drops, case-insensitively, any
-inherited variable that could run a command, redirect the model or its
+`packages/cli/test/harness-playback.ts`. That drops, in every spelling a child
+reads (any case on Windows, the exact name elsewhere;
+`scripts/environment-names.mjs`), any inherited variable that could run a command, redirect the model or its
 endpoint, or carry a credential: every `COPILOT_*`, `ANTHROPIC_*`, `CLAUDE*`,
 `OPENAI_*`, `OPENCODE*`, `OPENCHAMBER_*` and `PI_*` name, Codex's
 `CODEX_SQLITE_HOME` (its state databases, ahead of `CODEX_HOME`), and any name
@@ -431,7 +432,10 @@ profile's `~/.agents/skills`, which Codex finds through the operating system
 whatever `HOME` says. It finds them by Codex's own walk, and stops if one of
 them is the same `SKILL.md` as a skill of the project.
 Copilot drives on Windows point `LOCALAPPDATA`, where Copilot keeps caches
-whatever `COPILOT_HOME` says, into the scratch home. OpenCode v1 drives, `serve`
+whatever `COPILOT_HOME` says, and `APPDATA` beside it into the scratch home, as
+Windows CI's lane wrapper does, and no Copilot drive inherits an `XDG_*`
+directory. Every drive's own setting replaces each inherited spelling of its
+name (`withOwnSettings`). OpenCode v1 drives, `serve`
 included, keep their XDG data, cache and state directories under the scratch
 home. The lane tests "reads and writes nothing in the account's home" pin this
 by simulating such an account, application data and an inherited
@@ -442,7 +446,7 @@ which `hooknostic doctor` shares and which inherits the test process's
 environment, so the pin hides the same settings from that process while it
 runs (`withInheritedHarnessSettingsHidden`). The Claude pty drives' second
 filter, for an enclosing session's markers, keeps `CLAUDE_CODE_GIT_BASH_PATH`
-case-insensitively too. Standalone `.capture/` probes outside the lane and the
+in any spelling on Windows too. Standalone `.capture/` probes outside the lane and the
 drift driver run by hand, and their own `--version` calls may still inherit
 the shell's environment; they are exempt. Model requests are served on
 `127.0.0.1` and never forwarded.
