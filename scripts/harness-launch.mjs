@@ -19,7 +19,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
-import { registeredStandIn } from "./stand-in-run.mjs";
+import { liveStandInRun, registeredStandIn } from "./stand-in-run.mjs";
 
 /**
  * A stand-in is a file the live run registered (scripts/stand-in-run.mjs), by
@@ -145,9 +145,11 @@ export function checkHarnessLaunch(
   if (standIn !== undefined) return standIn;
   const granted = valueOf(self, REAL_HARNESS_GRANT, platform) === harness;
   if (granted && laneSelects(harness, self, platform)) return file;
+  const { problem } = liveStandInRun(self, { platform });
   throw new Error(
     `Refusing to start ${file} for ${harness} under the test runner: it is not a stand-in ` +
       "registered in the live run (scripts/harness-stand-ins.mjs, scripts/stand-in-run.mjs)" +
+      (problem === undefined ? "" : ` (no live run: ${problem})`) +
       (granted
         ? `, and HOOKNOSTIC_PLAYBACK does not select the ${harness} lane, though the case granted it.`
         : `, and no case granted the real ${harness} (${REAL_HARNESS_GRANT}, grantRealHarness).`),

@@ -18,11 +18,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { checkHarnessLaunch, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
-import { registerStandIn, startStandInRun } from "./stand-in-run.mjs";
+import { processStartTime, registerStandIn, startStandInRun } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-registry-")));
@@ -228,4 +228,61 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       await ended(live);
     }
   }, 60_000);
+
+  it("asks again for a pid whose process has ended, never answering from an earlier process", async () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const started = processStartTime(child.pid);
+    expect(started, "the live child's start time").toBeTypeOf("string");
+    child.kill();
+    await ended(child);
+    // The pid holds no process now (or, recycled, another one): not the answer above.
+    expect(processStartTime(child.pid)).not.toBe(started);
+  }, 60_000);
+
+  it("registers stand-ins whatever another platform's probe answered earlier in this process", () => {
+    const other = process.platform === "win32" ? "linux" : "win32";
+    // Another platform's rules first: on this host that probe cannot run.
+    processStartTime(process.pid, other);
+    const env = {};
+    const run = startStandInRun(env, { base: root });
+    const folder = join(run, "bin");
+    mkdirSync(folder);
+    const file = join(folder, cmd("codex"));
+    writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(() => registerStandIn(file, env)).not.toThrow();
+    // And in the other order.
+    processStartTime(process.pid, other);
+    expect(() => registerStandIn(file, env)).not.toThrow();
+  });
+
+  it("reports a host whose process start times cannot be read once, at the start, and refuses every launch with the reason", () => {
+    const written = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    let env;
+    try {
+      env = {};
+      startStandInRun(env, {
+        base: root,
+        probe: () => ({ unavailable: "no Windows PowerShell at C:\\nowhere\\powershell.exe" }),
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const said = written.filter((line) => /cannot be read/.test(line));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/no Windows PowerShell at C:\\nowhere/);
+    const folder = join(env.HKN_STAND_IN_RUN, "bin");
+    mkdirSync(folder);
+    const file = join(folder, cmd("codex"));
+    writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    // Neither registered, nor started, with the reason.
+    expect(() => registerStandIn(file, env)).toThrow(/no Windows PowerShell at C:\\nowhere/);
+    writeFileSync(join(env.HKN_STAND_IN_RUN, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
+    expect(() => checkHarnessLaunch("codex", file, { cwd: root, self: { VITEST: "true", ...env } })).toThrow(
+      /no Windows PowerShell at C:\\nowhere/,
+    );
+  });
 });

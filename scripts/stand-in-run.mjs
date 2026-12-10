@@ -8,8 +8,10 @@
 // test runner only for a registered file of a live run.
 //
 // The run is its process instance: the pid and the start time the OS reports
-// for it (processStartTime), recorded together. A process that now holds a
-// recycled pid has another start time, so it is not the run.
+// for it (probeStartTime), recorded together, and asked again at every check:
+// a process that now holds a recycled pid has another start time, so it is
+// not the run. A host that cannot tell start times is reported when the run
+// starts, and every stand-in launch is then refused with the reason.
 //
 // A messy environment refuses rather than accepts: a stale HKN_STAND_IN_RUN from
 // the developer's shell is replaced when the run starts; a child given no run,
@@ -22,7 +24,7 @@
 // check; removing such folders is the developer's to do (docs/testing.md).
 //
 // Plain JavaScript with no side effects on import.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -52,83 +54,129 @@ const valueOf = (env, name, platform) =>
 
 const PREFIX = "hooknostic-stand-in-run-";
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-};
-
-/** Start times already asked for, by pid: a process here outlives no pid it asked about. */
-const startTimes = new Map();
+const powershell = () =>
+  // By its own path: a test may give this process a PATH of stand-ins only.
+  join(
+    process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+/** What `ps -o lstart=` prints under LC_ALL=C, e.g. "Thu Dec 10 09:04:05 2026". */
+const LSTART = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/;
+const firstLine = (error) => String(error?.message ?? error).split(/\r?\n/)[0];
 
 /**
- * The start time the OS reports for process `pid`, as an opaque string, or
- * undefined if there is no such process. Windows: the process's StartTime from
- * System.Diagnostics.Process, in UTC ticks, through one PowerShell call (a few
- * hundred milliseconds). Linux: the start field of /proc/<pid>/stat (a file
- * read). Other POSIX: `ps -o lstart=` (one short process). Each process asks
- * once per pid.
+ * Asks the OS when process `pid` started, under `platform`'s method, with no
+ * cache: a pid can be recycled between two asks. Answers `{ started }` (an
+ * opaque string), `{ gone: true }` (no process holds the pid), or
+ * `{ unavailable }` (the method could not tell, and what was tried), which is
+ * never taken as live or as dead.
+ *
+ * - Windows: System.Diagnostics.Process.StartTime in UTC ticks, through
+ *   Windows PowerShell at its absolute path under SystemRoot: one process, a
+ *   few hundred milliseconds.
+ * - Linux (any host with /proc/self/stat): the start field of
+ *   /proc/<pid>/stat, a file read.
+ * - Other POSIX: `/bin/ps -o lstart= -p <pid>` under LC_ALL=C, one short
+ *   process.
  */
-export function processStartTime(pid, platform = process.platform) {
-  if (!Number.isInteger(pid) || pid <= 0) return undefined;
-  if (startTimes.has(pid)) return startTimes.get(pid);
-  let started;
-  try {
-    if (platform === "win32") {
-      started = execFileSync(
-        // By its own path: a test may give this process a PATH of stand-ins only.
-        join(
-          process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows",
-          "System32",
-          "WindowsPowerShell",
-          "v1.0",
-          "powershell.exe",
-        ),
+export function probeStartTime(pid, platform = process.platform) {
+  if (!Number.isInteger(pid) || pid <= 0) return { gone: true };
+  if (platform === "win32") {
+    const shell = powershell();
+    if (!existsSync(shell)) return { unavailable: `no Windows PowerShell at ${shell}` };
+    let out;
+    try {
+      out = execFileSync(
+        shell,
         [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks`,
+          `try { [System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks } ` +
+            "catch [System.ArgumentException] { 'gone' } catch [System.InvalidOperationException] { 'gone' }",
         ],
-        { encoding: "utf8", windowsHide: true, timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] },
+        { encoding: "utf8", windowsHide: true, timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] },
       ).trim();
-    } else if (existsSync(`/proc/${pid}/stat`)) {
-      // Field 22, after the parenthesised command name, which may hold spaces.
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      started = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    } else {
-      started = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-        encoding: "utf8",
-        env: { ...process.env, LC_ALL: "C" },
-        timeout: 20_000,
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
+    } catch (error) {
+      return { unavailable: `${shell} could not read the start time of process ${pid} (${firstLine(error)})` };
     }
-  } catch {
-    started = undefined;
+    if (out === "gone") return { gone: true };
+    if (/^\d+$/.test(out)) return { started: out };
+    return { unavailable: `${shell} answered ${JSON.stringify(out)} for the start time of process ${pid}` };
   }
-  if (started === "") started = undefined;
-  startTimes.set(pid, started);
-  return started;
+  if (existsSync("/proc/self/stat")) {
+    let stat;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return { gone: true };
+      return { unavailable: `/proc/${pid}/stat is unreadable (${error.code ?? firstLine(error)})` };
+    }
+    // Field 22, after the parenthesised command name, which may hold spaces.
+    const field = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    if (/^\d+$/.test(field ?? "")) return { started: field };
+    return { unavailable: `/proc/${pid}/stat has no start-time field` };
+  }
+  if (!existsSync("/bin/ps")) return { unavailable: "no /proc/self/stat, and no /bin/ps" };
+  const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C" },
+    timeout: 20_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error) return { unavailable: `no /proc/self/stat, and /bin/ps failed (${firstLine(result.error)})` };
+  const out = (result.stdout ?? "").trim();
+  // ps -p of a pid no process holds prints nothing and exits 1.
+  if (out === "" && result.status === 1) return { gone: true };
+  if (LSTART.test(out)) return { started: out };
+  return {
+    unavailable: `no /proc/self/stat, and /bin/ps -o lstart= answered ${JSON.stringify(out)} (exit ${result.status})`,
+  };
 }
+
+/** The start time of process `pid` (probeStartTime), or undefined when gone or unknown. */
+export function processStartTime(pid, platform = process.platform) {
+  return probeStartTime(pid, platform).started;
+}
+
+/**
+ * This process's own start time, on this host: the one answer that cannot
+ * change, so the only one kept.
+ */
+let own;
+const ownStartTime = () => (own ??= probeStartTime(process.pid, process.platform));
 
 /**
  * Starts a run in `env` (vitest.config.ts passes process.env): removes every
  * inherited spelling of STAND_IN_RUN; creates a fresh folder in `base` with an
  * empty registry and this process's pid and start time; names it in `env`;
  * and removes that folder, and only it, when this process exits. Returns it.
+ *
+ * The start time comes from this host's probe, whatever `platform` (which
+ * sets only the rules for variable names). If the host cannot tell, the run
+ * says so once, here, on stderr, with what was tried, and records the reason:
+ * every stand-in of the run is then refused with it. `probe` replaces the
+ * host's probe for this process, for a test.
  */
-export function startStandInRun(env = process.env, { base = tmpdir(), platform = process.platform } = {}) {
+export function startStandInRun(env = process.env, { base = tmpdir(), platform = process.platform, probe } = {}) {
   for (const name of Object.keys(env)) if (sameName(name, STAND_IN_RUN, platform)) delete env[name];
   const folder = realpathSync.native(mkdtempSync(join(base, PREFIX)));
   writeFileSync(join(folder, REGISTRY), "");
-  writeFileSync(
-    join(folder, OWNER),
-    JSON.stringify({ pid: process.pid, started: processStartTime(process.pid, platform) }),
-  );
+  const self = probe ? probe(process.pid) : ownStartTime();
+  const owner =
+    self.started !== undefined
+      ? { pid: process.pid, started: self.started }
+      : { pid: process.pid, unavailable: self.unavailable ?? "the probe found no such process" };
+  writeFileSync(join(folder, OWNER), JSON.stringify(owner));
+  if (owner.unavailable !== undefined) {
+    process.stderr.write(
+      `hooknostic: process start times cannot be read on this host: ${owner.unavailable}. ` +
+        `Every stand-in launch in this run (${folder}) will be refused.\n`,
+    );
+  }
   env[STAND_IN_RUN] = folder;
   process.on("exit", () => {
     try {
@@ -141,23 +189,42 @@ export function startStandInRun(env = process.env, { base = tmpdir(), platform =
 }
 
 /**
- * The live run `env` names, by real location, or undefined: none named, its
- * folder, registry or owner record missing, or its recorded process instance
- * (pid and start time) gone.
+ * The live run `env` names, as `{ folder }` by real location, or `{ problem }`
+ * saying why there is none: none named; its folder, registry or owner record
+ * missing; its host unable to tell process start times; or its recorded
+ * process instance (pid and start time) gone, or not shown to be there.
  */
-export function standInRun(env = process.env, { platform = process.platform } = {}) {
+export function liveStandInRun(env = process.env, { platform = process.platform } = {}) {
   const named = valueOf(env, STAND_IN_RUN, platform);
-  if (named === undefined || named === "") return undefined;
+  if (named === undefined || named === "")
+    return { problem: `${STAND_IN_RUN} is not set: vitest.config.ts starts one` };
+  let folder;
+  let owner;
   try {
-    const folder = realpathSync.native(named);
-    if (!statSync(join(folder, REGISTRY)).isFile()) return undefined;
-    const { pid, started } = JSON.parse(readFileSync(join(folder, OWNER), "utf8"));
-    // The same process instance: alive, and started when the run recorded.
-    if (!Number.isInteger(pid) || typeof started !== "string" || !alive(pid)) return undefined;
-    return processStartTime(pid, platform) === started ? folder : undefined;
+    folder = realpathSync.native(named);
+    if (!statSync(join(folder, REGISTRY)).isFile()) throw new Error("no registry");
+    owner = JSON.parse(readFileSync(join(folder, OWNER), "utf8"));
   } catch {
-    return undefined;
+    return { problem: `${named} is not a run folder with a registry and an owner record` };
   }
+  if (typeof owner?.unavailable === "string") {
+    return { problem: `process start times cannot be read on this host: ${owner.unavailable}` };
+  }
+  if (!Number.isInteger(owner?.pid) || typeof owner?.started !== "string") {
+    return { problem: `${join(folder, OWNER)} records no process instance` };
+  }
+  // The same process instance: a process holds the pid and reports the start recorded.
+  const now = probeStartTime(owner.pid);
+  if (now.unavailable !== undefined) {
+    return { problem: `process start times cannot be read on this host: ${now.unavailable}` };
+  }
+  if (now.started !== owner.started) return { problem: `the process that started ${folder} has ended` };
+  return { folder };
+}
+
+/** The live run's folder (liveStandInRun), or undefined. */
+export function standInRun(env = process.env, { platform = process.platform } = {}) {
+  return liveStandInRun(env, { platform }).folder;
 }
 
 const inside = (path, folder, platform) => {
@@ -167,8 +234,8 @@ const inside = (path, folder, platform) => {
 
 /** A new folder for a test's stand-ins (and anything beside them), inside the live run. */
 export function standInTemp(prefix, env = process.env) {
-  const run = standInRun(env);
-  if (run === undefined) throw new Error(`No live stand-in run (${STAND_IN_RUN}): vitest.config.ts starts one.`);
+  const { folder: run, problem } = liveStandInRun(env);
+  if (run === undefined) throw new Error(`No live stand-in run (${STAND_IN_RUN}): ${problem}.`);
   mkdirSync(run, { recursive: true });
   return realpathSync.native(mkdtempSync(join(run, prefix)));
 }
@@ -178,8 +245,8 @@ export function standInTemp(prefix, env = process.env) {
  * run: by its real path, which must lie inside the run's folder.
  */
 export function registerStandIn(file, env = process.env, { platform = process.platform } = {}) {
-  const run = standInRun(env, { platform });
-  if (run === undefined) throw new Error(`No live stand-in run (${STAND_IN_RUN}): vitest.config.ts starts one.`);
+  const { folder: run, problem } = liveStandInRun(env, { platform });
+  if (run === undefined) throw new Error(`No live stand-in run (${STAND_IN_RUN}): ${problem}.`);
   const real = realpathSync.native(file);
   if (!inside(real, run, platform)) throw new Error(`A stand-in must lie inside the run's folder ${run}: ${real}`);
   appendFileSync(join(run, REGISTRY), `${real}\n`);

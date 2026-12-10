@@ -304,7 +304,7 @@ process, have no stand-ins. A run removes its own folder when it ends normally,
 and this code never removes any other. A killed run's folder
 (`hooknostic-stand-in-run-*`) stays in the test temp folder, the real
 `os.tmpdir()` of the vitest run (`TMPDIR`, `TMP` or `TEMP`), refused by the
-identity check; removing such folders is the developer's to do. A Windows `.cmd` shim is itself the file started,
+identity check; removing such folders is the developer's to do. The identity check asks the OS for the run process's start time at every check (Windows PowerShell under `SystemRoot` on Windows, `/proc/<pid>/stat` on Linux, `/bin/ps -o lstart=` elsewhere). A host where that cannot be read says so once, on stderr, when the run starts, and every stand-in launch is then refused with the reason. A Windows `.cmd` shim is itself the file started,
 so a shim must be registered, and what a registered shim starts in turn is
 outside the check. A `.ps1` override is refused, since `cmd` does not run one.
 On POSIX a candidate without an execute bit is passed over, as the shell does.
