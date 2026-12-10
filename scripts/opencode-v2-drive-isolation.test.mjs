@@ -33,8 +33,14 @@ const drive = join(repo, ".capture", "opencode-v2", "drive.mjs");
 const scratch = mkdtempSync(join(tmpdir(), "hkn-v2-isolation-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** Inherited names that must never reach OpenCode, in mixed case. */
-const HOSTILE = {
+/**
+ * Inherited names that must never reach OpenCode, in mixed case: every one is
+ * removed through a pattern, so in any case on every platform. `AGENT` is a
+ * whole name (scripts/environment-names.mjs): on Windows a child reads any
+ * spelling of it, so every spelling goes; elsewhere `Agent` is another
+ * variable, and only `AGENT` itself goes ({@link hostile}).
+ */
+const COMMON = {
   Openai_Api_Key: "leak-openai",
   My_Service_Token: "leak-token",
   Aws_Profile: "leak-profile",
@@ -42,7 +48,6 @@ const HOSTILE = {
   ClaudeCode: "1",
   Claude_Code_Entrypoint: "leak-claude",
   Ai_Agent: "leak-agent",
-  Agent: "1",
   OpenChamber_Agent_Tool_Url: "http://127.0.0.1:9",
   Opencode_Config: "leak-opencode-config",
   Opencode_Session_Id: "leak-session",
@@ -53,23 +58,45 @@ const HOSTILE = {
   Npm_Config_Userconfig: "leak-npmrc",
   Xdg_Runtime_Dir: "leak-xdg",
 };
-const leaked = (env) =>
-  Object.keys(env).filter((name) => Object.keys(HOSTILE).some((bad) => bad.toUpperCase() === name.toUpperCase()));
+/** The hostile names for `platform`, and the one that platform's rules keep. */
+const hostile = (platform) =>
+  platform === "win32"
+    ? { names: { ...COMMON, Agent: "1" }, kept: [] }
+    : { names: { ...COMMON, AGENT: "1", Agent: "another variable" }, kept: ["Agent"] };
+/** The hostile names `env` still has, matched as a child on `platform` reads them. */
+const leaked = (env, platform = process.platform) => {
+  const { names, kept } = hostile(platform);
+  const fold = (name) => (platform === "win32" ? name.toUpperCase() : name);
+  const bad = new Set(
+    Object.keys(names)
+      .filter((name) => !kept.includes(name))
+      .map(fold),
+  );
+  return Object.keys(env).filter((name) => bad.has(fold(name)));
+};
 
 describe("openCodeEnvironment", () => {
-  it("removes credential, selector, session, OPENCODE, GIT, NODE, XDG, proxy and npm names in any case on Windows", () => {
-    const env = openCodeEnvironment(
-      { PATH: "/bin", HKN_PROBE: "kept", ...HOSTILE },
-      { HOME: "/case/home", NODE_V8_COVERAGE: "", GIT_CONFIG_NOSYSTEM: "1" },
-      { platform: "win32" },
-    );
-    expect(leaked(env)).toEqual([]);
-    expect(env).toMatchObject({ PATH: "/bin", HKN_PROBE: "kept", HOME: "/case/home", NODE_V8_COVERAGE: "" });
-  });
+  it.each(["win32", "linux"])(
+    "removes credential, selector, session, OPENCODE, GIT, NODE, XDG, proxy and npm names by %s's rules",
+    (platform) => {
+      const { names, kept } = hostile(platform);
+      const env = openCodeEnvironment(
+        { PATH: "/bin", HKN_PROBE: "kept", ...names },
+        { HOME: "/case/home", NODE_V8_COVERAGE: "", GIT_CONFIG_NOSYSTEM: "1" },
+        { platform },
+      );
+      expect(leaked(env, platform)).toEqual([]);
+      for (const name of kept) expect(env[name], `${name} is another variable on ${platform}`).toBe(names[name]);
+      expect(env).toMatchObject({ PATH: "/bin", HKN_PROBE: "kept", HOME: "/case/home", NODE_V8_COVERAGE: "" });
+    },
+  );
 
-  it("replaces every inherited spelling of a name the case sets", () => {
-    const env = openCodeEnvironment({ Home: "/real", home: "/real" }, { HOME: "/case/home" }, { platform: "win32" });
-    expect(Object.keys(env).filter((name) => name.toUpperCase() === "HOME")).toEqual(["HOME"]);
+  it("replaces every inherited spelling of a name the case sets on Windows, and only that name elsewhere", () => {
+    const inherited = { Home: "/real", home: "/real" };
+    const windows = openCodeEnvironment(inherited, { HOME: "/case/home" }, { platform: "win32" });
+    expect(Object.keys(windows).filter((name) => name.toUpperCase() === "HOME")).toEqual(["HOME"]);
+    const linux = openCodeEnvironment({ ...inherited, HOME: "/real" }, { HOME: "/case/home" }, { platform: "linux" });
+    expect(linux).toMatchObject({ Home: "/real", home: "/real", HOME: "/case/home" });
   });
 });
 
@@ -102,25 +129,40 @@ describe("openCodeCase", () => {
   });
 });
 
-describe("checkLaunch", () => {
-  const root = join(scratch, "launch");
+describe.each(["win32", "linux"])("checkLaunch, by %s's rules", (platform) => {
+  const root = join(scratch, `launch-${platform}`);
   const values = openCodeCase(root, join(root, "project"));
-  const env = openCodeEnvironment({ PATH: "/bin" }, values, { platform: "win32" });
+  const env = openCodeEnvironment({ PATH: "/bin" }, values, { platform });
   const project = join(root, "project");
   it("accepts the case's own environment in its project", () => {
-    expect(() => checkLaunch({ cwd: project, env, root, values, platform: "win32" })).not.toThrow();
+    expect(() => checkLaunch({ cwd: project, env, root, values, platform })).not.toThrow();
   });
-  it("refuses a working folder outside the case, a second spelling, a credential and a home elsewhere", () => {
-    expect(() => checkLaunch({ cwd: repo, env, root, values, platform: "win32" })).toThrow(/working folder/);
+  it("refuses a working folder outside the case, a credential selector and a home elsewhere", () => {
+    expect(() => checkLaunch({ cwd: repo, env, root, values, platform })).toThrow(/working folder/);
+    expect(() => checkLaunch({ cwd: project, env: { ...env, GCLOUD_PROJECT: "x" }, root, values, platform })).toThrow(
+      /inherited/,
+    );
     expect(() =>
-      checkLaunch({ cwd: project, env: { ...env, Home: "/real" }, root, values, platform: "win32" }),
-    ).toThrow(/must be set once/);
-    expect(() =>
-      checkLaunch({ cwd: project, env: { ...env, Gcloud_Project: "x" }, root, values, platform: "win32" }),
-    ).toThrow(/inherited/);
-    expect(() =>
-      checkLaunch({ cwd: project, env: { ...env, APPDATA: tmpdir() }, root, values: { ...values, APPDATA: tmpdir() } }),
+      checkLaunch({
+        cwd: project,
+        env: { ...env, APPDATA: tmpdir() },
+        root,
+        values: { ...values, APPDATA: tmpdir() },
+        platform,
+      }),
     ).toThrow(/not inside the scratch folder/);
+  });
+  it("refuses a second spelling of a name the case sets, which the shared check does on every platform", () => {
+    // Stricter than the scrub on POSIX, where `Home` is another variable: the
+    // runner's assertIsolated compares spellings without case everywhere.
+    expect(() => checkLaunch({ cwd: project, env: { ...env, Home: "/real" }, root, values, platform })).toThrow(
+      /must be set once/,
+    );
+  });
+  it("refuses a selector in another case on Windows, and only its exact name elsewhere", () => {
+    const launch = () => checkLaunch({ cwd: project, env: { ...env, Gcloud_Project: "x" }, root, values, platform });
+    if (platform === "win32") expect(launch).toThrow(/inherited/);
+    else expect(launch).not.toThrow();
   });
 });
 
@@ -136,7 +178,12 @@ async function driveWithStandIn(mode) {
     "console.log('http://127.0.0.1:9');",
   ].join("\n");
   for (const name of ["serve", "run"]) writeFileSync(join(project, name), standIn);
-  const hostEnv = { ...process.env, ...HOSTILE, HKN_OPENCODE_BINARY: process.execPath, HKN_CAPTURE_ROOT: root };
+  const hostEnv = {
+    ...process.env,
+    ...hostile(process.platform).names,
+    HKN_OPENCODE_BINARY: process.execPath,
+    HKN_CAPTURE_ROOT: root,
+  };
   for (const name of Object.keys(hostEnv)) if (/^HOOKNOSTIC_PLAYBACK$/i.test(name)) delete hostEnv[name];
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--experimental-strip-types", drive, mode], {
