@@ -146,3 +146,53 @@ process.exit(result.code ?? 1);
     expect(readdirSync(inherited)).toEqual([]);
   });
 });
+
+describe("Codex model-request and Stop-notice runners", () => {
+  // Both drives start Codex in probeEnvironment(); runner.mjs has no side
+  // effects, so this loads it without starting Codex.
+  const runner = () => import(pathToFileURL(join(repo, ".capture/codex-model-request/runner.mjs")).href);
+
+  it.each(["win32", "linux"])("drops credentials and harness settings in any spelling on %s", async (platform) => {
+    const { probeEnvironment } = await runner();
+    const env = probeEnvironment(
+      {
+        Gh_Token: "token",
+        Openai_Api_Key: "key",
+        codex_home: "inherited",
+        Claude_Code_Entrypoint: "cli",
+        Ai_Agent: "agent",
+        Hkn_Probe: "kept",
+        PATH: "path",
+      },
+      { CODEX_HOME: "home" },
+      { platform },
+    );
+    expect(env).toEqual({ Hkn_Probe: "kept", PATH: "path", CODEX_HOME: "home" });
+  });
+
+  it("keeps an inherited HKN_CAPTURE_DIR away, and passes each name it sets in one spelling", async () => {
+    const { probeEnvironment } = await runner();
+    const env = probeEnvironment(
+      { Hkn_Capture_Dir: "inherited", hkn_tee_answers: "inherited", HKN_OTHER: "kept" },
+      { HKN_TEE_ANSWERS: "answers" },
+      { platform: "win32" },
+    );
+    expect(env).toEqual({ HKN_OTHER: "kept", HKN_TEE_ANSWERS: "answers" });
+    // The runner's own folder replaces any inherited one.
+    expect(
+      probeEnvironment({ HKN_CAPTURE_DIR: "inherited" }, { HKN_CAPTURE_DIR: "scratch" }, { platform: "linux" }),
+    ).toEqual({ HKN_CAPTURE_DIR: "scratch" });
+  });
+
+  it("splits --scratch off the arguments, resolved against the working folder", async () => {
+    const { scratchOption } = await runner();
+    const cwd = tempDir("hooknostic-runner-cwd-");
+    expect(scratchOption(["--surface", "exec", "--scratch", "runs", "notify"], cwd)).toEqual({
+      scratch: join(cwd, "runs"),
+      rest: ["--surface", "exec", "notify"],
+    });
+    expect(scratchOption(["cadence"], cwd)).toEqual({ scratch: undefined, rest: ["cadence"] });
+    expect(() => scratchOption(["--scratch"], cwd)).toThrow(/needs a folder/);
+    expect(() => scratchOption(["--scratch", "--surface"], cwd)).toThrow(/needs a folder/);
+  });
+});

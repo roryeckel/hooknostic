@@ -22,15 +22,18 @@ model credits were spent.
 
 ```bash
 HOOKNOSTIC_CODEX_BIN=<path to codex.exe> \
-  node --experimental-strip-types .capture/codex-model-request/drive.mjs [scenario...]
+  node --experimental-strip-types .capture/codex-model-request/drive.mjs [--scratch <dir>] [scenario...]
 ```
 
-Each scenario gets a fresh scratch project and `CODEX_HOME` (playback provider,
-project trust, `[windows] sandbox = "unelevated"`, analytics off), a
-`.codex/hooks.json` of teeing hooks, and one `codex exec` with
-`--dangerously-bypass-hook-trust`. Every hook logs its label and stdin payload,
-then answers as the scenario says. The probe's environment drops inherited
-harness settings and credentials case-insensitively. A proxy in front of the
+Each scenario gets a fresh scratch folder, made in `--scratch` or the OS temp
+folder, holding the project, a `CODEX_HOME` (playback provider, project trust,
+`[windows] sandbox = "unelevated"`, analytics off), and the tee's records. The
+project has a `.codex/hooks.json` of teeing hooks, and the scenario runs one
+`codex exec` with `--dangerously-bypass-hook-trust`. Every hook logs its label
+and stdin payload into `HKN_CAPTURE_DIR`, which the runner sets to the scratch
+folder, then answers as the scenario says. The probe's environment drops
+inherited harness settings and credentials in any letter case, and an inherited
+`HKN_CAPTURE_DIR` (`runner.mjs`, `.capture/README.md`). A proxy in front of the
 playback server can answer a chosen sampling request (one that offers tools)
 with HTTP 500, or report 20,000 input tokens for one.
 
@@ -45,6 +48,13 @@ with HTTP 500, or report 20,000 input tokens for one.
 
 `promote.mjs` writes reviewed captures to `fixtures/codex/0.171` and
 `fixtures/codex/0.148`.
+
+The captures recorded here were taken before the drive took `--scratch` and
+`HKN_CAPTURE_DIR`. Then every scratch folder was in the OS temp folder, and the
+tee appended to a file named by `HKN_TEE_LOG` (the same `tee.jsonl` in the same
+scratch folder). So Codex and its hooks ran with `HKN_TEE_LOG` where they now get
+`HKN_CAPTURE_DIR`. The environment's other names and the records' contents are
+unchanged. The captures were not rerun after this change.
 
 ## Results
 

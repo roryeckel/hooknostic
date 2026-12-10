@@ -8,22 +8,26 @@
 // backslashes, forward slashes), a /home path, a path slug and a plain mention:
 // the paths and the slug must come out as `user`, the mention unchanged.
 //
-//   node .capture/codex-stop-notice/check-redaction.mjs [--real <account>] <version>...
+//   node .capture/codex-stop-notice/check-redaction.mjs [--scratch <dir>] [--real <account>] <version>...
 //
 // The account the captures were taken under is read from the captures (the
 // first home-path segment a separator closes) unless --real names it. Needs
 // the git-ignored captured/ directory, so it runs where the probe ran.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { scratchOption } from "../codex-model-request/runner.mjs";
+
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const argv = process.argv.slice(2);
+const { scratch: SCRATCH, rest: argv } = scratchOption(process.argv.slice(2));
 const real = argv.includes("--real") ? argv[argv.indexOf("--real") + 1] : undefined;
 const versions = argv.filter((arg, index) => arg !== "--real" && argv[index - 1] !== "--real");
-if (versions.length === 0) throw new Error("usage: check-redaction.mjs [--real <account>] <version>...");
+if (versions.length === 0) {
+  throw new Error("usage: check-redaction.mjs [--scratch <dir>] [--real <account>] <version>...");
+}
 const slugOf = (name) => name.replace(/[^A-Za-z0-9]/g, "-");
 const files = (dir) =>
   readdirSync(dir).flatMap((entry) => {
@@ -42,7 +46,9 @@ function capturingAccount() {
 
 const account = capturingAccount();
 const committed = readFileSync(join(HERE, "evidence.json"), "utf8");
-const scratch = mkdtempSync(join(tmpdir(), "hkn-stop-notice-redaction-"));
+// Its own folder, in --scratch or the OS temp folder, removed when done.
+mkdirSync(SCRATCH ?? tmpdir(), { recursive: true });
+const scratch = mkdtempSync(join(SCRATCH ?? tmpdir(), "hkn-stop-notice-redaction-"));
 let failures = 0;
 try {
   for (const name of ["Jane.Doe", "Two Words", "Ann O'Brien"]) {

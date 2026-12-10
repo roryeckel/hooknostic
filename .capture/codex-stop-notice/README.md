@@ -16,16 +16,19 @@ checked with `--version`. No model credits were spent.
 ```bash
 HOOKNOSTIC_CODEX_BIN=<path to codex.exe> \
   node --experimental-strip-types .capture/codex-stop-notice/drive.mjs \
-  [--surface exec|tui|subagent|tui-subagent|all] [variant...]
+  [--scratch <dir>] [--surface exec|tui|subagent|tui-subagent|all] [variant...]
 ```
 
-Each surface gets a fresh scratch project and `CODEX_HOME` (playback provider,
-project trust, `[windows] sandbox = "unelevated"`). The project's
+Each surface gets a fresh scratch folder, made in `--scratch` or the OS temp
+folder, holding the project, a `CODEX_HOME` (playback provider, project trust,
+`[windows] sandbox = "unelevated"`), and the hooks' records, which they write to
+`HKN_CAPTURE_DIR`, set by the runner to that folder. The project's
 `.codex/hooks.json` has a `Stop` and a `SubagentStop` hook. With variant
 `notify` each answers `{systemMessage: "HKN-NOTICE-<hex>-<event>"}`. With
 `invalid`, the control, each answers a field the `additionalProperties: false`
 schema rejects. The probe's environment drops inherited harness settings and
-credentials case-insensitively.
+credentials in any letter case, and an inherited `HKN_CAPTURE_DIR`
+(`../codex-model-request/runner.mjs`, `.capture/README.md`).
 
 - **exec**: `codex exec` once with the default output and once with `--json`;
   stdout and stderr are searched for the nonce.
@@ -90,7 +93,17 @@ This probe did not test `SubagentStart`, and nothing here changes the
   path, in every spelling the captures use (backslashes, escaped backslashes,
   slashes, path slugs), to `user`. `--account <name>` names an account to
   redact beside those it finds.
-- `check-redaction.mjs <version>...` reruns the reducer on copies of the
-  captures with the account renamed to `Jane.Doe`, `Two Words` and
-  `Ann O'Brien`, with and without `--account`. It fails if the output differs
-  from the real one or a planted line keeps the name in a path.
+- `check-redaction.mjs [--scratch <dir>] <version>...` reruns the reducer on
+  copies of the captures with the account renamed to `Jane.Doe`, `Two Words`
+  and `Ann O'Brien`, with and without `--account`. It fails if the output
+  differs from the real one or a planted line keeps the name in a path. The
+  copies go in a folder of their own in `--scratch`, or in the OS temp folder,
+  and are removed when it ends.
+
+`evidence.json` came from captures taken before the drive took `--scratch` and
+`HKN_CAPTURE_DIR`. Then every scratch folder was in the OS temp folder, and the
+hook appended to a file named by `HKN_PROBE_LOG` (the same
+`notice-probe.jsonl` in the same scratch folder). So Codex and its hooks ran
+with `HKN_PROBE_LOG` where they now get `HKN_CAPTURE_DIR`. The environment's
+other names and the records' contents are unchanged. The captures were not
+rerun after this change.

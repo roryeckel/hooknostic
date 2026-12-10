@@ -2,9 +2,11 @@
 // Model-request and compaction hook probe for Codex CLI, with no model spend.
 //
 //   HOOKNOSTIC_CODEX_BIN=<codex.exe> node --experimental-strip-types \
-//     .capture/codex-model-request/drive.mjs [scenario...]
+//     .capture/codex-model-request/drive.mjs [--scratch <dir>] [scenario...]
 //
-// Each scenario gets a fresh scratch project and CODEX_HOME (config.toml with
+// Each scenario gets a fresh scratch folder, in --scratch or the OS temp
+// folder, holding the project Codex runs in, the tee's records
+// (HKN_CAPTURE_DIR, which the runner sets) and a CODEX_HOME (config.toml with
 // the playback provider, a project trust entry and `[windows] sandbox =
 // "unelevated"`), a `.codex/hooks.json` of teeing hooks, and one `codex exec`.
 // The model is the loopback playback server behind a small proxy that can fail
@@ -22,12 +24,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { probeEnvironment, scratchOption } from "./runner.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 
+const { scratch: SCRATCH, rest: ARGS } = scratchOption(process.argv.slice(2));
 const NONCE = randomBytes(4).toString("hex");
 const MODEL = "hooknostic-playback";
 
@@ -41,47 +46,22 @@ function codexBinary() {
   return found;
 }
 
-/**
- * Inherited settings a probe must not hand Codex or the hooks it starts: other
- * harnesses' configuration, an enclosing agent session's markers, every
- * CODEX_* name (the probe sets CODEX_HOME itself) and any credential. Matched
- * case-insensitively, as Windows matches environment names.
- */
-const STRIP = [
-  /^COPILOT_/i,
-  /^ANTHROPIC_/i,
-  /^CLAUDE/i,
-  /^OPENAI_/i,
-  /^OPENCODE(?:_|$)/i,
-  /^PI_/i,
-  /^CODEX_/i,
-  /^AI_AGENT$/i,
-  /^HARNESS_LLM_/i,
-  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i,
-];
-function probeEnvironment(extra) {
-  const env = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (/^(?:HKN|HOOKNOSTIC)_/i.test(name) || !STRIP.some((pattern) => pattern.test(name))) env[name] = value;
-  }
-  return { ...env, ...extra };
-}
-
 const BIN = codexBinary();
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: probeEnvironment({}) })
+const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: probeEnvironment(process.env, {}) })
   .trim()
   .replace(/^codex-cli\s+/, "");
 const OUT = join(REPO, ".capture/codex-model-request/captured", VERSION);
 
 /** The teeing hook: `node tee.mjs <label>` logs its stdin, then answers as answers.json says for the label. */
 const TEE = `import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 const label = process.argv[2];
 let raw = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) raw += chunk;
 let received;
 try { received = JSON.parse(raw); } catch { received = raw; }
-appendFileSync(process.env.HKN_TEE_LOG, JSON.stringify({ label, at: Date.now(), received }) + "\\n");
+appendFileSync(join(process.env.HKN_CAPTURE_DIR, "tee.jsonl"), JSON.stringify({ label, at: Date.now(), received }) + "\\n");
 const answer = JSON.parse(readFileSync(process.env.HKN_TEE_ANSWERS, "utf8"))[label] ?? {};
 if (answer.stdout !== undefined) process.stdout.write(typeof answer.stdout === "string" ? answer.stdout : JSON.stringify(answer.stdout));
 if (answer.stderr !== undefined) process.stderr.write(answer.stderr);
@@ -164,7 +144,9 @@ const SCENARIOS = {
 };
 
 function prepare(name, scenario) {
-  const root = mkdtempSync(join(tmpdir(), `hkn-codex-model-request-${name}-`));
+  const parent = SCRATCH ?? tmpdir();
+  mkdirSync(parent, { recursive: true });
+  const root = mkdtempSync(join(parent, `hkn-codex-model-request-${name}-`));
   const project = join(root, "project");
   const home = join(root, "codex-home");
   mkdirSync(join(project, ".codex"), { recursive: true });
@@ -296,7 +278,11 @@ async function run(name) {
         cwd: scratch.project,
         timeoutMs: 180_000,
         input: "",
-        env: probeEnvironment({ CODEX_HOME: scratch.home, HKN_TEE_LOG: scratch.log, HKN_TEE_ANSWERS: scratch.answers }),
+        env: probeEnvironment(process.env, {
+          CODEX_HOME: scratch.home,
+          HKN_CAPTURE_DIR: scratch.root,
+          HKN_TEE_ANSWERS: scratch.answers,
+        }),
       },
     );
   } finally {
@@ -343,5 +329,4 @@ async function run(name) {
   console.log(JSON.stringify(summary, null, 2));
 }
 
-const names = process.argv.slice(2);
-for (const name of names.length > 0 ? names : Object.keys(SCENARIOS)) await run(name);
+for (const name of ARGS.length > 0 ? ARGS : Object.keys(SCENARIOS)) await run(name);

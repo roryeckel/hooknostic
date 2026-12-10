@@ -4,8 +4,12 @@
 // every model request? The stop-time companion of .capture/codex-session-start.
 //
 //   HOOKNOSTIC_CODEX_BIN=<codex.exe> node --experimental-strip-types \
-//     .capture/codex-stop-notice/drive.mjs [--surface exec|tui|subagent|tui-subagent|all] [variant...]
+//     .capture/codex-stop-notice/drive.mjs [--scratch <dir>] [--surface exec|tui|subagent|tui-subagent|all] [variant...]
 //   variant: notify | invalid   (default: both)
+//
+// Each surface's scratch folder, in --scratch or the OS temp folder, holds the
+// project Codex runs in, its CODEX_HOME, and the hook's records
+// (HKN_CAPTURE_DIR, which the runner sets).
 //
 // A Stop hook (and a SubagentStop hook) in a trusted scratch project answers
 // with the variant's body; every string carries a per-run nonce and the event.
@@ -30,6 +34,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { probeEnvironment, scratchOption } from "../codex-model-request/runner.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(
@@ -39,33 +45,13 @@ const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 
+const { scratch: SCRATCH, rest: ARGS } = scratchOption(process.argv.slice(2));
 const NONCE = randomBytes(4).toString("hex");
 const NOTICE = `HKN-NOTICE-${NONCE}`;
 const MODEL = "hooknostic-playback";
 const COLS = 160;
 const ROWS = 50;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-/** Inherited settings the probe must not hand Codex or its hooks (case-insensitive, as Windows matches names). */
-const STRIP = [
-  /^COPILOT_/i,
-  /^ANTHROPIC_/i,
-  /^CLAUDE/i,
-  /^OPENAI_/i,
-  /^OPENCODE(?:_|$)/i,
-  /^PI_/i,
-  /^CODEX_/i,
-  /^AI_AGENT$/i,
-  /^HARNESS_LLM_/i,
-  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i,
-];
-function probeEnvironment(extra) {
-  const env = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (/^(?:HKN|HOOKNOSTIC)_/i.test(name) || !STRIP.some((pattern) => pattern.test(name))) env[name] = value;
-  }
-  return { ...env, ...extra };
-}
 
 function codexBinary() {
   if (process.env["HOOKNOSTIC_CODEX_BIN"]) return resolve(process.env["HOOKNOSTIC_CODEX_BIN"]);
@@ -77,14 +63,15 @@ function codexBinary() {
   return found;
 }
 const BIN = codexBinary();
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: probeEnvironment({}) })
+const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: probeEnvironment(process.env, {}) })
   .trim()
   .replace(/^codex-cli\s+/, "");
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", env: probeEnvironment({}) });
+const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", env: probeEnvironment(process.env, {}) });
 const OUT = join(REPO, ".capture/codex-stop-notice/captured", VERSION);
 
 /** The answering hook: `node notice-probe.mjs <event>`; reads the variant and nonce from its environment. */
 const PROBE = `import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 const event = process.argv[2];
 let raw = "";
 process.stdin.setEncoding("utf8");
@@ -96,14 +83,16 @@ if (variant === "notify") body.systemMessage = process.env.HKN_NOTICE + "-" + ev
 // Control: a field the additionalProperties:false schema rejects, so a
 // "Completed" line on the notify variant can be read as "validated".
 if (variant === "invalid") body.hknUnknownField = process.env.HKN_NOTICE + "-" + event;
-appendFileSync(process.env.HKN_PROBE_LOG, JSON.stringify({ event, variant, received, emitted: body }) + "\\n");
+appendFileSync(join(process.env.HKN_CAPTURE_DIR, "notice-probe.jsonl"), JSON.stringify({ event, variant, received, emitted: body }) + "\\n");
 process.stdout.write(JSON.stringify(body));
 `;
 
 const toml = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
 function prepare(label) {
-  const root = mkdtempSync(join(tmpdir(), `hkn-codex-stop-notice-${label}-`));
+  const parent = SCRATCH ?? tmpdir();
+  mkdirSync(parent, { recursive: true });
+  const root = mkdtempSync(join(parent, `hkn-codex-stop-notice-${label}-`));
   const project = join(root, "project");
   const home = join(root, "codex-home");
   mkdirSync(join(project, ".codex"), { recursive: true });
@@ -152,7 +141,12 @@ function writeConfig(scratch, baseUrl) {
 }
 
 const environment = (scratch, variant) =>
-  probeEnvironment({ CODEX_HOME: scratch.home, HKN_NOTICE_VARIANT: variant, HKN_NOTICE: NOTICE, HKN_PROBE_LOG: scratch.log });
+  probeEnvironment(process.env, {
+    CODEX_HOME: scratch.home,
+    HKN_NOTICE_VARIANT: variant,
+    HKN_NOTICE: NOTICE,
+    HKN_CAPTURE_DIR: scratch.root,
+  });
 
 function probeLog(scratch) {
   if (!existsSync(scratch.log)) return [];
@@ -353,7 +347,7 @@ function save(dest, surface, result) {
   };
 }
 
-const argv = process.argv.slice(2);
+const argv = ARGS;
 const surfaceAt = argv.indexOf("--surface");
 const surface = surfaceAt === -1 ? "all" : argv[surfaceAt + 1];
 const variants = argv.filter((arg, index) => !arg.startsWith("--") && (surfaceAt === -1 || index !== surfaceAt + 1));
