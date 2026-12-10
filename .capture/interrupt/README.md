@@ -8,20 +8,38 @@ OpenCode v2 and pi adapters dispatch it for interrupted runs.
 
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, in
 the real TUIs under node-pty, with scratch installs and isolated homes
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`), no inherited `CLAUDE*` or
-`CODEX_*` variables, and no model credits: Claude Code 2.1.337, codex-cli
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`), inherited `CLAUDE*` and
+`CODEX_*` variables removed (by exact case in those runs, so a differently
+cased spelling would have survived; see Method), and no model credits: Claude Code 2.1.337, codex-cli
 0.175.0 and GitHub Copilot CLI 1.0.123. OpenCode and pi were not re-driven;
 their evidence is listed below with its class.
 
 ## Method
 
 ```bash
-HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs
-node .capture/interrupt/codex-pty.mjs --bin <codex.exe>
-node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe>
+HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs [--scratch <dir>]
+node .capture/interrupt/codex-pty.mjs --bin <codex.exe> [--scratch <dir>]
+node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe> [--scratch <dir>]
 node .capture/interrupt/compile.mjs [--account <name> ...]
 node .capture/interrupt/check-redaction.mjs
 ```
+
+The three runners follow the shared conventions (`.capture/README.md`).
+`--scratch` names the folder the harness runs in; the Claude and Copilot
+runners run their two processes there one after the other, and without it each
+process gets a new folder of its own. Each runner sets `HKN_CAPTURE_DIR` for
+the probe hook to a records folder it built in its own temporary folder,
+beside the isolated config folder, and removes credentials and an enclosing
+agent session's variables with `scripts/environment-names.mjs`, in every
+spelling a Windows child reads.
+
+**The recorded runs came from the earlier version of the runners**, before
+that change. Each process then ran in its own new temporary folder, the probe
+read its folder from `HKN_PROBE_DIR` and wrote into `captured/` there, and the
+environment filters matched names case-sensitively. The runners were not run
+again after the change, because they isolate each harness's config folder but
+not the account's home folder, so a run could not be shown to leave the real
+home untouched. The committed observations are those of the earlier runs.
 
 `lib.mjs` puts a proxy in front of the playback model. An agent-turn request
 whose last user message carries `HKN-HOLD-<case>` is held, never answered,
@@ -74,8 +92,14 @@ which stopped a name at a space or an apostrophe, failed 16 of its checks.
 
 Every Claude payload also carried `prompt_id` and `permission_mode`, and Codex's
 the session, transcript path and cwd. Claude's interactive default here was
-`permission_mode: "auto"`, which never shows a permission prompt, so the
-permission cases ran under `--permission-mode manual`.
+`permission_mode: "auto"`. Process A's `--allowedTools Bash` let its Bash call
+run without a prompt, so those cases show nothing about how auto mode prompts.
+The permission cases ran under `--permission-mode manual`, the prompting mode,
+where the prompt they need rendered. In the loopback runs captured so far, auto
+mode showed no permission prompt and PermissionRequest did not fire (2.1.283
+interactive, `.capture/claude-permission-mode`), but the loopback cannot carry
+auto mode's server-side check, so what auto mode prompts with that check
+available is not established (`.capture/claude-hook-surface`).
 
 ## The other harnesses (not re-driven)
 
@@ -109,6 +133,8 @@ permission cases ran under `--permission-mode manual`.
 - macOS and Linux.
 - Codex before 0.175.0 live (0.150.0 by source), and Esc on a Codex approval
   prompt.
+- Claude Code's permission cases in auto mode with its server-side check
+  available; they were driven only under `--permission-mode manual`.
 - Claude `reason: "rewind"` and `"other"`, `source: "session"`, and `via:
   "client"` (an SDK `interrupt()`).
 - OpenCode v1's `session.error` on abort, live; pi's `agent_before_settle` on

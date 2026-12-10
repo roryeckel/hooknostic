@@ -13,7 +13,12 @@
 //   prompt-stop    a UserPromptSubmit hook answers continue:false (no user)
 //   after          a turn after the interrupts: what the model is told
 //
-//   node .capture/interrupt/codex-pty.mjs --bin <codex.exe>
+//   node .capture/interrupt/codex-pty.mjs --bin <codex.exe> [--scratch <dir>]
+//
+// --scratch names the folder Codex runs in (.capture/README.md); without it the
+// runner makes a new one. CODEX_HOME, the probe and its records stay in the
+// runner's own temporary folder, and the runner sets HKN_CAPTURE_DIR for the
+// probe.
 //
 // Writes .capture/interrupt/captured/codex/<version>/ (git-ignored).
 import { execFileSync } from "node:child_process";
@@ -24,7 +29,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { NONCE, PROBE, SLOW_COMMAND, shellToolOf, sleep, startHoldProxy, until } from "./lib.mjs";
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until, withOverrides } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -37,6 +43,7 @@ const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
+const SCRATCH = scratchOption(argv);
 if (BIN === undefined) {
   console.error("usage: codex-pty.mjs --bin <codex.exe>");
   process.exit(2);
@@ -52,12 +59,13 @@ const toml = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
 function prepare() {
   const root = mkdtempSync(join(tmpdir(), "hkn-interrupt-codex-"));
-  const project = join(root, "project");
+  const project = SCRATCH ?? join(root, "project");
   const home = join(root, "codex-home");
+  const captureDir = join(root, "captured");
   mkdirSync(join(project, ".codex"), { recursive: true });
-  mkdirSync(join(project, "captured"), { recursive: true });
+  mkdirSync(captureDir, { recursive: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(project, "README.md"), "# interrupt probe\n");
+  if (!existsSync(join(project, "README.md"))) writeFileSync(join(project, "README.md"), "# interrupt probe\n");
   writeFileSync(join(root, "probe.mjs"), PROBE, "utf8");
   const probe = join(root, "probe.mjs").replaceAll("\\", "/");
   const hooks = Object.fromEntries(
@@ -65,7 +73,7 @@ function prepare() {
   );
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
   execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home };
+  return { root, project, home, captureDir };
 }
 
 function writeConfig(scratch, baseUrl) {
@@ -100,11 +108,10 @@ function writeConfig(scratch, baseUrl) {
 }
 
 function environment(scratch) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^(?:CLAUDE|CODEX_)/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
-  return { ...env, CODEX_HOME: scratch.home, HKN_PROBE_DIR: scratch.project };
+  // A drive started from inside an agent session must not look like a child of
+  // it: those variables go in every spelling a Windows child reads.
+  const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
+  return withOverrides(env, { CODEX_HOME: scratch.home, HKN_CAPTURE_DIR: scratch.captureDir });
 }
 
 function screenReader() {
@@ -120,7 +127,7 @@ function screenReader() {
 }
 
 const readHooks = (scratch) => {
-  const path = join(scratch.project, "captured", "hooks.jsonl");
+  const path = join(scratch.captureDir, "hooks.jsonl");
   return existsSync(path)
     ? readFileSync(path, "utf8")
         .split("\n")
@@ -128,7 +135,7 @@ const readHooks = (scratch) => {
         .map((line) => JSON.parse(line))
     : [];
 };
-const setControl = (scratch, control) => writeFileSync(join(scratch.project, "captured", "control.json"), JSON.stringify(control), "utf8");
+const setControl = (scratch, control) => writeFileSync(join(scratch.captureDir, "control.json"), JSON.stringify(control), "utf8");
 const BASE_CONTROL = { Interrupt: { systemMessage: NOTICE } };
 
 const scratch = prepare();

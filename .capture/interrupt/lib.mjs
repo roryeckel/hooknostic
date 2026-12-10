@@ -1,12 +1,45 @@
-// Shared pieces of the interrupt capture drives (claude-pty.mjs, codex-pty.mjs).
+// Shared pieces of the interrupt capture drives (claude-pty.mjs, codex-pty.mjs,
+// copilot-pty.mjs).
 //
 // - A holding proxy in front of the loopback playback model, so a turn can be
 //   caught with its model request still pending.
 // - The probe hook every native event under test runs: it logs its stdin and
 //   answers with what the drive put in control.json for that event.
 // - Screen helpers for a TUI driven under node-pty.
+// - The shared capture conventions (.capture/README.md): `--scratch <dir>`, the
+//   folder the harness runs in, and the environment a runner hands it.
 import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
+import { resolve } from "node:path";
+
+import { withoutNames } from "../../scripts/environment-names.mjs";
+
+/**
+ * The runner's `--scratch <dir>`, resolved against the runner's own working
+ * folder, or undefined when not given (.capture/README.md).
+ *
+ * @param {string[]} argv the arguments after the script's path
+ */
+export function scratchOption(argv) {
+  const at = argv.indexOf("--scratch");
+  if (at === -1) return undefined;
+  const value = argv[at + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error("--scratch needs a folder");
+  return resolve(value);
+}
+
+/**
+ * `base` with `overrides` laid over it. Every spelling of each overridden name
+ * leaves `base` first, so a child on Windows, which reads names in any case,
+ * sees only the runner's value: an inherited `hkn_capture_dir` never reaches
+ * the probe beside the runner's HKN_CAPTURE_DIR.
+ *
+ * @param {Record<string, string | undefined>} base
+ * @param {Record<string, string>} overrides
+ */
+export function withOverrides(base, overrides) {
+  return { ...withoutNames(base, Object.keys(overrides)), ...overrides };
+}
 
 export const NONCE = randomBytes(4).toString("hex");
 export const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
@@ -119,19 +152,22 @@ export async function startHoldProxy(upstream, { beforeForward } = {}) {
 }
 
 /**
- * The probe hook. Logs `{ t, event, received }` to captured/hooks.jsonl under
- * HKN_PROBE_DIR, then prints whatever captured/control.json holds for its event
- * (nothing when absent). Written into each scratch project.
+ * The probe hook, a tee. Logs `{ t, event, received }` to hooks.jsonl in
+ * HKN_CAPTURE_DIR, then prints whatever control.json there holds for its event
+ * (nothing when absent). Without HKN_CAPTURE_DIR it uses `captured/` beside
+ * itself, as the other tees do; the runners always set it to a folder they
+ * built (.capture/README.md). Written into each runner's own temporary folder.
  */
 export const PROBE = `import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 let raw = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) raw += chunk;
 let received = {};
 try { received = raw ? JSON.parse(raw) : {}; } catch { received = { unparsed: raw }; }
 const event = received.hook_event_name ?? process.argv[2] ?? "unknown";
-const dir = join(process.env.HKN_PROBE_DIR, "captured");
+const dir = process.env.HKN_CAPTURE_DIR || join(dirname(fileURLToPath(import.meta.url)), "captured");
 mkdirSync(dir, { recursive: true });
 const control = existsSync(join(dir, "control.json")) ? JSON.parse(readFileSync(join(dir, "control.json"), "utf8")) : {};
 const reply = control[event];

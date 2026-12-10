@@ -13,7 +13,13 @@
 //   process B (tools ask for approval):
 //     approval-esc  Esc on the shell call's approval prompt
 //
-//   node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe>
+//   node .capture/interrupt/copilot-pty.mjs --bin <copilot.exe> [--scratch <dir>]
+//
+// --scratch names the folder both processes run in, one after the other
+// (.capture/README.md). Without it each process runs in a new folder of its
+// own. Each process's COPILOT_HOME, the probe and its records stay in the
+// runner's own temporary folders, and the runner sets HKN_CAPTURE_DIR for the
+// probe.
 //
 // Writes .capture/interrupt/captured/copilot/<version>/ (git-ignored).
 import { execFileSync } from "node:child_process";
@@ -24,7 +30,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { NONCE, PROBE, SLOW_COMMAND, shellToolOf, sleep, startHoldProxy, until } from "./lib.mjs";
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until, withOverrides } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -37,6 +44,7 @@ const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
+const SCRATCH = scratchOption(argv);
 if (BIN === undefined) {
   console.error("usage: copilot-pty.mjs --bin <copilot.exe>");
   process.exit(2);
@@ -62,28 +70,27 @@ const EVENTS = [
 
 function prepare(label) {
   const root = mkdtempSync(join(tmpdir(), `hkn-interrupt-copilot-${label}-`));
-  const project = join(root, "project");
+  const project = SCRATCH ?? join(root, "project");
   const home = join(root, "copilot-home");
+  const captureDir = join(root, "captured");
   mkdirSync(join(project, ".github", "hooks"), { recursive: true });
-  mkdirSync(join(project, "captured"), { recursive: true });
+  mkdirSync(captureDir, { recursive: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(project, "README.md"), "# interrupt probe\n");
+  if (!existsSync(join(project, "README.md"))) writeFileSync(join(project, "README.md"), "# interrupt probe\n");
   writeFileSync(join(root, "probe.mjs"), PROBE, "utf8");
   const probe = join(root, "probe.mjs");
   // camelCase payloads carry no event name, so each entry passes its own.
   const hooks = Object.fromEntries(EVENTS.map((event) => [event, [{ type: "command", exec: "node", args: [probe, event], timeoutSec: 10 }]]));
   writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks }, null, 2));
   execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home };
+  return { root, project, home, captureDir };
 }
 
 function environment(scratch, baseUrl) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^(?:CLAUDE|CODEX_|COPILOT_|GH_|GITHUB_)/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
-  return {
-    ...env,
+  // No credentials, no GitHub token, and no enclosing agent session's
+  // variables, in every spelling a Windows child reads.
+  const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, /^COPILOT_/, /^GH_/, /^GITHUB_/, "AI_AGENT"]);
+  return withOverrides(env, {
     COPILOT_HOME: scratch.home,
     COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
     COPILOT_PROVIDER_TYPE: "openai",
@@ -94,8 +101,8 @@ function environment(scratch, baseUrl) {
     COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
     COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
     COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-    HKN_PROBE_DIR: scratch.project,
-  };
+    HKN_CAPTURE_DIR: scratch.captureDir,
+  });
 }
 
 function screenReader() {
@@ -111,7 +118,7 @@ function screenReader() {
 }
 
 const readHooks = (scratch) => {
-  const path = join(scratch.project, "captured", "hooks.jsonl");
+  const path = join(scratch.captureDir, "hooks.jsonl");
   return existsSync(path)
     ? readFileSync(path, "utf8")
         .split("\n")

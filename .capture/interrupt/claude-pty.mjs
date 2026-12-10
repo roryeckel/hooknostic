@@ -18,7 +18,13 @@
 //     permission-esc   Esc on the Bash permission prompt
 //     permission-hook  a PermissionRequest hook denies with interrupt: true
 //
-//   HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs
+//   HOOKNOSTIC_CLAUDE_BIN=<claude.exe> node .capture/interrupt/claude-pty.mjs [--scratch <dir>]
+//
+// --scratch names the folder both processes run in, one after the other
+// (.capture/README.md). Without it each process runs in a new folder of its
+// own. The probe's records, the settings and each process's CLAUDE_CONFIG_DIR
+// stay in the runner's own temporary folder, and the runner sets
+// HKN_CAPTURE_DIR for the probe.
 //
 // Writes .capture/interrupt/captured/claude/<version>/ (git-ignored).
 import { execFileSync } from "node:child_process";
@@ -28,7 +34,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { NONCE, PROBE, SLOW_COMMAND, compact, plain, sleep, startHoldProxy, until } from "./lib.mjs";
+import { withoutClaudeSession } from "../../scripts/environment-names.mjs";
+import { NONCE, PROBE, SLOW_COMMAND, compact, plain, scratchOption, sleep, startHoldProxy, until, withOverrides } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -54,19 +61,16 @@ const EVENTS = [
 ];
 const SETTLE_MS = 600;
 
+const SCRATCH = scratchOption(process.argv.slice(2));
 const binary = process.env["HOOKNOSTIC_CLAUDE_BIN"];
 if (!binary) throw new Error("set HOOKNOSTIC_CLAUDE_BIN to the claude executable");
 const version = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim().split(" ")[0];
 const OUT = join(REPO, ".capture/interrupt/captured/claude", version);
 
-function environment(baseUrl, configDir, scratch) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    const inherited = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") env[name] = value;
-  }
-  return {
-    ...env,
+function environment(baseUrl, configDir, captureDir) {
+  // No credentials, and an enclosing Claude session's variables gone in every
+  // spelling a Windows child reads; the Git Bash locator stays.
+  return withOverrides(withoutClaudeSession(withoutCredentials()), {
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_CONFIG_DIR: configDir,
@@ -75,8 +79,8 @@ function environment(baseUrl, configDir, scratch) {
     CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
     DISABLE_AUTOUPDATER: "1",
     DISABLE_TELEMETRY: "1",
-    HKN_PROBE_DIR: scratch,
-  };
+    HKN_CAPTURE_DIR: captureDir,
+  });
 }
 
 function mainPromptVisible(screen) {
@@ -123,16 +127,16 @@ async function walk(term, screen, timeoutMs = 90_000) {
 }
 
 function prepare(root, label) {
-  const scratch = join(root, label);
-  mkdirSync(join(scratch, "captured"), { recursive: true });
-  writeFileSync(join(scratch, "probe.mjs"), PROBE, "utf8");
+  const project = SCRATCH ?? join(root, label);
+  mkdirSync(project, { recursive: true });
+  const captureDir = join(root, `${label}-captured`);
+  mkdirSync(captureDir, { recursive: true });
+  const probe = join(root, "probe.mjs");
+  writeFileSync(probe, PROBE, "utf8");
   const hooks = Object.fromEntries(
-    EVENTS.map((event) => [
-      event,
-      [{ hooks: [{ type: "command", command: "node", args: [join(scratch, "probe.mjs"), event], timeout: 10 }] }],
-    ]),
+    EVENTS.map((event) => [event, [{ hooks: [{ type: "command", command: "node", args: [probe, event], timeout: 10 }] }]]),
   );
-  const settingsPath = join(scratch, "probe-settings.json");
+  const settingsPath = join(root, `${label}-settings.json`);
   writeFileSync(settingsPath, JSON.stringify({ hooks }, null, 2), "utf8");
   const configDir = join(root, `${label}-config`);
   mkdirSync(configDir);
@@ -140,11 +144,11 @@ function prepare(root, label) {
     join(configDir, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hooknostic-playback"], rejected: [] } }),
   );
-  return { scratch, settingsPath, configDir };
+  return { project, captureDir, settingsPath, configDir };
 }
 
-const readHooks = (scratch) => {
-  const path = join(scratch, "captured", "hooks.jsonl");
+const readHooks = (captureDir) => {
+  const path = join(captureDir, "hooks.jsonl");
   return existsSync(path)
     ? readFileSync(path, "utf8")
         .split("\n")
@@ -152,13 +156,12 @@ const readHooks = (scratch) => {
         .map((line) => JSON.parse(line))
     : [];
 };
-const setControl = (scratch, control) =>
-  writeFileSync(join(scratch, "captured", "control.json"), JSON.stringify(control), "utf8");
+const setControl = (captureDir, control) => writeFileSync(join(captureDir, "control.json"), JSON.stringify(control), "utf8");
 
 /** One TUI process running `cases` in order; returns one record per case. */
 async function runProcess(root, label, extraArgs, cases) {
-  const { scratch, settingsPath, configDir } = prepare(root, label);
-  setControl(scratch, { Interrupt: { systemMessage: NOTICE } });
+  const { project, captureDir, settingsPath, configDir } = prepare(root, label);
+  setControl(captureDir, { Interrupt: { systemMessage: NOTICE } });
   // One scripted action, re-pointed per request: the case's first agent turn
   // gets the slow Bash call when its prompt asks for one, every other turn text.
   const action = { kind: "text", text: "ready" };
@@ -179,7 +182,7 @@ async function runProcess(root, label, extraArgs, cases) {
     },
   });
   const argv = ["--settings", settingsPath, "--model", "hooknostic-playback", ...extraArgs];
-  const options = { name: "xterm-256color", cols: 160, rows: 50, cwd: scratch, env: environment(proxy.baseUrl, configDir, scratch) };
+  const options = { name: "xterm-256color", cols: 160, rows: 50, cwd: project, env: environment(proxy.baseUrl, configDir, captureDir) };
   const term = pty.spawn(binary, argv, options);
   let raw = "";
   term.onData((data) => {
@@ -191,18 +194,18 @@ async function runProcess(root, label, extraArgs, cases) {
     if (!(await walk(term, screen))) throw new Error("main input line never rendered");
     await sleep(3_000);
     for (const run of cases) {
-      const record = { process: label, case: run.name, rawFrom: raw.length, hooksFrom: readHooks(scratch).length, requestsFrom: playback.requests.length };
+      const record = { process: label, case: run.name, rawFrom: raw.length, hooksFrom: readHooks(captureDir).length, requestsFrom: playback.requests.length };
       try {
-        if (run.control) setControl(scratch, { Interrupt: { systemMessage: NOTICE }, ...run.control });
+        if (run.control) setControl(captureDir, { Interrupt: { systemMessage: NOTICE }, ...run.control });
         term.write(run.prompt);
         await sleep(SETTLE_MS * 2);
         term.write("\r");
-        await run.drive({ term, scratch, proxy, playback, screen, record, hooks: () => readHooks(scratch).slice(record.hooksFrom) });
+        await run.drive({ term, proxy, playback, screen, record, hooks: () => readHooks(captureDir).slice(record.hooksFrom) });
         await sleep(6_000);
       } catch (error) {
         record.error = String(error);
       }
-      setControl(scratch, { Interrupt: { systemMessage: NOTICE } });
+      setControl(captureDir, { Interrupt: { systemMessage: NOTICE } });
       record.rawTo = raw.length;
       record.requestsTo = playback.requests.length;
       results.push(record);
@@ -218,7 +221,7 @@ async function runProcess(root, label, extraArgs, cases) {
     await sleep(1_000);
   }
   // The SessionEnd from the exit lands after the last case.
-  const all = readHooks(scratch);
+  const all = readHooks(captureDir);
   const records = results.map((record) => {
     if (record.rawFrom === undefined) return record;
     const hooks = all.slice(record.hooksFrom, results[results.indexOf(record) + 1]?.hooksFrom ?? all.length);
@@ -309,9 +312,12 @@ const processB = [
 
 const root = mkdtempSync(join(tmpdir(), "hkn-interrupt-claude-"));
 const a = await runProcess(root, "A", ["--allowedTools", "Bash"], processA);
-// Interactive sessions start in auto mode, where no permission prompt is shown
-// and PermissionRequest never fires; manual restores the prompting mode
-// (Claude profile, .capture/claude-permission-mode).
+// Interactive sessions start in auto mode. Over the loopback, which cannot
+// carry auto mode's server-side check, no permission prompt was shown and
+// PermissionRequest did not fire (.capture/claude-permission-mode on 2.1.283).
+// What auto mode prompts with that check available is not established
+// (.capture/claude-hook-surface). manual selects the prompting mode, where the
+// prompt these cases need rendered in every run captured.
 const b = await runProcess(root, "B", ["--permission-mode", "manual"], processB);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
