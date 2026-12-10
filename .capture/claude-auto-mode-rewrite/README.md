@@ -207,11 +207,12 @@ its project is a scratch folder too. Its config starts as
 - **The pty host process**, in memory, never in its environment or on its
   command line. The runner sends `CLAUDE_CODE_OAUTH_TOKEN` over the host's IPC
   channel once, when the host asks (`startPtyHost`'s `privateEnv`). The
-  client in the runner then drops its copy; the runner itself keeps the token
+  client in the runner then drops its copy, as it does when the host
+  disconnects, exits or fails without asking; the runner itself keeps the token
   for the whole run, to redact by it. The IPC message is plaintext: a memory
   dump of the runner or the host can hold the token.
 - **node-pty's spawn path**, which differs by platform. These hold for a native
-  executable, the only kind a paid run launches (below). In node-pty 1.1.0's
+  executable, the only kind a paid run launches (above). In node-pty 1.1.0's
   source (`src/win/conpty.cc`, `src/unix/pty.cc`, `src/unix/spawn-helper.cc`):
   - Windows: the host builds the environment block and calls `CreateProcessW`
     for Claude Code itself; no helper process receives the block. This
