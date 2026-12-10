@@ -271,6 +271,31 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
+### Which harness a test may start
+
+Every harness launch in the drift driver's drives, in OpenCode v2's drive and
+in shell-dialects' version check goes through `scripts/harness-launch.mjs`. It
+resolves the exact file the launch would start (on Windows the working folder
+first, then `PATH` with `PATHEXT`; an override such as `HKN_OPENCODE_BINARY`
+as given), and that file is what starts. Under vitest (`VITEST` or
+`VITEST_WORKER_ID`, which every worker and every process it starts carries) the
+file must be a stand-in from `scripts/harness-stand-ins.mjs`. The one exception
+is a case that grants one real harness by name (`withRealHarness`, which sets
+`HKN_REAL_HARNESS` in its own child's environment), and only where the lane's
+isolation is present (`HOOKNOSTIC_PLAYBACK_NETWORK=none`, set by
+`scripts/without-network.sh` and `scripts/without-network.ps1`).
+`vitest.config.ts` removes an inherited `HKN_REAL_HARNESS`, so a grant never
+comes from the shell. Anything else, or a name that resolves to nothing, is
+refused.
+
+The cases that grant one are `scripts/pi-drift-driver.test.mjs`'s three pi
+playback cases and the OpenCode v2 lane's drive cases in
+`packages/cli/test/opencode-v2-playback.test.ts`. CI runs both lanes inside
+the offline wrappers. Run locally, those cases need the wrapper too; outside it
+they are refused, naming the missing isolation. The harness lanes in
+`packages/cli/test/harness-playback.test.ts` start their harness themselves,
+not through these drives, and are unchanged.
+
 Each package's bundle builds into a staging directory beside its `dist/`,
 holding the package's `.dist.lock` (`scripts/dist-output.mjs`). A second
 bundle in the same checkout waits for the first. Before anything reaches

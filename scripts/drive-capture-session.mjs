@@ -37,6 +37,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { flattenCaptured, isEntrypoint, listCaptured, openCodeV2Drive } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
+import { checkHarnessLaunch } from "./harness-launch.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -125,6 +126,18 @@ function driveHome(harness) {
  */
 function ownHome(homeRoot, harness) {
   return homeRoot === undefined ? driveHome(harness) : join(homeRoot, `${harness}-home-${randomUUID()}`);
+}
+
+/**
+ * Starts the harness `harness` (its binary's name) as runProcess would, after
+ * checkHarnessLaunch has resolved the exact file a launch with `options.env` in
+ * `options.cwd` starts and allowed it (scripts/harness-launch.mjs): under a
+ * test runner a marked stand-in, or the real one a case granted in an isolated
+ * lane. It starts that file. Every drive here starts its harness through this.
+ */
+function runHarness(harness, args, options) {
+  const file = checkHarnessLaunch(harness, harness, { env: options.env, cwd: options.cwd });
+  return runProcess(file, args, options);
 }
 
 function tomlLiteral(value) {
@@ -380,7 +393,7 @@ export async function driveClaude(
   const drift = scratchSubfolder(join(scratch, ".hkn-drift"), scratchRoot);
   scratchSubfolder(join(drift, "claude-config"), scratchRoot);
   const configDir = await prepareClaudeConfigDir(drift, model.key ?? "hooknostic-drift");
-  return runProcess(
+  return runHarness(
     "claude",
     [
       "-p",
@@ -424,7 +437,7 @@ async function drivePi(scratch, model, toolName) {
     model: model.name,
     apiKey: model.key,
   });
-  return runProcess(
+  return runHarness(
     "pi",
     [
       "--provider",
@@ -540,7 +553,7 @@ export async function driveCodex(
   const refusal = codexWindowsAccountRefusal();
   if (refusal !== undefined) throw new Error(refusal);
   await applyCodexDrivePlan(plan, { accountProfile });
-  return runProcess("codex", plan.args, { cwd: scratch, input: prompt, timeoutMs: DRIVE_TIMEOUT_MS, env: plan.env });
+  return runHarness("codex", plan.args, { cwd: scratch, input: prompt, timeoutMs: DRIVE_TIMEOUT_MS, env: plan.env });
 }
 
 /** The arguments of a Codex drive's `codex exec`, which reads its prompt from stdin. */
@@ -590,7 +603,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
   // The PWD-precedence trap: OpenCode trusts inherited PWD over the spawn cwd,
   // so plugins/config resolve against the scratch dir only if PWD says so.
   await runProcess("git", ["init"], { cwd: scratch, env: helperProcessEnv({ scratch }), timeoutMs: 30_000 });
-  return runProcess(
+  return runHarness(
     "opencode",
     ["run", prompt, "--model", `drift/${modelLabel}`, "--print-logs", "--log-level", "DEBUG"],
     {
@@ -610,7 +623,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { sett
   // installed (.capture/copilot/README.md).
   const args = ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
   const accountHome = ownHome(homeRoot, "copilot");
-  return runProcess("copilot", args, {
+  return runHarness("copilot", args, {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
     // The playback lane's own Copilot environment over this drive's: a scratch

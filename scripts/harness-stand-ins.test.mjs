@@ -1,9 +1,9 @@
 // No test may start a real harness: every test file that runs a drift drive
 // puts a stand-in for every harness the driver can start first on PATH
 // (scripts/harness-stand-ins.mjs) before any drive runs.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -20,7 +20,7 @@ describe("the harness stand-ins", () => {
     // helpers (git, npm), and OpenCode v2's binary (.capture/opencode-v2/drive.mjs).
     const driver = readFileSync(join(ROOT, "scripts/drive-capture-session.mjs"), "utf8");
     const started = new Set(
-      [...driver.matchAll(/runProcess\(\s*"([\w-]+)"/g)]
+      [...driver.matchAll(/runHarness\(\s*"([\w-]+)"/g)]
         .map((match) => match[1])
         .filter((name) => !["git", "npm"].includes(name)),
     );
@@ -46,33 +46,5 @@ describe("the harness stand-ins", () => {
     // A test that runs one harness for real says so by name.
     expect(() => assertHarnessesShadowed(env(`${real}${sep}${stand}`), { except: ["codex"] })).not.toThrow();
     expect(resolveOnPath("codex", env(`${stand}${sep}${real}`))?.folder).toBe(stand);
-  });
-
-  it("are put first on PATH by every test file that runs a drift drive", () => {
-    // A file runs a drive when it calls one of the driver's drives, or starts
-    // the driver's CLI with a harness.
-    const runsDrive =
-      /\bdrive(?:Claude|Codex|Copilot|Opencode|Pi)\b|\bplanCodexDrive\b|\bdriver, (?:harness|"(?:claude|codex|copilot|opencode|opencode-v1|opencode-v2|pi)")/;
-    const files = [
-      ...readdirSync(join(ROOT, "scripts"))
-        .filter((name) => name.endsWith(".test.mjs"))
-        .map((name) => join(ROOT, "scripts", name)),
-      ...readdirSync(join(ROOT, "packages", "cli", "test"))
-        .filter((name) => /\.test\.(?:ts|mjs)$/.test(name))
-        .map((name) => join(ROOT, "packages", "cli", "test", name)),
-    ];
-    const running = files.filter((file) => {
-      const source = readFileSync(file, "utf8");
-      return source.includes("drive-capture-session") && runsDrive.test(source);
-    });
-    expect(running.map((file) => relative(ROOT, file).replaceAll("\\", "/")).sort()).toEqual([
-      "scripts/capture-conventions.test.mjs",
-      "scripts/drift-driver-environment.test.mjs",
-      "scripts/pi-drift-driver.test.mjs",
-    ]);
-    for (const file of running) {
-      const source = readFileSync(file, "utf8");
-      expect(source, relative(ROOT, file)).toMatch(/\b(?:shadowHarnesses|assertHarnessesShadowed)\(/);
-    }
   });
 });

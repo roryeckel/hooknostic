@@ -8,6 +8,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { codexWindowsAccountRefusal, describeTools, harnessProbeEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -73,11 +74,14 @@ const versionScratch = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"))
 const copilotIsolation = harness === "copilot" ? await import("../copilot/isolation.mjs") : undefined;
 // Copilot's without auto-update: a bare --version can download a newer build and
 // report it, so the recorded version would not be the one the drive then runs.
-const versionResult = await runProcess(versionCommand, copilotIsolation ? ["--version", "--no-auto-update"] : ["--version"], {
+const versionEnv = copilotIsolation
+  ? copilotIsolation.copilotCaptureEnv({ scratch: versionScratch, extra: { COPILOT_AUTO_UPDATE: "false" } })
+  : harnessProbeEnv(harness, { scratch: versionScratch });
+// The exact file this starts, checked as every harness launch is (scripts/harness-launch.mjs).
+const versionFile = checkHarnessLaunch(harness.startsWith("opencode") ? "opencode" : harness, versionCommand, { env: versionEnv, cwd: versionScratch });
+const versionResult = await runProcess(versionFile, copilotIsolation ? ["--version", "--no-auto-update"] : ["--version"], {
   cwd: versionScratch,
-  env: copilotIsolation
-    ? copilotIsolation.copilotCaptureEnv({ scratch: versionScratch, extra: { COPILOT_AUTO_UPDATE: "false" } })
-    : harnessProbeEnv(harness, { scratch: versionScratch }),
+  env: versionEnv,
   timeoutMs: 30000,
 });
 if (versionResult.code !== 0) throw new Error("Version detection failed");

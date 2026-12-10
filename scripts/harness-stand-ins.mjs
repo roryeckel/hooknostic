@@ -3,10 +3,11 @@
 // first on PATH would start whatever harness is installed: a real one, on a real
 // account. scripts/harness-stand-ins.test.mjs pins that every such test file
 // uses this module, and that its list is the driver's.
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command-lookup.js";
+import { grantRealHarness, STAND_IN_MARKER } from "./harness-launch.mjs";
 
 /**
  * Every harness binary scripts/drive-capture-session.mjs can start, its own
@@ -15,8 +16,8 @@ import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command
  */
 export const DRIFT_HARNESS_BINARIES = Object.freeze(["claude", "codex", "copilot", "opencode", "pi"]);
 
-/** The file that marks a folder of stand-ins written here. */
-const MARKER = ".hooknostic-stand-ins";
+/** The file that marks a folder of stand-ins written here (harness-launch.mjs). */
+const MARKER = STAND_IN_MARKER;
 
 /**
  * Writes into `folder` a launcher for each of `names` (every harness the driver
@@ -123,4 +124,32 @@ export function shadowHarnesses(folder, script, options = {}) {
   return () => {
     process.env.PATH = saved;
   };
+}
+
+/**
+ * `env` for a case that asks for the real `harness` by name: every stand-in
+ * folder on its PATH replaced by a copy without that harness's launcher, so
+ * the installed one resolves, and the grant scripts/harness-launch.mjs honours
+ * where the lane's isolation is present. Every other harness stays a stand-in.
+ */
+export function withRealHarness(harness, env = process.env, { platform = process.platform } = {}) {
+  const pathName = Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const separator = platform === "win32" ? ";" : delimiter;
+  const folders = (env[pathName] ?? "").split(separator).map((folder) => {
+    if (folder === "" || !existsSync(join(folder, MARKER))) return folder;
+    const without = `${folder}-without-${harness}`;
+    mkdirSync(without, { recursive: true });
+    for (const name of readdirSync(folder)) {
+      if (name === harness || name.toLowerCase().startsWith(`${harness.toLowerCase()}.`)) continue;
+      copyFileSync(join(folder, name), join(without, name));
+    }
+    return without;
+  });
+  return grantRealHarness(harness, { ...env, [pathName]: folders.join(separator) });
+}
+
+/** Marks `folder`, whose launchers a test wrote itself, as one of stand-ins. */
+export function markStandIns(folder) {
+  writeFileSync(join(folder, MARKER), "");
+  return folder;
 }

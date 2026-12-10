@@ -8,6 +8,10 @@ import { defineConfig } from "vitest/config";
 // explicit symlinks/junctions so those regressions remain covered on every OS.
 const testTemp = realpathSync.native(tmpdir());
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = testTemp;
+// A real harness starts under the test runner only in a case that grants it
+// by name (scripts/harness-launch.mjs, grantRealHarness): never by inheritance
+// from the shell that started the run.
+for (const name of Object.keys(process.env)) if (name.toUpperCase() === "HKN_REAL_HARNESS") delete process.env[name];
 
 export default defineConfig({
   test: {

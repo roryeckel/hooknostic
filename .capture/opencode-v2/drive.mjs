@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
+const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
 const effect = process.argv[2] ?? "observe";
+// An override is a file to start: checked as every harness launch is
+// (scripts/harness-launch.mjs) before anything is written or started.
+if (process.env.HKN_OPENCODE_BINARY) checkHarnessLaunch("opencode", process.env.HKN_OPENCODE_BINARY);
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
 const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
@@ -361,6 +365,9 @@ if (process.platform === "win32" && !process.env.HKN_OPENCODE_BINARY) {
     executable = join(npmRoot.stdout.trim(), "@opencode/cli/bin/opencode.exe");
   }
 }
+// The exact file every launch below starts, checked before the first of them
+// (scripts/harness-launch.mjs): its --version, and every mode's sessions.
+executable = checkHarnessLaunch("opencode", executable, { env, cwd: project });
 if (process.env.HOOKNOSTIC_PLAYBACK === "opencode-v2") {
   // Playback assertions are keyed to one build; a different binary must fail
   // here rather than as a misleading behavior assertion (issue #151).

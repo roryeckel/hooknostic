@@ -29,6 +29,8 @@ import { readEventRecords } from "../../../.capture/opencode-v2/lifecycle.mjs";
 import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
+// @ts-expect-error The harness stand-ins are plain JavaScript.
+import { withRealHarness } from "../../../scripts/harness-stand-ins.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -54,6 +56,9 @@ const {
   verifyRipgrepSeed,
 } = ripgrepSeed;
 const enabled = process.env["HOOKNOSTIC_PLAYBACK"] === "opencode-v2";
+// Each lane case below asks for the real OpenCode at its own launch of the v2
+// drive; the launch check allows it only in an isolated lane
+// (scripts/harness-launch.mjs).
 const version = process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? opencodeV2Harness.referenceVersion;
 const adapter = resolveTargetAdapter(opencodeAdapter(), {
   id: "opencode",
@@ -676,7 +681,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "notifications"],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 25000,
       },
     );
@@ -700,7 +705,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
         ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode],
         {
           cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-          env: process.env,
+          env: withRealHarness("opencode"),
           timeoutMs: 60000,
         },
       );
@@ -743,7 +748,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "subagent"],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       },
     );
@@ -832,7 +837,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       },
     );
@@ -937,7 +942,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "subagent-late"],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       },
     );
@@ -1019,7 +1024,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   const runReload = (mode: string) =>
     runProcess(process.execPath, ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 90000,
     });
   async function driveReload(mode: string, ran?: Awaited<ReturnType<typeof runReload>>) {
@@ -1319,7 +1324,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "results"],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       },
     );
@@ -1388,7 +1393,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1448,7 +1453,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "tools"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1529,7 +1534,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "package-registry"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1561,7 +1566,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1627,7 +1632,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1677,7 +1682,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 100000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1757,7 +1762,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "shell-background"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1856,7 +1861,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "codemode-ask"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 90000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1909,7 +1914,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 120000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1931,7 +1936,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "stop"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 120000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -1999,7 +2004,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2042,7 +2047,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2069,7 +2074,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "package-hooks"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: withRealHarness("opencode"),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2086,7 +2091,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2145,7 +2150,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2190,7 +2195,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", driver, "project-components-host-disabled"],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       },
     );
@@ -2219,7 +2224,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       ["--experimental-strip-types", driver, "project-components-host-enabled"],
       {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: withRealHarness("opencode"),
         timeoutMs: 60000,
       },
     );
