@@ -26,8 +26,11 @@
 // node-pty. They need `--scratch`. `--runs <n>` repeats each named session. `--evidence` records a
 // build that has no record yet: it writes their redacted summary to
 // stop-prevent-evidence/<version>.json, refuses while that file exists, and
-// refuses a working tree whose extension sources differ from HEAD, because the
-// profile's rating is built into the extension.
+// refuses a working tree where anything that decides the hook, the extension or
+// the observation differs from HEAD (EVIDENCE_SOURCES, the built dist folders,
+// and every file the run loaded: evidenceRevision). A session whose pi exits
+// before the runner's teardown, or a print session whose exit is not the
+// orderly one, fails and records nothing.
 //
 // `HKN_PI_BINARY` names a scratch install under `HKN_PI_SCRATCH_ROOT`
 // (isolated-pi.mjs): every pi start, `--version` included, clears a quarantine
@@ -39,10 +42,27 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { MessageChannel, receiveMessageOnPort } from "node:worker_threads";
 
 import { createRedaction } from "../shell-dialects/redaction.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
+// Every module resolved from here on, for --evidence's coverage check
+// (load-recorder.mjs). Registered after the TypeScript hook, so it sees the
+// URL that hook resolves to.
+const { port1: loadPort, port2: recorderPort } = new MessageChannel();
+register(new URL("./load-recorder.mjs", import.meta.url).href, {
+  data: { port: recorderPort },
+  transferList: [recorderPort],
+});
+const recordedUrls = new Set();
+/** The files this process has loaded since the recorder was registered. */
+function loadedFiles() {
+  for (let entry = receiveMessageOnPort(loadPort); entry !== undefined; entry = receiveMessageOnPort(loadPort)) {
+    recordedUrls.add(entry.message);
+  }
+  return [...recordedUrls].filter((url) => url.startsWith("file:")).map((url) => fileURLToPath(url));
+}
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 // A scratch install only, every pi started without inherited PI_* variables
 // and with a disposable home (isolated-pi.mjs). Neither module loads the
@@ -53,12 +73,18 @@ const {
   assertInside,
   checkoutState,
   childEnvironment,
+  distPackages,
+  EVIDENCE_SOURCES,
   loadInFolder,
+  observePty,
   parseSessionArguments,
   piVersion,
+  printModeExitProblem,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  uncoveredLoads,
+  verifyDist,
   withProcessEnvironment,
   writeNewRecord,
 } = await import("./probe-sessions-runner.mjs");
@@ -192,23 +218,44 @@ const { buildPlaybackArtifact, runProcess, spawnIntact, startModelPlayback, writ
   templateRoot === undefined ? await loadModules() : await loadInFolder(templateRoot.root, loadModules);
 
 /**
- * git, read-only, against the checkout, started in its own scratch folder with
- * a disposable home: no inherited git or user configuration redirects it.
+ * The revision `--evidence` records, once the checkout is shown to be what it
+ * names. Run after the extension is built, so everything that went into it has
+ * been loaded:
+ * - every EVIDENCE_SOURCES file equals HEAD (checkoutState, which reads no git
+ *   configuration of the checkout's);
+ * - every package dist folder the process loaded or the bundle contains is
+ *   what its sources build to (verifyDist; git cannot say, dist is untracked);
+ * - every file the process loaded since the recorder was registered, and every
+ *   module the bundle names, is covered by one of those, node_modules (pinned
+ *   by pnpm-lock.yaml) or the scratch folder (uncoveredLoads). The runner's
+ *   own static imports load before the recorder; EVIDENCE_SOURCES names them.
  */
-function cleanRevision() {
-  const { root } = childRoot("git", "hkn-pi-sessions-git-");
+function evidenceRevision() {
+  const { root } = childRoot("evidence", "hkn-pi-sessions-evidence-");
   try {
-    // A scratch repository borrowing the checkout's objects: the checkout's git
-    // configuration is never read (checkoutState).
-    const sources = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
-    const { revision, differing } = checkoutState(repo, sources, { root, baseEnv });
-    if (differing.length > 0) throw new Error(`Extension sources differ from HEAD:\n${differing.join("\n")}`);
+    const { revision, differing } = checkoutState(repo, EVIDENCE_SOURCES, { root, baseEnv });
+    if (differing.length > 0) throw new Error(`Evidence sources differ from HEAD:\n${differing.join("\n")}`);
+    const bundle = readFileSync(join(template.artifactDir, ".pi", "extensions", "hooknostic.js"), "utf8");
+    const bundled = [...bundle.matchAll(/^\/\/ (\S+\.(?:[cm]?[jt]s|json))$/gm)].map((match) =>
+      resolve(template.artifactDir, match[1]),
+    );
+    const files = [...loadedFiles(), ...bundled];
+    const dists = distPackages(repo, files);
+    for (const name of dists) {
+      const stale = verifyDist(repo, name, { root, baseEnv });
+      if (stale.length > 0) {
+        throw new Error(`packages/${name}/dist is not what its sources build to (run pnpm run bundle):\n${stale.join("\n")}`);
+      }
+    }
+    const uncovered = uncoveredLoads(repo, files, { root: scratch, verifiedDists: dists });
+    if (uncovered.length > 0) {
+      throw new Error(`The run loaded files the evidence check does not cover:\n${uncovered.join("\n")}`);
+    }
     return revision;
   } finally {
     removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });
   }
 }
-const revision = writeEvidence ? cleanRevision() : undefined;
 
 mkdirSync(out, { recursive: true });
 // `--version` in its own case folder, in the environment a session gets
@@ -259,6 +306,11 @@ async function generatedExtension() {
   return template;
 }
 
+// --evidence checks the checkout before any session runs, against everything
+// the extension's build loaded.
+if (writeEvidence) await generatedExtension();
+const revision = writeEvidence ? evidenceRevision() : undefined;
+
 const lines = (path) =>
   existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
@@ -291,13 +343,19 @@ async function runRpc(args, options) {
     }
   });
   child.stderr.on("data", (data) => (state.stderr += data));
-  child.on("close", (code) => Object.assign(state, { code, closed: true }));
+  child.on("close", (code, signal) => Object.assign(state, { code, signal, closed: true }));
+  // pi in RPC mode runs until the runner closes its stdin: an exit before that
+  // is a crash, never an observation, so it fails the session.
+  const exitedEarly = (label) =>
+    new Error(
+      `${label}: pi exited during the observation (exit code ${state.code ?? "none"}, signal ${state.signal ?? "none"}); nothing was recorded: ${state.stderr}`,
+    );
   const waitFor = async (predicate, label) => {
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
       const hit = rows.find(predicate);
       if (hit) return hit;
-      if (state.closed) throw new Error(`${label}: Pi exited ${state.code}: ${state.stderr}`);
+      if (state.closed) throw exitedEarly(label);
       await delay(25);
     }
     throw new Error(`Timed out: ${label}; ${state.stderr}`);
@@ -313,7 +371,14 @@ async function runRpc(args, options) {
   await command("prompt", { message: options.prompt });
   await waitFor((row) => row.type === "agent_settled", "settled");
   if (options.after === "compact") await command("compact");
-  else await delay(WATCH_MS);
+  else {
+    const end = Date.now() + WATCH_MS;
+    while (Date.now() < end) {
+      if (state.closed) throw exitedEarly("watch");
+      await delay(Math.min(100, end - Date.now()));
+    }
+  }
+  if (state.closed) throw exitedEarly("watch");
   // What the RPC stream showed: agent runs, and how long after the first
   // settle the next run started, if one did.
   const settled = rows.findIndex((row) => row.type === "agent_settled");
@@ -335,7 +400,10 @@ async function runRpc(args, options) {
  * folder with the session's environment (startPty, pty-host.mjs), so the
  * console host and node-pty's teardown helper start there too: type the prompt
  * once the session has started, wait for the run to settle, watch, then kill.
- * The exit code is the kill's, so it is not recorded.
+ * The exit code is the kill's, so it is not recorded. pi must stay up until
+ * that kill: an exit before it, at any point in the session, fails the session
+ * with its exit code and signal (observePty), so a crash after the first
+ * settle cannot be recorded as "no continuation".
  */
 async function runTui(args, options) {
   const child = startPty(pi.command, [...pi.args, ...args], {
@@ -344,15 +412,27 @@ async function runTui(args, options) {
     hostCwd: options.root,
   });
   let stderr = "";
+  /** `delay(ms)` that fails as soon as the PTY's process has exited. */
+  const watch = async (ms, check) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      check();
+      await delay(Math.min(100, end - Date.now()));
+    }
+  };
   try {
     await child.ready;
-    await until(() => lines(join(options.capture, "session_start.jsonl")).length > 0, "tui session_start");
-    await delay(1500);
-    child.write(options.prompt);
-    await delay(300);
-    child.write("\r");
-    await until(() => lines(join(options.capture, "agent_settled.jsonl")).length > 0, "tui settled");
-    await delay(WATCH_MS);
+    await observePty(child, async (check) => {
+      // The tee recorded `file`; check() first, so an exit fails the wait.
+      const recorded = (file) => () => (check(), lines(join(options.capture, file)).length > 0);
+      await until(recorded("session_start.jsonl"), "tui session_start");
+      await watch(1500, check);
+      child.write(options.prompt);
+      await watch(300, check);
+      child.write("\r");
+      await until(recorded("agent_settled.jsonl"), "tui settled");
+      await watch(WATCH_MS, check);
+    });
   } catch (error) {
     stderr = String(error);
   } finally {
@@ -512,6 +592,11 @@ for (const [label, config] of selected) {
         }),
       );
       if (!config.tui && result.code !== 0) throw new Error(`${label}: Pi exited ${result.code}: ${result.stderr}`);
+      // In print mode the exit is the observation: only the orderly one counts.
+      if (surface === "print" && config.hook !== undefined) {
+        const problem = printModeExitProblem(result, { reply: config.turns[0].text, events });
+        if (problem !== undefined) throw new Error(`${label}: ${problem}; nothing was recorded: ${result.stderr}`);
+      }
       if (config.hook !== undefined) (records[label] ??= []).push(observation);
     } finally {
       removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });

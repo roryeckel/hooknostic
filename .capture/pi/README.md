@@ -329,6 +329,26 @@ re-run:
   for the build, then restored: from Node 24.23.0 a child spawned without
   `env` gets the process's environment block, which replacing the
   `process.env` object does not change.
+- `--evidence` requires more than the package sources to equal HEAD
+  (`EVIDENCE_SOURCES`): `packages/cli/test/harness-playback.ts`, which writes
+  the prevention hook and builds the extension, the package manifests,
+  tsconfig files and `pnpm-lock.yaml`, `scripts/*.mjs`, and the runner's own
+  files, tee included. The built `sdk` and `agent-plugin` dist folders, which
+  git does not track, must equal a fresh `tsc -p tsconfig.build.json` of their
+  sources. A loader hook (`load-recorder.mjs`) records every file the run
+  loads, and the generated extension names every module it bundles. Any of
+  those not covered by the sources, a verified dist folder, `node_modules`
+  or the scratch folder refuses the evidence. On this checkout the build
+  loaded 232 files and bundled 41 modules, all covered.
+- An exit before the runner's own teardown fails the session and records
+  nothing. A TUI whose process exits during the observation fails with its
+  exit code and signal (`observePty`). Neither can an RPC process that exits
+  before the runner closes its stdin. In print mode the exit is the
+  observation, so only the orderly one counts (`printModeExitProblem`):
+  - exit code 0 with no signal;
+  - the first scripted reply printed;
+  - a `session_shutdown` recorded by the tee. `AgentSessionRuntime.dispose()`
+    emits it from print mode's `finally` (installed `dist`, schema-derived).
 - The scratch-root check's `npm prefix -g` is shared by every probe that calls
   `scratchRoot()`, so they all now run it without secrets, credential
   selectors, or `NODE_*` names, and with `NODE_V8_COVERAGE` empty. npm keeps
@@ -345,6 +365,18 @@ re-run:
   `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
   `lib/windowsPtyAgent.js`), inherit that process's environment and folder,
   not the runner's. node-pty has no option to choose them.
+
+The committed record shows its exits were the expected ones:
+- **Print mode:** all five print runs record exit code 0, the first reply
+  printed (`printed: "FIRST_REPLY"`), one model request, one `agent_settled`,
+  and one `session_shutdown`. Those are the three marks of print mode's
+  orderly exit above. A crash after the first settle would have left a
+  non-zero code or a signal, no printed reply, or no `session_shutdown`.
+- **RPC:** all five RPC runs exited 0 after the runner closed their stdin,
+  with one `session_shutdown`.
+- **TUI:** the TUI runs record no exit, since the runner kills them. Their
+  observation is positive (a second model request carrying the reason, and a
+  second `agent_settled`), which an early exit cannot produce, only cut short.
 
 The committed runs differed in these ways:
 - They ran the global install, through `pi` on PATH.

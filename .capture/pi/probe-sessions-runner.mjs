@@ -3,8 +3,19 @@
 // its arguments, the environment each child gets, where that environment may
 // point, and how a committed record is written (.capture/README.md).
 import { execFileSync, fork } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
@@ -223,6 +234,147 @@ export function gitEnvironment(baseEnv, root, { platform = process.platform, set
   );
 }
 
+/**
+ * The checkout files `--evidence` requires to equal HEAD (git pathspecs), and
+ * the same set as a test on repository-relative paths. It covers what decides
+ * the hook, the extension and the observation:
+ * - every package's source, tests excluded (the adapter, core, runtime, sdk
+ *   and agent-plugin sources the built dist folders come from);
+ * - packages/cli/test/harness-playback.ts, which writes the prevention hook
+ *   and builds the extension;
+ * - package manifests, tsconfig files and pnpm-lock.yaml, which decide module
+ *   resolution, the dist builds, and the node_modules versions (zod is bundled);
+ * - scripts/*.mjs (the TypeScript loader hook, the environment helpers) and the
+ *   runner's own files, the tee among them, and the evidence redaction.
+ * Completeness is checked when the runner runs, not assumed:
+ * {@link uncoveredLoads} refuses any file the process loaded or the bundle
+ * contains that this set, a verified dist folder, node_modules or the scratch
+ * folder does not cover.
+ */
+export const EVIDENCE_SOURCES = Object.freeze([
+  ":(glob)packages/*/src/**",
+  "packages/cli/test/harness-playback.ts",
+  ":(glob)packages/*/package.json",
+  ":(glob)packages/*/tsconfig*.json",
+  "package.json",
+  "pnpm-lock.yaml",
+  ":(glob)tsconfig*.json",
+  ":(glob)scripts/*.mjs",
+  ":(glob).capture/pi/*.mjs",
+  ":(glob).capture/pi/*.ts",
+  ".capture/shell-dialects/redaction.mjs",
+  ":(exclude,glob)**/*.test.ts",
+  ":(exclude,glob)**/*.test.mjs",
+]);
+
+/** {@link EVIDENCE_SOURCES} as a test on a repository-relative path with forward slashes. */
+export function isEvidenceSource(path) {
+  if (/\.test\.(?:ts|mjs)$/.test(path)) return false;
+  return (
+    /^packages\/[^/]+\/src\//.test(path) ||
+    path === "packages/cli/test/harness-playback.ts" ||
+    /^packages\/[^/]+\/(?:package\.json|tsconfig[^/]*\.json)$/.test(path) ||
+    path === "package.json" ||
+    path === "pnpm-lock.yaml" ||
+    /^tsconfig[^/]*\.json$/.test(path) ||
+    /^scripts\/[^/]+\.mjs$/.test(path) ||
+    /^\.capture\/pi\/[^/]+\.(?:mjs|ts)$/.test(path) ||
+    path === ".capture/shell-dialects/redaction.mjs"
+  );
+}
+
+/** The repository-relative form of `path`, or undefined outside the repository. */
+function repoRelative(repo, path, platform) {
+  const rel = relative(comparable(repo, platform), comparable(path, platform)).replaceAll("\\", "/");
+  return rel === "" || rel.startsWith("..") || isAbsolute(rel) ? undefined : rel;
+}
+
+/** The packages whose built dist folder any of `files` (absolute paths) comes from. */
+export function distPackages(repo, files, { platform = process.platform } = {}) {
+  const packages = new Set();
+  for (const file of files) {
+    const match = /^packages\/([^/]+)\/dist\//.exec(repoRelative(repo, file, platform) ?? "");
+    if (match) packages.add(match[1]);
+  }
+  return [...packages].sort();
+}
+
+/**
+ * The files among `files` (absolute paths: what the process loaded and what the
+ * bundle contains) that the evidence check does not cover: not in the scratch
+ * folder `root`, not under node_modules (pinned by pnpm-lock.yaml), not in a
+ * dist folder of `verifiedDists`, and not an {@link isEvidenceSource}. Files
+ * outside the repository other than in `root` are uncovered too.
+ */
+export function uncoveredLoads(repo, files, { root, verifiedDists = [], platform = process.platform } = {}) {
+  const scratch = comparable(root, platform);
+  const uncovered = [];
+  for (const file of files) {
+    if (within(comparable(file, platform), scratch)) continue;
+    const rel = repoRelative(repo, file, platform);
+    if (rel === undefined) {
+      uncovered.push(file);
+      continue;
+    }
+    if (rel.startsWith("node_modules/") || isEvidenceSource(rel)) continue;
+    const dist = /^packages\/([^/]+)\/dist\//.exec(rel);
+    if (dist && verifiedDists.includes(dist[1])) continue;
+    uncovered.push(rel);
+  }
+  return [...new Set(uncovered)].sort();
+}
+
+/** The `.js` files under `dir`, relative, with forward slashes. */
+function javascriptFiles(dir) {
+  const found = [];
+  const walk = (at, prefix) => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) walk(resolve(at, entry.name), rel);
+      else if (/\.[cm]?js$/.test(entry.name)) found.push(rel);
+    }
+  };
+  if (existsSync(dir)) walk(dir, "");
+  return found.sort();
+}
+
+/** The `.js` files that differ between a fresh compile in `built` and `dist`, either way. */
+export function compareJavaScript(built, dist) {
+  const fresh = javascriptFiles(built);
+  const current = javascriptFiles(dist);
+  const differing = [];
+  for (const file of new Set([...fresh, ...current])) {
+    const a = resolve(built, file);
+    const b = resolve(dist, file);
+    if (!existsSync(a) || !existsSync(b) || !readFileSync(a).equals(readFileSync(b))) differing.push(file);
+  }
+  return differing.sort();
+}
+
+/**
+ * Whether `packages/<name>/dist` is what its sources build to: the package's
+ * own `bundle` compile (scripts/build-package-dist.mjs: `tsc -p
+ * tsconfig.build.json`), run into `root` in {@link childEnvironment} from
+ * `root`, compared file for file on its JavaScript output. git cannot say this:
+ * dist is not tracked. Returns the differing files.
+ */
+export function verifyDist(repo, name, { root, baseEnv, exec = execFileSync, platform = process.platform }) {
+  const tsc = resolve(
+    dirname(createRequire(resolve(repo, "scripts", "build-package-dist.mjs")).resolve("@typescript/native/package.json")),
+    "bin",
+    "tsc",
+  );
+  const built = resolve(root, `dist-${name}`);
+  const env = childEnvironment(baseEnv, root, { platform });
+  assertInside(root, env, [root], { platform });
+  exec(process.execPath, [tsc, "-p", resolve(repo, "packages", name, "tsconfig.build.json"), "--outDir", built], {
+    cwd: root,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return compareJavaScript(built, resolve(repo, "packages", name, "dist"));
+}
+
 /** The checkout's git directory and common directory, read from its `.git` without git. */
 function gitDirectories(checkout) {
   const dotGit = resolve(checkout, ".git");
@@ -361,15 +513,15 @@ export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
     host.on("message", (message) => {
       if (message.type === "spawned") onReady({ pid: message.pid, hostCwd: message.hostCwd });
       else if (message.type === "error") onFailure(new Error(`pty host: ${message.message}`));
-      else if (message.type === "exit") done(message.exitCode);
+      else if (message.type === "exit") done({ exitCode: message.exitCode, signal: message.signal ?? null });
     });
-    host.on("exit", () => {
+    host.on("exit", (code, signal) => {
       onFailure(new Error("pty host exited before the PTY started"));
-      done(undefined);
+      done({ exitCode: code, signal, host: true });
     });
     host.on("error", (error) => {
       onFailure(new Error(`pty host did not start: ${error.message}`));
-      done(undefined);
+      done({ exitCode: null, signal: null, host: true });
     });
   });
   if (host.connected) host.send({ type: "spawn", command, args, cwd });
@@ -380,6 +532,55 @@ export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
     write: (data) => host.send({ type: "write", data }),
     kill: () => host.connected && host.send({ type: "kill" }),
   };
+}
+
+/**
+ * Why a print-mode stop-prevent session's exit is not the expected one, or
+ * undefined when it is. In print mode pi exiting is the observation, so a
+ * crash has to be told from the orderly exit by what only that exit leaves
+ * (installed dist/modes/print-mode.js, schema-derived): exit code 0 with no
+ * signal (an error path prints the error and returns 1); stdout exactly the
+ * first scripted reply (print mode prints the last assistant message only when
+ * it ends normally); and a session_shutdown the tee recorded, which
+ * AgentSessionRuntime.dispose() emits from print mode's `finally`.
+ */
+export function printModeExitProblem({ code, signal = null, stdout }, { reply, events }) {
+  if (code !== 0 || signal !== null) return `pi exited with code ${code ?? "none"}, signal ${signal ?? "none"}`;
+  if (stdout.trim() !== reply) return `pi printed ${JSON.stringify(stdout.trim().slice(0, 80))}, not the first reply ${JSON.stringify(reply)}`;
+  if (!(events.session_shutdown >= 1)) return "the tee recorded no session_shutdown, so pi did not shut down in order";
+  return undefined;
+}
+
+/**
+ * Runs `observe` against a PTY from {@link startPty}, then tears it down. The
+ * PTY's process must stay up until then: a process that exits on its own
+ * during the observation (a crash, or pi quitting) is not an observation, so
+ * the session fails with its exit code and signal and records nothing.
+ * `observe(check)` calls `check()` between its waits; `check` throws once the
+ * PTY has exited, and is called once more after `observe` returns. The
+ * runner's own kill comes after, and its exit is expected.
+ */
+export async function observePty(child, observe) {
+  let tearingDown = false;
+  let early;
+  child.exited.then((exit) => {
+    if (!tearingDown) early = exit;
+  });
+  const check = () => {
+    if (early !== undefined) {
+      throw new Error(
+        `the PTY's process exited during the observation (exit code ${early.exitCode ?? "none"}, signal ${early.signal ?? "none"}); nothing was recorded`,
+      );
+    }
+  };
+  try {
+    await observe(check);
+    // Let an exit that has already been reported arrive before the verdict.
+    await new Promise((done) => setImmediate(done));
+    check();
+  } finally {
+    tearingDown = true;
+  }
 }
 
 /**

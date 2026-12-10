@@ -12,7 +12,7 @@
 //
 // Protocol over IPC. In: {type: "spawn", command, args, cwd, cols?, rows?},
 // {type: "write", data}, {type: "kill"}. Out: {type: "spawned", pid,
-// hostCwd}, {type: "exit", exitCode}, {type: "error", message}.
+// hostCwd}, {type: "exit", exitCode, signal}, {type: "error", message}.
 import { createRequire } from "node:module";
 
 const pty = createRequire(new URL("../../packages/cli/package.json", import.meta.url))("node-pty");
@@ -44,8 +44,8 @@ process.on("message", (message) => {
         env: process.env,
       });
       child.onData(() => {});
-      child.onExit(({ exitCode }) => {
-        send({ type: "exit", exitCode });
+      child.onExit(({ exitCode, signal }) => {
+        send({ type: "exit", exitCode, signal: signal ?? null });
         setTimeout(() => process.exit(0), LINGER_MS);
       });
       send({ type: "spawned", pid: child.pid, hostCwd: process.cwd() });

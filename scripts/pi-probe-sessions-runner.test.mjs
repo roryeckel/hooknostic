@@ -32,12 +32,19 @@ import {
   assertInside,
   checkoutState,
   childEnvironment,
+  compareJavaScript,
+  distPackages,
+  EVIDENCE_SOURCES,
+  isEvidenceSource,
   loadInFolder,
+  observePty,
   parseSessionArguments,
   piVersion,
+  printModeExitProblem,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  uncoveredLoads,
   withProcessEnvironment,
   writeNewRecord,
 } from "../.capture/pi/probe-sessions-runner.mjs";
@@ -781,5 +788,164 @@ describe("withProcessEnvironment changes the real environment", () => {
     // Replacing the object would not reach Node 24.23's getEnvPairs() path.
     expect(inside).toBe(saved);
     expect(process.env).toBe(saved);
+  });
+});
+
+describe("evidence sources", () => {
+  it("refuse the evidence when harness-playback.ts, which writes the hook, has an uncommitted change", () => {
+    const repo = tempDir("hkn-pi-evidence-repo-");
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitattributes"), "* text=auto eol=lf\n");
+    mkdirSync(join(repo, "packages", "cli", "test"), { recursive: true });
+    mkdirSync(join(repo, "packages", "adapter-pi", "src"), { recursive: true });
+    writeFileSync(join(repo, "packages", "cli", "test", "harness-playback.ts"), "export const reason = 'a';\n");
+    writeFileSync(join(repo, "packages", "adapter-pi", "src", "shim.ts"), "export {};\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "c");
+    const clean = checkoutState(repo, EVIDENCE_SOURCES, {
+      root: tempDir("hkn-pi-evidence-root-"),
+      baseEnv: process.env,
+    });
+    expect(clean.differing).toEqual([]);
+    writeFileSync(join(repo, "packages", "cli", "test", "harness-playback.ts"), "export const reason = 'b';\n");
+    const edited = checkoutState(repo, EVIDENCE_SOURCES, {
+      root: tempDir("hkn-pi-evidence-root-"),
+      baseEnv: process.env,
+    });
+    expect(edited.differing).toEqual([" M packages/cli/test/harness-playback.ts"]);
+  });
+
+  it("cover what the extension's build loads, and nothing a test changes", () => {
+    for (const path of [
+      "packages/cli/test/harness-playback.ts",
+      "packages/adapter-pi/src/shim.ts",
+      "packages/runtime/src/dispatch.ts",
+      "packages/sdk/src/index.ts",
+      "packages/sdk/package.json",
+      "pnpm-lock.yaml",
+      "scripts/ts-resolve-hook.mjs",
+      ".capture/pi/hooknostic-capture.ts",
+      ".capture/pi/pty-host.mjs",
+      ".capture/shell-dialects/redaction.mjs",
+    ]) {
+      expect(isEvidenceSource(path), path).toBe(true);
+    }
+    for (const path of ["packages/adapter-pi/src/shim.test.ts", "packages/cli/test/other.test.ts", "docs/design.md"]) {
+      expect(isEvidenceSource(path), path).toBe(false);
+    }
+  });
+
+  it("report a loaded file the check does not cover, and an unverified dist folder", () => {
+    const repo = resolve("/repo");
+    const scratch = resolve("/scratch");
+    const files = [
+      resolve(repo, "packages/cli/test/harness-playback.ts"),
+      resolve(repo, "packages/sdk/dist/index.js"),
+      resolve(repo, "packages/agent-plugin/dist/index.js"),
+      resolve(repo, "node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js"),
+      resolve(scratch, "template/project/playback-hooks.ts"),
+      resolve(repo, "packages/cli/test/helper.ts"),
+      resolve("/elsewhere/module.mjs"),
+    ];
+    expect(distPackages(repo, files)).toEqual(["agent-plugin", "sdk"]);
+    expect(uncoveredLoads(repo, files, { root: scratch, verifiedDists: ["sdk"] })).toEqual(
+      [resolve("/elsewhere/module.mjs"), "packages/agent-plugin/dist/index.js", "packages/cli/test/helper.ts"].sort(),
+    );
+  });
+
+  it("find a dist file that differs from a fresh compile, or is missing from either side", () => {
+    const built = tempDir("hkn-pi-dist-built-");
+    const dist = tempDir("hkn-pi-dist-current-");
+    for (const dir of [built, dist]) mkdirSync(join(dir, "sub"));
+    writeFileSync(join(built, "same.js"), "a");
+    writeFileSync(join(dist, "same.js"), "a");
+    writeFileSync(join(built, "sub", "changed.js"), "new");
+    writeFileSync(join(dist, "sub", "changed.js"), "old");
+    writeFileSync(join(built, "added.js"), "x");
+    writeFileSync(join(dist, "stale.js"), "x");
+    writeFileSync(join(dist, "types.d.ts"), "ignored");
+    expect(compareJavaScript(built, dist)).toEqual(["added.js", "stale.js", "sub/changed.js"]);
+  });
+});
+
+describe("observePty", () => {
+  const standIn = (dir, body) => {
+    const script = join(dir, "stand-in.cjs");
+    writeFileSync(script, body);
+    return script;
+  };
+  const end = async (child) => {
+    child.kill();
+    await Promise.race([child.exited, delay(5000)]);
+    const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
+    if (child.host.connected) child.host.disconnect();
+    await Promise.race([gone, delay(10_000)]);
+  };
+  const watch = async (ms, check) => {
+    const stop = Date.now() + ms;
+    while (Date.now() < stop) {
+      check();
+      await delay(50);
+    }
+  };
+
+  it("fails the session, with the exit code, when the PTY's process exits during the observation", async () => {
+    const scratch = tempDir("hkn-pi-observe-test-");
+    const host = join(scratch, "host");
+    mkdirSync(host);
+    // Exits 3 shortly after starting, as a crash after the first settle would.
+    const script = standIn(scratch, "setTimeout(() => process.exit(3), 300);\n");
+    const child = startPty(process.execPath, [script], {
+      cwd: host,
+      env: sessionEnvironment(process.env, host, {}),
+      hostCwd: host,
+    });
+    try {
+      await child.ready;
+      await expect(observePty(child, (check) => watch(4000, check))).rejects.toThrow(/exit code 3/);
+    } finally {
+      await end(child);
+    }
+  });
+
+  it("passes when the PTY's process stays up until the runner's own teardown", async () => {
+    const scratch = tempDir("hkn-pi-observe-test-");
+    const host = join(scratch, "host");
+    mkdirSync(host);
+    const script = standIn(scratch, "setInterval(() => {}, 1000);\n");
+    const child = startPty(process.execPath, [script], {
+      cwd: host,
+      env: sessionEnvironment(process.env, host, {}),
+      hostCwd: host,
+    });
+    try {
+      await child.ready;
+      await expect(observePty(child, (check) => watch(1500, check))).resolves.toBeUndefined();
+    } finally {
+      await end(child);
+    }
+  });
+});
+
+describe("printModeExitProblem", () => {
+  const events = { agent_settled: 1, session_shutdown: 1 };
+  const reply = "FIRST_REPLY";
+
+  it("accepts the orderly print-mode exit: code 0, the first reply printed, session_shutdown recorded", () => {
+    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY\n" }, { reply, events })).toBeUndefined();
+  });
+
+  it("rejects a crash: a non-zero code, a signal, another output, or no session_shutdown", () => {
+    expect(printModeExitProblem({ code: 1, stdout: "" }, { reply, events })).toMatch(/code 1/);
+    expect(printModeExitProblem({ code: null, signal: "SIGKILL", stdout: "" }, { reply, events })).toMatch(/SIGKILL/);
+    expect(printModeExitProblem({ code: 0, stdout: "" }, { reply, events })).toMatch(/not the first reply/);
+    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY" }, { reply, events: { agent_settled: 1 } })).toMatch(
+      /session_shutdown/,
+    );
   });
 });
