@@ -5,7 +5,7 @@
 // scripts/compare-capture-shapes.mjs.
 //
 //   node --experimental-strip-types scripts/drive-capture-session.mjs \
-//     <claude|codex|opencode|pi> [--transport playback|llm] [--scratch <dir>]
+//     <claude|codex|opencode|pi> [--transport playback|llm] [--scratch <dir>] [--capture-manifest <file>]
 //     [--pi-tool powershell]  # alternate-tool capture, not a baseline verdict
 //
 // Exit codes (propagated from the comparator):
@@ -35,7 +35,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   captureSink,
-  clearCaptureExport,
+  claimCaptureManifest,
   flattenCaptured,
   freshRunFolder,
   isEntrypoint,
@@ -43,7 +43,7 @@ import {
   openCodeV2Drive,
   resetCaptureDir,
   runV2Drive,
-  writeCaptureExport,
+  writeCaptureManifest,
 } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
@@ -758,6 +758,9 @@ function parseArgs(argv) {
     } else if (argv[i] === "--scratch") {
       opts.scratch = argv[i + 1];
       i += 1;
+    } else if (argv[i] === "--capture-manifest") {
+      opts.captureManifest = argv[i + 1];
+      i++;
     } else if (argv[i] === "--pi-tool") {
       opts.piTool = argv[i + 1];
       i += 1;
@@ -771,9 +774,18 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.harness === "opencode-v1") opts.harness = "opencode";
-  // This invocation's capture folder is exported under a given --scratch
-  // (CAPTURE_EXPORT): none until this run knows its folder, never an earlier one.
-  if (opts.scratch !== undefined) clearCaptureExport(resolve(opts.scratch));
+  // This invocation's capture folder goes in the manifest its caller names
+  // (--capture-manifest), claimed before anything runs: an existing file is
+  // refused, and none is written without the option.
+  let manifest;
+  if (opts.captureManifest !== undefined) {
+    try {
+      manifest = claimCaptureManifest(opts.captureManifest);
+    } catch (error) {
+      console.error(`[drift] ${error.message}`);
+      process.exit(2);
+    }
+  }
   if (opts.harness === "opencode-v2") {
     if (opts.transport !== "playback") {
       console.error("v2 paid drift capture is not established; use the offline playback transport");
@@ -793,8 +805,8 @@ async function main() {
     } = await runV2Drive(drive, (started) =>
       runProcess(process.execPath, started.args, { cwd: started.cwd, env: started.env, timeoutMs: DRIVE_TIMEOUT_MS }),
     );
-    if (opts.scratch !== undefined && root !== undefined) {
-      writeCaptureExport(drive.scratch, "opencode-v2", captureSink("opencode-v2", root));
+    if (manifest !== undefined && root !== undefined) {
+      writeCaptureManifest(manifest, "opencode-v2", captureSink("opencode-v2", root));
     }
     console.log(result.stdout + result.stderr);
     if (result.code !== 0) process.exit(6);
@@ -814,7 +826,7 @@ async function main() {
   }
   if (opts.harness === undefined || !["claude", "codex", "copilot", "opencode", "pi"].includes(opts.harness)) {
     process.stderr.write(
-      `usage: node --experimental-strip-types ${process.argv[1]} <claude|codex|copilot|opencode|pi> [--transport playback|llm] [--scratch <dir>] [--pi-tool powershell]\n`,
+      `usage: node --experimental-strip-types ${process.argv[1]} <claude|codex|copilot|opencode|pi> [--transport playback|llm] [--scratch <dir>] [--capture-manifest <file>] [--pi-tool powershell]\n`,
     );
     process.exit(2);
   }
@@ -837,8 +849,7 @@ async function main() {
     opts.scratch === undefined ? undefined : freshRunFolder(opts.scratch, opts.harness),
   );
   console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${scratch}`);
-  if (opts.scratch !== undefined)
-    writeCaptureExport(resolve(opts.scratch), opts.harness, captureSink(opts.harness, scratch));
+  if (manifest !== undefined) writeCaptureManifest(manifest, opts.harness, captureSink(opts.harness, scratch));
   if (opts.harness === "opencode") {
     const harnessVersion = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
     if (harnessVersion === undefined || harnessVersion === "") {

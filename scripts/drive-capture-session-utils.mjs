@@ -2,12 +2,15 @@
 // these separate lets their filesystem and entrypoint behavior be tested
 // without loading the driver's TypeScript playback dependencies.
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -171,43 +174,71 @@ export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
 }
 
 /**
- * The file the driver writes under a given --scratch naming this invocation's
- * capture folder: `{ "harness", "captured" }`, `captured` relative to the
- * --scratch folder with "/" separators, so a caller that sees the folder at
- * another path (the workflow outside its container) finds it. The driver
- * removes it first thing, so a run that ends before it knows its folder leaves
- * none, and never an earlier run's.
+ * A drift invocation's capture manifest, at a path its caller chooses
+ * (`--capture-manifest <path>`): `{ "harness", "captured" }`, with
+ * `captured` the folder this run's tee writes to, relative to the manifest's
+ * own folder with "/" separators, so a reader that sees both at another mount
+ * (harness-watch's staging container) resolves it. Nothing is ever deleted:
+ * the path is claimed by exclusive create before the run (an existing file is
+ * refused), and the content is written to a new file beside it and renamed
+ * onto the claimed one. A run that ends before it knows its folder leaves the
+ * claimed file empty, which readers take as no export.
  */
-export const CAPTURE_EXPORT = "drift-capture.json";
 
-/** Removes {@link CAPTURE_EXPORT} from `callerRoot`, if any: the driver's own file there. */
-export function clearCaptureExport(callerRoot) {
-  rmSync(join(callerRoot, CAPTURE_EXPORT), { force: true });
+/** Claims `path` by exclusive create; throws if anything is already there. Returns the absolute path. */
+export function claimCaptureManifest(path) {
+  const manifest = resolve(path);
+  mkdirSync(dirname(manifest), { recursive: true });
+  try {
+    closeSync(openSync(manifest, "wx"));
+  } catch (error) {
+    if (error?.code === "EEXIST") throw new Error(`${manifest} already exists; name a new --capture-manifest path`);
+    throw error;
+  }
+  return manifest;
 }
 
-/**
- * Writes {@link CAPTURE_EXPORT} in `callerRoot` for `captured`, which must be
- * strictly inside it by real location (it need not exist yet; its parent must).
- *
- * @param {string} callerRoot
- * @param {string} harness
- * @param {string} captured
- */
-export function writeCaptureExport(callerRoot, harness, captured) {
-  const real = realpathSync.native(callerRoot);
-  let base = captured;
+/** `path` by real location, for a path whose tail may not exist yet. */
+function realLocation(path) {
+  let base = path;
   const rest = [];
   while (!existsSync(base)) {
-    if (dirname(base) === base) throw new Error(`${captured} has no existing parent`);
+    if (dirname(base) === base) throw new Error(`${path} has no existing parent`);
     rest.unshift(basename(base));
     base = dirname(base);
   }
-  const inside = relative(real, join(realpathSync.native(base), ...rest));
-  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
-    throw new Error(`${captured} is not inside ${callerRoot}`);
+  return join(realpathSync.native(base), ...rest);
+}
+
+/**
+ * Writes the claimed `manifest` ({@link claimCaptureManifest}) for `captured`.
+ *
+ * @param {string} manifest
+ * @param {string} harness
+ * @param {string} captured
+ */
+export function writeCaptureManifest(manifest, harness, captured) {
+  const inside = relative(realpathSync.native(dirname(manifest)), realLocation(captured));
+  const staged = `${manifest}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(staged, `${JSON.stringify({ harness, captured: inside.split(sep).join("/") })}\n`, { flag: "wx" });
+  renameSync(staged, manifest);
+}
+
+/**
+ * The manifest's harness and capture folder (absolute, resolved against the
+ * manifest's folder), or undefined when the file is missing or empty.
+ *
+ * @param {string} manifest
+ */
+export function readCaptureManifest(manifest) {
+  if (!existsSync(manifest)) return undefined;
+  const text = readFileSync(manifest, "utf8").trim();
+  if (text === "") return undefined;
+  const { harness, captured } = JSON.parse(text);
+  if (typeof harness !== "string" || typeof captured !== "string" || captured === "" || isAbsolute(captured)) {
+    throw new Error(`${manifest} names no relative capture folder`);
   }
-  const path = join(callerRoot, CAPTURE_EXPORT);
-  writeFileSync(path, `${JSON.stringify({ harness, captured: inside.split(sep).join("/") })}\n`);
+  return { harness, captured: resolve(dirname(manifest), captured) };
 }
 
 /**

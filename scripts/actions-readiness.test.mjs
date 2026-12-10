@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 it("routes bot updates through readiness while humans, forks, and master pushes keep full CI", () => {
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -345,91 +345,182 @@ it("reports a failed prepare step as a prepare failure, not an install failure",
   expect(capture("success", "success")).toBe("pass");
 });
 
-// The drift step's real body, with docker replaced by a stub that records
-// each call and exits with the code given for its network mode.
-/** The drift step's copy script, for the step's `node scripts/copy-drift-capture.mjs` run outside the checkout. */
-const COPIER = join(fileURLToPath(new URL(".", import.meta.url)), "copy-drift-capture.mjs").replaceAll("\\", "/");
+// The drift step's real body, with docker replaced by a stub that records each
+// call and exits with the code given for its network mode. The staging call
+// really runs scripts/stage-drift-capture.mjs, with the container's /drift
+// mapped to the step's scratch root, as the container user would; the host's
+// collect-drift-capture.mjs runs as the step runs it.
+const SCRIPTS = fileURLToPath(new URL(".", import.meta.url)).replaceAll("\\", "/");
 
-function runDriftDrive({ bridge = 0, none = 0, forceLlm = "false", installed = false, stale = false }) {
+/** Each harness's capture folder in its run folder, and the record its tee writes. */
+const LAYOUT = {
+  claude: { label: "claude", sink: "captured", record: "SessionStart.jsonl" },
+  "opencode-v1": { label: "opencode", sink: ".opencode/plugins/captured", record: "chat.message.jsonl" },
+  "opencode-v2": { label: "hooknostic-v2", sink: "captured", record: "events.jsonl" },
+};
+
+/**
+ * Runs the drift step. `records` lays out what the drive left, as the driver
+ * does: "present" (this run's record, and an earlier run's folder beside it),
+ * "empty" (this run's record file, empty; OpenCode v1's plugin-load.jsonl,
+ * which is no hook record, beside it), "missing" (the manifest names a capture
+ * folder the run never made), "outside" (the manifest names a folder outside
+ * the scratch root, which staging refuses), "unreachable" (as present, with the
+ * run folders made unreachable once staged, as they are to a host uid that
+ * cannot traverse the container user's 0700 folders), or undefined (nothing).
+ */
+function runDriftStep({
+  harness = "claude",
+  bridge = 0,
+  none = 0,
+  forceLlm = "false",
+  installed = false,
+  stale = false,
+  records,
+}) {
+  const { label, sink, record } = LAYOUT[harness];
+  // OpenCode v1's plugin writes plugin-load.jsonl when it loads, before any hook: no evidence of one.
+  const synthetic = harness === "opencode-v1" ? `echo '{}' > "$run/${label}-this/${sink}/plugin-load.jsonl"` : ":";
+  const layouts = {
+    present: `mkdir -p "$run/${label}-older/${sink}" "$run/${label}-this/${sink}"
+          echo '{}' > "$run/${label}-older/${sink}/earlier.jsonl"
+          echo '{}' > "$run/${label}-this/${sink}/${record}"
+          ${synthetic}`,
+    empty: `mkdir -p "$run/${label}-this/${sink}"
+          : > "$run/${label}-this/${sink}/${record}"
+          ${synthetic}`,
+    missing: `mkdir -p "$run/${label}-this"`,
+    outside: `mkdir -p "$SCRATCH_ROOT/../elsewhere"
+          echo '{}' > "$SCRATCH_ROOT/../elsewhere/${record}"`,
+  };
+  layouts.unreachable = layouts.present;
+  const captured = records === "outside" ? "../elsewhere" : `${harness}/${label}-this/${sink}`;
+  const lay =
+    records === undefined
+      ? ""
+      : `run="$SCRATCH_ROOT/${harness}"
+          ${layouts[records]}
+          printf '{"harness":"${harness}","captured":"${captured}"}\\n' > "$SCRATCH_ROOT/$MANIFEST"`;
+  // After staging, the run folders are unreachable: renamed away and, where the
+  // file system honours it, mode 000. The host copy must not need them.
+  const hide =
+    records === "unreachable"
+      ? `mv "$SCRATCH_ROOT/${harness}" "$SCRATCH_ROOT/.unreachable" && chmod 000 "$SCRATCH_ROOT/.unreachable"`
+      : ":";
   const result = runWatchStep(
     "Run the drift capture-compare",
     {
       "inputs.force_llm": forceLlm,
-      "matrix.harness": "claude",
-      "matrix.pkg": "@anthropic-ai/claude-code",
-      "matrix.latest": "2.1.330",
-      "matrix.bootstrap": "install.cjs",
-    },
-    `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
-    ${stale ? "mkdir -p drift && : > drift/installed" : ""}
-    GITHUB_WORKSPACE="$PWD"
-    node() {
-      if [ "$1" = scripts/copy-drift-capture.mjs ]; then shift; command node "${COPIER}" "$@"; else command node "$@"; fi
-    }
-    docker() {
-      case "$*" in
-        *"--network bridge"*) echo "docker: bridge" >> calls.txt; ${installed ? ': > "$SCRATCH_ROOT/installed";' : ""} return ${bridge} ;;
-        *"--network none"*) echo "docker: none" >> calls.txt; return ${none} ;;
-      esac
-    }
-    trap 'cat calls.txt "$GITHUB_OUTPUT"' EXIT`,
-  );
-  return result.stdout.split(/\r?\n/).filter((line) => /^(docker: |code=|failed_phase=)/.test(line));
-}
-
-it("records which part of drift's phase 1 failed, as verify's labels do, and runs no drive", () => {
-  expect(runDriftDrive({ bridge: 1 })).toEqual(["docker: bridge", "code=1", "failed_phase=install"]);
-  // The install and bootstrap left their marker, so the prepare failed.
-  expect(runDriftDrive({ bridge: 1, installed: true })).toEqual(["docker: bridge", "code=1", "failed_phase=prepare"]);
-  // A marker left from before the step cannot count: the step removes it first.
-  expect(runDriftDrive({ bridge: 1, stale: true })).toEqual(["docker: bridge", "code=1", "failed_phase=install"]);
-  // A drive failure in phase 2 is the drive's, as before.
-  expect(runDriftDrive({ none: 6 })).toEqual(["docker: bridge", "docker: none", "code=6", "failed_phase="]);
-  expect(runDriftDrive({ none: 4 })).toEqual(["docker: bridge", "docker: none", "code=4", "failed_phase="]);
-  // The llm transport installs and drives in one container, so it names no phase.
-  expect(runDriftDrive({ bridge: 6, forceLlm: "true" })).toEqual(["docker: bridge", "code=6", "failed_phase="]);
-});
-
-// The drift step's real body uploads one invocation's raw captures: the folder
-// the driver exported under its --scratch (drift-capture.json), never an
-// earlier run's folder beside it. The docker stub stands in for the driver:
-// it leaves both runs' folders and the export, as the driver does.
-it.each([
-  ["claude", "claude", "captured"],
-  ["opencode-v1", "opencode", ".opencode/plugins/captured"],
-  ["opencode-v2", "hooknostic-v2", "captured"],
-])("uploads the %s drift run's exported raw captures, and none of an earlier run's", (harness, label, sink) => {
-  const result = runWatchStep(
-    "Run the drift capture-compare",
-    {
-      "inputs.force_llm": "false",
       "matrix.harness": harness,
       "matrix.pkg": "harness-package",
       "matrix.latest": "1.0.0",
       "matrix.bootstrap": "bootstrap.js",
     },
     `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
+    ${stale ? "mkdir -p drift && : > drift/installed" : ""}
     GITHUB_WORKSPACE="$PWD"
     node() {
-      if [ "$1" = scripts/copy-drift-capture.mjs ]; then shift; command node "${COPIER}" "$@"; else command node "$@"; fi
+      case "$1" in
+        scripts/*) script="$1"; shift; command node "${SCRIPTS}\${script#scripts/}" "$@" ;;
+        *) command node "$@" ;;
+      esac
     }
     docker() {
       case "$*" in
-        *"--network bridge"*) return 0 ;;
+        *stage-drift-capture*)
+          echo "docker: stage" >> calls.txt
+          local args=("$@") n=$#
+          command node "${SCRIPTS}stage-drift-capture.mjs" "$SCRATCH_ROOT\${args[n-3]#/drift}" "$SCRATCH_ROOT" "$SCRATCH_ROOT\${args[n-1]#/drift}"
+          local code=$?
+          ${hide}
+          return $code ;;
+        *"--network bridge"*)
+          echo "docker: bridge" >> calls.txt
+          ${installed ? ': > "$SCRATCH_ROOT/installed";' : ""}
+          ${forceLlm === "true" ? lay : ""}
+          return ${bridge} ;;
         *"--network none"*)
-          run="$SCRATCH_ROOT/${harness}"
-          mkdir -p "$run/${label}-older/${sink}" "$run/${label}-this/${sink}"
-          echo '{}' > "$run/${label}-older/${sink}/earlier.jsonl"
-          echo '{}' > "$run/${label}-this/${sink}/this-run.jsonl"
-          printf '{"harness":"${harness}","captured":"${label}-this/${sink}"}\\n' > "$run/drift-capture.json"
-          return 0 ;;
+          echo "docker: none" >> calls.txt
+          ${lay}
+          return ${none} ;;
       esac
     }
-    trap 'find "captured-${harness}" -type f | sort' EXIT`,
+    trap '{ cat calls.txt "$GITHUB_OUTPUT"; } || true; { find "captured-${harness}" -type f 2>/dev/null | sort; } || true; chmod -R 755 drift 2>/dev/null || true' EXIT`,
   );
-  expect(result.stdout.split(/\r?\n/).filter((line) => line.startsWith("captured-"))).toEqual([
-    `captured-${harness}/this-run.jsonl`,
+  const lines = result.stdout.split(/\r?\n/);
+  return {
+    calls: lines.filter((line) => /^(docker: |code=|failed_phase=)/.test(line)),
+    errors: lines.filter((line) => line.startsWith("::error::")),
+    copied: lines.filter((line) => line.startsWith("captured-")),
+  };
+}
+
+it("records which part of drift's phase 1 failed, as verify's labels do, and runs no drive", () => {
+  const calls = (options) => runDriftStep(options).calls;
+  expect(calls({ bridge: 1 })).toEqual(["docker: bridge", "docker: stage", "code=1", "failed_phase=install"]);
+  // The install and bootstrap left their marker, so the prepare failed.
+  expect(calls({ bridge: 1, installed: true })).toEqual([
+    "docker: bridge",
+    "docker: stage",
+    "code=1",
+    "failed_phase=prepare",
   ]);
+  // A marker left from before the step cannot count: the step removes it first.
+  expect(calls({ bridge: 1, stale: true })).toEqual([
+    "docker: bridge",
+    "docker: stage",
+    "code=1",
+    "failed_phase=install",
+  ]);
+  // A drive failure in phase 2 is the drive's, as before.
+  expect(calls({ none: 6 })).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=6", "failed_phase="]);
+  expect(calls({ none: 4 })).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=4", "failed_phase="]);
+  // The llm transport installs and drives in one container, so it names no phase.
+  expect(calls({ bridge: 6, forceLlm: "true" })).toEqual([
+    "docker: bridge",
+    "docker: stage",
+    "code=6",
+    "failed_phase=",
+  ]);
+});
+
+// A clean verdict needs this invocation's records: the drive's exit 0 with
+// none copied is failed_phase=records, and the exit code stays the drive's.
+describe.each(Object.keys(LAYOUT))("the %s drift step's records", (harness) => {
+  const { record } = LAYOUT[harness];
+
+  it("uploads this run's records, none of an earlier run's, and lets exit 0 stand", () => {
+    const run = runDriftStep({ harness, records: "present" });
+    expect(run.calls).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=0", "failed_phase="]);
+    expect(run.errors).toEqual([]);
+    const expected = [`captured-${harness}/${record}`];
+    if (harness === "opencode-v1") expected.push(`captured-${harness}/plugin-load.jsonl`);
+    expect([...run.copied].sort()).toEqual(expected.sort());
+  });
+
+  it("copies them from staging though the host cannot reach the run folders", () => {
+    const run = runDriftStep({ harness, records: "unreachable" });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase="]);
+    expect(run.copied).toContain(`captured-${harness}/${record}`);
+  });
+
+  it.each(["missing", "empty", "outside"])(
+    "reports records missing when they are %s, keeping exit code 0",
+    (records) => {
+      const run = runDriftStep({ harness, records });
+      expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+      expect(run.errors).toEqual([`::error::drift ${harness}: the drive exited 0, but no non-empty record was copied`]);
+    },
+  );
+
+  it("keeps a failed drive's own code and phase, with records or without", () => {
+    expect(runDriftStep({ harness, none: 4, records: "present" }).calls.slice(-2)).toEqual(["code=4", "failed_phase="]);
+    expect(runDriftStep({ harness, none: 6 }).calls.slice(-2)).toEqual(["code=6", "failed_phase="]);
+    expect(runDriftStep({ harness, bridge: 1, installed: true }).calls.slice(-2)).toEqual([
+      "code=1",
+      "failed_phase=prepare",
+    ]);
+  });
 });
 
 it.each([
@@ -437,6 +528,7 @@ it.each([
   ["install", "4", "install-failure"],
   ["prepare", "1", "prepare-failure"],
   ["prepare", "5", "prepare-failure"],
+  ["records", "0", "records-missing"],
   ["", "0", "clean"],
   ["", "4", "drift"],
   ["", "5", "inconclusive"],

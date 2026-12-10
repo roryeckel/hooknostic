@@ -948,6 +948,10 @@ jobs:
            SCRATCH_HOST="$SCRATCH_ROOT/${{ matrix.harness }}"
            mkdir -p "$SCRATCH_ROOT"
            chmod 777 "$SCRATCH_ROOT"
+          # This step's own capture manifest, in the scratch root it owns: the
+          # driver claims it (refusing one already there) and names this
+          # invocation's capture folder in it (--capture-manifest).
+          MANIFEST="capture-manifest-${{ matrix.harness }}.json"
           CONTAINER_ENVS=()
           if [ "$TRANSPORT" = "llm" ]; then
             CONTAINER_ENVS+=(-e "HARNESS_LLM_MODEL=$HARNESS_LLM_MODEL")
@@ -983,8 +987,8 @@ jobs:
                 '"$INSTALL"'
                 HOOKNOSTIC_PLAYBACK_VERSION="$2" \
                   exec node --experimental-strip-types scripts/drive-capture-session.mjs \
-                  "$3" --transport "$4" --scratch "/drift/$3"
-              ' sh "${{ matrix.pkg }}" "${{ matrix.latest }}" "${{ matrix.harness }}" "$TRANSPORT" \
+                  "$3" --transport "$4" --scratch "/drift/$3" --capture-manifest "/drift/$5"
+              ' sh "${{ matrix.pkg }}" "${{ matrix.latest }}" "${{ matrix.harness }}" "$TRANSPORT" "$MANIFEST" \
               > "drift-report-${{ matrix.harness }}.log" 2>&1
             CODE=$?
           else
@@ -1031,20 +1035,33 @@ jobs:
                   export PATH="$npm_config_prefix/bin:$PATH"
                   node scripts/assert-no-network.mjs --offline --require-env HOOKNOSTIC_PLAYBACK_VERSION,HKN_RIPGREP_DIR --dns-timeout 0
                   exec node --experimental-strip-types scripts/drive-capture-session.mjs \
-                    "$1" --transport playback --scratch "/drift/$1"
-                ' sh "${{ matrix.harness }}" \
+                    "$1" --transport playback --scratch "/drift/$1" --capture-manifest "/drift/$2"
+                ' sh "${{ matrix.harness }}" "$MANIFEST" \
                 >> "drift-report-${{ matrix.harness }}.log" 2>&1
               CODE=$?
             fi
+          fi
+          # This invocation's records, for upload and as evidence. The run
+          # folders are 0700 and the container user's, which this runner's uid
+          # cannot traverse, so that user stages the capture folder the manifest
+          # names (regular files only, readable to all) in a new folder under
+          # /drift, with no network; this host then copies the staging folder.
+          # Still under set +e: whatever the copy finds, an install, prepare or
+          # drive failure keeps its own code and phase.
+          docker run --network none "${COMMON[@]}" "$IMAGE" \
+            node scripts/stage-drift-capture.mjs "/drift/$MANIFEST" /drift "/drift/staged-${{ matrix.harness }}"
+          node scripts/collect-drift-capture.mjs "${{ matrix.harness }}" \
+            "$SCRATCH_ROOT/staged-${{ matrix.harness }}" "./captured-${{ matrix.harness }}"
+          RECORDS=$?
+          # A drive that exited 0 is no clean run without its records.
+          if [ "$CODE" = 0 ] && [ -z "${FAILED_PHASE:-}" ] && [ "$RECORDS" != 0 ]; then
+            FAILED_PHASE=records
+            echo "::error::drift ${{ matrix.harness }}: the drive exited 0, but no non-empty record was copied"
           fi
           set -e
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
           cat "drift-report-${{ matrix.harness }}.log"
-          # Copy this invocation's raw captures next to the workspace for
-          # artifact upload: the folder the driver exported under its --scratch
-          # (drift-capture.json), each run having a fresh folder of its own.
-          node scripts/copy-drift-capture.mjs "$SCRATCH_HOST" "./captured-${{ matrix.harness }}"
 
       - name: Write the verdict artifact
         if: always() && steps.gate.outputs.run == 'true'
@@ -1055,10 +1072,13 @@ jobs:
           # 6 (no capture or a failed harness process) is also non-clean.
           # The playback transport's phase 1 runs before any drive: a failed
           # install or bootstrap is install-failure, a failed prepare is
-          # prepare-failure (the labels verify uses), whatever the code.
+          # prepare-failure (the labels verify uses), whatever the code. A
+          # drive that exited 0 but left no non-empty record to copy is
+          # records-missing; the exit code recorded stays the drive's own.
           CODE="${{ steps.drive.outputs.code }}"
           if [ "${{ steps.drive.outputs.failed_phase }}" = "install" ]; then VERDICT=install-failure
           elif [ "${{ steps.drive.outputs.failed_phase }}" = "prepare" ]; then VERDICT=prepare-failure
+          elif [ "${{ steps.drive.outputs.failed_phase }}" = "records" ]; then VERDICT=records-missing
           elif [ "$CODE" = "0" ]; then VERDICT=clean
           elif [ "$CODE" = "4" ]; then VERDICT=drift
           elif [ "$CODE" = "5" ]; then VERDICT=inconclusive

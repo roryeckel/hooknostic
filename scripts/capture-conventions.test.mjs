@@ -23,9 +23,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { readProjectToml } from "../packages/core/src/project-toml.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
-import { copyDriftCapture } from "./copy-drift-capture.mjs";
-import { CAPTURE_EXPORT } from "./drive-capture-session-utils.mjs";
+import { recordEvidence } from "./collect-drift-capture.mjs";
+import { readCaptureManifest } from "./drive-capture-session-utils.mjs";
 import { withoutNames } from "./environment-names.mjs";
+import { stageDriftCapture } from "./stage-drift-capture.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const tempDirs = [];
@@ -211,7 +212,7 @@ process.exit(result.code ?? 1);
   const driveStandIn = (
     harness,
     inherited,
-    { expectFailure = false, root: reused, cli = false, anyStatus = false } = {},
+    { expectFailure = false, root: reused, cli = false, anyStatus = false, args: extra = [] } = {},
   ) => {
     // A reused root runs the drive again in the same scratch folder.
     const root = reused ?? tempDir("hooknostic-drift-records-");
@@ -249,7 +250,14 @@ process.exit(result.code ?? 1);
     }
     const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
     const args = cli
-      ? ["--experimental-strip-types", join(repo, "scripts/drive-capture-session.mjs"), harness, "--scratch", scratch]
+      ? [
+          "--experimental-strip-types",
+          join(repo, "scripts/drive-capture-session.mjs"),
+          harness,
+          "--scratch",
+          scratch,
+          ...extra,
+        ]
       : ["--experimental-strip-types", drive, driver, repo, harness, scratch];
     const result = spawnSync(process.execPath, args, {
       cwd: root,
@@ -290,12 +298,12 @@ process.exit(result.code ?? 1);
     },
   );
 
-  // harness-watch uploads the folder the driver exports under --scratch
-  // (CAPTURE_EXPORT): this invocation's, never an earlier run's beside it, and
-  // the workflow's copy (scripts/copy-drift-capture.mjs) takes only that one.
-  // OpenCode v1 exports before its plugin dependency is installed, so with no
-  // build named it stops right after; OpenCode v2's drive.mjs runs with Node
-  // standing in for OpenCode, and its root is exported whatever its exit.
+  // harness-watch stages the folder named in the manifest the driver writes at
+  // the path its caller gives (--capture-manifest): this invocation's, never an
+  // earlier run's beside it. OpenCode v1 writes it before its plugin dependency
+  // is installed, so with no build named it stops right after; OpenCode v2's
+  // drive.mjs runs with Node standing in for OpenCode, and its root is named
+  // whatever its exit. A file at the old fixed name in the caller's root stays.
   it.each([
     ["claude", "claude", ["captured"]],
     ["codex", "codex", ["captured"]],
@@ -303,40 +311,76 @@ process.exit(result.code ?? 1);
     ["opencode-v1", "opencode", [".opencode", "plugins", "captured"]],
     ["opencode-v2", "hooknostic-v2", ["captured"]],
   ])(
-    "export the %s run's own capture folder under --scratch, and copy only that one",
+    "name the %s run's own capture folder in the manifest its caller chose, and stage only that one",
     (harness, label, sink) => {
-      const root = tempDir("hooknostic-drift-export-");
+      const root = tempDir("hooknostic-drift-manifest-");
       const caller = join(root, "scratch");
-      // An earlier run's folder and records, and the export it left.
+      // An earlier run's folder and records, and a caller's file at the old export name.
       const older = join(caller, `${label}-older`, ...sink);
       mkdirSync(older, { recursive: true });
       writeFileSync(join(older, "earlier.jsonl"), "{}\n");
-      writeFileSync(
-        join(caller, CAPTURE_EXPORT),
-        JSON.stringify({ harness, captured: relative(caller, older).split(sep).join("/") }),
-      );
+      writeFileSync(join(caller, "drift-capture.json"), "the caller's\n");
+      const manifest = join(root, "manifests", `${harness}.json`);
       const inherited =
         harness === "opencode-v2"
           ? { HKN_OPENCODE_BINARY: process.execPath, HOOKNOSTIC_PLAYBACK_VERSION: "" }
           : { HOOKNOSTIC_PLAYBACK_VERSION: "" };
-      const { result } = driveStandIn(harness, inherited, { root, cli: true, anyStatus: true });
-      const exported = JSON.parse(readFileSync(join(caller, CAPTURE_EXPORT), "utf8"));
-      expect(exported.harness, result.stdout + result.stderr).toBe(harness === "opencode-v1" ? "opencode" : harness);
-      const parts = exported.captured.split("/");
-      expect(parts.slice(1), result.stdout + result.stderr).toEqual(sink);
-      expect(parts[0].startsWith(`${label}-`) && parts[0] !== `${label}-older`).toBe(true);
+      const { result } = driveStandIn(harness, inherited, {
+        root,
+        cli: true,
+        anyStatus: true,
+        args: ["--capture-manifest", manifest],
+      });
+      const output = result.stdout + result.stderr;
+      const entry = readCaptureManifest(manifest);
+      expect(entry?.harness, output).toBe(harness === "opencode-v1" ? "opencode" : harness);
+      const run = relative(caller, entry.captured).split(sep);
+      expect(run.slice(1), output).toEqual(sink);
+      expect(run[0].startsWith(`${label}-`) && run[0] !== `${label}-older`).toBe(true);
       if (harness !== "opencode-v1" && harness !== "opencode-v2") {
-        // This run's records are there, and the copy takes them and nothing older.
-        const out = join(root, "uploaded");
-        copyDriftCapture(caller, out);
-        const copied = readdirSync(out, { recursive: true }).map(String);
-        expect(copied.filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(0);
-        expect(copied).not.toContain("earlier.jsonl");
+        // This run's records stage, as harness-watch stages them, and are evidence; the earlier run's do not.
+        const staged = join(root, "staged");
+        expect(stageDriftCapture(manifest, root, staged).status).toBe("staged");
+        expect(readdirSync(staged)).not.toContain("earlier.jsonl");
+        expect(recordEvidence(harness, staged).length, output).toBeGreaterThan(0);
       }
       expect(readFileSync(join(older, "earlier.jsonl"), "utf8")).toBe("{}\n");
+      expect(readFileSync(join(caller, "drift-capture.json"), "utf8")).toBe("the caller's\n");
     },
     120_000,
   );
+
+  it("keep each invocation's manifest its own when two share a root", () => {
+    const root = tempDir("hooknostic-drift-manifests-");
+    const first = join(root, "first.json");
+    const second = join(root, "second.json");
+    driveStandIn("claude", {}, { root, cli: true, anyStatus: true, args: ["--capture-manifest", first] });
+    driveStandIn("claude", {}, { root, cli: true, anyStatus: true, args: ["--capture-manifest", second] });
+    const a = readCaptureManifest(first).captured;
+    const b = readCaptureManifest(second).captured;
+    expect(a).not.toBe(b);
+    expect(dirname(dirname(a))).toBe(dirname(dirname(b)));
+  }, 120_000);
+
+  it("refuse a manifest path that already exists, before anything runs", () => {
+    const root = tempDir("hooknostic-drift-manifest-taken-");
+    const manifest = join(root, "taken.json");
+    writeFileSync(manifest, "someone else's\n");
+    const { result } = driveStandIn(
+      "claude",
+      {},
+      {
+        root,
+        cli: true,
+        anyStatus: true,
+        args: ["--capture-manifest", manifest],
+      },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("already exists");
+    expect(readFileSync(manifest, "utf8")).toBe("someone else's\n");
+    expect(existsSync(join(root, "scratch"))).toBe(false);
+  }, 60_000);
 
   const standIns = ["claude", "codex", "copilot", "opencode"];
   // A drive's check is against this run's session, as its hooks reported it: an

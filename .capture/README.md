@@ -23,7 +23,12 @@ A runner's `--scratch` option names the folder its harness process runs in.
   the drive makes its own run folder, `hooknostic-v2-XXXXXX`, and prints it
   (`{"root": ...}`). That session runs in `<run>/project`, and its records go
   to `<run>/captured`. Nothing the caller placed in the folder is emptied or
-  read, and no earlier run's records are.
+  read, and no earlier run's records are. With `--capture-manifest <file>`
+  the driver names this run's capture folder in that file, relative to the
+  file's own folder (`{"harness", "captured"}`). It claims the path before
+  anything runs and refuses one that already exists. Without the option it
+  writes no manifest. harness-watch passes a path of its own and stages the
+  folder it names (`scripts/stage-drift-capture.mjs`).
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs in a new folder in the run's temporary root, never the
   checkout. It reads `--scratch` as the other Pi runners do (`scratchOption` in
