@@ -9,24 +9,82 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { withoutClaudeSession, withoutNames } from "../../scripts/environment-names.mjs";
 
 /**
- * Model credentials by family, so a provider's other variables go too. On
- * Windows a pattern ignores case (scripts/environment-names.mjs).
+ * Variables that hold a credential, or select or locate one, and variables
+ * that route a request elsewhere:
+ * - model providers by family, every variable of each (ANTHROPIC_*, including
+ *   ANTHROPIC_BEDROCK_BASE_URL, ANTHROPIC_VERTEX_* and ANTHROPIC_FOUNDRY_*;
+ *   OPENAI_*, OPENROUTER_*, HARNESS_LLM_*);
+ * - the clouds Claude Code can reach models through, with their credential
+ *   chains' selectors (AWS_*, such as AWS_PROFILE, AWS_CONFIG_FILE,
+ *   AWS_SHARED_CREDENTIALS_FILE, AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE;
+ *   GOOGLE_*, GCLOUD_*, CLOUDSDK_*, CLOUD_ML_*, VERTEX_*; AZURE_*);
+ * - Claude Code's own provider switches (CLAUDE_CODE_USE_BEDROCK, _VERTEX,
+ *   _FOUNDRY, and CLAUDE_CODE_SKIP_*_AUTH);
+ * - proxies, which can carry credentials and would route the loopback
+ *   (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY), and telemetry exporters,
+ *   whose headers can carry tokens (OTEL_*);
+ * - anything named as a secret: a name ending TOKEN, SECRET, PASSWORD,
+ *   PASSWD, API_KEY, APIKEY, ACCESS_KEY, PRIVATE_KEY or CREDENTIAL(S).
+ * On Windows each pattern ignores case.
  */
-const CREDENTIALS = /^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION|HARNESS_LLM)_/;
+export const SECRET_NAMES = [
+  /^(?:ANTHROPIC|OPENAI|OPENROUTER|HARNESS_LLM)_/,
+  /^(?:AWS|GOOGLE|GCLOUD|CLOUDSDK|CLOUD_ML|VERTEX|AZURE)_/,
+  /^CLAUDE_CODE_(?:USE_(?:BEDROCK|VERTEX|FOUNDRY)|SKIP_(?:BEDROCK|VERTEX|FOUNDRY)_AUTH)$/,
+  /^(?:HTTPS?|ALL|NO)_PROXY$/,
+  /^OTEL_/,
+  /(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)$/,
+];
 
 /**
- * The inherited environment minus model credentials, an enclosing Claude
- * session's variables (withoutClaudeSession: CLAUDECODE, AI_AGENT, TRACEPARENT
- * and every CLAUDE_* name but the Git Bash locator) and HKN_CAPTURE_DIR, which
- * no tee here reads: these probes own their runs and pass each tee its folder
- * as an argument (.capture/README.md). On Windows every spelling of a name
- * goes, since a child reads `Anthropic_Api_Key` as ANTHROPIC_API_KEY.
+ * `env` without SECRET_NAMES. Local to these runners for now: the same idea
+ * as the withoutSecrets a sibling branch adds to scripts/environment-names.mjs,
+ * to be folded into that one once both have landed.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {{ platform?: string }} [options]
+ */
+export function withoutSecrets(env, { platform = process.platform } = {}) {
+  return withoutNames(env, SECRET_NAMES, { platform });
+}
+
+/**
+ * Node settings that load code into, or point at files for, every Node
+ * process that inherits them: a NODE_OPTIONS `--require` or `--import`
+ * preload, module and REPL module paths, extra CA certificates, and files or
+ * folders Node writes (REPL history, coverage, the compile cache, redirected
+ * warnings) or reads (ICU data). A launcher removes them; none may reach a
+ * child.
+ */
+export const NODE_RUNTIME_NAMES = [
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_REPL_EXTERNAL_MODULE",
+  "NODE_REPL_HISTORY",
+  "NODE_V8_COVERAGE",
+  "NODE_COMPILE_CACHE",
+  "NODE_REDIRECT_WARNINGS",
+  "NODE_ICU_DATA",
+];
+
+/** The loopback model's placeholder key: the one ANTHROPIC_API_KEY a child may get. */
+export const LOOPBACK_API_KEY = "hooknostic-playback";
+
+/**
+ * The inherited environment minus credentials and their selectors
+ * (withoutSecrets), an enclosing Claude session's variables
+ * (withoutClaudeSession: CLAUDECODE, AI_AGENT, TRACEPARENT and every CLAUDE_*
+ * name but the Git Bash locator) and HKN_CAPTURE_DIR, which no tee here reads:
+ * these probes own their runs and pass each tee its folder as an argument
+ * (.capture/README.md). On Windows every spelling of a name goes, since a
+ * child reads `Anthropic_Api_Key` as ANTHROPIC_API_KEY.
  *
  * @param {Record<string, string | undefined>} [env]
  * @param {{ platform?: string }} [options]
  */
 export function cleanEnv(env = process.env, { platform = process.platform } = {}) {
-  return withoutClaudeSession(withoutNames(env, [CREDENTIALS, "HKN_CAPTURE_DIR"], { platform }), { platform });
+  return withoutClaudeSession(withoutSecrets(withoutNames(env, ["HKN_CAPTURE_DIR"], { platform }), { platform }), { platform });
 }
 
 /**
@@ -173,6 +231,17 @@ export function assertInsideScratch(env, scratch, names = HOME_NAMES, { platform
   for (const name of names) inside(readOnce(env, name, fold), name, scratch, fold);
 }
 
+/** True for the two provider settings a loopback run sets itself: its placeholder key, and a loopback base URL. */
+function loopbackSetting(key, value, fold) {
+  if (key === fold("ANTHROPIC_API_KEY")) return value === LOOPBACK_API_KEY;
+  if (key !== fold("ANTHROPIC_BASE_URL")) return false;
+  try {
+    return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Throws unless `env`, the environment a child is about to start with, keeps
  * it inside `scratch`: every one of HOME_NAMES, and on Windows HOMEDRIVE plus
@@ -189,6 +258,18 @@ export function assertIsolatedEnvironment(env, scratch, { platform = process.pla
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
   for (const name of REDIRECT_NAMES) {
     if (Object.keys(env).some((key) => fold(key) === fold(name))) inside(readOnce(env, name, fold), name, scratch, fold);
+  }
+  for (const name of NODE_RUNTIME_NAMES) {
+    const key = Object.keys(env).find((candidate) => fold(candidate) === fold(name));
+    if (key !== undefined) throw new Error(`${key} may not be set for a child: it loads code into, or points files at, every Node process that inherits it`);
+  }
+  // What withoutSecrets would remove may not reach a child, except the
+  // loopback model's placeholder key and a loopback base URL.
+  const kept = withoutSecrets(env, { platform });
+  for (const key of Object.keys(env).filter((name) => !Object.hasOwn(kept, name))) {
+    if (!loopbackSetting(fold(key), env[key], fold)) {
+      throw new Error(`${key} may not be set for a child: it holds, selects or locates a credential, or routes requests`);
+    }
   }
   const gitFamily = platform === "win32" ? new RegExp(GIT_FAMILY.source, "i") : GIT_FAMILY;
   for (const key of Object.keys(env).filter((name) => gitFamily.test(name))) {

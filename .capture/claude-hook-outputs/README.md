@@ -72,6 +72,45 @@ scratch folder that leads out of it counts as outside (`realLocation`). A test
 holds each runner to starting children only through its launcher
 (`scripts/claude-hook-outputs-environment.test.mjs`).
 
+**What a child never gets.** Before it sets anything, the launcher removes,
+in any spelling on Windows:
+
+- credentials, what selects or locates them, and what routes requests
+  (`withoutSecrets`, `SECRET_NAMES`, local here until it folds into the
+  `withoutSecrets` a sibling branch adds to `scripts/environment-names.mjs`):
+  every `ANTHROPIC_*` (Bedrock, Vertex and Foundry settings included),
+  `OPENAI_*`, `OPENROUTER_*`, `HARNESS_LLM_*`; the clouds' families `AWS_*`
+  (`AWS_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`,
+  `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, ...), `GOOGLE_*`, `GCLOUD_*`,
+  `CLOUDSDK_*`, `CLOUD_ML_*`, `VERTEX_*` and `AZURE_*`; Claude Code's provider
+  switches (`CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`,
+  `CLAUDE_CODE_SKIP_*_AUTH`); proxies (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`); telemetry exporters (`OTEL_*`); and any name
+  ending `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `APIKEY`,
+  `ACCESS_KEY`, `PRIVATE_KEY` or `CREDENTIAL(S)`. Before 2026-12-10 only the
+  provider families, `AWS_*`, `GOOGLE_APPLICATION_*` and `AZURE_OPENAI_*` went,
+  so other secret-named variables on the capturing host reached Claude Code
+  and its hooks;
+- an enclosing Claude Code session's variables (`withoutClaudeSession`);
+- every Git variable (above) and the XDG base folders;
+- Node's preloads and paths (`NODE_RUNTIME_NAMES`): `NODE_OPTIONS`,
+  `NODE_PATH`, `NODE_EXTRA_CA_CERTS`, `NODE_REPL_EXTERNAL_MODULE`,
+  `NODE_REPL_HISTORY`, `NODE_V8_COVERAGE`, `NODE_COMPILE_CACHE`,
+  `NODE_REDIRECT_WARNINGS` and `NODE_ICU_DATA`. Every Node child, the pty host,
+  CLI builds and the generated runtime's cold starts included, then starts
+  without a preload. None was set on the capturing host, so neither
+  `session-end.mjs`'s cold-start times nor Claude Code's start-up measured one.
+
+Its check then refuses any of these in a child's environment, except the two
+settings a loopback run makes itself: `ANTHROPIC_API_KEY` set to the
+placeholder key, and an `ANTHROPIC_BASE_URL` on 127.0.0.1, localhost or ::1.
+Every child also gets a working folder inside the scratch folder: the
+caller's, checked, or the launcher's own `work` folder beside the home. None
+runs in the runner's folder, the checkout: no Git call or other child of these
+runners operates on it. The only Git command a runner starts is `git init` in
+its scratch project, a new repository whose config is its own; the CLI's
+build and sync run no Git (they read a project's `.git` files, in scratch).
+
 **The TUI's pty.** node-pty does work of its own in the process that owns a
 terminal: on Windows, killing a ConPTY terminal (node-pty 1.1.0,
 `windowsPtyAgent.js`, `kill` then `_getConsoleProcessList`) forks

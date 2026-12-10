@@ -5,12 +5,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   assertInsideScratch,
   assertIsolatedEnvironment,
+  assertPathInside,
   cleanEnv,
   HOME_NAMES,
   isolatedHome,
@@ -228,6 +230,126 @@ describe("claude-hook-outputs launcher", () => {
   const outside = resolve(tmpdir(), "hkn-not-the-scratch");
   afterEach(() => {
     for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("starts every child in a working folder inside the scratch folder, never the runner's own", () => {
+    // Review ruling: no Git call, or any other child, may run in the real
+    // checkout. A child given no folder would inherit the runner's.
+    const context = launcherIn();
+    context.launch.binary();
+    context.launch.exec(process.execPath, ["runtime.mjs"], { env: context.launch.env });
+    for (const call of context.recorders.exec.calls) {
+      expect(typeof call.options.cwd, call.file).toBe("string");
+      expect(() => assertPathInside(call.options.cwd, "cwd", context.scratch)).not.toThrow();
+    }
+    const checkout = fileURLToPath(new URL("..", import.meta.url));
+    expect(() => context.launch.exec("git", ["status"], { env: context.launch.env, cwd: checkout })).toThrow(
+      "working folder points outside the scratch folder",
+    );
+    expect(() => context.launch.runProcess("claude", [], { env: context.launch.env, cwd: checkout })).toThrow(
+      "working folder points outside the scratch folder",
+    );
+    // A project outside the scratch folder: its git init is refused.
+    const elsewhere = mkdtempSync(join(tmpdir(), "hkn-launch-elsewhere-"));
+    made.push(elsewhere);
+    expect(() => context.launch.prepareRun(elsewhere, "case", {})).toThrow(
+      "working folder points outside the scratch folder",
+    );
+    expect(context.recorders.exec.calls.filter((call) => call.file === "git")).toEqual([]);
+    expect(context.recorders.run.calls).toEqual([]);
+  });
+
+  it("removes inherited Node preloads and path settings, in any spelling on Windows, from every child", () => {
+    // Review ruling: an inherited NODE_OPTIONS preload would run in every Node
+    // child (the pty host, the CLI build, the generated runtime) and whatever
+    // they fork.
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    made.push(scratch);
+    const real = resolve(tmpdir(), "hkn-real-home");
+    const host = recorder(() => ({ pid: 1, connected: true, on() {}, send() {}, disconnect() {}, unref() {} }));
+    const launch = createLauncher(scratch, {
+      base: {
+        PATH: "x",
+        NODE_OPTIONS: `--require=${join(real, "preload.cjs")}`,
+        NODE_PATH: join(real, "node_modules"),
+        NODE_EXTRA_CA_CERTS: join(real, "ca.pem"),
+        NODE_REPL_EXTERNAL_MODULE: join(real, "repl.js"),
+        NODE_REPL_HISTORY: join(real, ".node_repl_history"),
+        NODE_V8_COVERAGE: join(real, "coverage"),
+        NODE_COMPILE_CACHE: join(real, "cache"),
+        NODE_REDIRECT_WARNINGS: join(real, "warnings.txt"),
+        NODE_ICU_DATA: join(real, "icu"),
+        ...(process.platform === "win32" ? { Node_Options: "--import=x" } : {}),
+      },
+      execFile: recorder().start,
+      startProcess: host.start,
+    });
+    const node = Object.keys(launch.env).filter((name) =>
+      (process.platform === "win32" ? /^node_/i : /^NODE_/).test(name),
+    );
+    expect(node).toEqual([]);
+    launch.spawnPty("claude", [], { env: launch.env, cwd: join(scratch, "project") });
+    expect(Object.keys(host.calls[0].options.env).filter((name) => /^node_options$/i.test(name))).toEqual([]);
+    expect(() => launch.childEnv({ NODE_OPTIONS: "--require=x" })).toThrow("NODE_OPTIONS may not be set for a child");
+  });
+
+  it("removes credential selectors and other secrets, keeping only the loopback's own key and URL", () => {
+    // Review ruling: variables that select or locate credentials let a
+    // Bedrock or Vertex credential chain, or a tool, reach outside the scratch
+    // folder; secret-named variables reached every child.
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    made.push(scratch);
+    const real = resolve(tmpdir(), "hkn-real-home");
+    const selectors = {
+      AWS_PROFILE: "prod",
+      AWS_CONFIG_FILE: join(real, ".aws", "config"),
+      AWS_SHARED_CREDENTIALS_FILE: join(real, ".aws", "credentials"),
+      AWS_ROLE_ARN: "arn:aws:iam::1:role/x",
+      AWS_WEB_IDENTITY_TOKEN_FILE: join(real, "token"),
+      AWS_BEARER_TOKEN_BEDROCK: "t",
+      GOOGLE_APPLICATION_CREDENTIALS: join(real, "adc.json"),
+      GOOGLE_CLOUD_PROJECT: "p",
+      GCLOUD_PROJECT: "p",
+      CLOUDSDK_CONFIG: join(real, "gcloud"),
+      CLOUD_ML_REGION: "us-east5",
+      VERTEX_REGION_CLAUDE_3_5_HAIKU: "us-east5",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      CLAUDE_CODE_USE_VERTEX: "1",
+      CLAUDE_CODE_USE_FOUNDRY: "1",
+      ANTHROPIC_BEDROCK_BASE_URL: "https://bedrock.example",
+      ANTHROPIC_VERTEX_PROJECT_ID: "p",
+      ANTHROPIC_FOUNDRY_API_KEY: "k",
+      AZURE_CLIENT_SECRET: "s",
+      HTTPS_PROXY: "http://user:pass@proxy.example:8080",
+      HTTP_PROXY: "http://proxy.example:8080",
+      NO_PROXY: "example",
+      OTEL_EXPORTER_OTLP_HEADERS: "authorization=Bearer t",
+      GH_TOKEN: "t",
+      GITHUB_TOKEN: "t",
+      NPM_TOKEN: "t",
+      SOME_SERVICE_API_KEY: "k",
+      SOME_UI_PASSWORD: "p",
+      ...(process.platform === "win32" ? { Gh_Token: "t", Aws_Profile: "prod" } : {}),
+    };
+    const launch = createLauncher(scratch, { base: { PATH: "x", ...selectors }, execFile: recorder().start });
+    const claude = launch.claudeEnv("http://127.0.0.1:1", join(scratch, "c"));
+    const fold = (name) => (process.platform === "win32" ? name.toUpperCase() : name);
+    for (const name of Object.keys(selectors)) {
+      expect(Object.keys(launch.env).map(fold), name).not.toContain(fold(name));
+      expect(Object.keys(claude).map(fold), name).not.toContain(fold(name));
+    }
+    expect(
+      Object.keys(claude)
+        .filter((name) => /^ANTHROPIC_/.test(name))
+        .sort(),
+    ).toEqual(["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]);
+    expect(() => launch.childEnv({ AWS_PROFILE: "prod" })).toThrow("AWS_PROFILE may not be set for a child");
+    expect(() => launch.childEnv({ ANTHROPIC_API_KEY: "sk-real" })).toThrow(
+      "ANTHROPIC_API_KEY may not be set for a child",
+    );
+    expect(() => launch.claudeEnv("https://api.anthropic.com", join(scratch, "c"))).toThrow(
+      "ANTHROPIC_BASE_URL may not be set for a child",
+    );
   });
 
   it("removes every inherited Git variable, in any spelling on Windows, and sets only GIT_CONFIG_NOSYSTEM", () => {

@@ -13,7 +13,18 @@ import { join } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
 import { startPtyHost } from "../../scripts/pty-process.mjs";
-import { assertIsolatedEnvironment, assertPathInside, cleanEnv, GIT_CHILD_ENV, GIT_FAMILY, isolatedHome, REDIRECT_NAMES, withValues } from "./environment.mjs";
+import {
+  assertIsolatedEnvironment,
+  assertPathInside,
+  cleanEnv,
+  GIT_CHILD_ENV,
+  GIT_FAMILY,
+  isolatedHome,
+  LOOPBACK_API_KEY,
+  NODE_RUNTIME_NAMES,
+  REDIRECT_NAMES,
+  withValues,
+} from "./environment.mjs";
 import { claudeBinary, claudeVersion, prepareRun } from "./run.mjs";
 
 /**
@@ -31,13 +42,19 @@ import { claudeBinary, claudeVersion, prepareRun } from "./run.mjs";
  * @param {{ base?: Record<string, string | undefined>, platform?: string, execFile?: Function, runProcess?: Function, startProcess?: Function }} [options]
  */
 export function createLauncher(scratch, { base = process.env, platform = process.platform, execFile = execFileSync, runProcess, startProcess = spawn } = {}) {
-  const home = isolatedHome(mkdtempSync(join(scratch, "home-")), { platform });
+  const root = mkdtempSync(join(scratch, "home-"));
+  const home = isolatedHome(root, { platform });
   for (const name of ["HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "CLAUDE_CONFIG_DIR"]) mkdirSync(home[name], { recursive: true });
-  // Inherited redirections would lead lookups back outside: every Git
-  // override (GIT_DIR, GIT_CONFIG_SYSTEM, ...) and the XDG folders are
-  // removed, so each derives from the new home; of Git's variables only
-  // GIT_CHILD_ENV is set.
-  const inherited = withoutNames(cleanEnv(base, { platform }), [GIT_FAMILY, ...REDIRECT_NAMES], { platform });
+  // The working folder of a child its caller gives none, so that none runs in
+  // the runner's own (the checkout): `where claude`, which on Windows looks in
+  // the working folder first, --version, the generated runtime's cold starts.
+  const workdir = join(root, "work");
+  mkdirSync(workdir);
+  // Removed before anything is set, in any spelling on Windows: credentials
+  // and their selectors (cleanEnv), every Git override (GIT_DIR,
+  // GIT_CONFIG_SYSTEM, ...), the XDG folders, and Node's preloads and paths
+  // (NODE_OPTIONS, ...). Then the home, GIT_CHILD_ENV, and no auto-update.
+  const inherited = withoutNames(cleanEnv(base, { platform }), [GIT_FAMILY, ...REDIRECT_NAMES, ...NODE_RUNTIME_NAMES], { platform });
   const env = withValues(inherited, { ...home, ...GIT_CHILD_ENV, DISABLE_AUTOUPDATER: "1" }, { platform });
 
   /** `childEnv` if a child may start with it; throws otherwise. */
@@ -47,11 +64,17 @@ export function createLauncher(scratch, { base = process.env, platform = process
   };
   check(env);
 
-  /** `start`, run only once the environment in its options passes the check. */
+  /**
+   * `start`, run only once the environment in its options passes the check
+   * and its working folder (`workdir` when the caller gives none) is inside
+   * the scratch folder.
+   */
   const guarded = (start, what) => (file, args, options = {}) => {
-    check(options.env);
+    const effective = { ...options, cwd: options.cwd ?? workdir };
+    check(effective.env);
+    assertPathInside(effective.cwd, "the child's working folder", scratch, { platform });
     if (typeof start !== "function") throw new Error(`createLauncher was given no ${what}`);
-    return start(file, args, options);
+    return start(file, args, effective);
   };
   const exec = guarded(execFile, "execFile");
 
@@ -67,7 +90,7 @@ export function createLauncher(scratch, { base = process.env, platform = process
     claudeEnv: (baseUrl, configDir, extra = {}) =>
       launcher.childEnv({
         CLAUDE_CONFIG_DIR: configDir,
-        ANTHROPIC_API_KEY: "hooknostic-playback",
+        ANTHROPIC_API_KEY: LOOPBACK_API_KEY,
         ANTHROPIC_BASE_URL: baseUrl,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
