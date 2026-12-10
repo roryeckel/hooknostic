@@ -2,20 +2,32 @@
 // promotions write all of their files or none, under a lock, each by rename,
 // and never replace another record. No harness runs here.
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const written = [];
+/** The call, counted from 1, at which writeFile or rename fails; none by default. */
+const failAt = { writeFile: 0, rename: 0 };
+const calls = { writeFile: 0, rename: 0 };
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal();
+  const failing = (name) => {
+    calls[name] += 1;
+    if (calls[name] === failAt[name]) throw Object.assign(new Error(`${name} failed (test)`), { code: "EIO" });
+  };
   return {
     ...actual,
     writeFile: async (path, ...rest) => {
+      failing("writeFile");
       written.push(String(path));
       return actual.writeFile(path, ...rest);
+    },
+    rename: async (...args) => {
+      failing("rename");
+      return actual.rename(...args);
     },
   };
 });
@@ -26,6 +38,8 @@ let directory;
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "hkn-promote-"));
   written.length = 0;
+  failAt.writeFile = failAt.rename = 0;
+  calls.writeFile = calls.rename = 0;
 });
 afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
@@ -87,6 +101,37 @@ describe("promoteFiles", () => {
       /another promotion holds/,
     );
     expect(await tree()).toEqual([PROMOTE_LOCK]);
+  });
+
+  it("publishes nothing when the second rename fails, and leaves a file that was there before", async () => {
+    await mkdir(join(directory, "approval"));
+    const before = join(directory, "approval/evaluate-2.4.6.json");
+    await writeFile(before, "evaluate\n");
+    const { mtimeMs } = await stat(before);
+    failAt.rename = 2;
+    await expect(
+      promoteFiles(directory, [
+        ["instructions/updated-2.4.6.json", "updated\n"],
+        ["instructions/prompt-context-2.4.6.json", "context\n"],
+        ["approval/evaluate-2.4.6.json", "evaluate\n"],
+      ]),
+    ).rejects.toThrow(/rename failed/);
+    expect(await tree()).toEqual(["approval/evaluate-2.4.6.json"]);
+    expect(await readFile(before, "utf8")).toBe("evaluate\n");
+    expect((await stat(before)).mtimeMs, "the earlier file was not rewritten").toBe(mtimeMs);
+    expect(existsSync(join(directory, "instructions")), "the folder it made, empty again").toBe(false);
+  });
+
+  it("publishes nothing when staging fails, and leaves nothing staged", async () => {
+    failAt.writeFile = 2;
+    await expect(
+      promoteFiles(directory, [
+        ["approval/evaluate-2.0.29.json", "evaluate\n"],
+        ["approval/asked-2.0.29.json", "asked\n"],
+      ]),
+    ).rejects.toThrow(/writeFile failed/);
+    expect(await tree()).toEqual([]);
+    expect(calls.rename, "nothing renamed before every file was staged").toBe(0);
   });
 
   it("refuses a file outside its folder before taking the lock", async () => {
