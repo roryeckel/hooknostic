@@ -86,6 +86,12 @@ export function startPtyHost(file, args, options) {
     cwd,
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     windowsHide: true,
+    // On Windows, Node puts a child it does not start detached into a job
+    // that ends it the moment this process exits, before it can stop its
+    // terminal, and the terminal's program, outside that job, can outlive
+    // both (docs/testing.md, "The shared PTY host"). Detached, the host sees
+    // this process go as a disconnect and stops the terminal itself.
+    detached: process.platform === "win32",
   });
 
   const dataListeners = new Set();

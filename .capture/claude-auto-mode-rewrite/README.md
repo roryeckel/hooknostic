@@ -235,7 +235,11 @@ its project is a scratch folder too. Its config starts as
   client in the runner then drops its copy, as it does when the host
   disconnects, exits or fails without asking; the runner itself keeps the token
   for the whole run, to redact by it. The IPC message is plaintext: a memory
-  dump of the runner or the host can hold the token.
+  dump of the runner or the host can hold the token. The host can outlive
+  the runner by up to about 6 s while it stops the terminal, on Windows too,
+  where it is started detached (`docs/testing.md`, "The shared PTY host"); a
+  runner that dies before answering the host's request never sends the
+  token, and the host then starts nothing and ends.
 - **node-pty's spawn path**, which differs by platform. These hold for a file
   the kernel runs directly, which is what a paid run's header check (above)
   is meant to admit but does not prove; "Claude Code" below means that file,
