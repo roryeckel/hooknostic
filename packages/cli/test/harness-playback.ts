@@ -26,6 +26,8 @@ import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 import { withoutNames } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
 
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
@@ -864,6 +866,7 @@ export interface PlaybackLaunch {
   names: string[];
   roots: string[];
   keep: (string | RegExp)[];
+  drop: (string | RegExp)[];
   platform: NodeJS.Platform;
 }
 
@@ -883,17 +886,43 @@ export function playbackLaunch(
     set?: Record<string, string>;
     roots?: string[];
     keep?: (string | RegExp)[];
+    drop?: (string | RegExp)[];
     platform?: NodeJS.Platform;
   } = {},
 ): PlaybackLaunch {
-  const { own = {}, set = {}, roots = [], keep = [], platform = process.platform } = options;
+  const { own = {}, set = {}, roots = [], keep = [], drop = [], platform = process.platform } = options;
   const root = playbackHomesRoot(projectDir);
   mkdirSync(root, { recursive: true });
   if (realpathSync.native(root) !== join(realpathSync.native(dirname(root)), basename(root))) {
     throw new Error(`${root} is a link or junction; a launch's homes must be a folder of its own`);
   }
-  const launch = caseLaunch({ scratch: root, caseRoot: join(root, harness), own, set, roots, keep, platform });
+  const launch = caseLaunch({ scratch: root, caseRoot: join(root, harness), own, set, roots, keep, drop, platform });
   return { harness, project: projectDir, root, ...launch } as PlaybackLaunch;
+}
+
+/**
+ * A package step's launch (npm or pnpm, run by a drive itself, not by a
+ * harness): {@link playbackLaunch}'s folders in `<project>.homes/<tool>`, and
+ * every inherited npm and pnpm setting dropped (PACKAGE_TOOL_SETTINGS in
+ * scripts/isolated-launch.mjs), so the account's .npmrc, registry, token or
+ * prefix reaches no step. `roots` names further folders the step may work in.
+ */
+export function packageToolLaunch(projectDir: string, tool: "npm" | "pnpm", roots: string[] = []): PlaybackLaunch {
+  return playbackLaunch(projectDir, tool, { roots, drop: [...PACKAGE_TOOL_SETTINGS] });
+}
+
+/**
+ * The settings a package step sets back after its launch dropped the
+ * inherited ones: for npm, only `npm_config_cache`, the cache the outer
+ * environment names (npmCache in scripts/isolated-launch.mjs), which the
+ * offline lanes fill and install from; for pnpm, none (`pnpm pack` reads no
+ * cache).
+ */
+export function packageToolSettings(
+  tool: "npm" | "pnpm",
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  return tool === "npm" ? { npm_config_cache: npmCache(env, { home: REAL_PROFILE }) as string } : {};
 }
 
 /**
@@ -1101,8 +1130,10 @@ export async function freePort(): Promise<number> {
 
 export async function prepareOpenCodePluginDependency(projectDir: string, harnessVersion: string): Promise<void> {
   const dependencyDirs = [join(projectDir, ".opencode"), join(openCodePlaybackConfigHome(projectDir), "opencode")];
+  const launch = packageToolLaunch(projectDir, "npm");
   for (const dependencyDir of dependencyDirs) {
-    const result = await runProcess(
+    const result = await runLaunched(
+      launch,
       "npm",
       [
         "install",
@@ -1120,7 +1151,9 @@ export async function prepareOpenCodePluginDependency(projectDir: string, harnes
         ...(process.env["HOOKNOSTIC_PLAYBACK_NETWORK"] === "none" ? ["--offline"] : []),
         `@opencode-ai/plugin@${harnessVersion}`,
       ],
-      { cwd: projectDir, env: process.env, timeoutMs: 60_000 },
+      // A launch of its own with npm's settings dropped, and npm's cache, which
+      // the offline lanes fill, set back by name (packageToolSettings).
+      { cwd: projectDir, timeoutMs: 60_000, extra: packageToolSettings("npm") },
     );
     if (result.code !== 0) {
       throw new Error(

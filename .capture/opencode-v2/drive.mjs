@@ -26,6 +26,8 @@ const {
   launchEnvironment,
   assertPlaybackLaunch,
   profileReadLimit,
+  packageToolLaunch,
+  packageToolSettings,
 } = await diagnostics.run(
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
 );
@@ -38,6 +40,15 @@ async function runCaptureProcess(phase, command, args, options) {
     if (result.code !== 0) throw new Error(`${command} exited ${result.code}\n${result.stdout}${result.stderr}`);
     return result;
   }, { command, args, cwd: options.cwd });
+}
+// A package step's environment (npm, pnpm): a checked launch beside the project
+// with npm's and pnpm's inherited settings dropped and only what the step needs
+// set back (packageToolSettings: npm's cache for npm, nothing for pnpm).
+function packageStepEnv(tool, cwd) {
+  const launch = packageToolLaunch(project, tool, [root]);
+  const { env, expected } = launchEnvironment(launch, packageToolSettings(tool));
+  assertPlaybackLaunch(launch, cwd, env, expected, root);
+  return env;
 }
 // The native tool set can depend on the model id (a GPT-like id swaps edit/write
 // for apply_patch on v1), so a capture may ask for a different one.
@@ -217,7 +228,7 @@ if (
     diagnostics.complete("project-package");
   }
   if (effect.startsWith("package")) {
-    await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", root], { cwd: output, env: process.env });
+    await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", root], { cwd: output, env: packageStepEnv("pnpm", output) });
     const tarball = (await readdir(root)).find((name) => name.endsWith(".tgz"));
     const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
     if (effect === "package-registry") {
@@ -231,7 +242,7 @@ if (
         "npm-install",
         "npm",
         ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(root, tarball)],
-        { cwd: installed, env: process.env },
+        { cwd: installed, env: packageStepEnv("npm", installed) },
       );
       packagePath = join(installed, "node_modules", manifest.name);
     }

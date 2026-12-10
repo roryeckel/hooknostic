@@ -1,6 +1,6 @@
 import { execSync, spawn } from "node:child_process";
 import { readFileSync, symlinkSync } from "node:fs";
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -20,7 +20,14 @@ import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { rangeCoversVersion, resolveAgentPluginProjection, runProject } from "@hooknostic/core";
 import type { HookEventName, HookResult } from "@hooknostic/sdk";
-import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
+import {
+  adapterFixturesDir,
+  batchFile,
+  batchWord,
+  SCENARIOS,
+  shellWord,
+  stubCommandLookupIn,
+} from "@hooknostic/testkit";
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
@@ -48,6 +55,8 @@ import {
   openCodePlaybackHomeRoot,
   openCodePlaybackHomes,
   openCodeShellDialectExpectation,
+  packageToolLaunch,
+  packageToolSettings,
   playbackHomesRoot,
   type PlaybackLaunch,
   playbackLaunch,
@@ -1738,8 +1747,9 @@ beforeAll(async () => {
         : `---\nname: ${skill}\ndescription: ${OPENCODE_ACCOUNT_MARKER} account skill.\n---\n${OPENCODE_ACCOUNT_MARKER}\n`,
     );
   }
-  const npmCache = execSync("npm config get cache", { encoding: "utf8" }).trim();
-  vi.stubEnv("npm_config_cache", npmCache);
+  // npm's cache as this environment names it, before the stubs below move the
+  // home it derives from (packageToolSettings); no npm process is started.
+  vi.stubEnv("npm_config_cache", packageToolSettings("npm").npm_config_cache);
   vi.stubEnv("OPENCODE_CONFIG", config);
   for (const [name, dir] of Object.entries(openCodeHostHomes(openCodeHost))) vi.stubEnv(name, dir);
   vi.stubEnv("HOME", home);
@@ -2058,6 +2068,129 @@ describe("Claude PTY environment", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+/**
+ * Stand-ins for `names` in `bin`: each appends to `record` one JSON line with
+ * what it received (its name, arguments, working folder, HOME, and the npm,
+ * pnpm and git settings it was given; nothing else of its environment), then
+ * exits 0. Paired with stubCommandLookupIn(bin), `bin` is the whole PATH, so a
+ * name without a stand-in is not found rather than resolved to an installed
+ * harness or tool.
+ */
+async function writeStandIns(bin: string, names: string[], record: string): Promise<void> {
+  await mkdir(bin, { recursive: true });
+  const recorder = join(bin, "record-launch.mjs");
+  await writeFile(
+    recorder,
+    [
+      'import { appendFileSync } from "node:fs";',
+      "const [record, name, ...argv] = process.argv.slice(2);",
+      "const settings = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(npm_config_|pnpm_|npm_token$|corepack_|GIT_)/i.test(key)));",
+      "appendFileSync(record, JSON.stringify({ name, argv, cwd: process.cwd(), home: process.env.HOME ?? null, settings }) + '\\n');",
+      "",
+    ].join("\n"),
+  );
+  for (const name of names) {
+    if (process.platform === "win32") {
+      await writeFile(
+        join(bin, `${name}.cmd`),
+        batchFile(`@${batchWord(process.execPath)} ${batchWord(recorder)} ${batchWord(record)} ${name} %*`),
+      );
+    } else {
+      const launcher = join(bin, name);
+      await writeFile(
+        launcher,
+        `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(recorder)} ${shellWord(record)} ${name} "$@"\n`,
+      );
+      await chmod(launcher, 0o755);
+    }
+  }
+}
+
+/** The npm and pnpm settings among a stand-in's recorded ones. */
+function packageSettings(settings: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(settings).filter(([name]) => /^(npm_config_|pnpm_|npm_token$|corepack_)/i.test(name)),
+  );
+}
+
+/** The records writeStandIns' stand-ins appended to `record`. */
+async function standInRecords(
+  record: string,
+): Promise<{ name: string; argv: string[]; cwd: string; home: string | null; settings: Record<string, string> }[]> {
+  const text = await readFile(record, "utf8").catch(() => "");
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+describe("package steps", () => {
+  it("installs OpenCode's plugin dependency with npm's inherited settings dropped and only its cache set back", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-npm-step-"));
+    tempDirs.push(dir);
+    const project = join(dir, "project");
+    await mkdir(project);
+    const bin = join(dir, "bin");
+    const record = join(dir, "launches.jsonl");
+    await writeStandIns(bin, ["npm"], record);
+    const cache = join(dir, "outer-npm-cache");
+    vi.stubEnv("npm_config_cache", cache);
+    vi.stubEnv("npm_config_userconfig", join(dir, "account.npmrc"));
+    vi.stubEnv("NPM_CONFIG_REGISTRY", "https://registry.invalid/");
+    vi.stubEnv("pnpm_home", join(dir, "account-pnpm"));
+    stubCommandLookupIn(bin);
+    try {
+      await prepareOpenCodePluginDependency(project, "1.2.3");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const launches = await standInRecords(record);
+    expect(launches.map((entry) => entry.name)).toEqual(["npm", "npm"]);
+    for (const entry of launches) {
+      expect(packageSettings(entry.settings)).toEqual({ npm_config_cache: cache });
+      expect(isInsidePath(playbackHomesRoot(project), entry.home!)).toBe(true);
+      expect(await realpath(entry.cwd)).toBe(await realpath(project));
+    }
+  });
+
+  it("resolves npm's cache from the outer environment, without starting npm", () => {
+    expect(packageToolSettings("npm", { Npm_Config_Cache: "/ci/npm-cache", HOME: "/home/x" })).toEqual({
+      npm_config_cache: "/ci/npm-cache",
+    });
+    expect(packageToolSettings("pnpm", { npm_config_cache: "/ci/npm-cache" })).toEqual({});
+  });
+
+  it("packs with pnpm in a launch that passes on none of npm's or pnpm's settings", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-pnpm-step-"));
+    tempDirs.push(dir);
+    const packageDir = join(dir, "projected");
+    await mkdir(packageDir);
+    const bin = join(dir, "bin");
+    const record = join(dir, "launches.jsonl");
+    await writeStandIns(bin, ["pnpm"], record);
+    vi.stubEnv("npm_config_userconfig", join(dir, "account.npmrc"));
+    vi.stubEnv("PNPM_HOME", join(dir, "account-pnpm"));
+    stubCommandLookupIn(bin);
+    try {
+      const packed = await runLaunched(
+        packageToolLaunch(packageDir, "pnpm"),
+        "pnpm",
+        ["pack", "--pack-destination", dir],
+        {
+          timeoutMs: 30_000,
+          extra: packageToolSettings("pnpm"),
+        },
+      );
+      expect(packed.code, packed.stderr).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const [entry] = await standInRecords(record);
+    expect(packageSettings(entry!.settings)).toEqual({});
+    expect(isInsidePath(playbackHomesRoot(packageDir), entry!.home!)).toBe(true);
   });
 });
 
@@ -3599,11 +3732,17 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         let registry: Awaited<ReturnType<typeof startRegistry>> | undefined;
         let installSource = packageDir;
         if (installRoute === "npm-coordinate") {
-          const packed = await runProcess("pnpm", ["pack", "--pack-destination", dir], {
-            cwd: packageDir,
-            env: process.env,
-            timeoutMs: 60_000,
-          });
+          // In a launch of its own, npm's and pnpm's inherited settings dropped:
+          // `pnpm pack` reads no cache, so none is set back (packageToolSettings).
+          const packed = await runLaunched(
+            packageToolLaunch(packageDir, "pnpm"),
+            "pnpm",
+            ["pack", "--pack-destination", dir],
+            {
+              timeoutMs: 60_000,
+              extra: packageToolSettings("pnpm"),
+            },
+          );
           expect(packed.code, packed.stdout + packed.stderr).toBe(0);
           const tarball = (await readdir(dir)).find((name) => name.endsWith(".tgz"));
           expect(tarball).toBeDefined();
@@ -3757,11 +3896,17 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         let registry: Awaited<ReturnType<typeof startRegistry>> | undefined;
         let installSource = packageDir;
         if (installRoute === "npm-coordinate") {
-          const packed = await runProcess("pnpm", ["pack", "--pack-destination", dir], {
-            cwd: packageDir,
-            env: process.env,
-            timeoutMs: 60_000,
-          });
+          // In a launch of its own, npm's and pnpm's inherited settings dropped:
+          // `pnpm pack` reads no cache, so none is set back (packageToolSettings).
+          const packed = await runLaunched(
+            packageToolLaunch(packageDir, "pnpm"),
+            "pnpm",
+            ["pack", "--pack-destination", dir],
+            {
+              timeoutMs: 60_000,
+              extra: packageToolSettings("pnpm"),
+            },
+          );
           expect(packed.code, packed.stdout + packed.stderr).toBe(0);
           const tarball = (await readdir(dir)).find((name) => name.endsWith(".tgz"));
           registry = await startRegistry(manifest, await readFile(join(dir, tarball!)));

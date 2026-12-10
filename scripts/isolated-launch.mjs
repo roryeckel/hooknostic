@@ -222,8 +222,40 @@ function atOrInsideCanonical(path, root) {
   return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
 }
 
+/**
+ * Inherited settings of the package tools a step runs itself (npm, pnpm): a
+ * launch for such a step drops them (`drop`) and sets back only what the step
+ * needs, such as {@link npmCache}. Not removed from a harness's launch: what a
+ * harness's own installs read is the harness's business.
+ */
+export const PACKAGE_TOOL_SETTINGS = Object.freeze([/^npm_config_/i, /^pnpm_/i, /^NPM_TOKEN$/i, /^COREPACK_/i]);
+
+/**
+ * npm's cache as the outer environment names it, for a package step that must
+ * keep using it (the offline lanes install from it): an inherited
+ * npm_config_cache in any spelling (CI's drift container sets one), otherwise
+ * npm's own default, %LOCALAPPDATA%\npm-cache on Windows and ~/.npm elsewhere
+ * (npm's config definitions). Resolved from `env`, so the launch's redirected
+ * home does not move it; no npm process is started to ask.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {{ platform?: string, home?: string }} [options]
+ */
+export function npmCache(env, { platform = process.platform, home } = {}) {
+  const spelled = Object.keys(env).find((name) => name.toUpperCase() === "NPM_CONFIG_CACHE");
+  if (spelled !== undefined && env[spelled]) return env[spelled];
+  const read = (name) => env[Object.keys(env).find((key) => key.toUpperCase() === name) ?? name];
+  if (platform === "win32") {
+    const local = read("LOCALAPPDATA") ?? join(read("USERPROFILE") ?? home ?? "", "AppData", "Local");
+    return join(local, "npm-cache");
+  }
+  return join(read("HOME") ?? home ?? "", ".npm");
+}
+
 /** Whether `name` is one a launch removes when inherited: a credential, an inherited family, or another harness's setting. */
-function removedWhenInherited(name, keep) {
+function removedWhenInherited(name, keep, drop = []) {
+  if (drop.some((pattern) => (typeof pattern === "string" ? pattern === name.toUpperCase() : pattern.test(name))))
+    return true;
   if (
     CREDENTIALS.some((pattern) => (typeof pattern === "string" ? pattern === name.toUpperCase() : pattern.test(name)))
   )
@@ -249,13 +281,14 @@ function removedWhenInherited(name, keep) {
  *
  * @param {Record<string, string | undefined>} env
  * @param {Record<string, string>} extra
- * @param {{ platform?: string, keep?: Iterable<string | RegExp> }} [options]
+ * @param {{ platform?: string, keep?: Iterable<string | RegExp>, drop?: (string | RegExp)[] }} [options]
  *   `keep`: inherited names a harness needs that a family would remove, such as
- *   Claude Code's CLAUDE_CODE_GIT_BASH_PATH; never a credential.
+ *   Claude Code's CLAUDE_CODE_GIT_BASH_PATH; never a credential. `drop`: further
+ *   inherited families this launch removes, such as {@link PACKAGE_TOOL_SETTINGS}.
  * @returns {Record<string, string | undefined>}
  */
-export function isolatedEnvironment(env, extra, { platform = process.platform, keep = [] } = {}) {
-  const scrubbed = withoutNames(env, [...CREDENTIALS, ...INHERITED_FAMILIES], { platform });
+export function isolatedEnvironment(env, extra, { platform = process.platform, keep = [], drop = [] } = {}) {
+  const scrubbed = withoutNames(env, [...CREDENTIALS, ...INHERITED_FAMILIES, ...drop], { platform });
   const kept = withoutNames(scrubbed, HARNESS_FAMILIES, { except: [...KEPT, ...keep], platform });
   return { ...withoutNames(kept, [...RECORD_LOCATIONS, ...Object.keys(extra)], { platform }), ...extra };
 }
@@ -275,7 +308,12 @@ export function isolatedEnvironment(env, extra, { platform = process.platform, k
  *   `roots`: where they may be, `[scratch]` by default (a prepared home, or a
  *   config home in the project, adds its own folder).
  */
-export function assertIsolated(env, scratch, expected, { names = HOME_NAMES, roots = [scratch], keep = [] } = {}) {
+export function assertIsolated(
+  env,
+  scratch,
+  expected,
+  { names = HOME_NAMES, roots = [scratch], keep = [], drop = [] } = {},
+) {
   if (expected === null || typeof expected !== "object")
     throw new Error("assertIsolated needs the case's expected values");
   for (const name of names) {
@@ -289,7 +327,8 @@ export function assertIsolated(env, scratch, expected, { names = HOME_NAMES, roo
   const own = new Set(Object.keys(expected).map((name) => name.toUpperCase()));
   for (const name of Object.keys(env)) {
     if (own.has(name.toUpperCase())) continue;
-    if (removedWhenInherited(name, keep)) throw new Error(`${name} is inherited from a family the runner removes`);
+    if (removedWhenInherited(name, keep, drop))
+      throw new Error(`${name} is inherited from a family the runner removes`);
   }
   for (const [name, value] of Object.entries(expected)) {
     const spellings = Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
@@ -321,12 +360,12 @@ export function assertIsolated(env, scratch, expected, { names = HOME_NAMES, roo
  * @param {{ cwd?: string, env: Record<string, string | undefined>, scratch: string, expected: Record<string, string>,
  *   workRoot?: string, names?: readonly string[], roots?: readonly string[], keep?: Iterable<string | RegExp> }} launch
  */
-export function assertLaunch({ cwd, env, scratch, expected, workRoot, names, roots, keep }) {
+export function assertLaunch({ cwd, env, scratch, expected, workRoot, names, roots, keep, drop }) {
   if (typeof cwd !== "string" || cwd === "")
     throw new Error("a child needs a working folder inside the scratch folder");
   const ownFolder = workRoot === undefined ? insideCanonical(cwd, scratch) : atOrInsideCanonical(cwd, workRoot);
   if (!ownFolder) throw new Error(`working folder ${cwd} is not inside the scratch folder ${workRoot ?? scratch}`);
-  assertIsolated(env, scratch, expected, { names, roots, keep });
+  assertIsolated(env, scratch, expected, { names, roots, keep, drop });
 }
 
 /**
@@ -340,7 +379,9 @@ export function assertLaunch({ cwd, env, scratch, expected, workRoot, names, roo
  * `roots`), and the inherited names it keeps (`keep`, never a credential).
  *
  * @param {{ scratch: string, caseRoot: string, own?: Record<string, string>, set?: Record<string, string>,
- *   roots?: string[], keep?: (string | RegExp)[], platform?: string }} options
+ *   roots?: string[], keep?: (string | RegExp)[], drop?: (string | RegExp)[], platform?: string }} options
+ *   `drop`: further inherited families the launch removes and checks
+ *   ({@link PACKAGE_TOOL_SETTINGS} for a package step).
  */
 export function caseLaunch({
   scratch,
@@ -349,6 +390,7 @@ export function caseLaunch({
   set = {},
   roots = [],
   keep = [],
+  drop = [],
   platform = process.platform,
 }) {
   const ownFolders = Object.fromEntries(Object.entries(own).map(([name, folder]) => [name, join(caseRoot, folder)]));
@@ -361,7 +403,7 @@ export function caseLaunch({
   const names = [
     ...new Set([...HOME_NAMES, ...Object.keys(own), ...Object.keys(set).filter((name) => isAbsolute(set[name]))]),
   ];
-  return { scratch, caseRoot, values, names, roots: [scratch, ...roots], keep, platform };
+  return { scratch, caseRoot, values, names, roots: [scratch, ...roots], keep, drop, platform };
 }
 
 /**
@@ -374,7 +416,10 @@ export function caseLaunch({
 export function caseEnvironment(launch, extra = {}, env = process.env) {
   const set = Object.fromEntries(Object.entries(extra).filter((entry) => entry[1] !== undefined));
   const expected = { ...launch.values, ...set };
-  return { env: isolatedEnvironment(env, expected, { platform: launch.platform, keep: launch.keep }), expected };
+  return {
+    env: isolatedEnvironment(env, expected, { platform: launch.platform, keep: launch.keep, drop: launch.drop ?? [] }),
+    expected,
+  };
 }
 
 /**
@@ -393,5 +438,6 @@ export function assertCaseLaunch(launch, cwd, env, expected, workRoot) {
     names: launch.names,
     roots: launch.roots,
     keep: launch.keep,
+    drop: launch.drop ?? [],
   });
 }
