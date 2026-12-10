@@ -1,20 +1,22 @@
 // The environment the .capture/claude-hook-outputs probes hand Claude Code
 // (.capture/README.md, "Removing variables from a harness's environment"): on
 // Windows a child reads a name in any case, so every spelling has to go.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   assertInsideScratch,
+  assertIsolatedEnvironment,
   cleanEnv,
   HOME_NAMES,
   isolatedHome,
   runnerArgs,
   withValues,
 } from "../.capture/claude-hook-outputs/environment.mjs";
+import { createLauncher } from "../.capture/claude-hook-outputs/launch.mjs";
 import { claudeBinary, claudeVersion, prepareRun } from "../.capture/claude-hook-outputs/run.mjs";
 
 const inherited = {
@@ -91,10 +93,24 @@ describe("claude-hook-outputs withValues", () => {
 describe("claude-hook-outputs home isolation", () => {
   const scratch = resolve(tmpdir(), "hkn-scratch");
 
-  it("puts every home, application-data and temp variable inside the folder it is given", () => {
-    const home = isolatedHome(join(scratch, "home-1"));
+  it("puts every home, application-data, temp and config variable inside the folder it is given", () => {
+    const home = isolatedHome(join(scratch, "home-1"), { platform: "linux" });
     expect(Object.keys(home).sort()).toEqual([...HOME_NAMES].sort());
     expect(() => assertInsideScratch(home, scratch, HOME_NAMES)).not.toThrow();
+  });
+
+  it.runIf(process.platform === "win32")("names the same home through HOMEDRIVE and HOMEPATH on Windows", () => {
+    const home = isolatedHome(join(scratch, "home-1"), { platform: "win32" });
+    expect(`${home.HOMEDRIVE}${home.HOMEPATH}`).toBe(home.HOME);
+    expect(() => assertIsolatedEnvironment(home, scratch, { platform: "win32" })).not.toThrow();
+    // Git for Windows and others build the home from these two when HOME is unset.
+    expect(() =>
+      assertIsolatedEnvironment({ ...home, HOMEPATH: "\\Users\\someone" }, scratch, { platform: "win32" }),
+    ).toThrow("HOMEDRIVE and HOMEPATH points outside the scratch folder");
+    const { HOMEDRIVE: _, ...noDrive } = home;
+    expect(() => assertIsolatedEnvironment(noDrive, scratch, { platform: "win32" })).toThrow(
+      "HOMEDRIVE must be set once",
+    );
   });
 
   it("refuses a variable outside the scratch folder, missing, set twice, or the folder itself", () => {
@@ -111,6 +127,185 @@ describe("claude-hook-outputs home isolation", () => {
       "HOME must be set once, found 2",
     );
     expect(() => assertInsideScratch({ ...home, HOME: scratch }, scratch, HOME_NAMES)).toThrow("HOME points outside");
+  });
+});
+
+describe("claude-hook-outputs launcher", () => {
+  // Review finding: three runners started Claude Code, and their other
+  // children, against the real account home. Every launch now checks the
+  // environment its child would get, and an outside path stops it.
+  const recorder = (answer = () => "") => {
+    const calls = [];
+    const start = (file, args, options) => {
+      calls.push({ file, args, options });
+      return answer(file, args);
+    };
+    return { calls, start };
+  };
+  const made = [];
+  const launcherIn = () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    made.push(scratch);
+    // A stub for every child: `where` finds a binary, anything else answers --version.
+    const exec = recorder((file) =>
+      file === "where" || file === "which" ? "C:\\bin\\claude.exe\r\n" : "2.1.337 (Claude Code)\n",
+    );
+    const run = recorder();
+    const pty = recorder();
+    const launch = createLauncher(scratch, {
+      base: { PATH: process.env.PATH ?? "", ANTHROPIC_API_KEY: "sk-real", HOME: tmpdir(), TEMP: tmpdir() },
+      execFile: exec.start,
+      runProcess: run.start,
+      spawnPty: pty.start,
+    });
+    return { scratch, launch, recorders: { exec, run, pty } };
+  };
+  const outside = resolve(tmpdir(), "hkn-not-the-scratch");
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("drops inherited variables that would point Git or XDG lookups back at the real home", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    made.push(scratch);
+    const real = resolve(tmpdir(), "hkn-real-home");
+    const launch = createLauncher(scratch, {
+      base: {
+        PATH: "x",
+        GIT_CONFIG_GLOBAL: join(real, ".gitconfig"),
+        GIT_CONFIG: join(real, ".gitconfig"),
+        XDG_CONFIG_HOME: join(real, ".config"),
+        XDG_CACHE_HOME: join(real, ".cache"),
+        XDG_DATA_HOME: join(real, ".local", "share"),
+        XDG_STATE_HOME: join(real, ".local", "state"),
+      },
+      execFile: recorder().start,
+    });
+    for (const name of [
+      "GIT_CONFIG_GLOBAL",
+      "GIT_CONFIG",
+      "XDG_CONFIG_HOME",
+      "XDG_CACHE_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+    ]) {
+      expect(launch.env[name], name).toBeUndefined();
+    }
+    // And one added for a child is checked like the home.
+    expect(() => launch.childEnv({ XDG_CONFIG_HOME: join(real, ".config") })).toThrow(
+      "XDG_CONFIG_HOME points outside the scratch folder",
+    );
+    expect(() => launch.childEnv({ GIT_CONFIG_GLOBAL: join(real, ".gitconfig") })).toThrow(
+      "GIT_CONFIG_GLOBAL points outside the scratch folder",
+    );
+  });
+
+  it("builds every home, application-data, temp and config path inside the scratch folder, without credentials", () => {
+    const { scratch, launch } = launcherIn();
+    expect(() => assertIsolatedEnvironment(launch.env, scratch)).not.toThrow();
+    expect(launch.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(launch.env.DISABLE_AUTOUPDATER).toBe("1");
+    const claude = launch.claudeEnv("http://127.0.0.1:1", join(scratch, "run", "claude-config"));
+    expect(claude.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:1");
+    expect(() => assertIsolatedEnvironment(claude, scratch)).not.toThrow();
+  });
+
+  // Each kind of child a runner starts: [kind, which stub starts it, the
+  // launch, with one path moved outside the scratch folder when `poisoned`].
+  const kinds = [
+    [
+      "binary discovery",
+      "exec",
+      ({ launch }, poisoned) => {
+        if (poisoned) launch.env.TEMP = outside;
+        return launch.binary();
+      },
+    ],
+    [
+      "--version",
+      "exec",
+      ({ launch }, poisoned) => {
+        if (poisoned) launch.env.APPDATA = outside;
+        return launch.version("C:\\bin\\claude.exe");
+      },
+    ],
+    [
+      "git init",
+      "exec",
+      ({ launch, scratch }, poisoned) => {
+        if (poisoned) launch.env.HOME = outside;
+        return launch.prepareRun(scratch, "case", {});
+      },
+    ],
+    [
+      "a CLI build or the generated runtime",
+      "exec",
+      ({ launch }, poisoned) =>
+        launch.exec(process.execPath, ["runtime.mjs"], {
+          env: { ...launch.childEnv(), ...(poisoned ? { USERPROFILE: outside } : {}) },
+        }),
+    ],
+    [
+      "Claude Code headless",
+      "run",
+      ({ launch, scratch }, poisoned) =>
+        launch.runProcess("claude", ["-p", "x"], {
+          env: {
+            ...launch.claudeEnv("http://127.0.0.1:1", join(scratch, "c")),
+            ...(poisoned ? { TMPDIR: outside } : {}),
+          },
+        }),
+    ],
+    [
+      "Claude Code with its config dir",
+      "run",
+      ({ launch, scratch }, poisoned) =>
+        launch.runProcess("claude", ["-p", "x"], {
+          env: launch.claudeEnv("http://127.0.0.1:1", poisoned ? outside : join(scratch, "c")),
+        }),
+    ],
+    [
+      "Claude Code under a pty",
+      "pty",
+      ({ launch }, poisoned) =>
+        launch.spawnPty("claude", [], { env: { ...launch.env, ...(poisoned ? { LOCALAPPDATA: outside } : {}) } }),
+    ],
+  ];
+
+  it.each(kinds)("does not start %s with an outside path", (_kind, stub, start) => {
+    const context = launcherIn();
+    expect(() => start(context, true)).toThrow(/points outside the scratch folder/);
+    expect(context.recorders[stub].calls).toEqual([]);
+  });
+
+  it.each(kinds)("starts %s with the runner's own environment", (_kind, stub, start) => {
+    const context = launcherIn();
+    start(context, false);
+    expect(context.recorders[stub].calls.length).toBeGreaterThan(0);
+    for (const call of context.recorders[stub].calls) {
+      expect(() => assertIsolatedEnvironment(call.options.env, context.scratch)).not.toThrow();
+    }
+  });
+});
+
+describe("claude-hook-outputs runners start children only through their launcher", () => {
+  // A child started any other way would skip the check above.
+  const RUNNERS = ["tool-output", "precompact", "precompact-pty", "session-end"];
+  const DIRECT =
+    /(?<![.\w])(execFileSync|execSync|spawnSync|spawn|fork|runProcess|spawnTui|claudeBinary|claudeVersion|prepareRun|probeEnv)\s*\(|\bpty\.spawn\s*\(/g;
+  const code = (runner) =>
+    readFileSync(new URL(`../.capture/claude-hook-outputs/${runner}.mjs`, import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+
+  it.each(RUNNERS)("%s", (runner) => {
+    const source = code(runner);
+    expect(
+      [...source.matchAll(DIRECT)].map((match) => match[0]),
+      "children started outside the launcher",
+    ).toEqual([]);
+    expect(source, "imports node:child_process").not.toMatch(/node:child_process/);
+    expect(source, "builds its launcher").toMatch(/runnerLauncher\(scratch/);
   });
 });
 

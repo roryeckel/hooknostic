@@ -13,10 +13,13 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { assertInsideScratch, cleanEnv, isolatedHome, runnerArgs, withValues } from "./environment.mjs";
-import { claudeBinary, claudeVersion, HOOK, hooksBlock, prepareRun } from "./run.mjs";
+import { runnerArgs } from "./environment.mjs";
+import { createLauncher } from "./launch.mjs";
+import { HOOK, hooksBlock } from "./run.mjs";
 
-export { assertInsideScratch, claudeBinary, claudeVersion, cleanEnv, HOOK, hooksBlock, isolatedHome, prepareRun, runnerArgs, withValues };
+// The children a runner starts (binary discovery, --version, git init, builds,
+// Claude Code) are started only through runnerLauncher, never from here.
+export { HOOK, hooksBlock, runnerArgs };
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
@@ -24,22 +27,14 @@ export const { describeTools, runProcess, startModelPlayback } = await import(
 );
 
 /**
- * The playback pty lane's environment rule (withoutClaudeSession in
- * harness-playback.test.ts): no model credentials, no enclosing Claude
- * session's variables except the Windows shell locator, in any spelling on
- * Windows (cleanEnv, environment.mjs), then the loopback.
+ * The launcher every child of a runner starts through (launch.mjs), for the
+ * scratch folder runnerArgs named, created if missing: a fresh home inside it,
+ * and the playback harness's runProcess for headless Claude Code. A runner
+ * that drives the TUI passes `spawnPty` (pty.mjs's spawnTui).
  */
-export function probeEnv(baseUrl, configDir, extra = {}) {
-  return withValues(cleanEnv(), {
-    CLAUDE_CONFIG_DIR: configDir,
-    ANTHROPIC_API_KEY: "hooknostic-playback",
-    ANTHROPIC_BASE_URL: baseUrl,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-    DISABLE_AUTOUPDATER: "1",
-    DISABLE_TELEMETRY: "1",
-    ...extra,
-  });
+export function runnerLauncher(scratch, options = {}) {
+  mkdirSync(scratch, { recursive: true });
+  return createLauncher(scratch, { runProcess, ...options });
 }
 
 export function readLabel(captured, label) {

@@ -91,9 +91,11 @@ else if (answer !== null && typeof answer["$stderr"] !== "string") process.stdou
  * A fresh project (git-initialized, as the playback lanes use) and an isolated
  * config dir seeded with the playback lane's constructed onboarding state.
  * `hooks` maps a native event to entries `{ label, matcher? }`. `git init`
- * runs in `env`, the environment the runner built for its children, and names
- * its initial branch, so no global git config is read for it or needed: the
- * branch is `master` whatever the host's init.defaultBranch.
+ * runs in `env`, the environment the runner built for its children: under a
+ * launcher's scratch home its global config is looked up there, where there is
+ * none (README.md, "Git"). It names its initial branch, so the branch is
+ * `master` whatever any config's init.defaultBranch says; that does not stop
+ * Git reading config, system-level config included.
  */
 export function prepareRun(root, name, hooks, answers = {}, settings = {}, { env, exec = execFileSync } = {}) {
   required(env, "prepareRun");

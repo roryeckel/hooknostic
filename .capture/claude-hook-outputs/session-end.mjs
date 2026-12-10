@@ -15,21 +15,14 @@
 // fixture, outside Claude.
 // Writes <out>/session-end/<version>/<variant>/summary.json (with an
 // `observation` the promote script keeps).
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { claudeBinary, claudeVersion, cleanEnv, outDir, prepareRun, probeEnv, REPO, runnerArgs, runProcess, scratchRoot, startModelPlayback, withValues, writeJson } from "./common.mjs";
+import { outDir, REPO, runnerArgs, runnerLauncher, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
 import { createScreen, SETTLE_MS, sleep, spawnTui, until, walk } from "./pty.mjs";
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
 
-// The children before Claude Code (discovery, --version, git init, the CLI
-// build) run in the inherited environment minus credentials and session
-// variables, not an isolated home: this runner does not isolate one (README.md).
-const childEnv = cleanEnv();
-const binary = claudeBinary(childEnv);
-const version = claudeVersion(binary, childEnv);
 const HOOK_BUDGET_MS = 15_000;
 
 const VARIANTS = {
@@ -47,6 +40,14 @@ const VARIANTS = {
   "project-exit-3000": { delivery: "project", surface: "exit", sleepMs: 3_000 },
 };
 const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
+
+// Every child runs through the launcher, with a home, application data, temp
+// and config inside the scratch folder, checked before each launch: binary
+// discovery, --version, each project's git init, the CLI build or sync, the
+// generated runtime's cold-start runs, and Claude Code headless or in its TUI.
+const launch = runnerLauncher(scratch, { spawnPty: spawnTui });
+const binary = launch.binary();
+const version = launch.version(binary);
 
 const HOOKS = `import { appendFileSync } from "node:fs";
 import { definePlugin, hook } from "@hooknostic/sdk";
@@ -97,7 +98,7 @@ function writeSource(dir, target) {
   // A package is built; a project is synced, which builds and wires
   // .claude/settings.json (and refuses files an earlier build left unowned).
   const command = target.delivery === "project" ? "sync" : "build";
-  execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), command, "--config", join(dir, "hooknostic.config.mjs")], { cwd: dir, env: childEnv, stdio: "pipe" });
+  launch.exec(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), command, "--config", join(dir, "hooknostic.config.mjs")], { cwd: dir, env: launch.env, stdio: "pipe" });
 }
 
 const markers = (path) =>
@@ -112,9 +113,9 @@ async function headless(r, argv, env) {
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const startedAt = Date.now();
   try {
-    const result = await runProcess(binary, ["-p", "Reply with the single word ready.", "--model", "hooknostic-playback", ...argv], {
+    const result = await launch.runProcess(binary, ["-p", "Reply with the single word ready.", "--model", "hooknostic-playback", ...argv], {
       cwd: r.project,
-      env: probeEnv(server.baseUrl, r.configDir, env),
+      env: launch.claudeEnv(server.baseUrl, r.configDir, env),
       timeoutMs: 120_000,
     }).catch((error) => ({ code: "timeout", stdout: "", stderr: String(error.message) }));
     return { startedAt, endedAt: Date.now(), exit: result.code, stderr: result.stderr.slice(-600) };
@@ -126,7 +127,7 @@ async function headless(r, argv, env) {
 async function exitInteractively(r, argv, env) {
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const screen = createScreen();
-  const term = spawnTui(binary, ["--model", "hooknostic-playback", ...argv], { cwd: r.project, env: probeEnv(server.baseUrl, r.configDir, env) });
+  const term = launch.spawnPty(binary, ["--model", "hooknostic-playback", ...argv], { cwd: r.project, env: launch.claudeEnv(server.baseUrl, r.configDir, env) });
   let endedAt;
   let exit;
   term.onExit(({ exitCode }) => {
@@ -167,7 +168,7 @@ function coldStart(runtime, dir) {
   return Array.from({ length: 5 }, (_, index) => {
     const marker = join(dir, `cold-${index}.jsonl`);
     const startedAt = Date.now();
-    execFileSync(process.execPath, [runtime], { input, env: withValues(cleanEnv(), { HKN_SESSIONEND_MARKER: marker, HKN_SESSIONEND_SLEEP_MS: "0" }), stdio: ["pipe", "pipe", "pipe"] });
+    launch.exec(process.execPath, [runtime], { input, env: launch.childEnv({ HKN_SESSIONEND_MARKER: marker, HKN_SESSIONEND_SLEEP_MS: "0" }), stdio: ["pipe", "pipe", "pipe"] });
     const endedAt = Date.now();
     const run = markers(marker).find((entry) => entry.phase === "run");
     return { wallMs: endedAt - startedAt, runEnteredAfterMs: run?.sinceProcessStartMs ?? null };
@@ -180,7 +181,7 @@ for (const variant of variants) {
   let generated;
   let baseline;
   for (let attempt = 0; attempt < (spec.repeat ?? 1); attempt += 1) {
-    const r = prepareRun(scratchRoot(scratch), `session-end-${variant}`, {}, {}, {}, { env: childEnv });
+    const r = launch.prepareRun(scratchRoot(scratch), `session-end-${variant}`, {});
     let runtime;
     const argv = [];
     if (spec.delivery === "package") {

@@ -20,30 +20,19 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  claudeBinary,
-  claudeVersion,
-  cleanEnv,
   outDir,
-  prepareRun,
-  probeEnv,
   readLabel,
   redact,
   REPO,
   requestsCarrying,
-  runProcess,
   runnerArgs,
+  runnerLauncher,
   scratchRoot,
   startModelPlayback,
   toolResults,
   writeJson,
 } from "./common.mjs";
 
-// The children before Claude Code (discovery, --version, git init) run in the
-// inherited environment minus credentials and session variables, not an
-// isolated home: this runner does not isolate one (README.md).
-const childEnv = cleanEnv();
-const binary = claudeBinary(childEnv);
-const version = claudeVersion(binary, childEnv);
 const SERVER = join(REPO, "packages/cli/test/mcp-fixture-server.mjs");
 const MCP_TOOL = "mcp__hooknostic_fixture__hooknostic_echo";
 const ORIGINAL = { bash: "hkn-original-output", mcp: "hooknostic-mcp-tool-output", read: "hkn-original-file" };
@@ -100,19 +89,27 @@ function reasonOf(nonce) {
 }
 const { cases, scratch } = runnerArgs(Object.keys(CASES));
 
+// Every child runs through the launcher, with a home, application data, temp
+// and config inside the scratch folder, checked before each launch: binary
+// discovery, --version, each project's git init, and Claude Code (with the
+// MCP fixture server it starts).
+const launch = runnerLauncher(scratch);
+const binary = launch.binary();
+const version = launch.version(binary);
+
 for (const name of cases) {
   const spec = CASES[name];
   const tool = TOOLS[spec.tool];
   const nonce = `HKN-REPLACED-${randomBytes(4).toString("hex")}`;
   const answer = spec.answer === undefined ? null : { $onlyTool: tool.name, ...spec.answer(nonce) };
-  const r = prepareRun(scratchRoot(scratch), `tool-output-${name}`, { PostToolUse: [{ label: "PostToolUse" }] }, { PostToolUse: answer }, {}, { env: childEnv });
+  const r = launch.prepareRun(scratchRoot(scratch), `tool-output-${name}`, { PostToolUse: [{ label: "PostToolUse" }] }, { PostToolUse: answer });
   writeFileSync(join(r.project, "seed.txt"), "hkn-original-file\n", "utf8");
   const mcpConfig = join(r.dir, "mcp.json");
   writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { hooknostic_fixture: { type: "stdio", command: "node", args: [SERVER] } } }));
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "tool", ...tool.step(r.project) }, { kind: "text" }]);
   let result;
   try {
-    result = await runProcess(
+    result = await launch.runProcess(
       binary,
       [
         "-p",
@@ -129,7 +126,7 @@ for (const name of cases) {
         mcpConfig,
         "--dangerously-skip-permissions",
       ],
-      { cwd: r.project, env: probeEnv(server.baseUrl, r.configDir), timeoutMs: 150_000 },
+      { cwd: r.project, env: launch.claudeEnv(server.baseUrl, r.configDir), timeoutMs: 150_000 },
     ).catch((error) => ({ code: "timeout", stdout: String(error.message), stderr: "" }));
   } finally {
     await server.close();

@@ -15,18 +15,12 @@ import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-import { claudeBinary, claudeVersion, cleanEnv, outDir, prepareRun, probeEnv, readLabel, redact, REPO, runnerArgs, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
+import { outDir, readLabel, redact, REPO, runnerArgs, runnerLauncher, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
+import { spawnTui } from "./pty.mjs";
 
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
-const pty = requireCli("node-pty");
 const { Terminal } = requireCli("@xterm/headless");
 
-// The children before Claude Code (discovery, --version, git init) run in the
-// inherited environment minus credentials and session variables, not an
-// isolated home: this runner does not isolate one (README.md).
-const childEnv = cleanEnv();
-const binary = claudeBinary(childEnv);
-const version = claudeVersion(binary, childEnv);
 const SETTLE_MS = 600;
 
 const { applyClaude } = await import("../../packages/adapter-claude/src/apply.ts");
@@ -48,6 +42,13 @@ const VARIANTS = {
   "custom-and-stdout": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }), custom: (n) => `HKN-CUSTOM-${n}` },
 };
 const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
+
+// Every child runs through the launcher, with a home, application data, temp
+// and config inside the scratch folder, checked before each launch: binary
+// discovery, --version, each project's git init, and Claude Code's TUI.
+const launch = runnerLauncher(scratch, { spawnPty: spawnTui });
+const binary = launch.binary();
+const version = launch.version(binary);
 
 const flat = (text) => text.replace(/\s+/g, "");
 
@@ -129,15 +130,13 @@ for (const variant of variants) {
   const spec = VARIANTS[variant];
   const nonce = randomBytes(4).toString("hex");
   const answer = await spec.answer(nonce);
-  const r = prepareRun(scratchRoot(scratch), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer }, {}, { env: childEnv });
+  const r = launch.prepareRun(scratchRoot(scratch), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const screen = createScreen();
   const argv = ["--model", "hooknostic-playback"];
-  const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: probeEnv(server.baseUrl, r.configDir) };
-  const term =
-    process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary)
-      ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, ...argv], options)
-      : pty.spawn(binary, argv, options);
+  const options = { name: "xterm-256color", cols: 110, rows: 34, cwd: r.project, env: launch.claudeEnv(server.baseUrl, r.configDir) };
+  // spawnTui: the same .cmd handling and terminal this runner used inline.
+  const term = launch.spawnPty(binary, argv, options);
   term.onData((data) => void screen.write(data));
   const custom = spec.custom?.(nonce);
   let compactFrom = -1;

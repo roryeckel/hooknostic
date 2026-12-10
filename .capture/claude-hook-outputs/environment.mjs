@@ -42,55 +42,102 @@ export function withValues(base, values, { platform = process.platform } = {}) {
 }
 
 /**
- * The variables that name a home, its application data or a temporary folder,
- * every one of which Claude Code or Node may write under.
+ * The variables that name a home, its application data, a temporary folder
+ * or Claude Code's config, every one of which Claude Code, Node, Git or a hook
+ * may read or write under. On Windows HOMEDRIVE and HOMEPATH name the home
+ * too, as one path together (assertIsolatedEnvironment checks them).
  */
-export const HOME_NAMES = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"];
+export const HOME_NAMES = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "CLAUDE_CONFIG_DIR"];
 
 /**
  * A home for one runner invocation, inside `root`, laid out as Windows lays
- * one out: each of HOME_NAMES pointing inside it. The caller creates the
- * folders. Pass the result to probeEnv, the CLI and `--version`, so no child
- * writes the real home.
+ * one out: each of HOME_NAMES pointing inside it, Claude Code's config dir
+ * beside it, and on Windows HOMEDRIVE and HOMEPATH naming the same home. The
+ * caller creates the folders (createLauncher, launch.mjs, does).
  *
  * @param {string} root an absolute folder inside the scratch folder
+ * @param {{ platform?: string }} [options]
  * @returns {Record<string, string>}
  */
-export function isolatedHome(root) {
+export function isolatedHome(root, { platform = process.platform } = {}) {
   const home = join(root, "home");
   const local = join(home, "AppData", "Local");
+  const temp = join(local, "Temp");
+  const drive = platform === "win32" ? /^[A-Za-z]:/.exec(home)?.[0] : undefined;
   return {
     HOME: home,
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: local,
-    TEMP: join(local, "Temp"),
-    TMP: join(local, "Temp"),
+    TEMP: temp,
+    TMP: temp,
+    TMPDIR: temp,
+    CLAUDE_CONFIG_DIR: join(root, "claude-config"),
+    ...(drive === undefined ? {} : { HOMEDRIVE: drive, HOMEPATH: home.slice(drive.length) }),
   };
+}
+
+/**
+ * Variables that send a lookup somewhere other than the home: Git's global
+ * config file, and the XDG base folders Git, Node tools and Claude Code may
+ * read or write under. Unset, each derives from HOME. A launcher removes the
+ * inherited ones; one a child is given must be inside the scratch folder.
+ */
+export const REDIRECT_NAMES = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+
+/** The one value a child reads for `name`, in any spelling on Windows; throws on none or several. */
+function readOnce(env, name, fold) {
+  const spellings = Object.keys(env).filter((key) => fold(key) === fold(name));
+  if (spellings.length !== 1) throw new Error(`${name} must be set once, found ${spellings.length} spellings`);
+  return env[spellings[0]];
+}
+
+/** Throws unless `value`, named `name`, is an absolute path strictly inside `scratch`. */
+function inside(value, name, scratch, fold) {
+  if (value === undefined || !isAbsolute(value)) throw new Error(`${name} must be an absolute path, not ${value}`);
+  const from = relative(fold(resolve(scratch)), fold(resolve(value)));
+  if (from === "" || from.startsWith("..") || isAbsolute(from)) {
+    throw new Error(`${name} points outside the scratch folder: ${value}`);
+  }
 }
 
 /**
  * Throws unless every one of `names` is set in `env` to a folder inside
  * `scratch`, as a child reads it (on Windows any spelling, compared ignoring
- * case). Run before Claude Code starts.
+ * case).
  *
  * @param {Record<string, string | undefined>} env
  * @param {string} scratch
  * @param {readonly string[]} [names]
  * @param {{ platform?: string }} [options]
  */
-export function assertInsideScratch(env, scratch, names = [...HOME_NAMES, "CLAUDE_CONFIG_DIR"], { platform = process.platform } = {}) {
-  const folded = platform === "win32";
-  const fold = (text) => (folded ? text.toLowerCase() : text);
-  for (const name of names) {
-    const spellings = Object.keys(env).filter((key) => fold(key) === fold(name));
-    if (spellings.length !== 1) throw new Error(`${name} must be set once, found ${spellings.length} spellings`);
-    const value = env[spellings[0]];
-    if (value === undefined || !isAbsolute(value)) throw new Error(`${name} must be an absolute path, not ${value}`);
-    const from = relative(fold(resolve(scratch)), fold(resolve(value)));
-    if (from === "" || from.startsWith("..") || isAbsolute(from)) {
-      throw new Error(`${name} points outside the scratch folder: ${value}`);
-    }
+export function assertInsideScratch(env, scratch, names = HOME_NAMES, { platform = process.platform } = {}) {
+  const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
+  for (const name of names) inside(readOnce(env, name, fold), name, scratch, fold);
+}
+
+/**
+ * Throws unless `env`, the environment a child is about to start with, keeps
+ * it inside `scratch`: every one of HOME_NAMES, and on Windows HOMEDRIVE plus
+ * HOMEPATH read as one path. Every child a runner starts is checked with it
+ * first (createLauncher), so an outside path stops the launch.
+ *
+ * @param {Record<string, string | undefined> | undefined} env
+ * @param {string} scratch
+ * @param {{ platform?: string }} [options]
+ */
+export function assertIsolatedEnvironment(env, scratch, { platform = process.platform } = {}) {
+  if (env === null || typeof env !== "object") throw new Error("a child needs the environment its runner built");
+  assertInsideScratch(env, scratch, HOME_NAMES, { platform });
+  const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
+  for (const name of REDIRECT_NAMES) {
+    if (Object.keys(env).some((key) => fold(key) === fold(name))) inside(readOnce(env, name, fold), name, scratch, fold);
+  }
+  if (platform === "win32") {
+    const fold = (text) => text.toLowerCase();
+    const drive = readOnce(env, "HOMEDRIVE", fold);
+    const path = readOnce(env, "HOMEPATH", fold);
+    inside(`${drive ?? ""}${path ?? ""}`, "HOMEDRIVE and HOMEPATH", scratch, fold);
   }
 }
 

@@ -5,8 +5,9 @@
 //   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs [--scratch <dir>] [variant...]
 //
 // Every child (binary discovery, --version, git init, the CLI build, Claude
-// Code and its hooks) runs with HOME, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP
-// and TMP inside the scratch folder, asserted before Claude Code starts.
+// Code and its hooks) starts through the launcher (launch.mjs), with its home,
+// application data, temp and config inside the scratch folder, checked before
+// each launch.
 //
 // Per variant, one project and five headless -p runs: a prompt, three more
 // with --resume, then `/compact` (or `/compact <instructions>`) with --resume,
@@ -15,30 +16,11 @@
 // loopback served during the compact run show where it went.
 // Writes <out>/precompact/<version>/<variant>/summary.json (with an
 // `observation` the promote script keeps) and the tee records.
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-  assertInsideScratch,
-  claudeBinary,
-  claudeVersion,
-  cleanEnv,
-  isolatedHome,
-  outDir,
-  prepareRun,
-  probeEnv,
-  readLabel,
-  redact,
-  REPO,
-  runProcess,
-  runnerArgs,
-  scratchRoot,
-  startModelPlayback,
-  withValues,
-  writeJson,
-} from "./common.mjs";
+import { outDir, readLabel, redact, REPO, runnerArgs, runnerLauncher, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
 
@@ -84,16 +66,13 @@ const VARIANTS = {
 };
 const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 
-// One home for this invocation, inside the scratch folder. Every child of this
-// runner gets it: binary discovery, --version, each project's git init, the
-// CLI build, and Claude Code with its hooks. So none reads or writes the real
-// home, its application data or its temp folder.
-const HOME_ENV = isolatedHome(mkdtempSync(join(scratchRoot(scratch), "home-")));
-for (const folder of new Set(Object.values(HOME_ENV))) mkdirSync(folder, { recursive: true });
-const childEnv = withValues(cleanEnv(), { ...HOME_ENV, DISABLE_AUTOUPDATER: "1" });
-assertInsideScratch(childEnv, scratch, Object.keys(HOME_ENV));
-const binary = claudeBinary(childEnv);
-const version = claudeVersion(binary, childEnv);
+// Every child runs through the launcher, with a home, application data, temp
+// and config inside the scratch folder, checked before each launch: binary
+// discovery, --version, each project's git init, the CLI build, and Claude
+// Code with its hooks. So none reads or writes the real home.
+const launch = runnerLauncher(scratch);
+const binary = launch.binary();
+const version = launch.version(binary);
 
 /** The portable hook the generated cases build: one context addition, marked. */
 const pluginSource = (context) => `import { addContext, definePlugin, hook } from "@hooknostic/sdk";
@@ -130,7 +109,7 @@ function buildGenerated(r, context, failing) {
     targets: { claude: { version: claudeHarness.recommendedRange, delivery: "package", output: "./dist/claude" } },
   };
   writeFileSync(join(dir, "hooknostic.config.mjs"), `export default ${JSON.stringify(config, null, 2)};\n`, "utf8");
-  execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), "build", "--config", join(dir, "hooknostic.config.mjs")], { cwd: dir, env: childEnv, stdio: "pipe" });
+  launch.exec(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), "build", "--config", join(dir, "hooknostic.config.mjs")], { cwd: dir, env: launch.env, stdio: "pipe" });
   const pluginDir = join(dir, "dist/claude");
   const entry = JSON.parse(readFileSync(join(pluginDir, "hooks/hooks.json"), "utf8")).hooks?.PreCompact;
   if (entry?.[0]?.hooks?.[0]?.onFailure !== "block") throw new Error(`the generated PreCompact entry lacks onFailure "block": ${JSON.stringify(entry)}`);
@@ -157,12 +136,10 @@ async function run(r, args, argv = []) {
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   let result;
   try {
-    const env = probeEnv(server.baseUrl, r.configDir, HOME_ENV);
-    assertInsideScratch(env, scratch);
-    result = await runProcess(
+    result = await launch.runProcess(
       binary,
       ["-p", ...args, "--model", "hooknostic-playback", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose", "--max-turns", "2", ...argv],
-      { cwd: r.project, env, timeoutMs: 180_000 },
+      { cwd: r.project, env: launch.claudeEnv(server.baseUrl, r.configDir), timeoutMs: 180_000 },
     ).catch((error) => ({ code: "timeout", stdout: String(error.message), stderr: "" }));
   } finally {
     await server.close();
@@ -181,7 +158,7 @@ for (const variant of variants) {
   // A generated case's PreCompact hook is the built entry, not the tee; the tee
   // still records PostCompact.
   const hooks = spec.generated === undefined ? { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] } : { PostCompact: [{ label: "PostCompact" }] };
-  const r = prepareRun(scratchRoot(scratch), `precompact-${variant}`, hooks, { PreCompact: answer }, {}, { env: childEnv });
+  const r = launch.prepareRun(scratchRoot(scratch), `precompact-${variant}`, hooks, { PreCompact: answer });
   const generated = spec.generated === undefined ? undefined : buildGenerated(r, `HKN-PRECOMPACT-${nonce}`, spec.generated === "exit1");
   const argv = generated === undefined ? [] : ["--plugin-dir", generated.pluginDir];
   // 2.1.238 refuses to compact a session this short ("Not enough messages to

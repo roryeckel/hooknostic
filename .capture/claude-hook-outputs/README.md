@@ -56,28 +56,65 @@ settings spread over whatever spelling was inherited, `session-end.mjs`'s
 cold-start runs given the whole inherited environment, and the scratch folder
 from `HKN_PROBE_SCRATCH` alone. They were not re-run after the change.
 
-From 2026-12-10 `precompact.mjs` also gives a home inside the scratch folder
-(`HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, asserted
-before Claude Code starts: `isolatedHome`, `assertInsideScratch`) to every
-child it starts: binary discovery, `--version`, each project's `git init`, the
-CLI build, and Claude Code with its hooks. The earlier `precompact`
-observations ran with the real ones. Section 2a's ran isolated, except that
-its `git init` (and discovery, which a pinned `HOOKNOSTIC_CLAUDE_BIN` skips)
-still ran in the inherited environment: `run.mjs` passed those children the
-runner's environment only afterwards, without a re-run.
+**Isolation.** No harness runs against the real account home. Every runner
+starts every child through one launcher (`launch.mjs`, built by
+`runnerLauncher` in `common.mjs`): binary discovery, `--version`, each
+project's `git init`, CLI builds and syncs, `session-end.mjs`'s cold-start
+runs of the generated runtime, and Claude Code, headless or under a pty. The
+launcher gives them a fresh home inside the scratch folder (`isolatedHome`):
+`HOME`, `USERPROFILE`, on Windows `HOMEDRIVE` and `HOMEPATH`, `APPDATA`,
+`LOCALAPPDATA`, `TEMP`, `TMP`, `TMPDIR` and `CLAUDE_CONFIG_DIR` (each Claude Code
+run then gets its own config dir, seeded by `prepareRun`). Before each launch
+it checks the environment that child would get (`assertIsolatedEnvironment`):
+a path outside the scratch folder stops the launch, and nothing starts. A test
+holds each runner to starting children only through its launcher
+(`scripts/claude-hook-outputs-environment.test.mjs`).
 
-`git init` now names its initial branch, `master`, so it reads no global git
-config and needs none. The projects Claude Code saw are unchanged by that:
-every run so far was on a host whose global and system `init.defaultBranch`
-were both `master`.
+**Git.** `git init` runs under that scratch home, so Git's global config is
+looked up there (`<home>/.gitconfig`, `<home>/.config/git/config`), where none
+exists: the scratch home is what keeps it away from the real global config.
+The launcher also removes inherited variables that would send the lookup
+elsewhere (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG` and the XDG base folders,
+`REDIRECT_NAMES`), and refuses one a child is given outside the scratch
+folder. Git still reads the system-level config of its installation (on
+Windows, `etc/gitconfig` under the Git for Windows folder), including through
+`GIT_CONFIG_SYSTEM` if the runner was started with it. `--initial-branch=master`
+only fixes the branch name, whatever either config's `init.defaultBranch` says. The projects
+Claude Code saw keep that name: every run so far was on a host whose global
+and system `init.defaultBranch` were both `master`.
 
-The other three runners (`tool-output`, `precompact-pty`, `session-end`)
-isolate no home. From 2026-12-10 their children before Claude Code
-(discovery, `--version`, `git init`, and `session-end`'s CLI build) get the
-runner's environment explicitly, the inherited one without credentials and
-session variables (`cleanEnv`). Before that, discovery, `git init` and the CLI
-build inherited it whole, and `--version` too. Claude Code itself already ran
-in `probeEnv` in all four runners.
+**Which runs used which runner version.**
+
+- Before 2026-12-10, every runner gave all its children the real home.
+  `tool-output`, `precompact-pty`, `session-end` and the earlier `precompact`
+  observations ran that way.
+- `precompact.mjs`'s section 2a cases (2026-12-10) ran its `--version`, CLI
+  build and Claude Code under a scratch home (`HOME`, `USERPROFILE`, `APPDATA`,
+  `LOCALAPPDATA`, `TEMP`, `TMP`, and a per-run `CLAUDE_CONFIG_DIR`). Its `git
+  init` (and discovery, which a pinned `HOOKNOSTIC_CLAUDE_BIN` skips) still ran
+  in the inherited environment, and `TMPDIR`, `HOMEDRIVE` and `HOMEPATH` were
+  the real ones.
+- From 2026-12-10, all four runners run every child through the launcher as
+  described above.
+- **Re-run with fresh homes, 2026-12-10**, on 2.1.337 over the loopback model,
+  one case per runner that had used the real home, under the launcher (before
+  `REDIRECT_NAMES` was added; none of those variables was set on the host): the
+  real `~/.claude`, `~/.claude.json` and `%APPDATA%` were unchanged by them,
+  and Claude Code wrote its MCP log into the scratch home's `LOCALAPPDATA`. No
+  case needed first-run state beyond the config dir `prepareRun` already
+  seeds. Each matched its committed observation, which is kept:
+  - `tool-output` `bash-shape`: the shaped replacement reached the model and
+    the original did not, exit 0, as committed.
+  - `precompact-pty` `stdout-text`: the same PreCompact payload keys, PostCompact
+    fired once, and two compaction requests (15 tools, 8 messages) carried the
+    hook's stdout under `Additional Instructions:` at `user#7`, as committed.
+  - `session-end` `package-exit-0`: the same generated entry (timeout 20); in
+    all three `/exit` runs the hook started and finished (reason
+    `prompt_input_exit`). Its times differ within run-to-run variation: finished
+    36, 59 and 38 ms after its process started (committed 31 to 32), sessions
+    ending in 1,222 to 1,286 ms (committed 1,225 to 1,297), cold starts 58 to 69
+    ms (committed 67 to 74). The table in section 3 keeps the committed times.
+
 `promote.mjs` merges into the committed `observations-<version>.json`,
 replacing only the entries it has fresh output for. It reads, merges and
 writes each file under that file's lock (`record.mjs`, with the build lock of
