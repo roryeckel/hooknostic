@@ -1,0 +1,18 @@
+{
+  "hook": "event",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-UyFTZX\\project",
+  "event": {
+    "id": "evt_25896293e001XK0I9sImm27NeU",
+    "created": 1796782565694,
+    "type": "session.execution.interrupted",
+    "durable": {
+      "aggregateID": "ses_da769da46ffeUN2rJRald207WR",
+      "seq": 15,
+      "version": 1
+    },
+    "data": {
+      "sessionID": "ses_da769da46ffeUN2rJRald207WR",
+      "reason": "user"
+    }
+  }
+}

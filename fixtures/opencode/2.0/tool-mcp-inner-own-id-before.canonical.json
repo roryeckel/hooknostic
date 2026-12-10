@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "opencode",
+    "nativeEvent": "execute.before",
+    "version": "2.0.17"
+  },
+  "session": {
+    "id": "ses_da75bd987ffe06ARHU3XcYLC7g",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-BMF6lB\\project"
+  },
+  "correlation": {
+    "toolCallId": "call_258a42c710025Oqw7wvVm0kWgS"
+  },
+  "event": "tool.before",
+  "tool": {
+    "nativeName": "hooknostic_hooknostic_echo",
+    "input": {},
+    "kind": "other"
+  }
+}

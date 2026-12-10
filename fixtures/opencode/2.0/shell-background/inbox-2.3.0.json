@@ -1,0 +1,34 @@
+{
+  "hook": "event",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-aFlLY6\\project",
+  "event": {
+    "id": "evt_258a4e90a001vQe3aUBooXG4Lx",
+    "created": 1796783532298,
+    "type": "session.inbox.enqueued",
+    "durable": {
+      "aggregateID": "ses_da75b299bffeWm54XtLHY2sFX0",
+      "seq": 30,
+      "version": 1
+    },
+    "data": {
+      "sessionID": "ses_da75b299bffeWm54XtLHY2sFX0",
+      "inboxID": "msg_258a4e019001cXI0NxkXsESVTr",
+      "item": {
+        "type": "synthetic",
+        "payload": {
+          "text": "<shell id=\"sh_258a4e001001X0M3ZRKWokzjbG\" state=\"completed\" command=\"node -e \"setTimeout(()=>require('node:fs').writeFileSync('background-finished.txt','finished'),2000)\"\">\n(no output)\n</shell>",
+          "description": "node -e \"setTimeout(()=>require('node:fs').writeFileSync('background-finished.txt','finished'),2000)\"",
+          "metadata": {
+            "source": "shell",
+            "shellID": "sh_258a4e001001X0M3ZRKWokzjbG",
+            "jobID": "sh_258a4e001001X0M3ZRKWokzjbG",
+            "state": "completed",
+            "truncated": false,
+            "exit": 0
+          }
+        },
+        "delivery": "steer"
+      }
+    }
+  }
+}
