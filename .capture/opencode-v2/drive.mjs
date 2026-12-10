@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { assertNoOutwardLinks } from "./outward-links.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
+const { checkHarnessLaunch, launchCommand } = await import("../../scripts/harness-launch.mjs");
 const effect = process.argv[2] ?? "observe";
 // An override is a file to start: checked as every harness launch is
 // (scripts/harness-launch.mjs) before anything is written or started.
@@ -432,16 +432,19 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
 }
 assertNoOutwardLinks(root);
 diagnostics.start("native-run", { command: executable, cwd: project });
-const child = spawn(
+// A registered Windows stand-in is a batch file: launchCommand starts it.
+const launch = launchCommand(
   executable,
   ["run", "--standalone", "--auto", "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."],
-  {
-    cwd: project,
-    env,
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  },
+  { env },
 );
+const child = spawn(launch.command, launch.args, {
+  ...launch.options,
+  cwd: project,
+  env,
+  windowsHide: true,
+  stdio: ["ignore", "pipe", "pipe"],
+});
 let stdout = "",
   stderr = "";
 child.stdout?.on("data", (chunk) => {

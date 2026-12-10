@@ -104,6 +104,14 @@ describe("OpenCode v2's drive in a reused case root", () => {
     200_000,
   );
 
+  // The positive control for every "OpenCode was started" check below: from a
+  // clean root the drive reaches the stand-in, on every platform, so a refusal
+  // that reports no start is evidence, not a stand-in that could never start.
+  it("starts the stand-in from a clean root", async () => {
+    const result = await runDrive("clean", join(root, "case-clean"));
+    expect(result.started, result.output).toBe(true);
+  }, 200_000);
+
   // This reads the sources for names written as string literals. It cannot
   // see a computed name (a template literal, a variable): those are the pack
   // folder, packed-<uuid>, claimed through own() at run time, and are covered
