@@ -1,7 +1,22 @@
 // Small, runtime-independent helpers for the drift capture driver. Keeping
 // these separate lets their filesystem and entrypoint behavior be tested
 // without loading the driver's TypeScript playback dependencies.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 const SYNTHETIC_CAPTURE_FILES = {
@@ -60,8 +75,8 @@ export const OPENCODE_V2_RUN_FILE = "opencode-v2-run.txt";
  * A run of the lane `drive` (openCodeV2Drive) describes: a fresh, uniquely
  * named case root under its scratch folder (`opencode-v2-run-*`, created
  * here, empty), and the drive's environment naming it in HKN_CAPTURE_ROOT.
- * Its name, relative to the scratch folder, is written to
- * OPENCODE_V2_RUN_FILE there, so a workflow copies exactly this run's records
+ * Its name, relative to the scratch folder, is published as
+ * OPENCODE_V2_RUN_FILE there (a fresh file renamed over the name), so a workflow copies exactly this run's records
  * without reading a log. An earlier run's root is never reused or touched;
  * old roots are the developer's to remove.
  *
@@ -70,7 +85,20 @@ export const OPENCODE_V2_RUN_FILE = "opencode-v2-run.txt";
 export function openCodeV2Run(drive) {
   mkdirSync(drive.scratch, { recursive: true });
   const root = mkdtempSync(join(drive.scratch, "opencode-v2-run-"));
-  writeFileSync(join(drive.scratch, OPENCODE_V2_RUN_FILE), `${basename(root)}\n`);
+  // Published, never written in place: a fresh file, created exclusively in
+  // the scratch folder at its real location, renamed over the marker's name.
+  // A rename replaces the name, so a link already there (to a file anywhere)
+  // is replaced, never written through.
+  const folder = realpathSync.native(drive.scratch);
+  if (!statSync(folder).isDirectory()) throw new Error(`${drive.scratch} is not a folder`);
+  const fresh = join(folder, `.${OPENCODE_V2_RUN_FILE}.${process.pid}-${randomUUID()}`);
+  const fd = openSync(fresh, "wx");
+  try {
+    writeSync(fd, `${basename(root)}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(fresh, join(folder, OPENCODE_V2_RUN_FILE));
   return { root, env: { ...drive.env, HKN_CAPTURE_ROOT: root } };
 }
 

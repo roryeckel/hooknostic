@@ -1,4 +1,14 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -102,6 +112,36 @@ describe("the drift driver's OpenCode v2 lane", () => {
     const drive = openCodeV2Drive(repo, scratch, {}, launchedFrom);
     expect(drive.scratch).toBe(scratch);
   });
+
+  // The marker is published by an exclusive new file renamed over its name,
+  // so a link already at that name is replaced, never written through.
+  it.for(["symbolic link", "hard link"])(
+    "publishes the run marker over a %s at its name without writing through it",
+    (kind, ctx) => {
+      const scratch = mkdtempSync(join(tmpdir(), "hooknostic-v2-marker-"));
+      const outside = mkdtempSync(join(tmpdir(), "hooknostic-v2-marker-outside-"));
+      try {
+        const target = join(outside, "target.txt");
+        writeFileSync(target, "outside\n");
+        const marker = join(scratch, OPENCODE_V2_RUN_FILE);
+        try {
+          if (kind === "symbolic link") symlinkSync(target, marker, "file");
+          else linkSync(target, marker);
+        } catch (error) {
+          ctx.skip(`this host cannot create a ${kind} (${error.code})`);
+        }
+        const run = openCodeV2Run(openCodeV2Drive(repo, scratch, {}, launchedFrom));
+        expect(readFileSync(target, "utf8"), "the outside file").toBe("outside\n");
+        const stat = lstatSync(marker);
+        expect(stat.isFile() && !stat.isSymbolicLink(), "a regular file").toBe(true);
+        expect(stat.nlink).toBe(1);
+        expect(readFileSync(marker, "utf8")).toBe(`${basename(run.root)}\n`);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("gives each run a fresh, empty case root of its own under --scratch, and hands it to the drive", () => {
     const scratch = mkdtempSync(join(tmpdir(), "hooknostic-v2-runs-"));
