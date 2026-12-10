@@ -22,7 +22,16 @@ import { opencodeHarness } from "../harness.js";
 import { opencodeAdapter } from "../index.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
-import { APPROVAL_CONFIRM_MS, promptContextKey, setupOpenCodeV2 } from "./shim.js";
+import { opencodeV2ShimEntrySource } from "./index.js";
+import {
+  APPROVAL_CONFIRM_MS,
+  openCodeV2PluginId,
+  PROMPT_CONTEXT_KEY,
+  promptContextKey,
+  promptContextPlugin,
+  promptMessageKey,
+  setupOpenCodeV2,
+} from "./shim.js";
 import { classifyOpenCodeV2Tool } from "./toolmap.js";
 
 const target = { id: "modern", version: opencodeV2Harness.recommendedRange, delivery: "project" as const, output: "." };
@@ -1626,6 +1635,106 @@ describe("v2 captured boundary", () => {
       await cleanup();
     });
 
+    describe("beside a second Hooknostic plugin holding the same call", () => {
+      // Two generated plugins in one host. Every evaluation of either's request
+      // reaches both evaluate hooks (the other plugin's first), and every
+      // permission.asked reaches both subscriptions. `refuse` makes the host
+      // not ask for that plugin's request (as a later hook reverting it would),
+      // and publish `replay` instead: what the test hands it.
+      async function pair(options: { refuse?: number; replay?: () => Record<string, unknown>[] } = {}) {
+        const plugins: { callbacks: Record<string, Callback>; publish: (e: Record<string, unknown>) => void }[] = [];
+        const cleanups: (() => Promise<void>)[] = [];
+        const requests: { plugin: number; request: unknown; effects: unknown[]; asked?: Record<string, unknown> }[] =
+          [];
+        const assertFor = (index: number) => async (input: Assertion) => {
+          const own: Record<string, unknown> = {
+            ...evaluation("2.4.6"),
+            sessionID: input.sessionID,
+            resources: input.resources,
+            metadata: input.metadata,
+            source: input.source,
+            effect: "allow",
+          };
+          const effects: unknown[] = [];
+          for (const at of [1 - index, index]) {
+            await plugins[at]!.callbacks["permission:evaluate"]!(own);
+            effects.push(own.effect);
+          }
+          const entry: (typeof requests)[number] = { plugin: index, request: input.metadata.request, effects };
+          requests.push(entry);
+          if (options.refuse === index) {
+            for (const event of options.replay?.() ?? []) for (const plugin of plugins) plugin.publish(event);
+            return;
+          }
+          if (own.effect !== "ask") return;
+          const asked = askedEvent("2.4.6");
+          entry.asked = {
+            ...asked,
+            data: {
+              ...asked.data,
+              sessionID: input.sessionID,
+              action: input.action,
+              resources: input.resources,
+              metadata: input.metadata,
+              source: input.source,
+            },
+          };
+          for (const plugin of plugins) plugin.publish(entry.asked);
+        };
+        for (const index of [0, 1]) {
+          const callbacks: Record<string, Callback> = {};
+          const register = (domain: string) => async (name: string, fn: Callback) => {
+            callbacks[`${domain}:${name}`] = fn;
+            return { dispose: async () => {} };
+          };
+          const events = subscription();
+          plugins.push({ callbacks, publish: events.publish });
+          cleanups.push(
+            await setupOpenCodeV2(
+              definePlugin({ name: `approval-${index}`, hooks: [asking] }),
+              {
+                capabilities: {
+                  "tool.before.observe": "exact",
+                  "tool.before.requestApproval": "approximate",
+                },
+              },
+              {
+                location: { directory: "." },
+                session: { hook: register("session") },
+                tool: { hook: register("tool") },
+                permission: { hook: register("permission"), assert: assertFor(index) as never },
+                event: { subscribe: events.subscribe },
+              },
+            ),
+          );
+        }
+        return { plugins, requests, cleanup: () => Promise.all(cleanups.map((cleanup) => cleanup())) };
+      }
+
+      it("asks once for each plugin, each request made to ask by its own plugin only", async () => {
+        const { plugins, requests, cleanup } = await pair();
+        for (const plugin of plugins)
+          await expect(plugin.callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+        await cleanup();
+        expect(requests.map((r) => r.plugin)).toEqual([0, 1]);
+        expect(requests[0]!.request).not.toBe(requests[1]!.request);
+        // The other plugin's evaluate hook left the request at allow; its own made it ask.
+        for (const request of requests) expect(request.effects).toEqual(["allow", "ask"]);
+      });
+
+      it("is not confirmed by the other plugin's permission.asked for the same call", async () => {
+        // Plugin 1 asks and is confirmed. Then plugin 0's request goes unasked,
+        // while plugin 1's permission.asked for the very same call, session and
+        // action reaches both subscriptions again.
+        let replay: Record<string, unknown>[] = [];
+        const { plugins, requests, cleanup } = await pair({ refuse: 0, replay: () => replay });
+        await expect(plugins[1]!.callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+        replay = [requests[0]!.asked!];
+        blocked(await settle(() => plugins[0]!.callbacks["tool:execute.before"]!(call())));
+        await cleanup();
+      });
+    });
+
     it("is not confirmed by a permission.asked for another tool call", async () => {
       // The host does not ask for this call (a later hook reverts it), but in
       // the same session, with this request's metadata and action, it asks
@@ -1919,7 +2028,12 @@ describe("v2 captured boundary", () => {
       });
     async function prompting(
       hooks: Parameters<typeof definePlugin>[0]["hooks"],
-      options: { put?: (input: unknown) => unknown; level?: "approximate" | "unsupported" } = {},
+      options: {
+        put?: (input: unknown) => unknown;
+        level?: "approximate" | "unsupported";
+        name?: string;
+        targetId?: string;
+      } = {},
     ) {
       const callbacks: Record<string, Callback> = {};
       const register = (domain: string) => async (name: string, fn: Callback) => {
@@ -1927,8 +2041,9 @@ describe("v2 captured boundary", () => {
         return { dispose: async () => {} };
       };
       const cleanup = await setupOpenCodeV2(
-        definePlugin({ name: "prompt-context", hooks }),
+        definePlugin({ name: options.name ?? "prompt-context", hooks }),
         {
+          ...(options.targetId === undefined ? {} : { targetId: options.targetId }),
           capabilities: {
             "prompt.before.observe": "exact",
             "prompt.before.context.add": options.level ?? "approximate",
@@ -1947,15 +2062,22 @@ describe("v2 captured boundary", () => {
       return { callbacks, cleanup };
     }
 
-    it("names each prompt's entry with a key the host accepted for it", () => {
+    // The key of the plugin these tests set up, for a prompt.
+    const keyFor = (messageID: string, name = "prompt-context", targetId = "opencode") =>
+      promptContextKey(messageID, promptContextPlugin(openCodeV2PluginId(name, targetId)));
+
+    it("writes each prompt's part of the key as the host accepted it", () => {
+      // The captures were made before the key named the plugin, so they hold
+      // `hooknostic-prompt-` and the prompt's part alone; that part is unchanged.
+      const captured = (messageID: string) => `${PROMPT_CONTEXT_KEY}${promptMessageKey(messageID)}`;
       for (const version of ["2.2.0", "2.4.6"]) {
         const { turns } = rendered(version);
         // The second prompt's entry, by the key the host itself reported.
-        expect(Object.keys(updated(version).data.delta)).toContain(`api/${promptContextKey(turns[1]!.messageID)}`);
+        expect(Object.keys(updated(version).data.delta)).toContain(`api/${captured(turns[1]!.messageID)}`);
         // And every turn's context sat under its prompt's key in that turn.
         for (const turn of turns) {
           const fragments = turn.firstAgentRequest.flatMap((message) => message.fragments).join("\n");
-          expect(fragments, version).toContain(`key="${promptContextKey(turn.messageID)}"`);
+          expect(fragments, version).toContain(`key="${captured(turn.messageID)}"`);
         }
         // So did the prompts posted while an execution ran, steered and queued.
         for (const { timeline, requests } of rendered(version).concurrent) {
@@ -1965,13 +2087,40 @@ describe("v2 captured boundary", () => {
             .join("\n");
           const prompts = timeline.filter((row) => row.hook === "prompt");
           expect(prompts, version).toHaveLength(2);
-          for (const { messageID } of prompts)
-            expect(fragments, version).toContain(`key="${promptContextKey(messageID!)}"`);
+          for (const { messageID } of prompts) expect(fragments, version).toContain(`key="${captured(messageID!)}"`);
         }
       }
       // Only what the host's key pattern can carry, one to one.
-      expect(promptContextKey("msg:odd")).toBeUndefined();
-      expect(promptContextKey("msg_aB")).not.toBe(promptContextKey("msg_ab"));
+      expect(promptMessageKey("msg:odd")).toBeUndefined();
+      expect(promptMessageKey("msg_aB")).not.toBe(promptMessageKey("msg_ab"));
+    });
+
+    it("keys an entry by plugin and prompt, inside the captured grammar for any plugin name", () => {
+      const messageID = rendered("2.4.6").turns[1]!.messageID;
+      const names = ["prompt-context", "Combined Example", "@scope/plugin", "naïve:日本", "a.b", "x".repeat(300)];
+      const keys = names.map((name) => keyFor(messageID, name));
+      for (const key of keys) {
+        expect(key).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
+        // hooknostic-prompt-, 12 hex digits, -, then the prompt's part: no longer for a longer name.
+        expect(key!.length).toBe(PROMPT_CONTEXT_KEY.length + 13 + promptMessageKey(messageID)!.length);
+      }
+      expect(new Set(keys).size).toBe(names.length);
+      // The target is part of the plugin's id, as it is of the id OpenCode loads it by.
+      expect(keyFor(messageID, "same", "opencode")).not.toBe(keyFor(messageID, "same", "opencode-v2"));
+      // The same plugin, set up again, writes the same key.
+      expect(keyFor(messageID)).toBe(keyFor(messageID));
+      expect(promptContextKey("msg:odd", promptContextPlugin("x"))).toBeUndefined();
+      expect(promptContextKey(messageID, "NOT-HEX")).toBeUndefined();
+    });
+
+    it("names the plugin by the id the generated entry gives OpenCode", () => {
+      const entry = opencodeV2ShimEntrySource({
+        entryImportPath: "./plugin.js",
+        targetId: "opencode",
+        capabilities: {},
+      } as never);
+      expect(entry).toContain('id: "hooknostic." + plugin.name + ".opencode"');
+      expect(openCodeV2PluginId("combined-example", "opencode")).toBe("hooknostic.combined-example.opencode");
     });
 
     it("puts the prompt's context before the prompt goes on, joined across hooks", async () => {
@@ -1985,10 +2134,45 @@ describe("v2 captured boundary", () => {
       await callbacks["session:prompt"]!({ sessionID: "ses_p", messageID, prompt: "hello", delivery: "steer" });
       order.push("admitted");
       await cleanup();
-      expect(put.mock.calls).toEqual([
-        [{ sessionID: "ses_p", key: promptContextKey(messageID), value: "first\n\nsecond" }],
-      ]);
+      expect(put.mock.calls).toEqual([[{ sessionID: "ses_p", key: keyFor(messageID), value: "first\n\nsecond" }]]);
       expect(order).toEqual(["put", "admitted"]);
+    });
+
+    // A host's entries for one session, as the route capture recorded them: a
+    // put under an existing key supersedes its value, and distinct keys
+    // coexist (.capture/opencode-v2-routes, "ctx.session.instructions").
+    function entries() {
+      const held = new Map<string, string>();
+      const put = vi.fn(async (input: unknown) => {
+        const { key, value } = input as { key: string; value: string };
+        if (!/^[a-z0-9][a-z0-9._-]*$/.test(key)) throw new Error("Expected a string matching the RegExp");
+        held.set(key, value);
+      });
+      return { held, put };
+    }
+
+    it("keeps each of two plugins' context for one prompt, under a key of its own", async () => {
+      const host = entries();
+      const messageID = rendered("2.4.6").turns[1]!.messageID;
+      const prompt = { sessionID: "ses_p", messageID, prompt: "hello", delivery: "steer" };
+      const first = await prompting([adding("from the first plugin")], { put: host.put, name: "first-plugin" });
+      const second = await prompting([adding("from the second plugin")], { put: host.put, name: "second-plugin" });
+      await first.callbacks["session:prompt"]!(prompt);
+      await second.callbacks["session:prompt"]!(prompt);
+      await first.cleanup();
+      await second.cleanup();
+      expect([...host.held.values()].sort()).toEqual(["from the first plugin", "from the second plugin"]);
+    });
+
+    it("writes the same entry again when one plugin is set up again, as on a reload", async () => {
+      const host = entries();
+      const prompt = { sessionID: "ses_p", messageID: "msg_a", prompt: "hello" };
+      for (let setup = 0; setup < 2; setup++) {
+        const { callbacks, cleanup } = await prompting([adding("context")], { put: host.put, name: "reloaded" });
+        await callbacks["session:prompt"]!(prompt);
+        await cleanup();
+      }
+      expect([...host.held.entries()]).toEqual([[keyFor("msg_a", "reloaded"), "context"]]);
     });
 
     it("lets the prompt through when the host refuses the entry, and reports it", async () => {

@@ -20,7 +20,14 @@ import { fileURLToPath } from "node:url";
 import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { opencodeAdapter, opencodeV2CapabilityProfiles, opencodeV2Harness } from "@hooknostic/adapter-opencode";
+import {
+  opencodeAdapter,
+  opencodeV2CapabilityProfiles,
+  opencodeV2Harness,
+  openCodeV2PluginId,
+  promptContextKey,
+  promptContextPlugin,
+} from "@hooknostic/adapter-opencode";
 import { resolveTargetAdapter } from "@hooknostic/core";
 
 // @ts-expect-error The capture event reader is plain JavaScript.
@@ -2004,8 +2011,14 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(capture.errors).toEqual([]);
     type Message = { role: string; content: unknown };
     const marker = "hooknostic-context [prompt.before]";
-    const keyOf = (messageID: string) =>
-      `hooknostic-prompt-${messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`)}`;
+    // The key the shim gives this plugin's entry for a prompt: the playback
+    // artifact is plugin harness-playback, target opencode. A key the host
+    // refused would leave no block under it, and the checks below would fail.
+    const keyOf = (messageID: string) => {
+      const key = promptContextKey(messageID, promptContextPlugin(openCodeV2PluginId("harness-playback", "opencode")));
+      expect(key, messageID).toBeDefined();
+      return key!;
+    };
     const text = (message: Message) =>
       typeof message.content === "string" ? message.content : JSON.stringify(message.content);
     const [first, second, third] = (

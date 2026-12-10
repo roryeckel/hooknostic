@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, PluginSpec } from "@hooknostic/sdk";
 import { hookAppliesToTarget } from "@hooknostic/sdk";
@@ -83,17 +85,57 @@ const approvalRequestId = (): string =>
  * capture it had arrived before assert settled; past this the call is blocked.
  */
 export const APPROVAL_CONFIRM_MS = 2_000;
-/** A prompt's context entry is this, then the prompt's message id (promptContextKey). */
+/** A prompt's context entry is this, the plugin's part, `-`, then the prompt's (promptContextKey). */
 export const PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
+/** The instruction keys the host accepts (probed on 2.2.0 and 2.4.6, .capture/opencode-v2-routes). */
+const INSTRUCTION_KEY = /^[a-z0-9][a-z0-9._-]*$/;
+
 /**
- * The entry key for a prompt's context. The host accepts only
- * `^[a-z0-9][a-z0-9._-]*$` (probed on 2.4.6) and message ids carry capitals,
- * so each capital becomes `.` and its lower case: one to one over the ids'
- * `[A-Za-z0-9_]`, where `.` never occurs. Anything else has no key.
+ * The id OpenCode knows a generated v2 plugin by: what the shim entry exports
+ * as `HooknosticPlugin.id` (opencodeV2ShimEntrySource), from the plugin's name
+ * and its target id. The host keeps one plugin per id, so two plugins that
+ * both serve a session differ in it, and it is the same across a reload or a
+ * restart of one installed plugin.
  */
-export function promptContextKey(messageID: string): string | undefined {
-  const key = PROMPT_CONTEXT_KEY + messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
-  return /^[a-z0-9][a-z0-9._-]*$/.test(key) && !/[^A-Za-z0-9_]/.test(messageID) ? key : undefined;
+export function openCodeV2PluginId(name: string, targetId: string): string {
+  return `hooknostic.${name}.${targetId}`;
+}
+
+/**
+ * A plugin's part of its prompt-context keys: the first 12 hex digits of the
+ * SHA-256 of its {@link openCodeV2PluginId}, the generator's own way of making
+ * a checkout path into an id (v2/project.ts). A plugin's name can hold any
+ * character, so it cannot be written into the key's `[a-z0-9._-]` one to one
+ * and stay short; the digest is lower-case hex, inside that grammar whatever
+ * the name, and the same every time for one plugin.
+ */
+export function promptContextPlugin(pluginId: string): string {
+  return createHash("sha256").update(pluginId).digest("hex").slice(0, 12);
+}
+
+/**
+ * The prompt's part of the key. Message ids carry capitals, which the host
+ * rejects, so each capital becomes `.` and its lower case: one to one over the
+ * ids' `[A-Za-z0-9_]`, where `.` never occurs. Anything else has none.
+ */
+export function promptMessageKey(messageID: string): string | undefined {
+  if (/[^A-Za-z0-9_]/.test(messageID) || messageID === "") return undefined;
+  return messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
+}
+
+/**
+ * The entry key for one plugin's context for one prompt:
+ * `hooknostic-prompt-<plugin>-<prompt>`. A put under an existing key
+ * supersedes its value, and distinct keys coexist (captured), so each plugin
+ * keeps its own entry for the prompt rather than replacing another's. Neither
+ * part holds a `-` (hex digits; the message id's `[a-z0-9._]`), so a key names
+ * one plugin and one prompt. Undefined where the host's grammar cannot carry it.
+ */
+export function promptContextKey(messageID: string, plugin: string): string | undefined {
+  const prompt = promptMessageKey(messageID);
+  if (prompt === undefined || !/^[0-9a-f]+$/.test(plugin)) return undefined;
+  const key = `${PROMPT_CONTEXT_KEY}${plugin}-${prompt}`;
+  return INSTRUCTION_KEY.test(key) ? key : undefined;
 }
 
 /**
@@ -209,6 +251,9 @@ export async function setupOpenCodeV2(
   ctx: OpenCodeV2Context,
 ): Promise<() => Promise<void>> {
   const targetId = options.targetId ?? "opencode";
+  // This plugin's part of its prompt-context keys, from the id OpenCode knows it
+  // by: two plugins serving one session never share an entry for a prompt.
+  const contextPlugin = promptContextPlugin(openCodeV2PluginId(plugin.name, targetId));
   const events = new Set(plugin.hooks.filter((h) => hookAppliesToTarget(h, targetId)).map((h) => h.event));
   const registrations: Registration[] = [];
   const controller = new AbortController();
@@ -625,13 +670,13 @@ export async function setupOpenCodeV2(
     if (application.approval !== undefined && hook === "execute.before")
       await approve(native, application.approval.reason);
     // A prompt has no system array: its context is put as an instruction entry
-    // of its own, keyed by the prompt's message id, before the prompt is
-    // admitted. A put that fails is the shim's error, reported by the guard;
-    // the prompt goes ahead without the context.
+    // of its own, keyed by this plugin and the prompt's message id, before the
+    // prompt is admitted. A put that fails is the shim's error, reported by the
+    // guard; the prompt goes ahead without the context.
     if (hook === "prompt" && application.system) {
       const put = ctx.session.instructions?.entry?.put;
       const { sessionID, messageID } = native;
-      const key = typeof messageID === "string" ? promptContextKey(messageID) : undefined;
+      const key = typeof messageID === "string" ? promptContextKey(messageID, contextPlugin) : undefined;
       if (typeof put === "function" && typeof sessionID === "string" && key !== undefined)
         await put.call(ctx.session.instructions?.entry, {
           sessionID,
