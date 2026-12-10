@@ -222,6 +222,107 @@ runners) does the same with `scripts/pty-helper.mjs`, and the tests that open
 a real terminal through it (`scripts/pty-process.test.mjs`, and the coverage
 test in `scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
 
+### The shared PTY host
+
+`startPtyHost` (`scripts/pty-process.mjs`) starts `scripts/pty-host.mjs` with
+the caller's explicit environment and working folder. The host owns the
+terminal, and node-pty's own children inherit both from it.
+
+**When the caller dies first on Windows.** CI job 149233997275 (run
+48569691458) failed `pty-process.test.mjs` on Windows: 15 s after a caller
+exited without killing or disconnecting, the terminal's program was still
+running. The cause is how Node starts children on Windows. libuv
+(`src/win/process.c`) puts every child it does not start detached into a job
+object of its own, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and
+`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`. Only the parent holds that job, so
+when the caller exits, Windows ends the host outright. That child's own
+children break away from the job silently, so the terminal's program and the
+ConPTY's conhost are not in it and survive the host.
+
+What was established, locally and without a harness, with Node as the
+terminal's program:
+
+- The host ran none of its teardown. It was gone 7 ms after the caller
+  exited, and a preload in it recorded neither `disconnect` nor `exit`.
+- After the program's first output, conhost ended it when the host died:
+  conhost sends `CTRL_CLOSE_EVENT` and ends a program that is still running
+  5 s later.
+- When the host died at the instant it reported `ready`, the program
+  survived: 20 of 20 runs with the host terminated directly, and 7 of 10
+  with a real caller exiting at `ready`. The survivors were the program
+  itself (its own image, the dead host as parent), not reused pids.
+
+Inferred, not established: that the program escapes because it had not yet
+attached to the console when conhost ran down. CI's own path was not
+recorded either: the orphan test's host wrote to a stderr pipe the test
+discarded.
+
+The `AttachConsole failed` lines node-pty's console-list agent prints are
+not this failure. On a kill, node-pty forks the agent and then closes the
+pseudo-console at once, which ends the program. The agent then attaches to a
+pid that has gone, throws and exits, and five seconds later node-pty kills
+the shell pid it already had (its own retry by pid). An explicit kill ended
+the program within about 20 ms every time, agent error or not.
+
+node-pty does not keep a handle to the program open for the host. Once the
+program exits, its exit thread waits on the process handle, reads the exit
+code and closes the handle, and only then calls JavaScript (node-pty 1.1.0,
+`src/win/conpty.cc`, `SetupExitCallback`). So neither `onExit` nor a check
+that the process is alive keeps its pid from being reused, and the host does
+not kill by pid later.
+
+**What the host does now.**
+
+- On Windows only, `startPtyHost` starts the host `detached`, so it is not in
+  the caller's job. A caller that dies is then a `disconnect` in the host.
+  POSIX is unchanged: there the host already outlives its caller and handles
+  the loss of IPC, and closing the pty master can send `SIGHUP` to the
+  terminal's foreground group.
+- The host arms its `disconnect` handling before it starts the terminal. On
+  `disconnect` it calls node-pty's kill once (a terminal that has already
+  exited is left alone), then exits 6 s after that kill, or 250 ms after the
+  `disconnect` if there was nothing to kill. 6 s is node-pty's 5 s
+  console-list timeout plus a margin, so node-pty's own kill of the listed
+  processes still runs from a live host.
+- That exit is a timer started in the host's `disconnect` handling, and it
+  does not wait for node-pty to report the program's exit. It is not an
+  operating-system deadline: a wedged host is no longer ended with its
+  caller.
+- A message sent to a caller that has gone is dropped, not thrown.
+- `pty-process.test.mjs` pins this. A caller that exits the instant the host
+  reports `ready`, and one that exits as soon as the host process exists:
+  the host records `disconnect` and `exit`, the program is gone within 10 s,
+  and the host within 15 s. With the detachment reverted, both tests failed
+  10 of 10, and in 9 of those runs the program outlived the host.
+
+**What a detached host changes on a desktop.** A detached host has no
+console, so node-pty's console-list agent, which node-pty forks without
+`windowsHide`, gets a console of its own on every kill.
+
+- Where Windows Terminal is the default terminal, each teardown started a
+  Windows Terminal process. With the agent held alive for 2.5 s, its window
+  became visible every time (4 of 4).
+- At the agent's own speed, about 25 ms window sampling saw no visible window
+  in 6 teardowns, which can miss a brief one, and the windows closed when the
+  agent exited.
+- With the host not detached, the agent had no console and no new window
+  appeared.
+- CI runners have no interactive desktop.
+
+**Where the host's errors go.** The host's own reports (a refused or failed
+spawn, a failed kill) travel over IPC to `onError`, detached or not. What
+goes to the stderr it inherits, such as the agent's `AttachConsole failed`
+text, still reaches a pipe or a file. A console it cannot reach: with the
+caller's stderr on a console, the detached host's writes failed with
+`EBADF`, while `onError` still received its spawn failure.
+
+`.capture/pi/pty-host.mjs`, the pi capture runner's own PTY host, is started
+with a non-detached `fork`, so on Windows it has the same exposure: it is
+ended with its caller, and a terminal program it has just started can
+outlive it. A follow-up tracks converging pi's probe onto the shared host,
+keeping its separate host and program folders and its readiness and error
+reporting. Its host is unchanged here.
+
 ## Version pinning
 
 CI does not copy harness patch versions into workflow YAML.
