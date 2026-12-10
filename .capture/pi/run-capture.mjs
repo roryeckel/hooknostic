@@ -1,23 +1,31 @@
 // Drive the pi capture sessions (Windows PowerShell-friendly).
-// Usage: node --experimental-strip-types .capture/pi/run-capture.mjs [probe]
+// Usage: node --experimental-strip-types .capture/pi/run-capture.mjs [probe] [--scratch <dir>]
 //   probe: tee (default) | block-bash | mutate-input | replace-output |
 //          inject-before-agent | input-handled | compact-cancel | prevent-stop
+//   --scratch: the folder Pi runs in, as for scripts/drive-capture-session.mjs
+//          (default: the checkout root; .capture/README.md)
 //
-// Writes to .capture/pi/captured-<probe>/ — gitignored. Raw payloads land
-// there; curated fixtures are copied into fixtures/pi/<version>/ by hand
-// with provenance rows in the fixtures README.
+// Writes to .capture/pi/captured-<probe>/ — gitignored — or to HKN_CAPTURE_DIR.
+// Raw payloads land there; curated fixtures are copied into
+// fixtures/pi/<version>/ by hand with provenance rows in the fixtures README.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { runCaptureArgs } from "./run-capture-args.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { runProcess } = await import(pathToFileURL(join(repoRoot, "packages/cli/test/harness-playback.ts")).href);
-const probe = process.argv[2] ?? "tee";
-const dir = process.env.HKN_CAPTURE_DIR ?? join(here, `captured-${probe}`);
+const options = runCaptureArgs(process.argv.slice(2));
+const probe = options.probe;
+const scratch = options.scratch === undefined ? undefined : resolve(options.scratch);
+// Absolute before Pi starts: the tee runs in the --scratch folder, where a
+// relative HKN_CAPTURE_DIR would name a different folder.
+const dir = resolve(process.env.HKN_CAPTURE_DIR ?? join(here, `captured-${probe}`));
 if (process.env.HKN_CAPTURE_DIR === undefined) rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
 
@@ -90,9 +98,10 @@ const args = [
   prompts[probe],
 ];
 
-// Windows resolves `pi` from this directory before PATH, so a test that
-// supplies its own `pi` names a directory without one.
-const cwd = process.env.HKN_CAPTURE_CWD ?? repoRoot;
+// Windows resolves `pi` from the folder Pi runs in before PATH, so a test that
+// supplies its own `pi` passes a --scratch folder without one.
+const cwd = scratch ?? repoRoot;
+if (scratch !== undefined) mkdirSync(scratch, { recursive: true });
 
 console.log(`[run-capture] probe=${probe}`);
 try {

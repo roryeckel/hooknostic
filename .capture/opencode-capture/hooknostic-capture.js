@@ -83,7 +83,9 @@ function tee(hook, input, output) {
   const line =
     JSON.stringify({
       hook,
-      directory: process.env["HKN_CAPTURE_CWD"] ?? process.cwd(),
+      // Reconstructed here, not reported by the harness: the folder OpenCode
+      // runs in, as this process sees it (fixtures/opencode/1.18/README.md).
+      directory: process.cwd(),
       input: JSON.parse(safeStringify(input)),
       ...(output === undefined ? {} : { output: JSON.parse(safeStringify(output)) }),
     }) + "\n";

@@ -43,9 +43,12 @@ fresh global-config directory unresolved can exceed the playback timeout.
 Both installs are scratch-local and disposable. This is execution-environment
 provenance only and does not upgrade any captured payload claim.
 
-Set `HKN_CAPTURE_DIR` to redirect `captured/` (the driver points it at the
-scratch dir so captures survive plugin re-instantiation); unset, it lands
-next to the plugin. OpenCode trusts an inherited `PWD` over the process cwd —
+`HKN_CAPTURE_DIR` replaces `captured/` beside the plugin
+([capture conventions](../README.md)). The drift driver clears it, so the
+records land beside the copy OpenCode loaded, where the driver reads them.
+Each envelope's `directory` is the plugin process's own `process.cwd()`: the
+tee reconstructs it, and the harness does not report it.
+OpenCode trusts an inherited `PWD` over the process cwd —
 a spawner must set `PWD` to the scratch dir or the session runs in
 `PWD`'s project, where plugins may not exist (captured:
 `.capture/opencode-client`, profile validatedOn 1.18.25).

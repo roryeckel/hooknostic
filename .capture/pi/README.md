@@ -22,9 +22,8 @@ contracts introduced on master after the original Pi adapter.
   `ollama-localhost/deepseek-v4.1-flash:cloud` entry in Pi's user-wide
   `~/.pi/agent/models.json`. Compaction probes copy that entry into an
   ignored scratch settings directory with a 2048-token context window.
-  Pi runs from the repository root; `HKN_CAPTURE_CWD` names another
-  directory, as its test does so that resolving `pi` never searches the
-  checkout (Windows lookup tries the working directory first).
+  Pi runs from the repository root, or in the folder `--scratch <dir>` names
+  ([capture conventions](../README.md)).
 - `make-fixtures.mjs` — extracts, redacts, and curates
   `fixtures/pi/0.84/*.input.json` from the original 0.84.4 raw captures.
 - `probe-sessions.mjs` — model-free loopback sessions (lifecycle, bash,
