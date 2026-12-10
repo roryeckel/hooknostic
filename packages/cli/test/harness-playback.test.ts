@@ -51,6 +51,7 @@ import {
   codexFailedHooks,
   codexHookTimeouts,
   codexPlaybackEnv,
+  codexWindowsAccountRefusal,
   copilotAccountEnv,
   copilotPlaybackEnv,
   expectOpenCodeShellDialect,
@@ -75,6 +76,7 @@ import {
   scriptedTool,
   startModelPlayback,
   traceEvents,
+  WINDOWS_LANE_USER,
   withInheritedHarnessSettingsHidden,
   withoutCredentials,
   writeCodexAccountSkillRules,
@@ -83,12 +85,20 @@ import {
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
 
 const selected = process.env["HOOKNOSTIC_PLAYBACK"] ?? "";
+/**
+ * On Windows, the Codex lane runs only as CI's disposable lane account
+ * (codexWindowsAccountRefusal): elsewhere no lane test starts Codex, and the
+ * one below fails with the reason.
+ */
+const codexRefusal = selected === "codex" ? codexWindowsAccountRefusal() : undefined;
 const adapter =
-  selected === "opencode" || selected === "opencode-v1"
-    ? opencodeV1Adapter()
-    : selected === "opencode-v2"
-      ? undefined
-      : defaultAdapterRegistry()[selected];
+  codexRefusal !== undefined
+    ? undefined
+    : selected === "opencode" || selected === "opencode-v1"
+      ? opencodeV1Adapter()
+      : selected === "opencode-v2"
+        ? undefined
+        : defaultAdapterRegistry()[selected];
 const tempDirs: string[] = [];
 /** The newer build harness-watch names when it verifies one; unset on the reference lane. */
 const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
@@ -105,7 +115,13 @@ const PiInterpreterProbePath = fileURLToPath(
   new URL("../../../.capture/shell-dialects/interpreter.cjs", import.meta.url),
 );
 
-if (selected !== "" && selected !== "opencode-v2" && adapter === undefined) {
+describe.runIf(codexRefusal !== undefined)("offline harness playback: codex", () => {
+  it("refuses to start Codex on Windows outside CI's disposable lane account", () => {
+    throw new Error(codexRefusal);
+  });
+});
+
+if (selected !== "" && selected !== "opencode-v2" && adapter === undefined && codexRefusal === undefined) {
   throw new Error(`unknown HOOKNOSTIC_PLAYBACK harness ${JSON.stringify(selected)}`);
 }
 
@@ -2303,6 +2319,21 @@ process.stdout.write(child.stdout);
       // The parent writes its own coverage there; the child must write none.
       expect(readdirSync(coverage).filter((name) => name.includes(`-${childPid}-`))).toEqual([]);
     }, 150_000);
+  });
+
+  it("starts Codex on Windows only as CI's disposable lane account", () => {
+    // The account scripts/without-network.ps1 creates and runs the lane as.
+    const wrapper = readFileSync(
+      fileURLToPath(new URL("../../../scripts/without-network.ps1", import.meta.url)),
+      "utf8",
+    );
+    expect(/^\$LaneUser = '([^']+)'$/m.exec(wrapper)?.[1]).toBe(WINDOWS_LANE_USER);
+    expect(codexWindowsAccountRefusal("win32", "someone")).toMatch(/Refusing to start Codex on Windows/);
+    expect(codexWindowsAccountRefusal("win32", "someone")).toMatch(/without-network\.ps1/);
+    expect(codexWindowsAccountRefusal("win32", WINDOWS_LANE_USER)).toBeUndefined();
+    expect(codexWindowsAccountRefusal("win32", WINDOWS_LANE_USER.toUpperCase())).toBeUndefined();
+    expect(codexWindowsAccountRefusal("linux", "someone")).toBeUndefined();
+    expect(codexWindowsAccountRefusal("darwin", "someone")).toBeUndefined();
   });
 
   it("passes on only the variables a caller names, and refuses one that is not set", () => {

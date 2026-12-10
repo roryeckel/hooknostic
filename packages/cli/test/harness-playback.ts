@@ -1245,6 +1245,40 @@ export function codexPlaybackEnv(
 }
 
 /**
+ * The disposable local account Windows CI runs a lane as: scripts/without-network.ps1
+ * creates it, runs the lane as it, and disables it after. A test pins this to
+ * the script's $LaneUser.
+ */
+export const WINDOWS_LANE_USER = "hknoffline";
+
+/**
+ * Why Codex must not start here, or undefined where it may. On Windows,
+ * Codex reads ~/.agents/skills from the operating system's profile folder,
+ * whatever HOME, USERPROFILE or CODEX_HOME say
+ * (.capture/harness-playback/README.md, "Account home"). The rules
+ * writeCodexAccountSkillRules writes disable those skills, but do not stop
+ * Codex from reading them. So on Windows the playback lane and the drift
+ * driver start Codex only as the disposable account Windows CI's lane wrapper
+ * creates, recognised by the operating system's own account name
+ * (os.userInfo), not by any variable. Elsewhere Codex follows HOME, which
+ * every drive points into scratch.
+ */
+export function codexWindowsAccountRefusal(
+  platform: NodeJS.Platform = process.platform,
+  username: string = userInfo().username,
+): string | undefined {
+  if (platform !== "win32" || username.toLowerCase() === WINDOWS_LANE_USER) return undefined;
+  return (
+    "Refusing to start Codex on Windows outside CI's disposable lane account. Codex reads ~/.agents/skills " +
+    "from this account's real profile folder whatever HOME, USERPROFILE or CODEX_HOME say, and disabling " +
+    'those skills does not stop it reading them (.capture/harness-playback/README.md, "Account home"). ' +
+    `Run Codex playback on Windows only inside scripts/without-network.ps1, which runs it as the disposable ` +
+    `local account ${WINDOWS_LANE_USER} on an elevated GitHub-hosted runner (CI's "Codex Code Mode playback" ` +
+    "job), or run the Codex lane on Linux or macOS, where its scratch HOME holds that folder."
+  );
+}
+
+/**
  * How Codex walks a user or repository skill root: discover_skills
  * (codex-rs/ext/skills/src/loader/discovery.rs) passes MAX_SCAN_DEPTH (6),
  * MAX_SKILLS_DIRS_PER_ROOT (2,000) and MAX_SKILLS_ENTRIES_PER_ROOT (20,000) to

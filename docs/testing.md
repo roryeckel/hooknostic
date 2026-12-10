@@ -466,7 +466,19 @@ global one, the XDG base directories are the scratch account's, and
 setting in (`copilotAccountEnv`, `helperProcessEnv`). This applies to the
 harness child and its helpers only. Every such child also gets a working
 folder inside its scratch folder, `--version` and helpers included, and
-`assertScratchFolder` refuses one given none. The test process keeps its own
+`assertScratchFolder` refuses one given none.
+
+On Windows, the Codex playback lane and the drift driver's Codex drive start
+Codex only as the disposable local account `hknoffline` that
+`scripts/without-network.ps1` creates. Detection uses the operating system's
+account name (`codexWindowsAccountRefusal`), and no variable turns it off.
+Codex there reads `~/.agents/skills` from the real profile folder whatever
+`HOME` says, and disabling those skills does not stop it reading them.
+Elsewhere, `HOOKNOSTIC_PLAYBACK=codex` fails one test, "refuses to start
+Codex on Windows outside CI's disposable lane account", with that reason,
+and starts no Codex. The Codex lanes CI runs are unaffected. The playback
+lane runs on Linux, and the Windows "Codex Code Mode playback" job runs
+inside `without-network.ps1` as that account. The test process keeps its own
 environment, and neither the suite nor CI runs under `NODE_V8_COVERAGE` or a
 `NODE_OPTIONS` loader. The runner passes on only the provider variables a caller
 names with `--pass`. The Codex account-skills control

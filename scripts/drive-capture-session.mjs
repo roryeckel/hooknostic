@@ -56,6 +56,7 @@ register(hookUrl);
 
 const {
   codexPlaybackEnv,
+  codexWindowsAccountRefusal,
   copilotPlaybackEnv,
   openCodeV1HomeEnv,
   prepareClaudeConfigDir,
@@ -404,6 +405,10 @@ export async function driveCodex(
   prompt = DRIVE_PROMPT,
   { codexHome, accountProfile, settings = {} } = {},
 ) {
+  // On Windows only as CI's disposable lane account: anywhere else Codex would
+  // read the real profile's ~/.agents/skills (codexWindowsAccountRefusal).
+  const refusal = codexWindowsAccountRefusal();
+  if (refusal !== undefined) throw new Error(refusal);
   const q = tomlLiteral;
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the

@@ -147,28 +147,39 @@ it("gives the Claude drive its own config directory, never the inherited one or 
   expect(env.has("HARNESS_LLM_PROXY_KEY")).toBe(false);
 }, 120_000);
 
-it("keeps the drift proxy credential from a Codex drive that does not use the proxy", async () => {
-  const { env } = await drive("codex", []);
-  expect(env.has("HARNESS_LLM_PROXY_KEY")).toBe(false);
-  expect(env.has("OPENAI_BASE_URL")).toBe(false);
-}, 120_000);
+// On Windows a Codex drive starts only as CI's disposable lane account
+// (scripts/without-network.ps1), which this test does not run as: there the
+// drive refuses, which the test below checks instead.
+it.skipIf(process.platform === "win32")(
+  "keeps the drift proxy credential from a Codex drive that does not use the proxy",
+  async () => {
+    const { env } = await drive("codex", []);
+    expect(env.has("HARNESS_LLM_PROXY_KEY")).toBe(false);
+    expect(env.has("OPENAI_BASE_URL")).toBe(false);
+  },
+  120_000,
+);
 
-it("restores the drift proxy credential for the Codex llm drive's provider alone", async () => {
-  const proxy = await startModelPlayback("openai-responses", "rewrite");
-  try {
-    // The canonical name, as the drift workflow sets it: the driver reads
-    // exactly HARNESS_LLM_PROXY_KEY, and on POSIX a differently cased name is
-    // another variable. The stripping tests above keep the mixed-case spelling.
-    const { env } = await drive("codex", ["--transport", "llm"], {
-      HARNESS_LLM_MODEL: "hooknostic-drift-test",
-      HARNESS_LLM_PROXY_URL: proxy.baseUrl,
-      HARNESS_LLM_PROXY_KEY: "drift-proxy-key",
-    });
-    expect(env.get("HARNESS_LLM_PROXY_KEY")).toBe("drift-proxy-key");
-  } finally {
-    await proxy.close();
-  }
-}, 120_000);
+it.skipIf(process.platform === "win32")(
+  "restores the drift proxy credential for the Codex llm drive's provider alone",
+  async () => {
+    const proxy = await startModelPlayback("openai-responses", "rewrite");
+    try {
+      // The canonical name, as the drift workflow sets it: the driver reads
+      // exactly HARNESS_LLM_PROXY_KEY, and on POSIX a differently cased name is
+      // another variable. The stripping tests above keep the mixed-case spelling.
+      const { env } = await drive("codex", ["--transport", "llm"], {
+        HARNESS_LLM_MODEL: "hooknostic-drift-test",
+        HARNESS_LLM_PROXY_URL: proxy.baseUrl,
+        HARNESS_LLM_PROXY_KEY: "drift-proxy-key",
+      });
+      expect(env.get("HARNESS_LLM_PROXY_KEY")).toBe("drift-proxy-key");
+    } finally {
+      await proxy.close();
+    }
+  },
+  120_000,
+);
 
 /** The drive's account home is a scratch one: HOME and USERPROFILE agree, and on Windows HOMEDRIVE and HOMEPATH. */
 function expectScratchHome(env) {
@@ -182,22 +193,26 @@ function expectScratchHome(env) {
   return home;
 }
 
-it("gives the Codex drive its own CODEX_HOME and home, never the inherited ones", async () => {
-  const { env, argv } = await drive("codex", []);
-  // On Windows Codex finds the profile's ~/.agents skills whatever HOME says;
-  // the drive's config disables each one (none elsewhere, or with none there).
-  expect(skillRules(env).sort()).toEqual(
-    process.platform === "win32" ? codexSkillDocuments(join(userInfo().homedir, ".agents", "skills")) : [],
-  );
-  expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
-  expectScratchHome(env);
-  const codexHome = env.get("CODEX_HOME");
-  expect(codexHome).toBeTypeOf("string");
-  expect(codexHome.startsWith(account)).toBe(false);
-  expect(existsSync(codexHome)).toBe(true);
-  expect(env.has("OPENCHAMBER_RUNTIME")).toBe(false);
-  expect(env.has("CODEX_SQLITE_HOME")).toBe(false);
-}, 120_000);
+it.skipIf(process.platform === "win32")(
+  "gives the Codex drive its own CODEX_HOME and home, never the inherited ones",
+  async () => {
+    const { env, argv } = await drive("codex", []);
+    // On Windows Codex finds the profile's ~/.agents skills whatever HOME says;
+    // the drive's config disables each one (none elsewhere, or with none there).
+    expect(skillRules(env).sort()).toEqual(
+      process.platform === "win32" ? codexSkillDocuments(join(userInfo().homedir, ".agents", "skills")) : [],
+    );
+    expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
+    expectScratchHome(env);
+    const codexHome = env.get("CODEX_HOME");
+    expect(codexHome).toBeTypeOf("string");
+    expect(codexHome.startsWith(account)).toBe(false);
+    expect(existsSync(codexHome)).toBe(true);
+    expect(env.has("OPENCHAMBER_RUNTIME")).toBe(false);
+    expect(env.has("CODEX_SQLITE_HOME")).toBe(false);
+  },
+  120_000,
+);
 
 it("gives the OpenCode drive its own home and XDG directories, and none of the host's OPENCODE or OPENCHAMBER settings", async () => {
   const { scratch, env } = await driveOpencode();
@@ -309,17 +324,46 @@ it.runIf(process.platform === "win32")(
   150_000,
 );
 
-it("keeps the account's skills off a Codex drive's command line, however many there are", async () => {
-  // A simulated profile with 100 skills. As command-line rules they ran past
-  // what a Windows .cmd launcher accepts ("The command line is too long"), so
-  // the stand-in never started.
-  const profile = join(root, "many-skills");
-  for (let index = 0; index < 100; index += 1) {
-    const dir = join(profile, ".agents", "skills", `skill-${String(index).padStart(3, "0")}-${"x".repeat(40)}`);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "SKILL.md"), `---\nname: skill-${index}\n---\n`);
-  }
-  const { env, argv } = await driveCodexWithProfile(profile);
-  expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
-  expect(skillRules(env)).toHaveLength(process.platform === "win32" ? 100 : 0);
-}, 120_000);
+it.runIf(process.platform === "win32")(
+  "refuses a Codex drive on Windows outside CI's disposable lane account, and starts no Codex",
+  async () => {
+    const scratch = join(root, "codex-refused-scratch");
+    const record = join(root, "codex-refused.json");
+    const result = await runProcess(
+      process.execPath,
+      ["--experimental-strip-types", driver, "codex", "--scratch", scratch],
+      {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        timeoutMs: 90_000,
+        env: {
+          ...process.env,
+          PATH: `${bin};${process.env.PATH ?? ""}`,
+          HKN_ENV_RECORD: record,
+        },
+      },
+    );
+    expect(result.code).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/Refusing to start Codex on Windows/);
+    expect(existsSync(record), "a stand-in Codex was started").toBe(false);
+  },
+  120_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps the account's skills off a Codex drive's command line, however many there are",
+  async () => {
+    // A simulated profile with 100 skills. As command-line rules they ran past
+    // what a Windows .cmd launcher accepts ("The command line is too long"), so
+    // the stand-in never started.
+    const profile = join(root, "many-skills");
+    for (let index = 0; index < 100; index += 1) {
+      const dir = join(profile, ".agents", "skills", `skill-${String(index).padStart(3, "0")}-${"x".repeat(40)}`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: skill-${index}\n---\n`);
+    }
+    const { env, argv } = await driveCodexWithProfile(profile);
+    expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
+    expect(skillRules(env)).toHaveLength(process.platform === "win32" ? 100 : 0);
+  },
+  120_000,
+);
