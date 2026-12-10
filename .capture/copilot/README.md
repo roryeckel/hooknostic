@@ -419,6 +419,15 @@ host that captured these runs, a child reads a name in any case, so the
 session environment differs only where the host held a second spelling of a
 name.
 
+The hook commands changed after these runs too. The recorded runs quoted each
+word of a shell-form progress entry and of the `subagent-stop` agent's scoped
+Stop hook in double quotes, and spliced the agent's commands into single-quoted
+YAML. A scratch path holding an apostrophe broke that YAML, and one holding a
+double quote split a word. `hook-files.mjs` now quotes each word for the shell
+that runs it, with POSIX or PowerShell single quotes, and writes JSON-encoded
+YAML values. The recorded paths held neither character, so their commands ran
+the same words.
+
 ### Tool sets per model id (`discover`)
 
 The advertised tools depend on `COPILOT_PROVIDER_MODEL_ID` and the wire API:

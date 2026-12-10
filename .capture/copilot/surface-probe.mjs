@@ -42,6 +42,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -605,10 +606,14 @@ export const SUBAGENT_SCRIPT = [
   { kind: "text", text: "done" },
 ];
 
-/** An exec entry rewritten to the shell form: the same command through `powershell`/`bash`. */
+/**
+ * An exec entry rewritten to the shell form: the same command through
+ * `powershell`/`bash`, each word quoted for that shell (hook-files.mjs), so a
+ * scratch path holding a quote stays one word.
+ */
 export function shellForm(entry) {
-  const quoted = [entry.exec, ...entry.args].map((part) => `"${part}"`).join(" ");
-  return { type: "command", powershell: `& ${quoted}`, bash: quoted, timeoutSec: entry.timeoutSec };
+  const parts = [entry.exec, ...entry.args];
+  return { type: "command", powershell: powershellCommand(parts), bash: posixCommand(parts), timeoutSec: entry.timeoutSec };
 }
 
 /**
@@ -753,23 +758,14 @@ async function subagentStop(argv) {
       },
       files: ({ root }) => {
         if (scope !== "agent-scoped") return {};
-        const command = ["node", join(root, "answer.mjs"), join(root, "answer-log.jsonl"), label, join(root, "answer-specs.json")]
-          .map((part) => `"${part}"`)
-          .join(" ");
         return {
-          "project/.github/agents/probe.agent.md": [
-            "---",
-            "name: probe",
-            "description: Probe agent whose scoped Stop hook always blocks.",
-            "hooks:",
-            "  Stop:",
-            "    - type: command",
-            `      command: '${command}'`,
-            `      windows: '& ${command}'`,
-            "---",
-            "Reply with the word ready.",
-            "",
-          ].join("\n"),
+          "project/.github/agents/probe.agent.md": scopedStopAgentFile([
+            "node",
+            join(root, "answer.mjs"),
+            join(root, "answer-log.jsonl"),
+            label,
+            join(root, "answer-specs.json"),
+          ]),
         };
       },
     });
