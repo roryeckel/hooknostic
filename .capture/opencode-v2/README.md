@@ -1470,7 +1470,9 @@ drives ask the harness is unchanged:
   A link anywhere in the case root (a symbolic link, or a junction on
   Windows) that leads outside it, or does not resolve, is refused before the
   drive writes there and again before each child starts, so a reused root
-  cannot send the plugins, the tee's records or anything else elsewhere.
+  cannot send the plugins, the tee's records or anything else elsewhere. So
+  is a regular file with more than one hard link: every write into the root
+  goes to a name in place, and would reach the file's other name too.
   On Windows, when `PATH` has no `opencode`, the drive asks `npm root --global`
   with the host's `npm_config_prefix` (or npm's default under the host's
   `APPDATA`), so that prefix decides which `opencode` executable runs, and the

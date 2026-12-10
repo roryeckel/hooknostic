@@ -108,6 +108,15 @@ export function openCodeCase(root, project) {
  * writes into the root and again before every child starts. Links are not
  * followed; every real folder is.
  *
+ * Also throws for a regular file with more than one hard link. Every write
+ * these modes make into the root goes to its name in place (writeFile,
+ * appendFile, copyFile, the diagnostics, the tee), so a file in the root that
+ * is also named outside it, such as a reused root's route-control.json, would
+ * be truncated or appended to wherever its other name is. Refusing every such
+ * file in the root, not only those the drive names today, covers what OpenCode
+ * and the tee write as well, and costs one lstat per entry, which the walk makes
+ * anyway. A reused root stays usable, so a caller can still place files in it.
+ *
  * @param {string} root
  */
 export function assertNoOutwardLinks(root) {
@@ -127,6 +136,8 @@ export function assertNoOutwardLinks(root) {
         if (rest === "" || rest.startsWith("..") || isAbsolute(rest))
           throw new Error(`${path} is a link to ${target}, outside the case root ${root}`);
       } else if (stat.isDirectory()) visit(path);
+      else if (stat.isFile() && stat.nlink > 1)
+        throw new Error(`${path} has ${stat.nlink} hard links; a file in the case root may have no other name`);
     }
   };
   visit(base);

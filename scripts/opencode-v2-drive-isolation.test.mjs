@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -264,4 +265,43 @@ describe("drive.mjs, a reused case root", () => {
     },
     120_000,
   );
+});
+
+/**
+ * Whether this host can make a hard link in the scratch folder; where it
+ * cannot (some file systems and mounts), the hard-link tests skip and say why.
+ */
+const hardLinks = (() => {
+  const probe = join(scratch, "hard-link-probe");
+  try {
+    writeFileSync(probe, "probe");
+    linkSync(probe, `${probe}-2`);
+    return undefined;
+  } catch (error) {
+    return `this host cannot make a hard link in ${scratch}: ${error.code ?? error.message}`;
+  }
+})();
+if (hardLinks !== undefined) console.warn(`Skipping the hard-link tests: ${hardLinks}`);
+
+describe.skipIf(hardLinks !== undefined)("a hard-linked file in the case root", () => {
+  it("is refused by assertNoOutwardLinks", () => {
+    const root = join(scratch, "hard-unit");
+    mkdirSync(root, { recursive: true });
+    const outside = join(scratch, "hard-unit-outside.json");
+    writeFileSync(outside, "outside\n");
+    linkSync(outside, join(root, "route-control.json"));
+    expect(() => assertNoOutwardLinks(root)).toThrow(/2 hard links/);
+  });
+
+  it("stops the drive before it writes route-control.json, leaving the other name's bytes", async () => {
+    const outside = join(scratch, "hard-drive-outside.json");
+    writeFileSync(outside, "the outside file's own bytes\n");
+    const { records, code } = await driveWithStandIn("route-assert", {
+      name: "planted-hard-link",
+      plant: (root) => linkSync(outside, join(root, "route-control.json")),
+    });
+    expect(readFileSync(outside, "utf8"), "the outside file was not truncated").toBe("the outside file's own bytes\n");
+    expect(records, "OpenCode was not started").toEqual([]);
+    expect(code, "the drive refused").not.toBe(0);
+  }, 120_000);
 });
