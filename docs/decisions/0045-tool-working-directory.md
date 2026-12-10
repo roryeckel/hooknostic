@@ -594,10 +594,12 @@ read above:
   Neither event carried `tool_target_is_remote` or `review_only`.
 - **A background command's completion through `write_stdin`:** the
   `exec_command` call (with `workdir` = `sub/`) returned a running session and
-  fired no PostToolUse. The `write_stdin` poll that saw the process exit fired
-  one `Bash` PostToolUse with the original call's `tool_use_id` and
-  `tool_input`, and `cwd` = `sub/`, where the marker landed (live-probe). No
-  marker field appeared.
+  fired no PostToolUse. One `Bash` PostToolUse came on completion observed by
+  the `write_stdin` poll: after the model sent the poll, and before the model
+  received its "exited" output. It carried the original call's `tool_use_id`
+  and `tool_input`, and `cwd` = `sub/`, where the marker landed (live-probe).
+  No marker field appeared. The timed trace is
+  `.capture/codex-tool-cwd/background-0.175.0.json`.
 
 Nothing above is changed: the field, its name and its rating still land in a
 later change.

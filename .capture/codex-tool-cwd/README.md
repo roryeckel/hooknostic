@@ -166,7 +166,19 @@ The same drive gained two options:
 
 The playback model gained the two things the poll needs, `TurnAction.callId`
 and `TurnAction.resolve` (a step built from the request it answers), in
-`packages/cli/test/harness-playback.ts`.
+`packages/cli/test/harness-playback.ts`. The call builders are in
+`.capture/codex-hook-ask/calls.mjs`, pinned by
+`scripts/codex-hook-ask-drive.test.mjs`. In the default `sub` mode, a build
+whose shell tool declares no `workdir` key gets the call without one, as
+before. `omit` needs no key, and `empty` refuses on such a build.
+
+The drive refuses a `--bin` that is the account's install, before it starts
+the binary for the first time (`assertNotGlobalBinary` in
+`scripts/isolated-launch.mjs`). The rule: the binary's canonical location
+(links, junctions and short names followed) is a PATH folder holding a
+`codex` launcher, or lies inside one. An npm global install keeps its
+launcher in such a folder and the native binary beneath it, so this refuses
+it. A build from `npm install --prefix <scratch>` outside PATH passes.
 
 ```bash
 node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
@@ -187,7 +199,7 @@ with each tool event's `tool_use_id` added.
 | --- | --- | --- | --- | --- |
 | no `workdir` | `exec_command {cmd}` | project | project | project, holding project |
 | `workdir: ""` | `exec_command {cmd, workdir: ""}` | project | project | project, holding project |
-| background | `exec_command {cmd, yield_time_ms, workdir: sub/}` (output: "Process running with session ID …" after 10.0 s), then one `write_stdin` poll (output: "Process exited with code 0" after 5.0 s) | project\sub, `tool_use_id` `call_exec` | project\sub, `tool_use_id` **`call_exec`**, fired once, about 15.8 s after the first hook | sub, holding project\sub |
+| background | `exec_command {cmd, yield_time_ms, workdir: sub/}` (output: "Process running with session ID …" after 10.0 s), then one `write_stdin` poll (output: "Process exited with code 0" after 5.0 s) | project\sub, `tool_use_id` `call_exec` | project\sub, `tool_use_id` **`call_exec`**, one event | sub, holding project\sub |
 
 - In all three, the tool events carry the same keys as the foreground runs
   above: no `tool_target_is_remote`, no `review_only`, no `workspace_cwd`, no
@@ -197,12 +209,54 @@ with each tool event's `tool_use_id` added.
 - No `workdir` and an empty one are indistinguishable at the hook boundary:
   both report the project, the selected environment's directory (here also
   the turn's), and the call ran there.
-- The background command's `exec_command` call fired no PostToolUse when it
-  returned a running session. The one `Bash` PostToolUse fired after the
-  `write_stdin` poll that saw the process exit. It carries the original
-  call's `tool_use_id` and `tool_input`, and the `cwd` the process ran in
-  (`sub/`), not the turn's. The poll itself fired no PreToolUse, and no event
-  named `write_stdin` reached a hook.
+
+### The background run's order (rerun, 2026-12-10)
+
+The first background run kept no model-request times, so it shows that one
+PostToolUse came, not when. The drive now records when each model request
+arrived (`ModelPlayback.requestTimes`), when each chunk of Codex's output
+arrived, and when the marker file was written, on the same `Date.now()` clock
+the hook tee stamps. The background capture was then run again, with the same
+command line. This time the drive also launched every child, `--version` and
+`--help` included, under `scripts/isolated-launch.mjs` (a home, temp, git and
+XDG folders inside the run folder). The rerun gave the same events, call ids,
+directories and keys as the first run (session ID 13276 this time).
+
+`background-0.175.0.json` is that run's excerpt, made by
+`node .capture/codex-tool-cwd/excerpt.mjs <out>/0.175.0/exec-none-background`.
+It holds the router arguments (the calls the model made, echoed in the last
+request), each request's new tool output, every hook event the tee recorded
+with its `tool_input` and `tool_response`, Codex's `exec` and `hook:` lines,
+and the marker's contents and write time. The run folder is redacted to
+`<run>`, its project to `<project>`. Times are in ms after the first hook
+event:
+
+| t (ms) | Source | What |
+| --- | --- | --- |
+| 446 | hook tee | `Bash` PreToolUse, `call_exec`, `cwd` `<project>\sub` |
+| 632 | Codex stderr | `exec … in <project>\sub` |
+| 10665 | model request 2 | carries `call_exec`'s output, "Process running with session ID 13276"; the scripted reply is `write_stdin {session_id: 13276, chars: "", yield_time_ms: 30000}` as `call_poll_1` |
+| 15647 | marker file | written in `sub/`, holding `<project>\sub` |
+| 15674 | Codex stderr | `succeeded in 15035ms:`, `hook: PostToolUse` |
+| 15869 | hook tee | `Bash` PostToolUse, `tool_use_id` `call_exec`, `cwd` `<project>\sub`, `tool_response` `""` |
+| 15920 | model request 3 | carries `call_poll_1`'s output, "Process exited with code 0" |
+
+What the trace shows, and no more:
+
+- `exec_command` returned a running session at request 2 with no PostToolUse:
+  the tee recorded none between the PreToolUse (446 ms) and 15869 ms.
+- The one `Bash` PostToolUse came **on completion observed by the poll**: after
+  the model sent the `write_stdin` call (its reply to request 2) and before
+  the request that carried that poll's "exited" output (request 3). It names
+  the original call (`call_exec`) and its `tool_input`, and carries the `cwd`
+  the process ran in (`sub/`), not the turn's. The trace cannot place it
+  before or after the poll's handler returned inside Codex; only that the
+  model had not yet received the poll's output.
+- Hooks were configured on SessionStart, UserPromptSubmit, PreToolUse,
+  PermissionRequest, PostToolUse and Stop, each with no matcher. For those
+  events the tee recorded nothing naming `call_poll_1` or `write_stdin`: no
+  PreToolUse for the poll, and no second PostToolUse. Whether Codex runs other
+  hook events for a poll was not observed.
 
 ### What this settles
 
