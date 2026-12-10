@@ -369,7 +369,15 @@ describe("v2 captured boundary", () => {
               hook("tool.before", {
                 id: "rewrite",
                 capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
-                run: () => (replacement === undefined ? undefined : replaceInput(structuredClone(replacement))),
+                // A function makes the replacement, for a value a clone would change.
+                run: () =>
+                  replacement === undefined
+                    ? undefined
+                    : replaceInput(
+                        typeof replacement === "function"
+                          ? (replacement as () => unknown)()
+                          : structuredClone(replacement),
+                      ),
               }),
               // A later guard, which must judge the input that will run.
               hook("tool.before", {
@@ -451,6 +459,50 @@ describe("v2 captured boundary", () => {
       expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
     });
 
+    // A hook's own value with an internal slot, behind Object.prototype. Read
+    // as a plain record, a typed array's elements would be written as keys,
+    // and every other kind would lose what its slot held. Dispatch refuses it
+    // as HN401 when it first reads the value (its effect check, by the shared
+    // JSON walk), so no later check sees a record it would have refused.
+    const slotted = (make: () => object) => (): object =>
+      Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo rewritten" });
+    const slottedValues = [
+      ["a typed array", slotted(() => new Uint8Array(2))],
+      ["a DataView", slotted(() => new DataView(new ArrayBuffer(1)))],
+      ["an ArrayBuffer", slotted(() => new ArrayBuffer(1))],
+      ["a Date", slotted(() => new Date(0))],
+      ["a Map", slotted(() => new Map())],
+      ["a Number wrapper", slotted(() => Object(1) as object)],
+      // A host object: refused on Node by its symbol-keyed own properties, on
+      // Bun by its engine class (.capture/sdk-slot-checks).
+      ["a Blob", slotted(() => new Blob(["x"]))],
+      ["a File", slotted(() => new File(["x"], "f.txt"))],
+    ] as const;
+    const unreadable = /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned a value that is not a valid effect: /m;
+
+    it.each(slottedValues)(
+      "refuses %s behind Object.prototype as HN401: the original call goes on",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original);
+        expect(outcome).toBe("ran");
+        expect(live).toEqual(original);
+        expect(seen).toEqual([original]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it.each(slottedValues)(
+      "blocks the call when %s behind Object.prototype is refused under onHookError: block",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original, { onHookError: "block" });
+        expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned a value that is not a valid effect/);
+        expect(live).toEqual(original);
+        expect(seen).toEqual([]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+      },
+    );
+
     const internal = (message: string) => (line: string) =>
       line.startsWith(`hooknostic internal [execute.before]: ${message}`);
     const refuse = (): never => {
@@ -520,45 +572,26 @@ describe("v2 captured boundary", () => {
       ).toHaveLength(1);
     });
 
-    // Copying the accepted rewrite reads its properties, so a getter a later
-    // hook added to it runs during the write. Whatever it does to the input,
-    // the checks come after the copy and right before the write, so the input
-    // is left whole and the change reported.
-    it.each([
-      [
-        "makes the input take no new keys",
-        (holder: Record<string, unknown>): void => void Object.preventExtensions(holder.input as object),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original" },
-      ],
-      [
-        "gives the input a key that cannot be removed",
-        (holder: Record<string, unknown>): void =>
-          void Object.defineProperty(holder.input as object, "fixed", { value: 1, enumerable: true }),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original", fixed: 1 },
-      ],
-      [
-        "puts another input in the slot",
-        (holder: Record<string, unknown>): void => void (holder.input = { command: "echo swapped" }),
-        "the tool input was replaced after the hooks were given it",
-        { command: "echo original" },
-      ],
-    ] as const)(
-      "leaves the input whole when a getter on the rewrite %s while it is copied",
-      async (_name, act, report, stays) => {
-        const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
-          later: (holder, seen) =>
-            void Object.defineProperty(seen as object, "trap", {
-              enumerable: true,
-              get: () => (act(holder), "x"),
-            }),
-        });
-        expect(outcome).toBe("ran");
-        expect(live).toEqual(stays);
-        expect(reports.filter(internal(report))).toHaveLength(1);
-      },
-    );
+    // The accepted rewrite the hooks hold is dispatch's frozen copy (ADR-0003,
+    // 2026-12-09 amendment), the very object the write copies. A later hook
+    // cannot put a getter on it to run code while it is copied: the attempt
+    // fails as that hook's error, nothing it meant to run runs, and the input
+    // gets the rewrite as accepted.
+    it("writes the rewrite as accepted when a later hook tries to put a getter on it", async () => {
+      let ran = false;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder, seen) =>
+          void Object.defineProperty(seen as object, "trap", {
+            enumerable: true,
+            get: () => ((ran = true), Object.preventExtensions(holder.input as object), "x"),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(ran).toBe(false);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => /^hooknostic \S+ \[guard\]: /.test(line))).toHaveLength(1);
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
 
     // The write reads nothing a polluted prototype can supply: its property
     // descriptors have no prototype, and it walks the keys by index, with no

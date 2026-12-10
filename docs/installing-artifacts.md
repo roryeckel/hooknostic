@@ -13,7 +13,7 @@ Paths below assume the example configuration:
 
 ```ts
 targets: {
-  claude:   { version: ">=2.1 <3",   delivery: "package", output: "./dist/claude" },
+  claude:   { version: ">=2.1.139 <3",   delivery: "package", output: "./dist/claude" },
   codex:    { version: ">=0.148 <1", delivery: "project",  output: "./dist/codex" },
   copilot:  { version: ">=1.0.101 <2", delivery: "package", output: "./dist/copilot" },
   opencode: { version: ">=1.18 <2",  delivery: "project",  output: "./dist/opencode" },
@@ -165,6 +165,10 @@ target — the package is for *shipping* a plugin, not for wiring up a repositor
 `dist/claude` is a valid plugin directory (`claude plugin validate dist/claude`
 passes). Its `hooks/hooks.json` invokes the runtime through
 `${CLAUDE_PLUGIN_ROOT}`.
+
+**It needs Claude Code 2.1.139 or later.** Earlier builds drop the `args` of the
+generated hook entries and never run them; see
+[Claude Code before 2.1.139](getting-started.md#claude-code-before-21139).
 
 **That placeholder is substituted only when Claude Code loads the directory as a
 plugin.** It is *not* defined for hooks declared in `.claude/settings.json`, so
@@ -444,8 +448,30 @@ mechanisms; Hooknostic never writes trust state. In practice that means:
   (`[hooks.state.'<path>:<event>:i:j'] trusted_hash = "sha256:…"`), granted by
   accepting the prompt.
 
-Because the trusted hash covers the hook command, re-granting is only needed
-when the command itself changes — not on every rebuild of the bundled runtime.
+For an entry in `.codex/hooks.json`, the trusted hash is computed from the
+entry's configuration, not from the files its command runs: its event, its
+matcher and its handler, which holds the command, the timeout and, from
+codex-cli 0.173.0, `onFailure` (`hook_hash` in codex-rs
+`hooks/src/engine/discovery.rs`, read at rust-v0.173.0 and rust-v0.175.0,
+whose test `failure_policy_is_preserved_in_discovery_and_trust_hashes` hashes
+`"block"` and `"continue"` differently). So a rebuild that only changes the
+bundled runtime keeps the trust, and a rebuild that changes an entry loses it.
+
+**`runtime.onHookError: "block"` changes entries on Codex 0.173.0 and later.**
+Under it the PreToolUse, UserPromptSubmit and PermissionRequest entries carry
+`onFailure: "block"`, so they change, and need trust again, in two cases:
+
+- you switch `onHookError` to or from `"block"`;
+- a project that already uses `"block"` is rebuilt, or synced with
+  `hooknostic sync`, by a Hooknostic release that emits `onFailure`. The
+  config has not changed, but the entries have.
+
+Until those entries are trusted again, Codex can skip them: an entry whose
+recorded hash no longer matched did not run on codex-cli 0.151.0 (below). That
+is the opposite of what `"block"` asks for. Approve each changed entry, then,
+before relying on the guards, make a harmless call that one of them denies and
+check that it is refused, by its effect rather than by Codex's hook lines
+([writing hooks safely](writing-hooks-safely.md#fail-closed-when-the-hook-process-itself-fails)).
 
 Three things measured on codex-cli 0.151.0 that the obvious reading gets wrong,
 each of which can leave a correctly built and correctly wired artifact silently
@@ -721,6 +747,22 @@ recorded omission under `"warn"`.
 Install from a marketplace whose `.agents/plugins/marketplace.json` points at the
 output, then `codex plugin add`. Remember that this is a **user-level** install:
 the plugin's skills and servers are then offered in every session on the machine.
+
+**A plugin whose files change needs its hooks approved again.** From Codex
+0.164.0 a plugin's hook approval is bound to a hash of the plugin's *contents*,
+not only its hook declarations, and Codex checks the contents before each hook
+runs. The hash covers every file's relative path, size and bytes (Python
+bytecode, `.venv` and `.egg-info` excepted), not timestamps. The bundled
+`hooknostic/hooknostic.mjs` is part of those contents, so an update that
+installs a changed bundle changes the hash even when `hooks.json` is identical,
+and Codex does not run those hooks until they are approved again. A rebuild
+that reproduces the installed files byte for byte keeps the hash; one made by
+a different Hooknostic version does not, because the bundle embeds the release
+version. This differs from the [repo-level route](#codex-cli), whose trust
+covers only the hook command. (Source-derived, not live-probed here:
+openai/codex#54619, first in `rust-v0.164.0`, which records
+`trusted_content_hash` beside `trusted_hash`;
+`codex-rs/hooks/src/engine/plugin_fingerprint.rs`.)
 
 OpenCode v1 needs no install step. Its package projection is an npm package, named
 from a project's `opencode.json` `plugin` array — a local directory path is

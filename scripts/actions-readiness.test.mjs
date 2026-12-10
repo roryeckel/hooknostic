@@ -403,6 +403,116 @@ it.each([
   expect(JSON.parse(result.stdout)).toMatchObject({ exitCode: code, verdict });
 });
 
+// The surface extraction step's real body, with node stubbed as the extractor:
+// each call takes the next token ("<exit>" or "<exit>:nofile"; the last one
+// repeats) and, as the extractor does for exits 0, 4 and 6, writes its own
+// verdict to the --verdict-out path unless the token says :nofile.
+function runSurfaceExtract({ exits, lane = "codex", version = "0.175.0", log = "log line" }) {
+  const result = runWatchStep(
+    "Extract and compare the hook surface",
+    {},
+    `export LANE='${lane}' VERSION='${version}'
+    TOKENS=(${exits.join(" ")})
+    node() {
+      echo "node $*" >> calls.txt
+      echo '${log}'
+      local token="\${TOKENS[0]}"
+      if [ "\${#TOKENS[@]}" -gt 1 ]; then TOKENS=("\${TOKENS[@]:1}"); fi
+      local code="\${token%%:*}" out="" prev=""
+      for arg in "$@"; do if [ "$prev" = "--verdict-out" ]; then out="$arg"; fi; prev="$arg"; done
+      if [[ "$token" != *:nofile ]] && { [ "$code" = 0 ] || [ "$code" = 4 ] || [ "$code" = 6 ]; }; then
+        printf '{"from":"extractor","exitCode":"%s"}\\n' "$code" > "$out"
+      fi
+      return "$code"
+    }
+    sleep() { echo "sleep $*" >> calls.txt; }
+    openssl() { echo 0123456789abcdef; }
+    trap 'cat calls.txt 2>/dev/null' EXIT`,
+  );
+  return result.stdout.split(/\r?\n/);
+}
+
+const verdictLine = (lines) => JSON.parse(lines.find((line) => line.startsWith('{"')));
+
+it.each([
+  [["0"], { from: "extractor", exitCode: "0" }],
+  [["4"], { from: "extractor", exitCode: "4" }],
+  [["6", "6"], { from: "extractor", exitCode: "6" }],
+  // The extractor did not finish (a crash), or broke its contract: the step writes the failure.
+  [["1", "1"], { harness: "codex", latest: "0.175.0", exitCode: "1", verdict: "extraction-failure" }],
+  [["6:nofile", "6:nofile"], { harness: "codex", latest: "0.175.0", exitCode: "6", verdict: "extraction-failure" }],
+])("keeps the extractor's verdict for exits %j, and writes a failure only when it has none", (exits, verdict) => {
+  const lines = runSurfaceExtract({ exits });
+  expect(verdictLine(lines)).toEqual(verdict);
+  expect(lines).toContain(
+    "node scripts/harness-surface.mjs codex --version 0.175.0 --out surface-codex.json --compare .capture/harness-surface/codex.json --diff-out surface-diff-codex.md --entries-out surface-entries-codex.json --verdict-out surface-verdict-codex.json",
+  );
+});
+
+it("never lets an earlier attempt's verdict stand for a later attempt", () => {
+  // Attempt 1 fails cleanly (6, with its verdict); attempt 2 crashes before writing one.
+  expect(verdictLine(runSurfaceExtract({ exits: ["6", "1"] }))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: "1",
+    verdict: "extraction-failure",
+  });
+  // Attempt 2 exits 4 but leaves no verdict: attempt 1's failure must not be
+  // reported as its outcome; the step's own verdict records the 4 it saw.
+  expect(verdictLine(runSurfaceExtract({ exits: ["6", "4:nofile"] }))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: "4",
+    verdict: "extraction-failure",
+  });
+});
+
+it("retries a failed extraction once, a minute later, and never a final verdict", () => {
+  const retried = runSurfaceExtract({ exits: ["6", "4"] });
+  expect(retried.filter((line) => line.startsWith("node "))).toHaveLength(2);
+  expect(retried).toContain("sleep 60");
+  expect(verdictLine(retried)).toEqual({ from: "extractor", exitCode: "4" });
+  for (const final of ["0", "4", "2"]) {
+    const lines = runSurfaceExtract({ exits: [final, "0"] });
+    expect(
+      lines.filter((line) => line.startsWith("node ")),
+      final,
+    ).toHaveLength(1);
+    expect(lines, final).not.toContain("sleep 60");
+  }
+});
+
+it("prints package-derived output and the verdict only with workflow commands stopped", () => {
+  const lines = runSurfaceExtract({ exits: ["4"], log: "::warning::from a package" });
+  const start = lines.indexOf("::stop-commands::0123456789abcdef");
+  const resume = lines.indexOf("::0123456789abcdef::");
+  const injected = lines.indexOf("::warning::from a package");
+  const verdict = lines.findIndex((line) => line.startsWith('{"'));
+  expect(start).toBeGreaterThan(-1);
+  expect(injected).toBeGreaterThan(start);
+  expect(verdict).toBeGreaterThan(start);
+  expect(resume).toBeGreaterThan(Math.max(injected, verdict));
+});
+
+it("rejects a malformed lane or version before running anything", () => {
+  for (const [lane, version] of [
+    ["codex;calc", "0.175.0"],
+    ["codex", "0.175.0$(calc)"],
+    ["../x", "0.175.0"],
+  ]) {
+    const result = runWatchStep(
+      "Extract and compare the hook surface",
+      {},
+      `export LANE='${lane}' VERSION='${version}'
+      node() { echo "NODE_RAN"; }`,
+      "harness-watch",
+      1,
+    );
+    expect(result.stdout).not.toContain("NODE_RAN");
+    expect(result.stdout).toContain("invalid matrix entry");
+  }
+});
+
 it("does not suppress validation because a closed PR names the same version", () => {
   const result = runWatchStep(
     "Idempotency — skip if the open PR already names this version",
@@ -557,7 +667,8 @@ it.each([
       printf '{"verdict":"drift"}' > drift-verdict-codex.json
       jq() {
         echo ARTIFACT_READ >&2
-        if [[ "$1" == "-r" ]]; then echo install-failure; fi
+        # The drift gate reads the playback step's own outcome: one that ran.
+        if [[ "$1" == "-r" && "$2" == ".stepOutcome" ]]; then echo failure; elif [[ "$1" == "-r" ]]; then echo install-failure; fi
       }
       gh() { echo EXTERNAL_CALL >&2; }
       trap 'if [[ -f "$GITHUB_OUTPUT" ]]; then cat "$GITHUB_OUTPUT"; fi' EXIT`,
@@ -570,5 +681,105 @@ it.each([
       expect(result.stderr).toContain("ARTIFACT_READ");
       if (accepted) expect(result.stdout).toContain(accepted);
     }
+  }
+});
+
+// verify uploads an outcome for every leg, install and prepare failures
+// included, so the drift gate keys on the playback step's own outcome: drift
+// runs after a playback that ran, passed or failed, and not after one that
+// never started.
+it.each([
+  ["success", "run=true"],
+  ["failure", "run=true"],
+  ["skipped", "run=false"],
+  ["", "run=false"],
+])("Gate on drift relevance runs drift only after a playback step that ran (%j)", (stepOutcome, expected) => {
+  const result = runWatchStep(
+    "Gate on drift relevance",
+    {
+      "steps.artifact.outcome": "success",
+      "matrix.harness": "codex",
+      "inputs.force_llm": "false",
+      "inputs.dry_run": "false",
+    },
+    `printf '{}' > watch-outcome-codex.json
+    jq() { [[ "$*" == "-r .stepOutcome watch-outcome-codex.json" ]] && echo "${stepOutcome}"; }
+    trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+  );
+  expect(result.stdout.split("\n")).toContain(expected);
+});
+
+// A passing lane can open its record PR and then lose its drift artifact to a
+// timeout, a cancellation or an upload failure. The coordinator holds the PR
+// without a verdict, so publish-verdict names the hold, but only after this
+// run's matching passing playback.
+it.each([
+  [0, true],
+  [1, false],
+])(
+  "Resolve verdict marks a missing verdict only for this run's matching passing playback (jq -e exits %i)",
+  (status, missing) => {
+    const result = runWatchStep(
+      "Resolve verdict",
+      {
+        "steps.verdict.outcome": "failure",
+        "steps.outcome.outcome": "success",
+        "matrix.harness": "codex",
+        "matrix.latest": "0.0.0-readiness-probe",
+      },
+      `printf '{}' > watch-outcome-codex.json
+    jq() { echo "JQ $*" >&2; return ${status}; }
+    trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+    );
+    expect(result.stderr).toContain(
+      'JQ -e --arg h codex --arg v 0.0.0-readiness-probe .harness == $h and .latest == $v and .outcome == "pass" watch-outcome-codex.json',
+    );
+    const outputs = result.stdout.split("\n");
+    expect(outputs).toContain("publish=false");
+    expect(outputs.includes("missing=true")).toBe(missing);
+  },
+);
+
+it.each([
+  ["the open matching record PR", '{"url":"https://github.com/owner/project/pull/7"}', 0, true],
+  ["a closed or differently titled PR", '{"url":"https://github.com/owner/project/pull/7"}', 1, false],
+  ["no PR", "", 0, false],
+])("reports a missing drift verdict in the run summary, and comments it on %s only", (_, view, matches, commented) => {
+  const title = "harness-watch: codex 0.0.0-readiness-probe playback validation";
+  const result = runWatchStep(
+    "Report a missing drift verdict after a matching passing playback",
+    {
+      "github.server_url": "https://github.com",
+      "github.repository": "owner/project",
+      "github.run_id": "123",
+      "matrix.harness": "codex",
+      "matrix.latest": "0.0.0-readiness-probe",
+    },
+    `export GITHUB_STEP_SUMMARY=summary.md
+    gh() {
+      # The step silences gh pr view's stderr, so calls go to a log.
+      echo "GH $*" >> gh.log
+      if [[ "$1 $2" == "pr view" ]]; then [[ -n '${view}' ]] && echo '${view}' || return 1; fi
+    }
+    jq() {
+      echo "JQ $*" >&2
+      if [[ "$1" == "-e" ]]; then return ${matches}; fi
+      if [[ "$*" == "-r .url" ]]; then echo https://github.com/owner/project/pull/7; fi
+    }
+    trap 'cat summary.md; cat gh.log >&2' EXIT`,
+  );
+  expect(result.stdout).toContain("### Harness drift verdict: codex 0.0.0-readiness-probe");
+  expect(result.stdout).toContain("**missing drift verdict**");
+  expect(result.stderr).toContain("GH pr view harness-watch/codex --json url,title,state");
+  if (view !== "") {
+    expect(result.stderr).toContain(`JQ -e --arg t ${title} .state == "OPEN" and .title == $t`);
+  }
+  const comment = result.stderr.split("\n").find((line) => line.startsWith("GH pr comment"));
+  if (commented) {
+    expect(comment).toContain("GH pr comment https://github.com/owner/project/pull/7 --body");
+    expect(comment).toContain("**missing drift verdict**");
+    expect(comment).toContain("https://github.com/owner/project/actions/runs/123");
+  } else {
+    expect(comment).toBeUndefined();
   }
 });

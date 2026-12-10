@@ -149,6 +149,8 @@ describe("createHooknosticHooks", () => {
       ["an array", ["echo rewritten"], original],
       // An array args value cannot take an object's keys.
       ["an object, for array args", { command: "echo rewritten" }, ["echo original"]],
+      // No args object to write into: a reassigned output.args is ignored.
+      ["an object, for no args", { command: "echo rewritten" }, undefined],
     ] as const;
     const refusal =
       /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "opencode" cannot apply: /m;
@@ -201,7 +203,15 @@ describe("createHooknosticHooks", () => {
             hook("tool.before", {
               id: "rewrite",
               capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
-              run: () => (replacement === undefined ? undefined : replaceInput(structuredClone(replacement))),
+              // A function makes the replacement, for a value a clone would change.
+              run: () =>
+                replacement === undefined
+                  ? undefined
+                  : replaceInput(
+                      typeof replacement === "function"
+                        ? (replacement as () => unknown)()
+                        : structuredClone(replacement),
+                    ),
             }),
             // A later guard, which must judge the input that will run.
             hook("tool.before", {
@@ -269,6 +279,50 @@ describe("createHooknosticHooks", () => {
       expect(seen).toEqual([]);
       expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
     });
+
+    // A hook's own value with an internal slot, behind Object.prototype. Read
+    // as a plain record, a typed array's elements would be written as keys,
+    // and every other kind would lose what its slot held. Dispatch refuses it
+    // as HN401 when it first reads the value (its effect check, by the shared
+    // JSON walk), so no later check sees a record it would have refused.
+    const slotted = (make: () => object) => (): object =>
+      Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo rewritten" });
+    const slottedValues = [
+      ["a typed array", slotted(() => new Uint8Array(2))],
+      ["a DataView", slotted(() => new DataView(new ArrayBuffer(1)))],
+      ["an ArrayBuffer", slotted(() => new ArrayBuffer(1))],
+      ["a Date", slotted(() => new Date(0))],
+      ["a Map", slotted(() => new Map())],
+      ["a Number wrapper", slotted(() => Object(1) as object)],
+      // A host object: refused on Node by its symbol-keyed own properties, on
+      // Bun by its engine class (.capture/sdk-slot-checks).
+      ["a Blob", slotted(() => new Blob(["x"]))],
+      ["a File", slotted(() => new File(["x"], "f.txt"))],
+    ] as const;
+    const unreadable = /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned a value that is not a valid effect: /m;
+
+    it.each(slottedValues)(
+      "refuses %s behind Object.prototype as HN401: the original call goes on",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original);
+        expect(outcome).toBe("ran");
+        expect(live).toEqual(original);
+        expect(seen).toEqual([original]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it.each(slottedValues)(
+      "blocks the call when %s behind Object.prototype is refused under onHookError: block",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original, { onHookError: "block" });
+        expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned a value that is not a valid effect/);
+        expect(live).toEqual(original);
+        expect(seen).toEqual([]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+      },
+    );
 
     const internal = (message: string) => (line: string) =>
       line.startsWith(`hooknostic internal [tool.execute.before]: ${message}`);
@@ -340,51 +394,35 @@ describe("createHooknosticHooks", () => {
       ).toHaveLength(1);
     });
 
-    // Copying the accepted rewrite reads its properties, so a getter a later
-    // hook added to it runs during the write. Whatever it does to the args,
-    // the checks come after the copy and right before the write, so the args
-    // are left whole and the change reported.
-    it.each([
-      [
-        "makes the args take no new keys",
-        (holder: Record<string, unknown>): void => void Object.preventExtensions(holder.args as object),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original" },
-      ],
-      [
-        "gives the args a key that cannot be removed",
-        (holder: Record<string, unknown>): void =>
-          void Object.defineProperty(holder.args as object, "fixed", { value: 1, enumerable: true }),
-        "the tool input cannot be rewritten in place: it takes no new keys, or a key cannot be removed",
-        { command: "echo original", fixed: 1 },
-      ],
-      [
-        "puts other args in the slot",
-        (holder: Record<string, unknown>): void => void (holder.args = { command: "echo swapped" }),
-        "the tool input was replaced after the hooks were given it",
-        { command: "echo original" },
-      ],
-    ] as const)(
-      "leaves the args whole when a getter on the rewrite %s while it is copied",
-      async (_name, act, report, stays) => {
-        const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
-          later: (holder, seen) =>
-            void Object.defineProperty(seen as object, "trap", {
-              enumerable: true,
-              get: () => (act(holder), "x"),
-            }),
-        });
-        expect(outcome).toBe("ran");
-        expect(live).toEqual(stays);
-        expect(reports.filter(internal(report))).toHaveLength(1);
-      },
-    );
+    // The accepted rewrite the hooks hold is dispatch's frozen copy (ADR-0003,
+    // 2026-12-09 amendment), the very object the write copies. A later hook
+    // cannot put a getter on it to run code while it is copied: the attempt
+    // fails as that hook's error, nothing it meant to run runs, and the args
+    // get the rewrite as accepted.
+    it("writes the rewrite as accepted when a later hook tries to put a getter on it", async () => {
+      let ran = false;
+      const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
+        later: (holder, seen) =>
+          void Object.defineProperty(seen as object, "trap", {
+            enumerable: true,
+            get: () => ((ran = true), Object.preventExtensions(holder.args as object), "x"),
+          }),
+      });
+      expect(outcome).toBe("ran");
+      expect(ran).toBe(false);
+      expect(live).toEqual({ command: "echo rewritten" });
+      expect(reports.filter((line) => /^hooknostic \S+ \[guard\]: /.test(line))).toHaveLength(1);
+      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+    });
 
-    // The write reads nothing a polluted prototype can supply: its property
-    // descriptors have no prototype, and it walks the keys by index, with no
-    // array method or iterator. So pollution added by a later hook leaves the
-    // args either fully rewritten, or whole with the failure reported.
-    it("writes the whole rewrite though Object.prototype carries a descriptor field", async () => {
+    // The write reads nothing a polluted prototype can supply between its
+    // checks and its changes: its property descriptors have no prototype, and
+    // it walks the keys by index, with no array method or iterator. So
+    // pollution added by a later hook leaves the args either fully rewritten,
+    // or whole with the failure reported. (v1 copies the accepted rewrite with
+    // the SDK's structural copy, which keeps -0 and null prototypes; that copy
+    // runs before the checks, and a polluted descriptor field can stop it.)
+    it("never half writes the rewrite though Object.prototype carries a descriptor field", async () => {
       const { outcome, live, reports } = await drive({ command: "echo rewritten" }, original, {
         later: () => {
           (Object.prototype as Record<string, unknown>)["get"] = () => "polluted";
@@ -395,8 +433,12 @@ describe("createHooknosticHooks", () => {
         },
       });
       expect(outcome).toBe("ran");
-      expect(live).toEqual({ command: "echo rewritten" });
-      expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      const internalReports = reports.filter((line) => line.startsWith("hooknostic internal"));
+      if (JSON.stringify(live) === JSON.stringify(original)) expect(internalReports).toHaveLength(1);
+      else {
+        expect(live).toEqual({ command: "echo rewritten" });
+        expect(internalReports).toEqual([]);
+      }
     });
 
     // Wakes on a walk over the args' own keys, as the write's checks and deletions
@@ -835,6 +877,61 @@ All commands run in the cwd.`,
     expect(output.args).toEqual({ command: "pnpm install" });
   });
 
+  // Only into an argument object: a rewrite for no args object is refused
+  // (see "a rewrite that cannot be written in place").
+  it.each([["an argument object", { command: "npm install" } as unknown]])(
+    "hands OpenCode arguments it can write into, all the way down, given %s",
+    async (_label, args) => {
+      // Dispatch freezes the replacement it records; OpenCode runs, and may edit, the arguments.
+      const plugin = definePlugin({
+        name: "nested-replacement",
+        hooks: [
+          hook("tool.before", {
+            id: "replace",
+            capabilities: { "tool.before.input.replace": "required" },
+            async run() {
+              return replaceInput({ command: "pnpm install", options: { timeout: 5 } });
+            },
+          }),
+        ],
+      });
+      const h = createHooknosticHooks(plugin, { capabilities: LEVELS }, PLUGIN_INPUT);
+      const output: { args?: unknown } = { args };
+      await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output as { args: unknown });
+      const written = output.args as Record<string, Record<string, unknown>>;
+      expect(Object.isFrozen(written)).toBe(false);
+      expect(Object.isFrozen(written["options"])).toBe(false);
+      written["options"]!["timeout"] = 10;
+      expect(written).toEqual({ command: "pnpm install", options: { timeout: 10 } });
+    },
+  );
+
+  it("hands OpenCode every value of the replacement as the hook wrote it, -0 and null prototypes included", async () => {
+    // OpenCode runs live JavaScript arguments, not JSON: a JSON round trip would
+    // turn -0 into 0, and it or structuredClone would give a null-prototype
+    // object Object.prototype.
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { depth: -0 });
+    const plugin = definePlugin({
+      name: "negative-zero",
+      hooks: [
+        hook("tool.before", {
+          id: "replace",
+          capabilities: { "tool.before.input.replace": "required" },
+          async run() {
+            return replaceInput({ command: "pnpm install", offset: -0, bare });
+          },
+        }),
+      ],
+    });
+    const h = createHooknosticHooks(plugin, { capabilities: LEVELS }, PLUGIN_INPUT);
+    const output = { args: { command: "npm install" } as Record<string, unknown> };
+    await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output);
+    expect(1 / (output.args["offset"] as number)).toBe(-Infinity);
+    const delivered = output.args["bare"] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(delivered)).toBeNull();
+    expect(Object.is(delivered["depth"], -0)).toBe(true);
+  });
+
   it("preserves a replacement that aliases the live arguments object", async () => {
     const plugin = definePlugin({
       name: "aliased-replacement",
@@ -911,7 +1008,8 @@ All commands run in the cwd.`,
 
   it("denies bus-event permissions through the client reply API", async () => {
     // Captured live on 1.18.25 (.capture/opencode-permission): the dedicated
-    // permission.ask callback never fires (upstream anomalyco/opencode #9229);
+    // permission.ask callback never fires (upstream anomalyco/opencode #7006,
+    // closed for 1.x as "The 1.x permission.ask hook still doesn't fire");
     // the ask arrives as the permission.asked bus event, and "reject" via
     // postSessionIdPermissionsPermissionId denies it.
     const replies: { path: { id: string; permissionID: string }; body: { response: string } }[] = [];

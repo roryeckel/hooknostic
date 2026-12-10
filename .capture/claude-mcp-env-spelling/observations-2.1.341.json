@@ -1,0 +1,262 @@
+{
+  "capturedOn": "2026-12-09",
+  "platform": "win32",
+  "node": "v24.20.0",
+  "harness": "2.1.341 (Claude Code)",
+  "command": "claude --plugin-dir <plugin> mcp list",
+  "requestedEnvironment": [
+    "APPDATA",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CONFIG_DIR",
+    "ComSpec",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_TELEMETRY",
+    "HKN_CASE_I",
+    "HKN_CASE_PROBE",
+    "HKN_CASE_É",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERPROFILE",
+    "hkn_case_upper",
+    "windir"
+  ],
+  "ambient": {
+    "HKN_CASE_PROBE": "ambient-upper",
+    "hkn_case_upper": "ambient-lower",
+    "HKN_CASE_É": "ambient-e-acute-upper",
+    "HKN_CASE_I": "ambient-ascii-i"
+  },
+  "status": [
+    "plugin:env-spelling-probe:projected: node <SCRATCH>/plugin/record.mjs projected <SCRATCH>/records.jsonl - √ Connected",
+    "plugin:env-spelling-probe:reversed: node <SCRATCH>/plugin/record.mjs reversed <SCRATCH>/records.jsonl - √ Connected",
+    "plugin:env-spelling-probe:ambientMixed: node <SCRATCH>/plugin/record.mjs ambientMixed <SCRATCH>/records.jsonl - √ Connected",
+    "plugin:env-spelling-probe:ambientLower: node <SCRATCH>/plugin/record.mjs ambientLower <SCRATCH>/records.jsonl - √ Connected",
+    "plugin:env-spelling-probe:ambientAccent: node <SCRATCH>/plugin/record.mjs ambientAccent <SCRATCH>/records.jsonl - √ Connected",
+    "plugin:env-spelling-probe:ambientDotless: node <SCRATCH>/plugin/record.mjs ambientDotless <SCRATCH>/records.jsonl - √ Connected"
+  ],
+  "cases": {
+    "projected": {
+      "declared": {
+        "plugin_root": "declared-lower",
+        "PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}",
+        "PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}"
+      },
+      "names": [
+        "HKN_CASE_I",
+        "HKN_CASE_PROBE",
+        "HKN_CASE_É",
+        "PLUGIN_DATA",
+        "PLUGIN_ROOT",
+        "hkn_case_upper"
+      ],
+      "values": {
+        "PLUGIN_ROOT": "<PLUGIN_ROOT>",
+        "plugin_root": "<PLUGIN_ROOT>",
+        "PLUGIN_DATA": "<SCRATCH>/claude-config/plugins/data/env-spelling-probe-inline",
+        "HKN_CASE_PROBE": "ambient-upper",
+        "Hkn_Case_Probe": "ambient-upper",
+        "HKN_CASE_UPPER": "ambient-lower",
+        "hkn_case_upper": "ambient-lower",
+        "HKN_CASE_É": "ambient-e-acute-upper",
+        "Hkn_Case_é": "ambient-e-acute-upper",
+        "HKN_CASE_I": "ambient-ascii-i",
+        "HKN_CASE_ı": null
+      },
+      "locations": {
+        "HOME": "<SCRATCH>/home",
+        "USERPROFILE": "<SCRATCH>/home",
+        "APPDATA": "<SCRATCH>/home/AppData/Roaming",
+        "LOCALAPPDATA": "<SCRATCH>/home/AppData/Local",
+        "TEMP": "<SCRATCH>/temp",
+        "TMP": "<SCRATCH>/temp",
+        "TMPDIR": "<SCRATCH>/temp",
+        "HOMEDRIVE+HOMEPATH": "<SCRATCH>/home"
+      }
+    },
+    "reversed": {
+      "declared": {
+        "PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}",
+        "PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
+        "plugin_root": "declared-lower"
+      },
+      "names": [
+        "HKN_CASE_I",
+        "HKN_CASE_PROBE",
+        "HKN_CASE_É",
+        "PLUGIN_DATA",
+        "PLUGIN_ROOT",
+        "hkn_case_upper"
+      ],
+      "values": {
+        "PLUGIN_ROOT": "<PLUGIN_ROOT>",
+        "plugin_root": "<PLUGIN_ROOT>",
+        "PLUGIN_DATA": "<SCRATCH>/claude-config/plugins/data/env-spelling-probe-inline",
+        "HKN_CASE_PROBE": "ambient-upper",
+        "Hkn_Case_Probe": "ambient-upper",
+        "HKN_CASE_UPPER": "ambient-lower",
+        "hkn_case_upper": "ambient-lower",
+        "HKN_CASE_É": "ambient-e-acute-upper",
+        "Hkn_Case_é": "ambient-e-acute-upper",
+        "HKN_CASE_I": "ambient-ascii-i",
+        "HKN_CASE_ı": null
+      },
+      "locations": {
+        "HOME": "<SCRATCH>/home",
+        "USERPROFILE": "<SCRATCH>/home",
+        "APPDATA": "<SCRATCH>/home/AppData/Roaming",
+        "LOCALAPPDATA": "<SCRATCH>/home/AppData/Local",
+        "TEMP": "<SCRATCH>/temp",
+        "TMP": "<SCRATCH>/temp",
+        "TMPDIR": "<SCRATCH>/temp",
+        "HOMEDRIVE+HOMEPATH": "<SCRATCH>/home"
+      }
+    },
+    "ambientMixed": {
+      "declared": {
+        "Hkn_Case_Probe": "declared-mixed"
+      },
+      "names": [
+        "HKN_CASE_I",
+        "HKN_CASE_PROBE",
+        "HKN_CASE_É",
+        "hkn_case_upper"
+      ],
+      "values": {
+        "PLUGIN_ROOT": null,
+        "plugin_root": null,
+        "PLUGIN_DATA": null,
+        "HKN_CASE_PROBE": "ambient-upper",
+        "Hkn_Case_Probe": "ambient-upper",
+        "HKN_CASE_UPPER": "ambient-lower",
+        "hkn_case_upper": "ambient-lower",
+        "HKN_CASE_É": "ambient-e-acute-upper",
+        "Hkn_Case_é": "ambient-e-acute-upper",
+        "HKN_CASE_I": "ambient-ascii-i",
+        "HKN_CASE_ı": null
+      },
+      "locations": {
+        "HOME": "<SCRATCH>/home",
+        "USERPROFILE": "<SCRATCH>/home",
+        "APPDATA": "<SCRATCH>/home/AppData/Roaming",
+        "LOCALAPPDATA": "<SCRATCH>/home/AppData/Local",
+        "TEMP": "<SCRATCH>/temp",
+        "TMP": "<SCRATCH>/temp",
+        "TMPDIR": "<SCRATCH>/temp",
+        "HOMEDRIVE+HOMEPATH": "<SCRATCH>/home"
+      }
+    },
+    "ambientLower": {
+      "declared": {
+        "HKN_CASE_UPPER": "declared-upper"
+      },
+      "names": [
+        "HKN_CASE_I",
+        "HKN_CASE_PROBE",
+        "HKN_CASE_UPPER",
+        "HKN_CASE_É"
+      ],
+      "values": {
+        "PLUGIN_ROOT": null,
+        "plugin_root": null,
+        "PLUGIN_DATA": null,
+        "HKN_CASE_PROBE": "ambient-upper",
+        "Hkn_Case_Probe": "ambient-upper",
+        "HKN_CASE_UPPER": "declared-upper",
+        "hkn_case_upper": "declared-upper",
+        "HKN_CASE_É": "ambient-e-acute-upper",
+        "Hkn_Case_é": "ambient-e-acute-upper",
+        "HKN_CASE_I": "ambient-ascii-i",
+        "HKN_CASE_ı": null
+      },
+      "locations": {
+        "HOME": "<SCRATCH>/home",
+        "USERPROFILE": "<SCRATCH>/home",
+        "APPDATA": "<SCRATCH>/home/AppData/Roaming",
+        "LOCALAPPDATA": "<SCRATCH>/home/AppData/Local",
+        "TEMP": "<SCRATCH>/temp",
+        "TMP": "<SCRATCH>/temp",
+        "TMPDIR": "<SCRATCH>/temp",
+        "HOMEDRIVE+HOMEPATH": "<SCRATCH>/home"
+      }
+    },
+    "ambientAccent": {
+      "declared": {
+        "Hkn_Case_é": "declared-e-acute"
+      },
+      "names": [
+        "HKN_CASE_I",
+        "HKN_CASE_PROBE",
+        "HKN_CASE_É",
+        "hkn_case_upper"
+      ],
+      "values": {
+        "PLUGIN_ROOT": null,
+        "plugin_root": null,
+        "PLUGIN_DATA": null,
+        "HKN_CASE_PROBE": "ambient-upper",
+        "Hkn_Case_Probe": "ambient-upper",
+        "HKN_CASE_UPPER": "ambient-lower",
+        "hkn_case_upper": "ambient-lower",
+        "HKN_CASE_É": "ambient-e-acute-upper",
+        "Hkn_Case_é": "ambient-e-acute-upper",
+        "HKN_CASE_I": "ambient-ascii-i",
+        "HKN_CASE_ı": null
+      },
+      "locations": {
+        "HOME": "<SCRATCH>/home",
+        "USERPROFILE": "<SCRATCH>/home",
+        "APPDATA": "<SCRATCH>/home/AppData/Roaming",
+        "LOCALAPPDATA": "<SCRATCH>/home/AppData/Local",
+        "TEMP": "<SCRATCH>/temp",
+        "TMP": "<SCRATCH>/temp",
+        "TMPDIR": "<SCRATCH>/temp",
+        "HOMEDRIVE+HOMEPATH": "<SCRATCH>/home"
+      }
+    },
+    "ambientDotless": {
+      "declared": {
+        "HKN_CASE_ı": "declared-dotless-i"
+      },
+      "names": [
+        "HKN_CASE_I",
+        "HKN_CASE_PROBE",
+        "HKN_CASE_É",
+        "hkn_case_upper"
+      ],
+      "values": {
+        "PLUGIN_ROOT": null,
+        "plugin_root": null,
+        "PLUGIN_DATA": null,
+        "HKN_CASE_PROBE": "ambient-upper",
+        "Hkn_Case_Probe": "ambient-upper",
+        "HKN_CASE_UPPER": "ambient-lower",
+        "hkn_case_upper": "ambient-lower",
+        "HKN_CASE_É": "ambient-e-acute-upper",
+        "Hkn_Case_é": "ambient-e-acute-upper",
+        "HKN_CASE_I": "ambient-ascii-i",
+        "HKN_CASE_ı": null
+      },
+      "locations": {
+        "HOME": "<SCRATCH>/home",
+        "USERPROFILE": "<SCRATCH>/home",
+        "APPDATA": "<SCRATCH>/home/AppData/Roaming",
+        "LOCALAPPDATA": "<SCRATCH>/home/AppData/Local",
+        "TEMP": "<SCRATCH>/temp",
+        "TMP": "<SCRATCH>/temp",
+        "TMPDIR": "<SCRATCH>/temp",
+        "HOMEDRIVE+HOMEPATH": "<SCRATCH>/home"
+      }
+    }
+  }
+}

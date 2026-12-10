@@ -252,7 +252,8 @@ export function decodeOpenCode(
           // The active Permission module publishes this bus event instead of
           // triggering the documented `permission.ask` plugin hook (captured
           // live on 1.18.25: .capture/opencode-permission -- the callback
-          // never fires, upstream defect anomalyco/opencode #9229). The
+          // never fires; upstream anomalyco/opencode #7006, closed for 1.x as
+          // "The 1.x permission.ask hook still doesn't fire"). The
           // request's `permission` names the tool path; `metadata` carries the
           // tool's own input (e.g. {command}); `tool.callID` correlates.
           const properties = (busEvent.properties ?? {}) as {

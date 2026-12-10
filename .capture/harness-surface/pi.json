@@ -1,0 +1,2553 @@
+{
+  "lane": "pi",
+  "sources": [
+    {
+      "files": [
+        "dist/core/extensions/types.d.ts",
+        "dist/core/tools/index.d.ts"
+      ],
+      "package": "@earendil-works/pi-coding-agent@1.8.0",
+      "provenance": "type-derived"
+    }
+  ],
+  "surface": {
+    "api": [
+      "appendEntry",
+      "appendUsage",
+      "events",
+      "exec",
+      "getActiveTools",
+      "getAllTools",
+      "getCommands",
+      "getFlag",
+      "getMcpServers",
+      "getSessionName",
+      "getSettings",
+      "getThinkingLevel",
+      "on",
+      "registerCommand",
+      "registerEntryRenderer",
+      "registerFlag",
+      "registerMarkdownTransformer",
+      "registerMcpServer",
+      "registerMessageRenderer",
+      "registerProvider",
+      "registerShortcut",
+      "registerTool",
+      "registerToolRenderer",
+      "registerVirtualModel",
+      "sendMessage",
+      "sendUserMessage",
+      "setActiveTools",
+      "setLabel",
+      "setModel",
+      "setSessionName",
+      "setThinkingLevel",
+      "unregisterMcpServer",
+      "unregisterProvider",
+      "unregisterVirtualModel"
+    ],
+    "events": {
+      "after_provider_response": {
+        "event": {
+          "fields": {
+            "headers": {
+              "type": "Record<string, string>"
+            },
+            "status": {
+              "type": "number"
+            },
+            "type": {
+              "type": "\"after_provider_response\""
+            }
+          }
+        },
+        "result": null
+      },
+      "agent_before_settle": {
+        "event": {
+          "fields": {
+            "context": {
+              "type": "BoundaryContextPreview"
+            },
+            "continue": {
+              "type": "boolean"
+            },
+            "entries": {
+              "type": "(CompactionEntryDraft | ContextEditEntryDraft | CustomEntryDraft | CustomMessageEntryDraft)[]"
+            },
+            "outcome": {
+              "type": "\"aborted\" | \"completed\" | \"error\""
+            },
+            "type": {
+              "type": "\"agent_before_settle\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "entries": {
+              "optional": true,
+              "type": "(CompactionEntryDraft | ContextEditEntryDraft | CustomEntryDraft | CustomMessageEntryDraft)[]"
+            }
+          }
+        }
+      },
+      "agent_end": {
+        "event": {
+          "fields": {
+            "messages": {
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AssistantMessage",
+                    "BashExecutionMessage",
+                    "BranchSummaryMessage",
+                    "CompactionSummaryMessage",
+                    "CustomMessage<unknown>",
+                    "SystemMessage",
+                    "UserMessage",
+                    {
+                      "fields": {
+                        "content": {
+                          "type": "(ImageContent | TextContent)[]"
+                        },
+                        "details": {
+                          "optional": true,
+                          "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                        },
+                        "durationMs": {
+                          "optional": true,
+                          "type": "number"
+                        },
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "nestedCalls": {
+                          "optional": true,
+                          "type": "NestedToolCalls"
+                        },
+                        "role": {
+                          "type": "\"toolResult\""
+                        },
+                        "timestamp": {
+                          "type": "number"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "toolName": {
+                          "type": "string"
+                        },
+                        "usage": {
+                          "optional": true,
+                          "type": "Usage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "type": {
+              "type": "\"agent_end\""
+            }
+          }
+        },
+        "result": null
+      },
+      "agent_settled": {
+        "event": {
+          "fields": {
+            "aborted": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "\"agent_settled\""
+            }
+          }
+        },
+        "result": null
+      },
+      "agent_start": {
+        "event": {
+          "fields": {
+            "type": {
+              "type": "\"agent_start\""
+            }
+          }
+        },
+        "result": null
+      },
+      "before_agent_start": {
+        "event": {
+          "anyOf": [
+            {
+              "fields": {
+                "images": {
+                  "optional": true,
+                  "type": "ImageContent[]"
+                },
+                "messageType": {
+                  "type": "\"user\""
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "systemPrompt": {
+                  "readonly": true,
+                  "type": "string"
+                },
+                "systemPromptOptions": {
+                  "type": "NormalizedBuildSystemPromptOptions"
+                },
+                "type": {
+                  "type": "\"before_agent_start\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "message": {
+                  "type": "CustomMessage<unknown>"
+                },
+                "messageType": {
+                  "type": "\"custom\""
+                },
+                "systemPrompt": {
+                  "readonly": true,
+                  "type": "string"
+                },
+                "systemPromptOptions": {
+                  "type": "NormalizedBuildSystemPromptOptions"
+                },
+                "type": {
+                  "type": "\"before_agent_start\""
+                }
+              }
+            }
+          ]
+        },
+        "result": {
+          "fields": {
+            "message": {
+              "optional": true,
+              "type": "Pick<CustomMessage<unknown>, \"content\" | \"customType\" | \"details\" | \"display\">"
+            },
+            "systemPrompt": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "before_provider_headers": {
+        "event": {
+          "fields": {
+            "headers": {
+              "type": "ProviderHeaders"
+            },
+            "type": {
+              "type": "\"before_provider_headers\""
+            }
+          }
+        },
+        "result": null
+      },
+      "before_provider_request": {
+        "event": {
+          "fields": {
+            "payload": {
+              "type": "unknown"
+            },
+            "type": {
+              "type": "\"before_provider_request\""
+            }
+          }
+        },
+        "result": "unknown"
+      },
+      "cache_warming_decision": {
+        "event": {
+          "fields": {
+            "action": {
+              "type": "\"stop\" | \"warm\""
+            },
+            "continuationProbability": {
+              "type": "number"
+            },
+            "missCost": {
+              "type": "number"
+            },
+            "type": {
+              "type": "\"cache_warming_decision\""
+            },
+            "warmCost": {
+              "type": "number"
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "action": {
+              "optional": true,
+              "type": "\"stop\" | \"warm\""
+            }
+          }
+        }
+      },
+      "context": {
+        "event": {
+          "fields": {
+            "messages": {
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AssistantMessage",
+                    "BashExecutionMessage",
+                    "BranchSummaryMessage",
+                    "CompactionSummaryMessage",
+                    "CustomMessage<unknown>",
+                    "SystemMessage",
+                    "UserMessage",
+                    {
+                      "fields": {
+                        "content": {
+                          "type": "(ImageContent | TextContent)[]"
+                        },
+                        "details": {
+                          "optional": true,
+                          "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                        },
+                        "durationMs": {
+                          "optional": true,
+                          "type": "number"
+                        },
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "nestedCalls": {
+                          "optional": true,
+                          "type": "NestedToolCalls"
+                        },
+                        "role": {
+                          "type": "\"toolResult\""
+                        },
+                        "timestamp": {
+                          "type": "number"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "toolName": {
+                          "type": "string"
+                        },
+                        "usage": {
+                          "optional": true,
+                          "type": "Usage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "type": {
+              "type": "\"context\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "messages": {
+              "optional": true,
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AssistantMessage",
+                    "BashExecutionMessage",
+                    "BranchSummaryMessage",
+                    "CompactionSummaryMessage",
+                    "CustomMessage<unknown>",
+                    "SystemMessage",
+                    "UserMessage",
+                    {
+                      "fields": {
+                        "content": {
+                          "type": "(ImageContent | TextContent)[]"
+                        },
+                        "details": {
+                          "optional": true,
+                          "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                        },
+                        "durationMs": {
+                          "optional": true,
+                          "type": "number"
+                        },
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "nestedCalls": {
+                          "optional": true,
+                          "type": "NestedToolCalls"
+                        },
+                        "role": {
+                          "type": "\"toolResult\""
+                        },
+                        "timestamp": {
+                          "type": "number"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "toolName": {
+                          "type": "string"
+                        },
+                        "usage": {
+                          "optional": true,
+                          "type": "Usage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "context_with_system": {
+        "event": {
+          "fields": {
+            "messages": {
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AssistantMessage",
+                    "BashExecutionMessage",
+                    "BranchSummaryMessage",
+                    "CompactionSummaryMessage",
+                    "CustomMessage<unknown>",
+                    "SystemMessage",
+                    "UserMessage",
+                    {
+                      "fields": {
+                        "content": {
+                          "type": "(ImageContent | TextContent)[]"
+                        },
+                        "details": {
+                          "optional": true,
+                          "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                        },
+                        "durationMs": {
+                          "optional": true,
+                          "type": "number"
+                        },
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "nestedCalls": {
+                          "optional": true,
+                          "type": "NestedToolCalls"
+                        },
+                        "role": {
+                          "type": "\"toolResult\""
+                        },
+                        "timestamp": {
+                          "type": "number"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "toolName": {
+                          "type": "string"
+                        },
+                        "usage": {
+                          "optional": true,
+                          "type": "Usage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "type": {
+              "type": "\"context_with_system\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "messages": {
+              "optional": true,
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AssistantMessage",
+                    "BashExecutionMessage",
+                    "BranchSummaryMessage",
+                    "CompactionSummaryMessage",
+                    "CustomMessage<unknown>",
+                    "SystemMessage",
+                    "UserMessage",
+                    {
+                      "fields": {
+                        "content": {
+                          "type": "(ImageContent | TextContent)[]"
+                        },
+                        "details": {
+                          "optional": true,
+                          "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                        },
+                        "durationMs": {
+                          "optional": true,
+                          "type": "number"
+                        },
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "nestedCalls": {
+                          "optional": true,
+                          "type": "NestedToolCalls"
+                        },
+                        "role": {
+                          "type": "\"toolResult\""
+                        },
+                        "timestamp": {
+                          "type": "number"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "toolName": {
+                          "type": "string"
+                        },
+                        "usage": {
+                          "optional": true,
+                          "type": "Usage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "input": {
+        "event": {
+          "fields": {
+            "images": {
+              "optional": true,
+              "type": "ImageContent[]"
+            },
+            "source": {
+              "type": "\"extension\" | \"interactive\" | \"rpc\""
+            },
+            "streamingBehavior": {
+              "optional": true,
+              "type": "\"followUp\" | \"steer\""
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "\"input\""
+            }
+          }
+        },
+        "result": {
+          "anyOf": [
+            {
+              "fields": {
+                "action": {
+                  "type": "\"continue\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "action": {
+                  "type": "\"handled\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "action": {
+                  "type": "\"transform\""
+                },
+                "images": {
+                  "optional": true,
+                  "type": "ImageContent[]"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "mcp_servers_change": {
+        "event": {
+          "fields": {
+            "servers": {
+              "type": "RegisteredMcpServer[]"
+            },
+            "type": {
+              "type": "\"mcp_servers_change\""
+            }
+          }
+        },
+        "result": null
+      },
+      "message_end": {
+        "event": {
+          "fields": {
+            "message": {
+              "type": {
+                "anyOf": [
+                  "AssistantMessage",
+                  "BashExecutionMessage",
+                  "BranchSummaryMessage",
+                  "CompactionSummaryMessage",
+                  "CustomMessage<unknown>",
+                  "SystemMessage",
+                  "UserMessage",
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "(ImageContent | TextContent)[]"
+                      },
+                      "details": {
+                        "optional": true,
+                        "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                      },
+                      "durationMs": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "nestedCalls": {
+                        "optional": true,
+                        "type": "NestedToolCalls"
+                      },
+                      "role": {
+                        "type": "\"toolResult\""
+                      },
+                      "timestamp": {
+                        "type": "number"
+                      },
+                      "toolCallId": {
+                        "type": "string"
+                      },
+                      "toolName": {
+                        "type": "string"
+                      },
+                      "usage": {
+                        "optional": true,
+                        "type": "Usage"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "type": {
+              "type": "\"message_end\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "message": {
+              "optional": true,
+              "type": {
+                "anyOf": [
+                  "AssistantMessage",
+                  "BashExecutionMessage",
+                  "BranchSummaryMessage",
+                  "CompactionSummaryMessage",
+                  "CustomMessage<unknown>",
+                  "SystemMessage",
+                  "UserMessage",
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "(ImageContent | TextContent)[]"
+                      },
+                      "details": {
+                        "optional": true,
+                        "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                      },
+                      "durationMs": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "nestedCalls": {
+                        "optional": true,
+                        "type": "NestedToolCalls"
+                      },
+                      "role": {
+                        "type": "\"toolResult\""
+                      },
+                      "timestamp": {
+                        "type": "number"
+                      },
+                      "toolCallId": {
+                        "type": "string"
+                      },
+                      "toolName": {
+                        "type": "string"
+                      },
+                      "usage": {
+                        "optional": true,
+                        "type": "Usage"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "message_start": {
+        "event": {
+          "fields": {
+            "message": {
+              "type": {
+                "anyOf": [
+                  "AssistantMessage",
+                  "BashExecutionMessage",
+                  "BranchSummaryMessage",
+                  "CompactionSummaryMessage",
+                  "CustomMessage<unknown>",
+                  "SystemMessage",
+                  "UserMessage",
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "(ImageContent | TextContent)[]"
+                      },
+                      "details": {
+                        "optional": true,
+                        "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                      },
+                      "durationMs": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "nestedCalls": {
+                        "optional": true,
+                        "type": "NestedToolCalls"
+                      },
+                      "role": {
+                        "type": "\"toolResult\""
+                      },
+                      "timestamp": {
+                        "type": "number"
+                      },
+                      "toolCallId": {
+                        "type": "string"
+                      },
+                      "toolName": {
+                        "type": "string"
+                      },
+                      "usage": {
+                        "optional": true,
+                        "type": "Usage"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "type": {
+              "type": "\"message_start\""
+            }
+          }
+        },
+        "result": null
+      },
+      "message_update": {
+        "event": {
+          "fields": {
+            "assistantMessageEvent": {
+              "type": {
+                "anyOf": [
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "string"
+                      },
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"text_end\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "string"
+                      },
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"thinking_end\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "string"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"text_delta\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "string"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"thinking_delta\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "string"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"toolcall_delta\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "toolCall": {
+                        "type": "ToolCall"
+                      },
+                      "type": {
+                        "type": "\"toolcall_end\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"text_start\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"thinking_start\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "contentIndex": {
+                        "type": "number"
+                      },
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"toolcall_start\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "error": {
+                        "type": "AssistantMessage"
+                      },
+                      "reason": {
+                        "type": "\"aborted\" | \"error\""
+                      },
+                      "type": {
+                        "type": "\"error\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "message": {
+                        "type": "AssistantMessage"
+                      },
+                      "reason": {
+                        "type": "\"deferred\" | \"length\" | \"stop\" | \"toolUse\""
+                      },
+                      "type": {
+                        "type": "\"done\""
+                      }
+                    }
+                  },
+                  {
+                    "fields": {
+                      "partial": {
+                        "type": "AssistantMessage"
+                      },
+                      "type": {
+                        "type": "\"start\""
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "message": {
+              "type": {
+                "anyOf": [
+                  "AssistantMessage",
+                  "BashExecutionMessage",
+                  "BranchSummaryMessage",
+                  "CompactionSummaryMessage",
+                  "CustomMessage<unknown>",
+                  "SystemMessage",
+                  "UserMessage",
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "(ImageContent | TextContent)[]"
+                      },
+                      "details": {
+                        "optional": true,
+                        "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                      },
+                      "durationMs": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "nestedCalls": {
+                        "optional": true,
+                        "type": "NestedToolCalls"
+                      },
+                      "role": {
+                        "type": "\"toolResult\""
+                      },
+                      "timestamp": {
+                        "type": "number"
+                      },
+                      "toolCallId": {
+                        "type": "string"
+                      },
+                      "toolName": {
+                        "type": "string"
+                      },
+                      "usage": {
+                        "optional": true,
+                        "type": "Usage"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "type": {
+              "type": "\"message_update\""
+            }
+          }
+        },
+        "result": null
+      },
+      "model_select": {
+        "event": {
+          "fields": {
+            "model": {
+              "type": "Model<any>"
+            },
+            "previousModel": {
+              "type": "Model<any> | undefined"
+            },
+            "source": {
+              "type": "\"cycle\" | \"restore\" | \"set\""
+            },
+            "type": {
+              "type": "\"model_select\""
+            }
+          }
+        },
+        "result": null
+      },
+      "project_trust": {
+        "event": {
+          "fields": {
+            "cwd": {
+              "type": "string"
+            },
+            "type": {
+              "type": "\"project_trust\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "remember": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "trusted": {
+              "type": "\"no\" | \"undecided\" | \"yes\""
+            }
+          }
+        }
+      },
+      "provider_stream_event": {
+        "event": {
+          "fields": {
+            "api": {
+              "type": "\"anthropic-messages\" | \"azure-openai-responses\" | \"bedrock-converse-stream\" | \"google-generative-ai\" | \"google-vertex\" | \"mistral-conversations\" | \"openai-codex-responses\" | \"openai-completions\" | \"openai-responses\" | \"pi-messages\" | string"
+            },
+            "data": {
+              "type": "unknown"
+            },
+            "model": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "type": {
+              "type": "\"provider_stream_event\""
+            }
+          }
+        },
+        "result": null
+      },
+      "resources_discover": {
+        "event": {
+          "fields": {
+            "cwd": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "\"reload\" | \"startup\""
+            },
+            "type": {
+              "type": "\"resources_discover\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "promptPaths": {
+              "optional": true,
+              "type": "string[]"
+            },
+            "skillPaths": {
+              "optional": true,
+              "type": "string[]"
+            },
+            "themePaths": {
+              "optional": true,
+              "type": "string[]"
+            }
+          }
+        }
+      },
+      "session_before_compact": {
+        "event": {
+          "fields": {
+            "branchEntries": {
+              "type": "(BranchSummaryEntry<unknown> | CompactionEntry<unknown> | ContextEditEntry | CustomEntry<unknown> | CustomMessageEntry<unknown> | LabelEntry | ModelChangeEntry | SessionInfoEntry | SessionMessageEntry | ThinkingLevelChangeEntry | UsageEntry)[]"
+            },
+            "customInstructions": {
+              "optional": true,
+              "type": "string"
+            },
+            "preparation": {
+              "type": "CompactionPreparation"
+            },
+            "reason": {
+              "type": "\"manual\" | \"overflow\" | \"threshold\""
+            },
+            "signal": {
+              "type": "AbortSignal"
+            },
+            "type": {
+              "type": "\"session_before_compact\""
+            },
+            "willRetry": {
+              "type": "boolean"
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "cancel": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "compaction": {
+              "optional": true,
+              "type": "CompactionResult<unknown>"
+            }
+          }
+        }
+      },
+      "session_before_fork": {
+        "event": {
+          "fields": {
+            "entryId": {
+              "type": "string"
+            },
+            "position": {
+              "type": "\"at\" | \"before\""
+            },
+            "type": {
+              "type": "\"session_before_fork\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "cancel": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "skipConversationRestore": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "session_before_switch": {
+        "event": {
+          "fields": {
+            "reason": {
+              "type": "\"new\" | \"resume\""
+            },
+            "targetSessionFile": {
+              "optional": true,
+              "type": "string"
+            },
+            "type": {
+              "type": "\"session_before_switch\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "cancel": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "session_before_tree": {
+        "event": {
+          "fields": {
+            "preparation": {
+              "type": "TreePreparation"
+            },
+            "signal": {
+              "type": "AbortSignal"
+            },
+            "type": {
+              "type": "\"session_before_tree\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "cancel": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "customInstructions": {
+              "optional": true,
+              "type": "string"
+            },
+            "label": {
+              "optional": true,
+              "type": "string"
+            },
+            "replaceInstructions": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "summary": {
+              "optional": true,
+              "type": {
+                "fields": {
+                  "details": {
+                    "optional": true,
+                    "type": "unknown"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "usage": {
+                    "optional": true,
+                    "type": "Usage"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "session_compact": {
+        "event": {
+          "fields": {
+            "compactionEntry": {
+              "type": "CompactionEntry<unknown>"
+            },
+            "fromExtension": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "\"manual\" | \"overflow\" | \"threshold\""
+            },
+            "type": {
+              "type": "\"session_compact\""
+            },
+            "willRetry": {
+              "type": "boolean"
+            }
+          }
+        },
+        "result": null
+      },
+      "session_compact_failed": {
+        "event": {
+          "fields": {
+            "aborted": {
+              "type": "boolean"
+            },
+            "errorMessage": {
+              "optional": true,
+              "type": "string"
+            },
+            "fromExtension": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "\"manual\" | \"overflow\" | \"threshold\""
+            },
+            "type": {
+              "type": "\"session_compact_failed\""
+            },
+            "willRetry": {
+              "type": "boolean"
+            }
+          }
+        },
+        "result": null
+      },
+      "session_info_changed": {
+        "event": {
+          "fields": {
+            "name": {
+              "type": "string | undefined"
+            },
+            "type": {
+              "type": "\"session_info_changed\""
+            }
+          }
+        },
+        "result": null
+      },
+      "session_shutdown": {
+        "event": {
+          "fields": {
+            "reason": {
+              "type": "\"fork\" | \"new\" | \"quit\" | \"reload\" | \"resume\""
+            },
+            "targetSessionFile": {
+              "optional": true,
+              "type": "string"
+            },
+            "type": {
+              "type": "\"session_shutdown\""
+            }
+          }
+        },
+        "result": null
+      },
+      "session_start": {
+        "event": {
+          "fields": {
+            "previousSessionFile": {
+              "optional": true,
+              "type": "string"
+            },
+            "reason": {
+              "type": "\"fork\" | \"new\" | \"reload\" | \"resume\" | \"startup\""
+            },
+            "type": {
+              "type": "\"session_start\""
+            }
+          }
+        },
+        "result": null
+      },
+      "session_tree": {
+        "event": {
+          "fields": {
+            "fromExtension": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "newLeafId": {
+              "type": "null | string"
+            },
+            "oldLeafId": {
+              "type": "null | string"
+            },
+            "summaryEntry": {
+              "optional": true,
+              "type": "BranchSummaryEntry<unknown>"
+            },
+            "type": {
+              "type": "\"session_tree\""
+            }
+          }
+        },
+        "result": null
+      },
+      "thinking_level_select": {
+        "event": {
+          "fields": {
+            "level": {
+              "type": "\"high\" | \"low\" | \"max\" | \"medium\" | \"minimal\" | \"off\" | \"xhigh\""
+            },
+            "previousLevel": {
+              "type": "\"high\" | \"low\" | \"max\" | \"medium\" | \"minimal\" | \"off\" | \"xhigh\""
+            },
+            "type": {
+              "type": "\"thinking_level_select\""
+            }
+          }
+        },
+        "result": null
+      },
+      "tool_call": {
+        "event": {
+          "anyOf": [
+            {
+              "fields": {
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "command": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "optional": true,
+                        "type": "number"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"bash\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "command": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "optional": true,
+                        "type": "number"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"powershell\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "content": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"write\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "context": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "glob": {
+                        "optional": true,
+                        "type": "string"
+                      },
+                      "ignoreCase": {
+                        "optional": true,
+                        "type": "boolean"
+                      },
+                      "limit": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "literal": {
+                        "optional": true,
+                        "type": "boolean"
+                      },
+                      "path": {
+                        "optional": true,
+                        "type": "string"
+                      },
+                      "pattern": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"grep\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "edits": {
+                        "type": "object[]"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"edit\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "limit": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "offset": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"read\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "limit": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "path": {
+                        "optional": true,
+                        "type": "string"
+                      },
+                      "pattern": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"find\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            },
+            {
+              "fields": {
+                "input": {
+                  "type": {
+                    "fields": {
+                      "limit": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "path": {
+                        "optional": true,
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"ls\""
+                },
+                "type": {
+                  "type": "\"tool_call\""
+                }
+              }
+            }
+          ]
+        },
+        "result": {
+          "fields": {
+            "block": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "reason": {
+              "optional": true,
+              "type": "string"
+            },
+            "terminate": {
+              "optional": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "tool_execution_end": {
+        "event": {
+          "fields": {
+            "durationMs": {
+              "optional": true,
+              "type": "number"
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "parentToolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "result": {
+              "type": "any"
+            },
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "type": {
+              "type": "\"tool_execution_end\""
+            }
+          }
+        },
+        "result": null
+      },
+      "tool_execution_start": {
+        "event": {
+          "fields": {
+            "args": {
+              "type": "any"
+            },
+            "parentToolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "type": {
+              "type": "\"tool_execution_start\""
+            }
+          }
+        },
+        "result": null
+      },
+      "tool_execution_update": {
+        "event": {
+          "fields": {
+            "args": {
+              "type": "any"
+            },
+            "parentToolCallId": {
+              "optional": true,
+              "type": "string"
+            },
+            "partialResult": {
+              "type": "any"
+            },
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "type": {
+              "type": "\"tool_execution_update\""
+            }
+          }
+        },
+        "result": null
+      },
+      "tool_result": {
+        "event": {
+          "anyOf": [
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "BashToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"bash\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "BashToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"powershell\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "EditToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"edit\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "FindToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"find\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "GrepToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"grep\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "LsToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"ls\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "ReadToolDetails | undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"read\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "undefined"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "\"write\""
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            },
+            {
+              "fields": {
+                "content": {
+                  "type": "(ImageContent | TextContent)[]"
+                },
+                "details": {
+                  "type": "unknown"
+                },
+                "input": {
+                  "type": "Record<string, unknown>"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "parentToolCallId": {
+                  "optional": true,
+                  "type": "string"
+                },
+                "structuredContent": {
+                  "optional": true,
+                  "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                },
+                "toolCallId": {
+                  "type": "string"
+                },
+                "toolName": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "\"tool_result\""
+                },
+                "usage": {
+                  "optional": true,
+                  "type": "Usage"
+                }
+              }
+            }
+          ]
+        },
+        "result": {
+          "fields": {
+            "content": {
+              "optional": true,
+              "type": "(ImageContent | TextContent)[]"
+            },
+            "details": {
+              "optional": true,
+              "type": "unknown"
+            },
+            "isError": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "structuredContent": {
+              "optional": true,
+              "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+            },
+            "usage": {
+              "optional": true,
+              "type": "Usage"
+            }
+          }
+        }
+      },
+      "turn_end": {
+        "event": {
+          "fields": {
+            "context": {
+              "type": "BoundaryContextPreview"
+            },
+            "continue": {
+              "type": "boolean"
+            },
+            "entries": {
+              "type": "(CompactionEntryDraft | ContextEditEntryDraft | CustomEntryDraft | CustomMessageEntryDraft)[]"
+            },
+            "message": {
+              "type": {
+                "anyOf": [
+                  "AssistantMessage",
+                  "BashExecutionMessage",
+                  "BranchSummaryMessage",
+                  "CompactionSummaryMessage",
+                  "CustomMessage<unknown>",
+                  "SystemMessage",
+                  "UserMessage",
+                  {
+                    "fields": {
+                      "content": {
+                        "type": "(ImageContent | TextContent)[]"
+                      },
+                      "details": {
+                        "optional": true,
+                        "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                      },
+                      "durationMs": {
+                        "optional": true,
+                        "type": "number"
+                      },
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "nestedCalls": {
+                        "optional": true,
+                        "type": "NestedToolCalls"
+                      },
+                      "role": {
+                        "type": "\"toolResult\""
+                      },
+                      "timestamp": {
+                        "type": "number"
+                      },
+                      "toolCallId": {
+                        "type": "string"
+                      },
+                      "toolName": {
+                        "type": "string"
+                      },
+                      "usage": {
+                        "optional": true,
+                        "type": "Usage"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "messageEntryId": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "\"aborted\" | \"completed\" | \"error\""
+            },
+            "toolResultEntryIds": {
+              "type": "string[]"
+            },
+            "toolResults": {
+              "type": {
+                "array": {
+                  "fields": {
+                    "content": {
+                      "type": "(ImageContent | TextContent)[]"
+                    },
+                    "details": {
+                      "optional": true,
+                      "type": "(JsonObject | ReadonlyArray<JsonValue> | boolean | null | number | string)[] | JsonObject | boolean | null | number | string"
+                    },
+                    "durationMs": {
+                      "optional": true,
+                      "type": "number"
+                    },
+                    "isError": {
+                      "type": "boolean"
+                    },
+                    "nestedCalls": {
+                      "optional": true,
+                      "type": "NestedToolCalls"
+                    },
+                    "role": {
+                      "type": "\"toolResult\""
+                    },
+                    "timestamp": {
+                      "type": "number"
+                    },
+                    "toolCallId": {
+                      "type": "string"
+                    },
+                    "toolName": {
+                      "type": "string"
+                    },
+                    "usage": {
+                      "optional": true,
+                      "type": "Usage"
+                    }
+                  }
+                }
+              }
+            },
+            "turnIndex": {
+              "type": "number"
+            },
+            "type": {
+              "type": "\"turn_end\""
+            }
+          }
+        },
+        "result": {
+          "fields": {
+            "continue": {
+              "optional": true,
+              "type": "boolean"
+            },
+            "entries": {
+              "optional": true,
+              "type": "(CompactionEntryDraft | ContextEditEntryDraft | CustomEntryDraft | CustomMessageEntryDraft)[]"
+            }
+          }
+        }
+      },
+      "turn_start": {
+        "event": {
+          "fields": {
+            "timestamp": {
+              "type": "number"
+            },
+            "turnIndex": {
+              "type": "number"
+            },
+            "type": {
+              "type": "\"turn_start\""
+            }
+          }
+        },
+        "result": null
+      },
+      "ui_prompt_end": {
+        "event": {
+          "fields": {
+            "kind": {
+              "type": "\"confirm\" | \"custom\" | \"editor\" | \"input\" | \"select\""
+            },
+            "reason": {
+              "type": "\"ui_prompt\""
+            },
+            "title": {
+              "optional": true,
+              "type": "string"
+            },
+            "type": {
+              "type": "\"ui_prompt_end\""
+            }
+          }
+        },
+        "result": null
+      },
+      "ui_prompt_start": {
+        "event": {
+          "fields": {
+            "kind": {
+              "type": "\"confirm\" | \"custom\" | \"editor\" | \"input\" | \"select\""
+            },
+            "reason": {
+              "type": "\"ui_prompt\""
+            },
+            "title": {
+              "optional": true,
+              "type": "string"
+            },
+            "type": {
+              "type": "\"ui_prompt_start\""
+            }
+          }
+        },
+        "result": null
+      },
+      "user_bash": {
+        "event": {
+          "fields": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "excludeFromContext": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "\"user_bash\""
+            }
+          }
+        },
+        "result": {
+          "anyOf": [
+            {
+              "fields": {
+                "operations": {
+                  "optional": true,
+                  "type": "undefined"
+                },
+                "result": {
+                  "type": "BashResult"
+                }
+              }
+            },
+            {
+              "fields": {
+                "operations": {
+                  "type": "BashOperations"
+                },
+                "result": {
+                  "optional": true,
+                  "type": "undefined"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "toolInputs": {
+      "BashToolInput": {
+        "fields": {
+          "command": {
+            "type": "string"
+          },
+          "timeout": {
+            "optional": true,
+            "type": "number"
+          }
+        }
+      },
+      "EditToolInput": {
+        "fields": {
+          "edits": {
+            "type": {
+              "array": {
+                "fields": {
+                  "newText": {
+                    "type": "string"
+                  },
+                  "oldText": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "FindToolInput": {
+        "fields": {
+          "limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "path": {
+            "optional": true,
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        }
+      },
+      "GrepToolInput": {
+        "fields": {
+          "context": {
+            "optional": true,
+            "type": "number"
+          },
+          "glob": {
+            "optional": true,
+            "type": "string"
+          },
+          "ignoreCase": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "literal": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "path": {
+            "optional": true,
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        }
+      },
+      "LsToolInput": {
+        "fields": {
+          "limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "path": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "PowerShellToolInput": {
+        "fields": {
+          "command": {
+            "type": "string"
+          },
+          "timeout": {
+            "optional": true,
+            "type": "number"
+          }
+        }
+      },
+      "ReadToolInput": {
+        "fields": {
+          "limit": {
+            "optional": true,
+            "type": "number"
+          },
+          "offset": {
+            "optional": true,
+            "type": "number"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "WriteToolInput": {
+        "fields": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tools": [
+      "bash",
+      "edit",
+      "find",
+      "grep",
+      "ls",
+      "powershell",
+      "read",
+      "write"
+    ]
+  },
+  "toolchain": {
+    "declarationPackages": {
+      "@anthropic-ai/sdk": "0.129.0",
+      "@earendil-works/pi-agent-core": "1.8.0",
+      "@earendil-works/pi-ai": "1.8.0",
+      "@earendil-works/pi-coding-agent": "1.8.0",
+      "@earendil-works/pi-schema": "1.8.0",
+      "@earendil-works/pi-telemetry": "1.8.0",
+      "@earendil-works/pi-tui": "1.8.0",
+      "@google/genai": "3.6.1",
+      "@types/node": "22.20.7",
+      "fetch-blob": "3.2.0",
+      "formdata-polyfill": "4.0.10",
+      "gaxios": "7.3.1",
+      "gcp-metadata": "8.1.2",
+      "google-auth-library": "10.9.1",
+      "google-logging-utils": "1.1.3",
+      "marked": "18.0.11",
+      "node-fetch": "3.3.2",
+      "openai": "7.59.0",
+      "typebox": "1.3.27",
+      "undici": "8.12.4",
+      "undici-types": "8.9.0"
+    },
+    "typescript": "6.0.3"
+  },
+  "version": "1.8.0"
+}

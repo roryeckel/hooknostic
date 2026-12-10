@@ -10,6 +10,9 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { opencodeV2Harness } from "@hooknostic/adapter-opencode";
 
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { withoutNames } from "../../../scripts/environment-names.mjs";
+
 const ROOT_VERSION = (
   JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
     version: string;
@@ -326,8 +329,7 @@ describe("simulated registry install", () => {
       // schemas import below confirms. `pnpm exec` puts the workspace's hoisted
       // store on NODE_PATH; keep it from the children, so no CommonJS lookup
       // can rescue a missing package either.
-      const env = { ...process.env };
-      delete env["NODE_PATH"];
+      const env = withoutNames(process.env, ["NODE_PATH"]);
       const installedAgentPlugin = await import(
         pathToFileURL(join(cliRoot, "node_modules/@hooknostic/agent-plugin/dist/index.js")).href
       );

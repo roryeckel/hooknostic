@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,28 +7,14 @@ import { expect, test } from "vitest";
 import { claudeHarness } from "../../packages/adapter-claude/src/harness.js";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA } from "../../packages/agent-plugin/src/types.js";
 import { runProcess } from "../../packages/cli/test/harness-playback.js";
+import { deleteNames } from "../../scripts/environment-names.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
 
 // Writes one record per start next to itself, then answers the MCP handshake
 // so `claude mcp list` reports the server connected.
-const RECORDER = `import { appendFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-const [label, ...argv] = process.argv.slice(2);
-appendFileSync(new URL("./records.jsonl", import.meta.url), JSON.stringify({
-  label, argv, cwd: process.cwd(),
-  env: Object.fromEntries(["CAPTURE_ENV", "PLUGIN_ROOT", "CLAUDE_PROJECT_DIR"].map((name) => [name, process.env[name] ?? null])),
-}) + "\\n");
-createInterface({ input: process.stdin }).on("line", (line) => {
-  let message; try { message = JSON.parse(line); } catch { return; }
-  if (message.id === undefined) return;
-  const result = message.method === "initialize"
-    ? { protocolVersion: message.params?.protocolVersion ?? "2025-06-18", capabilities: {}, serverInfo: { name: "hooknostic-stdio-probe", version: "1.0.0" } }
-    : message.method === "tools/list" ? { tools: [] } : {};
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
-});
-`;
+const RECORDER = readFileSync(new URL("./recorder.mjs", import.meta.url), "utf8");
 
 // Both the packaged server and the native controls carry these texts.
 const REFERENCES = ["set=${HOOKNOSTIC_CAPTURE_SET}", "default=${HOOKNOSTIC_CAPTURE_UNSET:-fallback}"];
@@ -92,7 +78,7 @@ async function listServers(root: string, servers: string[], recordFiles: string[
     DISABLE_TELEMETRY: "1",
     ...variables,
   };
-  for (const name of ["HOOKNOSTIC_CAPTURE_UNSET", "CLAUDE_PROJECT_DIR", "PLUGIN_ROOT", "PLUGIN_DATA"]) delete env[name];
+  deleteNames(env, ["HOOKNOSTIC_CAPTURE_UNSET", "CLAUDE_PROJECT_DIR", "PLUGIN_ROOT", "PLUGIN_DATA"]);
   const listed = await runProcess("claude", ["mcp", "list"], { cwd: root, env, timeoutMs: 120_000 });
   const version = await runProcess("claude", ["--version"], { cwd: root, env });
   expect(listed.code, listed.stdout + listed.stderr).toBe(0);

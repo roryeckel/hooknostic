@@ -2,13 +2,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { withoutNames } from "../../scripts/environment-names.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic project mcp "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
 mkdirSync(join(project, ".codex"), { recursive: true });
 mkdirSync(join(project, "nested"));
 mkdirSync(home);
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME/i.test(key)));
+const env = withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME/i]);
 env.CODEX_HOME = home;
 const run = (command, args, cwd = project) => {
   const result = spawnSync(command, args, { cwd, env, shell: process.platform === "win32", encoding: "utf8", timeout: 20000 });

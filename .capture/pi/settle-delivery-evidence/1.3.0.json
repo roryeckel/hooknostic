@@ -1,0 +1,326 @@
+{
+  "probe": "probe-continuation-cancel",
+  "version": "1.3.0",
+  "platform": "win32",
+  "date": "2026-12-09",
+  "cases": {
+    "late-settle": {
+      "mode": "late-settle",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only"
+      ],
+      "log": [
+        "+0 before_agent_start by=later extension messageType=user",
+        "+4 agent_start by=later extension",
+        "+67 message_end by=later extension stopReason=stop",
+        "+69 holding by=holding extension settle=1",
+        "+2069 released by=holding extension settle=1",
+        "+2070 agent_settled by=later extension aborted=false idle=true tip=assistant:stop:[{\"type\":\"text\",\"text\":\"REPLY_1\"}]",
+        "+2070 before_agent_start by=later extension messageType=user",
+        "+2075 agent_start by=later extension",
+        "+2080 message_end by=later extension stopReason=stop",
+        "+2085 agent_settled by=later extension aborted=false idle=true tip=assistant:stop:[{\"type\":\"text\",\"text\":\"REPLY_2\"}]"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop"
+      ]
+    },
+    "held-both": {
+      "mode": "held-both",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only"
+      ],
+      "log": [
+        "+0 before_agent_start by=later extension messageType=user",
+        "+2 agent_start by=later extension",
+        "+66 message_end by=later extension stopReason=stop",
+        "+68 holding by=holding extension settle=1",
+        "+2068 released by=holding extension settle=1",
+        "+2069 agent_settled by=later extension aborted=false idle=true tip=assistant:stop:[{\"type\":\"text\",\"text\":\"REPLY_1\"}]",
+        "+2069 before_agent_start by=later extension messageType=user",
+        "+2071 agent_start by=later extension",
+        "+2077 message_end by=later extension stopReason=stop",
+        "+2079 holding by=holding extension settle=2",
+        "+5080 released by=holding extension settle=2",
+        "+5082 agent_settled by=later extension aborted=false idle=true tip=assistant:stop:[{\"type\":\"text\",\"text\":\"REPLY_2\"}]"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop"
+      ]
+    },
+    "held-triggered": {
+      "mode": "held-triggered",
+      "secondPrompt": "none",
+      "requests": [
+        "prompt only",
+        "prompt only"
+      ],
+      "log": [
+        "+0 before_agent_start by=later extension messageType=user",
+        "+5 agent_start by=later extension",
+        "+79 message_end by=later extension stopReason=stop",
+        "+88 triggered by=triggering extension",
+        "+89 holding by=holding extension settle=1",
+        "+2089 released by=holding extension settle=1",
+        "+2091 agent_settled by=later extension aborted=false idle=true tip=assistant:stop:[{\"type\":\"text\",\"text\":\"REPLY_1\"}]",
+        "+2092 before_agent_start by=later extension messageType=custom",
+        "+2095 agent_start by=later extension",
+        "+2103 message_end by=later extension stopReason=stop",
+        "+2104 agent_settled by=later extension aborted=false idle=true tip=assistant:stop:[{\"type\":\"text\",\"text\":\"REPLY_2\"}]"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "assistant:stop"
+      ]
+    },
+    "none": {
+      "mode": "none",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only",
+        "carries continuation",
+        "carries continuation"
+      ],
+      "log": [
+        "+0 before_agent_start messageType=user ours=false",
+        "+5 agent_start continuing=false",
+        "+7 message_end role=system stopReason=null",
+        "+7 message_end role=user stopReason=null",
+        "+87 message_end role=assistant stopReason=stop",
+        "+89 agent_settled aborted=false",
+        "+89 holding",
+        "+2090 posted",
+        "+2090 before_agent_start messageType=user ours=false",
+        "+2095 agent_start continuing=false",
+        "+2096 message_end role=user stopReason=null",
+        "+2105 message_end role=assistant stopReason=stop",
+        "+2107 agent_settled aborted=false",
+        "+2108 before_agent_start messageType=custom ours=true",
+        "+2109 agent_start continuing=true",
+        "+2109 message_end role=custom stopReason=null",
+        "+2113 message_end role=assistant stopReason=stop",
+        "+2114 agent_settled aborted=false",
+        "+8116 before_agent_start messageType=user ours=false",
+        "+8118 agent_start continuing=false",
+        "+8118 message_end role=user stopReason=null",
+        "+8123 message_end role=assistant stopReason=stop",
+        "+8124 agent_settled aborted=false"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop",
+        "assistant:stop",
+        "user",
+        "assistant:stop"
+      ]
+    },
+    "none-fail": {
+      "mode": "none-fail",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only",
+        "carries continuation",
+        "carries continuation"
+      ],
+      "log": [
+        "+0 before_agent_start messageType=user ours=false",
+        "+4 agent_start continuing=false",
+        "+5 message_end role=system stopReason=null",
+        "+6 message_end role=user stopReason=null",
+        "+69 message_end role=assistant stopReason=stop",
+        "+75 agent_settled aborted=false",
+        "+75 holding",
+        "+2077 posted",
+        "+2078 before_agent_start messageType=user ours=false",
+        "+2080 agent_start continuing=false",
+        "+2081 message_end role=user stopReason=null",
+        "+2086 message_end role=assistant stopReason=error",
+        "+2088 agent_settled aborted=false",
+        "+2089 before_agent_start messageType=custom ours=true",
+        "+2090 agent_start continuing=true",
+        "+2090 message_end role=custom stopReason=null",
+        "+2095 message_end role=assistant stopReason=stop",
+        "+2096 agent_settled aborted=false",
+        "+8104 before_agent_start messageType=user ours=false",
+        "+8108 agent_start continuing=false",
+        "+8109 message_end role=user stopReason=null",
+        "+8117 message_end role=assistant stopReason=stop",
+        "+8118 agent_settled aborted=false"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:error",
+        "assistant:stop",
+        "user",
+        "assistant:stop"
+      ]
+    },
+    "throw": {
+      "mode": "throw",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only",
+        "carries continuation",
+        "carries continuation"
+      ],
+      "log": [
+        "+0 before_agent_start messageType=user ours=false",
+        "+2 agent_start continuing=false",
+        "+3 message_end role=system stopReason=null",
+        "+4 message_end role=user stopReason=null",
+        "+61 message_end role=assistant stopReason=stop",
+        "+63 agent_settled aborted=false",
+        "+63 holding",
+        "+2064 posted",
+        "+2065 before_agent_start messageType=user ours=false",
+        "+2067 agent_start continuing=false",
+        "+2068 message_end role=user stopReason=null",
+        "+2073 message_end role=assistant stopReason=stop",
+        "+2074 agent_settled aborted=false",
+        "+2074 before_agent_start messageType=custom ours=true",
+        "+2075 agent_start continuing=true",
+        "+2075 message_end role=custom stopReason=null",
+        "+2080 message_end role=assistant stopReason=stop",
+        "+2081 agent_settled aborted=false",
+        "+8085 before_agent_start messageType=user ours=false",
+        "+8086 agent_start continuing=false",
+        "+8086 message_end role=user stopReason=null",
+        "+8092 message_end role=assistant stopReason=stop",
+        "+8093 agent_settled aborted=false"
+      ],
+      "extensionErrors": [
+        "hkn revalidation refused the continuation"
+      ],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop",
+        "assistant:stop",
+        "user",
+        "assistant:stop"
+      ]
+    },
+    "abort-before": {
+      "mode": "abort-before",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only",
+        "carries continuation"
+      ],
+      "log": [
+        "+0 before_agent_start messageType=user ours=false",
+        "+2 agent_start continuing=false",
+        "+4 message_end role=system stopReason=null",
+        "+4 message_end role=user stopReason=null",
+        "+72 message_end role=assistant stopReason=stop",
+        "+75 agent_settled aborted=false",
+        "+76 holding",
+        "+2076 posted",
+        "+2078 before_agent_start messageType=user ours=false",
+        "+2081 agent_start continuing=false",
+        "+2081 message_end role=user stopReason=null",
+        "+2088 message_end role=assistant stopReason=stop",
+        "+2090 agent_settled aborted=false",
+        "+2091 before_agent_start messageType=custom ours=true",
+        "+2091 abort called where=before_agent_start",
+        "+2093 agent_start continuing=true",
+        "+2093 message_end role=custom stopReason=null",
+        "+2094 message_end role=assistant stopReason=error",
+        "+2095 agent_settled aborted=true",
+        "+8103 before_agent_start messageType=user ours=false",
+        "+8106 agent_start continuing=false",
+        "+8107 message_end role=user stopReason=null",
+        "+8114 message_end role=assistant stopReason=stop",
+        "+8115 agent_settled aborted=false"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop",
+        "assistant:error",
+        "user",
+        "assistant:stop"
+      ]
+    },
+    "abort-start": {
+      "mode": "abort-start",
+      "secondPrompt": "accepted",
+      "requests": [
+        "prompt only",
+        "prompt only",
+        "carries continuation"
+      ],
+      "log": [
+        "+0 before_agent_start messageType=user ours=false",
+        "+5 agent_start continuing=false",
+        "+6 message_end role=system stopReason=null",
+        "+7 message_end role=user stopReason=null",
+        "+64 message_end role=assistant stopReason=stop",
+        "+66 agent_settled aborted=false",
+        "+66 holding",
+        "+2066 posted",
+        "+2067 before_agent_start messageType=user ours=false",
+        "+2070 agent_start continuing=false",
+        "+2070 message_end role=user stopReason=null",
+        "+2077 message_end role=assistant stopReason=stop",
+        "+2079 agent_settled aborted=false",
+        "+2080 before_agent_start messageType=custom ours=true",
+        "+2082 agent_start continuing=true",
+        "+2082 abort called where=agent_start",
+        "+2083 message_end role=custom stopReason=null",
+        "+2084 message_end role=assistant stopReason=error",
+        "+2084 agent_settled aborted=true",
+        "+8091 before_agent_start messageType=user ours=false",
+        "+8094 agent_start continuing=false",
+        "+8094 message_end role=user stopReason=null",
+        "+8103 message_end role=assistant stopReason=stop",
+        "+8104 agent_settled aborted=false"
+      ],
+      "extensionErrors": [],
+      "messages": [
+        "system",
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop",
+        "assistant:error",
+        "user",
+        "assistant:stop"
+      ]
+    }
+  }
+}

@@ -31,6 +31,10 @@ object's prototype instead of adding an entry, and fails with HN501 in either re
   `project: { root: "." }`. Only one synchronized target per adapter is allowed.
 - Build ranges select the adapter behavior; installed versions do not change compilation.
   See [harness support](harness-support.md) and [OpenCode families](opencode-families.md).
+- A range that reaches outside an adapter's validated data fails with HN203. Claude Code
+  targets start at 2.1.139, because earlier builds never run the hooks Hooknostic
+  generates; see [Claude Code before 2.1.139](getting-started.md#claude-code-before-21139)
+  for what to change.
 
 ## Compatibility and component policies
 
@@ -77,6 +81,15 @@ unsupported components fatal. HN205 becomes informational for the accepted
 omission; reports retain `unsupported` support and skipped counts. The same rule
 applies to project delivery. Adapter IDs qualify acceptance even when a target
 uses another name. `inspect` lists the available omission IDs and their evidence.
+
+The MCP specification itself is moving away from that transport. It has
+discouraged HTTP+SSE since protocol version 2025-03-26, and revision
+2026-07-28 classifies it as Deprecated: eligible for removal after a
+deprecation window, and not to be adopted by new implementations
+([SEP-2596](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2596)).
+A server that also serves Streamable HTTP avoids the omission. This changes
+no support level: each harness's SSE cell still records only what that
+harness was observed to do.
 Portable source files may still be copied into a package; native MCP registration
 is omitted. Acceptance never changes required hook capabilities or invalid-input policy.
 For strict translation, set `compatibility.minimum: "exact"` and

@@ -205,7 +205,7 @@ limits: `.capture/opencode-v2-audit`.
 | Case | Provenance | Observation |
 | --- | --- | --- |
 | subagent-background/inbox-background-result.json | captured | 2.4.0, Windows, `drive.mjs subagent`: the parent's `session.inbox.enqueued` item carrying the background child's result, now wrapped as `<background-result kind="subagent" ...>`. Same `metadata.source: subagent` and `childID` as the 2.3.0 item. Promoted with `promote-audits.mjs background-result` |
-| remote/observations-server-discover.json | captured + constructed scenario label | 2.4.0, Windows, `drive.mjs remote`: a `server/discover` POST precedes `initialize` on each remote server; the legacy SSE endpoint gets two 405 POSTs and no GET. The peer's replies are constructed (`remote-mcp.mjs`). Promoted with `promote-remote.mjs --as` |
+| remote/observations-server-discover.json | captured + constructed scenario label | 2.4.0, Windows, `drive.mjs remote`: a `server/discover` POST precedes `initialize` on each remote server; the legacy SSE endpoint gets two 405 POSTs and no GET. The peer's replies are constructed (`remote-mcp.mjs`); it answered discovery with an empty result then, and now answers the plain 400 the Streamable HTTP binding requires for the probe's unsupported `MCP-Protocol-Version`; 2.4.6 fell back to `initialize` after a 200 and after the 400 alike (`.capture/opencode-v2/README.md`, "MCP 2026-07-28 discovery (2.4.6)"). Promoted with `promote-remote.mjs --as` |
 | context-watch-linux, tool-before-watch-linux, tool-after-watch-linux | captured | 2.4.1, Linux, harness-watch run 45213265898, artifact `drift-verdict-opencode-v2`, `captured-opencode-v2/events.jsonl` (SHA-256 `e5a9ce66503cde97dc25cdabf294eb7b06b9bef6faf6035af26e3052a543d93d`): the first snapshot of each new context, shell `execute.before` and shell `execute.after` shape. Promoted with `promote-audits.mjs watch-variants` |
 
 The 2.4.0 drives used a native scratch install on 2026-11-23, isolated state
@@ -322,3 +322,14 @@ so only the context variant was promoted. The container paths contain no
 capturing account. As elsewhere in this directory, the canonical
 `harness.version` is the adapter's reference build. Procedure and limits:
 `.capture/opencode-v2`, "2.4.6 harness-watch drift".
+
+## 2.5.0
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| remote/observations-sse-retry.json | captured + constructed scenario labels | 2.5.0, Windows, `drive.mjs remote` and `drive.mjs remote-legacy`. Under default protocol selection, the legacy SSE endpoint gets two connection attempts, each a `server/discover` POST then an `initialize` POST, every one answered 405, and no GET. With `protocol: "legacy"` it gets one `initialize` POST and no GET, as before. The peer's replies are constructed (`remote-mcp.mjs`). Promoted with `promote-remote.mjs --as` |
+
+The drives used a native scratch install on 2026-12-09, isolated state and the
+loopback model; model replies and tool arguments were scripted. The Windows
+files are redacted as above. Procedure and limits: `.capture/opencode-v2`,
+"2.5.0".

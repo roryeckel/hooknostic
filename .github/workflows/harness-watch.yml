@@ -19,6 +19,17 @@ name: Harness watch
 #              (3) file a deduped issue with GITHUB_TOKEN — the PAT
 #              deliberately has no Issues scope.
 #   report-failure — GITHUB_TOKEN only: deduped issue on playback failure.
+#   surface-detect — free, secret-free: npm `latest` vs each lane's COMMITTED
+#              surface snapshot (not the playback baseline), so a version
+#              stays eligible until a human refreshes the snapshot.
+#   surface  — free, ZERO secrets, read-only: extracts that build's
+#              hook/plugin surface from its published npm artifacts (types,
+#              schemas; nothing is run; every archive bounded) and diffs it
+#              against .capture/harness-surface/. A lead for a capture, never
+#              a gate: no playback job needs it, so it cannot hold a record PR.
+#   report-surface — GITHUB_TOKEN (issues) only: one issue per lane, commented
+#              when its findings' fingerprint changes; a lane-level incident
+#              for an extraction that keeps failing, closed on recovery.
 #   drift        — capture-compare: drives a real harness session against the
 #                  loopback model (playback transport, free, no secrets) or the
 #                  owner's LLM via a LiteLLM sidecar (llm transport, paid,
@@ -568,12 +579,224 @@ jobs:
           EOF
           )"
 
+  surface-detect:
+    # Fork no-op, as detect. Independent of detect: a lane is checked while
+    # npm's latest is newer than its committed surface snapshot, whatever the
+    # playback baseline says, so a failed surface check is retried next run.
+    if: github.repository == 'roryeckel/hooknostic'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Plan surface checks against the committed snapshots
+        id: plan
+        shell: bash
+        env:
+          HARNESS: ${{ inputs.harness }}
+          PINNED: ${{ inputs.version }}
+        run: |
+          ARGS=(--matrix)
+          if [ -n "$HARNESS" ]; then ARGS+=("$HARNESS"); fi
+          if [ -n "$PINNED" ]; then ARGS+=(--version "$PINNED"); fi
+          # The plan holds only known lane ids and checked versions, on one line.
+          PLAN="$(node scripts/harness-surface.mjs "${ARGS[@]}")"
+          COUNT="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).include.length))' "$PLAN")"
+          echo "$PLAN"
+          {
+            echo "matrix=$PLAN"
+            echo "count=$COUNT"
+          } >> "$GITHUB_OUTPUT"
+
+  surface:
+    needs: surface-detect
+    # An advisory lead, never a gate: no playback, record or merge job needs
+    # this one, so a changed surface or a failed extraction holds nothing.
+    if: needs.surface-detect.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Fetches third-party packages and reads their declaration files, schemas
+    # and bytes without running them; posts nothing (report-surface writes).
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.surface-detect.outputs.matrix).include }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Downloaded third-party packages must never sit beside a token.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+          cache: pnpm
+
+      - name: Install repository dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Extract and compare the hook surface
+        id: extract
+        shell: bash
+        env:
+          LANE: ${{ matrix.harness }}
+          VERSION: ${{ matrix.latest }}
+        run: |
+          # Checked before they name a file or reach a command line.
+          if [[ ! "$LANE" =~ ^[a-z0-9-]+$ ]] || [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "invalid matrix entry"
+            exit 1
+          fi
+          # The extractor retries its own fetches; a second whole attempt a
+          # minute later rides out a longer outage. 0, 4 and 2 are final.
+          for ATTEMPT in 1 2; do
+            # A verdict left by an earlier attempt must not outlive it.
+            rm -f "surface-verdict-$LANE.json"
+            set +e
+            node scripts/harness-surface.mjs "$LANE" --version "$VERSION" \
+              --out "surface-$LANE.json" \
+              --compare ".capture/harness-surface/$LANE.json" \
+              --diff-out "surface-diff-$LANE.md" \
+              --entries-out "surface-entries-$LANE.json" \
+              --verdict-out "surface-verdict-$LANE.json" \
+              >> "surface-log-$LANE.txt" 2>&1
+            CODE=$?
+            set -e
+            if [ "$CODE" = "0" ] || [ "$CODE" = "4" ] || [ "$CODE" = "2" ] || [ "$ATTEMPT" = "2" ]; then break; fi
+            sleep 60
+          done
+          # Exit contract (scripts/harness-surface.mjs): 0 unchanged, 4 changed,
+          # 6 extraction failure, each with the extractor's own verdict file
+          # (fingerprint included). Any other exit, or no verdict file, means
+          # the extractor did not finish: this step writes the failure verdict.
+          # None fails this job: the verdict artifact carries it to report-surface.
+          if { [ "$CODE" != "0" ] && [ "$CODE" != "4" ] && [ "$CODE" != "6" ]; } || [ ! -f "surface-verdict-$LANE.json" ]; then
+            printf '{"harness":"%s","latest":"%s","exitCode":"%s","verdict":"extraction-failure"}\n' \
+              "$LANE" "$VERSION" "$CODE" > "surface-verdict-$LANE.json"
+          fi
+          # The log and the verdict hold package-derived text: print them with
+          # workflow commands turned off, under a token nothing in them can know.
+          STOP="$(openssl rand -hex 16)"
+          echo "::stop-commands::$STOP"
+          cat "surface-log-$LANE.txt"
+          cat "surface-verdict-$LANE.json"
+          echo "::$STOP::"
+
+      - name: Publish the surface verdict
+        if: always()
+        shell: bash
+        env:
+          LANE: ${{ matrix.harness }}
+        run: |
+          [[ "$LANE" =~ ^[a-z0-9-]+$ ]] || exit 0
+          VERDICT_FILE="surface-verdict-$LANE.json"
+          DIFF_FILE="surface-diff-$LANE.md"
+          {
+            echo "### Hook surface: $LANE"
+            echo
+            # The verdict file carries package-derived text, so it is not
+            # copied into this Markdown; the diff renders such text only
+            # inside code spans (harness-surface-render.mjs).
+            if [ ! -f "$VERDICT_FILE" ]; then echo "No verdict was written: the extraction did not finish."; fi
+            if [ -f "$DIFF_FILE" ]; then cat "$DIFF_FILE"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the surface, diff, entries, verdict, and log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surface-${{ matrix.harness }}
+          path: |
+            surface-verdict-${{ matrix.harness }}.json
+            surface-${{ matrix.harness }}.json
+            surface-diff-${{ matrix.harness }}.md
+            surface-entries-${{ matrix.harness }}.json
+            surface-log-${{ matrix.harness }}.txt
+          retention-days: 7
+
+  report-surface:
+    needs: [surface-detect, surface]
+    # !cancelled(): a failed or timed-out surface leg is still reported (as a
+    # missing verdict); a cancelled run is not.
+    if: ${{ !cancelled() && needs.surface-detect.result == 'success' && needs.surface-detect.outputs.count != '0' && inputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # contents: read checks out this run's own reporter; issues: write is its
+      # only write. The job token reaches the reporting step alone.
+      contents: read
+      issues: write
+    # One leg per lane: each reads only its own artifact, from its own
+    # directory, and a malformed or missing one affects that lane alone.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.surface-detect.outputs.matrix).include }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+
+      - name: Download this lane's surface artifact
+        id: artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          # The exact name as a pattern matches this lane's artifact or none.
+          # download-artifact extracts a single match directly into `path`
+          # (v8.0.2 src/download-artifact.ts, `artifacts.length === 1`), so
+          # the files always land in surface-evidence/surface-<lane>/; no
+          # match is a successful download of nothing: a missing verdict.
+          pattern: surface-${{ matrix.harness }}
+          path: surface-evidence/surface-${{ matrix.harness }}
+
+      - name: Report the surface verdict
+        # scripts/report-harness-surface.mjs checks every artifact value, keeps
+        # one issue per lane (commented when the findings' fingerprint
+        # changes), and opens or closes the lane's extraction incident.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LANE: ${{ matrix.harness }}
+          VERSION: ${{ matrix.latest }}
+          DOWNLOAD_OUTCOME: ${{ steps.artifacts.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/report-harness-surface.mjs surface-evidence
+
   drift:
     needs: [detect, verify]
-    # Capture-compare on a real harness session. Gate (issue #1 §7): playback
-    # failure, a non-patch jump, or an explicit force_llm dispatch. Runs after
-    # a failed verify leg too — capture-compare is exactly the diagnostic a
-    # playback failure calls for.
+    # Capture-compare on a real harness session. Gate: every lane whose
+    # playback step ran, patch jumps included, and any rehearsal or force_llm
+    # dispatch; the playback transport (free, loopback) unless force_llm. Runs
+    # after a failed verify leg too — capture-compare is exactly the diagnostic
+    # a playback failure calls for. A non-clean verdict holds the record PR
+    # (scripts/merge-harness-watch.mjs) and publish-verdict reports it.
     if: ${{ always() && needs.detect.result == 'success' && needs.detect.outputs.count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -598,21 +821,27 @@ jobs:
         id: gate
         shell: bash
         run: |
-          # No outcome artifact → verify leg never completed; drift would be
-          # noise. Explicit rehearsals and force_llm always run the lane.
+          # Explicit rehearsals and force_llm always run the lane. Otherwise
+          # every lane whose playback step ran, passed or failed, runs it,
+          # whatever the jump: a patch build can change a native payload too
+          # (Copilot added tool call ids in 1.0.106), and only drift compares
+          # payloads. verify uploads an outcome for every leg, so its
+          # presence says nothing: an install or prepare failure never started
+          # playback (stepOutcome skipped or empty), and drift there would
+          # compare nothing the build did. No artifact at all is the same.
           # A failed digest check can leave extracted files behind.
-          OUTCOME=none
+          STEP=none
           if [ "${{ steps.artifact.outcome }}" = "success" ] && [ -f "watch-outcome-${{ matrix.harness }}.json" ]; then
-            OUTCOME="$(jq -r .outcome watch-outcome-${{ matrix.harness }}.json)"
+            STEP="$(jq -r .stepOutcome watch-outcome-${{ matrix.harness }}.json)"
           fi
           RUN=false
           if [ "${{ inputs.force_llm }}" = "true" ] || [ "${{ inputs.dry_run }}" = "true" ]; then
             RUN=true
-          elif [ "$OUTCOME" != "none" ]; then
-            if [ "$OUTCOME" != "pass" ] || [ "${{ matrix.jump }}" != "patch" ]; then RUN=true; fi
+          elif [ "$STEP" = "success" ] || [ "$STEP" = "failure" ]; then
+            RUN=true
           fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
-          echo "drift gate: run=$RUN (outcome=$OUTCOME, jump=${{ matrix.jump }}, force_llm=${{ inputs.force_llm }})"
+          echo "drift gate: run=$RUN (playback step=$STEP, force_llm=${{ inputs.force_llm }})"
 
       - uses: actions/checkout@v7
         if: steps.gate.outputs.run == 'true'
@@ -899,12 +1128,39 @@ jobs:
         shell: bash
         run: |
           if [ "${{ steps.verdict.outcome }}" != "success" ] || [ ! -f "drift-verdict-${{ matrix.harness }}.json" ]; then
-            # The drift leg gated itself off (patch jump + pass + no force_llm)
-            # or never ran; nothing to publish for this harness.
+            # No verdict to publish. The drift leg gated itself off (playback
+            # never ran), or it ran and left no artifact: a timeout, a
+            # cancellation or an upload failure. The merge coordinator holds
+            # the record PR without one. After this run's matching passing
+            # playback that hold is the only consequence, so name it.
             echo "publish=false" >> "$GITHUB_OUTPUT"
+            OUTCOME_FILE="watch-outcome-${{ matrix.harness }}.json"
+            if [ "${{ steps.outcome.outcome }}" = "success" ] && [ -f "$OUTCOME_FILE" ] \
+              && jq -e --arg h "${{ matrix.harness }}" --arg v "${{ matrix.latest }}" \
+                '.harness == $h and .latest == $v and .outcome == "pass"' "$OUTCOME_FILE" > /dev/null; then
+              echo "missing=true" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
             echo "verdict=$(jq -r .verdict drift-verdict-${{ matrix.harness }}.json)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report a missing drift verdict after a matching passing playback
+        if: steps.resolve.outputs.missing == 'true'
+        shell: bash
+        run: |
+          # The coordinator holds the record PR without a clean verdict, and
+          # with automerge off nothing else would say why.
+          LINK="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          {
+            echo "### Harness drift verdict: ${{ matrix.harness }} ${{ matrix.latest }}"
+            echo
+            echo "**missing drift verdict**: playback passed, but the drift leg left no \`drift-verdict-${{ matrix.harness }}\` artifact (a timeout, a cancellation or an upload failure). The record PR stays held until a run supplies a matching clean verdict."
+          } >> "$GITHUB_STEP_SUMMARY"
+          EXPECTED_PR_TITLE="harness-watch: ${{ matrix.harness }} ${{ matrix.latest }} playback validation"
+          PR="$(gh pr view "harness-watch/${{ matrix.harness }}" --json url,title,state 2>/dev/null || true)"
+          if [ -n "$PR" ] && jq -e --arg t "$EXPECTED_PR_TITLE" '.state == "OPEN" and .title == $t' <<< "$PR" > /dev/null; then
+            gh pr comment "$(jq -r .url <<< "$PR")" --body "Drift verdict for \`${{ matrix.harness }} ${{ matrix.latest }}\`: **missing drift verdict**. Playback passed, but the drift leg left no \`drift-verdict-${{ matrix.harness }}\` artifact (a timeout, a cancellation or an upload failure), so this PR stays held until a run supplies a matching clean verdict: $LINK"
           fi
 
       - name: Ensure harness-watch label exists
@@ -1003,9 +1259,10 @@ jobs:
         # issue must not linger as a stale signal.
         shell: bash
         run: |
-          # Reconcile independently of a drift verdict: the normal patch-pass
-          # path deliberately gates drift off, but still must close a stale
-          # failure issue once its verification and PR both succeed.
+          # Reconcile independently of a drift verdict: a passing run closes a
+          # stale failure issue once its verification and PR both succeed,
+          # even when its drift verdict is missing or not clean. That holds
+          # the PR, which is the coordinator's concern, not the failure issue's.
           OUTCOME_FILE="watch-outcome-${{ matrix.harness }}.json"
           if [ "${{ steps.outcome.outcome }}" != "success" ] || [ ! -f "$OUTCOME_FILE" ] || ! jq -e '.outcome == "pass"' "$OUTCOME_FILE" > /dev/null; then
             exit 0
@@ -1042,7 +1299,6 @@ jobs:
       WATCH_JOB_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       WATCH_MATRIX: ${{ needs.detect.outputs.matrix }}
-      WATCH_FORCE_DRIFT: ${{ inputs.force_llm }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1061,8 +1317,9 @@ jobs:
           path: watch-evidence
           merge-multiple: true
       - uses: actions/download-artifact@v8
-        # Patch-only batches have no drift artifacts. Missing applicable evidence
-        # is still a hold, enforced independently for each lane by the coordinator.
+        # A batch whose drift legs all left no verdict has no drift artifacts to
+        # download. Every lane needs one, so each such lane is still a hold,
+        # enforced independently for each lane by the coordinator.
         continue-on-error: true
         with:
           pattern: drift-verdict-*

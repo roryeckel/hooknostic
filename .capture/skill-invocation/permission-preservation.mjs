@@ -5,6 +5,8 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { runProcess, startModelPlayback, prepareOpenCodePluginDependency, openCodePlaybackConfigHome } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -50,7 +52,7 @@ for (const input of inputs) {
     const env = { ...withoutCredentials(), HOME: root, USERPROFILE: root, PWD: project,
       XDG_CONFIG_HOME: openCodePlaybackConfigHome(project), XDG_DATA_HOME: join(root, "data"),
       XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
-    for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_BINARY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"]) delete env[key];
+    deleteNames(env, ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_BINARY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"]);
     const git = await runProcess("git", ["init"], { cwd: project, env, timeoutMs: 30000 });
     if (git.code !== 0) throw new Error("Could not initialize isolated project");
     await prepareOpenCodePluginDependency(project, version);

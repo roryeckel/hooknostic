@@ -48,6 +48,33 @@ export const CODEX_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
   "model.request.before": undefined,
 };
 
+/**
+ * Native events that get `onFailure: "block"` when `runtime.onHookError` is
+ * `"block"`: codex-cli then treats a hook process that cannot start, exits
+ * non-zero, times out, or prints invalid JSON as the event's block, which is
+ * what the dispatcher does for a failing handler. They are exactly the events
+ * whose `<event>.block` capability this target rates (a test holds the two
+ * together). Live-probed on 0.173.0 and 0.175.0 (.capture/hook-on-failure):
+ * PreToolUse blocks the call, UserPromptSubmit the prompt, and
+ * PermissionRequest rejects (observed on 0.175.0; 0.173.0's own tests list it).
+ *
+ * Never elsewhere, and three of these are hazards rather than gaps:
+ * - SessionEnd: codex-cli refuses `block` there and drops the handler with a
+ *   warning, so emitting it would lose the session.end hook entirely.
+ * - Stop: a failing Stop hook under `block` keeps the turn going, and one that
+ *   always fails looped without end (373 model requests in 120 s on 0.175.0).
+ * - SessionStart: a failure under `block` ends the turn before any request.
+ * PostToolUse would withhold a result the tool already produced, which
+ * onHookError never claimed. Builds before 0.173.0 ignore the key and still
+ * run the entry, with the rest of the file applied (0.148.0 and 0.172.0), so it
+ * is emitted whatever the target range.
+ */
+export const CODEX_ON_FAILURE_BLOCK_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "UserPromptSubmit",
+  "PermissionRequest",
+]);
+
 const RUNTIME_PATH = ".codex/hooknostic/hooknostic.mjs";
 
 /** Plugin-root-relative paths the native `.codex-plugin/plugin.json` points at. */
@@ -156,6 +183,9 @@ export function generateCodexArtifacts(
                   type: "command",
                   command,
                   timeout: codexNativeTimeout(nativeEvent, reaching, options.runtime),
+                  ...(options.runtime.onHookError === "block" && CODEX_ON_FAILURE_BLOCK_EVENTS.has(nativeEvent)
+                    ? { onFailure: "block" }
+                    : {}),
                 },
               ],
             },

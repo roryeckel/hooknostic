@@ -3,7 +3,7 @@ import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
-import { DEFAULT_RUNTIME, hookAppliesToTarget } from "@hooknostic/sdk";
+import { copyJsonValue, DEFAULT_RUNTIME, hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { planOpenCodeApplication } from "./apply.js";
 import { POST_TIMEOUT_MS, withTimeout } from "./bounded-post.js";
@@ -256,6 +256,10 @@ export function createHooknosticHooks(
         () => output["args"],
         application.mutations.args,
         () => (event as { tool?: { input?: unknown } }).tool?.input,
+        // A deep copy that keeps every value as the hook wrote it (-0, null
+        // prototypes): dispatch's copy is frozen all the way down, and OpenCode
+        // may write into the live JavaScript arguments it runs.
+        (value) => copyJsonValue(value, { freeze: false }),
       );
     }
     if (application.mutations?.output !== undefined) {

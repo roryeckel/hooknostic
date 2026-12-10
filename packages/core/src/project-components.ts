@@ -160,5 +160,7 @@ export async function projectMcpLauncher(
     ],
     entries: [],
     guidance: [],
+    // The same list the document above carries, for core's HN105.
+    launcherServers: servers,
   };
 }

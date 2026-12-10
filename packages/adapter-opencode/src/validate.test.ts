@@ -4,26 +4,6 @@ import { block, replaceInput } from "@hooknostic/sdk";
 
 import { isPlainRecord, validateOpenCodeEffect, validateOpenCodeRewrite } from "./validate.js";
 
-// Each with an internal slot (a brand), here behind Object.prototype, so a
-// prototype check alone takes it for a plain record.
-const posing = (make: () => object): object =>
-  Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo rewritten" });
-const branded: (readonly [string, () => object])[] = [
-  ["a typed array", () => new Uint8Array(2)],
-  ["a DataView", () => new DataView(new ArrayBuffer(1))],
-  ["an ArrayBuffer", () => new ArrayBuffer(1)],
-  ["a Date", () => new Date(0)],
-  ["a RegExp", () => /rewritten/],
-  ["a Map", () => new Map()],
-  ["a Set", () => new Set()],
-  ["an Error", () => new Error("rewritten")],
-  ["a Boolean wrapper", () => Object(false) as object],
-  ["a Number wrapper", () => Object(1) as object],
-  ["a String wrapper", () => Object("ab") as object],
-  ["a BigInt wrapper", () => Object(1n) as object],
-  ...(typeof Blob === "function" ? [["a Blob", () => new Blob(["x"])] as const] : []),
-];
-
 describe("isPlainRecord", () => {
   it("accepts a record of the plain prototype or none", () => {
     expect(isPlainRecord({ command: "echo original" })).toBe(true);
@@ -42,19 +22,27 @@ describe("isPlainRecord", () => {
 });
 
 describe("validateOpenCodeEffect", () => {
-  // Any value a hook returns, of any type or shape, is refused unless it is
-  // and copies as a plain record: the copy is what gets written.
-  it.each(branded)("refuses %s returned behind Object.prototype", (_name, make) => {
-    expect(validateOpenCodeEffect(replaceInput(posing(make)))).toBe(
+  // Dispatch hands this its frozen copy of the hook's value, never the value
+  // itself: the shared JSON walk has refused anything that is not a JSON
+  // value, an object with an internal slot behind Object.prototype included
+  // (json.test.ts, and through both shims in shim.test.ts and
+  // v2/adapter.test.ts). What is left to refuse is a JSON value that is not a
+  // record.
+  it.each([
+    ["null", null],
+    ["a string", "echo rewritten"],
+    ["a number", 7],
+    ["an array", ["echo rewritten"]],
+  ] as const)("refuses %s", (_name, value) => {
+    expect(validateOpenCodeEffect(replaceInput(value))).toBe(
       "OpenCode cannot apply a replacement that is not a plain object",
     );
   });
 
-  it("refuses what cannot be copied, and accepts a plain record", () => {
-    expect(validateOpenCodeEffect(replaceInput({ run: () => undefined }))).toBe(
-      "OpenCode cannot apply a replacement that is not a plain object",
-    );
+  it("accepts a plain record, of the plain prototype or none", () => {
     expect(validateOpenCodeEffect(replaceInput({ command: "echo rewritten" }))).toBeUndefined();
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { command: "echo rewritten" });
+    expect(validateOpenCodeEffect(replaceInput(bare))).toBeUndefined();
   });
 });
 

@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
@@ -33,7 +35,8 @@ async function runCaptureProcess(phase, command, args, options) {
 const modelId = process.env.HKN_MODEL_ID ?? "hooknostic-playback";
 const project = join(root, "project");
 diagnostics.start("prepare-project");
-const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp() : undefined;
+// HKN_REMOTE_MCP_ERA=modern makes the remote peer a 2026-07-28 server (remote-mcp.mjs).
+const remote = effect.endsWith("-oauth") ? await (await import("./oauth-mcp.mjs")).startOAuthMcp() : effect.includes("remote") ? await (await import("./remote-mcp.mjs")).startRemoteMcp({ era: process.env.HKN_REMOTE_MCP_ERA ?? "legacy" }) : undefined;
 const remoteServers = remote ? Object.fromEntries(["http"].map(type => [type, {
   type: type === "http" ? "streamable-http" : "sse",
   url: remote.url + "/" + ((effect === "project-remote" || effect === "project-oauth") ? "${HKN_REMOTE_PATH:-http}" : type),
@@ -316,9 +319,8 @@ if (registry) {
   env.npm_config_userconfig = join(root, ".npmrc");
   env.npm_config_cache = join(root, "npm-cache");
 }
-for (const name of Object.keys(env)) {
-  if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/.test(name) && name !== "HKN_PLAYBACK_KEY") delete env[name];
-}
+// Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
+deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
 // The drive's own settings, after the strip that removes the host's: no model
 // catalog fetch and no update check (.capture/network-egress). Every harness
 // process below inherits this env: `run` here, `serve --stdio` in lifecycle.mjs

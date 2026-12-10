@@ -259,102 +259,366 @@ var init_hook = __esm({
   }
 });
 
+// ../../packages/sdk/dist/slots.js
+import * as util from "node:util";
+function engineClassCheck(runtime) {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe2 = jsc?.jscDescribe;
+    if (typeof describe2 !== "function" || typeof Blob !== "function")
+      return void 0;
+    const strictClassOf = (value) => {
+      const line = call.call(describe2, jsc, value);
+      if (typeof line !== "string")
+        return void 0;
+      return call.call(regExpExec, JSC_CLASS, line)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS)
+      if (strictClassOf(make()) !== expected)
+        return void 0;
+    const special = [
+      () => Object(1n),
+      () => Object(/* @__PURE__ */ Symbol("slot")),
+      () => new Blob(["x"])
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === void 0 || refusedName[name] !== true)
+          return void 0;
+      }
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== void 0 && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function slotChecksFor(runtime) {
+  const { isView } = runtime;
+  const checks = [(value) => isView(value)];
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function")
+        checks.push(predicate);
+    }
+  } catch {
+  }
+  const engine = engineClassCheck(runtime);
+  if (engine !== void 0)
+    checks.push(engine);
+  return checks;
+}
+function loadJsc() {
+  try {
+    const host = globalThis;
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function")
+      return void 0;
+    return call.call(getBuiltinModule, host.process, "bun:jsc");
+  } catch {
+    return void 0;
+  }
+}
+var UTIL_SLOT_PREDICATES, REFUSED_ENGINE_CLASSES_BY_BUN, ORDINARY_ENGINE_CLASS_NAMES, REFUSED_ENGINE_CLASSES, refusedName, regExpExec, call, JSC_CLASS, ORDINARY_CONTROLS, RUNTIME_SLOT_CHECKS;
+var init_slots = __esm({
+  "../../packages/sdk/dist/slots.js"() {
+    "use strict";
+    UTIL_SLOT_PREDICATES = [
+      "isAnyArrayBuffer",
+      "isBoxedPrimitive",
+      "isDate",
+      "isRegExp",
+      "isMap",
+      "isSet",
+      "isWeakMap",
+      "isWeakSet",
+      "isMapIterator",
+      "isSetIterator",
+      "isGeneratorObject",
+      "isPromise",
+      "isNativeError",
+      "isModuleNamespaceObject"
+    ];
+    REFUSED_ENGINE_CLASSES_BY_BUN = Object.freeze({
+      "1.3.14": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "BigInt",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "Symbol",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ]),
+      "1.4.2": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ]),
+      "1.4.4": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ])
+    });
+    ORDINARY_ENGINE_CLASS_NAMES = Object.freeze(["Object", "ProxyObject", "Array"]);
+    REFUSED_ENGINE_CLASSES = Object.freeze([...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort());
+    refusedName = /* @__PURE__ */ Object.create(null);
+    for (const name of REFUSED_ENGINE_CLASSES)
+      refusedName[name] = true;
+    regExpExec = RegExp.prototype.exec;
+    ({ call } = Function.prototype);
+    JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+    ORDINARY_CONTROLS = [
+      [() => ({ command: "x" }), "Object"],
+      [() => Object.assign(/* @__PURE__ */ Object.create(null), { command: "x" }), "Object"],
+      [() => JSON.parse('{"command":"x"}'), "Object"],
+      [() => Object.freeze({ command: "x" }), "Object"],
+      [() => new Proxy({}, {}), "ProxyObject"]
+    ];
+    RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
+      isView: ArrayBuffer.isView,
+      types: util.types,
+      jsc: loadJsc(),
+      Blob: globalThis.Blob
+    }));
+  }
+});
+
 // ../../packages/sdk/dist/json.js
-function isPlainObject(value) {
-  const prototype = Object.getPrototypeOf(value);
+function hasSlot(current, checks) {
+  for (let index = 0; index < checks.length; index += 1)
+    if (checks[index](current))
+      return true;
+  return false;
+}
+function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
-function hasToJson(value) {
-  let prototype = value;
-  while (prototype !== null) {
-    if (Object.getOwnPropertyDescriptor(prototype, "toJSON") !== void 0)
+function inheritsToJson(prototype, origin) {
+  const seen = /* @__PURE__ */ new Set([origin]);
+  for (let link = prototype; link !== null; link = Object.getPrototypeOf(link)) {
+    if (seen.has(link))
       return true;
-    prototype = Object.getPrototypeOf(prototype);
+    seen.add(link);
+    if (Object.getOwnPropertyDescriptor(link, "toJSON") !== void 0)
+      return true;
   }
   return false;
 }
-function dataProperty(value, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function hasIgnoredOwnProperties(value) {
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1)
-      return true;
-    return keys.some((key) => {
+function inspect(current, path, stop, checks) {
+  const keys = Reflect.ownKeys(current);
+  const prototype = Object.getPrototypeOf(current);
+  const array2 = Array.isArray(current);
+  if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (!array2 && hasSlot(current, checks))
+    return stop(path);
+  if (inheritsToJson(prototype, current))
+    return stop(path);
+  if (array2) {
+    const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
+    if (typeof length !== "number" || keys.length !== length + 1)
+      return stop(path);
+    for (const key of keys) {
       if (key === "length")
-        return false;
+        continue;
       if (typeof key !== "string")
-        return true;
+        return stop(path);
       const index = Number(key);
-      return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key;
-    });
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key)
+        return stop(path);
+    }
+    const children2 = [];
+    for (let index = 0; index < length; index += 1) {
+      const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
+      if (item === void 0)
+        return stop(`${path}[${index}]`);
+      children2.push([String(index), item.value]);
+    }
+    return { array: true, prototype, children: children2 };
   }
-  return Reflect.ownKeys(value).some((key) => {
-    if (typeof key !== "string")
-      return true;
-    return Object.getOwnPropertyDescriptor(value, key)?.enumerable !== true;
-  });
+  const descriptors = [];
+  for (const key of keys) {
+    if (typeof key !== "string" || key === "toJSON")
+      return stop(path);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor?.enumerable !== true)
+      return stop(path);
+    descriptors.push([key, descriptor]);
+  }
+  const children = [];
+  for (const [key, descriptor] of descriptors) {
+    const property = dataValue(descriptor);
+    if (property === void 0)
+      return stop(`${path}.${key}`);
+    children.push([key, property.value]);
+  }
+  return { array: false, prototype, children };
 }
-function findNonJsonPath(value) {
+function walk(value, copy, state, checks) {
+  const stop = (path) => {
+    state.stoppedAt = path;
+    throw STOP;
+  };
   const ancestors = /* @__PURE__ */ new Set();
   const visit = (current, path) => {
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        return Number.isFinite(current) ? current : stop(path);
+      case "object":
+        break;
+      default:
+        return stop(path);
+    }
+    if (current === null)
+      return null;
+    if (ancestors.has(current))
+      return stop(path);
     try {
-      switch (typeof current) {
-        case "string":
-        case "boolean":
-          return void 0;
-        case "number":
-          return Number.isFinite(current) ? void 0 : path;
-        case "object":
-          break;
-        default:
-          return path;
-      }
-      if (current === null)
-        return void 0;
-      if (ancestors.has(current))
-        return path;
-      if (hasToJson(current))
-        return path;
-      if (hasIgnoredOwnProperties(current))
-        return path;
-      if (Array.isArray(current)) {
-        ancestors.add(current);
-        for (let index = 0; index < current.length; index += 1) {
-          const item = dataProperty(current, String(index));
-          if (item === void 0)
-            return `${path}[${index}]`;
-          const found = visit(item.value, `${path}[${index}]`);
-          if (found !== void 0)
-            return found;
-        }
-        ancestors.delete(current);
-        return void 0;
-      }
-      if (!isPlainObject(current))
-        return path;
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
-      for (const key of Object.keys(current)) {
-        const property = dataProperty(current, key);
-        if (property === void 0)
-          return `${path}.${key}`;
-        const found = visit(property.value, `${path}.${key}`);
-        if (found !== void 0)
-          return found;
+      const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
+      let result;
+      if (copy === void 0) {
+        for (const [key, child] of inspected.children)
+          visit(child, childPath(key));
+      } else if (inspected.array) {
+        result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+      } else {
+        const record2 = Object.create(inspected.prototype);
+        for (const [key, child] of inspected.children) {
+          Object.defineProperty(record2, key, {
+            value: visit(child, childPath(key)),
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        }
+        result = record2;
       }
       ancestors.delete(current);
-      return void 0;
-    } catch {
-      return path;
+      return copy?.freeze === true ? Object.freeze(result) : result;
+    } catch (error2) {
+      if (error2 === STOP)
+        throw STOP;
+      return stop(path);
     }
   };
   return visit(value, "$");
 }
+function findNonJsonPath(value) {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+function findNonJsonPathWithSlotChecks(value, checks) {
+  const state = {};
+  try {
+    walk(value, void 0, state, checks);
+    return void 0;
+  } catch {
+    return state.stoppedAt ?? "$";
+  }
+}
+function copyJsonValue(value, options) {
+  const state = {};
+  try {
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
+  } catch {
+    throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
+  }
+}
+var STOP;
 var init_json = __esm({
   "../../packages/sdk/dist/json.js"() {
     "use strict";
+    init_slots();
+    STOP = new Error("not a canonical JSON value");
   }
 });
 
@@ -403,7 +667,7 @@ var init_support = __esm({
 });
 
 // ../../packages/sdk/dist/tools.js
-function isPlainObject2(value) {
+function isPlainObject(value) {
   if (typeof value !== "object" || value === null)
     return false;
   const proto = Object.getPrototypeOf(value);
@@ -417,7 +681,7 @@ function shellCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       const command = input[shape.commandKey];
       if (typeof command !== "string")
@@ -433,7 +697,7 @@ function shellCodec(shapes, options) {
     },
     encode(nativeName, input, patch) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if (typeof input[shape.commandKey] !== "string")
         return void 0;
@@ -484,7 +748,7 @@ function fileCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if ("pathKey" in shape) {
         const path = input[shape.pathKey];
@@ -647,7 +911,7 @@ __export(util_exports, {
   hide: () => hide,
   installLazyProp: () => installLazyProp,
   isObject: () => isObject,
-  isPlainObject: () => isPlainObject3,
+  isPlainObject: () => isPlainObject2,
   issue: () => issue,
   joinValues: () => joinValues,
   jsonStringifyReplacer: () => jsonStringifyReplacer,
@@ -889,7 +1153,7 @@ var allowsEval = /* @__PURE__ */ cached(() => {
     return false;
   }
 });
-function isPlainObject3(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -906,7 +1170,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -1095,7 +1359,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -1117,7 +1381,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3341,7 +3605,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -3439,7 +3703,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
-    if (!isPlainObject3(input)) {
+    if (!isPlainObject2(input)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
@@ -5051,7 +5315,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types = [];
+  const types2 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -5063,12 +5327,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types.includes(member))
-        types.push(member);
+      if (!types2.includes(member))
+        types2.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types.length === 1 ? types[0] : types;
+  schema.type = types2.length === 1 ? types2[0] : types2;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -5732,8 +5996,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const types2 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -5746,7 +6010,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types2.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();
@@ -7355,11 +7619,25 @@ function setToolInput(tool, input, options, established) {
   if (file !== void 0) tool.file = file;
   else delete tool.file;
 }
-function truncateNotification(message, limit) {
-  if (message.length <= limit) return message;
-  const code = message.charCodeAt(limit - 1);
+function clipText(text, limit) {
+  const units = Math.max(0, Math.floor(limit));
+  if (text.length <= units) return text;
+  const code = units > 0 ? text.charCodeAt(units - 1) : 0;
   const splitsPair = code >= 55296 && code <= 56319;
-  return message.slice(0, splitsPair ? limit - 1 : limit);
+  return text.slice(0, splitsPair ? units - 1 : units);
+}
+function detachPayload(value) {
+  return copyJsonValue(value, { freeze: true });
+}
+function readOnce(effect) {
+  try {
+    if (effect.kind === "replaceInput") return { effect: { kind: "replaceInput", input: detachPayload(effect.input) } };
+    if (effect.kind === "replaceOutput")
+      return { effect: { kind: "replaceOutput", output: detachPayload(effect.output) } };
+    return { effect };
+  } catch (error2) {
+    return { error: errorMessage(error2) };
+  }
 }
 async function dispatch(hooks, event, options) {
   const policy = { ...DEFAULT_RUNTIME, ...options.policy };
@@ -7422,8 +7700,8 @@ async function dispatch(hooks, event, options) {
     }
     return { effect: parsed.data };
   };
-  const applyEffect = (hook2, capabilities, effect) => {
-    const capability = capabilityForEffect(event.event, effect.kind);
+  const applyEffect = (hook2, capabilities, returned) => {
+    const capability = capabilityForEffect(event.event, returned.kind);
     if (capability === void 0) {
       return failDispatch(
         hook2.id,
@@ -7431,7 +7709,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `effect "${effect.kind}" is not defined for event "${event.event}".`
+          message: `effect "${returned.kind}" is not defined for event "${event.event}".`
         },
         capabilities
       );
@@ -7443,7 +7721,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `hook "${hook2.id}" returned "${effect.kind}" without declaring capability "${capability}".`
+          message: `hook "${hook2.id}" returned "${returned.kind}" without declaring capability "${capability}".`
         },
         capabilities
       );
@@ -7460,6 +7738,20 @@ async function dispatch(hooks, event, options) {
         capabilities
       );
     }
+    const read = readOnce(returned);
+    if ("error" in read) {
+      return failDispatch(
+        hook2.id,
+        {
+          hookId: hook2.id,
+          kind: "unsupported-effect",
+          code: "HN401",
+          message: `hook "${hook2.id}" returned "${returned.kind}" with a payload that could not be read as a JSON value: ${read.error}`
+        },
+        capabilities
+      );
+    }
+    const effect = read.effect;
     let loweredShellInput;
     if (effect.kind === "updateShell") {
       const tool = toolOf(event);
@@ -7472,6 +7764,20 @@ async function dispatch(hooks, event, options) {
             kind: "unsupported-effect",
             code: "HN401",
             message: `hook "${hook2.id}" returned "updateShell" for tool "${toolOf(event)?.nativeName ?? "<none>"}", whose argument shape this target has not captured; guard with event.tool.shell !== undefined, and use replaceInput for uncaptured shapes.`
+          },
+          capabilities
+        );
+      }
+      try {
+        loweredShellInput = detachPayload(loweredShellInput);
+      } catch (error2) {
+        return failDispatch(
+          hook2.id,
+          {
+            hookId: hook2.id,
+            kind: "unsupported-effect",
+            code: "HN401",
+            message: `hook "${hook2.id}" returned "updateShell", and the input it lowers to could not be read as a JSON value: ${errorMessage(error2)}`
           },
           capabilities
         );
@@ -7532,7 +7838,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const context = effect.context.length > contextBudget ? effect.context.slice(0, contextBudget) : effect.context;
+        const context = clipText(effect.context, contextBudget);
+        if (context.length === 0 && effect.context.length > 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `context addition dropped; the ${contextBudget} characters of context budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (context.length < effect.context.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7556,7 +7871,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const message = truncateNotification(effect.message, remaining);
+        const message = clipText(effect.message, remaining);
+        if (message.length === 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `notification dropped; the ${remaining} characters of notification budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (message.length < effect.message.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7787,7 +8111,15 @@ function guardCommandShim(describe2, options = {}) {
     reported.add(key);
     return true;
   };
-  const keyOf = (error2) => isInstance(error2, HookSourceExitError) ? exitKey(error2.code) : error2;
+  const exitKeyOf = (error2) => {
+    if (!isInstance(error2, HookSourceExitError)) return void 0;
+    try {
+      return exitKey(error2.code);
+    } catch {
+      return void 0;
+    }
+  };
+  const keyOf = (error2) => exitKeyOf(error2) ?? error2;
   const report = async (error2) => {
     if (!firstTime(keyOf(error2))) return;
     const text = line(error2);
@@ -7830,7 +8162,8 @@ function guardCommandShim(describe2, options = {}) {
   };
   const escaped = /* @__PURE__ */ new Set();
   process.on("uncaughtException", (error2, origin) => {
-    if (isInstance(error2, HookSourceExitError)) escaped.add(exitKey(error2.code));
+    const key = exitKeyOf(error2);
+    if (key !== void 0) escaped.add(key);
     if (origin !== "unhandledRejection" || !process.listeners("unhandledRejection").includes(onRejection))
       void report(error2);
   });
@@ -7879,12 +8212,32 @@ function bounded(work) {
     })
   ]);
 }
-function debugTracer(env = process.env) {
-  if (!debugEnabled(env)) return void 0;
+function debugTracer(env) {
+  try {
+    if (!debugEnabled(env)) return void 0;
+  } catch {
+    return void 0;
+  }
   return (message) => {
-    process.stderr.write(`hooknostic debug: ${message}
+    try {
+      process.stderr.write(`hooknostic debug: ${message()}
 `);
+    } catch {
+    }
   };
+}
+async function writeHandlerErrors(guard, result, after) {
+  let text;
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics === void 0) return;
+    text = `${after !== void 0 && !after.endsWith("\n") ? "\n" : ""}${diagnostics}
+`;
+  } catch (error2) {
+    await guard.report(error2);
+    return;
+  }
+  await guard.write(text);
 }
 function describeDecodedEvent(event) {
   const tool = "tool" in event ? ` (${event.tool.kind} ${event.tool.nativeName})` : "";
@@ -7899,6 +8252,28 @@ function describeHookResult(result) {
 function pluginRootFrom(moduleUrl, offset) {
   return pathResolve(pathDirname(urlToPath(moduleUrl)), offset);
 }
+var LONE_SURROGATE = "[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]";
+var EVERY_LONE_SURROGATE = new RegExp(LONE_SURROGATE, "g");
+var ANY_LONE_SURROGATE = new RegExp(LONE_SURROGATE);
+function wellFormed(text) {
+  return text.replace(EVERY_LONE_SURROGATE, "\uFFFD");
+}
+function hasLoneSurrogate(value) {
+  if (typeof value === "string") return ANY_LONE_SURROGATE.test(value);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      if (hasLoneSurrogate(value[index])) return true;
+    }
+    return false;
+  }
+  if (value !== null && typeof value === "object") {
+    const record2 = value;
+    for (const key of Object.keys(record2)) {
+      if (ANY_LONE_SURROGATE.test(key) || hasLoneSurrogate(record2[key])) return true;
+    }
+  }
+  return false;
+}
 var NATIVE_EVENT = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
@@ -7912,6 +8287,11 @@ var NATIVE_EVENT = {
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop"
 };
+var CODEX_DEFAULT_BLOCK_REASON = "hooknostic: blocked by a hook";
+var CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
+function nonEmptyReason(reason, fallback) {
+  return reason !== void 0 && !new RegExp("^\\p{White_Space}*$", "u").test(reason) ? wellFormed(reason) : fallback;
+}
 function applyCodex(result, _nativeEvent, _invocation) {
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
   const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
@@ -7924,12 +8304,12 @@ function applyCodex(result, _nativeEvent, _invocation) {
   let hasHookSpecific = false;
   const stopFamily = result.event === "turn.stop" || result.event === "agent.stop";
   if (context.length > 0 && !stopFamily) {
-    hookSpecificOutput["additionalContext"] = context.join("\n");
+    hookSpecificOutput["additionalContext"] = wellFormed(context.join("\n"));
     hasHookSpecific = true;
   }
   if (result.event === "session.start") {
     const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
-    if (notices.length > 0) body["systemMessage"] = notices.join("\n");
+    if (notices.length > 0) body["systemMessage"] = wellFormed(notices.join("\n"));
   }
   if (replacedInput !== void 0 && result.event === "tool.before") {
     hookSpecificOutput["permissionDecision"] = "allow";
@@ -7944,34 +8324,34 @@ function applyCodex(result, _nativeEvent, _invocation) {
     case "block": {
       if (result.event === "tool.before") {
         hookSpecificOutput["permissionDecision"] = "deny";
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
         delete hookSpecificOutput["updatedInput"];
         hasHookSpecific = true;
       } else if (result.event === "permission.request") {
-        hookSpecificOutput["decision"] = { behavior: "deny", message: terminal.reason };
+        hookSpecificOutput["decision"] = { behavior: "deny", message: wellFormed(terminal.reason) };
         hasHookSpecific = true;
       } else {
         body["decision"] = "block";
-        body["reason"] = terminal.reason;
+        body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       }
       break;
     }
     case "requestApproval": {
       hookSpecificOutput["permissionDecision"] = "ask";
       if (terminal.reason !== void 0) {
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = wellFormed(terminal.reason);
       }
       hasHookSpecific = true;
       break;
     }
     case "preventStop": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason ?? "hooknostic: continue working";
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_CONTINUE_REASON);
       break;
     }
     case "blockContinuation": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason;
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       break;
     }
     default:
@@ -8051,6 +8431,10 @@ function decodeCodex(nativeEvent, invocation) {
     },
     session: {
       ...typeof payload.session_id === "string" ? { id: payload.session_id } : {},
+      // As reported. From 0.166.0 a tool event's `cwd` is the call's working
+      // directory, not the session's (.capture/codex-tool-cwd). Only 0.175.0's
+      // intercepted apply_patch also states the session's (`workspace_cwd`),
+      // and its paths resolve against `cwd`. Open decision, kept in `raw`.
       cwd: payload.cwd
     },
     correlation: {
@@ -8118,6 +8502,22 @@ function decodeCodex(nativeEvent, invocation) {
       throw new CodexDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function rewriteProblem(sent) {
+  if (!isPlainRecord(sent)) return "Codex applies a rewrite only as a JSON object of tool arguments";
+  if (hasLoneSurrogate(sent)) {
+    return "Codex refuses a reply whose rewrite holds an unpaired UTF-16 surrogate (half a character)";
+  }
+  return void 0;
+}
+function validateCodexEffect(effect) {
+  if (effect.kind !== "replaceInput") return void 0;
+  return rewriteProblem(effect.input);
+}
 async function readStdin() {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -8133,7 +8533,6 @@ async function runCodexCommandShim(source, options) {
   const guard = guardCommandShim(
     (error2) => formatInternalError(error2, { ...hook2 !== void 0 ? { hook: hook2 } : {}, stack: debugEnabled() })
   );
-  let exitCode = 0;
   const stdout = claimProtocolStdout();
   const trace = debugTracer();
   try {
@@ -8150,7 +8549,7 @@ async function runCodexCommandShim(source, options) {
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
     const event = decodeCodex(nativeEvent, invocation);
-    trace?.(describeDecodedEvent(event));
+    trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "codex",
       harness: event.harness,
@@ -8159,36 +8558,30 @@ async function runCodexCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: codexShellCodec,
       fileCodec: codexFileCodec,
+      validateEffect: validateCodexEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
-    trace?.(describeHookResult(result));
+    trace?.(() => describeHookResult(result));
     const native = await applyCodex(result, nativeEvent, invocation);
-    exitCode = native.exitCode ?? 0;
-    guard.decide(exitCode);
+    guard.decide(native.exitCode ?? 0);
     if (native.body !== void 0) await stdout.writeReply(JSON.stringify(native.body));
     if (native.stderr !== void 0) await guard.write(native.stderr);
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) {
-      const separator = native.stderr !== void 0 && !native.stderr.endsWith("\n") ? "\n" : "";
-      await guard.write(`${separator}${diagnostics}
-`);
-    }
+    await writeHandlerErrors(guard, result, native.stderr);
   } catch (error2) {
-    if (isInstance(error2, CodexDecodeError)) trace?.(`ignored payload: ${error2.message}`);
+    if (isInstance(error2, CodexDecodeError)) trace?.(() => `ignored payload: ${error2.message}`);
     else {
       await guard.report(error2);
     }
-    exitCode = 0;
   }
   await stdout.release().catch(() => {
   });
-  guard.finish(exitCode);
+  guard.finish();
 }
 
 // hooknostic-shim-entry.ts
 await runCodexCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "codex",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "unsupported", "tool.after.blockContinuation": "exact", "tool.after.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "unsupported", "agent.stop.notify": "unsupported" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "unsupported", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "unsupported", "tool.after.blockContinuation": "exact", "tool.after.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "unsupported", "agent.stop.notify": "unsupported" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, "..")

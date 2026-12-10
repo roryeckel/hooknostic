@@ -1,0 +1,156 @@
+# Capture projects
+
+Each directory here holds one capture procedure, and its `README.md` records
+the question, method, observation, and consequences
+(`.agents/skills/harness-capture/SKILL.md`). This page holds the conventions
+every procedure shares, whatever harness it drives.
+
+A **capture runner** is a script that starts a harness session to record what
+the harness does: the drivers and probes in these directories, and the drift
+driver `scripts/drive-capture-session.mjs`. A **tee** is the hook, plugin, or
+extension inside that session that writes the records.
+
+## `--scratch <dir>`: where the harness runs
+
+A runner's `--scratch` option names the folder its harness process runs in.
+
+- `scripts/drive-capture-session.mjs` copies the tees into the scratch folder
+  and runs the Claude, Codex, Copilot, OpenCode v1, and Pi sessions there.
+  Without the option, the driver makes a new temporary folder. One lane
+  differs. For OpenCode v2 the driver hands the folder to
+  `opencode-v2/drive.mjs` as its `HKN_CAPTURE_ROOT`. That session runs in
+  `<scratch>/project`, and its records go to `<scratch>/captured`.
+- `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
+  option, Pi runs from the checkout root.
+- `pi/probe-tool-failures.mjs`, `pi/probe-console-close.mjs`,
+  `pi/probe-abort-prevent.mjs`, and `pi/probe-settle-delivery.mjs` run each case
+  in a new subdirectory of their own under it, and leave it there. Without
+  the option, each case runs in a temporary folder that is then removed.
+
+A runner resolves a relative `--scratch` and a relative record folder against
+its own working folder, then passes absolute paths to anything that runs
+somewhere else. A relative path read in the scratch folder, or by a child in
+the checkout, would name a different folder.
+
+The folder matters on Windows. There, `cross-spawn` looks a command up in the
+working folder before `PATH`, and it ignores
+`NoDefaultCurrentDirectoryInExePath`, which `cmd.exe` honours
+(`packages/testkit/src/command-lookup.ts`). So a test that gives
+`pi/run-capture.mjs` its own `pi` passes an empty `--scratch` folder, and the
+runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
+
+## `HKN_CAPTURE_DIR`: where a tee writes its records
+
+- **A tee with no runner** reads `HKN_CAPTURE_DIR`. When it is unset, the tee
+  writes to its own default, `captured/` beside itself. This covers the
+  command-hook tees (`claude/capture.mjs`, `codex-capture/capture.mjs`), the
+  Stop-output probes (`claude-output/probe.mjs`, `codex-output/probe.mjs`),
+  the OpenCode v1 plugin (`opencode-capture/hooknostic-capture.js`), and the Pi
+  extension (`pi/hooknostic-capture.ts`).
+- **A runner that owns its run** decides its tee's folder and passes it down,
+  so an inherited value never reaches the tee unless the runner chose it. The
+  choices:
+  - Most runners whose tee needs a folder set `HKN_CAPTURE_DIR` to one they
+    built.
+  - The drift driver clears it (`driveEnvironment()`) for its Claude,
+    Codex, Copilot, and OpenCode v1 sessions, and so do the runners that
+    reuse its drive functions or its tee templates. Those tees then record
+    beside themselves in the scratch folder; Copilot's takes its folder as an
+    argument. Clearing leaves a default session's environment exactly as it
+    was. Setting a value would add a variable the harness has never run with.
+    On Windows, where names are case-insensitive, every spelling is cleared.
+  - The drift driver's Pi and OpenCode v2 lanes set it, like other runners,
+    both to `<scratch>/captured`. For v2, `opencode-v2/drive.mjs` sets it to
+    `captured/` in its `HKN_CAPTURE_ROOT`, which is the scratch folder. That
+    is not the `<scratch>/project` folder the session runs in.
+  - `pi/run-capture.mjs` treats its caller's `HKN_CAPTURE_DIR` as its own
+    choice and passes it on as an absolute path. Without one, it uses
+    `pi/captured-<probe>/`.
+- Copilot's tee (`copilot/tee.mjs`) takes its folder as its first argument
+  instead. The runner writes that folder into each hook entry.
+
+## Removing variables from a harness's environment
+
+Before it starts a harness, a runner removes the host's model credentials and
+the variables that would make the harness a child of another session. It
+removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
+
+- `withoutNames(env, names)` returns a copy without them, and
+  `deleteNames(env, names)` removes them in place, from `process.env` as well.
+  A name is a string, or a RegExp for a family such as `/^CLAUDE_/`. The
+  `except` option keeps a name that a pattern would remove.
+- On Windows a child reads a name in any case, so an inherited
+  `Openai_Api_Key` reaches it as `OPENAI_API_KEY`. There, both functions
+  remove every spelling, and a pattern ignores case. Elsewhere, names are exact.
+- For an enclosing Claude Code session's variables, use one of the two shared
+  filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
+  TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`
+  removes every name that starts CLAUDE, plus `others`. Both keep Claude Code's
+  Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
+  because it is the host's shell configuration, not session state. Elsewhere,
+  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
+- The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
+  so a runner that reuses either one follows the same rule.
+
+## Older runners' own folder options
+
+Many runners predate these conventions. Most build a new temporary folder for
+each run and take no option for it. Others name where they run or write in
+their own way:
+
+- `--project <dir>` (the folder Pi runs in, as `--scratch` means) and
+  `--output <file>`: `pi/probe-completion.mjs`.
+- `--output=<dir>`: `skill-directory/compare-codex-paths.mjs`.
+- A `<root>` argument: `opencode-v2-audit/session-get/probe.mjs`.
+- `HKN_CAPTURE_ROOT`: `opencode-v2/drive.mjs` and `shell-dialects/drive.mjs`.
+  `file-tools/promote.mjs` takes an `opencode-v2/drive.mjs` root as its
+  argument.
+- `HKN_PLAYBACK_ARTIFACT_DIR`: `opencode-v2/drive.mjs`, the folder its
+  temporary root goes in.
+- `HKN_CAPTURE_ARTIFACT_DIR`: `opencode-disabled-mcp/drive.mjs`, likewise.
+- `HKN_PI_FEATURE_OUTPUT`, `HKN_PI_SESSION_OUTPUT`, `HKN_PI_MCP_OUTPUT`: the
+  Pi feature, session, and MCP probes.
+- `HKN_RAW_DIR`: `opencode-v2-plugin-throw/drive.mjs`.
+- `HOOKNOSTIC_CAPTURE_OUT` (a file): `codex-code-mode/probe.test.ts` and
+  `codex-worktree-hooks/probe.test.ts`.
+- `HOOKNOSTIC_PROBE_OUT` (a file): `codex-hook-failure/probe.test.ts`.
+- `HNE`: the `network-egress` probes and lanes.
+
+Options that name an input are not listed here: a harness binary, another
+checkout (`HKN_REPO`), or the ripgrep cache (`HKN_RIPGREP_DIR`). A later change
+can bring the options above onto `--scratch` and `HKN_CAPTURE_DIR`. New
+runners use those two from the start.
+
+## MCP servers changed after their observations
+
+Several runners start a hand-written MCP server for the harness to connect
+to. Those servers changed in two steps after the runners' committed
+observations were recorded, and the observations were not re-run:
+
+1. **Moved into files, unchanged.** Servers that a runner held as a string
+   or a function moved into their own files, so
+   `packages/cli/test/mcp-peers.test.ts` can start them. Their replies were
+   unchanged.
+2. **Replies changed.** Every server now answers the way a legacy (MCP
+   2025-11-25 or earlier) server must:
+   - A request it does not serve, `server/discover` included, gets JSON-RPC
+     error -32601. Before, most returned an empty success result.
+   - A Streamable HTTP server also answers a request whose
+     `MCP-Protocol-Version` it does not support with a plain 400.
+     `initialize` now answers the version asked for only when the server
+     supports it, else 2025-11-25 (`packages/cli/test/mcp-legacy-http.mjs`).
+
+Each runner's committed observations were recorded with the earlier replies,
+before step 2, and were not re-run against the changed servers. Which of
+those observations a harness would record differently today is not
+established. A re-run is a new capture, not a replay.
+
+| Runner | Server files | Moved in step 1 | What step 2 changed |
+| --- | --- | --- | --- |
+| `agent-plugin-mcp-placeholders` | `record-server.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `probe.mjs` and `package-remote.test.ts` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |
+| `claude-mcp-env-spelling` | `record.mjs` (stdio) | from `probe.mjs` | -32601 instead of `{}` |
+| `claude-project-mcp-environment` | `recorder.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `stdio.test.ts` and `probe.test.ts` | as above |
+| `codex-project-mcp` | `mcp-answer.mjs` (HTTP) | from `startup.mjs` | -32601 instead of `{ tools: [] }` for every method but `initialize`; the 400 and version negotiation |
+| `copilot` | `probe-mcp-server.mjs` (stdio), `mcp-transport-server.mjs` (Streamable HTTP and HTTP+SSE) | the stdio server, from `probe.mjs` | stdio: -32601 instead of `{}`; Streamable HTTP: the 400, and `initialize` negotiates instead of always answering 2025-06-18 (its unserved methods already got -32601) |
+| `mcp-child-path` | `probe/record.mjs` (stdio) | no, it was already a file | -32601 instead of `{}` |
+| `pi-mcp` | `recording-server.mjs` (stdio), `http-endpoint.mjs` (HTTP) | the HTTP endpoint, from `probe.mjs` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |
