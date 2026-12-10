@@ -2,12 +2,13 @@
 // the provider config, runs `opencode serve` with the permission probe, and
 // drives a session that trips a bash permission ask. Modes: observe | deny.
 // Usage: node run-capture.mjs observe|deny [waitMs]
-import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync, appendFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { reapAll, reapOnExit, spawnOwned } from "./process-tree.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { openCodePlaybackHomes, prepareOpenCodePluginDependency, runProcess, withoutOpenCodeHostConfig } = await import(
@@ -23,12 +24,11 @@ const scratch = mkdtempSync(join(tmpdir(), `hkn-perm-capture-${mode}-`));
 // teardown (taskkill, socket close, whatever) previously swallowed a fully
 // successful capture when the shell timeout killed the process first.
 const stage = (name) => console.error(`[stage] ${name} at ${new Date().toISOString()}`);
-// The server's process tree, stopped on the way out: an orphaned `opencode serve`
-// keeps the scratch folder in use.
-let servePid;
+// The server's process tree, stopped however the driver ends (process-tree.mjs):
+// an orphaned `opencode serve` holds its port and keeps the scratch folder in use.
+reapOnExit();
 setTimeout(() => {
   console.error(JSON.stringify({ error: "watchdog expired", scratch, stage: "watchdog" }));
-  if (servePid !== undefined && process.platform === "win32") spawnSync("taskkill", ["/pid", String(servePid), "/T", "/F"], { stdio: "ignore" });
   process.exit(1);
 }, waitMs + 90_000).unref();
 
@@ -117,10 +117,9 @@ await prepareOpenCodePluginDependency(scratch, version);
 
 const auth = { authorization: `Basic ${Buffer.from("hooknostic:hkn-capture").toString("base64")}` };
 const servePort = 47461 + Number(process.pid % 100);
-const serve = spawn("opencode", ["serve", "--port", String(servePort), "--print-logs"], {
+const serve = spawnOwned("opencode", ["serve", "--port", String(servePort), "--print-logs"], {
   cwd: scratch, shell: process.platform === "win32", env, stdio: ["ignore", "pipe", "pipe"],
 });
-servePid = serve.pid;
 let serveLog = "";
 const logPath = join(scratch, "serve.log");
 serve.stdout.setEncoding("utf8").on("data", (d) => {
@@ -144,7 +143,7 @@ for (let i = 0; i < 80; i += 1) {
 }
 if (!ready) {
   console.error(JSON.stringify({ error: "serve never ready", serveLog: serveLog.slice(-2000) }));
-  spawn("taskkill", ["/pid", String(serve.pid), "/T", "/F"], { stdio: "ignore" });
+  reapAll();
   server.close();
   process.exit(1);
 }
@@ -199,8 +198,7 @@ try {
   transcript = await (await fetch(`${base}/session/${created.id}/message`, { headers: auth, signal: AbortSignal.timeout(5000) })).json();
 } catch { /* best effort */ }
 
-const kill = spawn("taskkill", ["/pid", String(serve.pid), "/T", "/F"], { stdio: "ignore" });
-await new Promise((r) => kill.on("close", r));
+reapAll();
 stage("serve killed");
 // opencode's fetch agent holds keep-alive sockets to the loopback; close()
 // alone waits on them and the driver never exits (observed: the driver hung
