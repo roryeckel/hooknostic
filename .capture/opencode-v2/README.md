@@ -101,7 +101,10 @@ snapshotted once per second while the harness runs.
 Set `HKN_PLAYBACK_ARTIFACT_DIR` to collect each drive's fresh scratch directory
 under one parent. CI does this for playback and uploads phase logs, subprocess
 output, generated package inputs and capture observations when either OpenCode
-v2 lane fails. Dependency trees and isolated user homes are excluded. An
+v2 lane fails. Dependency trees and isolated user homes are excluded. Unset,
+the playback suite gives its drives and effect runs a parent of its own and
+removes it when the suite ends; set, the parent is left for collection. The
+driver run by hand keeps its root in the system temp directory. An
 unfinished `started` phase identifies where an externally killed driver stopped;
 an ordinary exception records `failure.json` with that phase and its stack.
 
