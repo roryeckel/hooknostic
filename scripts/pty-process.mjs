@@ -24,7 +24,13 @@ const nodePty = () => createRequire(new URL("../packages/cli/package.json", impo
  *
  * @param {string} file
  * @param {readonly string[]} args
- * @param {{ env: Record<string, string | undefined>, cwd: string, cols?: number, rows?: number, name?: string, platform?: string, module?: string, startProcess?: typeof spawn }} options
+ * `privateEnv` (optional) holds values only the terminal's program may get,
+ * such as a credential: they go to the host over its IPC channel when it asks
+ * for them, and the host merges them into the program's environment alone
+ * (pty-host.mjs). They are never in the host's environment or on its command
+ * line. Without it, nothing changes: the host starts the terminal at once.
+ *
+ * @param {{ env: Record<string, string | undefined>, privateEnv?: Record<string, string>, cwd: string, cols?: number, rows?: number, name?: string, platform?: string, module?: string, startProcess?: typeof spawn }} options
  */
 export function startPtyHost(file, args, options) {
   const {
@@ -42,6 +48,22 @@ export function startPtyHost(file, args, options) {
     throw new Error("the pty host needs an environment: without one it would inherit its caller's");
   if (typeof cwd !== "string" || cwd === "")
     throw new Error("the pty host needs a working folder: without one it would inherit its caller's");
+  const privateEnv = options.privateEnv;
+  if (privateEnv !== undefined) {
+    if (
+      privateEnv === null ||
+      typeof privateEnv !== "object" ||
+      Object.values(privateEnv).some((value) => typeof value !== "string")
+    ) {
+      throw new Error("privateEnv must map names to string values");
+    }
+    // A private value also present in the host's environment would reach every
+    // process the host starts, which is what privateEnv exists to prevent.
+    const fold = (name) => (platform === "win32" ? name.toUpperCase() : name);
+    const shared = Object.keys(privateEnv).filter((name) => Object.keys(env).some((key) => fold(key) === fold(name)));
+    if (shared.length > 0)
+      throw new Error(`privateEnv names ${shared.join(", ")}, which the host's environment also sets`);
+  }
   const viaShell = platform === "win32" && /\.(?:cmd|bat)$/i.test(file);
   const spec = {
     file: viaShell ? (env.ComSpec ?? env.COMSPEC ?? "cmd.exe") : file,
@@ -52,6 +74,8 @@ export function startPtyHost(file, args, options) {
     module: options.module ?? nodePty(),
     // The platform node-pty's spawn-helper is checked for: this one, unless a test simulates a Mac.
     platform: options.checkPlatform ?? process.platform,
+    // A flag only: the values travel over IPC (pty-host.mjs).
+    ...(privateEnv === undefined ? {} : { privateEnv: true }),
   };
   const host = startProcess(process.execPath, [PTY_HOST, JSON.stringify(spec)], {
     env,
@@ -70,7 +94,10 @@ export function startPtyHost(file, args, options) {
     for (const listener of exitListeners) listener(exit);
   };
   host.on("message", (message) => {
-    if (message?.type === "ready") pid = message.pid;
+    if (message?.type === "private-env-request") {
+      // Only a host started with the flag asks; one without it gets nothing.
+      if (privateEnv !== undefined && host.connected) host.send({ type: "private-env", env: { ...privateEnv } });
+    } else if (message?.type === "ready") pid = message.pid;
     else if (message?.type === "data") for (const listener of dataListeners) listener(message.data);
     else if (message?.type === "exit") {
       exited({ exitCode: message.exitCode, signal: message.signal });

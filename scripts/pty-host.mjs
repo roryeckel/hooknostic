@@ -29,6 +29,17 @@
 // Messages in: { type: "write", data }, { type: "resize", cols, rows },
 // { type: "kill" }. Messages out: { type: "ready", pid }, { type: "data", data },
 // { type: "exit", exitCode, signal }, { type: "error", message }.
+//
+// A private environment (opt-in, `privateEnv: true` in the spec): values only
+// the terminal's program may hold, such as a credential. The host asks for them
+// over its IPC channel ({ type: "private-env-request" } out, { type:
+// "private-env", env } in) and merges them into the one environment it gives
+// node-pty's spawn. They never enter this process's own environment, so
+// nothing else the host or node-pty starts (on Windows, the console-list
+// agent it forks to kill a terminal) inherits them, and they are never on a
+// command line. Messages that arrive before the terminal starts are kept and
+// handled once it has. Without the flag nothing is asked for and the terminal
+// starts at once, as it always has.
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { setTimeout } from "node:timers";
@@ -57,7 +68,32 @@ const problem = spawnHelperCheck({ platform, root });
 if (problem !== undefined) {
   // Before node-pty runs: it would fail with no more than "posix_spawnp failed.".
   refuse(problem);
+} else if (spec.privateEnv === true) {
+  // The private values arrive over IPC, never on the command line or in this
+  // process's environment; messages that arrive first wait for the terminal.
+  const early = [];
+  const waiting = (message) => {
+    if (message?.type !== "private-env") {
+      early.push(message);
+      return;
+    }
+    process.off("message", waiting);
+    process.off("disconnect", gone);
+    const privateEnv = message.env !== null && typeof message.env === "object" ? message.env : {};
+    start({ ...env, ...privateEnv });
+    if (term !== undefined) for (const queued of early) process.emit("message", queued);
+  };
+  // The caller went before sending them: there is no terminal to start.
+  const gone = () => process.exit(0);
+  process.on("message", waiting);
+  process.on("disconnect", gone);
+  send({ type: "private-env-request" });
 } else {
+  start(env);
+}
+
+/** Start the terminal's program in `programEnv`, then serve it (once). */
+function start(programEnv) {
   try {
     const pty = createRequire(import.meta.url)(spec.module);
     term = pty.spawn(spec.file, spec.args ?? [], {
@@ -65,14 +101,15 @@ if (problem !== undefined) {
       cols: spec.cols,
       rows: spec.rows,
       cwd: process.cwd(),
-      env,
+      env: programEnv,
     });
   } catch (error) {
     refuse(`${String(error)}\n${spawnFailureDetails({ command: spec.file, cwd: process.cwd(), platform, root })}`);
   }
+  if (term !== undefined) serve();
 }
 
-if (term !== undefined) {
+function serve() {
   let killedAt;
   let ended = false;
   const kill = () => {

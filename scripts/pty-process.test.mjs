@@ -316,3 +316,111 @@ wait();
     expect(() => startPtyHost("x", [], { env: {} })).toThrow("the pty host needs a working folder");
   });
 });
+
+// privateEnv: a value only the terminal's program may hold, such as a
+// credential. It must never be in the host's environment, in anything else the
+// host or node-pty starts (on Windows, the console-list agent forked on kill),
+// or in any line the host or its caller writes, NODE_DEBUG included.
+describe.runIf(terminalSkip === undefined)("startPtyHost with a private environment", () => {
+  const SECRET = "hkn-private-value-7f3a91";
+
+  /** A preload that records, per Node process, whether any environment value or argument holds SECRET. */
+  const recorder = (scratch) => {
+    const log = join(scratch, "processes.jsonl");
+    const preload = join(scratch, "record.cjs");
+    writeFileSync(
+      preload,
+      `const s = ${JSON.stringify(SECRET)}; require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, script: process.argv[1] ?? null, held: Object.values(process.env).some((v) => String(v).includes(s)) || process.argv.some((a) => a.includes(s)) || process.execArgv.some((a) => a.includes(s)) }) + "\\n");\n`,
+    );
+    const read = () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line))
+        : [];
+    return { preload, read };
+  };
+  // The terminal's program: says whether it got a value, then waits. Its code
+  // does not hold the value, which would put it on the host's command line;
+  // the recorder checks the value itself.
+  const PROGRAM = [
+    "-e",
+    "process.stdout.write(process.env.HKN_PRIVATE ? 'hkn-got-private' : 'hkn-no-private'); setInterval(() => {}, 1000)",
+  ];
+
+  it("gives the value to the terminal's program alone", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-private-"));
+    made.push(scratch);
+    const { preload, read } = recorder(scratch);
+    const env = { ...process.env, NODE_OPTIONS: `--require=${preload}` };
+    delete env.HKN_PRIVATE;
+    const term = startPtyHost(process.execPath, PROGRAM, { env, privateEnv: { HKN_PRIVATE: SECRET }, cwd: scratch });
+    started.push(term.hostPid);
+    let screen = "";
+    term.onData((data) => (screen += data));
+    let exit;
+    term.onExit((value) => (exit = value));
+    await until(() => /hkn-(got|no)-private/.test(screen), 20_000, "the terminal's program");
+    expect(screen).toContain("hkn-got-private");
+    started.push(term.pid);
+    term.kill();
+    await until(() => exit !== undefined, 20_000, "the terminal to exit");
+    if (process.platform === "win32") {
+      await until(
+        () => read().some((record) => /conpty_console_list_agent/.test(record.script ?? "")),
+        20_000,
+        "the agent",
+      );
+    }
+    const seen = read();
+    const host = seen.filter((record) => /pty-host\.mjs$/.test(record.script ?? ""));
+    expect(host, "the host").toHaveLength(1);
+    const program = seen.filter((record) => record.pid !== host[0].pid && record.script === null);
+    expect(program, "the terminal's program").toHaveLength(1);
+    expect(program[0].held, "the terminal's program").toBe(true);
+    // Everything else: the host, its threads, and on Windows the agent.
+    for (const record of seen.filter((record) => record !== program[0])) {
+      expect(record.held, record.script ?? `thread of ${record.pid}`).toBe(false);
+    }
+  }, 60_000);
+
+  it("writes the value in no line from the caller or the host, under NODE_DEBUG=child_process", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-private-debug-"));
+    made.push(scratch);
+    const caller = join(scratch, "caller.mjs");
+    // A caller with child-process debug logging on, in itself and in the host,
+    // that starts the program, waits for it, kills it and exits.
+    writeFileSync(
+      caller,
+      `const { startPtyHost } = await import(${JSON.stringify(new URL("./pty-process.mjs", import.meta.url).href)});
+const env = { ...process.env };
+delete env.HKN_PRIVATE;
+const term = startPtyHost(process.execPath, ${JSON.stringify(PROGRAM)}, { env, privateEnv: { HKN_PRIVATE: ${JSON.stringify(SECRET)} }, cwd: ${JSON.stringify(scratch)} });
+// Keeps this caller alive until the program has exited.
+setInterval(() => {}, 1000);
+let screen = "";
+term.onData((data) => { screen += data; if (/hkn-(got|no)-private/.test(screen)) term.kill(); });
+term.onExit(() => { console.log(screen.includes("hkn-got-private") ? "program-had-it" : "program-lacked-it"); setTimeout(() => process.exit(0), 7000); });
+`,
+    );
+    const { spawnSync } = await import("node:child_process");
+    const env = { ...process.env, NODE_DEBUG: "child_process" };
+    delete env.HKN_PRIVATE;
+    const result = spawnSync(process.execPath, [caller], { encoding: "utf8", timeout: 45_000, env, cwd: scratch });
+    // Booleans only: the debug log holds the whole environment, which a failed
+    // string assertion would print.
+    expect(result.stdout.includes("program-had-it"), "the program got the value").toBe(true);
+    expect(result.stdout.includes(SECRET), "the value in the caller's stdout").toBe(false);
+    expect(result.stderr.includes(SECRET), "the value in stderr (caller and host, NODE_DEBUG on)").toBe(false);
+  }, 60_000);
+
+  it("refuses a private name the host's environment also sets, and a non-string value", () => {
+    expect(() =>
+      startPtyHost("x", [], { env: { HKN_PRIVATE: "a" }, privateEnv: { HKN_PRIVATE: "b" }, cwd: tmpdir() }),
+    ).toThrow("privateEnv names HKN_PRIVATE, which the host's environment also sets");
+    expect(() => startPtyHost("x", [], { env: {}, privateEnv: { HKN_PRIVATE: 1 }, cwd: tmpdir() })).toThrow(
+      "privateEnv must map names to string values",
+    );
+  });
+});
