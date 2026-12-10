@@ -14,6 +14,9 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { cleanEnv, scratchFolder, withValues } from "./environment.mjs";
+
+export { cleanEnv, withValues };
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
@@ -40,26 +43,14 @@ export function claudeVersion(binary) {
   return out.trim().split(/\s/)[0];
 }
 
-/** The inherited environment minus model credentials and an enclosing Claude session's variables. */
-export function cleanEnv() {
-  const env = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    const session = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (session && name !== "CLAUDE_CODE_GIT_BASH_PATH") continue;
-    if (/^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION|HARNESS_LLM)_/.test(name)) continue;
-    env[name] = value;
-  }
-  return env;
-}
-
 /**
  * The playback pty lane's environment rule (withoutClaudeSession in
  * harness-playback.test.ts): no model credentials, no enclosing Claude
- * session's variables except the Windows shell locator, then the loopback.
+ * session's variables except the Windows shell locator, in any spelling on
+ * Windows (cleanEnv, environment.mjs), then the loopback.
  */
 export function probeEnv(baseUrl, configDir, extra = {}) {
-  return {
-    ...cleanEnv(),
+  return withValues(cleanEnv(), {
     CLAUDE_CONFIG_DIR: configDir,
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
@@ -68,7 +59,7 @@ export function probeEnv(baseUrl, configDir, extra = {}) {
     DISABLE_AUTOUPDATER: "1",
     DISABLE_TELEMETRY: "1",
     ...extra,
-  };
+  });
 }
 
 /*
@@ -206,14 +197,15 @@ export function redact(text) {
 }
 
 export function outDir(...parts) {
-  const root = process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-outputs/captured");
+  const root = resolve(process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-outputs/captured"));
   const path = join(root, ...parts);
   mkdirSync(path, { recursive: true });
   return path;
 }
 
+/** Where runs go: `--scratch <dir>`, else HKN_PROBE_SCRATCH, else the OS temp folder (scratchFolder). */
 export function scratchRoot() {
-  const root = process.env["HKN_PROBE_SCRATCH"] ?? tmpdir();
+  const root = scratchFolder();
   mkdirSync(root, { recursive: true });
   return root;
 }

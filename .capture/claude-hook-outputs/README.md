@@ -21,21 +21,36 @@ tees each dispatch's stdin and answers from `answers.json` by a per-entry
 label. An answer can name the one tool it applies to (`$onlyTool`), derive
 `updatedToolOutput` from the received `tool_response` with one field replaced
 (`$fromResponse`, a shape-correct replacement), or print plain stdout
-(`$stdout`). The environment drops model credentials and an enclosing Claude
-session's variables (except `CLAUDE_CODE_GIT_BASH_PATH`) and keeps the
-playback lane's traffic settings.
+(`$stdout`). The environment (`environment.mjs`) drops model credentials, an
+enclosing Claude session's variables (except `CLAUDE_CODE_GIT_BASH_PATH`) and
+`HKN_CAPTURE_DIR` through `scripts/environment-names.mjs`, every spelling on
+Windows (`.capture/README.md`), and keeps the playback lane's traffic
+settings. Each tee takes its record folder as an argument, so no tee reads
+`HKN_CAPTURE_DIR`.
+
+`--scratch <dir>` names the folder the runs go in (default:
+`HKN_PROBE_SCRATCH`, else the OS temp folder), resolved to an absolute path.
+Each case or variant gets its own new subdirectory there, holding its
+project, config dir and tee records. `HKN_PROBE_OUT` is where a probe writes its
+summaries, which `promote.mjs` reads.
 
 ```powershell
 pnpm run bundle
 $env:HOOKNOSTIC_CLAUDE_BIN = "<scratch>\claude-2.1.337\node_modules\@anthropic-ai\claude-code\bin\claude.exe"
 $env:HKN_PROBE_OUT = "<scratch>\out"        # default: .capture/claude-hook-outputs/captured (git-ignored)
-$env:HKN_PROBE_SCRATCH = "<scratch>\runs"   # default: the OS temp directory
-node --experimental-strip-types .capture/claude-hook-outputs/tool-output.mjs
-node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs
-node --experimental-strip-types .capture/claude-hook-outputs/precompact-pty.mjs
-node --experimental-strip-types .capture/claude-hook-outputs/session-end.mjs
+node --experimental-strip-types .capture/claude-hook-outputs/tool-output.mjs --scratch <scratch>\runs
+node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs --scratch <scratch>\runs
+node --experimental-strip-types .capture/claude-hook-outputs/precompact-pty.mjs --scratch <scratch>\runs
+node --experimental-strip-types .capture/claude-hook-outputs/session-end.mjs --scratch <scratch>\runs
 node --experimental-strip-types .capture/claude-hook-outputs/promote.mjs [--fixtures]
 ```
+
+The committed observations were captured before `environment.mjs` existed
+(2026-12-10), so with the probe source as it was then: a filter that matched
+names in exact case only and left `HKN_CAPTURE_DIR` in place, the loopback
+settings spread over whatever spelling was inherited, `session-end.mjs`'s
+cold-start runs given the whole inherited environment, and the scratch folder
+from `HKN_PROBE_SCRATCH` alone. They were not re-run after the change.
 
 `pty.mjs` holds the interactive plumbing `session-end.mjs` uses (the walk
 `precompact-pty.mjs` carries inline).

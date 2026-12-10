@@ -2,7 +2,7 @@
 // Item: does a PreCompact hook's stdout (or hookSpecificOutput.additionalContext)
 // reach the compaction request as instructions for the summary? See README.md.
 //
-//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs [variant...]
+//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs [--scratch <dir>] [variant...]
 //
 // Per variant, one project and five headless -p runs: a prompt, three more
 // with --resume, then `/compact` (or `/compact <instructions>`) with --resume,

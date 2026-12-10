@@ -3,7 +3,7 @@
 // MCP-only `updatedMCPToolOutput`) puts in front of the model, per tool and per
 // value shape. See README.md.
 //
-//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/tool-output.mjs [case...]
+//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/tool-output.mjs [--scratch <dir>] [case...]
 //
 // Each case is one headless -p run (--dangerously-skip-permissions) whose
 // scripted model calls one tool: Bash printing `hkn-original-output`, the

@@ -6,7 +6,7 @@
 // the playback lane's walk), sends three prompts, then `/compact` (or
 // `/compact <instructions>`), and reads the requests served from then on.
 //
-//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/precompact-pty.mjs [variant...]
+//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/precompact-pty.mjs [--scratch <dir>] [variant...]
 //
 // Writes <out>/precompact-pty/<version>/<variant>/summary.json (with an
 // `observation`), the compaction requests and the tee records.

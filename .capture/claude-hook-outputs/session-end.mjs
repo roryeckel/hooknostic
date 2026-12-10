@@ -3,7 +3,7 @@
 // Code's SessionEnd budget when it is package-delivered (a plugin), and what
 // happens when it does not? See README.md.
 //
-//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/session-end.mjs [variant...]
+//   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/session-end.mjs [--scratch <dir>] [variant...]
 //
 // Each variant builds a one-hook plugin with the real CLI (`hooknostic build`,
 // the SDK linked from this workspace), package-delivered and loaded with
@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { claudeBinary, claudeVersion, outDir, prepareRun, probeEnv, REPO, runProcess, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
+import { claudeBinary, claudeVersion, cleanEnv, outDir, prepareRun, probeEnv, REPO, runProcess, scratchRoot, startModelPlayback, withValues, writeJson } from "./common.mjs";
 import { createScreen, SETTLE_MS, sleep, spawnTui, until, walk } from "./pty.mjs";
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
@@ -164,7 +164,7 @@ function coldStart(runtime, dir) {
   return Array.from({ length: 5 }, (_, index) => {
     const marker = join(dir, `cold-${index}.jsonl`);
     const startedAt = Date.now();
-    execFileSync(process.execPath, [runtime], { input, env: { ...process.env, HKN_SESSIONEND_MARKER: marker, HKN_SESSIONEND_SLEEP_MS: "0" }, stdio: ["pipe", "pipe", "pipe"] });
+    execFileSync(process.execPath, [runtime], { input, env: withValues(cleanEnv(), { HKN_SESSIONEND_MARKER: marker, HKN_SESSIONEND_SLEEP_MS: "0" }), stdio: ["pipe", "pipe", "pipe"] });
     const endedAt = Date.now();
     const run = markers(marker).find((entry) => entry.phase === "run");
     return { wallMs: endedAt - startedAt, runEnteredAfterMs: run?.sinceProcessStartMs ?? null };

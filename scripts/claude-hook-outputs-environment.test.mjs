@@ -1,0 +1,94 @@
+// The environment the .capture/claude-hook-outputs probes hand Claude Code
+// (.capture/README.md, "Removing variables from a harness's environment"): on
+// Windows a child reads a name in any case, so every spelling has to go.
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { cleanEnv, scratchFolder, withValues } from "../.capture/claude-hook-outputs/environment.mjs";
+
+const inherited = {
+  Path: "C:\\bin",
+  Anthropic_Api_Key: "sk-mixed",
+  openai_api_key: "sk-lower",
+  Aws_Secret_Access_Key: "aws-mixed",
+  ClaudeCode: "1",
+  Claude_Code_Entrypoint: "cli",
+  Ai_Agent: "claude",
+  TraceParent: "00-trace",
+  Claude_Code_Git_Bash_Path: "C:\\Git\\bin\\bash.exe",
+};
+
+describe("claude-hook-outputs cleanEnv", () => {
+  it("removes credentials and an enclosing session's variables in any spelling on Windows", () => {
+    expect(cleanEnv(inherited, { platform: "win32" })).toEqual({
+      Path: "C:\\bin",
+      // The Git Bash locator is the host's shell configuration, kept in any spelling.
+      Claude_Code_Git_Bash_Path: "C:\\Git\\bin\\bash.exe",
+    });
+  });
+
+  it("removes the exact names elsewhere, where another spelling is another variable", () => {
+    const env = {
+      PATH: "/bin",
+      ANTHROPIC_API_KEY: "sk",
+      OPENAI_API_KEY: "sk",
+      CLAUDECODE: "1",
+      CLAUDE_CODE_ENTRYPOINT: "cli",
+      AI_AGENT: "claude",
+      TRACEPARENT: "00-trace",
+      CLAUDE_CODE_GIT_BASH_PATH: "/usr/bin/bash",
+      Anthropic_Api_Key: "another variable",
+    };
+    expect(cleanEnv(env, { platform: "linux" })).toEqual({
+      PATH: "/bin",
+      CLAUDE_CODE_GIT_BASH_PATH: "/usr/bin/bash",
+      Anthropic_Api_Key: "another variable",
+    });
+  });
+
+  it("clears an inherited HKN_CAPTURE_DIR, which the probes own (any spelling on Windows)", () => {
+    expect(cleanEnv({ HKN_CAPTURE_DIR: "x", Hkn_Capture_Dir: "y", KEEP: "1" }, { platform: "win32" })).toEqual({
+      KEEP: "1",
+    });
+  });
+
+  it("leaves the environment it was given unchanged", () => {
+    const env = { ...inherited };
+    cleanEnv(env, { platform: "win32" });
+    expect(env).toEqual(inherited);
+  });
+});
+
+describe("claude-hook-outputs withValues", () => {
+  it("sets each name once, whatever spelling was inherited, on Windows", () => {
+    const base = { Disable_Telemetry: "0", hkn_sessionend_marker: "elsewhere", KEEP: "1" };
+    expect(withValues(base, { DISABLE_TELEMETRY: "1", HKN_SESSIONEND_MARKER: "here" }, { platform: "win32" })).toEqual({
+      KEEP: "1",
+      DISABLE_TELEMETRY: "1",
+      HKN_SESSIONEND_MARKER: "here",
+    });
+  });
+
+  it("leaves another spelling alone elsewhere", () => {
+    expect(withValues({ Disable_Telemetry: "0" }, { DISABLE_TELEMETRY: "1" }, { platform: "linux" })).toEqual({
+      Disable_Telemetry: "0",
+      DISABLE_TELEMETRY: "1",
+    });
+  });
+});
+
+describe("claude-hook-outputs scratchFolder", () => {
+  it("takes --scratch first, as an absolute path, then HKN_PROBE_SCRATCH, then the temp folder", () => {
+    const env = { HKN_PROBE_SCRATCH: "from-env" };
+    expect(scratchFolder(["a-variant", "--scratch", "runs"], env)).toBe(resolve("runs"));
+    expect(scratchFolder(["a-variant"], env)).toBe(resolve("from-env"));
+    expect(scratchFolder([], {})).toBe(resolve(tmpdir()));
+  });
+
+  it("refuses --scratch without a folder", () => {
+    expect(() => scratchFolder(["--scratch"], {})).toThrow("--scratch needs a folder");
+    expect(() => scratchFolder(["--scratch", "--other"], {})).toThrow("--scratch needs a folder");
+  });
+});
