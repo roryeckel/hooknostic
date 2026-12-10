@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promoteFiles } from "./promote-files.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { decodeOpenCodeV2 } = await import("../../packages/adapter-opencode/src/v2/decode.ts");
 const { opencodeV2Harness } = await import("../../packages/adapter-opencode/src/v2/harness.ts");
@@ -10,6 +12,10 @@ const destination = new URL("../../fixtures/opencode/2.0/", import.meta.url);
 const redact = text => text.replaceAll(`Users\\\\${userInfo().username}\\\\`, "Users\\\\user\\\\").replaceAll(`Users/${userInfo().username}/`, "Users/user/");
 const read = async (root, name) => JSON.parse(await readFile(join(root, name), "utf8"));
 const write = (name, data) => writeFile(new URL(name, destination), redact(JSON.stringify(data, null, 2)) + "\n");
+// All of one promotion's files or none, under a lock, never replacing another
+// record (promote-files.mjs). The approval and prompt-context modes use it.
+const promote = files =>
+  promoteFiles(fileURLToPath(destination), files.map(([name, data]) => [name, redact(JSON.stringify(data, null, 2)) + "\n"]));
 const events = async root => (await readFile(join(root, "captured/events.jsonl"), "utf8")).trim().split("\n").map(JSON.parse);
 // `promote-audits.mjs subagent-background <subagent-root>`: only the 2.3.0
 // background launch and the child's inbox item from one `subagent` drive. The
@@ -235,9 +241,7 @@ if (process.argv[2] === "approval") {
   const asked = rows.find(row => row.hook === "event" && row.event.type === "permission.asked" &&
     row.event.data?.action === "hooknostic-approval" && row.event.data.sessionID === evaluation.event.sessionID);
   if (asked === undefined) throw new Error("the approval request raised no permission.asked");
-  await mkdir(new URL("approval/", destination), { recursive: true });
-  await write(`approval/evaluate-${version}.json`, evaluation);
-  await write(`approval/asked-${version}.json`, asked);
+  await promote([[`approval/evaluate-${version}.json`, evaluation], [`approval/asked-${version}.json`, asked]]);
   process.exit(0);
 }
 // `promote-audits.mjs prompt-context <prompt-context-root> <version>`: from one
@@ -264,11 +268,12 @@ if (process.argv[2] === "prompt-context") {
       fragments: fragments(typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")),
     })),
   }));
-  await mkdir(new URL("instructions/", destination), { recursive: true });
-  await write(`instructions/updated-${version}.json`, { hook: "event", event: updated });
-  // And the prompts posted while an execution ran (steered, queued), as the
-  // drive extracted them: their timeline and every agent request's fragments.
-  await write(`instructions/prompt-context-${version}.json`, { sessionID: capture.sessionID, turns, concurrent: capture.concurrent });
+  await promote([
+    [`instructions/updated-${version}.json`, { hook: "event", event: updated }],
+    // And the prompts posted while an execution ran (steered, queued), as the
+    // drive extracted them: their timeline and every agent request's fragments.
+    [`instructions/prompt-context-${version}.json`, { sessionID: capture.sessionID, turns, concurrent: capture.concurrent }],
+  ]);
   process.exit(0);
 }
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two
