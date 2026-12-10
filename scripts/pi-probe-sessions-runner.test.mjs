@@ -33,7 +33,7 @@ import {
   bundledModules,
   checkoutState,
   childEnvironment,
-  compareJavaScript,
+  compareDist,
   distPackages,
   EVIDENCE_SOURCES,
   isEvidenceSource,
@@ -42,9 +42,11 @@ import {
   parseSessionArguments,
   piVersion,
   printModeExitProblem,
+  recordedLoads,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  strayManifests,
   uncoveredLoads,
   withProcessEnvironment,
   writeNewRecord,
@@ -869,8 +871,19 @@ describe("evidence sources", () => {
     writeFileSync(join(dist, "sub", "changed.js"), "old");
     writeFileSync(join(built, "added.js"), "x");
     writeFileSync(join(dist, "stale.js"), "x");
-    writeFileSync(join(dist, "types.d.ts"), "ignored");
-    expect(compareJavaScript(built, dist)).toEqual(["added.js", "stale.js", "sub/changed.js"]);
+    // Maps and declarations differ by their build folder's paths: presence only.
+    writeFileSync(join(built, "same.js.map"), '{"sources":["../src/same.ts"]}');
+    writeFileSync(join(dist, "same.js.map"), '{"sources":["../../elsewhere/src/same.ts"]}');
+    expect(compareDist(built, dist)).toEqual(["added.js", "stale.js", "sub/changed.js"]);
+  });
+
+  it("find a file in dist that tsc does not write, such as a package.json the license plugin would read", () => {
+    const built = tempDir("hkn-pi-dist-built-");
+    const dist = tempDir("hkn-pi-dist-current-");
+    writeFileSync(join(built, "index.js"), "a");
+    writeFileSync(join(dist, "index.js"), "a");
+    writeFileSync(join(dist, "package.json"), '{"name":"@hooknostic/sdk","version":"9.9.9"}');
+    expect(compareDist(built, dist)).toEqual(["package.json"]);
   });
 });
 
@@ -998,5 +1011,88 @@ describe("bundledModules", () => {
 
   it("refuses a build that reported no input list", () => {
     expect(() => bundledModules({ artifactDir: "/nowhere" })).toThrow(/no bundle inputs/);
+  });
+});
+
+describe("unknown is never nothing", () => {
+  it("refuses a bundle input list that is missing, undefined, empty, or names no file", () => {
+    const real = join(tempDir("hkn-pi-inputs-test-"), "module.ts");
+    writeFileSync(real, "export {};\n");
+    expect(() => bundledModules({})).toThrow(/no bundle inputs/);
+    expect(() => bundledModules({ bundleInputs: undefined })).toThrow(/no bundle inputs/);
+    // What bundleInputs leaves when every metafile entry was excluded.
+    expect(() => bundledModules({ bundleInputs: [] })).toThrow(/empty list/);
+    expect(() => bundledModules({ bundleInputs: ["relative/module.ts"] })).toThrow(/no file on disk/);
+    expect(() => bundledModules({ bundleInputs: [join(real, "..", "missing.ts")] })).toThrow(/no file on disk/);
+    expect(bundledModules({ bundleInputs: [real] })).toEqual([real]);
+  });
+
+  it("refuses a load record that is empty, or lacks harness-playback.ts, which the build always loads", () => {
+    const repo = tempDir("hkn-pi-loads-repo-");
+    const fixture = join(repo, "packages", "cli", "test", "harness-playback.ts");
+    expect(() => recordedLoads(repo, [])).toThrow(/did not report harness-playback.ts/);
+    expect(() => recordedLoads(repo, [join(repo, "packages", "core", "src", "bundle.ts")])).toThrow(
+      /did not report harness-playback.ts/,
+    );
+    expect(recordedLoads(repo, [fixture])).toEqual([fixture]);
+  });
+});
+
+describe("license files", () => {
+  it("refuse the evidence when a workspace license or notice file has an uncommitted change", () => {
+    const repo = tempDir("hkn-pi-license-repo-");
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitattributes"), "* text=auto eol=lf\n");
+    writeFileSync(join(repo, "LICENSE"), "root license\n");
+    mkdirSync(join(repo, "packages", "sdk", "src"), { recursive: true });
+    writeFileSync(join(repo, "packages", "sdk", "LICENSE"), "sdk license\n");
+    writeFileSync(join(repo, "packages", "sdk", "src", "index.ts"), "export {};\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "c");
+    const state = () =>
+      checkoutState(repo, EVIDENCE_SOURCES, { root: tempDir("hkn-pi-license-root-"), baseEnv: process.env }).differing;
+    expect(state()).toEqual([]);
+    writeFileSync(join(repo, "LICENSE"), "root license, edited\n");
+    writeFileSync(join(repo, "packages", "sdk", "LICENSE"), "sdk license, edited\n");
+    // A new notice file the plugin would read too.
+    writeFileSync(join(repo, "packages", "sdk", "NOTICE.md"), "notice\n");
+    expect(state().sort()).toEqual([" M LICENSE", " M packages/sdk/LICENSE", "?? packages/sdk/NOTICE.md"].sort());
+  });
+
+  it("are evidence sources, at the root and in each package, in any case", () => {
+    for (const path of ["LICENSE", "license.md", "packages/sdk/LICENSE", "packages/core/Notice", "COPYING"]) {
+      expect(isEvidenceSource(path), path).toBe(true);
+    }
+    expect(isEvidenceSource("packages/sdk/src/LICENSE.ts")).toBe(true);
+    expect(isEvidenceSource("docs/LICENSE")).toBe(false);
+  });
+});
+
+describe("strayManifests", () => {
+  it("finds a package.json between the scratch folder and the checkout, or a Plug'n'Play manifest above it", () => {
+    const outside = tempDir("hkn-pi-stray-outside-");
+    const repo = join(outside, "checkout");
+    mkdirSync(repo);
+    // Past the checkout's named manifest, which ends the license plugin's walk.
+    writeFileSync(join(outside, "package.json"), '{"name":"elsewhere"}');
+    const scratch = join(repo, ".capture", "pi", "scratch", "runs");
+    mkdirSync(scratch, { recursive: true });
+    writeFileSync(join(repo, "package.json"), '{"name":"hooknostic-monorepo"}');
+    expect(strayManifests(repo, scratch)).toEqual([]);
+    writeFileSync(join(repo, ".capture", "pi", "scratch", "package.json"), '{"name":"@hooknostic/stray"}');
+    writeFileSync(join(scratch, ".pnp.cjs"), "");
+    writeFileSync(join(outside, ".pnp.data.json"), "{}");
+    expect(strayManifests(repo, scratch).sort()).toEqual(
+      [
+        join(repo, ".capture", "pi", "scratch", "package.json"),
+        join(scratch, ".pnp.cjs"),
+        join(outside, ".pnp.data.json"),
+      ].sort(),
+    );
   });
 });

@@ -263,9 +263,21 @@ export const EVIDENCE_SOURCES = Object.freeze([
   ":(glob).capture/pi/*.mjs",
   ":(glob).capture/pi/*.ts",
   ".capture/shell-dialects/redaction.mjs",
+  // Read with fs, not imported, by core's licenseNoticesPlugin, which embeds
+  // their text in the bundle: the license and notice files of the root and of
+  // every workspace package (its name pattern, case-insensitive), and the
+  // manifests it looks for above the scratch folder inside the checkout.
+  ...["", "packages/*/"].flatMap((at) =>
+    ["licen[cs]e*", "copying*", "notice*", "copyright*"].map((name) => `:(icase,glob)${at}${name}`),
+  ),
+  ".capture/package.json",
+  ".capture/pi/package.json",
   ":(exclude,glob)**/*.test.ts",
   ":(exclude,glob)**/*.test.mjs",
 ]);
+
+/** core's licenseNoticesPlugin's license-file pattern (bundle-support.mjs). */
+const LICENSE_FILE = /^(?:licen[cs]e|copying|notice|copyright)/i;
 
 /** {@link EVIDENCE_SOURCES} as a test on a repository-relative path with forward slashes. */
 export function isEvidenceSource(path) {
@@ -279,8 +291,44 @@ export function isEvidenceSource(path) {
     /^tsconfig[^/]*\.json$/.test(path) ||
     /^scripts\/[^/]+\.mjs$/.test(path) ||
     /^\.capture\/pi\/[^/]+\.(?:mjs|ts)$/.test(path) ||
-    path === ".capture/shell-dialects/redaction.mjs"
+    path === ".capture/shell-dialects/redaction.mjs" ||
+    (/^(?:packages\/[^/]+\/)?[^/]+$/.test(path) && LICENSE_FILE.test(path.split("/").at(-1))) ||
+    path === ".capture/package.json" ||
+    path === ".capture/pi/package.json"
   );
+}
+
+/** The manifests core's resolution and license plugins look for in each folder above a build. */
+const SHAPING_MANIFESTS = ["package.json", ".pnp.cjs", ".pnp.data.json", ".pnp.js"];
+
+/**
+ * Manifests the extension's build reads with fs while it walks up from the
+ * scratch project: a package.json between `scratch` and the checkout root
+ * (licenseNoticesPlugin takes the nearest named one, and the license files
+ * beside it, for the generated sources' notice), and a Plug'n'Play manifest
+ * anywhere up to the filesystem root (sdk-resolution). git sees neither in an
+ * ignored folder or outside the checkout, so they are refused here.
+ */
+export function strayManifests(repo, scratch, { platform = process.platform } = {}) {
+  const root = comparable(repo, platform);
+  const found = [];
+  let dir = resolve(scratch);
+  // licenseNoticesPlugin stops at the first named package.json, which at the
+  // latest is the checkout's own ("hooknostic-monorepo"): a package.json
+  // counts only below it. sdk-resolution's Plug'n'Play walk goes to the root.
+  let belowCheckout = true;
+  for (;;) {
+    if (comparable(dir, platform) === root) belowCheckout = false;
+    for (const name of SHAPING_MANIFESTS) {
+      if (name === "package.json" && !belowCheckout) continue;
+      const path = resolve(dir, name);
+      if (existsSync(path)) found.push(path);
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return found;
 }
 
 /** The repository-relative form of `path`, or undefined outside the repository. */
@@ -328,39 +376,75 @@ export function uncoveredLoads(repo, files, { root, verifiedDists = [], platform
  * The files the generated extension was bundled from, as esbuild itself
  * listed them (its metafile, through bundleRuntime and buildPlaybackArtifact's
  * `bundleInputs`). The path comments in the bundle are not read: a path with a
- * space in it does not survive being parsed back out of them. A build that
- * reports no list fails, so --evidence never checks an empty one.
+ * space in it does not survive being parsed back out of them. Anything that
+ * is not a known list fails, so "unknown" never reads as "nothing bundled": a
+ * missing or undefined list (no metafile), an empty one (the extension always
+ * bundles the runtime, so a list whose every entry was filtered out is not an
+ * answer), or an entry that is not an absolute path to an existing file.
  */
 export function bundledModules(build) {
-  if (!Array.isArray(build.bundleInputs)) {
+  const inputs = build?.bundleInputs;
+  if (!Array.isArray(inputs)) {
     throw new Error("the extension's build reported no bundle inputs (esbuild metafile); --evidence cannot check them");
   }
-  return [...build.bundleInputs];
+  if (inputs.length === 0) {
+    throw new Error("the extension's build listed no bundle inputs; an empty list is not an answer for a bundle");
+  }
+  for (const input of inputs) {
+    if (typeof input !== "string" || !isAbsolute(input) || !existsSync(input)) {
+      throw new Error(`the extension's bundle inputs list ${JSON.stringify(input)}, which is no file on disk`);
+    }
+  }
+  return [...inputs];
 }
 
-/** The `.js` files under `dir`, relative, with forward slashes. */
-function javascriptFiles(dir) {
+/**
+ * `files` (absolute paths) as the load recorder reported them, once they are
+ * shown to be a record at all: a recorder that did not run, or ran too late,
+ * reports nothing or a part, and "nothing loaded" would pass every coverage
+ * check. The build always loads harness-playback.ts after the recorder is
+ * registered, so a record without it is refused.
+ */
+export function recordedLoads(repo, files, { platform = process.platform } = {}) {
+  const fixture = comparable(resolve(repo, "packages", "cli", "test", "harness-playback.ts"), platform);
+  if (!files.some((file) => comparable(file, platform) === fixture)) {
+    throw new Error(
+      "the load recorder did not report harness-playback.ts, which the build loads; its record cannot be checked",
+    );
+  }
+  return [...files];
+}
+
+/** Every file under `dir`, relative, with forward slashes. */
+function filesUnder(dir) {
   const found = [];
   const walk = (at, prefix) => {
     for (const entry of readdirSync(at, { withFileTypes: true })) {
       const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) walk(resolve(at, entry.name), rel);
-      else if (/\.[cm]?js$/.test(entry.name)) found.push(rel);
+      else found.push(rel);
     }
   };
   if (existsSync(dir)) walk(dir, "");
   return found.sort();
 }
 
-/** The `.js` files that differ between a fresh compile in `built` and `dist`, either way. */
-export function compareJavaScript(built, dist) {
-  const fresh = javascriptFiles(built);
-  const current = javascriptFiles(dist);
+/**
+ * The files that differ between a fresh compile in `built` and `dist`: a file
+ * on one side only, whatever its kind (a package.json in dist, which
+ * licenseNoticesPlugin would read for a notice, is not one tsc writes), or a
+ * `.js` file whose bytes differ. Source maps and declarations are compared for
+ * presence only: their paths are relative to the folder they were built into.
+ */
+export function compareDist(built, dist) {
+  const fresh = new Set(filesUnder(built));
+  const current = new Set(filesUnder(dist));
   const differing = [];
   for (const file of new Set([...fresh, ...current])) {
-    const a = resolve(built, file);
-    const b = resolve(dist, file);
-    if (!existsSync(a) || !existsSync(b) || !readFileSync(a).equals(readFileSync(b))) differing.push(file);
+    if (!fresh.has(file) || !current.has(file)) differing.push(file);
+    else if (/\.[cm]?js$/.test(file) && !readFileSync(resolve(built, file)).equals(readFileSync(resolve(dist, file)))) {
+      differing.push(file);
+    }
   }
   return differing.sort();
 }
@@ -386,7 +470,7 @@ export function verifyDist(repo, name, { root, baseEnv, exec = execFileSync, pla
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  return compareJavaScript(built, resolve(repo, "packages", name, "dist"));
+  return compareDist(built, resolve(repo, "packages", name, "dist"));
 }
 
 /** The checkout's git directory and common directory, read from its `.git` without git. */

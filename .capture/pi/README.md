@@ -338,13 +338,24 @@ re-run:
   tsconfig files and `pnpm-lock.yaml`, `scripts/*.mjs`, and the runner's own
   files, tee included. The built `sdk` and `agent-plugin` dist folders, which
   git does not track, must equal a fresh `tsc -p tsconfig.build.json` of their
-  sources. A loader hook (`load-recorder.mjs`) records every file the run
-  loads, and esbuild's own input list (its metafile, returned by
-  `bundleRuntime` and passed on by `buildPlaybackArtifact`) names every file
-  bundled into the extension. Any of those not covered by the sources, a
-  verified dist folder, `node_modules` or the scratch folder refuses the
-  evidence. On this checkout the build loaded 232 files, and esbuild listed
-  122 bundle inputs, all covered.
+  sources: the same files, and the same bytes for each `.js` one. A loader
+  hook (`load-recorder.mjs`) records every file the run loads, and esbuild's
+  own input list (its metafile, returned by `bundleRuntime` and passed on by
+  `buildPlaybackArtifact`) names every file bundled into the extension. Any
+  of those not covered by the sources, a verified dist folder, `node_modules`
+  or the scratch folder refuses the evidence. On this checkout the build
+  loaded 232 files, and esbuild listed 122 bundle inputs, all covered.
+- "Unknown" never passes as "nothing". A missing, empty or unreadable input
+  list refuses the evidence, and so does a load record that lacks
+  `harness-playback.ts`.
+- Some files shape the extension without being imported or bundled: core's
+  `licenseNoticesPlugin` reads license and notice files and `package.json`
+  manifests with `fs` and embeds their text, and its Zod resolution looks for
+  Plug'n'Play manifests. The workspace license and notice files are evidence
+  sources. A `package.json` between the scratch folder and the checkout, or a
+  Plug'n'Play manifest anywhere above the scratch folder, refuses the
+  evidence (`strayManifests`), because git does not see either one in an
+  ignored folder or outside the checkout.
 - An exit before the runner's own teardown fails the session and records
   nothing. A TUI whose process exits during the observation fails with its
   exit code and signal (`observePty`). Neither can an RPC process that exits

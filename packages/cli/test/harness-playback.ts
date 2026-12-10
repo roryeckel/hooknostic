@@ -49,8 +49,12 @@ export interface PlaybackBuild {
   tracePath: string;
   events: HookEventName[];
   fields: readonly EventFieldId[];
-  /** Every file on disk the runtime bundle was built from (bundleRuntime's esbuild metafile). */
-  bundleInputs?: readonly string[];
+  /**
+   * Every file on disk the runtime bundle was built from (bundleRuntime's
+   * esbuild metafile); undefined when esbuild reported none, which means
+   * unknown, not empty.
+   */
+  bundleInputs?: readonly string[] | undefined;
 }
 
 export type ModelProtocol = "anthropic-messages" | "openai-responses" | "openai-chat";

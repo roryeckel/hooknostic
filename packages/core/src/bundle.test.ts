@@ -1350,6 +1350,7 @@ describe("bundleInputs", () => {
         resolve(workingDir, "../../node_modules/zod/index.js"),
       ].sort(),
     );
-    expect(bundleInputs(undefined, workingDir)).toEqual([]);
+    // No metafile is unknown, not "nothing bundled".
+    expect(bundleInputs(undefined, workingDir)).toBeUndefined();
   });
 });

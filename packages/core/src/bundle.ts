@@ -29,8 +29,9 @@ export interface BundledRuntime extends RuntimeBundle {
    * Every file on disk esbuild read into the bundle, as an absolute path, from
    * its metafile: the entry's imports, the runtime, node_modules. Modules
    * without a file (the stdin entry, a plugin's virtual module) are left out.
+   * Undefined when esbuild returned no metafile: unknown, never "nothing".
    */
-  inputs: string[];
+  inputs: string[] | undefined;
 }
 
 /**
@@ -150,8 +151,9 @@ export function bundleInputs(
   metafile: { inputs: Record<string, unknown> } | undefined,
   workingDir: string,
   stdinName?: string,
-): string[] {
-  if (metafile === undefined) return [];
+): string[] | undefined {
+  // No metafile is no list: unknown, which a caller must not read as empty.
+  if (metafile === undefined) return undefined;
   return Object.keys(metafile.inputs)
     .filter((key) => key !== "<stdin>" && key !== stdinName && !/^[A-Za-z][\w-]+:/.test(key))
     .map((key) => resolve(workingDir, key))

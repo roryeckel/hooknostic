@@ -81,6 +81,8 @@ const {
   parseSessionArguments,
   piVersion,
   printModeExitProblem,
+  recordedLoads,
+  strayManifests,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
@@ -238,7 +240,11 @@ function evidenceRevision() {
     if (differing.length > 0) throw new Error(`Evidence sources differ from HEAD:\n${differing.join("\n")}`);
     // esbuild's own input list (its metafile), not the bundle's path comments.
     const bundled = bundledModules(template);
-    const files = [...loadedFiles(), ...bundled];
+    const files = [...recordedLoads(repo, loadedFiles()), ...bundled];
+    // Files the build reads with fs rather than import or bundle, such as a
+    // package.json or Plug'n'Play manifest above the scratch folder.
+    const stray = strayManifests(repo, scratch);
+    if (stray.length > 0) throw new Error(`Manifests outside the checked sources would shape the build:\n${stray.join("\n")}`);
     const dists = distPackages(repo, files);
     for (const name of dists) {
       const stale = verifyDist(repo, name, { root, baseEnv });
