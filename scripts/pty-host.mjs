@@ -40,16 +40,26 @@
 // never on a command line. node-pty's spawn path itself receives them: on
 // macOS its native spawn-helper gets the program's whole environment before
 // it execs the program, and on Linux the forked child sets it before exec.
-// The IPC message is plaintext in this process's memory and the caller's. Messages that arrive before the terminal starts are kept and
-// handled once it has. Without the flag nothing is asked for and the terminal
-// starts at once, as it always has.
+// The IPC message is plaintext in this process's memory and the caller's, and
+// this process's memory can hold the values until it exits. After a kill it
+// ends on a cleanup timer (endSoon, below), which is not a deadline on that:
+// a wedged host, detached on Windows, can keep them longer. Messages that
+// arrive before the terminal starts are kept and handled once it has. Without
+// the flag nothing is asked for and the terminal starts at once, as it always
+// has.
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
-import { setTimeout } from "node:timers";
+import { clearTimeout, setTimeout } from "node:timers";
 
 import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
 
 const spec = JSON.parse(process.argv[2] ?? "{}");
+// How long a host with a private environment waits for its caller's answer.
+// startPtyHost answers in the same turn it receives the request, so the wait
+// is one IPC round trip plus however long the caller's event loop is busy;
+// 10 s leaves a loaded test or capture runner ample room, while a caller that
+// will never answer does not keep a host (and its console) alive for longer.
+const PRIVATE_ENV_WAIT_MS = 10_000;
 // A send to a caller that has gone fails asynchronously; the callback takes
 // the error, so it is dropped rather than thrown as an unhandled "error".
 const send = (message) => {
@@ -115,14 +125,29 @@ if (problem !== undefined) {
   // process's environment; messages that arrive first wait for the terminal.
   // Behind the guard above: a caller that goes before answering is a
   // `disconnect`, whose handler ends this process with no terminal to kill,
-  // so the wait never outlasts the caller and nothing is started after it.
+  // so nothing is started for it.
+  //
+  // A caller that sends the values and then dies is a different case: the
+  // values can be handled, and the terminal started with them, before this
+  // process sees the `disconnect`. That terminal is then killed when the
+  // `disconnect` arrives, like any other.
+  //
+  // A caller that stays connected but never answers is refused after
+  // PRIVATE_ENV_WAIT_MS, with nothing started: the refusal reaches the
+  // caller's onError, closes the channel, and the `disconnect` handling ends
+  // this process.
   const early = [];
+  const timeout = setTimeout(() => {
+    process.off("message", waiting);
+    refuse(`no private environment within ${PRIVATE_ENV_WAIT_MS} ms of asking; nothing started`);
+  }, PRIVATE_ENV_WAIT_MS);
   const waiting = (message) => {
     if (message?.type !== "private-env") {
       early.push(message);
       return;
     }
     process.off("message", waiting);
+    clearTimeout(timeout);
     if (!process.connected) return;
     const privateEnv = message.env !== null && typeof message.env === "object" ? message.env : {};
     start({ ...env, ...privateEnv });

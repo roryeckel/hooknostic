@@ -263,7 +263,8 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
   // `finally`, whatever `check` throws. With `privateEnv`, the host is started
   // with a private environment, so it asks the caller before it starts
   // anything; `when` "asked" has the caller exit from that request, before
-  // startPtyHost can answer it. With `busy`, the preload keeps a timer pending
+  // startPtyHost can answer it; "silent" has the caller stay connected and
+  // never answer, and report how the host ended. With `busy`, the preload keeps a timer pending
   // in the host: a host with no terminal and a closed channel otherwise exits
   // as soon as its event loop is empty, which would hide a wait that does not
   // end itself.
@@ -304,6 +305,19 @@ const startProcess = (...args) => {
     if (message?.type === "ready") say({ host: host.pid, program: message.pid });
     else if (message?.type === "private-env-request" && ${JSON.stringify(when)} === "asked") say({ host: host.pid, asked: true });
   });
+  if (${JSON.stringify(when)} === "silent") {
+    // Connected but silent: startPtyHost's own message listener is never
+    // added, so the request goes unanswered; this caller stays until the host ends.
+    let askedAt;
+    const errors = [];
+    host.on("message", (message) => {
+      if (message?.type === "private-env-request") askedAt = Date.now();
+      else if (message?.type === "error") errors.push(message.message);
+    });
+    host.on("exit", (code) => say({ host: host.pid, asked: askedAt !== undefined, waited: Date.now() - askedAt, code, errors }));
+    const on = host.on.bind(host);
+    host.on = (event, listener) => (event === "message" ? host : on(event, listener));
+  }
   return host;
 };
 const env = { ...process.env, HKN_PTY_SECRET: "hkn-secret-value", NODE_OPTIONS: ${JSON.stringify(`--import=${pathToFileURL(probe).href}`)} };
@@ -405,6 +419,25 @@ if (${JSON.stringify(when)} === "start") say({ host: term.hostPid });
         expect(programs()).toEqual([]);
       },
       { privateEnv: true, busy: true },
+    );
+  }, 60_000);
+
+  it("starts no terminal, and ends the host, when a connected caller never answers the private-environment request", async () => {
+    // The host's wait is bounded (PRIVATE_ENV_WAIT_MS, 10 s, in pty-host.mjs):
+    // it refuses, closes the channel and ends, rather than waiting forever on
+    // a caller that is still there. The margin covers the 250 ms end timer
+    // and a loaded machine.
+    await orphan(
+      "silent",
+      async ({ pids, programs }) => {
+        expect(pids.asked).toBe(true);
+        expect(pids.waited).toBeLessThan(10_000 + 5_000);
+        expect(pids.code).toBe(1);
+        expect(pids.errors).toEqual([expect.stringMatching(/^no private environment within 10000 ms of asking/)]);
+        expect(alive(pids.host)).toBe(false);
+        expect(programs()).toEqual([]);
+      },
+      { privateEnv: true },
     );
   }, 60_000);
 

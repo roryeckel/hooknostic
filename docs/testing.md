@@ -325,6 +325,11 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
     skipped while no terminal exists, the first failed 3 of 3; with the
     `process.connected` check moved past the handshake, the second failed 3
     of 3.
+  - A caller that stays connected and never answers the request: the host
+    refuses after its 10 s wait (`PRIVATE_ENV_WAIT_MS`), reports that through
+    the caller's error path, starts nothing, and exits with code 1 within
+    15 s of asking. With the wait unbounded it failed 3 of 3: the host was
+    still waiting when the test's caller timed out at 30 s.
 
 **What a detached host changes on a desktop.** A detached host has no
 console, so node-pty's console-list agent, which node-pty forks without
@@ -705,9 +710,14 @@ runner a test names, and their imports), each `checked`, `runner` or
   auto-mode probe does, for its session token), the host asks for those values
   over IPC and merges them into the terminal's launch only. The host's own
   environment stays credential-free. Once it has them, the host's memory can
-  hold them until it exits, which can be up to about 6 s after its caller
-  has gone (on Windows too, now that the host is detached: "The shared PTY
-  host"). A caller that goes before answering never sends them.
+  hold them until it exits. The host can outlive its caller, on Windows too
+  now that it is detached ("The shared PTY host"); the 6 s there is a cleanup
+  timer set after its kill, not a deadline on how long the values stay in
+  memory, and a wedged host can keep them longer. A caller that goes before
+  answering never sends them. A caller that sends them and then dies can be
+  outrun: the terminal may start with them before the host sees the
+  `disconnect`, and is killed when it does. A caller that stays connected
+  but never answers is refused after 10 s, with nothing started.
 
 **A stand-in harness's recorder is the stand-in's own.** A launch never
 inherits `NODE_OPTIONS` and never sets it, so no preload reaches a harness,
