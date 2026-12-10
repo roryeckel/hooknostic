@@ -29,6 +29,7 @@ import {
   claudeFileCodec,
   claudeShellCodec,
 } from "./toolmap.js";
+import { validateClaudeEffect } from "./validate.js";
 export { claudeHarness } from "./harness.js";
 export { COPILOT_EXCLUSION } from "./project.js";
 
@@ -127,10 +128,11 @@ export function claudeAdapter(): HarnessAdapter {
     shellDialect: {
       source: "tool",
       rationale:
-        "Set on every shell view: Bash is posix and PowerShell is powershell. Each tool ran only shells of its " +
+        "Bash is posix and PowerShell is powershell. Each tool ran only shells of its " +
         "family in every captured host configuration, so the tool name establishes it; the family, not the " +
         "interpreter (Bash ran bash and zsh, PowerShell both editions). A Windows host without Git for Windows " +
-        "produced no Bash call: where Claude Code started, PowerShell was its only shell tool.",
+        "produced no Bash call: where Claude Code started, PowerShell was its only shell tool. A Monitor " +
+        "command's shell view carries no dialect: no capture has established which interpreter runs it.",
       evidence: ".capture/shell-dialects",
     },
 
@@ -197,6 +199,7 @@ export function claudeAdapter(): HarnessAdapter {
         return decodeClaude(nativeEvent, invocation);
       },
       apply: applyClaude,
+      validateEffect: validateClaudeEffect,
     },
   };
 }

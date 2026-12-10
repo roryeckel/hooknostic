@@ -156,7 +156,7 @@ describe("Codex command shim stream draining", () => {
 async function runCodexShim(
   pluginSource: string,
   capabilities: Record<string, "exact">,
-  extra: { env?: NodeJS.ProcessEnv; input?: string } = {},
+  extra: { env?: NodeJS.ProcessEnv; input?: string; onHookError?: "continue" | "block" } = {},
 ): Promise<{ stdout: string; stderr: string; code: number | null; elapsedMs: number }> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-codex-shim-"));
   cleanup.push(dir);
@@ -168,7 +168,7 @@ async function runCodexShim(
       entryImportPath: pluginPath.replaceAll("\\", "/"),
       capabilities,
       minimumCapabilityLevel: "emulated",
-      policy: { onHookError: "continue", timeoutMs: 5_000, contextCharLimit: 4_000_000 },
+      policy: { onHookError: extra.onHookError ?? "continue", timeoutMs: 5_000, contextCharLimit: 4_000_000 },
     }),
     resolveDir: dir,
     alias: ALIAS,
@@ -299,6 +299,61 @@ describe("Codex command shim handler-error report", () => {
     });
     expect(result.stderr).toContain("hooknostic internal [PreToolUse]: unprintable hook id");
   });
+});
+
+describe("Codex command shim sends a rewrite exactly as dispatch checked it", () => {
+  // The SDK checks a rewrite by its property descriptors. A Proxy can describe
+  // one value and return another from its get trap: dispatch's copy read the
+  // get trap, so a nested getter ran, a symbol key vanished, and the shim sent
+  // "allow" with what the getter returned. The copy reads descriptors too, in
+  // the same walk as the check, so neither the trap nor the getter is called.
+  const PROXY_REWRITE = `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+    const swapped = {
+      [Symbol("hidden")]: "dropped",
+      get sneaky() { globalThis.__hknGetterRan = true; return "from a getter"; },
+    };
+    const rewrite = new Proxy({ command: "ls", nested: { ok: true } }, {
+      get(target, key, receiver) {
+        if (key === "command") return "via get";
+        if (key === "nested") return swapped;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    export default definePlugin({ name: "proxy-rewrite", hooks: [
+      hook("tool.before", {
+        id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+        async run() { return replaceInput(rewrite); },
+      }),
+      hook("tool.before", {
+        id: "guard", capabilities: { "tool.before.context.add": "required" },
+        async run(event) {
+          return { kind: "addContext", context: JSON.stringify({
+            seen: event.tool.input, shell: event.tool.shell?.command ?? null, getterRan: globalThis.__hknGetterRan === true,
+          }) };
+        },
+      }),
+    ] });`;
+  const CAPABILITIES = {
+    "tool.before.observe": "exact",
+    "tool.before.input.replace": "exact",
+    "tool.before.context.add": "exact",
+  } as const;
+
+  it.each(["continue", "block"] as const)(
+    "sends what the Proxy's descriptors hold, and runs no getter, under onHookError %s",
+    async (onHookError) => {
+      const result = await runCodexShim(PROXY_REWRITE, CAPABILITIES, { onHookError });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe("");
+      const specific = JSON.parse(result.stdout).hookSpecificOutput;
+      expect(specific.permissionDecision).toBe("allow");
+      expect(specific.updatedInput).toEqual({ command: "ls", nested: { ok: true } });
+      const guard = JSON.parse(specific.additionalContext);
+      expect(guard.seen).toEqual(specific.updatedInput);
+      expect(guard.shell === null || guard.shell === "ls").toBe(true);
+      expect(guard.getterRan).toBe(false);
+    },
+  );
 });
 
 describe("Codex command shim output discipline", () => {

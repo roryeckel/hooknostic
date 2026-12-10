@@ -6,6 +6,8 @@ import { createRequire, register } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withoutNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { playbackModelInfo, startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -23,7 +25,7 @@ writeFileSync(catalog, JSON.stringify({ models: [playbackModelInfo({ tool_mode: 
 const packageJson = join(process.env.APPDATA, "npm/node_modules/@openai/codex/package.json");
 const require = createRequire(packageJson);
 const binary = join(dirname(require.resolve("@openai/codex-win32-x64/package.json")), "vendor/x86_64-pc-windows-msvc/bin/codex.exe");
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|PASSWORD|API_KEY|^OPENAI_|^CODEX_/i.test(key)));
+const env = withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|^OPENAI_|^CODEX_/i]);
 Object.assign(env, { CODEX_HOME: home, HOME: root, USERPROFILE: root, CODEX_MANAGED_PACKAGE_ROOT: dirname(packageJson), CODEX_MANAGED_BY_NPM: "1" });
 const q = value => `'${String(value).replaceAll("'", "''")}'`;
 const sandbox = process.argv.includes("--unsandboxed") ? "danger-full-access" : "workspace-write";

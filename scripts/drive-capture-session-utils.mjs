@@ -2,7 +2,7 @@
 // these separate lets their filesystem and entrypoint behavior be tested
 // without loading the driver's TypeScript playback dependencies.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const SYNTHETIC_CAPTURE_FILES = {
   // The OpenCode tee records its own module initialization as a diagnostic.
@@ -27,6 +27,30 @@ export function listCaptured(dir) {
 export function resetCaptureDir(dir) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+}
+
+/**
+ * How the drift driver's OpenCode v2 lane launches `.capture/opencode-v2/drive.mjs`
+ * with Node: its arguments, its working folder (`repo`), and its environment,
+ * `env` plus HKN_CAPTURE_ROOT, the folder it records in. That folder is
+ * `scratch` resolved against `cwd`, where the driver started, and is returned
+ * as well: absolute, as prepareScratch makes it for the other lanes, because
+ * the drive runs in the checkout, where a relative path would name another
+ * folder. Creates nothing; the driver makes the folder and starts the drive.
+ *
+ * @param {string} repo
+ * @param {string} scratch
+ * @param {Record<string, string | undefined>} env
+ * @param {string} [cwd]
+ */
+export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
+  const root = resolve(cwd, scratch);
+  return {
+    scratch: root,
+    args: ["--experimental-strip-types", join(repo, ".capture/opencode-v2/drive.mjs"), "observe"],
+    cwd: repo,
+    env: { ...env, HKN_CAPTURE_ROOT: root },
+  };
 }
 
 /**

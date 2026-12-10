@@ -1,0 +1,18 @@
+{
+  "session_id": "6908a9cb-c25f-4352-b070-ff0f75c50567",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\mcp-bypass-CAAz8u\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-claude-68fc637b90ef8598-9829135b-47f9-4c9e-854e-4ab5ddd337c4-scratchpad-claude-final-runs-mcp-bypass-CAAz8u-project\\6908a9cb-c25f-4352-b070-ff0f75c50567.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\mcp-bypass-CAAz8u\\project",
+  "prompt_id": "535d0b46-5bd7-4214-9d15-95914a153991",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+  "tool_input": {},
+  "tool_use_id": "toolu_playback_2",
+  "mcp_server": {
+    "name": "hooknostic_fixture",
+    "source": "dynamic"
+  }
+}

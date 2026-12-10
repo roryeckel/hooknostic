@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
 const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
@@ -285,9 +287,8 @@ if (registry) {
   env.npm_config_userconfig = join(root, ".npmrc");
   env.npm_config_cache = join(root, "npm-cache");
 }
-for (const name of Object.keys(env)) {
-  if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/.test(name) && name !== "HKN_PLAYBACK_KEY") delete env[name];
-}
+// Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
+deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
 // The drive's own settings, after the strip that removes the host's: no model
 // catalog fetch and no update check (.capture/network-egress). Every harness
 // process below inherits this env: `run` here, `serve --stdio` in lifecycle.mjs

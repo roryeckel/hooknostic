@@ -24,7 +24,7 @@
         "PreToolUse"
       ],
       "kind": "array",
-      "hash": "c549a1b03a353209742acf01c9e15b35030d0653b0d839e825350f225b773e02",
+      "hash": "b95d11a6ed46cf18457923387ccdcca54cdef8da3501c18f44a9970029a65cf0",
       "context": []
     },
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/hooks/hooks.json",
-      "hash": "3caaa45b89c1bc49a8d5fe949f94416530b4712576c8c7bda6a3c34f09e8333b",
+      "hash": "84ac6de34e08d03a702e901536445fabce22aaf7d60580c1cdd214f392f701e0",
       "mode": 420
     },
     {
@@ -99,12 +99,12 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/runtime/hooknostic.mjs",
-      "hash": "adea437ee69a4e36f35e7a3b0a32d08597d9d3d51c4eb9596988e4bce862c41e",
+      "hash": "78a5d157a3a5f2659492efb335bdeb70dffb39e1706876729e6dc0cc0f14266a",
       "mode": 420
     },
     {
       "path": ".hooknostic/artifacts/codex/.codex/hooknostic/hooknostic.mjs",
-      "hash": "ccfad6f9cf88939efb9a568fa57d3b90c2bcf8c184d28c534e85f82f1f4d4bd0",
+      "hash": "2c49b7eefba3416904b6231eb0554da7d27ce6bfa70ff2f9a6b5a10b88b31426",
       "mode": 420
     },
     {
@@ -149,7 +149,7 @@
     },
     {
       "path": ".hooknostic/artifacts/copilot/runtime/hooknostic.mjs",
-      "hash": "86a5b266038833c0e96cedbb5345d679a3e8b25dca357206ab1066e83ed3eca9",
+      "hash": "0d1fd65e1252fd4ffcc0ae13622098526a37d45b3b9be167920fe96991eddfb0",
       "mode": 420
     },
     {
@@ -159,7 +159,7 @@
     },
     {
       "path": ".hooknostic/artifacts/opencode/.opencode/plugins/hooknostic.js",
-      "hash": "02da074f199c6696dc3f27c979b6e94f53db1483a34ab0b16bdf227600fdaeb1",
+      "hash": "3d0b14160ae1e6fca07721399c99bd0a0b259f523b5b461ecd64daaffa341cd2",
       "mode": 420
     },
     {
@@ -179,7 +179,7 @@
     },
     {
       "path": ".hooknostic/artifacts/pi/.pi/extensions/hooknostic.js",
-      "hash": "71856b1271b20665e93f9acf31e973606b21c7a9fdbfdff29e14615a921c0755",
+      "hash": "acb6ac51e34273aeec7c38687809623e422ef1ddf3fca734b7842096ceeb2294",
       "mode": 420
     },
     {

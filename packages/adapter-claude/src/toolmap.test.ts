@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 
 import type { ShellDialect } from "@hooknostic/sdk";
 
-import { CLAUDE_SHELL_SHAPES } from "./toolmap.js";
+import { classifyClaudeTool, CLAUDE_SHELL_SHAPES } from "./toolmap.js";
+
+/** The shell tools whose name pins a dialect; the rest leave it absent (ADR-0029). */
+const PINNED = Object.keys(CLAUDE_SHELL_SHAPES).filter((tool) => CLAUDE_SHELL_SHAPES[tool]!.dialect !== undefined);
 
 interface ObservedCase {
   harness: string;
@@ -70,9 +73,13 @@ describe("the dialect each Claude Code shell tool pins", () => {
     // Each comparison still contributes, and each pinned tool was seen running:
     // a re-promotion that lost one would otherwise leave this checking less.
     expect([...new Set(ran.map(({ file }) => file))].sort()).toEqual([...COMPARISONS].sort());
-    expect([...new Set(ran.map(({ entry }) => entry.before!.tool_name))].sort()).toEqual(
-      Object.keys(CLAUDE_SHELL_SHAPES).sort(),
-    );
+    expect([...new Set(ran.map(({ entry }) => entry.before!.tool_name))].sort()).toEqual([...PINNED].sort());
+  });
+
+  it("pins every shell tool but Monitor, whose interpreter no capture has seen", () => {
+    // A dialect may only be dropped on purpose: a table edit that lost Bash's
+    // or PowerShell's pin would otherwise pass the test above unnoticed.
+    expect(Object.keys(CLAUDE_SHELL_SHAPES).filter((tool) => !PINNED.includes(tool))).toEqual(["Monitor"]);
   });
 
   it("never met a Bash call on the Windows host with no Git for Windows", () => {
@@ -141,5 +148,26 @@ describe("the dialect each Claude Code shell tool pins", () => {
     }
     // No call is left over: none under a configuration that is not listed, none under another name.
     expect(record.cases).toHaveLength(started.length);
+  });
+});
+
+describe("Claude's Monitor tool", () => {
+  // pre-tool-monitor (2.1.337, .capture/claude-hook-surface): Monitor names its
+  // shell command `command`; a WebSocket watch sends `ws` instead.
+  it("is a shell tool whose command is the shell view", () => {
+    const input = { description: "watch", timeout_ms: 60_000, command: "tail -f build.log" };
+    expect(classifyClaudeTool("Monitor", input)).toEqual({
+      kind: "shell",
+      nativeName: "Monitor",
+      input,
+      shell: { command: "tail -f build.log", commandKey: "command" },
+    });
+  });
+
+  it("classifies a WebSocket watch as no shell call at all", () => {
+    // pre-tool-monitor-ws: a watch runs no shell command, and a shell guard
+    // that refuses calls it cannot read (writing-hooks-safely) would deny it.
+    const input = { description: "watch", timeout_ms: 60_000, ws: { url: "ws://127.0.0.1:1" } };
+    expect(classifyClaudeTool("Monitor", input)).toEqual({ kind: "other", nativeName: "Monitor", input });
   });
 });

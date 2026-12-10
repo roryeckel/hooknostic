@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
+import { withoutNames } from "../../scripts/environment-names.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic project startup "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
 mkdirSync(join(project, ".codex"), { recursive: true });
 mkdirSync(join(project, "nested"));
 mkdirSync(home);
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME/i.test(key)));
+const env = withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME/i]);
 Object.assign(env, { CODEX_HOME: home, SYNTHETIC_VALUE: "synthetic-value", SYNTHETIC_HEADER: "synthetic-header" });
 const requests = [];
 const server = createServer(async (req, res) => {
