@@ -79,8 +79,7 @@ The unevidenced capability ratings:
 - Claude Code `>=2.0 <3`: `permission.request.context.add` (the drive asserts
   nothing about it), `context.compact.before.block` (compaction is
   inconclusive on every lane).
-- Codex CLI, from 0.140 (one profile when this was written; the model-request
-  profile later split it at 0.171): `tool.before.requestApproval` (inconclusive),
+- Codex CLI `>=0.140 <1`: `tool.before.requestApproval` (inconclusive),
   `agent.stop.prevent` (`stop-prevent` spawns no subagent, and
   `.capture/codex-output` drove `Stop` only).
 - Pi `>=0.84 <1`: `turn.stop.prevent` (emulated). Its only probe counted two
