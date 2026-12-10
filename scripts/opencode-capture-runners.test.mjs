@@ -38,12 +38,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { opencodeHarness } from "../packages/adapter-opencode/src/harness.ts";
-import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
+import { runnerEnvironment, toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const lane = process.env["HOOKNOSTIC_PLAYBACK"];
@@ -100,6 +100,39 @@ function checkoutRecords(folders) {
 }
 
 /**
+ * The environment a runner starts with here, built before it starts
+ * (runnerEnvironment in scripts/isolated-launch.mjs): `host` scrubbed, so no
+ * host NODE_OPTIONS preload runs in the runner and no inherited HKN_RAW_DIR or
+ * other record folder reaches it, the lane's settings (the build, the binary,
+ * the network mode, the ripgrep and npm caches) handed on by name, and then,
+ * set on purpose, the hostile host this suite stands for: its homes, temp
+ * folders and OpenCode configuration in `sentinel`, `temp` and `config`, and
+ * `extra`.
+ */
+function hostedEnvironment(host, { sentinel, temp, config, extra = {} }) {
+  const home = join(sentinel, "home");
+  return runnerEnvironment(host, {
+    set: {
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(sentinel, "appdata"),
+      LOCALAPPDATA: join(sentinel, "localappdata"),
+      ...(process.platform === "win32" ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+      XDG_CONFIG_HOME: join(sentinel, "config"),
+      XDG_DATA_HOME: join(sentinel, "data"),
+      XDG_STATE_HOME: join(sentinel, "state"),
+      XDG_CACHE_HOME: join(sentinel, "cache"),
+      TEMP: temp,
+      TMP: temp,
+      TMPDIR: temp,
+      HOOKNOSTIC_PLAYBACK_VERSION: host["HOOKNOSTIC_PLAYBACK_VERSION"] ?? opencodeHarness.referenceVersion,
+      [process.platform === "win32" ? "opencode_config" : "OPENCODE_CONFIG"]: config,
+      ...extra,
+    },
+  });
+}
+
+/**
  * Runs `args` (a runner and its arguments; a function receives the case's work
  * folder) under a hostile host, with `extra` (likewise) added to its
  * environment. `records` names the .capture/ folders whose checkout records
@@ -115,31 +148,7 @@ function runAsHosted(args, { extra = () => ({}), records = [] } = {}) {
   const config = join(root, "opencode.managed.json");
   writeFileSync(config, JSON.stringify({ skills: [join(root, "skills")] }));
   const home = join(sentinel, "home");
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) =>
-        !["OPENCODE_CONFIG", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"].includes(
-          name.toUpperCase(),
-        ),
-    ),
-  );
-  Object.assign(env, {
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join(sentinel, "appdata"),
-    LOCALAPPDATA: join(sentinel, "localappdata"),
-    ...(process.platform === "win32" ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
-    XDG_CONFIG_HOME: join(sentinel, "config"),
-    XDG_DATA_HOME: join(sentinel, "data"),
-    XDG_STATE_HOME: join(sentinel, "state"),
-    XDG_CACHE_HOME: join(sentinel, "cache"),
-    TEMP: temp,
-    TMP: temp,
-    TMPDIR: temp,
-    HOOKNOSTIC_PLAYBACK_VERSION: process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? opencodeHarness.referenceVersion,
-    [process.platform === "win32" ? "opencode_config" : "OPENCODE_CONFIG"]: config,
-    ...extra(work),
-  });
+  const env = hostedEnvironment(process.env, { sentinel, temp, config, extra: extra(work) });
   mkdirSync(home, { recursive: true });
   const resolved = args.map((arg) => (typeof arg === "function" ? arg(work) : arg));
   const before = checkoutRecords(records);
@@ -182,6 +191,39 @@ const runnerTimeout = RUNNER_TIMEOUT_MS + 30_000;
 const out = (work) => join(work, "out");
 // shell-dialects writes its records under HKN_CAPTURE_ROOT, set to the case's
 // work folder; the runners that otherwise write to the checkout get --out.
+
+describe("a hosted runner's environment", () => {
+  it("is built before the runner starts: no host preload runs in it, and no inherited raw folder reaches it", () => {
+    const root = mkdtempSync(join(tmpdir(), "hooknostic-hosted-env-"));
+    cleanup.push(root);
+    const marker = join(root, "preload-ran");
+    const preload = join(root, "preload.mjs");
+    writeFileSync(
+      preload,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n`,
+    );
+    const raw = join(root, "host-raw");
+    const config = join(root, "opencode.managed.json");
+    const env = hostedEnvironment(
+      { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, HKN_RAW_DIR: raw },
+      { sentinel: join(root, "host"), temp: join(root, "temp"), config },
+    );
+    // A Node process started as runAsHosted starts a runner, reporting what it got.
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        "console.log(JSON.stringify(Object.keys(process.env).filter((name) => /^(node_options|hkn_raw_dir|opencode_config)$/i.test(name)).map((name) => name.toUpperCase())))",
+      ],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(marker), "the host's preload ran in the runner's process").toBe(false);
+    // The hostile OpenCode configuration is this suite's on purpose; the rest is gone.
+    expect(JSON.parse(result.stdout)).toEqual(["OPENCODE_CONFIG"]);
+    expect(existsSync(raw)).toBe(false);
+  });
+});
 
 describe.skipIf(family !== "v1")("OpenCode v1 capture runners, run as an OpenCode host would", () => {
   it("names the native binary of the build under test", () => {

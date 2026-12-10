@@ -13,6 +13,8 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { runnerEnvironment } from "./isolated-launch.mjs";
+
 const SYNTHETIC_CAPTURE_FILES = {
   // The OpenCode tee records its own module initialization as a diagnostic.
   // It is not a native hook callback and has no fixture counterpart.
@@ -135,25 +137,20 @@ export async function runV2Drive(drive, start) {
 }
 
 /**
- * The names that say where a run records (scripts/isolated-launch.mjs
- * RECORD_LOCATIONS), matched in any letter case: a Windows child reads any
- * spelling, and a POSIX drive started from a Windows-made environment can carry
- * one too, so no inherited spelling may sit beside the root the driver owns.
- */
-const RECORD_SELECTORS = /^(?:HKN_CAPTURE_DIR|HKN_CAPTURE_ROOT|HKN_PLAYBACK_ARTIFACT_DIR)$/i;
-
-/**
  * How the drift driver's OpenCode v2 lane launches `.capture/opencode-v2/drive.mjs`
  * with Node: its arguments (the script by absolute path), its working folder,
  * and its environment. The root is the caller's: `scratch` resolved against
  * `cwd`, where the driver started, returned as `scratch`. The drive makes a
  * fresh run folder under it for each run and records there (runV2Drive reads
  * it), so a reused root keeps earlier runs in their own folders. The working
- * folder is `<root>/driver`, never the checkout. The environment is `env`
- * without any inherited record selector in any letter case, then
- * HKN_CAPTURE_ROOT set to the caller's root, and a relative HKN_RIPGREP_DIR made
- * absolute, since the drive no longer starts where the driver did. Creates
- * nothing; runV2Drive makes both folders and starts the drive.
+ * folder is `<root>/driver`, never the checkout. The environment is built
+ * before the drive starts (runnerEnvironment in scripts/isolated-launch.mjs):
+ * nothing inherited but the scrubbed base, so no host NODE_OPTIONS preload runs
+ * in the drive and no inherited record folder reaches it; explicitly, the
+ * runner settings (the build, the binary, the network mode), npm's cache,
+ * HKN_CAPTURE_ROOT set to the caller's root, and HKN_RIPGREP_DIR made absolute,
+ * since the drive no longer starts where the driver did. Creates nothing;
+ * runV2Drive makes both folders and starts the drive.
  *
  * @param {string} repo
  * @param {string} scratch
@@ -162,14 +159,14 @@ const RECORD_SELECTORS = /^(?:HKN_CAPTURE_DIR|HKN_CAPTURE_ROOT|HKN_PLAYBACK_ARTI
  */
 export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
   const root = resolve(cwd, scratch);
-  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !RECORD_SELECTORS.test(name)));
-  const ripgrep = Object.keys(kept).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
-  if (ripgrep !== undefined && kept[ripgrep]) kept[ripgrep] = resolve(cwd, kept[ripgrep]);
+  const ripgrep = Object.keys(env).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
+  const set = { HKN_CAPTURE_ROOT: root };
+  if (ripgrep !== undefined && env[ripgrep]) set.HKN_RIPGREP_DIR = resolve(cwd, env[ripgrep]);
   return {
     scratch: root,
     args: ["--experimental-strip-types", resolve(repo, ".capture/opencode-v2/drive.mjs"), "observe"],
     cwd: join(root, "driver"),
-    env: { ...kept, HKN_CAPTURE_ROOT: root },
+    env: runnerEnvironment(env, { set }),
   };
 }
 

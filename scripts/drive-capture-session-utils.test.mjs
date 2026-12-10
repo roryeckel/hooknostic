@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -95,7 +95,12 @@ describe("the drift driver's OpenCode v2 lane", () => {
   const launchedFrom = join(tmpdir(), "hooknostic-v2-launch-never-created");
 
   it("hands a relative --scratch to the drive as an absolute HKN_CAPTURE_ROOT, from where the driver started", () => {
-    const drive = openCodeV2Drive(repo, "relative-scratch", { HKN_SYNTHETIC: "kept" }, launchedFrom);
+    const drive = openCodeV2Drive(
+      repo,
+      "relative-scratch",
+      { HKN_SYNTHETIC: "inherited", HKN_OPENCODE_BINARY: "/opt/opencode" },
+      launchedFrom,
+    );
     expect(isAbsolute(drive.env.HKN_CAPTURE_ROOT)).toBe(true);
     expect(drive.env.HKN_CAPTURE_ROOT).toBe(join(launchedFrom, "relative-scratch"));
     // The driver makes this folder and reads the drive's records from it.
@@ -108,9 +113,41 @@ describe("the drift driver's OpenCode v2 lane", () => {
       resolve(repo, ".capture/opencode-v2/drive.mjs"),
       "observe",
     ]);
-    expect(drive.env.HKN_SYNTHETIC).toBe("kept");
+    // Only what the driver hands it on purpose: the selected binary, not any other inherited name.
+    expect(drive.env.HKN_OPENCODE_BINARY).toBe("/opt/opencode");
+    expect(drive.env.HKN_SYNTHETIC).toBeUndefined();
     expect(existsSync(launchedFrom)).toBe(false);
     expect(existsSync(join(repo, "relative-scratch"))).toBe(false);
+  });
+
+  it("builds the drive's environment before it starts: no host preload runs in it, and no inherited raw folder reaches it", () => {
+    const root = mkdtempSync(join(tmpdir(), "hooknostic-v2-runner-env-"));
+    tempDirs.push(root);
+    const marker = join(root, "preload-ran");
+    const preload = join(root, "preload.mjs");
+    writeFileSync(
+      preload,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n`,
+    );
+    const raw = join(root, "host-raw");
+    const drive = openCodeV2Drive(repo, join(root, "scratch"), {
+      ...process.env,
+      NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+      HKN_RAW_DIR: raw,
+    });
+    // A Node process started with the drive's environment, as the driver starts drive.mjs.
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        "console.log(JSON.stringify(Object.keys(process.env).filter((name) => /^(node_options|hkn_raw_dir)$/i.test(name))))",
+      ],
+      { cwd: root, env: drive.env, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(marker), "the host's preload ran in the drive's process").toBe(false);
+    expect(JSON.parse(result.stdout)).toEqual([]);
+    expect(existsSync(raw)).toBe(false);
   });
 
   it("starts the drive with only its own record root, whatever spelling an inherited selector has", () => {

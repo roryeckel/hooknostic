@@ -2,14 +2,30 @@
 // drift driver and the capture runners use it: caseLaunch, caseEnvironment and
 // assertCaseLaunch. The #352 runner's forms of the same checks are pinned in
 // capture-conventions.test.mjs.
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { assertCaseLaunch, caseEnvironment, caseLaunch, RECORD_LOCATIONS } from "./isolated-launch.mjs";
+import {
+  assertCaseLaunch,
+  caseEnvironment,
+  caseLaunch,
+  RECORD_LOCATIONS,
+  runnerEnvironment,
+} from "./isolated-launch.mjs";
 
 const made = [];
 afterEach(() => {
@@ -337,5 +353,74 @@ describe("a case launch", () => {
     }
     expect(() => caseLaunch({ scratch, caseRoot: join(scratch, "case") })).toThrow(/is not inside the scratch folder/);
     expect(readdirSync(outside)).toEqual([]);
+  });
+});
+
+describe("a runner's environment and the stand-in recorder", () => {
+  const host = {
+    PATH: "/usr/bin",
+    HOME: "/home/someone",
+    NODE_OPTIONS: "--import=/host/preload.mjs",
+    HKN_RAW_DIR: "/host/raw",
+    HKN_STAND_IN_PRELOAD: "/host/recorder.mjs",
+    HKN_MODEL_ID: "host",
+    HOOKNOSTIC_PLAYBACK: "opencode-v2",
+    HOOKNOSTIC_PLAYBACK_TRACE: "/host/trace",
+    HKN_OPENCODE_BINARY: "/opt/opencode",
+    npm_config_registry: "https://mirror.example/",
+    npm_config_cache: "/host/npm-cache",
+  };
+
+  it("hands a runner only its scrubbed base and what it is given by name", () => {
+    const env = runnerEnvironment(host, { set: { HKN_CAPTURE_ROOT: "/caller/root" }, platform: "linux" });
+    expect(Object.keys(env).sort()).toEqual(
+      [
+        "GIT_CONFIG_NOSYSTEM",
+        "HKN_CAPTURE_ROOT",
+        "HKN_OPENCODE_BINARY",
+        "HOME",
+        "HOOKNOSTIC_PLAYBACK",
+        "NODE_V8_COVERAGE",
+        "PATH",
+        "npm_config_cache",
+      ].sort(),
+    );
+    expect(env.npm_config_cache).toBe("/host/npm-cache");
+  });
+
+  it("forwards a stand-in recorder only when the caller names it, as an absolute path", () => {
+    expect(runnerEnvironment(host, { platform: "linux" }).HKN_STAND_IN_PRELOAD).toBeUndefined();
+    expect(
+      runnerEnvironment(host, { standInPreload: "/test/recorder.mjs", platform: "linux" }).HKN_STAND_IN_PRELOAD,
+    ).toBe("/test/recorder.mjs");
+    expect(() => runnerEnvironment(host, { standInPreload: "recorder.mjs", platform: "linux" })).toThrow(/absolute/);
+  });
+
+  it("sets a launch's NODE_OPTIONS from the recorder its process was handed, and from nothing else", () => {
+    const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-recorder-")));
+    try {
+      const recorder = join(scratch, "recorder.mjs");
+      const marker = join(scratch, "ran");
+      writeFileSync(
+        recorder,
+        `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n`,
+      );
+      const run = (outer) => {
+        const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case"), env: outer });
+        const { env, expected } = caseEnvironment(launch, {}, outer);
+        const cwd = join(scratch, "case", "work");
+        mkdirSync(cwd, { recursive: true });
+        assertCaseLaunch(launch, cwd, env, expected);
+        return spawnSync(process.execPath, ["-e", "0"], { cwd, env });
+      };
+      // The host's own NODE_OPTIONS is removed: nothing runs.
+      expect(run({ ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(recorder).href}` }).status).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+      // Named on purpose, it runs in the launched child.
+      expect(run({ ...process.env, HKN_STAND_IN_PRELOAD: recorder }).status).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });

@@ -175,7 +175,11 @@ const INVENTORY = {
     [/^execFileSync\($/, 1, ARCHIVE],
     ['else execFileSync("tar"', 1, ARCHIVE],
     [/runProcess\(process\.execPath, \["--experimental-strip-types", (?:V2_DRIVER|driver), /, 22, V2_RUNNER],
-    [/^const result = await runProcess\($/, 2, V2_RUNNER],
+    [
+      /^const result = await runProcess\($/,
+      3,
+      V2_RUNNER + "; one is the runner-environment test's Node, standing in for drive.mjs",
+    ],
   ],
   "scripts/drive-capture-session.mjs": [
     [
@@ -527,6 +531,13 @@ const WHOLE_ENV_ALLOWED = {
       "env: { ...process.env, GH_TOKEN: token }",
       1,
       "gh, merging a harness-watch pull request in CI; it starts no harness",
+    ],
+  ],
+  "packages/cli/test/opencode-v2-playback.test.ts": [
+    [
+      "{ ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, HKN_RAW_DIR: raw },",
+      1,
+      "the hostile host v2DriveEnv is tested against; the child gets v2DriveEnv's result",
     ],
   ],
   "scripts/verify-code-mode.mjs": [

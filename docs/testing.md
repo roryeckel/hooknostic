@@ -514,6 +514,31 @@ runs in a launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
 The child is refused before it starts if its working folder or any of these
 names is not the launch's.
 
+**The runner itself.** A process that starts a runner (the v2 lane starting
+`.capture/opencode-v2/drive.mjs`, the drift driver starting it, the hosted
+runners suite starting each `.capture/` runner) builds the runner's own
+environment before it starts, with `runnerEnvironment`: the same scrub, less
+every inherited `HKN_*`, `HOOKNOSTIC_*`, `npm_config_*`, `pnpm_*` and
+`COREPACK_*` name. The caller then hands it, by name, `RUNNER_SETTINGS`
+(`HOOKNOSTIC_PLAYBACK`, `HOOKNOSTIC_PLAYBACK_VERSION`,
+`HOOKNOSTIC_PLAYBACK_NETWORK`, `HKN_OPENCODE_BINARY`, `HKN_RIPGREP_DIR`),
+`npm_config_cache` (the cache the outer environment names, or npm's default),
+and the output locations it owns. A host `NODE_OPTIONS` preload therefore never
+runs in a runner, and an inherited `HKN_RAW_DIR` or other record folder never
+reaches one. The manual-capture knobs (`HKN_MODEL_ID`, `HKN_MCP_*` and the
+like) still work when you start a runner yourself; a caller that starts one
+does not forward them.
+
+**Handing a recorder to a stand-in harness.** A launch never inherits
+`NODE_OPTIONS`. A test that needs a preload in a stand-in harness names it on
+purpose: it passes `standInPreload: <absolute path of an ES module>` to
+`runnerEnvironment`, which sets `HKN_STAND_IN_PRELOAD` in the runner's
+environment, and every launch that runner builds (`caseLaunch`, so
+`playbackLaunch` too) then sets `NODE_OPTIONS=--import=<that module's URL>`
+on the harness it starts. A test that builds launches in its own process sets
+`HKN_STAND_IN_PRELOAD` there. An inherited `HKN_STAND_IN_PRELOAD` is dropped
+by `runnerEnvironment` like any other `HKN_*` name. CI sets it nowhere.
+
 The capture runners under `.capture/` that start OpenCode against the loopback
 model have their own check, run the same way for an OpenCode lane. With
 `HKN_OPENCODE_BINARY` naming the native binary of the build under test (and,

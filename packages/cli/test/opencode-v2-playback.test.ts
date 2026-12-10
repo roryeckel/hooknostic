@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "n
 import { access, appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
@@ -18,8 +18,8 @@ import { readEventRecords } from "../../../.capture/opencode-v2/lifecycle.mjs";
 import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
-// @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { withoutNames } from "../../../scripts/environment-names.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { runnerEnvironment } from "../../../scripts/isolated-launch.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -155,11 +155,13 @@ function scratchParent(prefix: string, keep: string | undefined) {
 }
 
 /**
- * drive.mjs's environment from this suite: its root made in `artifactDir`. An
- * inherited HKN_CAPTURE_ROOT, in any spelling on Windows, would otherwise name
- * the root itself, so every drive would share one folder outside the suite's,
- * and an inherited HKN_PLAYBACK_ARTIFACT_DIR spelled otherwise could shadow
- * the suite's own.
+ * drive.mjs's environment from this suite, built before the drive starts
+ * (runnerEnvironment in scripts/isolated-launch.mjs): nothing inherited but
+ * the scrubbed base, so no host NODE_OPTIONS preload runs in the drive and no
+ * inherited record folder (HKN_CAPTURE_ROOT, HKN_RAW_DIR, ...) reaches it;
+ * explicitly, the lane's settings (the build, the binary, the network mode),
+ * npm's cache, its root made in `artifactDir` (HKN_PLAYBACK_ARTIFACT_DIR), and
+ * HKN_RIPGREP_DIR made absolute.
  */
 function v2DriveEnv(
   env: NodeJS.ProcessEnv,
@@ -167,12 +169,12 @@ function v2DriveEnv(
   platform: NodeJS.Platform = process.platform,
   cwd: string = process.cwd(),
 ): NodeJS.ProcessEnv {
-  const kept = withoutNames(env, ["HKN_CAPTURE_ROOT", "HKN_PLAYBACK_ARTIFACT_DIR"], { platform });
   // drive.mjs starts in the suite's folder, not here: a relative ripgrep folder
   // is resolved where this suite runs, as it was read before.
-  const ripgrep = Object.keys(kept).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
-  if (ripgrep !== undefined && kept[ripgrep]) kept[ripgrep] = resolve(cwd, kept[ripgrep]!);
-  return { ...kept, HKN_PLAYBACK_ARTIFACT_DIR: artifactDir };
+  const ripgrep = Object.keys(env).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
+  const set: Record<string, string> = { HKN_PLAYBACK_ARTIFACT_DIR: artifactDir };
+  if (ripgrep !== undefined && env[ripgrep]) set["HKN_RIPGREP_DIR"] = resolve(cwd, env[ripgrep]!);
+  return runnerEnvironment(env, { set, platform }) as NodeJS.ProcessEnv;
 }
 
 /** drive.mjs by absolute path: it starts in the suite's folder, where a relative name would name nothing. */
@@ -741,11 +743,49 @@ describe("OpenCode v2 playback scratch", () => {
   });
 
   it("gives drive.mjs the suite's folder, never an inherited capture root", () => {
+    const records = (env: NodeJS.ProcessEnv) =>
+      Object.entries(env).filter(([name]) => /^hkn_(?:capture_root|playback_artifact_dir)$/i.test(name));
     const inherited = { PATH: "/usr/bin", HKN_CAPTURE_ROOT: "/elsewhere", hkn_playback_artifact_dir: "/other" };
-    expect(v2DriveEnv(inherited, "/suite", "win32")).toEqual({ PATH: "/usr/bin", HKN_PLAYBACK_ARTIFACT_DIR: "/suite" });
-    expect(v2DriveEnv({ hkn_capture_root: "/elsewhere" }, "/suite", "win32")).toEqual({
-      HKN_PLAYBACK_ARTIFACT_DIR: "/suite",
-    });
+    expect(records(v2DriveEnv(inherited, "/suite", "win32"))).toEqual([["HKN_PLAYBACK_ARTIFACT_DIR", "/suite"]]);
+    expect(v2DriveEnv(inherited, "/suite", "win32")["PATH"]).toBe("/usr/bin");
+    expect(records(v2DriveEnv({ hkn_capture_root: "/elsewhere" }, "/suite", "win32"))).toEqual([
+      ["HKN_PLAYBACK_ARTIFACT_DIR", "/suite"],
+    ]);
+  });
+
+  it("builds drive.mjs's environment before it starts: no host preload runs in it, and no inherited raw folder reaches it", async () => {
+    // A host NODE_OPTIONS preload that leaves a marker when it runs, and an
+    // inherited HKN_RAW_DIR; the drive's process (Node, as drive.mjs starts)
+    // reports what it was handed.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-v2-runner-env-"));
+    try {
+      const marker = join(dir, "preload-ran");
+      const preload = join(dir, "preload.mjs");
+      await writeFile(
+        preload,
+        `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n`,
+      );
+      const raw = join(dir, "host-raw");
+      const report = join(dir, "report.json");
+      const env = v2DriveEnv(
+        { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, HKN_RAW_DIR: raw },
+        join(dir, "suite"),
+      );
+      const result = await runProcess(
+        process.execPath,
+        [
+          "-e",
+          `require("node:fs").writeFileSync(${JSON.stringify(report)}, JSON.stringify(Object.keys(process.env).filter((name) => /^(node_options|hkn_raw_dir)$/i.test(name))))`,
+        ],
+        { cwd: dir, env, timeoutMs: 30000 },
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(existsSync(marker), "the host's preload ran in drive.mjs's process").toBe(false);
+      expect(JSON.parse(await readFile(report, "utf8"))).toEqual([]);
+      expect(existsSync(raw)).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("names a relative ripgrep folder where the suite runs, since drive.mjs starts elsewhere", () => {
