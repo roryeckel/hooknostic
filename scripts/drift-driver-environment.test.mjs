@@ -94,28 +94,6 @@ async function driveOpencode() {
   return recordDrive("opencode", [], {}, scratch, [call, pathToFileURL(driver).href, scratch]);
 }
 
-/**
- * Calls the driver's Codex drive alone, with `accountProfile` as the profile
- * whose ~/.agents skills it disables.
- */
-async function driveCodexWithProfile(accountProfile) {
-  const scratch = join(root, "codex-profile-scratch");
-  mkdirSync(scratch, { recursive: true });
-  const call = join(root, "drive-codex.mjs");
-  writeFileSync(
-    call,
-    "const { driveCodex } = await import(process.argv[2]); " +
-      'const result = await driveCodex(process.argv[3], { baseUrl: "http://127.0.0.1:9/v1", name: "hooknostic-drift" }, "Reply.", { scratchRoot: process.argv[5], accountProfile: process.argv[4] }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
-  );
-  return recordDrive("codex", ["profile"], {}, scratch, [
-    call,
-    pathToFileURL(driver).href,
-    scratch,
-    accountProfile,
-    root,
-  ]);
-}
-
 /** The `[[skills.config]]` rules in a Codex drive's CODEX_HOME/config.toml, by path. */
 function skillRules(env) {
   const config = join(env.get("CODEX_HOME"), "config.toml");
@@ -503,21 +481,47 @@ it("refuses a Codex drive whose caller names no scratch root", async () => {
   expectRefusedBeforeWriting(drive, /scratchRoot/);
 }, 120_000);
 
-it.skipIf(process.platform === "win32")(
-  "keeps the account's skills off a Codex drive's command line, however many there are",
-  async () => {
-    // A simulated profile with 100 skills. As command-line rules they ran past
-    // what a Windows .cmd launcher accepts ("The command line is too long"), so
-    // the stand-in never started.
-    const profile = join(root, "many-skills");
-    for (let index = 0; index < 100; index += 1) {
-      const dir = join(profile, ".agents", "skills", `skill-${String(index).padStart(3, "0")}-${"x".repeat(40)}`);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "SKILL.md"), `---\nname: skill-${index}\n---\n`);
-    }
-    const { env, argv } = await driveCodexWithProfile(profile);
-    expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
-    expect(skillRules(env)).toHaveLength(process.platform === "win32" ? 100 : 0);
-  },
-  120_000,
-);
+it("keeps the account's skills off a Codex drive's command line, however many there are", async () => {
+  // A simulated profile with 100 skills. As command-line rules they ran past
+  // what a Windows .cmd launcher accepts ("The command line is too long"), so
+  // the stand-in never started. Windows is where that limit holds, and where a
+  // Codex drive refuses outside CI's lane account. So the drive is built by the
+  // driver's own steps (planCodexDrive, applyCodexDrivePlan), and the command
+  // line it builds goes to this test's recording stand-in, started by its
+  // absolute path. driveCodex and any `codex` on PATH are never involved.
+  const profile = join(root, "many-skills");
+  for (let index = 0; index < 100; index += 1) {
+    const dir = join(profile, ".agents", "skills", `skill-${String(index).padStart(3, "0")}-${"x".repeat(40)}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: skill-${index}\n---\n`);
+  }
+  const scratchRoot = join(root, "many-skills-root");
+  const scratch = join(scratchRoot, "project");
+  mkdirSync(scratch, { recursive: true });
+  const call = join(root, "codex-command-line.mjs");
+  writeFileSync(
+    call,
+    `const [driverUrl, playbackUrl, scratch, scratchRoot, profile, standIn] = process.argv.slice(2);
+const { applyCodexDrivePlan, planCodexDrive } = await import(driverUrl);
+const { runProcess } = await import(playbackUrl);
+const plan = planCodexDrive(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "hooknostic-drift" }, { scratchRoot });
+await applyCodexDrivePlan(plan, { accountProfile: profile });
+const result = await runProcess(standIn, plan.args, { cwd: scratch, input: "Reply.", timeoutMs: 60000, env: plan.env });
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+`,
+  );
+  const { env, argv } = await recordDrive("codex", ["command-line"], {}, scratch, [
+    call,
+    pathToFileURL(driver).href,
+    new URL("../packages/cli/test/harness-playback.ts", import.meta.url).href,
+    scratch,
+    scratchRoot,
+    profile,
+    join(bin, process.platform === "win32" ? "codex.cmd" : "codex"),
+  ]);
+  expect(argv[0]).toBe("exec");
+  expect(argv.some((arg) => arg.startsWith("skills.config"))).toBe(false);
+  // The rules went into the drive's CODEX_HOME/config.toml instead, on Windows.
+  expect(skillRules(env)).toHaveLength(process.platform === "win32" ? 100 : 0);
+}, 120_000);
