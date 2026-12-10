@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 
+import { answerWithGitCgi } from "./git-cgi.mjs";
 import { copilotCaptureEnv, runHelper, spawnHelper, takePass } from "./isolation.mjs";
 
 // --pass names variables this shell passes on (isolation.mjs). The sessions
@@ -122,41 +123,21 @@ git(["clone", "-q", "--bare", MARKET, join(ROOT, "market.git")], ROOT);
 const server = createServer((request, response) => {
   const target = new URL(request.url, "http://x");
   // Under a helper's checked environment, the CGI's own variables set on it.
-  const cgi = spawnHelper("git", ["http-backend"], {
-    scratch: ROOT,
-    cwd: ROOT,
-    extra: {
-      GIT_PROJECT_ROOT: ROOT,
-      GIT_HTTP_EXPORT_ALL: "1",
-      PATH_INFO: decodeURIComponent(target.pathname),
-      QUERY_STRING: target.search.replace(/^\?/, ""),
-      REQUEST_METHOD: request.method,
-      CONTENT_TYPE: request.headers["content-type"] ?? "",
-      ...(request.headers["git-protocol"] === undefined ? {} : { GIT_PROTOCOL: request.headers["git-protocol"] }),
-    },
-  });
-  // A CGI that cannot start answers the request with the reason, not an unhandled error.
-  cgi.on("error", (error) => {
-    if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain" });
-    response.end(`git http-backend did not start: ${error.message}\n`);
-  });
-  request.pipe(cgi.stdin);
-  const chunks = [];
-  cgi.stdout.on("data", (chunk) => chunks.push(chunk));
-  cgi.on("close", () => {
-    const output = Buffer.concat(chunks);
-    const split = output.indexOf("\r\n\r\n");
-    const head = output.subarray(0, split).toString("utf8").split("\r\n");
-    let status = 200;
-    const headers = {};
-    for (const line of head) {
-      const [name, ...rest] = line.split(":");
-      const value = rest.join(":").trim();
-      if (name.toLowerCase() === "status") status = Number.parseInt(value, 10);
-      else headers[name] = value;
-    }
-    response.writeHead(status, headers).end(output.subarray(split + 4));
-  });
+  answerWithGitCgi(request, response, () =>
+    spawnHelper("git", ["http-backend"], {
+      scratch: ROOT,
+      cwd: ROOT,
+      extra: {
+        GIT_PROJECT_ROOT: ROOT,
+        GIT_HTTP_EXPORT_ALL: "1",
+        PATH_INFO: decodeURIComponent(target.pathname),
+        QUERY_STRING: target.search.replace(/^\?/, ""),
+        REQUEST_METHOD: request.method,
+        CONTENT_TYPE: request.headers["content-type"] ?? "",
+        ...(request.headers["git-protocol"] === undefined ? {} : { GIT_PROTOCOL: request.headers["git-protocol"] }),
+      },
+    }),
+  );
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const url = `http://127.0.0.1:${server.address().port}/plugin.git`;
