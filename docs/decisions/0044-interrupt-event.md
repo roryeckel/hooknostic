@@ -1,13 +1,15 @@
 # Decision 0044 — A portable `turn.interrupt` event
 
-**Status:** Proposed — 2026-12-09, revised three times the same day after independent review. Not
-accepted, and nothing in it is implemented.
+**Status:** Proposed — 2026-12-09, revised three times the same day and again on
+2026-12-10 after independent review. Not accepted, and nothing in it is implemented.
 **Builds on:** ADR-0001 (capabilities are separate from events), ADR-0016 (the
 precedent for a new portable event, and design §6.1's two-harness rule), ADR-0010
 (every rated cell needs a scenario), ADR-0023 (dispatch refuses what a target never
-produces), ADR-0027 (optional event fields), ADR-0039 (native deadlines and caps).
+produces), ADR-0027 (optional event fields), ADR-0039 (native deadlines and caps),
+ADR-0043 (every rating names its evidence; a level never encodes doubt).
 **Leaves open:** whether `turn.stop` on OpenCode v2 and pi later stops seeing
-interrupted turns (open decision 2).
+interrupted turns (open decision 2), and OpenCode v2's `turn.interrupt.observe`
+rating, until the server-exit probe below runs.
 
 **In short:** Claude Code and Codex each added a hook that fires when the main turn is
 interrupted, and neither sends its Stop event then. OpenCode v2 and pi report the same
@@ -47,7 +49,7 @@ reference), **changelog**.
 
 | Harness | Native surface | Fires when | Fields | What a hook can do | Stop event too? |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `Interrupt`; first in 2.1.335 (changelog), live on 2.1.337 only | an interrupt ends the main conversation's turn, "except where the work goes on by itself or Claude Code is exiting" (types). Captured for Esc and Ctrl+C on a pending request, Esc during a tool, Esc on a permission prompt, and a PermissionRequest hook's `interrupt: true`. An interrupted `/compact` was not probed | `source`: `user` \| `session` \| `system`; `reason`: `stop` \| `permission_denied` \| `rewind` \| `other`; optional `via`: `terminal` \| `client`; `prompt_id`, `permission_mode` (captured, types) | nothing: "its output is ignored" (types); a `systemMessage` reached neither screen nor model (captured) | no (captured) |
+| Claude Code | `Interrupt`; first in 2.1.335 (changelog), live on 2.1.337 only | an interrupt ends the main conversation's turn, "except where the work goes on by itself or Claude Code is exiting" (types). Captured for Esc and Ctrl+C on a pending request, Esc during a tool, Esc on a permission prompt (under `--permission-mode manual`; how auto mode prompts with its server-side check available is not established, `.capture/claude-hook-surface`), and a PermissionRequest hook's `interrupt: true`. An interrupted `/compact` was not probed | `source`: `user` \| `session` \| `system`; `reason`: `stop` \| `permission_denied` \| `rewind` \| `other`; optional `via`: `terminal` \| `client`; `prompt_id`, `permission_mode` (captured, types) | nothing: "its output is ignored" (types); a `systemMessage` reached neither screen nor model (captured) | no (captured) |
 | Codex | `Interrupt`; first in rust-v0.150.0 (source: `hooks/src/events/interrupt.rs` is absent at rust-v0.149.0), live on 0.175.0 only | a top-level task is aborted as interrupted, before `TurnAborted` (source). Captured for Esc and Ctrl+C on a pending request and Esc during a tool; not for a UserPromptSubmit `continue: false` (captured). Its own test runs it for a **manual compaction task** (`Op::Compact`, no prompt) that a PreCompact hook stopped | `turn_id`, `model`, `permission_mode`, session, transcript, cwd; no cause, and nothing that tells a compaction task from a prompt turn (captured, source) | a `systemMessage`, shown in the TUI as a hook line, never to the model (captured in the TUI only); anything else fails the run (source); 1 s default and 3 s maximum timeout (source) | no (captured) |
 | OpenCode v2 | `session.execution.interrupted` (bus) | an execution ends interrupted, a user's permission decline included (captured, 2.0.17 to 2.4.6, [PR #337](https://github.com/roryeckel/hooknostic/pull/337)) | `sessionID`, `reason`: `user`, or `shutdown` for a decline before 2.4.5 | observe, asynchronously | the adapter dispatches `turn.stop` for it |
 | OpenCode v1 | no interrupt event | see "OpenCode v1" below | — | — | `session.idle` twice (captured, 1.18.25) |
@@ -182,15 +184,17 @@ What each harness then does against the definition:
    No normalized "who" field: only one harness states it (open decision 4).
 2. **Capabilities: `turn.interrupt.observe` only**, with no `block`, `prevent` or
    `context.add`: no harness lets a hook change the outcome or reach the model.
-   Proposed ratings, each anchored to a validation record and needing a capture-backed
-   scenario (ADR-0010). A minimum version from a changelog or source is not a rating
-   floor until a build there is probed:
+   Proposed ratings, each citing its evidence under ADR-0043 and needing a
+   capture-backed scenario (ADR-0010). A level states the behaviour observed; a cell
+   whose deciding behaviour has not been observed is left undecided, not rated lower. A
+   minimum version from a changelog or source is not a rating floor until a build there
+   is probed:
 
    | Target | `turn.interrupt.observe` | Evidence and notes |
    | --- | --- | --- |
    | Claude Code | `exact` from 2.1.337 (live), **pending** the `/compact` and backoff probes above; 2.1.335 and 2.1.336 by changelog, to be probed before the split moves down | if a probe shows the hook firing outside the definition, the cell drops to `approximate` |
    | Codex | `approximate` from 0.175.0 (live); 0.150.0 by source, to be probed | also fires for an interrupted standalone compaction, indistinguishable in the payload. The native cap is 3 s, so the default 5 s handler budget cannot build (below) |
-   | OpenCode v2 | `approximate`, **provisional** | its one reason is unproven: that a server's exit, which is outside the definition, also ends an execution as interrupted. `shutdown` was captured only for a user's permission decline (2.0.17 and 2.4.4; the `execution-interrupted` fixture is that decline), and no server exit was captured or read in source. A probe of a server exit with an execution running settles it: if it emits the event, `approximate` stands; if not, the cell is rated as pi's is, pending the same kinds of probe. Top-level sessions only, as on Claude and Codex. Asynchronous, which the event allows |
+   | OpenCode v2 | **undecided**, pending the server-exit probe; not rated until it runs | every interrupt captured is inside the definition: a pending request the user interrupted (`reason: "user"`, 2.0.17, the `execution-interrupted-user` fixture) and a user's permission decline (`shutdown` on 2.0.17 and 2.4.4, the `execution-interrupted` fixture; `user` from 2.4.5, PR #337). What would put the event outside it, a server's exit also ending a running execution as interrupted, was neither captured nor read in source, so it cannot carry `approximate` (ADR-0043: a level never encodes doubt). **The probe:** start the v2 server over the loopback model with a subscribing plugin, start a prompt whose model request the loopback holds open, then shut the server down while the execution runs, both by disposing the instance (`.capture/opencode-dispose/drive-v2.mjs` disposes one, but only after `session.execution.succeeded`) and by ending the server process; record on each build in the range whether `session.execution.interrupted` reaches the plugin, and with which `reason`. If it does, the cell is `approximate`, citing that capture; if it does not, the cell is rated as pi's is, citing the interrupt captures, pending the same kinds of probe. Top-level sessions only, as on Claude and Codex. Asynchronous, which the event allows |
    | OpenCode v1 | not rated | a separate decision, after the probe above |
    | pi | `unsupported` below 1.3.0, the first build probed with `aborted` (0.84.4 has none); `exact` from 1.3.0 (live on 1.3.0 and 1.8.0), **pending** the TUI backoff and compaction probes above | TUI Esc and RPC aborts captured. As for Claude Code, a probe showing the flag outside the definition drops the cell to `approximate` |
    | Copilot | `unsupported` | no hook sees an interrupt |
@@ -220,7 +224,15 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
 **Implementation, in a later change:**
 - `HOOK_EVENT_NAMES` and its event type, and the strict schema twin;
 - the capability and field registries;
-- every profile, with the range splits above and a `validatedOn` record per rated cell;
+- every profile, with the range splits above. Every rated cell, `turn.interrupt.observe`
+  and each `turn.interrupt.*` field, carries a per-cell `evidence` reference as ADR-0043
+  defines it: a `{ record: id }` naming one `validatedOn` record that has an `id`, is
+  not a playback record, and lies inside the profile's range, or a `{ scenario }` whose
+  drive decides the cell on that harness and is not declared inconclusive there. The
+  cited evidence has the confidence ADR-0043 requires for the level: observed for
+  `exact`, and for `approximate` observed evidence of the reduced behaviour its
+  rationale states, or documented evidence of that behaviour. A cell with no such
+  evidence is not rated;
 - decoders, and fixtures promoted from `.capture/interrupt` (with the account name
   redacted, as `compile.mjs` does), one for every rated field (ADR-0027);
 - native entries for `Interrupt` on Claude Code and Codex;
@@ -261,9 +273,9 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
      builds below their floors. The fix is to exclude that target from the hook
      (`targets: { exclude: [...] }`) or drop it from the build.
    - **HN201, observation below the minimum**: on each target the hook keeps where
-     `turn.interrupt.observe` is `approximate` in the table above (Codex; OpenCode v2 while
-     its provisional rating stands; Claude Code or pi too if a pending probe drops their
-     cell), below the default
+     `turn.interrupt.observe` is `approximate` in the table above (Codex; OpenCode v2 if
+     the server-exit probe shows the event at exit; Claude Code or pi too if a pending
+     probe drops their cell), below the default
      `compatibility.minimum` of `emulated`.
      The fix is to opt into approximate fidelity there,
      `targets.<id>.compatibility: { minimum: "approximate" }`, or to downgrade the
