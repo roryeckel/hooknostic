@@ -182,7 +182,12 @@ runtime. Direct project sources resolve `${NAME}` and `${NAME:-default}` from th
 launch environment, by the rules Claude applies to its own declarations: a defined
 variable wins even when it is empty, and only an undefined one takes the default.
 A stdio server whose `${NAME}` has neither a value nor a default does not start;
-the launcher names the missing variable. OpenCode disables only a remote
+the launcher names the missing variable. A declared `env` value replaces the
+launch environment's value of that name. On Windows, where names are
+case-insensitive, it replaces every spelling of the name and keeps its own
+spelling, except that a name Node's spawn writes itself by exact key
+(`NODE_V8_COVERAGE`, and `NODE_OPTIONS` under Node's permission model) is passed
+in that spelling when Node would write it. OpenCode disables only a remote
 declaration whose required variable is unset and warns with the server name and
 missing variables; other servers remain available.
 Agent Plugin package inputs retain unrecognized references literally under the

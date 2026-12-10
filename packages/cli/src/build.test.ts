@@ -19,6 +19,7 @@ const ROOT_VERSION = (
 ).version;
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE } from "@hooknostic/adapter-codex";
+import { copilotHarness } from "@hooknostic/adapter-copilot";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles, piHarness } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
@@ -1210,6 +1211,150 @@ ${run.stderr}`,
       expect.stringContaining('names "renamed", which mcp.json does not declare'),
     ]);
     expect(warnings.every((warning) => !warning.message.includes('"present"'))).toBe(true);
+  });
+
+  // HN105 comes from the server list Hooknostic writes into a launcher it
+  // generates, never from projected files: a package may ship files of the same
+  // names, and Copilot's projection copies them as written.
+  it.each([
+    [
+      "an authored launcher document beside an authored launcher",
+      "runtime",
+      { plugin: "authored", servers: [{ name: "tools", command: "node", env: { PLUGıN_ROOT: "x" } }] },
+    ],
+    ["an unrelated document that is no launcher's", "data", { servers: [null] }],
+  ])("reports nothing for %s", async (_label, directory, document) => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-authored-launcher-"));
+    cleanupDirs.push(dir);
+    await mkdir(join(dir, directory), { recursive: true });
+    await writeFile(
+      join(dir, "plugin.json"),
+      JSON.stringify({ $schema: AGENT_PLUGIN_MANIFEST_SCHEMA, name: "authored", version: "1.0.0" }),
+    );
+    await writeFile(join(dir, directory, "mcp-launcher.mjs"), "export {};\n");
+    await writeFile(join(dir, directory, "mcp-servers.json"), JSON.stringify(document));
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default {
+          components: { root: "." },
+          targets: { copilot: { version: ${JSON.stringify(copilotHarness.recommendedRange)}, delivery: "package", output: "./dist/copilot" } },
+        };`,
+    );
+
+    const json = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: defaultAdapterRegistry(),
+      io: json.io,
+      evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+    });
+    const report = JSON.parse(json.out()) as { diagnostics: { code: string }[] };
+    expect(code, json.out()).toBe(0);
+    expect(report.diagnostics.filter((diagnostic) => ["HN105", "HN301"].includes(diagnostic.code))).toEqual([]);
+    // Shipped as authored.
+    expect(existsSync(join(dir, "dist/copilot", directory, "mcp-servers.json"))).toBe(true);
+  });
+
+  it("points HN105 for a direct MCP source at the configured file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-envkey-direct-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "services.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MCP_SCHEMA,
+        mcpServers: { tools: { type: "stdio", command: "node", env: { PLUGıN_ROOT: "lost" } } },
+      }),
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default {
+          project: { root: "." },
+          components: { mcp: "./services.json" },
+          targets: { codex: { version: ${JSON.stringify(CODEX_PLUGIN_MODE_RANGE)}, delivery: "project", output: ".hooknostic/artifacts/codex" } },
+        };`,
+    );
+    const json = captureIO();
+    const code = await runBuild({
+      config: join(dir, "hooknostic.config.ts"),
+      json: true,
+      registry: defaultAdapterRegistry(),
+      io: json.io,
+      evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+    });
+    expect(code, json.out()).toBe(0);
+    const report = JSON.parse(json.out()) as { diagnostics: Record<string, unknown>[] };
+    expect(report.diagnostics.filter((diagnostic) => diagnostic["code"] === "HN105")).toEqual([
+      // Resolved, as the source itself is loaded and its load errors name it.
+      expect.objectContaining({
+        target: "codex",
+        location: { file: `${join(dir, "services.json")}#/mcpServers/tools` },
+      }),
+    ]);
+  });
+
+  it("warns, per target, when a declared env key cannot reach a server its launcher starts on Windows", async () => {
+    // Valid to the loader, because Windows keeps the dotless ı apart from I,
+    // but Node's spawn merges PLUGıN_ROOT with the launcher's PLUGIN_ROOT. Only
+    // a target that starts the server through the self-resolving launcher
+    // loses it: Copilot's package hands mcp.json to Copilot and ships none.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-envkey-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "plugin.json"),
+      JSON.stringify({ $schema: AGENT_PLUGIN_MANIFEST_SCHEMA, name: "envkey", version: "1.0.0" }),
+    );
+    await writeFile(
+      join(dir, "mcp.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MCP_SCHEMA,
+        mcpServers: {
+          tools: { type: "stdio", command: "node", env: { PLUGıN_ROOT: "lost", Exact_Name: "kept" } },
+        },
+      }),
+    );
+    const copilot = `copilot: { version: ${JSON.stringify(copilotHarness.recommendedRange)}, delivery: "package", output: "./dist/copilot" }`;
+    const codex = `codex: { version: ${JSON.stringify(CODEX_PLUGIN_MODE_RANGE)}, delivery: "package", output: "./dist/codex" }`;
+    const build = async (targets: string[], project = "") => {
+      await writeFile(
+        join(dir, "hooknostic.config.ts"),
+        `export default { ${project} components: { root: "." }, targets: { ${targets.join(", ")} } };`,
+      );
+      const json = captureIO();
+      const code = await runBuild({
+        config: join(dir, "hooknostic.config.ts"),
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: json.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      });
+      expect(code, json.out()).toBe(0);
+      const report = JSON.parse(json.out()) as { diagnostics: Record<string, unknown>[] };
+      return report.diagnostics.filter((diagnostic) => diagnostic["code"] === "HN105");
+    };
+
+    expect(await build([copilot])).toEqual([]);
+    expect(existsSync(join(dir, "dist/copilot/mcp.json"))).toBe(true);
+
+    // A warning, because the key arrives everywhere but Windows.
+    expect(await build([copilot, codex])).toEqual([
+      {
+        code: "HN105",
+        severity: "warn",
+        target: "codex",
+        component: "agent-plugin.mcp.stdio",
+        location: { file: "mcp.json#/mcpServers/tools" },
+        message:
+          'MCP server "tools" declares env key "PLUGıN_ROOT", which will not reach the server on Windows: target "codex" starts it through Hooknostic\'s generated launcher, where Node\'s spawn merges the key with "PLUGIN_ROOT", a variable Windows keeps apart from it, and passes "PLUGIN_ROOT".',
+        remediation: 'rename "PLUGıN_ROOT" so that toUpperCase() does not turn it into "PLUGIN_ROOT".',
+      },
+    ]);
+
+    // Project delivery generates the launcher through projectMcpLauncher.
+    const projectCodex = `codex: { version: ${JSON.stringify(CODEX_PLUGIN_MODE_RANGE)}, delivery: "project", output: ".hooknostic/artifacts/codex" }`;
+    expect(await build([projectCodex], 'project: { root: "." },')).toEqual([
+      expect.objectContaining({ code: "HN105", target: "codex", location: { file: "mcp.json#/mcpServers/tools" } }),
+    ]);
   });
 
   it("does not inventory a previous package output as source on the next build", { timeout: 120_000 }, async () => {

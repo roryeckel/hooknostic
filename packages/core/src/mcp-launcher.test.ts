@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import Module from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, posix, sep, win32 } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -11,7 +11,10 @@ import { classifyStdioCwd, expandStdioServer } from "@hooknostic/agent-plugin";
 
 import {
   bundleMcpLauncher,
+  directMcpSourceLocation,
+  launcherEnvironmentDiagnostics,
   launcherEnvironmentReferences,
+  launcherUndeliverableEnvKeys,
   MCP_SERVERS_FILE,
   type McpLauncherServer,
 } from "./mcp-launcher.js";
@@ -91,8 +94,14 @@ async function layout(
   return { root, launcher, homeDir };
 }
 
-function launch({ launcher, homeDir }: Layout, index: string | number, env: Record<string, string> = {}) {
-  return spawnSync(process.execPath, [launcher, String(index)], {
+/** `env` overrides the launcher's environment; an undefined value omits that name. */
+function launch(
+  { launcher, homeDir }: Layout,
+  index: string | number,
+  env: Record<string, string | undefined> = {},
+  nodeOptions: string[] = [],
+) {
+  return spawnSync(process.execPath, [...nodeOptions, launcher, String(index)], {
     // A directory that is neither the plugin root nor any declared cwd, so a
     // launcher that simply inherited its own would be visible.
     cwd: tmpdir(),
@@ -326,6 +335,130 @@ describe("generated MCP launcher", () => {
     const observed = JSON.parse(result.stdout);
     expect(observed.proto).toBe("survived");
     expect(observed.declared).toBe("also-survived");
+  });
+
+  // Windows names are case-insensitive, and Node hands a child one spelling of
+  // each: the first in sort order, which is the all-uppercase one. A declared
+  // key the launcher wrote beside a host's other spelling lost to the host.
+  it("gives a declared key precedence over the host's other spellings of it", async () => {
+    const spellings = [
+      "console.log(JSON.stringify(Object.entries(process.env)",
+      "  .filter(([key]) => /^(api_token|plugin_root)$/i.test(key))",
+      "  .sort(([a], [b]) => (a < b ? -1 : 1))));",
+    ].join("\n");
+    const tree = await layout([
+      probeServer({ args: ["-e", spellings], env: { Api_Token: "declared-value", Plugin_Root: "declared-root" } }),
+    ]);
+    const result = launch(tree, 0, { API_TOKEN: "host-value" });
+    expect(result.status, result.stderr).toBe(0);
+    const observed = JSON.parse(result.stdout) as [string, string][];
+    if (process.platform === "win32") {
+      // One variable each: the declared value under the declared spelling,
+      // and the launcher's own PLUGIN_ROOT over the declared spelling of it.
+      expect(observed).toEqual([
+        ["Api_Token", "declared-value"],
+        ["PLUGIN_ROOT", tree.root],
+      ]);
+    } else {
+      // Elsewhere these are distinct names, and every one is kept exactly.
+      expect(observed).toEqual([
+        ["API_TOKEN", "host-value"],
+        ["Api_Token", "declared-value"],
+        ["PLUGIN_ROOT", tree.root],
+        ["Plugin_Root", "declared-root"],
+      ]);
+    }
+  });
+
+  /** A server that prints the variables whose names `pattern` matches, sorted. */
+  const spellingsServer = (pattern: RegExp, env: Record<string, string>) =>
+    probeServer({
+      args: [
+        "-e",
+        `console.log(JSON.stringify(Object.entries(process.env).filter(([key]) => ${pattern}.test(key)).sort(([a], [b]) => (a < b ? -1 : 1))))`,
+      ],
+      env,
+    });
+
+  // A declared spelling is the author's, and a program that compares names
+  // exactly reads it as written; only a competing spelling may change it.
+  it("passes an unopposed declared spelling as written", async () => {
+    const tree = await layout([spellingsServer(/^(exact_name|dotless_)/i, { Exact_Name: "kept", Dotless_ı: "kept" })]);
+    const result = launch(tree, 0);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([
+      ["Dotless_ı", "kept"],
+      ["Exact_Name", "kept"],
+    ]);
+  });
+
+  // Node's spawn copies NODE_V8_COVERAGE from the launching process unless
+  // the child's environment holds that exact key, and Windows names are
+  // case-insensitive: a declared Node_V8_Coverage was dropped for the
+  // launcher's own value.
+  it("gives a declared key precedence over a NODE_V8_COVERAGE Node's spawn copies itself", async () => {
+    const tree = await layout([]);
+    const ambient = join(tree.homeDir, "coverage-ambient");
+    const declared = join(tree.homeDir, "coverage-declared");
+    await writeFile(
+      join(tree.root, "runtime", MCP_SERVERS_FILE),
+      JSON.stringify({
+        plugin: "portable-tools",
+        servers: [spellingsServer(/^node_v8_coverage$/i, { Node_V8_Coverage: declared })],
+      }),
+    );
+    const competing = launch(tree, 0, { NODE_V8_COVERAGE: ambient });
+    expect(competing.status, competing.stderr).toBe(0);
+    expect(JSON.parse(competing.stdout)).toEqual(
+      process.platform === "win32"
+        ? // Written as the exact key Node's check looks for.
+          [["NODE_V8_COVERAGE", declared]]
+        : [
+            ["NODE_V8_COVERAGE", ambient],
+            ["Node_V8_Coverage", declared],
+          ],
+    );
+    // Nothing for Node to copy, so nothing competes: the spelling stays.
+    const alone = launch(tree, 0, { NODE_V8_COVERAGE: undefined });
+    expect(alone.status, alone.stderr).toBe(0);
+    expect(JSON.parse(alone.stdout)).toEqual([["Node_V8_Coverage", declared]]);
+  });
+
+  // Under the permission model Node's spawn writes its flags to the exact key
+  // NODE_OPTIONS, which then beat a declared Node_Options on Windows.
+  it("gives a declared key precedence over the NODE_OPTIONS the permission model writes", async () => {
+    const tree = await layout([spellingsServer(/^node_options$/i, { Node_Options: "--no-deprecation" })]);
+    const permission = ["--permission", "--allow-fs-read=*", "--allow-fs-write=*", "--allow-child-process"];
+    const result = launch(tree, 0, { NODE_OPTIONS: undefined }, permission);
+    expect(result.status, result.stderr).toBe(0);
+    const observed = JSON.parse(result.stdout) as [string, string][];
+    if (process.platform === "win32") {
+      // One variable: the declared value, with Node's flags appended to it.
+      expect(observed.map(([key]) => key)).toEqual(["NODE_OPTIONS"]);
+      expect(observed[0]![1]).toMatch(/^--no-deprecation --permission /);
+    } else {
+      expect(observed.map(([key]) => key)).toEqual(["NODE_OPTIONS", "Node_Options"]);
+      expect(observed[1]![1]).toBe("--no-deprecation");
+    }
+  });
+
+  // Node merges spellings by toUpperCase(), Windows by ASCII case only, so
+  // PLUGıN_ROOT is another variable to Windows that Node cannot pass beside
+  // the launcher's PLUGIN_ROOT. The build reports it (HN105).
+  it("cannot pass a declared key Node merges with PLUGIN_ROOT, which the build reports", async () => {
+    const env = { PLUGıN_ROOT: "declared" };
+    const tree = await layout([spellingsServer(/^plug.n_root$/i, env)]);
+    const result = launch(tree, 0);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(
+      process.platform === "win32"
+        ? [["PLUGIN_ROOT", tree.root]]
+        : [
+            ["PLUGIN_ROOT", tree.root],
+            ["PLUGıN_ROOT", "declared"],
+          ],
+    );
+    expect(launcherUndeliverableEnvKeys(env)).toEqual([{ key: "PLUGıN_ROOT", displacedBy: "PLUGIN_ROOT" }]);
   });
 
   it("defers to a client that already implements the contract", async () => {
@@ -661,6 +794,86 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     );
     expect(launcher).not.toContain("node-resolver-marker:");
     expect(launcher).toBe(expected);
+  });
+});
+
+describe("launcherUndeliverableEnvKeys", () => {
+  it("names a key Node merges with one the launcher passes later, where Windows keeps the two apart", () => {
+    expect(
+      launcherUndeliverableEnvKeys({
+        PLUGıN_DATA: "lost",
+        TOKEN_ı: "lost",
+        TOKEN_I: "kept",
+        Exact_Name: "kept",
+      }),
+    ).toEqual([
+      { key: "PLUGıN_DATA", displacedBy: "PLUGIN_DATA" },
+      { key: "TOKEN_ı", displacedBy: "TOKEN_I" },
+    ]);
+  });
+
+  it("names the long ſ, which Windows also keeps apart from S", () => {
+    expect(launcherUndeliverableEnvKeys({ TOKEN_ſ: "lost", TOKEN_S: "kept" })).toEqual([
+      { key: "TOKEN_ſ", displacedBy: "TOKEN_S" },
+    ]);
+  });
+
+  it("leaves out a spelling Windows treats as the same variable, which is replaced as it should be", () => {
+    expect(launcherUndeliverableEnvKeys({ Api_Token: "a", API_TOKEN: "b", plugin_root: "c" })).toEqual([]);
+    expect(launcherUndeliverableEnvKeys(undefined)).toEqual([]);
+  });
+
+  // Windows folds é with É (.capture/claude-mcp-env-spelling/windows-folding.json),
+  // so Node's merge of these two joins what Windows already treats as one
+  // variable. ASCII folding would keep them apart and report them falsely.
+  it("leaves out é and É, which Windows folds together", () => {
+    expect(launcherUndeliverableEnvKeys({ TOKEN_é: "a", TOKEN_É: "b" })).toEqual([]);
+  });
+
+  // A pair Node merges but the capture does not cover, such as ß with SS, is
+  // not claimed either way.
+  it("leaves out a pair the folding capture does not cover", () => {
+    expect(launcherUndeliverableEnvKeys({ STRAßE: "a", STRASSE: "b" })).toEqual([]);
+  });
+});
+
+describe("launcherEnvironmentDiagnostics", () => {
+  it("reports each undeliverable key of the servers a generated launcher starts", () => {
+    const servers = [{ name: "tools", env: { PLUGıN_ROOT: "lost", TOKEN_é: "a", TOKEN_É: "b" } }, { name: "plain" }];
+    expect(launcherEnvironmentDiagnostics("codex", servers)).toEqual([
+      expect.objectContaining({
+        code: "HN105",
+        severity: "warn",
+        target: "codex",
+        location: { file: "mcp.json#/mcpServers/tools" },
+        message: expect.stringContaining('declares env key "PLUGıN_ROOT"'),
+      }),
+    ]);
+    expect(launcherEnvironmentDiagnostics("copilot", [])).toEqual([]);
+  });
+
+  // RFC 6901: "~" becomes "~0" before "/" becomes "~1", or "~1" in a name
+  // would read back as "/".
+  it.each([
+    ["tools/build", "tools~1build"],
+    ["a~b", "a~0b"],
+    ["a~/b", "a~0~1b"],
+  ])("escapes the server name %s as one JSON Pointer token", (name, token) => {
+    const [diagnostic] = launcherEnvironmentDiagnostics("codex", [{ name, env: { "PLUG\u0131N_ROOT": "lost" } }]);
+    expect(diagnostic?.location).toEqual({ file: `mcp.json#/mcpServers/${token}` });
+  });
+});
+
+describe("directMcpSourceLocation", () => {
+  // Resolved by the build host's rules, as the direct source itself is loaded.
+  it("keeps a UNC root under Windows rules", () => {
+    expect(directMcpSourceLocation("C:\\project", "\\\\host\\share\\services.json", win32)).toBe(
+      "\\\\host\\share\\services.json",
+    );
+  });
+
+  it("keeps a backslash in a POSIX filename, where it is an ordinary character", () => {
+    expect(directMcpSourceLocation("/project", "./odd\\name.json", posix)).toBe("/project/odd\\name.json");
   });
 });
 
