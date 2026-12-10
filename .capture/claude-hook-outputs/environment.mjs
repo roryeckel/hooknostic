@@ -21,19 +21,27 @@ import { withoutClaudeSession, withoutNames } from "../../scripts/environment-na
  * - Claude Code's own provider switches (CLAUDE_CODE_USE_BEDROCK, _VERTEX,
  *   _FOUNDRY, and CLAUDE_CODE_SKIP_*_AUTH);
  * - proxies, which can carry credentials and would route the loopback
- *   (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY), and telemetry exporters,
- *   whose headers can carry tokens (OTEL_*);
+ *   (HTTP_PROXY, HTTPS_PROXY, FTP_PROXY, ALL_PROXY, NO_PROXY), and telemetry
+ *   exporters, whose headers can carry tokens (OTEL_*);
+ * - npm's settings (npm_config_*), which npm reads in any case: they locate
+ *   config files that can hold registry tokens (npm_config_userconfig,
+ *   npm_config_globalconfig) and carry tokens themselves (npm_config__auth,
+ *   npm_config_//<registry>/:_authToken);
  * - anything named as a secret: a name ending TOKEN, SECRET, PASSWORD,
  *   PASSWD, API_KEY, APIKEY, ACCESS_KEY, PRIVATE_KEY or CREDENTIAL(S).
- * On Windows each pattern ignores case.
+ * Every pattern ignores case on every platform: POSIX tools read the proxies
+ * in lowercase (http_proxy, https_proxy, ftp_proxy, all_proxy, no_proxy),
+ * npm reads its settings in any case, and a secret named in lowercase is
+ * still one.
  */
 export const SECRET_NAMES = [
-  /^(?:ANTHROPIC|OPENAI|OPENROUTER|HARNESS_LLM)_/,
-  /^(?:AWS|GOOGLE|GCLOUD|CLOUDSDK|CLOUD_ML|VERTEX|AZURE)_/,
-  /^CLAUDE_CODE_(?:USE_(?:BEDROCK|VERTEX|FOUNDRY)|SKIP_(?:BEDROCK|VERTEX|FOUNDRY)_AUTH)$/,
-  /^(?:HTTPS?|ALL|NO)_PROXY$/,
-  /^OTEL_/,
-  /(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)$/,
+  /^(?:ANTHROPIC|OPENAI|OPENROUTER|HARNESS_LLM)_/i,
+  /^(?:AWS|GOOGLE|GCLOUD|CLOUDSDK|CLOUD_ML|VERTEX|AZURE)_/i,
+  /^CLAUDE_CODE_(?:USE_(?:BEDROCK|VERTEX|FOUNDRY)|SKIP_(?:BEDROCK|VERTEX|FOUNDRY)_AUTH)$/i,
+  /^(?:HTTPS?|FTP|ALL|NO)_PROXY$/i,
+  /^OTEL_/i,
+  /^npm_config_/i,
+  /(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)$/i,
 ];
 
 /**
@@ -67,6 +75,20 @@ export const NODE_RUNTIME_NAMES = [
   "NODE_REDIRECT_WARNINGS",
   "NODE_ICU_DATA",
 ];
+
+/**
+ * What a launcher sets of NODE_RUNTIME_NAMES after removing them: coverage
+ * explicitly off. Removing NODE_V8_COVERAGE is not enough: Node's spawn
+ * copies the parent's value into a child's environment that lacks that exact
+ * key (lib/child_process.js copyProcessEnvToEnv, the same in 22.22.2, 24.15.0,
+ * 24.23.0 and 26.0.0), while an empty value turns coverage off (the start-up
+ * check is a truthiness test; src/inspector_profiler.cc starts it only for a
+ * non-empty value) and, being present, is not overwritten. Spawn writes no
+ * other of these names; it adds permission-model flags to NODE_OPTIONS only
+ * under --permission, which these runners never use. The exact key matters:
+ * the copy looks for that spelling only.
+ */
+export const NODE_CHILD_ENV = { NODE_V8_COVERAGE: "" };
 
 /** The loopback model's placeholder key: the one ANTHROPIC_API_KEY a child may get. */
 export const LOOPBACK_API_KEY = "hooknostic-playback";
@@ -260,8 +282,11 @@ export function assertIsolatedEnvironment(env, scratch, { platform = process.pla
     if (Object.keys(env).some((key) => fold(key) === fold(name))) inside(readOnce(env, name, fold), name, scratch, fold);
   }
   for (const name of NODE_RUNTIME_NAMES) {
-    const key = Object.keys(env).find((candidate) => fold(candidate) === fold(name));
-    if (key !== undefined) throw new Error(`${key} may not be set for a child: it loads code into, or points files at, every Node process that inherits it`);
+    for (const key of Object.keys(env).filter((candidate) => fold(candidate) === fold(name))) {
+      // Only the disabled form, under the exact key Node's spawn looks for.
+      if (Object.hasOwn(NODE_CHILD_ENV, key) && env[key] === NODE_CHILD_ENV[key]) continue;
+      throw new Error(`${key} may not be set for a child: it loads code into, or points files at, every Node process that inherits it`);
+    }
   }
   // What withoutSecrets would remove may not reach a child, except the
   // loopback model's placeholder key and a loopback base URL.

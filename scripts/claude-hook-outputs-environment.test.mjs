@@ -2,9 +2,21 @@
 // (.capture/README.md, "Removing variables from a harness's environment"): on
 // Windows a child reads a name in any case, so every spelling has to go.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,6 +34,15 @@ import {
 import { createLauncher } from "../.capture/claude-hook-outputs/launch.mjs";
 import { claudeBinary, claudeVersion, prepareRun } from "../.capture/claude-hook-outputs/run.mjs";
 import { PTY_HOST } from "./pty-process.mjs";
+
+const nodePtyLoads = (() => {
+  try {
+    createRequire(new URL("../packages/cli/package.json", import.meta.url))("node-pty");
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const inherited = {
   Path: "C:\\bin",
@@ -54,12 +75,15 @@ describe("claude-hook-outputs cleanEnv", () => {
       AI_AGENT: "claude",
       TRACEPARENT: "00-trace",
       CLAUDE_CODE_GIT_BASH_PATH: "/usr/bin/bash",
-      Anthropic_Api_Key: "another variable",
+      // An exact name in another spelling is another variable there...
+      ClaudeCode: "another variable",
+      // ...but a secret goes in any spelling, on every platform.
+      Anthropic_Api_Key: "sk-lower",
     };
     expect(cleanEnv(env, { platform: "linux" })).toEqual({
       PATH: "/bin",
       CLAUDE_CODE_GIT_BASH_PATH: "/usr/bin/bash",
-      Anthropic_Api_Key: "another variable",
+      ClaudeCode: "another variable",
     });
   });
 
@@ -73,6 +97,39 @@ describe("claude-hook-outputs cleanEnv", () => {
     const env = { ...inherited };
     cleanEnv(env, { platform: "win32" });
     expect(env).toEqual(inherited);
+  });
+});
+
+describe("claude-hook-outputs lowercase conventions under POSIX rules", () => {
+  // Review finding: POSIX tools read proxies in lowercase (http_proxy, ...),
+  // and the patterns matched as written there, so those spellings survived.
+  const lowercase = {
+    http_proxy: "http://user:pass@proxy.example:8080",
+    https_proxy: "http://proxy.example:8080",
+    all_proxy: "socks5://proxy.example:1080",
+    no_proxy: "example",
+    ftp_proxy: "http://proxy.example:8080",
+    FTP_PROXY: "http://proxy.example:8080",
+    // npm reads its settings in any case: config files that can hold tokens, and tokens.
+    npm_config_userconfig: "/home/someone/.npmrc",
+    npm_config__auth: "dXNlcjpwYXNz",
+    "npm_config_//registry.npmjs.org/:_authToken": "t",
+    github_token: "t",
+  };
+
+  it("removes them", () => {
+    expect(cleanEnv({ PATH: "/bin", ...lowercase }, { platform: "linux" })).toEqual({ PATH: "/bin" });
+  });
+
+  it("refuses them in a child's environment", () => {
+    const scratch = resolve(tmpdir(), "hkn-scratch");
+    const home = isolatedHome(join(scratch, "home-1"), { platform: "linux" });
+    expect(() => assertIsolatedEnvironment(home, scratch, { platform: "linux" })).not.toThrow();
+    for (const [name, value] of Object.entries(lowercase)) {
+      expect(() => assertIsolatedEnvironment({ ...home, [name]: value }, scratch, { platform: "linux" }), name).toThrow(
+        `${name} may not be set for a child`,
+      );
+    }
   });
 });
 
@@ -287,10 +344,66 @@ describe("claude-hook-outputs launcher", () => {
     const node = Object.keys(launch.env).filter((name) =>
       (process.platform === "win32" ? /^node_/i : /^NODE_/).test(name),
     );
-    expect(node).toEqual([]);
+    // Only coverage, set off under its exact key (see the next test).
+    expect(node).toEqual(["NODE_V8_COVERAGE"]);
+    expect(launch.env.NODE_V8_COVERAGE).toBe("");
     launch.spawnPty("claude", [], { env: launch.env, cwd: join(scratch, "project") });
     expect(Object.keys(host.calls[0].options.env).filter((name) => /^node_options$/i.test(name))).toEqual([]);
     expect(() => launch.childEnv({ NODE_OPTIONS: "--require=x" })).toThrow("NODE_OPTIONS may not be set for a child");
+  });
+
+  it("disables coverage for every child, so Node cannot copy NODE_V8_COVERAGE back in", () => {
+    // Review ruling: deleting NODE_V8_COVERAGE is not enough. Node's spawn
+    // copies the parent's value into a child's environment that lacks that
+    // exact key (lib/child_process.js copyProcessEnvToEnv, 22.22.2 to 26.0.0),
+    // and an empty value is the form that turns coverage off.
+    const context = launcherIn();
+    expect(context.launch.env.NODE_V8_COVERAGE).toBe("");
+    expect(() => context.launch.childEnv({ NODE_V8_COVERAGE: "" })).not.toThrow();
+    expect(() => context.launch.childEnv({ NODE_V8_COVERAGE: join(context.scratch, "coverage") })).toThrow(
+      "NODE_V8_COVERAGE may not be set for a child",
+    );
+  });
+
+  it("writes no coverage from a real child of a parent that collects it", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    const coverage = mkdtempSync(join(tmpdir(), "hkn-launch-coverage-"));
+    made.push(scratch, coverage);
+    const before = process.env.NODE_V8_COVERAGE;
+    process.env.NODE_V8_COVERAGE = coverage;
+    try {
+      const launch = createLauncher(scratch, { base: process.env });
+      launch.exec(process.execPath, ["-e", "1"], { env: launch.childEnv(), stdio: "ignore" });
+      expect(readdirSync(coverage), "a direct child").toEqual([]);
+      if (nodePtyLoads) {
+        // The pty host is a Node child too, and so is the terminal's program here.
+        const term = launch.spawnPty(process.execPath, ["-e", "1"], { env: launch.env, cwd: launch.home.HOME });
+        await new Promise((resolve) => term.onExit(resolve));
+        await delay(1_000);
+        expect(readdirSync(coverage), "the pty host or its program").toEqual([]);
+      }
+    } finally {
+      if (before === undefined) delete process.env.NODE_V8_COVERAGE;
+      else process.env.NODE_V8_COVERAGE = before;
+    }
+  }, 30_000);
+
+  it("keeps an inherited XDG_CONFIG_HOME's git/ignore from hiding a file in the scratch project", () => {
+    // Review ruling: Git reads $XDG_CONFIG_HOME/git/{config,ignore,attributes}.
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    const outside = mkdtempSync(join(tmpdir(), "hkn-launch-xdg-"));
+    made.push(scratch, outside);
+    mkdirSync(join(outside, "git"));
+    writeFileSync(join(outside, "git", "ignore"), "hkn-hidden.txt\n");
+    const launch = createLauncher(scratch, { base: { ...process.env, XDG_CONFIG_HOME: outside } });
+    const run = launch.prepareRun(scratch, "case", {});
+    writeFileSync(join(run.project, "hkn-hidden.txt"), "x");
+    const status = launch.exec("git", ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], {
+      cwd: run.project,
+      env: launch.env,
+      encoding: "utf8",
+    });
+    expect(status).toContain("hkn-hidden.txt");
   });
 
   it("removes credential selectors and other secrets, keeping only the loopback's own key and URL", () => {

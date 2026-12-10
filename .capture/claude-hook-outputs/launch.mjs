@@ -21,6 +21,7 @@ import {
   GIT_FAMILY,
   isolatedHome,
   LOOPBACK_API_KEY,
+  NODE_CHILD_ENV,
   NODE_RUNTIME_NAMES,
   REDIRECT_NAMES,
   withValues,
@@ -55,7 +56,9 @@ export function createLauncher(scratch, { base = process.env, platform = process
   // GIT_CONFIG_SYSTEM, ...), the XDG folders, and Node's preloads and paths
   // (NODE_OPTIONS, ...). Then the home, GIT_CHILD_ENV, and no auto-update.
   const inherited = withoutNames(cleanEnv(base, { platform }), [GIT_FAMILY, ...REDIRECT_NAMES, ...NODE_RUNTIME_NAMES], { platform });
-  const env = withValues(inherited, { ...home, ...GIT_CHILD_ENV, DISABLE_AUTOUPDATER: "1" }, { platform });
+  // NODE_CHILD_ENV turns coverage off under the exact key Node's spawn checks,
+  // so it cannot copy this process's NODE_V8_COVERAGE back into a child.
+  const env = withValues(inherited, { ...home, ...GIT_CHILD_ENV, ...NODE_CHILD_ENV, DISABLE_AUTOUPDATER: "1" }, { platform });
 
   /** `childEnv` if a child may start with it; throws otherwise. */
   const check = (childEnv) => {
