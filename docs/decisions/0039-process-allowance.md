@@ -141,11 +141,11 @@ into the event's block (`.capture/hook-on-failure`).
    evidence is bounded:
    - observed on Claude Code 2.1.238 and 2.1.294 (plugin and project settings)
      and on Codex 0.148.0 and 0.172.0;
-   - observed on Claude Code 2.0.0, the bottom of its profile's range, on
-     project settings only and with shell-form entries. Hooknostic's own
-     exec-form entries did not run at all below 2.1.200 (2.0.0 through 2.1.100
-     dropped their `args`), a separate defect in the declared range that this
-     amendment does not address;
+   - not observed on Claude Code 2.1.139 through 2.1.237, the bottom of its
+     supported range, which starts at 2.1.139 because generated exec-form hooks
+     run only from that build (`.capture/claude-exec-form`). The capture also
+     ran Claude Code 2.0.0, below the range, where generated hooks do not run
+     at all; with shell-form entries it ignored the key the same way;
    - for Codex 0.140.0 and 0.147.0, the bottom of its range, by source
      inspection only: there `HookHandlerConfig` and `MatcherGroup` are not
      `deny_unknown_fields`, as on 0.148.0.

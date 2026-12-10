@@ -337,18 +337,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "The onFailure tolerance probe on the last build before the feature: as 2.1.238, the key was ignored and the entry ran, in plugin hooks.json and project settings.",
         },
         {
-          version: "2.0.0",
-          date: "2026-12-09",
-          method: "live-probe",
-          artifact: ".capture/hook-on-failure/tolerance.json",
-          what: "The onFailure tolerance probe at the bottom of the range, project settings only (2.0.0 has no --plugin-dir), with the entries in shell form: the key was ignored, the deny applied, a failing hook failed open and the SessionStart entry beside it ran.",
-        },
-        {
           version: "2.1.200",
           date: "2026-12-09",
           method: "live-probe",
           artifact: ".capture/hook-on-failure/exec-form.json",
-          what: "Exec-form entries (command plus args, as this adapter generates) ran on 2.1.200 and 2.1.238. On 2.0.0, 2.0.77, 2.1.0 and 2.1.100 the args were dropped and node ran alone, reading the payload as a script, so no hook ran: this adapter's entries do not run at the bottom of the declared range.",
+          what: "The onFailure probe's entries in exec form (command plus args, as this adapter generates) ran on 2.1.200 and 2.1.238, as they do from 2.1.139 (the .capture/claude-exec-form record). The builds below the range it also tried ran none of them.",
         },
       ],
       notes: [

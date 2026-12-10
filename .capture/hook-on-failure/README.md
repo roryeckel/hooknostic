@@ -44,7 +44,7 @@ ran every case:
 | Codex 0.175.0 | 2026-12-08 | the full matrix, as for Claude 2.1.337 (no PreCompact) |
 | Codex 0.173.0 | 2026-12-08 | exit 1 under block and controls on PreToolUse, UserPromptSubmit and PermissionRequest, and the SessionEnd load case |
 | Claude 2.1.238, 2.1.294; Codex 0.148.0, 0.172.0 | 2026-12-08 | tolerance (below), Claude on both routes |
-| Claude Code 2.0.0 | 2026-12-09 | tolerance on project settings, with the entries in shell form (below) |
+| Claude Code 2.0.0, below the supported range | 2026-12-09 | tolerance on project settings, with the entries in shell form (below) |
 
 The native builds ran from their binaries; 2.0.0 ships `cli.js`, run under Node.
 Codex 0.140.0 and 0.147.0, the bottom of the Codex profile's range, were not
@@ -63,7 +63,9 @@ node --experimental-strip-types .capture/hook-on-failure/drive.mjs \
 
 Claude entries are exec form (`command` plus `args`), as Hooknostic generates
 them, unless `--claude-form shell` writes one command string. A `--bin` ending
-in `.js` runs under Node.
+in `.js` runs under Node. Both options exist only to reproduce the records for
+builds below the supported range (2.0.0 ships `cli.js`, and only shell form
+runs there).
 
 Each case gets a fresh scratch project and an isolated home (`CLAUDE_CONFIG_DIR`
 or `CODEX_HOME`), and an environment without inherited `CLAUDE*` (bar Claude
@@ -132,18 +134,20 @@ agreed with the plugin route.
 - left the file's other entries running (a SessionStart hook beside it ran);
 - when it failed, failed open, as it would without the key.
 
-The key is ignored, not rejected. Claude Code 2.0.0, the bottom of the Claude
-profile's range, did the same on project settings with the entries written in
-shell form (`commandForm: "shell"` in `tolerance.json`).
+The key is ignored, not rejected. Claude Code 2.0.0 did the same on project
+settings with the entries written in shell form (`commandForm: "shell"` in
+`tolerance.json`). That build is below the supported range, which starts at
+2.1.139, and generated hooks do not run on it (below); it is kept as capture
+history, not as evidence for a supported build.
 
-**Exec form below 2.1.200.** Hooknostic's Claude entries are exec form
-(`command` plus `args`). With the entries in that form, no probe hook started on
-2.0.0, 2.0.77, 2.1.0 or 2.1.100: the `args` were dropped and `node` ran alone,
-reading the payload as a script (`[stdin]:1` syntax error, a non-blocking hook
-failure). On 2.1.200 and 2.1.238 the same entries ran (`exec-form.json`). That
-says nothing about `onFailure`, but it means Hooknostic's Claude hooks do not run
-at the bottom of the profile's declared range; it is recorded here and left to a
-separate change.
+**Exec form.** Hooknostic's Claude entries are exec form (`command` plus
+`args`), and generated exec-form hooks run from Claude Code 2.1.139, where the
+supported range starts (`.capture/claude-exec-form`). With the probe entries in
+that form, no probe hook started on 2.0.0, 2.0.77, 2.1.0 or 2.1.100, all below
+the range: the `args` were dropped and `node` ran alone, reading the payload as
+a script (`[stdin]:1` syntax error, a non-blocking hook failure). On 2.1.200
+and 2.1.238 the same entries ran (`exec-form.json`). That says nothing about
+`onFailure`.
 
 ## What this establishes
 
@@ -156,9 +160,11 @@ separate change.
   three of them are hazards: SessionEnd drops the handler, Stop loops, and
   SessionStart ends the turn.
 - Older builds ignore the key, so emitting it needs no version gate. They keep
-  failing open on a native failure. That is observed from Claude Code 2.0.0
-  (shell form) and 2.1.238, and Codex 0.148.0, up to the first builds with the
-  feature, and read from source for Codex 0.140.0 and 0.147.0.
+  failing open on a native failure. That is observed on Claude Code 2.1.238
+  and 2.1.294, and from Codex 0.148.0, up to the first builds with the feature,
+  and read from source for Codex 0.140.0 and 0.147.0. Claude Code 2.1.139
+  through 2.1.237, the bottom of its supported range, were not probed; 2.0.0,
+  below it, ignored the key too (shell form).
 
 ## Consequences recorded in the adapters
 
@@ -180,4 +186,6 @@ separate change.
 - The failure modes other than exit 1 on Claude 2.1.295 and Codex 0.173.0, and
   on Claude project settings anywhere.
 - Codex 0.140.0 and 0.147.0, live (source only, above).
+- Tolerance on Claude Code 2.1.139 through 2.1.237, the bottom of its supported
+  range.
 - SubagentStop (documented as unaffected on Claude, and not driven on either).
