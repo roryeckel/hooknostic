@@ -172,16 +172,36 @@ function peerEnvironment(
   dir: string,
   platform: string = process.platform,
 ): Record<string, string | undefined> {
-  const set = { TEMP: dir, TMP: dir, TMPDIR: dir, PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl") };
+  const set = {
+    TEMP: dir,
+    TMP: dir,
+    TMPDIR: dir,
+    PATH_RECORDER_OUT: join(dir, "path-recorder.jsonl"),
+    // The capture tee convention (.capture/README.md): claude-mcp-env-spelling's record.mjs writes there.
+    HKN_CAPTURE_DIR: join(dir, "captured"),
+  };
   return { ...withoutNames(env, [...Object.keys(set), ...PEER_RECORD_NAMES], { platform }), ...set };
 }
 
 describe("a stdio peer's environment", () => {
   it("replaces every inherited spelling of the names it sets", () => {
-    const outside = { Temp: "outside", tmp: "outside", TmpDir: "outside", Path_Recorder_Out: "outside", Path: "p" };
+    const outside = {
+      Temp: "outside",
+      tmp: "outside",
+      TmpDir: "outside",
+      Path_Recorder_Out: "outside",
+      Hkn_Capture_Dir: "outside",
+      Path: "p",
+    };
     const env = peerEnvironment(outside, "inside", "win32");
     expect(Object.entries(env).filter(([, value]) => value === "outside")).toEqual([]);
-    expect(env).toMatchObject({ TEMP: "inside", TMP: "inside", TMPDIR: "inside", Path: "p" });
+    expect(env).toMatchObject({
+      TEMP: "inside",
+      TMP: "inside",
+      TMPDIR: "inside",
+      HKN_CAPTURE_DIR: join("inside", "captured"),
+      Path: "p",
+    });
   });
   it("drops every inherited spelling of the names a peer writes a record to", () => {
     const outside = { Capture_Path: "outside", hkn_mcp_record: "outside", Hkn_Mcp_Calls: "outside", Path: "p" };
@@ -417,6 +437,7 @@ describe("hand-written stdio MCP servers are legacy servers", () => {
       "../../../.capture/agent-plugin-mcp-placeholders/record-server.mjs",
     ],
     ["mcp-child-path/probe/record.mjs", "../../../.capture/mcp-child-path/probe/record.mjs"],
+    ["claude-mcp-env-spelling/record.mjs", "../../../.capture/claude-mcp-env-spelling/record.mjs"],
   ])("%s lists no tools and serves nothing else", async (_name, file) => {
     const peer = await stdioPeer(file, ["label"]);
     try {
