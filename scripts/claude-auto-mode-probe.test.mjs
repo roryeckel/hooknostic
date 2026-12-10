@@ -5,6 +5,7 @@
 // stand-in `claude`), the hook and the MCP server are started on their own
 // with a stand-in token, and the probe itself is spawned only to show that it
 // refuses under the test runner.
+import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -90,12 +91,27 @@ async function withScratchAsync(run) {
   }
 }
 
+/** A minimal PE header: "MZ", e_lfanew at 0x3C naming 0x40, and "PE\0\0" there. */
+function peStandIn(offset = 0x40) {
+  const bytes = Buffer.alloc(Math.max(offset + 8, 0x48));
+  bytes.write("MZ", 0, "latin1");
+  bytes.writeUInt32LE(offset, 0x3c);
+  bytes.write("PE\0\0", offset, "latin1");
+  return bytes;
+}
+
+/** Stand-in files carrying each platform's native magic; nothing runs them. */
+const NATIVE_STAND_INS = {
+  win32: peStandIn(),
+  linux: Buffer.concat([Buffer.from("7f454c46020101", "hex"), Buffer.alloc(57)]),
+  darwin: Buffer.concat([Buffer.from("cffaedfe", "hex"), Buffer.alloc(28)]),
+};
+
 /**
- * A file to name as --claude. It starts with a PE image's "MZ", so a paid
- * run's native-executable check passes on either platform's rules (Windows
- * wants MZ, POSIX refuses only "#!"); nothing runs it.
+ * A file to name as --claude: by default a stand-in in this host's native
+ * format, so a paid run's native-executable check passes; nothing runs it.
  */
-function binaryIn(dir, name = "claude-binary", content = "MZ\0\0") {
+function binaryIn(dir, name = "claude-binary", content = NATIVE_STAND_INS[process.platform] ?? NATIVE_STAND_INS.linux) {
   const path = join(dir, name);
   writeFileSync(path, content);
   return path;
@@ -221,7 +237,8 @@ describe("preflight", () => {
     expect(namesHolding(env, TOKEN, ["HKN_CLAUDE_OAUTH_TOKEN"], { platform: "win32" })).toEqual([]);
     withScratch((scratch) => {
       const folder = join(scratch, "runs");
-      const argv = paidArgs(binaryIn(scratch), "--scratch", folder);
+      // A PE stand-in, so the Windows run below passes the format check on any host.
+      const argv = paidArgs(binaryIn(scratch, "claude-binary", NATIVE_STAND_INS.win32), "--scratch", folder);
       // POSIX: the twin is refused, before anything exists.
       expect(() => run({ argv, env: { ...quiet, hkn_claude_oauth_token: TOKEN }, platform: "linux" })).toThrow(
         /hkn_claude_oauth_token also holds the token's value/,
@@ -279,18 +296,84 @@ describe("preflight", () => {
         });
         expect(dry.paid).toBe(false);
       }
-      // Without the extension, the header decides: a PE image or nothing.
-      const script = binaryIn(scratch, "claude-script", "#!/usr/bin/env node\n");
-      expect(() => run({ argv: paidArgs(script, "--scratch", folder), env: quiet, platform: "win32" })).toThrow(
-        /not a native Windows executable/,
-      );
-      expect(() => run({ argv: paidArgs(script, "--scratch", folder), env: quiet, platform: "linux" })).toThrow(
-        /is a script, so its interpreter/,
-      );
-      expect(run({ argv: paidArgs(binaryIn(scratch), "--scratch", folder), env: quiet, platform: "linux" }).paid).toBe(
-        true,
-      );
       expect(existsSync(folder)).toBe(false);
+    });
+  });
+
+  // Review finding: on POSIX only a `#!` script was refused, so executable
+  // text with no shebang passed, and node-pty's execvp would hand it, with the
+  // token, to /bin/sh. The runner's platform's own format is now required,
+  // recognised by its magic number.
+  describe("a paid run's binary is the runner's platform's native format", () => {
+    const hex = (text, length = 64) => Buffer.concat([Buffer.from(text, "hex"), Buffer.alloc(length)]);
+    const machO = ["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"];
+    const accepted = {
+      win32: { "a PE image": peStandIn(), "a PE image with its signature further in": peStandIn(0x100) },
+      linux: { "an ELF image": NATIVE_STAND_INS.linux },
+      darwin: Object.fromEntries(machO.map((magic) => [`Mach-O ${magic}`, hex(magic)])),
+    };
+    const refusedEverywhere = {
+      "a shebang script": Buffer.from("#!/usr/bin/env node\nconsole.log(1)\n"),
+      "executable text with no shebang": Buffer.from('echo claude\nexec node cli.js "$@"\n'),
+      "an empty file": Buffer.alloc(0),
+      "a file shorter than the magic": Buffer.from("7f45", "hex"),
+    };
+    const refusedOn = {
+      win32: {
+        ...refusedEverywhere,
+        "MZ with no PE signature": Buffer.concat([Buffer.from("MZ"), Buffer.alloc(0x46)]),
+        "MZ naming a signature past the end": peStandIn(0x40).subarray(0, 0x40),
+        "an ELF image": NATIVE_STAND_INS.linux,
+        "a Mach-O image": NATIVE_STAND_INS.darwin,
+      },
+      linux: {
+        ...refusedEverywhere,
+        "a PE image": peStandIn(),
+        "a Mach-O image": NATIVE_STAND_INS.darwin,
+        "ELF magic cut short": hex("7f454c", 0),
+      },
+      darwin: {
+        ...refusedEverywhere,
+        "a PE image": peStandIn(),
+        "an ELF image": NATIVE_STAND_INS.linux,
+        "Mach-O magic cut short": hex("cffaed", 0),
+      },
+    };
+    const paid = (scratch, content, platform) =>
+      run({
+        argv: paidArgs(binaryIn(scratch, "claude-under-test", content), "--scratch", join(scratch, "runs")),
+        env: quiet,
+        platform,
+      });
+
+    for (const platform of ["win32", "linux", "darwin"]) {
+      it(`accepts each native format on ${platform}`, () => {
+        withScratch((scratch) => {
+          for (const [what, content] of Object.entries(accepted[platform])) {
+            expect(paid(scratch, content, platform).paid, what).toBe(true);
+          }
+          expect(existsSync(join(scratch, "runs"))).toBe(false);
+        });
+      });
+
+      it(`refuses anything else on ${platform}, before any folder or child`, () => {
+        withScratch((scratch) => {
+          for (const [what, content] of Object.entries(refusedOn[platform])) {
+            expect(() => paid(scratch, content, platform), what).toThrow(
+              /is not (a PE image|an ELF image|a Mach-O image)/,
+            );
+          }
+          expect(existsSync(join(scratch, "runs"))).toBe(false);
+        });
+      });
+    }
+
+    it("refuses a platform with no known native format", () => {
+      withScratch((scratch) => {
+        expect(() => paid(scratch, NATIVE_STAND_INS.linux, "freebsd")).toThrow(
+          /no native executable format is known for freebsd/,
+        );
+      });
     });
   });
 

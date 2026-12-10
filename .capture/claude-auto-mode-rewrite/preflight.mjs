@@ -181,16 +181,45 @@ export function namesHolding(env, token, except = [], { platform = process.platf
 }
 
 /**
- * Why `path` is not a native executable a paid run may launch, or undefined.
- * The pty host gives the terminal's program the token; a wrapper would hand it
- * to an interpreter first. On Windows the host runs a `.cmd` or `.bat` through
- * cmd.exe (scripts/pty-process.mjs), so those are refused by extension, and
- * anything else must start with a PE image's `MZ` (the pinned
- * ~/.local/share/claude/versions/<version> has no extension). On POSIX a file
- * starting `#!` is a script the kernel hands to its interpreter. `readHeader`
- * reads the first bytes; a test can give another.
+ * The 4-byte magic numbers of Mach-O, as they appear at the start of a file:
+ * thin 32- and 64-bit (MH_MAGIC 0xFEEDFACE, MH_MAGIC_64 0xFEEDFACF) and
+ * universal (FAT_MAGIC 0xCAFEBABE, FAT_MAGIC_64 0xCAFEBABF), each in both
+ * byte orders.
  */
-export function wrapperProblem(path, { platform = process.platform, readHeader = firstBytes } = {}) {
+const MACH_O_MAGICS = ["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"];
+
+/** The native executable format a paid run launches on `platform`, and how to recognise it. */
+const NATIVE_FORMATS = {
+  // A PE image: the DOS header's "MZ", and the "PE\0\0" signature at the
+  // offset the DOS header gives at 0x3C (e_lfanew).
+  win32: {
+    name: "a PE image",
+    matches: (read) => {
+      if (read(0, 2).toString("latin1") !== "MZ") return false;
+      const at = read(0x3c, 4);
+      if (at.length < 4) return false;
+      const offset = at.readUInt32LE(0);
+      return offset >= 0x40 && offset < 0x10000 && read(offset, 4).toString("latin1") === "PE\0\0";
+    },
+  },
+  linux: { name: "an ELF image", matches: (read) => read(0, 4).toString("hex") === "7f454c46" },
+  darwin: { name: "a Mach-O image, thin or universal", matches: (read) => MACH_O_MAGICS.includes(read(0, 4).toString("hex")) },
+};
+
+/**
+ * Why `path` is not a native executable a paid run may launch, or undefined.
+ * The pty host gives the terminal's program the token, so anything else would
+ * hand it to another program first: on Windows the host runs a `.cmd` or
+ * `.bat` through cmd.exe (scripts/pty-process.mjs); on POSIX the kernel runs
+ * a `#!` script's interpreter, and node-pty's execvp falls back to /bin/sh for
+ * an executable file the kernel cannot run (ENOEXEC). So the file must be the
+ * runner's platform's own format, checked positively by its magic number: PE
+ * on Windows, ELF on Linux, Mach-O on macOS. Any other platform is refused.
+ * The format is not authentication: a native launcher stub passes too (see
+ * the README). `readBytes(path, offset, count)` reads the file; `platform` is
+ * the runner's; a test can give others.
+ */
+export function wrapperProblem(path, { platform = process.platform, readBytes = bytesAt } = {}) {
   const how =
     platform === "win32"
       ? "pass the native claude.exe (`where.exe claude`) or the pinned file under ~/.local/share/claude/versions"
@@ -198,18 +227,20 @@ export function wrapperProblem(path, { platform = process.platform, readHeader =
   if (platform === "win32" && /\.(?:cmd|bat)$/i.test(path)) {
     return `${path} is a .cmd or .bat wrapper, which the pty host runs through cmd.exe, so cmd.exe would get the token: ${how}`;
   }
-  const header = readHeader(path, 2);
-  if (platform === "win32" && header !== "MZ") return `${path} is not a native Windows executable (no MZ header), so another program would get the token first: ${how}`;
-  if (platform !== "win32" && header === "#!") return `${path} is a script, so its interpreter would get the token first: ${how}`;
+  const format = Object.hasOwn(NATIVE_FORMATS, platform) ? NATIVE_FORMATS[platform] : undefined;
+  if (format === undefined) return `no native executable format is known for ${platform}, so a paid run cannot check ${path}`;
+  if (!format.matches((offset, count) => readBytes(path, offset, count))) {
+    return `${path} is not ${format.name}, the native executable format here, so another program (an interpreter, cmd.exe or /bin/sh) could get the token first: ${how}`;
+  }
   return undefined;
 }
 
-/** The first `count` bytes of `path`, as Latin-1 text. */
-function firstBytes(path, count) {
+/** Up to `count` bytes of `path` from `offset`: fewer at the end of the file. */
+function bytesAt(path, offset, count) {
   const fd = openSync(path, "r");
   try {
     const buffer = Buffer.alloc(count);
-    return buffer.toString("latin1", 0, readSync(fd, buffer, 0, count, 0));
+    return buffer.subarray(0, readSync(fd, buffer, 0, count, offset));
   } finally {
     closeSync(fd);
   }
