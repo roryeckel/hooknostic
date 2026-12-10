@@ -1471,6 +1471,11 @@ drives ask the harness is unchanged:
   Windows) that leads outside it, or does not resolve, is refused before the
   drive writes there and again before each child starts, so a reused root
   cannot send the plugins, the tee's records or anything else elsewhere.
+  On Windows, when `PATH` has no `opencode`, the drive asks `npm root --global`
+  with the host's `npm_config_prefix` (or npm's default under the host's
+  `APPDATA`), so that prefix decides which `opencode` executable runs, and the
+  playback version check confirms only the version it reports, not where the
+  binary came from.
   Their committed observations were recorded before this, with the drive's
   earlier environment: `HOME`, `USERPROFILE` and the XDG folders redirected,
   everything else inherited. The other modes are unchanged.
