@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 // The allowlist below passes the account's homes; every harness call gets a
 // launch of its own over it (scripts/isolated-launch.mjs).
-import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
 
 import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
@@ -240,7 +240,7 @@ function asyncRun(command, args, options) {
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     const timeout = setTimeout(() => {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });
       else child.kill("SIGKILL");
       reject(new Error(`${command} exceeded ${options.timeout}ms`));
     }, options.timeout);

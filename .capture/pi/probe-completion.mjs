@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { spawnIntact, runProcess, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
+const { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } = await import(
+  "../../scripts/isolated-launch.mjs"
+);
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const executable = process.env.HKN_PI_BINARY ?? "pi";
@@ -124,8 +126,8 @@ async function stopClient() {
 async function killClient(state) {
   if (process.platform === "win32" && state.child.pid) {
     await runProcess("taskkill", ["/pid", String(state.child.pid), "/T", "/F"], {
-      cwd: project,
-      env: withoutCredentials(),
+      cwd: toolFolder(),
+      env: toolEnvironment(),
       timeoutMs: 5000,
     });
   } else state.child.kill("SIGKILL");
@@ -156,13 +158,19 @@ try {
     join(project, ".pi/settings.json"),
     JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 25 } }),
   );
-  const env = {
-    ...withoutCredentials(),
-    HOME: root,
-    USERPROFILE: root,
-    PI_CODING_AGENT_DIR: join(root, "agent"),
-    HKN_PI_COMPLETION_CAPTURE: capturePath,
-  };
+  // A checked launch (scripts/isolated-launch.mjs): Pi's home and agent folder
+  // in the root as before, its application data, temp, git and XDG folders in
+  // the root's launch folder, and none of the host's credentials, harness
+  // settings, GIT_*, NODE_* or proxies.
+  const launch = caseLaunch({
+    scratch: root,
+    caseRoot: join(root, "launch"),
+    set: { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: join(root, "agent") },
+    roots: [root],
+  });
+  const built = caseEnvironment(launch, { HKN_PI_COMPLETION_CAPTURE: capturePath });
+  assertCaseLaunch(launch, project, built.env, built.expected, project);
+  const env = built.env;
   const detected = await runProcess(executable, ["--version"], { cwd: project, env });
   const version = detected.stdout.trim();
   // Scheduled playback may intentionally exercise a newer candidate build, and

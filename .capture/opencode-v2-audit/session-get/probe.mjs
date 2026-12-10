@@ -13,7 +13,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { withoutNames } from "../../../scripts/environment-names.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch, reportProfileLimit } from "../../../scripts/isolated-launch.mjs";
 
 const [executable, scenario, rootArgument] = process.argv.slice(2);
 if (!executable || !scenario || !rootArgument) throw new Error("usage: probe.mjs <opencode-executable> <scenario> <root>");
@@ -91,18 +91,29 @@ const config = {
 await writeFile(join(project, "opencode.json"), JSON.stringify(config));
 await writeFile(join(other, "opencode.json"), JSON.stringify(config));
 
-const env = withoutNames(process.env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE|OPENCHAMBER/i]);
-Object.assign(env, {
-  HOME: root,
-  USERPROFILE: root,
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
+// A checked launch (scripts/isolated-launch.mjs): the homes in the root as
+// before, and none of the host's credentials, OpenCode, OpenChamber or other
+// harness settings, GIT_*, NODE_* or proxies.
+const launch = caseLaunch({
+  scratch: root,
+  caseRoot: join(root, "launch"),
+  set: {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CONFIG_HOME: join(root, "config"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    XDG_STATE_HOME: join(root, "state"),
+  },
+  roots: [root],
+});
+const { env, expected } = caseEnvironment(launch, {
   HKN_CAPTURE_DIR: root,
   HKN_PLAYBACK_KEY: "local-playback",
   OPENCODE_SERVER_PASSWORD: "hooknostic-local",
 });
+assertCaseLaunch(launch, project, env, expected, root);
+reportProfileLimit("opencode-v2", project);
 const server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
   cwd: project,
   env,

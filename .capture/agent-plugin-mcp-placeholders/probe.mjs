@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 // (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
 // reproducer's build with HN203. The captured build, 2.1.278, is inside it.
 import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
-import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 import { answer } from "./mcp-answer.mjs";
 
 import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
@@ -146,7 +146,7 @@ function asyncRun(command, args, options) {
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     const timeout = setTimeout(() => {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });
       else child.kill("SIGKILL");
       reject(new Error(`${command} exceeded ${options.timeout}ms`));
     }, options.timeout);

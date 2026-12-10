@@ -43,6 +43,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { opencodeHarness } from "../packages/adapter-opencode/src/harness.ts";
+import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const lane = process.env["HOOKNOSTIC_PLAYBACK"];
@@ -169,7 +170,11 @@ function expectHostedRun(run) {
 
 /** True when `command` resolves on this PATH. */
 function onPath(command) {
-  const result = spawnSync(process.platform === "win32" ? "where" : "which", [command], { encoding: "utf8" });
+  const result = spawnSync(process.platform === "win32" ? "where" : "which", [command], {
+    cwd: toolFolder(),
+    env: toolEnvironment(),
+    encoding: "utf8",
+  });
   return result.status === 0;
 }
 

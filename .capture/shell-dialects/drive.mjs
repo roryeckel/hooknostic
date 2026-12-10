@@ -7,7 +7,7 @@ import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, openCodeLaunch, playbackLaunch, prepareOpenCodePluginDependency, runLaunched, startModelPlayback } =
@@ -39,7 +39,7 @@ function gitForWindows() {
     process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs"), "C:\\Program Files", "C:\\Program Files (x86)"];
   const installed = roots.filter(Boolean).map((root) => join(root, "Git", "bin", "bash.exe"));
   const keys = ["HKLM", "HKCU"].map((hive) => hive + "\\SOFTWARE\\GitForWindows")
-    .filter((key) => spawnSync("reg", ["query", key], { stdio: "ignore" }).status === 0);
+    .filter((key) => spawnSync("reg", ["query", key], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore" }).status === 0);
   return [...new Set([...onPath, ...installed].filter((file) => existsSync(file))), ...keys];
 }
 if (withoutGitMode) {

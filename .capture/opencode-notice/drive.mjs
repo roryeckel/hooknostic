@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const {
@@ -169,7 +169,7 @@ async function freePort() {
 async function killTree(child) {
   if (child.exitCode !== null || child.pid === undefined) return;
   if (process.platform === "win32") {
-    await new Promise((done) => spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("close", done));
+    await new Promise((done) => spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore" }).on("close", done));
   } else child.kill();
 }
 

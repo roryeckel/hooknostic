@@ -34,6 +34,7 @@ import {
   runLaunched,
   runProcess,
   startModelPlayback,
+  toolOptions,
   traceEvents,
 } from "./harness-playback.js";
 import { report } from "./report.js";
@@ -360,11 +361,9 @@ describe("OpenCode ripgrep pre-seed", () => {
         execFileSync(
           join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "tar.exe"),
           ["-a", "-cf", archive, real.name],
-          {
-            cwd: build,
-          },
+          { ...toolOptions(), cwd: build },
         );
-      else execFileSync("tar", ["-czf", archive, real.name], { cwd: build });
+      else execFileSync("tar", ["-czf", archive, real.name], { ...toolOptions(), cwd: build });
       const zipped = await readFile(archive);
       const asset = { ...fake, sha256: createHash("sha256").update(zipped).digest("hex") };
       const dir = relative(process.cwd(), join(scratch, "shared"));

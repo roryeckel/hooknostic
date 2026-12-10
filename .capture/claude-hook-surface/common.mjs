@@ -18,7 +18,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { assertCaseLaunch, caseEnvironment, caseLaunch } = await import(
+const { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } = await import(
   pathToFileURL(join(REPO, "scripts/isolated-launch.mjs")).href
 );
 
@@ -49,7 +49,8 @@ function checkedEnv(launch, cwd, extra = {}) {
 export function claudeBinary() {
   const override = process.env["HOOKNOSTIC_CLAUDE_BIN"];
   if (override) return override;
-  const found = execSync(process.platform === "win32" ? "where claude" : "which claude", { encoding: "utf8" })
+  // A lookup on PATH alone: a scratch folder, and only what the tool needs.
+  const found = execSync(process.platform === "win32" ? "where claude" : "which claude", { cwd: toolFolder(), env: toolEnvironment(), encoding: "utf8" })
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd|bat)$/i.test(line) : line !== ""));

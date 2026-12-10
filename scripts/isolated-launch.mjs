@@ -17,8 +17,8 @@
 // Moved from .capture/codex-model-request/runner.mjs (#352), which re-exports
 // its Codex-specific forms. Plain JavaScript with no side effects, so tests and
 // runners load it without a build step.
-import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, CREDENTIAL_SHAPE, withoutNames } from "./environment-names.mjs";
@@ -74,7 +74,8 @@ export const CREDENTIALS = Object.freeze([
  *   effect drives used before this module (/API_KEY|...|OPENCODE/), which also
  *   covers an OpenCode host's own names (OPENCODE, OPENCODE_PID, OPENCODE2_*)
  *   and the repository's HKN_OPENCODE_BINARY, which no harness child reads. A
- *   launch sets the OpenCode names it means to afterwards.
+ *   launch sets the OpenCode names it means to afterwards. OPENCHAMBER, the
+ *   host that starts OpenCode sessions, likewise (session-get's own strip).
  * - GOOGLE_APPLICATION_*: the credentials file and the rest of that prefix, as
  *   claude-hook-surface's own strip removed it.
  */
@@ -90,6 +91,7 @@ export const INHERITED_FAMILIES = Object.freeze([
   /^OTEL_/i,
   /^XDG_/i,
   /OPENCODE/i,
+  /OPENCHAMBER/i,
 ]);
 
 /**
@@ -103,7 +105,6 @@ export const HARNESS_FAMILIES = Object.freeze([
   /^ANTHROPIC_/i,
   /^CLAUDE/i,
   /^OPENAI_/i,
-  /^OPENCHAMBER/i,
   /^OPENROUTER_/i,
   /^PI_/i,
   /^CODEX_/i,
@@ -123,7 +124,13 @@ export const KEPT = Object.freeze([/^(?:HKN|HOOKNOSTIC)_/i]);
  * recording folder, HKN_PLAYBACK_ARTIFACT_DIR the lane's artifacts and
  * HKN_CAPTURE_DIR a tee's).
  */
-export const RECORD_LOCATIONS = Object.freeze(["HKN_CAPTURE_DIR", "HKN_CAPTURE_ROOT", "HKN_PLAYBACK_ARTIFACT_DIR"]);
+export const RECORD_LOCATIONS = Object.freeze([
+  "HKN_CAPTURE_DIR",
+  "HKN_CAPTURE_ROOT",
+  "HKN_PLAYBACK_ARTIFACT_DIR",
+  // opencode-v2-plugin-throw's raw output folder.
+  "HKN_RAW_DIR",
+]);
 
 /**
  * Throws unless `path` resolves, junctions, links and short names followed,
@@ -554,4 +561,37 @@ export function reportProfileLimit(harness, project, print = (line) => console.l
   const limit = profileReadLimit(harness, project);
   if (limit !== undefined) for (const line of limit.split("\n")) print(`[launch] ${line}`);
   return limit;
+}
+
+/** What a system tool (where, which, reg, taskkill, tar) needs of the environment to find and run programs. */
+const TOOL_NAMES = Object.freeze(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE"]);
+
+/**
+ * The environment for a lookup or process-control tool a runner starts itself
+ * (`where`/`which`, `reg query`, `taskkill`, `tar`): only TOOL_NAMES from
+ * `env`, in the spelling `env` has, and NODE_V8_COVERAGE empty. No credential,
+ * harness or host setting, git, Node or proxy variable reaches it.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function toolEnvironment(env = process.env) {
+  const kept = Object.entries(env).filter(
+    ([name, value]) => value !== undefined && TOOL_NAMES.includes(name.toUpperCase()),
+  );
+  return { ...Object.fromEntries(kept), ...REQUIRED_VALUES };
+}
+
+let toolScratch;
+
+/**
+ * A scratch working folder for such a tool, never the checkout or the folder
+ * a runner started in: one per process, made on first use under the system
+ * temporary folder and removed when the process exits.
+ */
+export function toolFolder() {
+  if (toolScratch === undefined) {
+    toolScratch = mkdtempSync(join(tmpdir(), "hkn-tool-"));
+    process.once("exit", () => rmSync(toolScratch, { recursive: true, force: true }));
+  }
+  return toolScratch;
 }

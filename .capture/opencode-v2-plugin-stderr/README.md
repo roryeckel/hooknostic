@@ -15,8 +15,9 @@ detected harness version. With `HOOKNOSTIC_PLAYBACK_EFFECTS=handler-error` its
 `tool.before` handler throws `hooknostic-playback-handler-error` before any other
 effect. The binary runs against the loopback playback model, which scripts one
 shell call. Each mode gets a fresh OS-temp root for `HOME`, `USERPROFILE` and
-all four XDG homes, and credential-shaped and `OPENCODE*` variables are
-removed, as in the playback lane.
+all four XDG homes, and it starts in a checked launch as the playback lane
+does (`scripts/isolated-launch.mjs`): no credential, harness setting, `GIT_*`,
+`NODE_*` or proxy variable reaches it, and it starts in the project folder.
 
 ```bash
 node --experimental-strip-types .capture/opencode-v2-plugin-stderr/drive.mjs

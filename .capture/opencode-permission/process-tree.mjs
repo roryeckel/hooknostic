@@ -8,8 +8,11 @@
 // On Windows a tree is stopped with `taskkill /T /F` on the child's pid (a
 // `shell: true` child is cmd.exe, whose tree holds the harness). Elsewhere the
 // child leads a process group of its own (`detached`), and the group is
-// killed. Plain JavaScript with no dependencies, so its test runs it alone.
+// killed. Plain JavaScript; taskkill gets only what it needs to run, from a
+// scratch folder (scripts/isolated-launch.mjs).
 import { spawn, spawnSync } from "node:child_process";
+
+import { toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
 const owned = new Set();
 
@@ -25,7 +28,7 @@ export function reap(child) {
   owned.delete(child);
   if (child.pid === undefined) return;
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore", windowsHide: true });
   } else {
     try {
       process.kill(-child.pid, "SIGKILL");

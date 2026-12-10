@@ -74,6 +74,7 @@ import {
   runProcess,
   scriptedTool,
   startModelPlayback,
+  toolOptions,
   traceEvents,
   withoutOpenCodeHostConfig,
   writePiProviderExtension,
@@ -1567,8 +1568,9 @@ async function runOpenCodeServePlayback(
     // With shell:true the handle is cmd.exe; kill() would orphan the real
     // server holding the port and scratch dir (same tree-kill the smoke uses).
     await new Promise<void>((resolvePromise) => {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("close", () =>
-        resolvePromise(),
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { ...toolOptions(), stdio: "ignore" }).on(
+        "close",
+        () => resolvePromise(),
       );
     });
   };
@@ -1965,7 +1967,7 @@ function claudeBinaryPath(): string {
   if (override !== undefined && override !== "") return override;
   const probe = process.platform === "win32" ? "where claude" : "which claude";
   try {
-    const resolved = execSync(probe, { encoding: "utf8" })
+    const resolved = execSync(probe, { ...toolOptions(), encoding: "utf8" })
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd|bat)$/i.test(line) : line !== ""));
