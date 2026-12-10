@@ -1052,6 +1052,137 @@
             "result": ""
           }
         ]
+      },
+      "generated-block-context": {
+        "emitted": {
+          "addContext": "HKN-PRECOMPACT-340af5cd"
+        },
+        "generatedPreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 10,
+                "onFailure": "block"
+              }
+            ]
+          }
+        ],
+        "hookReports": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"compacting\",\"session_id\":\"924f79ca-954a-4003-9896-9b17e8bbc70f\",\"uuid\":\"cda7d635-034c-47b8-81b2-4a6fe67eea9c\",\"written_at\":\"2026-12-10T08:02:08.621Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":null,\"compact_result\":\"success\",\"session_id\":\"924f79ca-954a-4003-9896-9b17e8bbc70f\",\"uuid\":\"b0f4527b-6341-4519-85de-d8594b84c373\",\"written_at\":\"2026-12-10T08:02:08.815Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"init\",\"cwd\":\"C:\\\\Users\\\\user\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\68fc637b90ef8598\\\\aa8cebd6-ca4d-4cb8-a161-3de1a0995445\\\\scratchpad\\\\cap-precompact\\\\precompact-generated-block-context-9xmWKb\\\\project\",\"session_id\":\"924f79ca-954a-4003-9896-9b17e8bbc70f\",\"tools\":[\"Task\",\"Bash\",\"CronCreate\",\"CronDelete\",\"CronList\",\"Edit\",\"EnterWorktree\",\"ExitWorktree\",\"Glob\",\"Grep\",\"ListAgents\",\"Monitor\",\"NotebookEdit\",\"Read\",\"ReportFindings\",\"ScheduleWakeup\",\"SendMessage\",\"Skill\",\"TaskStop\",\"ToolSearch\",\"WebFetch\",\"WebSearch\",\"Workflow\",\"Write\"],\"mcp_servers\":[],\"model\":\"hooknostic-playbac",
+          "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"session_id\":\"924f79ca-954a-4003-9896-9b17e8bbc70f\",\"uuid\":\"4f018a0a-a467-46a3-aa81-8814dc60ac9f\",\"compact_metadata\":{\"trigger\":\"manual\",\"pre_tokens\":40,\"post_tokens\":2631,\"cumulative_dropped_tokens\":0,\"duration_ms\":133},\"logical_parent_uuid\":\"f13623a7-8d54-4898-8cd1-0bcef5370b30\",\"written_at\":\"2026-12-10T08:02:08.833Z\"}",
+          "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\\n\\n<system-reminder>\\n<tools-used-before-summary></tools-used-before-summary>\\n</system-reminder>\\nready\\n\\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: C:\\\\Users\\\\user\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\68fc637b90ef8598\\\\aa8cebd6-ca4d-4cb8-a161-3de1a0995445\\\\scratchpad\\\\cap-precompact\\\\precomp",
+          "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-stdout>Compacted PreCompact [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] completed successfully: HKN-PRECOMPACT-340af5cd\\nPostCompact [node C:\\\\Users\\\\user\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\68fc637b90ef8598\\\\aa8cebd6-ca4d-4cb8-a161-3de1a0995445\\\\scratchpad\\\\cap-precompact\\\\precompact-generated-block-context-9xmWKb\\\\hook.mjs C:\\\\Users\\\\user\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\68fc637b90ef8598\\\\aa8cebd6-ca4d-4cb8-a161-3de1a0995445\\\\scratchpad\\\\cap-precompact\\\\precompact-generated-block-context-9xmWKb\\\\captured PostCompact] complete",
+          "{\"is_error\":false,\"duration_api_ms\":0,\"num_turns\":0,\"stop_reason\":null,\"session_id\":\"924f79ca-954a-4003-9896-9b17e8bbc70f\",\"total_cost_usd\":0.0006000000000000001,\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":0},\"input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"\",\"iterations\":[],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"hooknostic-playback\":{\"",
+          "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"compact\"}"
+        ],
+        "compactStderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"compact\"}\n",
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 14,
+            "messages": 10
+          },
+          {
+            "index": 1,
+            "tools": 14,
+            "messages": 10
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#9"
+              ]
+            },
+            {
+              "request": 1,
+              "where": [
+                "user#9"
+              ]
+            }
+          ],
+          "head": [],
+          "tail": [],
+          "custom": [],
+          "stderr": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": ""
+          }
+        ]
+      },
+      "generated-block-exit1": {
+        "emitted": {
+          "runtime": "process.exit(1)"
+        },
+        "generatedPreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 10,
+                "onFailure": "block"
+              }
+            ]
+          }
+        ],
+        "hookReports": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"compacting\",\"session_id\":\"562b8785-298e-4f5a-844e-0179d1b9c45d\",\"uuid\":\"bb255942-91d5-441d-8662-627f83d209a7\",\"written_at\":\"2026-12-10T08:02:12.274Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":null,\"compact_result\":\"failed\",\"compact_error\":\"skipped: Compaction blocked by PreCompact hook: [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs]: failed; blocking because onFailure is \\\"block\\\"\",\"session_id\":\"562b8785-298e-4f5a-844e-0179d1b9c45d\",\"uuid\":\"643d5cc3-aa6a-4051-9f5f-e405ebd0d680\",\"written_at\":\"2026-12-10T08:02:12.322Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"init\",\"cwd\":\"C:\\\\Users\\\\user\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\68fc637b90ef8598\\\\aa8cebd6-ca4d-4cb8-a161-3de1a0995445\\\\scratchpad\\\\cap-precompact\\\\precompact-generated-block-exit1-r1QOkE\\\\project\",\"session_id\":\"562b8785-298e-4f5a-844e-0179d1b9c45d\",\"tools\":[\"Task\",\"Bash\",\"CronCreate\",\"CronDelete\",\"CronList\",\"Edit\",\"EnterWorktree\",\"ExitWorktree\",\"Glob\",\"Grep\",\"ListAgents\",\"Monitor\",\"NotebookEdit\",\"Read\",\"ReportFindings\",\"ScheduleWakeup\",\"SendMessage\",\"Skill\",\"TaskStop\",\"ToolSearch\",\"WebFetch\",\"WebSearch\",\"Workflow\",\"Write\"],\"mcp_servers\":[],\"model\":\"hooknostic-playback\"",
+          "{\"type\":\"assistant\",\"message\":{\"diagnostics\":null,\"id\":\"3199aad1-567a-46f3-8915-0bc8e2bd86d7\",\"container\":null,\"model\":\"<synthetic>\",\"role\":\"assistant\",\"stop_details\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"type\":\"message\",\"usage\":{\"output_tokens_details\":null,\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":null,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":null,\"iterations\":null,\"speed\":null,\"fallback_cred",
+          "{\"is_error\":false,\"duration_api_ms\":0,\"num_turns\":0,\"stop_reason\":null,\"session_id\":\"562b8785-298e-4f5a-844e-0179d1b9c45d\",\"total_cost_usd\":0.0004,\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":0},\"input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"\",\"iterations\":[],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"hooknostic-playback\":{\"inputTokens\":40"
+        ],
+        "compactStderr": "",
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": [],
+          "stderr": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Compaction blocked by PreCompact hook: [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs]: failed; blocking because onFailure is \"block\""
+          }
+        ]
       }
     },
     "precompact-pty": {

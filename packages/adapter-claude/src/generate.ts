@@ -71,8 +71,10 @@ export const CLAUDE_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
  * event's block, which is what the dispatcher does for a failing handler.
  * PreCompact context is plain stdout by design, not a structured reply, and
  * succeeds on exit 0; apply.ts prefixes any that would open with `{` or `[`
- * (.capture/claude-hook-outputs). That success was captured without
- * onFailure; the two together have not been run. They
+ * (.capture/claude-hook-outputs). With onFailure "block" on the entry, 2.1.337
+ * still reported it completed successfully and compacted with the context,
+ * while a process exiting 1 under the same entry blocked the compaction
+ * (.capture/claude-hook-outputs, section 2a). They
  * are exactly the events whose `<event>.block` capability this target rates
  * (a test holds the two together). Live-probed on 2.1.295 and 2.1.337
  * (.capture/hook-on-failure): PreToolUse blocks the call, UserPromptSubmit the

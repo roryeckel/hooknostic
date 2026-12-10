@@ -3,7 +3,7 @@
 // import, so a test can check it alone
 // (scripts/claude-hook-outputs-environment.test.mjs).
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 import { withoutClaudeSession, withoutNames } from "../../scripts/environment-names.mjs";
 
@@ -39,6 +39,59 @@ export function cleanEnv(env = process.env, { platform = process.platform } = {}
  */
 export function withValues(base, values, { platform = process.platform } = {}) {
   return { ...withoutNames(base, Object.keys(values), { platform }), ...values };
+}
+
+/**
+ * The variables that name a home, its application data or a temporary folder,
+ * every one of which Claude Code or Node may write under.
+ */
+export const HOME_NAMES = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"];
+
+/**
+ * A home for one runner invocation, inside `root`, laid out as Windows lays
+ * one out: each of HOME_NAMES pointing inside it. The caller creates the
+ * folders. Pass the result to probeEnv, the CLI and `--version`, so no child
+ * writes the real home.
+ *
+ * @param {string} root an absolute folder inside the scratch folder
+ * @returns {Record<string, string>}
+ */
+export function isolatedHome(root) {
+  const home = join(root, "home");
+  const local = join(home, "AppData", "Local");
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: local,
+    TEMP: join(local, "Temp"),
+    TMP: join(local, "Temp"),
+  };
+}
+
+/**
+ * Throws unless every one of `names` is set in `env` to a folder inside
+ * `scratch`, as a child reads it (on Windows any spelling, compared ignoring
+ * case). Run before Claude Code starts.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {string} scratch
+ * @param {readonly string[]} [names]
+ * @param {{ platform?: string }} [options]
+ */
+export function assertInsideScratch(env, scratch, names = [...HOME_NAMES, "CLAUDE_CONFIG_DIR"], { platform = process.platform } = {}) {
+  const folded = platform === "win32";
+  const fold = (text) => (folded ? text.toLowerCase() : text);
+  for (const name of names) {
+    const spellings = Object.keys(env).filter((key) => fold(key) === fold(name));
+    if (spellings.length !== 1) throw new Error(`${name} must be set once, found ${spellings.length} spellings`);
+    const value = env[spellings[0]];
+    if (value === undefined || !isAbsolute(value)) throw new Error(`${name} must be an absolute path, not ${value}`);
+    const from = relative(fold(resolve(scratch)), fold(resolve(value)));
+    if (from === "" || from.startsWith("..") || isAbsolute(from)) {
+      throw new Error(`${name} points outside the scratch folder: ${value}`);
+    }
+  }
 }
 
 /**

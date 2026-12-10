@@ -476,6 +476,13 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/hook-on-failure/exec-form.json",
           what: "The onFailure probe's entries in exec form (command plus args, as this adapter generates) ran on 2.1.200 and 2.1.238, as they do from 2.1.139 (the .capture/claude-exec-form record). The builds below the range it also tried ran none of them.",
         },
+        {
+          version: "2.1.337",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: 'Headless manual /compact with the generated PreCompact entry, built by the CLI under runtime.onHookError "block" so it carries onFailure "block": a hook adding context through context.compact.before compacted with compact_result success, Claude Code reported the hook completed successfully, the context reached the compaction request under Additional Instructions, and PostCompact fired. The same build with its runtime replaced by one exiting 1 blocked the compaction (failed; blocking because onFailure is "block"), and PostCompact did not fire.',
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -601,7 +608,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "context.compact.before.context.add": {
         level: "exact",
         rationale:
-          "Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user's own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook's context joins into the one generated command's stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337), and whose excess could fail the compaction before it. The adapter cuts it there first, below the portable context budget, counting the line breaks between hooks and any prefix, and reports each hook that lost text as HN103 on stderr, which never reached the compaction request on either build.",
+          'Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user\'s own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook\'s context joins into the one generated command\'s stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337), and whose excess could fail the compaction before it. The adapter cuts it there first, below the portable context budget, counting the line breaks between hooks and any prefix, and reports each hook that lost text as HN103 on stderr, which never reached the compaction request on either build. Under onHookError "block" the entry carries onFailure "block", and Claude Code still took this plain stdout as a successful reply: the context arrived and the compaction ran, while a failing process under the same entry blocked it (2.1.337).',
       },
 
       "context.compact.after.observe": { level: "exact" },

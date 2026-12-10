@@ -2,11 +2,18 @@
 // (.capture/README.md, "Removing variables from a harness's environment"): on
 // Windows a child reads a name in any case, so every spelling has to go.
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { cleanEnv, runnerArgs, withValues } from "../.capture/claude-hook-outputs/environment.mjs";
+import {
+  assertInsideScratch,
+  cleanEnv,
+  HOME_NAMES,
+  isolatedHome,
+  runnerArgs,
+  withValues,
+} from "../.capture/claude-hook-outputs/environment.mjs";
 
 const inherited = {
   Path: "C:\\bin",
@@ -76,6 +83,32 @@ describe("claude-hook-outputs withValues", () => {
       Disable_Telemetry: "0",
       DISABLE_TELEMETRY: "1",
     });
+  });
+});
+
+describe("claude-hook-outputs home isolation", () => {
+  const scratch = resolve(tmpdir(), "hkn-scratch");
+
+  it("puts every home, application-data and temp variable inside the folder it is given", () => {
+    const home = isolatedHome(join(scratch, "home-1"));
+    expect(Object.keys(home).sort()).toEqual([...HOME_NAMES].sort());
+    expect(() => assertInsideScratch(home, scratch, HOME_NAMES)).not.toThrow();
+  });
+
+  it("refuses a variable outside the scratch folder, missing, set twice, or the folder itself", () => {
+    const home = isolatedHome(join(scratch, "home-1"));
+    expect(() =>
+      assertInsideScratch({ ...home, APPDATA: resolve(tmpdir(), "elsewhere") }, scratch, HOME_NAMES),
+    ).toThrow("APPDATA points outside the scratch folder");
+    expect(() => assertInsideScratch({ ...home, TEMP: join(scratch, "..", "hkn-other") }, scratch, HOME_NAMES)).toThrow(
+      "TEMP points outside",
+    );
+    const { HOME: _, ...noHome } = home;
+    expect(() => assertInsideScratch(noHome, scratch, HOME_NAMES)).toThrow("HOME must be set once, found 0");
+    expect(() => assertInsideScratch({ ...home, Home: home.HOME }, scratch, HOME_NAMES, { platform: "win32" })).toThrow(
+      "HOME must be set once, found 2",
+    );
+    expect(() => assertInsideScratch({ ...home, HOME: scratch }, scratch, HOME_NAMES)).toThrow("HOME points outside");
   });
 });
 

@@ -402,8 +402,10 @@ deadline, it crashes, or its structured reply on stdout is malformed: Claude Cod
 reports output that "looks like a JSON object but is not valid JSON". Plain
 PreCompact instructions are not a structured reply, and succeed on exit 0 (above).
 The Claude adapter prefixes any that would start with `{` or `[`, so they never
-look like one. Their success was captured without the switch below; the two
-together have not been run.
+look like one. With the switch below on, Claude Code 2.1.337 still reported them
+as completed successfully, put them in the compaction request and compacted,
+while a PreCompact process exiting 1 under the same entry blocked the compaction
+([capture](../.capture/claude-hook-outputs/README.md)).
 
 Claude Code 2.1.295 and later, and Codex 0.173.0 and later, let a hook entry say what
 happens then. Under `onHookError: "block"` the generated entries ask them to block, on

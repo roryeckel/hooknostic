@@ -14,9 +14,9 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { cleanEnv, runnerArgs, withValues } from "./environment.mjs";
+import { assertInsideScratch, cleanEnv, isolatedHome, runnerArgs, withValues } from "./environment.mjs";
 
-export { cleanEnv, runnerArgs, withValues };
+export { assertInsideScratch, cleanEnv, isolatedHome, runnerArgs, withValues };
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
@@ -35,11 +35,12 @@ export function claudeBinary() {
   return found;
 }
 
-export function claudeVersion(binary) {
+/** The binary's version; `env` is the environment `--version` runs in (this process's by default). */
+export function claudeVersion(binary, env = process.env) {
   const viaShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary);
   const out = viaShell
-    ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], { encoding: "utf8" })
-    : execFileSync(binary, ["--version"], { encoding: "utf8" });
+    ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], { encoding: "utf8", env })
+    : execFileSync(binary, ["--version"], { encoding: "utf8", env });
   return out.trim().split(/\s/)[0];
 }
 

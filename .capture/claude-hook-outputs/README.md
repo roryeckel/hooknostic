@@ -56,6 +56,14 @@ settings spread over whatever spelling was inherited, `session-end.mjs`'s
 cold-start runs given the whole inherited environment, and the scratch folder
 from `HKN_PROBE_SCRATCH` alone. They were not re-run after the change.
 
+From 2026-12-10 `precompact.mjs` also gives every child (`--version`, the
+CLI build, Claude Code and its hooks) a home inside the scratch folder:
+`HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, asserted
+before Claude Code starts (`isolatedHome`, `assertInsideScratch`). The earlier
+`precompact` observations ran with the real ones; section 2a's ran isolated.
+`promote.mjs` merges into the committed `observations-<version>.json`,
+replacing only the entries it has fresh output for.
+
 `pty.mjs` holds the interactive plumbing `session-end.mjs` uses (the walk
 `precompact-pty.mjs` carries inline).
 
@@ -229,6 +237,57 @@ command line into the compaction request (the record replaces it with
   `exact`, with the clip reported rather than left to Claude's marker, which
   older builds lacked: before 2.1.314 large output could fail the compaction
   (CHANGELOG).
+
+### 2a. Plain-stdout context under `onFailure: "block"`
+
+Run on **2026-12-10**, on 2.1.337, headless, over the loopback model.
+
+**Question.** Under `runtime.onHookError: "block"` the generator puts
+`onFailure: "block"` on the PreCompact entry (`.capture/hook-on-failure`), and
+Claude Code then blocks on a hook that prints output that "looks like a JSON
+object but is not valid JSON". The adapter's context reply on this event is
+plain stdout, not a JSON object. Does Claude Code take it as a success under
+the switch, or as a failure that blocks the compaction?
+
+**Method.** Two `precompact.mjs` cases. Each builds a one-hook plugin with the
+CLI (`hooknostic build`, package delivery, `runtime: { onHookError: "block" }`,
+the SDK linked from this workspace) and loads it with `--plugin-dir`, then
+compacts as above; the tee records PostCompact only. The runner refuses an
+entry without `onFailure: "block"`. Every child ran with `HOME`, `USERPROFILE`,
+`APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` inside the scratch folder (asserted
+before Claude Code started), `CLAUDE_CONFIG_DIR` per run, and no credentials.
+
+- `generated-block-context`: the portable hook returns
+  `addContext("HKN-PRECOMPACT-<nonce>")` from `context.compact.before`.
+- `generated-block-exit1`, the control: the same build with its
+  `runtime/hooknostic.mjs` replaced by `process.exit(1);`, as the playback lane
+  breaks a runtime path.
+
+The generated entry, as built and read from `hooks/hooks.json`, in both cases:
+
+```json
+{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"],"timeout":10,"onFailure":"block"}]}
+```
+
+**Observations** (`observations-2.1.337.json`, `probes.precompact`):
+
+| Case | Compaction | Compaction request | PostCompact | What Claude Code reported |
+| --- | --- | --- | --- | --- |
+| `generated-block-context` | ran: `compact_result: "success"`, then a `compact_boundary` | the marker under `Additional Instructions:`, in both compaction requests the loopback served | fired | `PreCompact [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] completed successfully: HKN-PRECOMPACT-<nonce>`; no hook error; stderr only the loopback's `unrecognized_model` notice |
+| `generated-block-exit1` | **blocked**: `compact_result: "failed"`, `compact_error: "skipped: Compaction blocked by PreCompact hook: [...]: failed; blocking because onFailure is \"block\""` | none | not fired | the same message as the `-p` result |
+
+Every `-p` run exited 0. The `total_cost_usd` in the stream is Claude Code's
+own estimate for the loopback's token counts; no model was called.
+
+**Consequences.**
+
+- Under `onFailure: "block"`, Claude Code took the adapter's plain-stdout
+  context as a successful reply: the switch was live (the control blocked),
+  and the context still reached the compaction and the compaction proceeded.
+  `context.compact.before.context.add` stays **`exact`** under either
+  `onHookError` policy.
+- `docs/writing-hooks-safely.md` and the generator's `onFailure` comment say
+  so, in place of the earlier "not run".
 
 ## 3. SessionEnd budget for a package-delivered hook
 

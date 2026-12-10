@@ -60,7 +60,12 @@ const cutMarker = (path, nonce) => {
 const PROBES = ["tool-output", "precompact", "precompact-pty", "session-end"];
 const versions = new Set(PROBES.flatMap((probe) => dirs(join(root, probe))));
 for (const version of [...versions].sort()) {
-  const record = { harness: "claude", version, platform: process.platform, probes: {} };
+  // Merged into the committed record: a later run of some cases replaces
+  // those entries and keeps every other one, rather than the file holding
+  // only what this checkout's ./captured happens to have.
+  const path = join(HERE, `observations-${version}.json`);
+  const record = existsSync(path) ? json(path) : { harness: "claude", version, platform: process.platform, probes: {} };
+  if (record.platform !== process.platform) throw new Error(`${path} was recorded on ${record.platform}, not ${process.platform}`);
 
   const toolOutput = join(root, "tool-output", version);
   for (const name of dirs(toolOutput)) {
@@ -90,7 +95,6 @@ for (const version of [...versions].sort()) {
     }
   }
 
-  const path = join(HERE, `observations-${version}.json`);
   writeFileSync(path, redact(JSON.stringify(record, null, 2)) + "\n", "utf8");
   console.log(path);
 }
