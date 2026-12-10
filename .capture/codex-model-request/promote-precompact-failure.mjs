@@ -3,7 +3,7 @@
 // beside the onFailure records they extend.
 //
 //   node .capture/codex-model-request/promote-precompact-failure.mjs --from <drive --out dir> \
-//     [--into <observations.json>] <version>...
+//     [--into <observations.json>] [--test-pause-after-read-ms <0..10000>] <version>...
 //
 // Reads <from>/<version>/precompact-*/summary.json, and Codex's status lines
 // from the same folder's stdout.txt and stderr.txt. Each becomes one record in
@@ -42,6 +42,26 @@ if (fromOption === undefined) throw new Error("usage: --from <dir> [--into <obse
 const FROM = resolve(fromOption);
 // --into names another file of the same shape, for a test; the record is the default.
 const TARGET = resolve(take("--into") ?? join(HERE, "../hook-on-failure/observations.json"));
+// Test-only: hold the promotion between reading the file and replacing it, so a
+// test can run two at once and see whether the second waits for the first.
+// Only this flag sets it, never the environment, and it is bounded.
+const TEST_PAUSE = take("--test-pause-after-read-ms");
+
+/** The longest test pause accepted, in milliseconds. */
+const MAX_TEST_PAUSE_MS = 10_000;
+
+/** `value` (a flag's text, or undefined) as a pause in milliseconds: 0 without it. */
+function pauseAfterRead(value) {
+  if (value === undefined) return 0;
+  const ms = Number(value);
+  if (value.trim() === "" || !Number.isFinite(ms) || ms < 0 || ms > MAX_TEST_PAUSE_MS) {
+    throw new Error(
+      `--test-pause-after-read-ms must be a number of milliseconds from 0 to ${MAX_TEST_PAUSE_MS}, not ${JSON.stringify(value)}`,
+    );
+  }
+  return ms;
+}
+const PAUSE_MS = pauseAfterRead(TEST_PAUSE);
 const versions = argv;
 if (versions.length === 0) throw new Error("name at least one version");
 
@@ -107,12 +127,6 @@ for (const version of versions) {
   }
 }
 
-/**
- * Test seam: HKN_PROMOTE_PAUSE_AFTER_READ_MS holds a promotion between reading
- * the file and replacing it, so a test can run two at once and see whether the
- * second waits for the first.
- */
-const PAUSE_MS = Number(process.env["HKN_PROMOTE_PAUSE_AFTER_READ_MS"] ?? 0);
 
 // The whole read-merge-replace runs under the folder's lock
 // (scripts/dist-output.mjs withLock, `<folder>/.dist.lock`): a second promoter

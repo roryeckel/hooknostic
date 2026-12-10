@@ -269,6 +269,50 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(readFileSync(into, "utf8")).toBe(bytes);
   });
 
+  it("takes its test pause only from a bounded flag, never from the environment", () => {
+    const promote = join(repo, ".capture/codex-model-request/promote-precompact-failure.mjs");
+    const out = tempDir("hooknostic-promote-pause-");
+    const arm = join(out, "0.175.0", "precompact-ok-block");
+    mkdirSync(arm, { recursive: true });
+    writeFileSync(
+      join(arm, "summary.json"),
+      JSON.stringify({
+        exit: 0,
+        preCompactRuns: 1,
+        compactionRequests: 1,
+        postCompactRuns: 1,
+        requestsAfterPreCompact: ["compaction"],
+        stopRuns: 1,
+        scratch: join(out, "scratch"),
+        hookLines: [],
+      }),
+    );
+    const into = join(tempDir("hooknostic-promote-pause-into-"), "observations.json");
+    writeFileSync(into, "[]\n");
+    const run = (args, env = process.env) =>
+      spawnSync(process.execPath, [promote, "--from", out, "--into", into, ...args, "0.175.0"], {
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+
+    // An inherited variable of the old name holds nothing.
+    const started = Date.now();
+    const inherited = run([], { ...process.env, HKN_PROMOTE_PAUSE_AFTER_READ_MS: "8000" });
+    expect(inherited.status, inherited.stderr).toBe(0);
+    expect(Date.now() - started, "the promotion paused for an inherited variable").toBeLessThan(5_000);
+
+    // The flag accepts only a finite number of milliseconds within its bound.
+    const bytes = readFileSync(into, "utf8");
+    for (const value of ["Infinity", "NaN", "-1", "10001", "", "1e9", "soon"]) {
+      const refused = run(["--test-pause-after-read-ms", value]);
+      expect(refused.status, value).not.toBe(0);
+      expect(refused.stderr, value).toMatch(/must be a number of milliseconds from 0 to 10000/);
+      expect(readFileSync(into, "utf8"), value).toBe(bytes);
+    }
+    expect(run(["--test-pause-after-read-ms", "10"]).status).toBe(0);
+  });
+
   it("keeps both promotions' records when two run at once", async () => {
     const promote = join(repo, ".capture/codex-model-request/promote-precompact-failure.mjs");
     const out = tempDir("hooknostic-promote-race-");
@@ -298,9 +342,16 @@ describe("Codex model-request and Stop-notice runners", () => {
     // lock both read the same file and the second replace drops the first's.
     const promotion = (version) =>
       new Promise((done) => {
-        const child = spawn(process.execPath, [promote, "--from", out, "--into", into, version], {
-          env: { ...process.env, HKN_PROMOTE_PAUSE_AFTER_READ_MS: "1500" },
-        });
+        const child = spawn(process.execPath, [
+          promote,
+          "--from",
+          out,
+          "--into",
+          into,
+          "--test-pause-after-read-ms",
+          "1500",
+          version,
+        ]);
         let stderr = "";
         child.stderr.on("data", (chunk) => (stderr += chunk));
         child.on("close", (code) => done({ code, stderr }));
