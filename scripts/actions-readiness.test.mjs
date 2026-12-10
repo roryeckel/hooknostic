@@ -97,6 +97,28 @@ it.each([" M example", "?? example", " D example"])(
   },
 );
 
+// examples/local-project commits a generated runtime and manifest too
+// (.hooknostic/artifacts, integration.json). A stub git reports a change only
+// when its pathspec names that folder, so each check must name it to fail.
+const LOCAL_PROJECT_ONLY = `pnpm() { :; }
+git() {
+  if [[ "$1" == status && " $* " == *" examples/local-project"* ]]; then echo ' M examples/local-project/.hooknostic/integration.json'; fi
+}`;
+
+it.each(["Require current generated artifacts", "Committed example artifacts are reproducible"])(
+  "%s: fails when generation changes the committed examples/local-project",
+  (name) => {
+    const result = runWatchStep(name, {}, LOCAL_PROJECT_ONLY, "ci", 1);
+    expect(result.stdout).toContain("examples/local-project/.hooknostic/integration.json");
+  },
+);
+
+it("tells a Renovate PR that examples/local-project needs a person, since the artifact writer does not write it", () => {
+  const result = runWatchStep("Require current generated artifacts", {}, LOCAL_PROJECT_ONLY, "ci", 1);
+  expect(result.stdout).toContain("the Renovate artifact writer does not write it");
+  expect(result.stdout).toContain("pnpm build:examples");
+});
+
 it("allows the matrix for clean Renovate artifacts but fails closed on build or git errors", () => {
   runWatchStep("Require current generated artifacts", {}, "pnpm() { :; }\ngit() { :; }", "ci");
   runWatchStep("Require current generated artifacts", {}, "pnpm() { return 23; }", "ci", 23);

@@ -47,6 +47,14 @@ jobs:
             echo "If no successor appears, inspect Renovate artifacts and Apply Renovate artifacts; do not treat skipped matrix jobs as validation."
             exit 1
           fi
+          # The committed local project's runtime and manifest, which the
+          # Renovate artifact writer does not write (scripts/renovate-artifacts.mjs).
+          local_changes="$(git status --porcelain -- examples/local-project)"
+          if [ -n "$local_changes" ]; then
+            printf '%s\n' "$local_changes"
+            echo "examples/local-project needs refreshing, and the Renovate artifact writer does not write it: run pnpm build:examples from the repository root and commit the result."
+            exit 1
+          fi
 
   dependency-policy:
     needs: renovate-ready
@@ -203,12 +211,15 @@ jobs:
         #
         # agent-plugin is rebuilt as well as rewrite-shell because it is the
         # only example using `agentPlugin`, whose build report is where an
-        # absolute machine path can leak.
+        # absolute machine path can leak. local-project commits what
+        # `hooknostic sync` writes into a project (its runtimes under
+        # .hooknostic/artifacts and the integration.json manifest), so it is
+        # compared too.
         run: |
           pnpm build:examples
-          if [ -n "$(git status --porcelain -- examples/rewrite-shell examples/agent-plugin)" ]; then
-            git status --porcelain -- examples/rewrite-shell examples/agent-plugin
-            git diff -- examples/rewrite-shell examples/agent-plugin
+          if [ -n "$(git status --porcelain -- examples/rewrite-shell examples/agent-plugin examples/local-project)" ]; then
+            git status --porcelain -- examples/rewrite-shell examples/agent-plugin examples/local-project
+            git diff -- examples/rewrite-shell examples/agent-plugin examples/local-project
             exit 1
           fi
 

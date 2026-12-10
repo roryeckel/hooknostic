@@ -686,8 +686,9 @@ dependency-free by design, has to be on disk before a session starts, fails
 *silently* when it is missing, and committing is the only arrangement where the
 thing you reviewed is the thing that runs — which matters for files that execute
 on every session event and can block a shell command. This repository practises
-it too: `examples/rewrite-shell` and `examples/agent-plugin` commit their output
-and CI rebuilds both and fails on any diff.
+it too: `examples/rewrite-shell` and `examples/agent-plugin` commit their build
+output, `examples/local-project` commits what `hooknostic sync` writes into a
+project, and CI rebuilds all three and fails on any diff.
 
 Two things to set up alongside it:
 
