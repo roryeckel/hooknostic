@@ -199,13 +199,9 @@ project settings only). With `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set, a
 project-settings command hook's bare `updatedInput` on Bash was refused with
 the documented text and never ran. With it unset, the same Bash rewrite ran,
 and the hook's rewrite of an MCP tool call was refused. So the exemption did
-not hold in every session the reference names, and project-only settings did
-not stop the Bash rewrite from running. Whether the exemption or Claude Code's
-own classifier let it through is not established, and neither is feature-flag
-fetching as what made the runs differ: they were not otherwise identical, no
-flag fetch was confirmed, and Bash is the only exempt tool tried. The probes
-confirmed the denial itself and that a refused call does not run. The text below is kept as read from the reference
-on 2026-12-08.
+not hold in every session the reference names. The probes confirmed the denial
+itself and that a refused call does not run. The text below is kept as read
+from the reference on 2026-12-08.
 
 The loopback cannot observe this: auto mode's server-side review needs a
 direct Anthropic API connection, and over the loopback 2.1.337 refused every

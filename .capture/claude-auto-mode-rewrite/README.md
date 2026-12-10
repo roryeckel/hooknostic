@@ -11,12 +11,10 @@ runs](#differences-between-the-runs) lists what else differed.
 
 Together they qualify the doc-derived auto-mode record of 2026-12-08
 (`.capture/claude-hook-surface`, section 5, and its profile record, both kept
-as recorded and marked). The exemption that record states did not hold in
-every session it names. Project-only settings did not stop the Bash rewrite
-from running in the second run. Two things are not established: whether the
-exemption or Claude Code's own classifier let that rewrite through, and
-whether feature-flag fetching made the difference (no flag fetch was
-confirmed). The `tool.before.input.replace` rationale carries this result.
+as recorded and marked). On 2.1.337, run 1 refused a project-settings command
+hook's Bash rewrite. Run 2 ran the same Bash rewrite and refused the hook's
+MCP rewrite. So the exemption that record states did not hold in every session
+it names. The `tool.before.input.replace` rationale carries this result.
 
 ## Question
 
@@ -290,7 +288,7 @@ under test, stayed.
 
 ### What run 2 did and did not verify about its conditions
 
-Run 2's record is kept as it was made; it predates the checks above. Its
+Run 2's record is kept as it was made; it predates the checks in [The runner now](#the-runner-now). Its
 `env.featureFlags` reads `fetched (CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset)`.
 Read that as fetching enabled, not as a confirmed fetch.
 
@@ -339,36 +337,25 @@ Besides `CLAUDE_CODE_DISABLE_FEATURE_FLAGS`, the runs differed in:
 - The denial mechanism is confirmed, with the documented text: a bare
   `updatedInput` can stop a call from running in auto mode, and a refused call
   does not run.
-- A rewrite of a tool outside the six (an MCP tool) was refused in run 2, as
-  the reference says.
-- The documented exemption did not hold in every session it names. Run 1 was
-  an interactive terminal session on a direct connection, and it refused a
-  project-settings command hook's Bash rewrite.
-- Project-only settings did not stop the Bash rewrite from running: run 2
-  loaded only project settings, and the rewrite ran there. That is consistent
-  with the documented exemption, but Claude Code's own classifier may have let
-  it through instead.
-- Feature-flag fetching is consistent with the difference between the runs,
-  but not established as its cause: no flag fetch was confirmed (see the two
-  sections above). The reference
-  states no such condition. Its exemption names the session type and the
-  connection, and the env-vars reference's list of features that need
-  feature-flag fetching does not include it. That list says
-  `DISABLE_TELEMETRY`, `DO_NOT_TRACK` and
-  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` also turn fetching off.
+- Run 1 (2.1.337, `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set) was an interactive
+  terminal session on a direct connection. It refused a project-settings
+  command hook's Bash rewrite. So the documented exemption did not hold in
+  every session it names.
+- Run 2 (2.1.337, `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` unset, project settings
+  only) ran the same Bash rewrite. It refused the hook's rewrite of an MCP
+  tool, a tool outside the six, as the reference says.
 
 ## Not established
 
-- What made the Bash result differ: feature-flag fetching, the different
-  reviewed input, or session state.
+- What made run 1 and run 2 differ in the Bash result.
 - Whether the exemption, or Claude Code's own classifier, let run 2's Bash
   rewrite through.
 - The exemption from a plugin's hooks file, and for PowerShell, Monitor, Edit,
   Write and NotebookEdit. Bash is the only exempt tool tried.
 - The reissued call (the reference: its new `updatedInput` is dropped, so the
   reviewed input runs). In both runs the model did not reissue.
-- Whether the other ways of turning fetching off matter as
-  `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` may have, and whether the exemption
-  depends on a value the flags deliver, which Anthropic could change without a
-  release.
+- A session with `DISABLE_TELEMETRY`, `DO_NOT_TRACK` or
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set. The env-vars reference says
+  each turns flag fetching off, as `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` does.
+  None was run.
 - Other plans, `-p`, VS Code, and builds other than 2.1.337.

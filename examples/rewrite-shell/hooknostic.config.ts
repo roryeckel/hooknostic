@@ -20,11 +20,10 @@ export default defineConfig({
       delivery: "package",
       output: "./dist/claude",
       // Claude rewrites are approximate: in auto mode Claude Code can refuse
-      // rewritten calls, including documented-exempt tools such as Bash (of
-      // two paid runs, one refused a Bash rewrite and the other ran it;
-      // CLAUDE_CODE_DISABLE_FEATURE_FLAGS was set in the first and unset in
-      // the second, but no flag fetch was confirmed, so the cause is not
-      // established). A refused call does not run, so the npm-to-pnpm rewrite
+      // rewritten calls, including documented-exempt tools such as Bash (on
+      // 2.1.337, a paid run with CLAUDE_CODE_DISABLE_FEATURE_FLAGS set refused
+      // a Bash rewrite; one with it unset ran it). A refused call does not
+      // run, so the npm-to-pnpm rewrite
       // fails closed, and the example accepts the level to keep
       // `input.replace` available (`inspect claude`).
       compatibility: { minimum: "approximate" },
