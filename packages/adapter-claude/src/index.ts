@@ -10,7 +10,7 @@ import type {
   RuntimeBundle,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, isRangeFullyCovered, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
@@ -18,7 +18,7 @@ import { applyClaude } from "./apply.js";
 import { decodeClaude } from "./decode.js";
 import { claudeHookRuntimePath, generateClaudeArtifacts } from "./generate.js";
 import { claudeHarness } from "./harness.js";
-import { claudeCapabilityProfiles } from "./profile.js";
+import { CLAUDE_EXEC_FORM_FLOOR, claudeCapabilityProfiles } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { claudeAgentPluginProjector } from "./project-agent-plugin.js";
 import { claudeSkillPolicy } from "./skill-policy.js";
@@ -29,13 +29,33 @@ import {
   claudeFileCodec,
   claudeShellCodec,
 } from "./toolmap.js";
+import { validateClaudeEffect } from "./validate.js";
 export { claudeHarness } from "./harness.js";
 export { COPILOT_EXCLUSION } from "./project.js";
 
 export { applyClaude } from "./apply.js";
 export { ClaudeDecodeError, decodeClaude } from "./decode.js";
 export { CLAUDE_NATIVE_EVENT, generateClaudeArtifacts } from "./generate.js";
-export { claudeCapabilityProfiles } from "./profile.js";
+export { CLAUDE_EXEC_FORM_FLOOR, claudeCapabilityProfiles } from "./profile.js";
+
+/**
+ * What HN203 adds for a Claude target range that reaches below the exec-form
+ * floor: why such a range is refused, what a user changes, and where the
+ * migration is documented. Nothing for any other uncovered range, such as one
+ * reaching past 3.
+ */
+export function claudeRangeRemediation(requestedRange: string): string | undefined {
+  if (isRangeFullyCovered(requestedRange, [`>=${CLAUDE_EXEC_FORM_FLOOR}`])) return undefined;
+  return (
+    `Claude Code before ${CLAUDE_EXEC_FORM_FLOOR} drops an exec-form hook entry's args, the only form Hooknostic ` +
+    `generates, so hooks built for those builds never ran there. Set this target's version to ` +
+    `"${claudeHarness.recommendedRange}" or a narrower range inside it, upgrade any older Claude Code, rebuild and ` +
+    `redeploy the package (or rerun hooknostic sync for project delivery), and run hooknostic doctor to check each ` +
+    // A link, because an installed CLI has no docs/ folder.
+    `installed build: https://github.com/roryeckel/hooknostic/blob/master/docs/getting-started.md` +
+    `#claude-code-before-${CLAUDE_EXEC_FORM_FLOOR.replaceAll(".", "")}.`
+  );
+}
 export { claudeAgentPluginProjector, projectAgentPluginToClaude } from "./project-agent-plugin.js";
 export { runClaudeCommandShim } from "./shim.js";
 export type { ClaudeShimOptions } from "./shim.js";
@@ -127,10 +147,11 @@ export function claudeAdapter(): HarnessAdapter {
     shellDialect: {
       source: "tool",
       rationale:
-        "Set on every shell view: Bash is posix and PowerShell is powershell. Each tool ran only shells of its " +
+        "Bash is posix and PowerShell is powershell. Each tool ran only shells of its " +
         "family in every captured host configuration, so the tool name establishes it; the family, not the " +
         "interpreter (Bash ran bash and zsh, PowerShell both editions). A Windows host without Git for Windows " +
-        "produced no Bash call: where Claude Code started, PowerShell was its only shell tool.",
+        "produced no Bash call: where Claude Code started, PowerShell was its only shell tool. A Monitor " +
+        "command's shell view carries no dialect: no capture has established which interpreter runs it.",
       evidence: ".capture/shell-dialects",
     },
 
@@ -153,7 +174,9 @@ export function claudeAdapter(): HarnessAdapter {
     },
 
     capabilities(target: TargetSpec) {
-      return resolveCapabilityMatrix("claude", claudeCapabilityProfiles, target.version);
+      return resolveCapabilityMatrix("claude", claudeCapabilityProfiles, target.version, {
+        rangeRemediation: claudeRangeRemediation,
+      });
     },
 
     async detect(): Promise<DetectionResult> {
@@ -197,6 +220,7 @@ export function claudeAdapter(): HarnessAdapter {
         return decodeClaude(nativeEvent, invocation);
       },
       apply: applyClaude,
+      validateEffect: validateClaudeEffect,
     },
   };
 }

@@ -1,0 +1,235 @@
+// What each playback drive asserts, per lane: the half of the capability
+// evidence audit (scripts/audit-capability-evidence.mjs, ADR-0043) that cannot
+// be read from data. The scenario registry says which cells a scenario
+// *covers*; whether its drive fails when a cell's behaviour is absent can only
+// be read from the drive itself. These entries are that reading, one per
+// drive, each citing what it checks.
+//
+// Kinds:
+// - "effect": the drive fails if the cell's behaviour is absent (for an
+//   observe cell, if the event is never dispatched).
+// - "partial": the drive checks something the rating needs, but not the
+//   behaviour itself. A `note` says what is missing.
+// - "inverted": the drive fails if a channel rated unsupported starts working
+//   (ADR-0010 §4).
+//
+// These entries are declared, not checked. Their tests catch a renamed or
+// removed scenario or test, not a changed or deleted assertion: removing an
+// `expect` from a drive leaves every entry here as it was. The audit labels
+// what it reads from this table "declared" for that reason. Before ADR-0043's
+// gate can rest on drives, the assertions have to be declared where they run
+// (ADR-0043, decision 3).
+//
+// Whether a lane runs a drive at all is not recorded here. The audit reads it
+// from the registry (`inconclusiveByHarness`) and evaluates the drive's own
+// skip predicate in packages/cli/test/harness-playback.test.ts.
+// scripts/audit-capability-evidence.test.mjs pins every entry to a registry
+// scenario or a test the OpenCode v2 suite still has.
+
+/** The suite that drives the registry's scenarios. */
+export const SCENARIO_SUITE = "packages/cli/test/harness-playback.test.ts";
+
+/**
+ * The lanes that suite drives scenarios on. `HOOKNOSTIC_PLAYBACK=opencode-v2`
+ * selects no adapter there; the v2 family has its own suite, below.
+ */
+export const SCENARIO_LANES = ["claude", "codex", "copilot", "opencode-v1", "pi"];
+
+const effect = (...cells) => cells.map((cell) => ({ cell, kind: "effect" }));
+const partial = (note, ...cells) => cells.map((cell) => ({ cell, kind: "partial", note }));
+const inverted = (...cells) => cells.map((cell) => ({ cell, kind: "inverted" }));
+
+/** Why stop-prevent decides turn.stop.prevent nowhere, per what each lane requires. */
+const STOP_PREVENT_TWO =
+  "accepts two model requests, which the script's tool call and completion produce with no prevention; " +
+  "it neither requires the prevention reason in a later request nor runs a no-prevention control";
+const STOP_PREVENT_THREE =
+  "requires a third model request, but not that it carries the prevention reason, and runs no no-prevention control";
+
+/**
+ * Per registry scenario: what its drive asserts on every lane (`default`),
+ * with `lanes` replacing it where the drive branches by harness. `fields`
+ * lists optional event fields (ADR-0027) the drive asserts where they are
+ * rated.
+ */
+export const SCENARIO_ASSERTIONS = {
+  "lifecycle-observe": {
+    // The trace must hold these five events, and the rewritten marker the file.
+    default: effect(
+      "session.start.observe",
+      "prompt.before.observe",
+      "tool.before.observe",
+      "tool.after.observe",
+      "turn.stop.observe",
+      "tool.before.input.replace",
+    ),
+    // session.end only where the artifact is a command shim (shimExecution).
+    lanes: Object.fromEntries(
+      ["claude", "codex", "copilot"].map((lane) => [
+        lane,
+        effect(
+          "session.start.observe",
+          "prompt.before.observe",
+          "tool.before.observe",
+          "tool.after.observe",
+          "turn.stop.observe",
+          "tool.before.input.replace",
+          "session.end.observe",
+        ),
+      ]),
+    ),
+    fields: ["prompt.before.correlation.turnId", "turn.stop.lastMessage", "turn.stop.correlation.turnId"],
+  },
+  // The blocked command's marker must not exist.
+  "tool-before-block": { default: effect("tool.before.block", "tool.before.observe") },
+  // The marker must hold the rewritten command's output.
+  "tool-before-rewrite": { default: effect("tool.before.input.replace", "tool.before.observe") },
+  "shell-tool-variants": { default: effect("tool.before.observe", "tool.after.observe") },
+  // tool.error in the trace, and its injected context in a model request.
+  "tool-error": {
+    default: effect("tool.error.observe", "tool.error.context.add"),
+    lanes: {
+      // Observation only: an executed failure dispatches tool.error, and a call
+      // pi rejects in schema validation dispatches neither tool.before nor
+      // tool.error. No context is injected or checked.
+      pi: effect("tool.error.observe"),
+    },
+  },
+  "session-start-context-add": { default: effect("session.start.context.add") },
+  "prompt-before-context-add": { default: effect("prompt.before.context.add") },
+  // The marker in every model request: the hook must have run for each.
+  "model-request-before-context-add": {
+    default: effect("model.request.before.context.add", "model.request.before.observe"),
+  },
+  // prompt.before in the trace, and no agent model request.
+  "prompt-before-block": { default: effect("prompt.before.block", "prompt.before.observe") },
+  "tool-before-context-add": { default: effect("tool.before.context.add") },
+  "tool-after-context-add": { default: effect("tool.after.context.add") },
+  // The block reason must reach a model request.
+  "tool-after-block-continuation": { default: effect("tool.after.blockContinuation", "tool.after.observe") },
+  "tool-after-output-replace": {
+    // The replaced output must reach the next model request.
+    default: effect("tool.after.output.replace", "tool.after.observe"),
+    // Codex: the original output must reach the model, the replacement nowhere.
+    lanes: { codex: [...inverted("tool.after.output.replace"), ...effect("tool.after.observe")] },
+  },
+  // Counts model requests (harness-playback.test.ts, "stop prevention did not
+  // produce an extra model turn"). Partial on every lane until the drive
+  // requires the prevention reason in a later request, or runs a control. No
+  // subagent runs, so agent.stop.prevent, which the scenario also covers, is
+  // never exercised.
+  "stop-prevent": {
+    default: [...partial(STOP_PREVENT_TWO, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+    lanes: Object.fromEntries(
+      ["copilot", "opencode-v1"].map((lane) => [
+        lane,
+        [...partial(STOP_PREVENT_THREE, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+      ]),
+    ),
+  },
+  // The notice must reach no model request and no headless output. That it is
+  // shown to the user rests on each harness's .capture probe (ADR-0036).
+  "session-start-notify": {
+    default: [
+      ...partial("checks only that the notice reaches no model request or headless output", "session.start.notify"),
+      ...effect("session.start.observe"),
+    ],
+  },
+  "stop-notify": {
+    // Elsewhere the drive checks only that turn.stop fired. No subagent runs,
+    // so agent.stop.notify, which the scenario also covers, is never exercised.
+    default: effect("turn.stop.observe"),
+    lanes: {
+      // The marker in the stream-json output.
+      claude: effect("turn.stop.notify", "turn.stop.observe"),
+      // A user-role message in the serve transcript, without a turn of its own.
+      "opencode-v1": effect("turn.stop.notify", "turn.stop.observe"),
+      // The marker must not appear in any output.
+      codex: [...inverted("turn.stop.notify"), ...effect("turn.stop.observe")],
+    },
+  },
+  // permission.request in the trace, and the denied command's marker absent.
+  // permission.request.context.add, which the scenario also covers, is
+  // asserted on no lane.
+  "permission-request": { default: effect("permission.request.observe", "permission.request.block") },
+  // context.compact.before in the trace; nothing about blocking, context or
+  // the after event. Every lane declares it inconclusive today.
+  "context-compact": { default: effect("context.compact.before.observe") },
+  // The native prompt must appear, and approving it must run the command.
+  "tool-before-approval": { default: effect("tool.before.requestApproval", "tool.before.observe") },
+  "agent-subagent": { default: effect("agent.start.observe", "agent.stop.observe") },
+};
+
+/** The OpenCode v2 suite: its own drives, not keyed by scenario id. */
+export const OPENCODE_V2_SUITE = "packages/cli/test/opencode-v2-playback.test.ts";
+
+/**
+ * Per test of that suite (by title as written): what it asserts. All run on the
+ * opencode-v2 lane only.
+ */
+export const OPENCODE_V2_ASSERTIONS = [
+  {
+    // it.each over rewrite, block, context, output and block-prompt.
+    test: "%s reaches its observable effect",
+    asserts: effect(
+      "tool.before.input.replace",
+      "tool.before.block",
+      "model.request.before.context.add",
+      "model.request.before.observe",
+      "tool.after.output.replace",
+      "prompt.before.block",
+      "prompt.before.observe",
+      "tool.before.observe",
+      "tool.after.observe",
+      "turn.stop.observe",
+    ),
+  },
+  {
+    // Every model request, compaction's included, carries the context marker;
+    // one context.compact.before and one .after in the trace.
+    test: "%s disposes and reloads registrations across separate sessions",
+    asserts: effect(
+      "model.request.before.context.add",
+      "context.compact.before.observe",
+      "context.compact.before.context.add",
+      "context.compact.after.observe",
+      "prompt.before.observe",
+    ),
+  },
+  {
+    // "sessions-deny" answers each ask with the hook's deny; the execution
+    // counts differ accordingly.
+    test: "%s observes ask-only permissions and all execution outcomes",
+    asserts: effect(
+      "permission.request.observe",
+      "permission.request.block",
+      "turn.stop.observe",
+      "session.start.observe",
+    ),
+  },
+  {
+    // One extra execution carrying the reason; the notice reaches the model
+    // only with the next prompt; the child's completion is one agent.stop.
+    test: "prevents and notifies only after a succeeded top-level execution",
+    asserts: effect(
+      "turn.stop.prevent",
+      "turn.stop.notify",
+      "turn.stop.observe",
+      "prompt.before.observe",
+      "agent.stop.observe",
+    ),
+    fields: ["prompt.before.correlation.turnId", "turn.stop.lastMessage", "turn.stop.correlation.turnId"],
+  },
+  {
+    test: "reports a finished subagent as one agent.stop under its parent, after the child's own turn.stop",
+    asserts: effect("agent.start.observe", "agent.stop.observe"),
+  },
+  {
+    test: "observes typed tool failures and replaces rich output in recorded requests",
+    asserts: effect("tool.error.observe", "tool.after.output.replace"),
+  },
+  {
+    test: "guards the exact MCP name without blocking a custom tool in the same namespace",
+    asserts: effect("tool.before.block", "tool.before.observe"),
+  },
+];

@@ -40,6 +40,18 @@ The differences were additive: `tool_result` now carries `structuredContent`
 to Windows PowerShell; that is the host, not the harness. No adapter
 consequence above changed.
 
+## 1.8.0 Windows bash recheck (2026-12-08)
+
+Pi 1.6.1 changed how Windows finds Git Bash (`git var GIT_SHELL_PATH`), and
+1.8.0's changelog says the command now reaches Git Bash in an environment
+variable (`commandTransport: "env"`) rather than after its arguments. Only the
+`bash-default` and `bash-shell-env-powershell` shell sessions were repeated
+on 1.8.0 (`HKN_PI_EXPECTED_VERSION=1.8.0 probe-features.mjs shells <label>`).
+Both still ran Git Bash, with the same process ancestry as 1.3.0, so the
+"Windows, default `bash`" rows above hold on 1.8.0. The probe records
+executables, not command lines, so it does not show the transport itself.
+Nothing else in this file was repeated on 1.8.0.
+
 ## Interpreter evidence
 
 Every shell run used the same harmless command:
@@ -122,10 +134,15 @@ the configured `/bin/sh` route when that lane runs.
 
 ## Reproduce
 
-From the repository root, after `pnpm run bundle`, run:
+From the repository root, after `pnpm run bundle`, install the build into a
+scratch root outside the checkout and outside npm's global prefix
+([scratch installs](README.md#scratch-installs); the feature probe refuses
+any other pi), then run:
 
 ```powershell
-$env:HKN_PI_BINARY = (Get-Command pi.cmd).Source
+npm install --prefix <scratch>\pi-<version> @earendil-works/pi-coding-agent@<version> --ignore-scripts
+$env:HKN_PI_SCRATCH_ROOT = "<scratch>"
+$env:HKN_PI_BINARY = "<scratch>\pi-<version>\node_modules\.bin\pi.cmd"
 $env:HKN_PWSH_BINARY = (Get-Command pwsh.exe).Source
 node --experimental-strip-types .capture/pi/probe-features.mjs all
 node --experimental-strip-types .capture/pi/probe-completion.mjs
@@ -134,8 +151,11 @@ node --experimental-strip-types .capture/pi/probe-completion.mjs
 The optional mode is `shells`, `files`, `skills`, or `fields`; an optional
 following label selects one session. Raw observations stay in ignored
 `captured-features/<platform>/`. Sessions use a disposable home/agent directory,
-a repository boundary, and credential stripping; scratch projects are removed
-after recording. Pi's installed version is checked and recorded at runtime.
+a repository boundary, credential stripping, and no inherited `PI_*`
+variable; scratch projects are removed after recording. Pi's installed
+version is checked in a disposable home and recorded at runtime.
+`probe-completion` keeps its own binary selection, since Pi playback drives
+it against the lane's installed pi.
 
 For Linux, mount the checkout read-only at `/source` and a dedicated evidence
 directory at `/evidence` in a disposable `node:24.21.0-bookworm` Docker container

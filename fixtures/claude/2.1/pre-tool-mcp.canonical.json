@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "6908a9cb-c25f-4352-b070-ff0f75c50567",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\mcp-bypass-CAAz8u\\project"
+  },
+  "correlation": {
+    "turnId": "535d0b46-5bd7-4214-9d15-95914a153991",
+    "toolCallId": "toolu_playback_2"
+  },
+  "event": "tool.before",
+  "tool": {
+    "kind": "mcp",
+    "nativeName": "mcp__hooknostic_fixture__hooknostic_echo",
+    "input": {},
+    "mcp": {
+      "server": "hooknostic_fixture",
+      "tool": "hooknostic_echo"
+    }
+  }
+}

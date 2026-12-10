@@ -31,6 +31,10 @@ object's prototype instead of adding an entry, and fails with HN501 in either re
   `project: { root: "." }`. Only one synchronized target per adapter is allowed.
 - Build ranges select the adapter behavior; installed versions do not change compilation.
   See [harness support](harness-support.md) and [OpenCode families](opencode-families.md).
+- A range that reaches outside an adapter's validated data fails with HN203. Claude Code
+  targets start at 2.1.139, because earlier builds never run the hooks Hooknostic
+  generates; see [Claude Code before 2.1.139](getting-started.md#claude-code-before-21139)
+  for what to change.
 
 ## Compatibility and component policies
 

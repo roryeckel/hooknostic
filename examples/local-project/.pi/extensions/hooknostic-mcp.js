@@ -30,8 +30,13 @@ const expandEnvironment = (value, missing) =>
     missing.add(name);
     return reference;
   });
-const warnMissingEnvironment = (name, missing) =>
-  console.warn("Hooknostic disabled MCP " + JSON.stringify(name) + ": missing environment " + [...missing].sort().join(", "));
+const warnMissingEnvironment = (name, missing) => {
+  try {
+    console.warn("Hooknostic disabled MCP " + JSON.stringify(name) + ": missing environment " + [...missing].sort().join(", "));
+  } catch {
+    // The server is disabled either way.
+  }
+};
 
 const remote = (server) => {
   const missing = new Set();
@@ -76,8 +81,13 @@ export default function (pi) {
       pi.registerMcpServer(server.name, config);
     } catch (error) {
       // pi throws for a name another extension registered; the other servers
-      // still register.
-      console.warn("Hooknostic could not register MCP " + JSON.stringify(server.name) + ": " + describe(error));
+      // still register, though the report throws (an extension can replace
+      // console.warn).
+      try {
+        console.warn("Hooknostic could not register MCP " + JSON.stringify(server.name) + ": " + describe(error));
+      } catch {
+        // Nowhere left to report it.
+      }
     }
   }
 }

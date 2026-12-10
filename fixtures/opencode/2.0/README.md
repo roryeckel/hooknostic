@@ -285,3 +285,14 @@ commands".
 | tool-shell-timeout-after | captured | 2.3.0: `execute.after` for a command that outlived its 1 s timeout: killed, with a timeout notice as its content |
 | tool-shell-timeout-background-after | captured | 2.3.1: the same call moved to the background instead: a launch notice as its content, `result.output` with the `shellID` and a null `exitCode` |
 | shell-background/inbox-&lt;version&gt;.json | captured | Each build's synthetic `session.inbox.enqueued` item carrying a background command's result: `<shell …>` on 2.3.0 and 2.3.1, `<background-result kind="shell" …>` on 2.4.6 |
+
+## 2.5.0
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| remote/observations-sse-retry.json | captured + constructed scenario labels | 2.5.0, Windows, `drive.mjs remote` and `drive.mjs remote-legacy`. Under default protocol selection, the legacy SSE endpoint gets two connection attempts, each a `server/discover` POST then an `initialize` POST, every one answered 405, and no GET. With `protocol: "legacy"` it gets one `initialize` POST and no GET, as before. The peer's replies are constructed (`remote-mcp.mjs`). Promoted with `promote-remote.mjs --as` |
+
+The drives used a native scratch install on 2026-12-09, isolated state and the
+loopback model; model replies and tool arguments were scripted. The Windows
+files are redacted as above. Procedure and limits: `.capture/opencode-v2`,
+"2.5.0".

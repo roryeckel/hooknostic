@@ -442,6 +442,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/opencode-v2",
           what: "lifecycle drive: manual compaction through the API is queued as a compaction inbox item and runs as its own execution; the compaction callback ran before summary generation, the summary request carried its context.compact.before marker, and session.compaction.ended followed. tools drive: glob and grep ran ripgrep 16.0.0, which the executable embeds and writes to $XDG_CACHE_HOME/opencode/bin/ripgrep/<version>-<hash>/; the drive's pre-seed at bin/rg.exe, which this build never looks up, went unused, and no download was logged.",
         },
+        {
+          version: "2.5.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/remote/observations-sse-retry.json",
+          what: "Windows loopback remote MCP drives, after harness-watch dry run 48244350624 failed the SSE playback assertion. Under default protocol selection the legacy SSE endpoint gets two connection attempts, each a server/discover POST and an initialize POST answered 405, and still no fallback GET; with protocol legacy it gets one initialize, as before. Six runs agreed. 2.4.6, the build before, made one attempt (discover, initialize) and 2.0.17 one initialize. The Streamable HTTP server is initialized twice and probed once. The release notes mention remote MCP connection pooling; that it causes this is not established. No decoder, shim or capability change.",
+        },
       ],
     },
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18
