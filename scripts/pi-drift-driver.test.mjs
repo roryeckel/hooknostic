@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
+import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const captureDriver = fileURLToPath(new URL("../.capture/pi/run-capture.mjs", import.meta.url));
@@ -21,8 +22,11 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
     const bin = join(scratch, "bin");
     const agentDir = join(scratch, "pi-home");
     const captured = join(scratch, "captured");
+    // Where the runner resolves `pi` from: empty, as Windows tries it before PATH.
+    const lookupCwd = join(scratch, "cwd");
     mkdirSync(bin);
     mkdirSync(agentDir);
+    mkdirSync(lookupCwd);
     writeFileSync(
       join(agentDir, "models.json"),
       JSON.stringify({ providers: { "ollama-localhost": { models: [{ id: "deepseek-v4.1-flash:cloud" }] } } }),
@@ -30,42 +34,43 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
     const stub = join(bin, "record-argv.mjs");
     writeFileSync(
       stub,
-      'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
+      'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); writeFileSync(process.env.HKN_CAPTURE_DIR + "/cwd.txt", process.cwd()); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
     );
+    // `bin` is the whole PATH: Node and the recorder by absolute path, and
+    // shell builtins only (no `dirname`).
     if (process.platform === "win32") {
-      writeFileSync(join(bin, "pi.cmd"), '@node "%~dp0\\record-argv.mjs" %*\r\n');
+      writeFileSync(join(bin, "pi.cmd"), batchFile(`@${batchWord(process.execPath)} ${batchWord(stub)} %*`));
     } else {
       const launcher = join(bin, "pi");
-      writeFileSync(launcher, '#!/bin/sh\nexec node "$(dirname "$0")/record-argv.mjs" "$@"\n');
+      writeFileSync(launcher, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(stub)} "$@"\n`);
       chmodSync(launcher, 0o755);
     }
+    // Its stand-in alone: prepended to the host's PATH, a lookup that skips it
+    // (a PATHEXT without .CMD) runs the installed Pi instead.
+    const env = withCommandLookupIn(bin, {
+      ...process.env,
+      PI_CODING_AGENT_DIR: agentDir,
+      HKN_CAPTURE_DIR: captured,
+      HKN_CAPTURE_CWD: lookupCwd,
+    });
     const result = spawnSync(process.execPath, [...nodeArgs, captureDriver, "tee"], {
       cwd: scratch,
       encoding: "utf8",
       timeout: 10_000,
-      env: {
-        ...process.env,
-        PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
-        PI_CODING_AGENT_DIR: agentDir,
-        HKN_CAPTURE_DIR: captured,
-      },
+      env,
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const argv = JSON.parse(readFileSync(join(captured, "argv.json"), "utf8"));
     expect(argv.at(-1)).toBe(
       "Create a file named hello.txt with the content 'hi from pi', then list the current directory using bash.",
     );
+    // Resolved and run from the empty directory, never from the checkout.
+    expect(readFileSync(join(captured, "cwd.txt"), "utf8")).toBe(lookupCwd);
     const failed = spawnSync(process.execPath, [...nodeArgs, captureDriver, "tee"], {
       cwd: scratch,
       encoding: "utf8",
       timeout: 10_000,
-      env: {
-        ...process.env,
-        PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
-        PI_CODING_AGENT_DIR: agentDir,
-        HKN_CAPTURE_DIR: captured,
-        HKN_FAKE_EXIT: "7",
-      },
+      env: { ...env, HKN_FAKE_EXIT: "7" },
     });
     expect(failed.status, failed.stdout + failed.stderr).toBe(7);
   } finally {
@@ -74,18 +79,29 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
 });
 
 it("reports an unavailable Pi proxy path as inconclusive", () => {
-  const result = spawnSync(process.execPath, [...nodeArgs, driver, "pi", "--transport", "llm"], {
-    encoding: "utf8",
-    timeout: 30_000,
-    env: {
-      ...process.env,
-      HARNESS_LLM_MODEL: "hooknostic-playback",
-      HARNESS_LLM_PROXY_URL: "http://127.0.0.1:1",
-      HARNESS_LLM_PROXY_KEY: "playback",
-    },
-  });
-  expect(result.status, result.stderr).toBe(5);
-  expect(result.stderr).toContain("LLM endpoint probe failed");
+  // The driver keeps its scratch for inspection; given none, it makes an
+  // hkn-drift-* directory the test could not remove. This one is the test's.
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-inconclusive-"));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [...nodeArgs, driver, "pi", "--transport", "llm", "--scratch", join(root, "project")],
+      {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          ...process.env,
+          HARNESS_LLM_MODEL: "hooknostic-playback",
+          HARNESS_LLM_PROXY_URL: "http://127.0.0.1:1",
+          HARNESS_LLM_PROXY_KEY: "playback",
+        },
+      },
+    );
+    expect(result.status, result.stderr).toBe(5);
+    expect(result.stderr).toContain("LLM endpoint probe failed");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi")(

@@ -227,7 +227,8 @@ opt-in `background` argument, a child still running when
 [Capture](../.capture/opencode-v2-audit/README.md). Legacy SSE
 remains unsupported. SSE receives no fallback
 GET after a failed POST in the captured baseline; from 2.4.0 a
-`server/discover` POST precedes the failed `initialize`, and still no GET
+`server/discover` POST precedes the failed `initialize`, and from 2.5.0 that
+pair is attempted twice under default protocol selection. Still no GET
 follows. Default MCP OAuth discovery, PKCE and refresh are verified against a
 local issuer through project and packed delivery. Provider OAuth and custom
 OAuth options remain unverified. Context

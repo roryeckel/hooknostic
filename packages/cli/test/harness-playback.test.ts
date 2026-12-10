@@ -530,10 +530,13 @@ describe("playback artifact shim", () => {
 
 describe("model playback cleanup", () => {
   it("closes child stdin when no input is supplied", async () => {
+    // The budget covers starting and closing node too, which can take well over
+    // a second on a busy Windows runner. A child whose stdin is never closed
+    // waits forever, so any budget below the test timeout still catches that.
     const result = await runProcess("node", [StdinEofFixturePath], {
       cwd: tmpdir(),
       env: process.env,
-      timeoutMs: 1_000,
+      timeoutMs: 15_000,
     });
 
     expect(result).toEqual({ code: 0, stdout: "stdin-eof\n", stderr: "" });
