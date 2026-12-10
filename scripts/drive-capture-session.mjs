@@ -26,7 +26,7 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -81,11 +81,16 @@ export function withoutCredentials() {
  * tees record beside themselves in the scratch folder, where it reads them; an
  * inherited value would move their records (.capture/README.md). Clearing
  * rather than setting it leaves a default session's environment as it was.
+ *
+ * `homes` names the drive's own homes, each set after any inherited spelling of
+ * its name is cleared: a harness otherwise keeps its account state, sessions
+ * included, in the home of the user running the drive.
  */
-export function driveEnvironment() {
+export function driveEnvironment(homes = {}) {
   // Every spelling on Windows, whose names are case-insensitive: a child would
-  // read `hkn_capture_dir` as HKN_CAPTURE_DIR.
-  return deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR"]);
+  // read `hkn_capture_dir` as HKN_CAPTURE_DIR, and an inherited
+  // `claude_config_dir` could shadow the drive's own CLAUDE_CONFIG_DIR.
+  return { ...deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR", ...Object.keys(homes)]), ...homes };
 }
 
 function tomlLiteral(value) {
@@ -279,8 +284,22 @@ async function probeLlmPath(harness, config) {
 // (the capture-skill traps: codex trust + responses wire, opencode PWD).
 // ---------------------------------------------------------------------------
 
-export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
-  return runProcess(
+/**
+ * `configDir` names a Claude config directory the caller prepared; without one
+ * the drive makes its own in the scratch folder. An inherited CLAUDE_CONFIG_DIR,
+ * which may be the developer's, is never used.
+ */
+export async function driveClaude(
+  scratch,
+  model,
+  prompt = DRIVE_PROMPT,
+  { configDir = join(scratch, ".claude-config") } = {},
+) {
+  // Its own config directory: without one Claude keeps its account state and
+  // each session's transcript in ~/.claude, and loads the account's settings
+  // and hooks from there. An empty one is enough for `-p` with a key.
+  mkdirSync(configDir, { recursive: true });
+  const result = await runProcess(
     "claude",
     [
       "-p",
@@ -299,7 +318,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...driveEnvironment(),
+        ...driveEnvironment({ CLAUDE_CONFIG_DIR: configDir }),
         // Claude always needs a nonempty proxy-facing key (playback parity:
         // harness-playback.test.ts:84). This is only the disposable local
         // LiteLLM credential, never the upstream API key.
@@ -312,6 +331,12 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
       },
     },
   );
+  // Claude keeps a session's transcript under its config directory's projects/;
+  // without one there after a session that ran, it used another config directory.
+  const projects = join(configDir, "projects");
+  if (result.code === 0 && (!existsSync(projects) || readdirSync(projects).length === 0))
+    throw new Error(`Claude kept no session under ${projects}, so it used another config directory`);
+  return result;
 }
 
 async function drivePi(scratch, model, toolName) {
@@ -352,13 +377,27 @@ async function drivePi(scratch, model, toolName) {
   );
 }
 
-export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT) {
+/**
+ * `codexHome` names a CODEX_HOME the caller prepared (a capture's own
+ * config.toml); without one the drive makes its own in the scratch folder. An
+ * inherited CODEX_HOME, which may be the developer's, is never used.
+ */
+export async function driveCodex(
+  scratch,
+  model,
+  prompt = DRIVE_PROMPT,
+  { codexHome = join(scratch, ".codex-home") } = {},
+) {
   const q = tomlLiteral;
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
   // playback lane (harness-playback.test.ts:296).
   await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
-  return runProcess(
+  // Its own CODEX_HOME: without one Codex keeps its account state, its session
+  // rollouts and state databases included, in ~/.codex, and loads the account's
+  // config from there.
+  mkdirSync(codexHome, { recursive: true });
+  const result = await runProcess(
     "codex",
     [
       "exec",
@@ -398,11 +437,20 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT) {
       input: prompt,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...driveEnvironment(),
+        ...driveEnvironment({ CODEX_HOME: codexHome }),
         ...(model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {}),
       },
     },
   );
+  // Codex keeps each session as sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl under
+  // CODEX_HOME (fixtures/codex/0.148); without one there, it used another home.
+  const sessions = join(codexHome, "sessions");
+  const rollouts = existsSync(sessions)
+    ? readdirSync(sessions, { recursive: true }).filter((path) => /rollout-.*\.jsonl$/.test(String(path)))
+    : [];
+  if (result.code === 0 && rollouts.length === 0)
+    throw new Error(`Codex kept no session under ${sessions}, so it used another CODEX_HOME`);
+  return result;
 }
 
 export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) {
@@ -416,16 +464,14 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
     {
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: {
-        ...withoutOpenCodeHostConfig(driveEnvironment()),
-        PWD: scratch,
-        ...homes,
-      },
+      env: withoutOpenCodeHostConfig(driveEnvironment({ PWD: scratch, ...homes })),
     },
   );
-  // Otherwise the session went into another store, by default the user's own.
+  // After a session that ran, the store is here; otherwise the session went
+  // into another store, by default the user's own.
   const store = join(homes.XDG_DATA_HOME, "opencode", "opencode.db");
-  if (!existsSync(store)) throw new Error(`OpenCode kept no session store at ${store}, so it used another data home`);
+  if (result.code === 0 && !existsSync(store))
+    throw new Error(`OpenCode kept no session store at ${store}, so it used another data home`);
   return result;
 }
 
@@ -434,12 +480,17 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
   const args = ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
-  return runProcess("copilot", args, {
+  // Its own COPILOT_HOME, and on Windows its own LOCALAPPDATA: Copilot keeps a
+  // user cache, managed settings, marketplaces and an unpacked runtime (about
+  // 200 MB on 1.0.101) under %LOCALAPPDATA%\copilot whatever COPILOT_HOME says.
+  const copilotHome = join(scratch, ".copilot-home");
+  const localAppData = process.platform === "win32" ? join(scratch, ".localappdata") : undefined;
+  if (localAppData) mkdirSync(localAppData, { recursive: true });
+  const result = await runProcess("copilot", args, {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
     env: {
-      ...driveEnvironment(),
-      COPILOT_HOME: join(scratch, ".copilot-home"),
+      ...driveEnvironment({ COPILOT_HOME: copilotHome, ...(localAppData ? { LOCALAPPDATA: localAppData } : {}) }),
       // BYOK: no GitHub login; chat completions against the loopback or proxy.
       COPILOT_PROVIDER_BASE_URL: `${model.baseUrl.replace(/\/$/, "")}/v1`,
       COPILOT_PROVIDER_TYPE: "openai",
@@ -452,6 +503,16 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
     },
   });
+  // After a session that ran, Copilot keeps it under COPILOT_HOME's
+  // session-state/, and on Windows its cache under LOCALAPPDATA's copilot/;
+  // without them there, it used other homes.
+  const sessions = join(copilotHome, "session-state");
+  const kept = existsSync(sessions) && readdirSync(sessions).some((name) => !name.startsWith("."));
+  if (result.code === 0 && !kept)
+    throw new Error(`Copilot kept no session under ${sessions}, so it used another COPILOT_HOME`);
+  if (result.code === 0 && localAppData && !existsSync(join(localAppData, "copilot")))
+    throw new Error(`Copilot kept no cache under ${join(localAppData, "copilot")}, so it used another LOCALAPPDATA`);
+  return result;
 }
 
 export function writeOpencodeConfig(scratch, baseUrl, apiKey, modelLabel) {

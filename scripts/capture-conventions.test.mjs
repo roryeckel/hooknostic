@@ -94,19 +94,41 @@ if (name === "opencode") {
   const opencode = Object.keys(process.env).filter((key) => /^opencode/i.test(key));
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify({ opencode, data: process.env.XDG_DATA_HOME }));
 } else if (name !== "git") {
+  // Where the drive told the harness to keep its account state, with a session
+  // there as the harness keeps it, which the driver looks for.
+  const at = (...parts) => mkdirSync(join(...parts), { recursive: true });
+  let homes;
+  if (name === "claude") {
+    homes = { home: process.env.CLAUDE_CONFIG_DIR };
+    if (homes.home) at(homes.home, "projects", "stand-in");
+  } else if (name === "codex") {
+    homes = { home: process.env.CODEX_HOME };
+    if (homes.home) {
+      at(homes.home, "sessions", "2026", "01", "01");
+      writeFileSync(join(homes.home, "sessions", "2026", "01", "01", "rollout-stand-in.jsonl"), "");
+    }
+  } else {
+    homes = { home: process.env.COPILOT_HOME, localAppData: process.env.LOCALAPPDATA };
+    if (homes.home) at(homes.home, "session-state", "stand-in");
+    if (homes.localAppData) at(homes.localAppData, "copilot");
+  }
+  writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
+  if (name === "copilot") process.exit(0);
   const tee = spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "Stop"], { input: "{}" });
   process.exit(tee.status ?? 1);
 }
 `;
   const DRIVE = `const [driver, repo, harness, scratch] = process.argv.slice(2);
-const { driveClaude, driveCodex, driveOpencode, prepareScratch } = await import(driver);
+const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch } = await import(driver);
 prepareScratch(repo, harness, scratch);
 const result =
   harness === "claude"
     ? await driveClaude(scratch, { url: "http://127.0.0.1:9" })
     : harness === "codex"
       ? await driveCodex(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "stand-in" })
-      : await driveOpencode(scratch, "stand-in");
+      : harness === "copilot"
+        ? await driveCopilot(scratch, { baseUrl: "http://127.0.0.1:9", name: "stand-in" })
+        : await driveOpencode(scratch, "stand-in");
 process.exit(result.code ?? 1);
 `;
 
@@ -160,6 +182,28 @@ process.exit(result.code ?? 1);
     // Where the driver reads them, not where the inherited value pointed.
     expect(readdirSync(join(scratch, ...folder))).toContain(record);
     expect(readdirSync(inherited)).toEqual([]);
+  });
+
+  // Each harness's own homes, as the drive must set them, and the inherited
+  // homes it would otherwise use: by default the user's ~/.claude, ~/.codex,
+  // ~/.copilot and, on Windows, %LOCALAPPDATA%\copilot.
+  const windows = process.platform === "win32";
+  it.each([
+    ["claude", ["CLAUDE_CONFIG_DIR"], (scratch) => ({ home: join(scratch, ".claude-config") })],
+    ["codex", ["CODEX_HOME"], (scratch) => ({ home: join(scratch, ".codex-home") })],
+    [
+      "copilot",
+      ["COPILOT_HOME", ...(windows ? ["LOCALAPPDATA"] : [])],
+      (scratch) => ({
+        home: join(scratch, ".copilot-home"),
+        ...(windows ? { localAppData: join(scratch, ".localappdata") } : {}),
+      }),
+    ],
+  ])("keep %s's account state in the scratch folder, not an inherited home", (harness, names, own) => {
+    const inherited = Object.fromEntries(names.map((name) => [name, tempDir("hooknostic-drift-account-")]));
+    const { scratch } = driveStandIn(harness, inherited);
+    expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual(own(scratch));
+    for (const dir of Object.values(inherited)) expect(readdirSync(dir)).toEqual([]);
   });
 
   it("give OpenCode none of the host's OpenCode variables, and homes in the scratch folder", () => {

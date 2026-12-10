@@ -175,8 +175,9 @@ async function session(label, script, configuration = {}) {
   const server = await startModelPlayback(protocols[harness], "rewrite", script);
   let result;
   try {
-    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt);
-    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt);
+    // The homes prepared above, named to the drives, which use no inherited one.
+    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { configDir: process.env.CLAUDE_CONFIG_DIR });
+    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { codexHome: process.env.CODEX_HOME });
     else if (harness === "copilot") {
       result = await driveCopilot(scratch, {
         baseUrl: server.baseUrl,

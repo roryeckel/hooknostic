@@ -43,7 +43,10 @@ starts OpenCode without the host's `OPENCODE*` variables
 (`withoutOpenCodeHostConfig()`, or `^OPENCODE` in its own strip through
 `scripts/environment-names.mjs`, below), then sets only the ones it means to.
 `scripts/opencode-capture-runners.test.mjs` runs the runners that need no paid
-model that way, as an OpenCode host would start them.
+model that way, as an OpenCode host would start them. The drift driver gives
+Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`) and Copilot (`COPILOT_HOME`,
+and `LOCALAPPDATA` on Windows) homes in the scratch folder too, and fails a
+drive that ran but left no session there.
 
 The folder matters on Windows. There, `cross-spawn` looks a command up in the
 working folder before `PATH`, and it ignores
