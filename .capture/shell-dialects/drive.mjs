@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, helperProcessEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
+const { codexWindowsAccountRefusal, describeTools, helperProcessEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, withoutCredentials, writeOpencodeConfig } =
   await import("../../scripts/drive-capture-session.mjs");
@@ -58,15 +58,25 @@ if (!["win32", "darwin", "linux"].includes(process.platform)) throw new Error("T
 if (configured && process.platform === "darwin") throw new Error("The host-configuration comparison is established on Windows and Linux only");
 if (configured && harness === "codex" && process.platform !== "linux") throw new Error("The Codex host-configuration comparison is established on Linux only");
 if (configured && harness === "copilot") throw new Error("The Copilot host-configuration comparison is not implemented; use the default capture");
+// On Windows Codex runs only as CI's disposable lane account: refused here,
+// before its --version and before the previous capture is cleared.
+if (harness === "codex") {
+  const refusal = codexWindowsAccountRefusal();
+  if (refusal !== undefined) throw new Error(refusal);
+}
 const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINARY : harness.startsWith("opencode") ? "opencode" : harness;
 // The version, in a scratch folder of its own under a checked environment:
 // Copilot's session isolation (.capture/copilot/isolation.mjs), and a helper's
 // for the others (helperProcessEnv). Never in the checkout.
 const versionScratch = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"));
 const copilotIsolation = harness === "copilot" ? await import("../copilot/isolation.mjs") : undefined;
-const versionResult = await runProcess(versionCommand, ["--version"], {
+// Copilot's without auto-update: a bare --version can download a newer build and
+// report it, so the recorded version would not be the one the drive then runs.
+const versionResult = await runProcess(versionCommand, copilotIsolation ? ["--version", "--no-auto-update"] : ["--version"], {
   cwd: versionScratch,
-  env: copilotIsolation ? copilotIsolation.copilotCaptureEnv({ scratch: versionScratch }) : helperProcessEnv({ scratch: versionScratch }),
+  env: copilotIsolation
+    ? copilotIsolation.copilotCaptureEnv({ scratch: versionScratch, extra: { COPILOT_AUTO_UPDATE: "false" } })
+    : helperProcessEnv({ scratch: versionScratch }),
   timeoutMs: 30000,
 });
 if (versionResult.code !== 0) throw new Error("Version detection failed");

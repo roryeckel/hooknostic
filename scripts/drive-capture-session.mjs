@@ -131,6 +131,13 @@ const TEE_TEMPLATE_DIRS = {
 };
 
 export function prepareScratch(repo, harness, scratchOverride) {
+  // A Codex drive on Windows outside CI's lane account refuses here, before its
+  // scratch folder's previous records or hooks are cleared or overwritten, and
+  // so before any Codex process starts (codexWindowsAccountRefusal).
+  if (harness === "codex") {
+    const refusal = codexWindowsAccountRefusal();
+    if (refusal !== undefined) throw new Error(refusal);
+  }
   const scratch = resolve(scratchOverride ?? join(mkdtempSync(join(tmpdir(), "hkn-drift-")), harness));
   if (harness === "pi") {
     // Copy only the passive tee, never ignored captures or user settings.

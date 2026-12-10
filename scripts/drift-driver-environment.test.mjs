@@ -15,7 +15,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { codexSkillDocuments, runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
+import {
+  codexSkillDocuments,
+  codexWindowsAccountRefusal,
+  runProcess,
+  startModelPlayback,
+} from "../packages/cli/test/harness-playback.js";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "hooknostic-drift-env-"));
@@ -275,7 +280,7 @@ it("asks Copilot for its version in a checked environment and a scratch folder, 
   mkdirSync(standIn, { recursive: true });
   writeFileSync(
     join(standIn, "record-copilot.mjs"),
-    'import { appendFileSync } from "node:fs"; appendFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME ?? null, gitDir: process.env.GIT_DIR ?? null }) + "\\n"); if (process.argv.includes("--version")) process.stdout.write("GitHub Copilot CLI 1.0.123.\\n");\n',
+    'import { appendFileSync } from "node:fs"; appendFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME ?? null, gitDir: process.env.GIT_DIR ?? null, autoUpdate: process.env.COPILOT_AUTO_UPDATE ?? null }) + "\\n"); if (process.argv.includes("--version")) process.stdout.write("GitHub Copilot CLI 1.0.123.\\n");\n',
   );
   if (process.platform === "win32") {
     writeFileSync(join(standIn, "copilot.cmd"), '@node "%~dp0\\record-copilot.mjs" %*\r\n');
@@ -321,6 +326,9 @@ it("asks Copilot for its version in a checked environment and a scratch folder, 
   expect(fold(realpathSync.native(version.cwd)).startsWith(scratch), version.cwd).toBe(true);
   expect(fold(version.home ?? "").startsWith(scratch), version.home).toBe(true);
   expect(version.gitDir).toBeNull();
+  // Without auto-update: a bare --version can download and report a newer build.
+  expect(version.args).toContain("--no-auto-update");
+  expect(version.autoUpdate).toBe("false");
 }, 150_000);
 
 it.runIf(process.platform === "win32")(
@@ -372,11 +380,19 @@ it.runIf(process.platform === "win32")(
   150_000,
 );
 
-it.runIf(process.platform === "win32")(
-  "refuses a Codex drive on Windows outside CI's disposable lane account, and starts no Codex",
+// Where this process may not start Codex: Windows, outside CI's lane account.
+const codexRefused = codexWindowsAccountRefusal() !== undefined;
+
+it.runIf(codexRefused)(
+  "refuses a Codex drive on Windows outside CI's disposable lane account, starts no Codex, and clears nothing",
   async () => {
     const scratch = join(root, "codex-refused-scratch");
     const record = join(root, "codex-refused.json");
+    // A previous drive's records and hooks, which a refused drive must leave as they are.
+    mkdirSync(join(scratch, "captured"), { recursive: true });
+    mkdirSync(join(scratch, ".codex"), { recursive: true });
+    writeFileSync(join(scratch, "captured", "Stop.jsonl"), "previous\n");
+    writeFileSync(join(scratch, ".codex", "hooks.json"), "previous\n");
     const result = await runProcess(
       process.execPath,
       ["--experimental-strip-types", driver, "codex", "--scratch", scratch],
@@ -393,6 +409,47 @@ it.runIf(process.platform === "win32")(
     expect(result.code).not.toBe(0);
     expect(result.stdout + result.stderr).toMatch(/Refusing to start Codex on Windows/);
     expect(existsSync(record), "a stand-in Codex was started").toBe(false);
+    expect(readFileSync(join(scratch, "captured", "Stop.jsonl"), "utf8")).toBe("previous\n");
+    expect(readFileSync(join(scratch, ".codex", "hooks.json"), "utf8")).toBe("previous\n");
+  },
+  120_000,
+);
+
+it.runIf(codexRefused)(
+  "refuses shell-dialects' Codex capture before its version check, and keeps the previous capture",
+  async () => {
+    const captureRoot = join(root, "dialect-codex-captured");
+    const previous = join(captureRoot, "codex");
+    mkdirSync(previous, { recursive: true });
+    const metadata = JSON.stringify({
+      harness: "codex",
+      platform: process.platform,
+      capturedAt: "2026-01-01T00:00:00Z",
+    });
+    writeFileSync(join(previous, "metadata.json"), metadata);
+    const record = join(root, "dialect-codex-started.json");
+    const result = await runProcess(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        fileURLToPath(new URL("../.capture/shell-dialects/drive.mjs", import.meta.url)),
+        "codex",
+      ],
+      {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        timeoutMs: 90_000,
+        env: {
+          ...process.env,
+          PATH: `${bin};${process.env.PATH ?? ""}`,
+          HKN_ENV_RECORD: record,
+          HKN_CAPTURE_ROOT: captureRoot,
+        },
+      },
+    );
+    expect(result.code).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/Refusing to start Codex on Windows/);
+    expect(existsSync(record), "a stand-in Codex was started, --version included").toBe(false);
+    expect(readFileSync(join(previous, "metadata.json"), "utf8")).toBe(metadata);
   },
   120_000,
 );
