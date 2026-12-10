@@ -1,6 +1,6 @@
 ---
 name: harness-integration
-description: Plan and land complete support for a new coding-agent harness, or a new delivery surface for one. Use when adding or auditing support for Cursor, Gemini CLI, Goose, GitHub Copilot CLI, or any other agent CLI; when creating `packages/adapter-<id>/`, `fixtures/<harness>/`, `.capture/<harness>/`, an adapter profile, a shim, an Agent Plugin projector, a project integrator, or a harness-watch lane; or when an adapter must grow hooks, skills, MCP, package/project delivery, playback, drift, or generated docs. Also use when a harness reads another harness's files (a compatibility mode: Copilot loading `.claude/settings.json` hooks, `.claude/skills` or a root `.mcp.json`), when one target's output runs under another harness, or when changing where a project integration writes. Start with `docs/adding-an-adapter.md` and the `harness-capture` skill; this skill is the planning, coverage, and completeness layer.
+description: Plan and land complete support for a new coding-agent harness, or a new delivery surface for one. Use when adding or auditing support for Cursor, Gemini CLI, Antigravity CLI, Kiro CLI, Goose, GitHub Copilot CLI, or any other agent CLI; when creating `packages/adapter-<id>/`, `fixtures/<harness>/`, `.capture/<harness>/`, an adapter profile, a shim, an Agent Plugin projector, a project integrator, or a harness-watch lane; or when an adapter must grow hooks, skills, MCP, package/project delivery, playback, drift, or generated docs. Also use when a harness reads another harness's files (a compatibility mode: Copilot loading `.claude/settings.json` hooks, `.claude/skills` or a root `.mcp.json`), when one target's output runs under another harness, or when changing where a project integration writes. Start with `docs/adding-an-adapter.md` and the `harness-capture` skill; this skill is the planning, coverage, and completeness layer.
 ---
 
 # Harness integration
@@ -128,7 +128,8 @@ rules:
   documented shapes that the binaries did not honor; docs are a hypothesis.
 - Keep raw captures under ignored `captured/`; commit the drive scripts,
   redacted fixtures, and a README that records question, method, observation,
-  consequence, and limits.
+  consequence, and limits. Drive scripts follow the shared capture conventions
+  in `.capture/README.md` (`--scratch`, `HKN_CAPTURE_DIR`).
 - Capture both a positive and a negative control for every semantic claim.
   "Gated skill" needs an ungated control; "explicit allow" needs an absent or
   false control; "block" needs an allowed call.

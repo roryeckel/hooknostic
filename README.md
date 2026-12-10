@@ -142,7 +142,13 @@ export default definePlugin({
 
 That one file blocks a destructive command on every supported harness, and rewrites
 `npm` to `pnpm` on the ones that support input rewriting — falling back gracefully
-(and visibly) where they don't. Capability keys are relative to the hook's event
+(and visibly) where they don't. On Claude Code a rewrite is rated `approximate`:
+auto mode can refuse rewritten calls, including documented-exempt tools (a Bash
+rewrite was refused in one paid run with feature flags off and project-only
+settings; whether either setting removed the exemption is not established). It
+is available there only once the target accepts that level
+with `compatibility: { minimum: "approximate" }`, as
+[`examples/rewrite-shell`](examples/rewrite-shell/hooknostic.config.ts) does. Capability keys are relative to the hook's event
 (`block` means `tool.before.block`), and a hook can return several effects at once
 (`[notify(message), preventStop(reason)]`). File tools get the same treatment as shell
 tools: `tool.file?.paths` lists every file a call targets, whatever each harness names

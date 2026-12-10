@@ -125,19 +125,23 @@ function fixture() {
 }
 
 describe("harness-watch merge evidence", () => {
-  it("accepts a patch pass without drift and requires clean drift for other jumps or forced runs", () => {
-    expect(() => assertEvidence(entry, outcome)).not.toThrow();
-    expect(() => assertEvidence({ ...entry, jump: "minor" }, outcome, drift)).not.toThrow();
-    expect(() => assertEvidence(entry, outcome, drift, true)).not.toThrow();
-    for (const verdict of [
-      undefined,
-      { ...drift, verdict: "drift" },
-      { ...drift, verdict: "inconclusive" },
-      { ...drift, latest: "8.0.0" },
-      { ...drift, exitCode: "6" },
-    ]) {
-      expect(() => assertEvidence({ ...entry, jump: "minor" }, outcome, verdict)).toThrow(/drift/);
-      expect(() => assertEvidence(entry, outcome, verdict, true)).toThrow(/drift/);
+  // Drift runs for every completed playback, so a patch update needs a clean
+  // verdict too: a drifted, inconclusive or missing one holds it.
+  it("requires a matching clean drift verdict for every jump, patch included", () => {
+    for (const jump of ["patch", "minor", "major"]) {
+      expect(() => assertEvidence({ ...entry, jump }, outcome, drift), jump).not.toThrow();
+      for (const verdict of [
+        undefined,
+        { ...drift, verdict: "drift" },
+        { ...drift, verdict: "inconclusive" },
+        { ...drift, latest: "8.0.0" },
+        { ...drift, exitCode: "6" },
+      ]) {
+        expect(
+          () => assertEvidence({ ...entry, jump }, outcome, verdict),
+          `${jump} ${JSON.stringify(verdict)}`,
+        ).toThrow(/drift/);
+      }
     }
   });
 

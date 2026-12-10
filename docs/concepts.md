@@ -50,8 +50,11 @@ them natively (`tool.before` is `PreToolUse` on Claude and Codex, and the
 `tool.execute.before` callback on OpenCode).
 
 Every event your hook receives carries a normalized envelope — which harness fired it,
-the session's working directory, correlation ids where the harness provides them — plus
-the **complete raw native payload** in `event.raw`. Normalization never hides data: if
+the working directory it reports (`session.cwd`), correlation ids where the harness
+provides them — plus the **complete raw native payload** in `event.raw`. The directory is
+usually the session's. On Codex 0.166 and later a tool event reports the tool call's own
+working directory instead, which can differ from the session's
+([capture](../.capture/codex-tool-cwd/README.md)). Normalization never hides data: if
 you need something harness-specific, it's right there, along with the native event and
 tool names.
 

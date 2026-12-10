@@ -8,9 +8,9 @@
       "requestedVersion": ">=2.1 <3",
       "output": "./dist/claude",
       "capabilities": {
-        "exact": 3,
+        "exact": 2,
         "emulated": 0,
-        "approximate": 0,
+        "approximate": 1,
         "unsupported": 0
       },
       "artifacts": [
@@ -66,6 +66,19 @@
       ]
     }
   },
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "code": "HN101",
+      "severity": "info",
+      "hookId": "protect-and-normalize-shell",
+      "event": "tool.before",
+      "capability": "tool.before.input.replace",
+      "target": "claude",
+      "requested": "optional",
+      "support": "approximate",
+      "rationale": "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so Claude Code can refuse rewritten calls instead of running them (fail-closed), including documented-exempt tools: a Bash rewrite was refused in one paid run with feature flags off and project-only settings (2.1.337, interactive, direct Anthropic API connection); whether either setting removed the exemption is not established. The hooks reference exempts rewrites of Bash, PowerShell, Monitor, Edit, Write and NotebookEdit by command hooks in settings or a plugin's hooks file in interactive terminal and VS Code sessions on a direct connection, and states no exemption for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. A refused call does not run; per the reference, when Claude reissues it the hook's new updatedInput is dropped, so the reviewed input runs without a fresh rewrite. Separately, from 2.1.314 a hook selecting Bash by nativeName without Monitor also receives Monitor commands as Claude's Bash-named copies, whose rewrite Claude ignores while a deny holds (captured 2.1.337); select kind shell, or name Monitor too, to rewrite them.",
+      "message": "optional capability \"tool.before.input.replace\" is approximate on \"claude\"."
+    }
+  ],
   "source": "./src/hooks.ts"
 }
