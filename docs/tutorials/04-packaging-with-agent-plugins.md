@@ -300,7 +300,7 @@ import { defineConfig } from "@hooknostic/sdk";
 export default defineConfig({
   components: { root: ".", targets: ["claude"] },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "package", output: "./dist/claude" },
+    claude: { version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude" },
   },
 });
 ```

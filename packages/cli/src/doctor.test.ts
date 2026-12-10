@@ -6,7 +6,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import semver from "semver";
 import { describe, expect, it, vi } from "vitest";
 
-import { claudeHarness } from "@hooknostic/adapter-claude";
+import { claudeAdapter, claudeCapabilityProfiles, claudeHarness } from "@hooknostic/adapter-claude";
 import { codexAdapter, codexHarness } from "@hooknostic/adapter-codex";
 import { opencodeAdapter, opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA } from "@hooknostic/agent-plugin";
@@ -308,6 +308,25 @@ describe("doctor version comparison", () => {
 
   it("reports ok inside the recommended range", async () => {
     expect(await statusFor("1.3.0")).toMatchObject({ status: "ok", recommendedRange: ">=1.2 <2" });
+  });
+
+  it("reports a Claude Code build below the exec-form floor as outside-validated", async () => {
+    // Below the floor the args of Hooknostic's exec-form entries are dropped and
+    // no hook runs (.capture/claude-exec-form); doctor used to call such a build ok.
+    const floor = claudeCapabilityProfiles
+      .flatMap((profile) => profile.source.validatedOn)
+      .find((record) => record.artifact === ".capture/claude-exec-form")!.version;
+    const [major, minor, patch] = floor.split(".").map(Number) as [number, number, number];
+    for (const [version, status] of [
+      [`${major}.${minor}.${patch - 1}`, "outside-validated"],
+      [floor, "ok"],
+    ] as const) {
+      const detect = vi.fn(async () => ({ installed: true, version }));
+      const { io, out } = fakeIO();
+      await runDoctor({ json: true, registry: { claude: { ...claudeAdapter(), detect } }, io });
+      const report = JSON.parse(out.join("")) as { harnesses: Record<string, unknown>[] };
+      expect(report.harnesses[0], version).toMatchObject({ adapter: "claude", version, status });
+    }
   });
 
   it("distinguishes validated-but-outside-recommended from outside-validated", async () => {

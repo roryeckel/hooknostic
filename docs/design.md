@@ -456,7 +456,7 @@ export default defineConfig({
   },
 
   targets: {
-    claude:   { version: ">=2.1 <3",  delivery: "package", output: "./dist/claude" },
+    claude:   { version: ">=2.1.139 <3",  delivery: "package", output: "./dist/claude" },
     codex:    { version: ">=0.153 <1", delivery: "package", output: "./dist/codex" },
     opencode: { version: ">=1.18 <2", delivery: "package",  output: "./dist/opencode" },
   },
@@ -599,7 +599,7 @@ delivery (`package.json` plus `exports["./server"]`); the emitted shape follows
     "claude": {
       "status": "success",
       "adapter": "@hooknostic/adapter-claude@0.1.0",
-      "requestedVersion": ">=2.1 <3",
+      "requestedVersion": ">=2.1.139 <3",
       "capabilities": { "exact": 11, "emulated": 1, "approximate": 0, "unsupported": 0 },
       "projection": {
         "status": "success",
@@ -1544,7 +1544,7 @@ export default defineConfig({
   runtime: { onHookError: "continue", timeoutMs: 5_000 },
   targets: {
     claude: {
-      version: ">=2.1 <3", delivery: "package", output: "./dist/claude",
+      version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude",
       // Claude's input.replace is approximate (auto-mode review of rewritten calls).
       compatibility: { minimum: "approximate" },
     },
