@@ -517,11 +517,14 @@ describe("OpenCode v2's drive and its case root", () => {
   it("fails a run whose claimed folder another replaced while it ran", async () => {
     const caseRoot = join(root, "case-folder-replaced");
     // data/ (XDG_DATA_HOME): claimed just before OpenCode starts, and not its
-    // working folder, so a caller can replace it on any platform.
+    // working folder, so a caller can replace it on any platform. Renamed
+    // aside, not removed: the original still exists, so the new folder must
+    // have another inode. A removed folder's number may be reused at once,
+    // which the exit check cannot see (and the README says so).
     const caller = callerWhen(
       "folder",
       "data",
-      'fs.rmdirSync(path.join(root, "data")); fs.mkdirSync(path.join(root, "data")); fs.writeFileSync(path.join(root, "data", "caller.txt"), "the caller\'s\\n");',
+      'fs.renameSync(path.join(root, "data"), path.join(root, "data-aside")); fs.mkdirSync(path.join(root, "data")); fs.writeFileSync(path.join(root, "data", "caller.txt"), "the caller\'s\\n");',
     );
     const result = await runDrive("folder-replaced", caseRoot, "package", { preload: caller });
     expect(result.code, result.output).not.toBe(0);
@@ -529,6 +532,7 @@ describe("OpenCode v2's drive and its case root", () => {
       /Refusing to accept this run's records: data is no longer the folder this run created/,
     );
     expect(readFileSync(join(caseRoot, "data", "caller.txt"), "utf8")).toBe("the caller's\n");
+    expect(existsSync(join(caseRoot, "data-aside")), "the run's own folder, renamed aside").toBe(true);
   }, 400_000);
 
   // The launch check runs when the drive starts; the start comes later. The
@@ -554,7 +558,8 @@ describe("OpenCode v2's drive and its case root", () => {
         "fs.writeSync = function (fd, buffer, ...rest) {",
         '  if (!acted && String(buffer).includes(\'"phase":"native-run","status":"started"\')) {',
         "    acted = true;",
-        `    fs.rmSync(${JSON.stringify(binary)});`,
+        // Renamed aside, not removed, so the replacement must have another file id.
+        `    fs.renameSync(${JSON.stringify(binary)}, ${JSON.stringify(`${binary}.aside`)});`,
         `    ${replacement}`,
         "  }",
         "  return write.call(this, fd, buffer, ...rest);",
