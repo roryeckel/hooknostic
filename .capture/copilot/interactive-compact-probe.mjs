@@ -16,7 +16,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
+
+// --pass names the provider variables this shell passes on (isolation.mjs);
+// the session runs under a scratch account and gets nothing else.
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
 const REPO = resolve(import.meta.dirname, "../..");
 const requireFromCli = createRequire(resolve(REPO, "packages/cli/package.json"));
@@ -25,7 +30,7 @@ const { Terminal } = requireFromCli("@xterm/headless");
 const BIN = resolveCopilotBinary();
 const TEE = resolve(import.meta.dirname, "tee.mjs");
 
-const MODE = process.argv[2] ?? "observe";
+const MODE = ARGS[0] ?? "observe";
 const ANSWERS = {
   observe: { output: "", exitCode: "0" },
   "block-json": { output: JSON.stringify({ decision: "block", reason: "hooknostic-compact-block" }), exitCode: "0" },
@@ -132,13 +137,13 @@ const child = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", 
   cols: 120,
   rows: 40,
   cwd: SCRATCH,
-  env: {
-    ...process.env,
-    COPILOT_HOME: join(SCRATCH, ".copilot-home"),
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_AUTO_UPDATE: "false",
-    TERM: "xterm-256color",
-  },
+  env: copilotCaptureEnv({
+    scratch: SCRATCH,
+    home: join(SCRATCH, ".copilot-home"),
+    accountHome: join(SCRATCH, ".copilot-account"),
+    pass: PASS,
+    extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" },
+  }),
 });
 const terminal = screenReader();
 const chunks = [];

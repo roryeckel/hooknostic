@@ -16,6 +16,12 @@ import { dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+
+// --pass names the provider variables this shell passes on (isolation.mjs);
+// each session runs under a scratch account and gets nothing else.
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const requireFromCli = createRequire(resolve(ROOT, "packages/cli/package.json"));
@@ -232,13 +238,13 @@ async function captureInteractive(mode, scratch) {
     cols: 120,
     rows: 40,
     cwd: scratch,
-    env: {
-      ...process.env,
-      COPILOT_HOME: join(scratch, ".copilot-home"),
-      COPILOT_ALLOW_ALL: "true",
-      COPILOT_AUTO_UPDATE: "false",
-      TERM: "xterm-256color",
-    },
+    env: copilotCaptureEnv({
+      scratch,
+      home: join(scratch, ".copilot-home"),
+      accountHome: join(scratch, ".copilot-account"),
+      pass: PASS,
+      extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" },
+    }),
   });
   const terminal = screen();
   const chunks = [];
@@ -326,12 +332,13 @@ function captureHeadless(mode, scratch) {
   ];
   const result = spawnSync(copilotBinary(), args, {
     cwd: scratch,
-    env: {
-      ...process.env,
-      COPILOT_HOME: home,
-      COPILOT_ALLOW_ALL: "true",
-      COPILOT_AUTO_UPDATE: "false",
-    },
+    env: copilotCaptureEnv({
+      scratch,
+      home,
+      accountHome: join(scratch, ".copilot-account-headless"),
+      pass: PASS,
+      extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false" },
+    }),
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -347,7 +354,7 @@ function captureHeadless(mode, scratch) {
   return result;
 }
 
-const mode = process.argv[2];
+const mode = ARGS[0];
 if (mode !== "project" && mode !== "plugin") {
   console.error("usage: node .capture/copilot/interactive-skill-probe.mjs project|plugin [--headless]");
   process.exit(2);
@@ -359,7 +366,7 @@ console.log(
   `evidence: skill=gated trigger=${interactive.evidence.skillInvoked.trigger} gate=${interactive.evidence.skillInvoked.disableModelInvocation} source=${interactive.evidence.skillInvoked.source}`,
 );
 console.log(interactive.screen.slice(-5000));
-if (process.argv.includes("--headless")) {
+if (ARGS.includes("--headless")) {
   const headless = captureHeadless(mode, scratch);
   console.log(`headless exit=${headless.status}`);
   console.log((headless.stdout ?? "").trim().slice(-2000));

@@ -1,12 +1,16 @@
 // Driver for GitHub Copilot CLI hook captures.
 //
-// usage: node .capture/copilot/probe.mjs <probe> [--prompt <text>] [--keep]
+// usage: node .capture/copilot/probe.mjs <probe> [--prompt <text>] [--keep] [--pass NAME[,NAME...]]
 //
 // Each probe builds a disposable git repository under scratch/<probe>, writes
 // `.github/hooks/hooknostic.json` with a teeing entry per hook event, points
 // COPILOT_HOME at a private directory, and drives `copilot -p`. Raw payloads
-// land in scratch/<probe>/captured/<label>.jsonl. Nothing here talks to a
-// provider other than the one the environment configures for Copilot; the
+// land in scratch/<probe>/captured/<label>.jsonl. The session runs under a
+// scratch account (isolation.mjs): no inherited home, application data, XDG
+// directory, COPILOT_* setting or credential reaches it, and the account home
+// is scratch/<probe>/.copilot-account beside COPILOT_HOME. The provider is the
+// one the variables named with --pass configure, such as
+// --pass COPILOT_GITHUB_TOKEN; nothing else the shell holds is passed on. The
 // repository's capture record says which model produced each session.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1163,15 +1167,19 @@ function resolveCopilotBinary() {
 
 function parseArgs(argv) {
   const probe = argv[0];
-  const options = { probe, prompt: undefined, keep: false };
+  const options = { probe, prompt: undefined, keep: false, pass: [] };
   for (let i = 1; i < argv.length; i += 1) {
     if (argv[i] === "--prompt") options.prompt = argv[++i];
     else if (argv[i] === "--keep") options.keep = true;
+    else if (argv[i] === "--pass") options.pass.push(...(argv[++i] ?? "").split(",").filter(Boolean));
   }
   return options;
 }
 
-function main() {
+async function main() {
+  // Loaded here, so a module importing this one for resolveCopilotBinary does
+  // not load the playback helpers.
+  const { copilotCaptureEnv } = await import("./isolation.mjs");
   const options = parseArgs(process.argv.slice(2));
   const probe = PROBES[options.probe];
   if (probe === undefined) {
@@ -1220,7 +1228,13 @@ function main() {
     ],
     {
       cwd: scratch,
-      env: { ...process.env, ...(probe.env ?? {}), COPILOT_HOME: join(scratch, ".copilot-home") },
+      env: copilotCaptureEnv({
+        scratch,
+        home: join(scratch, ".copilot-home"),
+        accountHome: join(scratch, ".copilot-account"),
+        pass: options.pass,
+        extra: probe.env ?? {},
+      }),
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
     },
@@ -1235,7 +1249,7 @@ function main() {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  main();
+  await main();
 }
 
 export { PROBES, resolveCopilotBinary, ROOT };

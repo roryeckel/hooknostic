@@ -820,14 +820,121 @@ export function copilotCacheEnv(home: string): NodeJS.ProcessEnv {
 }
 
 /**
+ * The variables a caller named on purpose, read from this process's
+ * environment: the provider credentials and settings a capture that drives a
+ * real provider passes on (a probe's `--pass NAME`). Nothing else the shell
+ * holds reaches the harness. A name that is not set is an error, not an empty
+ * setting, so a run never silently goes without the credential it named.
+ */
+export function passedSettings(
+  names: readonly string[],
+  from: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const passed: Record<string, string> = {};
+  for (const name of names) {
+    const value = from[name];
+    if (value === undefined) throw new Error(`${name} was named to pass to the harness, but it is not set`);
+    passed[name] = value;
+  }
+  return passed;
+}
+
+/**
+ * The environment of every Copilot process this repository starts: the
+ * playback lane's, the drift driver's and every capture probe's. `base` (the
+ * stripped inheritance by default; the drift driver passes its
+ * driveEnvironment()) loses any inherited XDG_* directory, which would name
+ * the account's; then come a scratch account home `accountHome` with
+ * Copilot's Windows application data in it (copilotCacheEnv), the drive's own
+ * COPILOT_HOME `home`, the variables `pass` names (passedSettings), and the
+ * caller's `extra`. Every name set here replaces each inherited spelling of it
+ * (withOwnSettings), and `null` in `extra` unsets one.
+ */
+export function copilotAccountEnv(options: {
+  home: string;
+  accountHome: string;
+  base?: NodeJS.ProcessEnv;
+  pass?: readonly string[];
+  extra?: OwnSettings;
+}): NodeJS.ProcessEnv {
+  return withOwnSettings(
+    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/]) as NodeJS.ProcessEnv,
+    scratchHomeEnv(options.accountHome),
+    copilotCacheEnv(options.accountHome),
+    { COPILOT_HOME: options.home },
+    passedSettings(options.pass ?? []),
+    options.extra ?? {},
+  );
+}
+
+/**
+ * Where a harness keeps an account's settings, sessions, caches and state.
+ * Each that an environment sets, in any spelling a child on `platform` reads,
+ * must lie inside the run's scratch folder (assertScratchEnv).
+ */
+const ACCOUNT_LOCATIONS = [
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
+  "XDG_RUNTIME_DIR",
+  "COPILOT_HOME",
+  "CODEX_HOME",
+  "CODEX_SQLITE_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "PI_CODING_AGENT_DIR",
+] as const;
+
+/**
+ * Throws unless every home and state location `env` gives a harness lies
+ * inside `scratch`: each ACCOUNT_LOCATIONS name it sets, in every spelling a
+ * child reads, and on Windows HOMEDRIVE plus HOMEPATH. HOME and USERPROFILE,
+ * on Windows APPDATA and LOCALAPPDATA, and `required` must be set, since an
+ * unset one falls back to the account's. A capture runner calls this before it
+ * starts a harness, `--version` included.
+ */
+export function assertScratchEnv(
+  env: NodeJS.ProcessEnv,
+  scratch: string,
+  { required = [], platform = process.platform }: { required?: readonly string[]; platform?: NodeJS.Platform } = {},
+): void {
+  const folded = platform === "win32";
+  const same = (left: string, right: string) => (folded ? left.toUpperCase() === right.toUpperCase() : left === right);
+  const values = (name: string) =>
+    Object.entries(env).filter(([key, value]) => same(key, name) && value !== undefined) as [string, string][];
+  const inside = (path: string) => {
+    const below = relative(resolve(scratch), resolve(path));
+    return below === "" || (below.split(/[\\/]/)[0] !== ".." && !isAbsolute(below));
+  };
+  const problems: string[] = [];
+  const mustBeSet = ["HOME", "USERPROFILE", ...(folded ? ["APPDATA", "LOCALAPPDATA"] : []), ...required];
+  for (const name of mustBeSet) if (values(name).length === 0) problems.push(`${name} is not set`);
+  for (const name of ACCOUNT_LOCATIONS) {
+    for (const [key, value] of values(name)) if (!inside(value)) problems.push(`${key}=${value}`);
+  }
+  if (folded) {
+    const drive = values("HOMEDRIVE")[0]?.[1];
+    const path = values("HOMEPATH")[0]?.[1];
+    if ((drive === undefined) !== (path === undefined) || (drive !== undefined && !inside(drive + path)))
+      problems.push(`HOMEDRIVE+HOMEPATH=${drive ?? ""}${path ?? ""}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `Refusing to start a harness outside its scratch folder ${scratch}: ${problems.join(", ")}. ` +
+        "A harness never runs against the account's own home or state.",
+    );
+  }
+}
+
+/**
  * The environment of every Copilot process a drive starts, the playback lane's
- * and the drift driver's alike: `base` (the stripped inheritance by default;
- * the drift driver passes its driveEnvironment()) without any inherited XDG_*
- * directory, which would name the account's, then a scratch account home
- * beside the drive's COPILOT_HOME with Copilot's Windows application data in
- * it (copilotCacheEnv), then BYOK chat completions against `baseUrl`, so no
- * GitHub login or provider key is involved. Every name set here replaces each
- * inherited spelling of it (withOwnSettings).
+ * and the drift driver's alike: copilotAccountEnv's isolation, then BYOK chat
+ * completions against `baseUrl`, so no GitHub login or provider key is
+ * involved, then the caller's `extra`.
  */
 export function copilotPlaybackEnv(options: {
   baseUrl: string;
@@ -841,12 +948,11 @@ export function copilotPlaybackEnv(options: {
   extra?: OwnSettings;
 }): NodeJS.ProcessEnv {
   const model = options.model ?? "hooknostic-playback";
-  return withOwnSettings(
-    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/]) as NodeJS.ProcessEnv,
-    scratchHomeEnv(options.accountHome),
-    copilotCacheEnv(options.accountHome),
-    {
-      COPILOT_HOME: options.home,
+  return copilotAccountEnv({
+    home: options.home,
+    accountHome: options.accountHome,
+    ...(options.base === undefined ? {} : { base: options.base }),
+    extra: {
       COPILOT_PROVIDER_BASE_URL: `${options.baseUrl.replace(/\/$/, "")}/v1`,
       COPILOT_PROVIDER_TYPE: "openai",
       COPILOT_PROVIDER_WIRE_API: "completions",
@@ -861,9 +967,9 @@ export function copilotPlaybackEnv(options: {
       COPILOT_PROVIDER_WIRE_MODEL: model,
       COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+      ...options.extra,
     },
-    options.extra ?? {},
-  );
+  });
 }
 
 /**

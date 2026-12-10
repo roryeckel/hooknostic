@@ -25,6 +25,9 @@ const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { copilotCaptureEnv, copilotVersion } = await import(
+  pathToFileURL(join(REPO, ".capture/copilot/isolation.mjs")).href
+);
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -44,7 +47,11 @@ if (argv.includes("--scratch") && !option("--scratch")) {
 }
 const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
-const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
+// Copilot's version under a session's isolation (isolation.mjs).
+const VERSION =
+  /\d+\.\d+\.\d+/.exec(
+    HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : execFileSync(BIN, ["--version"], { encoding: "utf8" }),
+  )?.[0] ?? "unknown";
 const OUT = join(HERE, "captured", HARNESS, VERSION);
 const MARKER = "hkn-surrogate-marker.txt";
 const HIGH = "\ud83d";
@@ -96,7 +103,11 @@ function seenAs(requests, marker) {
 
 /** The case's environment, without any spelling of an inherited session name (environment.mjs). */
 function environment(root, home, baseUrl) {
-  return surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });
+  const env = surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });
+  // A Copilot case also gets a scratch account home in its root, and no
+  // inherited XDG_* directory, through the builder every Copilot process uses;
+  // it refuses a home or state location outside the root (isolation.mjs).
+  return HARNESS === "copilot" ? copilotCaptureEnv({ scratch: root, home, accountHome: join(root, "account-home"), base: env }) : env;
 }
 
 const results = [];

@@ -36,10 +36,12 @@ import { codeModeReferenceVersion } from "../../../scripts/verify-code-mode.mjs"
 import { requirePackageSupport } from "../../../scripts/verify-marketplaces.mjs";
 import { defaultAdapterRegistry } from "../src/registry.js";
 import {
+  assertScratchEnv,
   buildPlaybackArtifact,
   codexFailedHooks,
   codexHookTimeouts,
   codexPlaybackEnv,
+  copilotAccountEnv,
   copilotPlaybackEnv,
   expectOpenCodeShellDialect,
   freePort,
@@ -48,6 +50,7 @@ import {
   openCodeShellDialectExpectation,
   openCodeV1PlaybackEnv,
   openCodeV2PlaybackEnv,
+  passedSettings,
   playbackModelInfo,
   playbackQuiet,
   type PlaybackScenario,
@@ -2134,6 +2137,73 @@ describe("harness process environment", () => {
       CODEX_HOME: "codex-home",
       HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
     });
+  });
+
+  it("refuses a harness environment whose home or state location leaves the scratch folder", () => {
+    const scratch = home("assert-scratch");
+    const inside = (name: string) => join(scratch, name);
+    const windows = {
+      HOME: inside("home"),
+      USERPROFILE: inside("home"),
+      HOMEDRIVE: inside("home").slice(0, 2),
+      HOMEPATH: inside("home").slice(2),
+      APPDATA: inside("roaming"),
+      LOCALAPPDATA: inside("local"),
+      COPILOT_HOME: inside("copilot"),
+    };
+    const win32 = { platform: "win32" as const, required: ["COPILOT_HOME"] };
+    expect(() => assertScratchEnv(windows, scratch, win32)).not.toThrow();
+    // An account location in any spelling a Windows child reads.
+    expect(() =>
+      assertScratchEnv(
+        { ...windows, LocalAppData: undefined, Xdg_Config_Home: "C:\\account\\.config" },
+        scratch,
+        win32,
+      ),
+    ).toThrow(/Xdg_Config_Home=C:\\account/);
+    expect(() => assertScratchEnv({ ...windows, CODEX_HOME: home("elsewhere") }, scratch, win32)).toThrow(
+      /CODEX_HOME=/,
+    );
+    // A sibling whose name merely starts like the scratch folder is outside it.
+    expect(() => assertScratchEnv({ ...windows, APPDATA: `${scratch}-account` }, scratch, win32)).toThrow(/APPDATA=/);
+    // An unset home falls back to the account's.
+    const { APPDATA: _appData, ...withoutAppData } = windows;
+    expect(() => assertScratchEnv(withoutAppData, scratch, win32)).toThrow(/APPDATA is not set/);
+    expect(() => assertScratchEnv({ ...windows, COPILOT_HOME: undefined }, scratch, win32)).toThrow(
+      /COPILOT_HOME is not set/,
+    );
+    expect(() => assertScratchEnv({ ...windows, HOMEPATH: "\\Users\\account" }, scratch, win32)).toThrow(
+      /HOMEDRIVE\+HOMEPATH/,
+    );
+    // Elsewhere only the exact name is the variable, and application data is not required.
+    const posix = { HOME: inside("home"), USERPROFILE: inside("home"), Xdg_Config_Home: "/account/.config" };
+    expect(() => assertScratchEnv(posix, scratch, { platform: "linux" })).not.toThrow();
+    expect(() =>
+      assertScratchEnv({ ...posix, XDG_CONFIG_HOME: "/account/.config" }, scratch, { platform: "linux" }),
+    ).toThrow(/XDG_CONFIG_HOME=\/account/);
+  });
+
+  it("passes on only the variables a caller names, and refuses one that is not set", () => {
+    vi.stubEnv("COPILOT_GITHUB_TOKEN", "named-token");
+    vi.stubEnv("GH_TOKEN", "unnamed-token");
+    vi.stubEnv("COPILOT_PROVIDER_BASE_URL", "https://unnamed.invalid/v1");
+    try {
+      const env = copilotAccountEnv({
+        home: home("pass-copilot-home"),
+        accountHome: home("pass-account"),
+        pass: ["COPILOT_GITHUB_TOKEN"],
+      });
+      const read = (name: string) =>
+        Object.entries(env).find(([key]) => (process.platform === "win32" ? key.toUpperCase() : key) === name)?.[1];
+      expect(read("COPILOT_GITHUB_TOKEN")).toBe("named-token");
+      expect(read("GH_TOKEN")).toBeUndefined();
+      expect(read("COPILOT_PROVIDER_BASE_URL")).toBeUndefined();
+      expect(() => passedSettings(["HKN_NEVER_SET_FOR_THIS_TEST"])).toThrow(
+        /named to pass to the harness, but it is not set/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("removes a credential-shaped name under the suite's own prefixes, and keeps the runner selectors", () => {

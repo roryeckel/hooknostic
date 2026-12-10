@@ -448,9 +448,19 @@ which `hooknostic doctor` shares and which inherits the test process's
 environment, so the pin hides the same settings from that process while it
 runs (`withInheritedHarnessSettingsHidden`). The Claude pty drives' second
 filter, for an enclosing session's markers, keeps `CLAUDE_CODE_GIT_BASH_PATH`
-in any spelling on Windows too. Standalone `.capture/` probes outside the lane and the
-drift driver run by hand, and their own `--version` calls may still inherit
-the shell's environment; they are exempt. Model requests are served on
+in any spelling on Windows too. A probe run by hand is no exemption. Every
+Copilot capture runner builds its environment the same way, through
+`.capture/copilot/isolation.mjs`, `--version` calls included. It checks that
+every home and state location is a scratch one before Copilot starts
+(`assertScratchEnv`), and it passes on only the provider variables a caller
+names with `--pass`. The Codex account-skills control
+(`.capture/harness-playback/codex-account-skills.mjs`) runs under a disposable
+profile, and it refuses to run on Windows, where Codex would read the real
+profile's skills. Some runners for other harnesses still start a `--version`
+with the shell's environment: `claude-output/session-start.mjs`,
+`skill-directory/drive.mjs`, `opencode-notice/drive.mjs`,
+`opencode-dispose/drive.mjs`, and the Claude Code branch of
+`reply-surrogates/drive.mjs`. Model requests are served on
 `127.0.0.1` and never forwarded.
 
 OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise

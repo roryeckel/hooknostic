@@ -490,6 +490,23 @@ and its run folder goes there instead of the temporary folder. Its `CODEX_HOME`,
 (`withOwnSettings`). The strip it starts from changed too. It removes a name in
 any case on Windows, as before, and only the exact name elsewhere.
 
+Since then it has changed again, so that it never runs against an account's own
+home. The runs in the table above were on Windows, and they read the real
+account's profile. The "Account home" column started Codex with this shell's
+own `HOME` and `USERPROFILE`, and every variant inherited the account's
+`APPDATA`, `LOCALAPPDATA` and any XDG directory. The two skills counted were
+the account's own. The probe now refuses to run on Windows, because Codex
+finds `~/.agents/skills` through the operating system's profile folder there,
+whatever `HOME` says. So a run there would read the real profile, and
+measuring that needs a separate, disposable operating system account, such as
+the one Windows CI's lane wrapper creates (`scripts/without-network.ps1`).
+Elsewhere, each case runs under a disposable profile in its own folder:
+scratch `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `CODEX_HOME`, and
+no inherited XDG directory. The probe checks all of these before Codex
+starts. The account's skills are two synthetic ones planted in that profile.
+The "account home" and "scratch home" variants are now one, "account skills",
+because Codex follows `HOME` there.
+
 OpenCode 1.18.18 on Windows ran with HOME, USERPROFILE, APPDATA and
 LOCALAPPDATA all moved to fresh directories and no XDG directory set. It
 wrote its data (`.local/share/opencode`: log, repos, snapshot), state

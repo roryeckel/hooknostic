@@ -59,7 +59,13 @@ if (configured && process.platform === "darwin") throw new Error("The host-confi
 if (configured && harness === "codex" && process.platform !== "linux") throw new Error("The Codex host-configuration comparison is established on Linux only");
 if (configured && harness === "copilot") throw new Error("The Copilot host-configuration comparison is not implemented; use the default capture");
 const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINARY : harness.startsWith("opencode") ? "opencode" : harness;
-const versionResult = await runProcess(versionCommand, ["--version"], { cwd: repo, env: withoutCredentials(), timeoutMs: 30000 });
+// Copilot's version under a session's isolation (.capture/copilot/isolation.mjs).
+const copilotIsolation = harness === "copilot" ? await import("../copilot/isolation.mjs") : undefined;
+const versionResult = await runProcess(versionCommand, ["--version"], {
+  cwd: repo,
+  env: copilotIsolation ? copilotIsolation.copilotCaptureEnv({ scratch: mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-")) }) : withoutCredentials(),
+  timeoutMs: 30000,
+});
 if (versionResult.code !== 0) throw new Error("Version detection failed");
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (!version) throw new Error("No version in binary output");

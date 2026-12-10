@@ -1,6 +1,11 @@
 // Remote MCP transport probe for the GitHub Copilot capture project.
 //
-// usage: node .capture/copilot/transport-probe.mjs [streamable-http|sse]
+// usage: node .capture/copilot/transport-probe.mjs [streamable-http|sse] [--pass NAME[,NAME...]]
+//
+// The session runs under a scratch account (isolation.mjs): no inherited home,
+// application data, XDG directory, COPILOT_* setting or credential reaches
+// it. The provider is the one the variables named with --pass configure (for
+// example --pass COPILOT_GITHUB_TOKEN); nothing else the shell holds is passed on.
 //
 // Starts the loopback MCP transports in a child process, projects an Agent
 // Plugins 1.0 plugin whose mcp.json points at them with placeholders in the
@@ -12,6 +17,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEE = join(HERE, "tee.mjs");
@@ -53,7 +62,7 @@ async function startRunner(logPath) {
 }
 
 async function main() {
-  const transports = process.argv[2] === undefined ? ["streamable-http", "sse"] : [process.argv[2]];
+  const transports = ARGS[0] === undefined ? ["streamable-http", "sse"] : [ARGS[0]];
   for (const transport of transports) {
     const name = `mcp-${transport}`;
     const scratch = join(tmpdir(), "hooknostic-copilot-capture", name);
@@ -147,11 +156,13 @@ async function main() {
         ],
         {
           cwd: scratch,
-          env: {
-            ...process.env,
-            HOOKNOSTIC_PROBE_SET: "set-value",
-            COPILOT_HOME: join(scratch, ".copilot-home"),
-          },
+          env: copilotCaptureEnv({
+            scratch,
+            home: join(scratch, ".copilot-home"),
+            accountHome: join(scratch, ".copilot-account"),
+            pass: PASS,
+            extra: { HOOKNOSTIC_PROBE_SET: "set-value" },
+          }),
           encoding: "utf8",
           maxBuffer: 64 * 1024 * 1024,
           timeout: 120000,

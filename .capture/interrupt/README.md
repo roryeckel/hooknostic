@@ -14,6 +14,16 @@ cased spelling would have survived; see Method), and no model credits: Claude Co
 0.175.0 and GitHub Copilot CLI 1.0.123. OpenCode and pi were not re-driven;
 their evidence is listed below with its class.
 
+The Copilot runner changed after these runs, which were not repeated.
+`copilot-pty.mjs` now builds each process's environment, and its `--version`
+call's, through `.capture/copilot/isolation.mjs`. Each process gets a scratch
+account home in its own folder, with `HOME`, `USERPROFILE`, and on Windows
+`APPDATA` and `LOCALAPPDATA`, and no inherited XDG directory. The runner
+checks every home and state location before Copilot starts. The recorded
+Copilot runs had a private `COPILOT_HOME`, but they inherited the account's
+`HOME`, `USERPROFILE`, application data and any XDG directory, and their
+`--version` ran with the shell's whole environment.
+
 ## Method
 
 ```bash

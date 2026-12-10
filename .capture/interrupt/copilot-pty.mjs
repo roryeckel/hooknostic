@@ -39,6 +39,9 @@ const { describeTools, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { copilotCaptureEnv, copilotVersion } = await import(
+  pathToFileURL(join(REPO, ".capture/copilot/isolation.mjs")).href
+);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 
 const argv = process.argv.slice(2);
@@ -51,7 +54,8 @@ if (BIN === undefined) {
 }
 // "GitHub Copilot CLI 1.0.123." ends the version with a full stop, and a
 // directory name ending in "." needs an extended path to remove on Windows.
-const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
+// Under a session's isolation, in a scratch folder of its own (isolation.mjs).
+const VERSION = /\d+\.\d+\.\d+/.exec(copilotVersion(BIN, tmpdir()))?.[0] ?? "unknown";
 const OUT = join(REPO, ".capture/interrupt/captured/copilot", VERSION);
 const COLS = 160;
 const ROWS = 50;
@@ -88,9 +92,12 @@ function prepare(label) {
 
 function environment(scratch, baseUrl) {
   // No credentials, no GitHub token, and no enclosing agent session's
-  // variables, in every spelling a Windows child reads.
+  // variables, in every spelling a Windows child reads; then the case's own
+  // settings, and through copilotCaptureEnv (isolation.mjs) a scratch account
+  // home in the case's root, no inherited XDG_* directory, and a check that no
+  // home or state location leaves the root.
   const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, /^COPILOT_/, /^GH_/, /^GITHUB_/, "AI_AGENT"]);
-  return withOverrides(env, {
+  const base = withOverrides(env, {
     COPILOT_HOME: scratch.home,
     COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
     COPILOT_PROVIDER_TYPE: "openai",
@@ -103,6 +110,7 @@ function environment(scratch, baseUrl) {
     COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
     HKN_CAPTURE_DIR: scratch.captureDir,
   });
+  return copilotCaptureEnv({ scratch: scratch.root, home: scratch.home, base });
 }
 
 function screenReader() {

@@ -1,6 +1,11 @@
 // Project-level remote MCP probe for the GitHub Copilot capture project.
 //
-// usage: node .capture/copilot/project-transport-probe.mjs [http|sse]
+// usage: node .capture/copilot/project-transport-probe.mjs [http|sse] [--pass NAME[,NAME...]]
+//
+// The session runs under a scratch account (isolation.mjs): no inherited home,
+// application data, XDG directory, COPILOT_* setting or credential reaches
+// it. The provider is the one the variables named with --pass configure (for
+// example --pass COPILOT_GITHUB_TOKEN); nothing else the shell holds is passed on.
 //
 // Runs the same loopback MCP transports as transport-probe.mjs, but declares
 // them in the workspace `.mcp.json` instead of an installed plugin. Records
@@ -11,6 +16,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEE = join(HERE, "tee.mjs");
@@ -46,7 +55,7 @@ async function startRunner(logPath) {
 }
 
 async function main() {
-  const transport = process.argv[2] ?? "http";
+  const transport = ARGS[0] ?? "http";
   const name = `project-mcp-${transport}`;
   const scratch = join(tmpdir(), "hooknostic-copilot-capture", name);
   rmSync(scratch, { recursive: true, force: true });
@@ -114,7 +123,13 @@ async function main() {
       ],
       {
         cwd: scratch,
-        env: { ...process.env, HOOKNOSTIC_PROBE_SET: "set-value", COPILOT_HOME: join(scratch, ".copilot-home") },
+        env: copilotCaptureEnv({
+          scratch,
+          home: join(scratch, ".copilot-home"),
+          accountHome: join(scratch, ".copilot-account"),
+          pass: PASS,
+          extra: { HOOKNOSTIC_PROBE_SET: "set-value" },
+        }),
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
         timeout: 120000,

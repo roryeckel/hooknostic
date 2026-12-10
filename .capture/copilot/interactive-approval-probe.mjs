@@ -1,6 +1,6 @@
 // Interactive approval capture for GitHub Copilot CLI.
 //
-// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback]
+// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--pass NAME[,NAME...]]
 //
 // A preToolUse hook returns permissionDecision "ask". The probe drives the
 // real TUI under node-pty, answers the native "Hook permission request"
@@ -10,8 +10,10 @@
 // then presses Esc. Each run also records how many model requests followed
 // the answer, which shows whether the agent kept going.
 //
-// Without --loopback the session uses whatever model provider the environment
-// configures (the 1.0.101 capture used the owner's). With --loopback the model
+// Without --loopback the session uses the model provider the variables named
+// with --pass configure; the 1.0.101 capture, before this isolation, used the
+// one the shell configured. Either way the session runs under a scratch account
+// (isolation.mjs) and gets nothing else from the shell. With --loopback the model
 // is the loopback playback server, which scripts the shell call, every
 // inherited COPILOT_* variable is dropped and nothing is spent; it needs
 // --experimental-strip-types. COPILOT_BINARY selects the build.
@@ -21,6 +23,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -30,8 +33,9 @@ const { Terminal } = requireFromCli("@xterm/headless");
 const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 const TEE = resolve(import.meta.dirname, "tee.mjs");
 
-const mode = process.argv[2];
-const loopback = process.argv.includes("--loopback");
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
+const mode = ARGS[0];
+const loopback = ARGS.includes("--loopback");
 if (!["allow", "deny", "no", "esc"].includes(mode)) {
   console.error("usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback]");
   process.exit(2);
@@ -61,7 +65,7 @@ const playback = loopback
 const loopbackEnv = loopback
   ? await (async () => {
       const { copilotEnv } = await import(pathToFileURL(join(import.meta.dirname, "surface-probe.mjs")).href);
-      return (home) => copilotEnv(playback.baseUrl, home, { modelId: "claude-sonnet-4.5" });
+      return (home, extra) => copilotEnv(playback.baseUrl, home, { modelId: "claude-sonnet-4.5", extra });
     })()
   : undefined;
 
@@ -182,13 +186,12 @@ const child = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", 
   cols: 120,
   rows: 40,
   cwd: SCRATCH,
-  env: {
-    ...(loopbackEnv !== undefined ? loopbackEnv(home) : process.env),
-    COPILOT_HOME: home,
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_AUTO_UPDATE: "false",
-    TERM: "xterm-256color",
-  },
+  env: (() => {
+    const own = { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" };
+    return loopbackEnv !== undefined
+      ? loopbackEnv(home, own)
+      : copilotCaptureEnv({ scratch: SCRATCH, home, accountHome: join(SCRATCH, ".copilot-account"), pass: PASS, extra: own });
+  })(),
 });
 const terminal = screenReader();
 const chunks = [];

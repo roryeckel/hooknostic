@@ -20,6 +20,37 @@ payload claim. No credential appears in a capture: the provider key was supplied
 through the environment (`COPILOT_PROVIDER_API_KEY`), and hook payloads do not
 carry it.
 
+### Account isolation
+
+Every Copilot process these runners start is isolated, `--version` included.
+They build the environment with `isolation.mjs`, through `copilotAccountEnv`,
+the builder the playback lane and the drift driver use. So nothing inherited
+reaches the process: no home, application data or XDG directory, no
+`COPILOT_*` setting, and no credential. Each case gets a scratch account home
+in its own folder. That holds `HOME`, `USERPROFILE`, and on Windows `APPDATA`
+and `LOCALAPPDATA`. `COPILOT_HOME` is private too. Before a runner starts
+Copilot, it checks that every home and state location lies in the case's
+folder, and it refuses to start otherwise. A probe that drives a real provider
+(`probe.mjs`, `transport-probe.mjs`, `project-transport-probe.mjs`,
+`interactive-skill-probe.mjs`, `interactive-compact-probe.mjs`,
+`installed-plugin-probe.mjs`, `interactive-approval-probe.mjs` without
+`--loopback`) gets only the variables named with `--pass NAME`, for example
+`--pass COPILOT_GITHUB_TOKEN` or the `COPILOT_PROVIDER_*` set of a BYOK
+endpoint. The scratch account holds no login, so a run without `--pass` has
+no provider.
+
+The observations committed here came from the probes as they were before this
+isolation, and none was re-run. Those runs inherited the shell's environment,
+except where a section below says otherwise. `HOME`, `USERPROFILE`, `APPDATA`
+and any `XDG_*` directory named the account's own. So did `LOCALAPPDATA`,
+except under `surface-probe.mjs` and its companions, which pointed it at a
+shared scratch folder. Only `COPILOT_HOME` was private. The provider-driven
+probes took their provider, `COPILOT_PROVIDER_*` or a GitHub login, from that
+environment and the account's state. `probe.mjs`'s `AMBIENT_COPY` and
+`transport-probe.mjs`'s `X-Probe-Ambient` expand `${USERPROFILE}`. In the
+recorded runs that was the account's profile, and in a run now it is the
+case's scratch home. The finding, that ambient variables expand, is the same.
+
 Capture uses `--trust-folder --allow-all-tools --disable-client-telemetry`,
 because repository hooks do not load otherwise. A session left to auto-update
 downloads a newer build into the shared `%LOCALAPPDATA%\copilot\pkg` cache (seen
@@ -407,8 +438,11 @@ Three driver facts, each found by a run that went wrong first:
 conventions (`.capture/README.md`), `surface-probe.mjs`,
 `surface-probe-pty.mjs` and `claude-settings-probe.mjs` changed after the runs
 recorded here, which were not repeated. They take `--scratch <dir>`, and each
-case's folder and the scratch `LOCALAPPDATA` go there; the recorded runs used
-the temporary folder, as a run without `--scratch` still does. An enclosing
+case's folder goes there; the recorded runs used the temporary folder, as a
+run without `--scratch` still does. Each case now also has its own scratch
+account home in its folder, as "Account isolation" above describes; the
+recorded runs shared one scratch `LOCALAPPDATA` and inherited the account's
+`HOME`, `USERPROFILE`, `APPDATA` and XDG directories. An enclosing
 Claude Code session's variables are now removed with `deleteClaudeNames`,
 which on Windows also removes a mixed-case spelling such as
 `Claude_Code_Entrypoint`. The probe's `LOCALAPPDATA` and `TERM` now replace

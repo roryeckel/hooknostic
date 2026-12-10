@@ -38,9 +38,13 @@ process.stdout.write(JSON.stringify({
 `,
   );
   // The host without the names under test, in any spelling, so only the planted ones decide.
-  const host = withoutNames(process.env, [/^CLAUDE/, "AI_AGENT", "LOCALAPPDATA"], {
-    except: ["CLAUDE_CODE_GIT_BASH_PATH"],
-  });
+  const host = withoutNames(
+    process.env,
+    [/^CLAUDE/, "AI_AGENT", "LOCALAPPDATA", "HOME", "USERPROFILE", "APPDATA", /^XDG_/],
+    {
+      except: ["CLAUDE_CODE_GIT_BASH_PATH"],
+    },
+  );
   const result = spawnSync(process.execPath, ["--experimental-strip-types", script, ...args], {
     cwd: root,
     env: { ...host, ...planted, COPILOT_BINARY: process.execPath },
@@ -80,4 +84,37 @@ it("drops a Claude session's variables and replaces LOCALAPPDATA in every spelli
   // --scratch is the probe's, not a mode argument, and each case gets its own folder in it.
   expect(loaded.args).toEqual(["mode-under-test", "model-id"]);
   expect(loaded.root.startsWith(scratch)).toBe(true);
+}, 150_000);
+
+it("gives a probe session a scratch account: no inherited home, application data or XDG directory", () => {
+  const scratch = join(root, "s2");
+  const home = join(root, "acct");
+  const loaded = loadProbe(
+    {
+      // The account's directories, as this shell holds them.
+      HOME: home,
+      UserProfile: home,
+      AppData: join(home, "AppData", "Roaming"),
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_DATA_HOME: join(home, ".local", "share"),
+      Xdg_State_Home: join(home, ".local", "state"),
+    },
+    ["mode-under-test", "--scratch", scratch],
+  );
+  const named = (name) =>
+    Object.entries(loaded.env).filter(([key]) => (process.platform === "win32" ? key.toUpperCase() : key) === name);
+  // Every home the session gets is the case's own, in the case's folder.
+  for (const name of [
+    "HOME",
+    "USERPROFILE",
+    "COPILOT_HOME",
+    ...(process.platform === "win32" ? ["APPDATA", "LOCALAPPDATA"] : []),
+  ]) {
+    const values = named(name);
+    expect(values.length, name).toBe(1);
+    expect(values[0][1].startsWith(loaded.root), `${name}=${values[0][1]}`).toBe(true);
+  }
+  for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) expect(named(name), name).toEqual([]);
+  // Nothing in the session's environment names the account's home.
+  expect(Object.entries(loaded.env).filter(([, value]) => value.startsWith(home))).toEqual([]);
 }, 150_000);

@@ -43,15 +43,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
+import { copilotCaptureEnv, copilotVersion as isolatedVersion } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, runProcess, startModelPlayback, withOwnSettings } = await import(
+const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 // An enclosing Claude Code session's variables, in every spelling a child
 // reads (.capture/README.md); the Git Bash locator stays on Windows.
@@ -78,32 +78,31 @@ mkdirSync(SCRATCH_ROOT, { recursive: true });
 export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");
 const TEE = join(HERE, "tee.mjs");
-const PROBE_LOCALAPPDATA = join(SCRATCH_ROOT, "hkn-copilot-surface-localappdata");
-mkdirSync(PROBE_LOCALAPPDATA, { recursive: true });
 
+/** `--version` under a session's isolation, in a scratch folder of its own (isolation.mjs). */
 export function copilotVersion() {
-  const env = { ...withoutCredentials(), COPILOT_AUTO_UPDATE: "false" };
-  return execFileSync(BIN, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  return isolatedVersion(BIN, SCRATCH_ROOT);
 }
 
 export const BUILD = copilotVersion();
 export const OUT_ROOT = join(HERE, "captured", "surface", BUILD.match(/\d+\.\d+\.\d+/)?.[0] ?? "unknown");
 
-/** BYOK environment for the loopback model; `modelId` picks Copilot's per-model agent configuration. */
+/**
+ * BYOK environment for the loopback model; `modelId` picks Copilot's per-model
+ * agent configuration. `home` is a case's COPILOT_HOME, `<root>/copilot-home`
+ * (prepareProject), and the case's root is its scratch folder.
+ */
 export function copilotEnv(baseUrl, home, { modelId = "gpt-5.4", wire = "completions", extra = {} } = {}) {
   // An account's own BYOK configuration (a COPILOT_MODEL that replaces the wire
   // model and catalog id; COPILOT_PROVIDER_API_KEY_COMMAND, which Copilot runs
-  // per request) must not reach a probe: withoutCredentials() drops every
-  // inherited COPILOT_* variable, in every spelling a child reads. Each name
-  // set here replaces every inherited spelling of it (withOwnSettings).
-  return withOwnSettings(
-    withoutCredentials(),
-    // The binary keeps search-index and experiment caches under
-    // %LOCALAPPDATA%\copilot whatever COPILOT_HOME says; a probe must not write
-    // the account's own copy.
-    process.platform === "win32" ? { LOCALAPPDATA: PROBE_LOCALAPPDATA } : {},
-    {
-      COPILOT_HOME: home,
+  // per request) must not reach a probe, and neither may its home, application
+  // data or XDG directories: copilotCaptureEnv (isolation.mjs) gives the case a
+  // scratch account beside its COPILOT_HOME, Copilot's caches included, and
+  // refuses one that would leave the case's folder.
+  return copilotCaptureEnv({
+    scratch: dirname(home),
+    home,
+    extra: {
       COPILOT_AUTO_UPDATE: "false",
       COPILOT_ALLOW_ALL: "true",
       COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
@@ -114,9 +113,9 @@ export function copilotEnv(baseUrl, home, { modelId = "gpt-5.4", wire = "complet
       COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
       COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+      ...extra,
     },
-    extra,
-  );
+  });
 }
 
 /** A tee entry: appends stdin to <captured>/<label>.jsonl, prints `output`, exits `exitCode`. */

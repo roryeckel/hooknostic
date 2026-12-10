@@ -18,6 +18,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+
+// --pass names variables this shell passes on (isolation.mjs). The sessions
+// here need none: the provider is a closed loopback port.
+const { pass: PASS } = takePass(process.argv.slice(2));
+
 const ROOT = join(tmpdir(), "hooknostic-copilot-installed-plugin");
 const SOURCE = join(ROOT, "source");
 const PROJECT = join(ROOT, "project");
@@ -148,13 +154,24 @@ const server = createServer((request, response) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const url = `http://127.0.0.1:${server.address().port}/plugin.git`;
 
-const env = {
-  ...process.env,
-  COPILOT_PROVIDER_BASE_URL: "http://127.0.0.1:9/v1",
-  COPILOT_PROVIDER_TYPE: "openai",
-  COPILOT_PROVIDER_API_KEY: "hooknostic-capture",
-  COPILOT_MODEL: "probe",
-};
+/**
+ * One route's environment: a scratch account and COPILOT_HOME of its own under
+ * ROOT (copilotCaptureEnv), and a provider no request can reach.
+ */
+const routeEnv = (name) =>
+  copilotCaptureEnv({
+    scratch: ROOT,
+    home: join(ROOT, `home-${name}`),
+    accountHome: join(ROOT, `account-${name}`),
+    pass: PASS,
+    extra: {
+      COPILOT_PROVIDER_BASE_URL: "http://127.0.0.1:9/v1",
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_API_KEY: "hooknostic-capture",
+      COPILOT_MODEL: "probe",
+    },
+  });
+let env = routeEnv("version");
 // Asynchronous: a synchronous spawn would block the git server above.
 const run = (args, cwd = PROJECT) =>
   new Promise((done) => {
@@ -179,8 +196,7 @@ git(["init", "-q"], PROJECT);
 
 // Each route gets its own COPILOT_HOME; the recorder log is read per route.
 async function route(name, setup, extraArgs = []) {
-  env.COPILOT_HOME = join(ROOT, `home-${name}`);
-  mkdirSync(env.COPILOT_HOME, { recursive: true });
+  env = routeEnv(name);
   rmSync(LOG, { force: true });
   const steps = [];
   for (const args of setup) steps.push({ args: args.join(" "), ...(await run(args)) });

@@ -91,7 +91,7 @@ async function session(paths, variant, label, args, clear = false) {
       cols: COLS,
       rows: ROWS,
       cwd: paths.project,
-      env: { ...copilotEnv(playback.baseUrl, paths.home, hookEnv(variant, paths.log)), TERM: "xterm-256color" },
+      env: copilotEnv(playback.baseUrl, paths.home, { ...hookEnv(variant, paths.log), TERM: "xterm-256color" }),
     },
   );
   child.onData((data) => {
