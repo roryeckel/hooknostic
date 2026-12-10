@@ -208,9 +208,10 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     // The loopback transport cannot fill the real context window
     // deterministically. A separate live validation/capture is required; do
     // not present a skipped loopback case as a runnable manual "force" lane.
+    // Codex needs no fill: a reported usage above model_auto_compact_token_limit
+    // makes it compact (.capture/codex-model-request), so its drive runs.
     inconclusiveByHarness: {
       claude: "loopback playback cannot deterministically fill Claude's context window",
-      codex: "loopback playback cannot deterministically fill Codex's context window",
       copilot:
         "loopback playback cannot deterministically fill Copilot's context window; a manual interactive /compact probe captured preCompact",
       opencode:

@@ -1,0 +1,648 @@
+{
+  "generatedBy": ".capture/codex-stop-notice/evidence.mjs from drive.mjs --surface all (variants notify and invalid)",
+  "redaction": "home-path account segments and path slugs are rewritten to user, by path structure (check-redaction.mjs); nonces are kept",
+  "builds": {
+    "0.148.0": {
+      "notify": {
+        "nonce": "80868133",
+        "exec": {
+          "plain": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [
+              "hook: Stop Completed"
+            ],
+            "noticeShown": false
+          },
+          "json": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [],
+            "noticeShown": false
+          }
+        },
+        "subagent": {
+          "exit": 0,
+          "fired": [
+            "Stop",
+            "SubagentStop"
+          ],
+          "noticeShown": false
+        },
+        "tui": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": [
+            "• Stop (completed) says: HKN-NOTICE-80868133-Stop",
+            "• Stop (completed) says: HKN-NOTICE-80868133-Stop"
+          ]
+        },
+        "tuiSubagent": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop",
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": [
+            "• Stop (completed) says: HKN-NOTICE-80868133-Stop",
+            "• Stop (completed) says: HKN-NOTICE-80868133-Stop"
+          ]
+        }
+      },
+      "invalid": {
+        "nonce": "80868133",
+        "exec": {
+          "plain": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [
+              "hook: Stop Failed"
+            ],
+            "noticeShown": false
+          },
+          "json": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [],
+            "noticeShown": false
+          }
+        },
+        "subagent": {
+          "exit": 0,
+          "fired": [
+            "Stop",
+            "SubagentStop"
+          ],
+          "noticeShown": false
+        },
+        "tui": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": []
+        },
+        "tuiSubagent": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop",
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": []
+        }
+      }
+    },
+    "0.171.0": {
+      "notify": {
+        "nonce": "94f76bc0",
+        "exec": {
+          "plain": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [
+              "hook: Stop Completed"
+            ],
+            "noticeShown": false
+          },
+          "json": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [],
+            "noticeShown": false
+          }
+        },
+        "subagent": {
+          "exit": 0,
+          "fired": [
+            "Stop",
+            "SubagentStop"
+          ],
+          "noticeShown": false
+        },
+        "tui": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": [
+            "↳ Hook · HKN-NOTICE-94f76bc0-Stop",
+            "↳ Hook · HKN-NOTICE-94f76bc0-Stop"
+          ]
+        },
+        "tuiSubagent": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop",
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": [
+            "↳ Hook · HKN-NOTICE-94f76bc0-Stop",
+            "↳ Hook · HKN-NOTICE-94f76bc0-Stop"
+          ]
+        }
+      },
+      "invalid": {
+        "nonce": "94f76bc0",
+        "exec": {
+          "plain": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [
+              "hook: Stop Failed"
+            ],
+            "noticeShown": false
+          },
+          "json": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [],
+            "noticeShown": false
+          }
+        },
+        "subagent": {
+          "exit": 0,
+          "fired": [
+            "Stop",
+            "SubagentStop"
+          ],
+          "noticeShown": false
+        },
+        "tui": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": []
+        },
+        "tuiSubagent": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop",
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": []
+        }
+      }
+    },
+    "0.175.0": {
+      "notify": {
+        "nonce": "b8351816",
+        "exec": {
+          "plain": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [
+              "hook: Stop Completed"
+            ],
+            "noticeShown": false
+          },
+          "json": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [],
+            "noticeShown": false
+          }
+        },
+        "subagent": {
+          "exit": 0,
+          "fired": [
+            "Stop",
+            "SubagentStop"
+          ],
+          "noticeShown": false
+        },
+        "tui": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": [
+            "↳ Hook · HKN-NOTICE-b8351816-Stop",
+            "↳ Hook · HKN-NOTICE-b8351816-Stop"
+          ]
+        },
+        "tuiSubagent": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop",
+                "Stop"
+              ],
+              "noticeOnScreen": [
+                "Stop"
+              ],
+              "noticeInRaw": [
+                "Stop"
+              ],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": [
+            "↳ Hook · HKN-NOTICE-b8351816-Stop",
+            "↳ Hook · HKN-NOTICE-b8351816-Stop"
+          ]
+        }
+      },
+      "invalid": {
+        "nonce": "b8351816",
+        "exec": {
+          "plain": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [
+              "hook: Stop Failed"
+            ],
+            "noticeShown": false
+          },
+          "json": {
+            "exit": 0,
+            "fired": [
+              "Stop"
+            ],
+            "hookStatus": [],
+            "noticeShown": false
+          }
+        },
+        "subagent": {
+          "exit": 0,
+          "fired": [
+            "Stop",
+            "SubagentStop"
+          ],
+          "noticeShown": false
+        },
+        "tui": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": []
+        },
+        "tuiSubagent": {
+          "snapshots": [
+            {
+              "step": "startup",
+              "fired": [],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-first-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            },
+            {
+              "step": "after-second-turn",
+              "fired": [
+                "Stop",
+                "SubagentStop",
+                "Stop"
+              ],
+              "noticeOnScreen": [],
+              "noticeInRaw": [],
+              "noticeInRequests": []
+            }
+          ],
+          "noticeLines": []
+        }
+      }
+    }
+  }
+}

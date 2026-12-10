@@ -32,7 +32,20 @@ const CASES = [
   "subagent-start",
   "subagent-stop",
   "pre-compact",
+  "pre-compact-auto",
+  "post-compact-auto",
   "stop",
+] as const;
+
+/**
+ * Fixtures from the builds of CODEX_MODEL_REQUEST_RANGE (fixtures/codex/0.171):
+ * events the 0.148 reference build does not fire, so they stay out of the
+ * reference fixture directory the contract and the replay drive read.
+ */
+const MODEL_REQUEST_CASES = [
+  "pre-model-request-sampling",
+  "pre-model-request-compaction",
+  "pre-model-request-retry",
 ] as const;
 
 describe("decodeCodex fixtures", () => {
@@ -49,6 +62,26 @@ describe("decodeCodex fixtures", () => {
       expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
     });
   }
+
+  for (const name of MODEL_REQUEST_CASES) {
+    it(`decodes ${name} (0.175.0) to its canonical event`, () => {
+      const input = loadFixture("codex", "0.171", `${name}.input.json`);
+      const canonical = loadFixture<Record<string, unknown>>("codex", "0.171", `${name}.canonical.json`);
+      const decoded = decodeCodex(input, INVOCATION);
+      expect(decoded).toEqual({
+        ...canonical,
+        harness: { ...(canonical["harness"] as object), version: codexHarness.referenceVersion },
+        raw: input,
+      });
+      expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
+    });
+  }
+
+  it("declines PostModelRequest with its reason, rather than mapping a response onto another event", () => {
+    const input = loadFixture("codex", "0.171", "post-model-request.input.json");
+    expect(() => decodeCodex(input, INVOCATION)).toThrow(CodexDecodeError);
+    expect(() => decodeCodex(input, INVOCATION)).toThrow(/PostModelRequest is declined/);
+  });
 
   it("tolerates additive vendor fields and preserves raw", () => {
     const input = loadFixture<Record<string, unknown>>("codex", "0.148", "pre-tool-bash.input.json");

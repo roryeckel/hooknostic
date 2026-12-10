@@ -4,8 +4,9 @@ Question: can a Codex SessionStart hook show the **user** a notice that the
 **model** never sees? This is the Codex half of the evidence for a possible
 portable `session.start.notify` capability. The Claude half is in
 `.capture/claude-output` (§SessionStart output). The Stop-time counterpart on
-Codex is `.capture/codex-output`, where `systemMessage` is accepted and
-discarded.
+Codex is `.capture/codex-stop-notice`: the TUI renders a Stop `systemMessage`
+too, and `codex exec` shows it nowhere (`.capture/codex-output` drove
+`codex exec` only).
 
 This records evidence only. It adds no vocabulary, capability cell or adapter
 behaviour.
@@ -107,8 +108,8 @@ How the notice is drawn in the transcript, above the model's reply:
 - **On the interactive TUI, SessionStart `systemMessage` is a user-only notice,
   for every source Codex fires.** It rendered for startup, compact, clear,
   resume and fork, and no model request carried it, on both builds.
-- **`codex exec` accepts it and discards it**, on both output modes, as Stop
-  does. A headless or `--json` consumer never sees a SessionStart notice.
+- **`codex exec` accepts it and shows it nowhere**, on both output modes, as
+  with Stop. A headless or `--json` consumer never sees a SessionStart notice.
 - **The TUI dispatches SessionStart lazily.** The hook does not run when the TUI
   opens. It runs when the session's first prompt is submitted, so the notice
   appears with the first turn and not on an idle startup screen. Every

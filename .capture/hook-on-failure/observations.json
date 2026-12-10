@@ -1070,5 +1070,369 @@
     "messages": [
       "<hook_prompt hook_run_id=\"stop:0:<scratch>\\project\\.codex\\hooks.json\">Stop hook failed. This hook is configured to block continuation on failure.</hook_prompt>"
     ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-exit1-block",
+    "hooks": {
+      "PreCompact": [
+        "exit1:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-exit1-continue",
+    "hooks": {
+      "PreCompact": [
+        "exit1:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-exit1-unset",
+    "hooks": {
+      "PreCompact": [
+        "exit1:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-ok-block",
+    "hooks": {
+      "PreCompact": [
+        "ok:block"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Completed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-timeout-block",
+    "hooks": {
+      "PreCompact": [
+        "timeout:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-timeout-continue",
+    "hooks": {
+      "PreCompact": [
+        "timeout:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-timeout-unset",
+    "hooks": {
+      "PreCompact": [
+        "timeout:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-exit1-block",
+    "hooks": {
+      "PreCompact": [
+        "exit1:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-exit1-continue",
+    "hooks": {
+      "PreCompact": [
+        "exit1:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-exit1-unset",
+    "hooks": {
+      "PreCompact": [
+        "exit1:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-ok-block",
+    "hooks": {
+      "PreCompact": [
+        "ok:block"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Completed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-timeout-block",
+    "hooks": {
+      "PreCompact": [
+        "timeout:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-timeout-continue",
+    "hooks": {
+      "PreCompact": [
+        "timeout:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-timeout-unset",
+    "hooks": {
+      "PreCompact": [
+        "timeout:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
   }
 ]

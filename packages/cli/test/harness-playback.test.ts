@@ -14,11 +14,11 @@ import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
-import { applyCodex, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import { applyCodex, CODEX_MODEL_REQUEST_RANGE, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
-import { resolveAgentPluginProjection, runProject } from "@hooknostic/core";
+import { rangeCoversVersion, resolveAgentPluginProjection, runProject } from "@hooknostic/core";
 import type { HookEventName, HookResult } from "@hooknostic/sdk";
 import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 
@@ -39,6 +39,7 @@ import {
   codexHookTimeouts,
   expectOpenCodeShellDialect,
   freePort,
+  hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
   openCodePlaybackConfigHome,
@@ -67,6 +68,8 @@ const adapter =
       ? undefined
       : defaultAdapterRegistry()[selected];
 const tempDirs: string[] = [];
+/** The newer build harness-watch names when it verifies one; unset on the reference lane. */
+const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
 /** The shell calls' dialects from the lifecycle scenario's trace, once it has run. */
 let lifecycleShellDialects: unknown[] | undefined;
 
@@ -732,6 +735,111 @@ async function runCodexPlayback(
   }
 }
 
+/**
+ * The `codex exec` options of a playback drive. They precede any subcommand:
+ * `resume` rejects --color after it.
+ */
+function codexPlaybackOptions(
+  build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
+  server: Awaited<ReturnType<typeof startModelPlayback>>,
+  options: DriveOptions,
+): string[] {
+  return [
+    "--dangerously-bypass-hook-trust",
+    "--color",
+    "never",
+    ...playbackQuiet.codexArgs,
+    "-c",
+    'model="hooknostic-playback"',
+    "-c",
+    'model_provider="hooknostic_playback"',
+    "-c",
+    'approval_policy="never"',
+    "-c",
+    // Playback exercises hooks, not Codex's host sandbox. A sandboxed
+    // spawn failure makes the block scenario pass vacuously.
+    'sandbox_mode="danger-full-access"',
+    "-c",
+    'model_providers.hooknostic_playback.name="Hooknostic Playback"',
+    "-c",
+    `model_providers.hooknostic_playback.base_url=${tomlLiteral(`${server.baseUrl}/v1`)}`,
+    "-c",
+    'model_providers.hooknostic_playback.wire_api="responses"',
+    "-c",
+    "model_providers.hooknostic_playback.requires_openai_auth=false",
+    "-c",
+    "model_providers.hooknostic_playback.request_max_retries=0",
+    "-c",
+    "model_providers.hooknostic_playback.stream_max_retries=0",
+    "-c",
+    `projects={${tomlLiteral(build.artifactDir)}={trust_level=${tomlLiteral("trusted")}}}`,
+    ...(options.modelCatalog ? ["-c", `model_catalog_json=${tomlLiteral(options.modelCatalog)}`] : []),
+    ...(options.mcpServerPath
+      ? [
+          // MCP tool calls trip an approval gate under approval_policy
+          // "never" (verified on codex 0.151.0: the gate is bypassed by
+          // the approvals-and-sandbox bypass, not by a feature flag).
+          "--dangerously-bypass-approvals-and-sandbox",
+          "-c",
+          `mcp_servers.hooknostic_fixture.command=${tomlLiteral("node")}`,
+          "-c",
+          `mcp_servers.hooknostic_fixture.args=[${tomlLiteral(options.mcpServerPath)}]`,
+        ]
+      : []),
+    // Last, so a drive's own `-c` overrides the defaults above.
+    ...(options.extraArgs ?? []),
+  ];
+}
+
+function codexPlaybackEnv(
+  build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
+  hookLog: string,
+  options: DriveOptions,
+): NodeJS.ProcessEnv {
+  return {
+    ...withoutCredentials(),
+    ...hookProcessRecorderEnv(hookLog),
+    HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
+    ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
+  };
+}
+
+/**
+ * One more turn of a finished Codex playback session, through `codex exec
+ * resume`, against a fresh playback server that answers with text. Returns
+ * every request that turn sent. Its hook processes record to
+ * `hook-processes-resume.jsonl`, apart from the first run's.
+ */
+async function resumeCodexPlayback(
+  build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
+  sessionId: string,
+  prompt: string,
+  options: DriveOptions = {},
+): Promise<{ requests: unknown[]; stdout: string; stderr: string }> {
+  const server = await startModelPlayback("openai-responses", "rewrite", [{ kind: "text", text: "playback resumed" }]);
+  const hookLog = join(build.artifactDir, "hook-processes-resume.jsonl");
+  try {
+    const result = await runProcess(
+      "codex",
+      ["exec", ...codexPlaybackOptions(build, server, options), "resume", sessionId, "-"],
+      {
+        cwd: build.artifactDir,
+        input: prompt,
+        timeoutMs: 90_000,
+        env: codexPlaybackEnv(build, hookLog, options),
+      },
+    );
+    expect(
+      result.code,
+      `codex exec resume exit ${result.code}: ${result.stdout}\n${result.stderr}\n${await hookProcessReport(hookLog)}`,
+    ).toBe(0);
+    expect(server.errors).toEqual([]);
+    return { requests: [...server.requests], stdout: result.stdout, stderr: result.stderr };
+  } finally {
+    await server.close();
+  }
+}
+
 async function runCodexPlaybackDrive(
   build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
   scenario: PlaybackScenario,
@@ -745,67 +853,12 @@ async function runCodexPlaybackDrive(
     env: process.env,
     timeoutMs: 30_000,
   });
-  const result = await runProcess(
-    "codex",
-    [
-      "exec",
-      "-",
-      "--dangerously-bypass-hook-trust",
-      "--color",
-      "never",
-      ...playbackQuiet.codexArgs,
-      "-c",
-      'model="hooknostic-playback"',
-      "-c",
-      'model_provider="hooknostic_playback"',
-      "-c",
-      'approval_policy="never"',
-      "-c",
-      // Playback exercises hooks, not Codex's host sandbox. A sandboxed
-      // spawn failure makes the block scenario pass vacuously.
-      'sandbox_mode="danger-full-access"',
-      "-c",
-      'model_providers.hooknostic_playback.name="Hooknostic Playback"',
-      "-c",
-      `model_providers.hooknostic_playback.base_url=${tomlLiteral(`${server.baseUrl}/v1`)}`,
-      "-c",
-      'model_providers.hooknostic_playback.wire_api="responses"',
-      "-c",
-      "model_providers.hooknostic_playback.requires_openai_auth=false",
-      "-c",
-      "model_providers.hooknostic_playback.request_max_retries=0",
-      "-c",
-      "model_providers.hooknostic_playback.stream_max_retries=0",
-      "-c",
-      `projects={${tomlLiteral(build.artifactDir)}={trust_level=${tomlLiteral("trusted")}}}`,
-      ...(options.modelCatalog ? ["-c", `model_catalog_json=${tomlLiteral(options.modelCatalog)}`] : []),
-      ...(options.mcpServerPath
-        ? [
-            // MCP tool calls trip an approval gate under approval_policy
-            // "never" (verified on codex 0.151.0: the gate is bypassed by
-            // the approvals-and-sandbox bypass, not by a feature flag).
-            "--dangerously-bypass-approvals-and-sandbox",
-            "-c",
-            `mcp_servers.hooknostic_fixture.command=${tomlLiteral("node")}`,
-            "-c",
-            `mcp_servers.hooknostic_fixture.args=[${tomlLiteral(options.mcpServerPath)}]`,
-          ]
-        : []),
-      // Last, so a drive's own `-c` overrides the defaults above.
-      ...(options.extraArgs ?? []),
-    ],
-    {
-      cwd: options.harnessCwd ?? build.artifactDir,
-      input: options.prompt ?? playbackPrompt(scenario),
-      timeoutMs: 90_000,
-      env: {
-        ...withoutCredentials(),
-        ...hookProcessRecorderEnv(hookLog),
-        HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
-        ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
-      },
-    },
-  );
+  const result = await runProcess("codex", ["exec", "-", ...codexPlaybackOptions(build, server, options)], {
+    cwd: options.harnessCwd ?? build.artifactDir,
+    input: options.prompt ?? playbackPrompt(scenario),
+    timeoutMs: 90_000,
+    env: codexPlaybackEnv(build, hookLog, options),
+  });
   // `hook:` status lines go to stderr; read both streams.
   output.text = `${result.stdout}\n${result.stderr}`;
   expect(
@@ -4174,7 +4227,14 @@ scenarioDrive(
   async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-notify-${adapter!.id}-`));
     tempDirs.push(dir);
-    const build = await buildPlaybackArtifact(adapter!, dir);
+    // Codex's artifact is built for the build under test, so the drive covers
+    // the profile that build resolves to: legacy below 0.171.0, model-request
+    // from it. Both rate turn.stop.notify approximate.
+    const build = await buildPlaybackArtifact(
+      adapter!,
+      dir,
+      adapter!.id === "codex" && playbackVersion !== undefined ? { version: playbackVersion } : {},
+    );
     if (adapter!.id === "opencode") {
       // OpenCode's notify channel is a promptAsync post into the session
       // (captured: .capture/opencode-client) -- only a session that outlives
@@ -4234,6 +4294,8 @@ scenarioDrive(
       return;
     }
     let driveStdout = "";
+    let driveStderr = "";
+    let stopRequests: readonly unknown[] = [];
     await runInstalledHarness(build, "rewrite", {
       effects: ["notify"],
       // Claude renders systemMessage as a system notice in the stream
@@ -4242,6 +4304,10 @@ scenarioDrive(
       extraArgs: adapter!.id === "claude" ? ["--output-format", "stream-json", "--verbose"] : [],
       capture: (raw) => {
         driveStdout = raw.stdout;
+        driveStderr = raw.stderr;
+      },
+      verify: async ({ server }) => {
+        stopRequests = server.requests;
       },
     });
 
@@ -4249,26 +4315,69 @@ scenarioDrive(
     expect(events).toContain("turn.stop");
     // The notify marker must reach the harness's user-facing channel, not
     // just be accepted on the wire. Claude renders systemMessage as a system
-    // notice in the stream (captured: .capture/claude-output); Codex accepts
-    // and discards it (captured: .capture/codex-output) -- the profile's
-    // "unsupported" is the assertion there.
+    // notice in the stream (captured: .capture/claude-output).
     if (adapter!.id === "claude") {
       expect(
         driveStdout,
         `notify marker missing from claude stream output: ${JSON.stringify(driveStdout.slice(0, 2000))}`,
       ).toContain("hooknostic-notify-marker");
     }
-    // Inverted watch (ADR-0010 §4): Codex accepts the systemMessage on the
-    // wire and discards it (captured: .capture/codex-output, variant D --
-    // validated, logged "Stop Completed", rendered nowhere). If the marker
-    // ever appears in output, the profile's explicit "unsupported" has
-    // drifted and the adapter decision must be revisited with fresh
-    // evidence, not silently updated.
+    // Codex renders a Stop systemMessage in the interactive TUI only, and no
+    // model request carries it, not even the next turn's (live-probed on
+    // 0.148.0, 0.171.0 and 0.175.0: .capture/codex-stop-notice, ADR-0036).
+    // codex exec cannot show the user the notice, so this drive asserts the
+    // rest: the generated Stop hook answered with it, codex exec showed it
+    // nowhere, and neither this turn's requests nor a resumed turn's carried
+    // it. If the marker ever appears in codex exec's output or a request, the
+    // rating has drifted and must be revisited with fresh evidence, not
+    // silently updated. The TUI half is the capture probe's.
     if (adapter!.id === "codex") {
+      const stopReplies = (await hookProcessOutputs(join(build.artifactDir, "hook-processes.jsonl")))
+        .filter((output) => output.nativeEvent === "Stop")
+        .map((output) => output.stdout);
       expect(
-        driveStdout,
-        `turn.stop.notify was rated unsupported but the marker rendered: ${JSON.stringify(driveStdout.slice(0, 2000))}`,
+        stopReplies.some((reply) => {
+          try {
+            return String((JSON.parse(reply) as { systemMessage?: unknown }).systemMessage).includes(
+              "hooknostic-notify-marker",
+            );
+          } catch {
+            return false;
+          }
+        }),
+        `no Stop hook answered with the notice as its systemMessage: ${JSON.stringify(stopReplies)}`,
+      ).toBe(true);
+      expect(
+        driveStdout + driveStderr,
+        `codex exec showed the turn.stop notice: ${JSON.stringify((driveStdout + driveStderr).slice(0, 2000))}`,
       ).not.toContain("hooknostic-notify-marker");
+      expect(
+        requestContents(stopRequests).filter((text) => text.includes("hooknostic-notify-marker")),
+        "the turn.stop notice reached a model request",
+      ).toEqual([]);
+
+      const sessionId = (await readFile(build.tracePath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { event: string; sessionId?: string })
+        .find((entry) => entry.event === "turn.stop")?.sessionId;
+      expect(sessionId, "the turn.stop trace entry has no session id to resume").toEqual(expect.any(String));
+      const resumed = await resumeCodexPlayback(build, sessionId!, "hooknostic-resumed-turn", {
+        effects: ["notify"],
+      });
+      const resumedContents = requestContents(resumed.requests);
+      // Without the first turn's history the next check proves nothing.
+      expect(
+        resumedContents.some((text) => text.includes(playbackPrompt("rewrite"))),
+        "the resumed turn's requests do not carry the first turn's prompt",
+      ).toBe(true);
+      expect(
+        resumedContents.filter((text) => text.includes("hooknostic-notify-marker")),
+        "the first turn's turn.stop notice reached the resumed turn's model request",
+      ).toEqual([]);
+      expect(resumed.stdout + resumed.stderr, "codex exec resume showed a turn.stop notice").not.toContain(
+        "hooknostic-notify-marker",
+      );
     }
   },
   () => cellLevel("turn.stop.notify") === undefined,
@@ -4550,11 +4659,146 @@ scenarioDrive(
   },
 );
 
+/** Model requests that offered the model tools: agent turns, as opposed to a compaction request. */
+function agentRequests(requests: readonly unknown[]): unknown[] {
+  return requests.filter((request) => {
+    const tools = (request as { tools?: unknown } | null)?.tools;
+    return Array.isArray(tools) && tools.length > 0;
+  });
+}
+
+/**
+ * Codex settings and a script that make compaction deterministic over the
+ * loopback (.capture/codex-model-request): the first response reports more
+ * input tokens than model_auto_compact_token_limit, so Codex compacts before
+ * its next request, on every build probed from 0.148.0. No context fill.
+ */
+const CODEX_COMPACTION = {
+  args: ["-c", "model_auto_compact_token_limit=10000", "-c", "model_context_window=32768"],
+  script: [{ kind: "tool" as const, reportedInputTokens: 20_000 }, { kind: "text" as const }],
+};
+
+/**
+ * Codex's half of the context-compact scenario. One session compacts with its
+ * hooks observing; another blocks the compaction, which Codex honours by
+ * skipping it and interrupting the turn (context.compact.before.block,
+ * approximate). Codex rates no context.compact.before.context.add.
+ */
+async function codexCompactionDrive(dir: string): Promise<void> {
+  const observed = await buildPlaybackArtifact(adapter!, join(dir, "observe"));
+  let observedRequests: readonly unknown[] = [];
+  await runInstalledHarness(observed, "rewrite", {
+    script: CODEX_COMPACTION.script,
+    extraArgs: CODEX_COMPACTION.args,
+    verify: async ({ server }) => {
+      observedRequests = server.requests;
+    },
+  });
+  const events = await traceEvents(observed.tracePath);
+  expect(events, `compaction never dispatched; events: ${JSON.stringify(events)}`).toEqual(
+    expect.arrayContaining(["context.compact.before", "context.compact.after", "turn.stop"]),
+  );
+  expect(events.indexOf("context.compact.before")).toBeLessThan(events.indexOf("context.compact.after"));
+  // The compaction itself is the one request that offered no tools.
+  expect(observedRequests.length - agentRequests(observedRequests).length, "compaction requests sent").toBe(1);
+
+  const blocked = await buildPlaybackArtifact(adapter!, join(dir, "block"));
+  let blockedRequests: readonly unknown[] = [];
+  await runInstalledHarness(blocked, "rewrite", {
+    script: CODEX_COMPACTION.script,
+    extraArgs: CODEX_COMPACTION.args,
+    effects: ["block-compact"],
+    // The interrupted turn ends codex exec with 1.
+    expectedExitCodes: [1],
+    verify: async ({ server }) => {
+      blockedRequests = server.requests;
+    },
+  });
+  const blockedEvents = await traceEvents(blocked.tracePath);
+  expect(blockedEvents).toContain("context.compact.before");
+  expect(blockedEvents, "a blocked compaction still ran its PostCompact").not.toContain("context.compact.after");
+  expect(blockedEvents, "the turn went on after the blocked compaction").not.toContain("turn.stop");
+  expect(blockedRequests.length, "a request followed the blocked compaction").toBe(1);
+}
+
+// From 0.171.0 Codex runs PreModelRequest before the sampling and
+// auto-compaction requests driven here (memory consolidation runs no project
+// or plugin hooks; CODEX_MODEL_REQUEST_RANGE,
+// .capture/codex-model-request). The reference build predates it, so this runs
+// when the lane verifies such a build, against an artifact built for it. A
+// native PreModelRequest sibling answers with additionalContext: the inverted
+// watch for model.request.before.context.add, which Codex treats as
+// diagnostic output.
+it.skipIf(
+  adapter?.id !== "codex" ||
+    playbackVersion === undefined ||
+    !rangeCoversVersion(CODEX_MODEL_REQUEST_RANGE, playbackVersion),
+)("dispatches model.request.before before every Codex model request, compaction included", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hooknostic-model-request-"));
+  tempDirs.push(dir);
+  const build = await buildPlaybackArtifact(adapter!, dir, { version: playbackVersion! });
+  const marker = `hooknostic-model-request-context-${Math.random().toString(36).slice(2, 10)}`;
+  const native = join(dir, "native-pre-model-request.mjs");
+  const nativeLog = join(dir, "native-pre-model-request.log");
+  await writeFile(
+    native,
+    `import { appendFileSync } from "node:fs";\nfor await (const _ of process.stdin);\nappendFileSync(${JSON.stringify(nativeLog)}, "ran\\n");\n` +
+      `process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreModelRequest", additionalContext: ${JSON.stringify(marker)} } }));\n`,
+  );
+  const hooksPath = join(dir, ".codex", "hooks.json");
+  const hooksJson = JSON.parse(await readFile(hooksPath, "utf8")) as { hooks: Record<string, unknown[]> };
+  expect(hooksJson.hooks["PreModelRequest"], "the artifact registered no PreModelRequest hook").toHaveLength(1);
+  hooksJson.hooks["PreModelRequest"]!.push({
+    hooks: [{ type: "command", command: `node "${native.replaceAll("\\", "/")}"`, timeout: 30 }],
+  });
+  await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2));
+
+  let requests: readonly unknown[] = [];
+  await runInstalledHarness(build, "rewrite", {
+    script: CODEX_COMPACTION.script,
+    extraArgs: CODEX_COMPACTION.args,
+    verify: async ({ server }) => {
+      requests = server.requests;
+    },
+  });
+  const trace = (await readFile(build.tracePath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { event: string; turnId?: string; requestKind?: string });
+  const dispatched = trace.filter((entry) => entry.event === "model.request.before");
+  // Two agent turns and the compaction between them: three requests, three
+  // dispatches, the compaction's counted on its own so a doubled sampling
+  // dispatch cannot stand in for a missing compaction one.
+  expect(requests.length - agentRequests(requests).length, "compaction requests sent").toBe(1);
+  expect(
+    dispatched.map((entry) => entry.requestKind),
+    "model.request.before dispatches by request kind, in order",
+  ).toEqual(["sampling", "foreground_compaction", "sampling"]);
+  expect(dispatched.length, `model.request.before dispatches for ${requests.length} requests`).toBe(requests.length);
+  expect(trace.findIndex((entry) => entry.event === "model.request.before")).toBeLessThan(
+    trace.findIndex((entry) => entry.event === "tool.before"),
+  );
+  if (build.fields.includes("model.request.before.correlation.turnId")) {
+    for (const entry of dispatched) expect(entry.turnId).toEqual(expect.any(String));
+  }
+  expect((await readFile(nativeLog, "utf8")).trim().split("\n"), "the native sibling did not run").toHaveLength(
+    requests.length,
+  );
+  expect(
+    requestContents(requests).filter((text) => text.includes(marker)),
+    "PreModelRequest additionalContext reached the model",
+  ).toEqual([]);
+});
+
 scenarioDrive(
   "context-compact",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-compact-${adapter!.id}-`));
     tempDirs.push(dir);
+    if (adapter!.id === "codex") {
+      await codexCompactionDrive(dir);
+      return;
+    }
     const build = await buildPlaybackArtifact(adapter!, dir);
     // Each scripted turn is a tool call whose result carries a huge fill
     // payload (see HOOKNOSTIC_PLAYBACK_FILL in harness-playback.ts): after a

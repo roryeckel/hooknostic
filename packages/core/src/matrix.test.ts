@@ -49,6 +49,34 @@ describe("resolveCapabilityMatrix", () => {
     expect(result.matrix?.["tool.before.observe"]?.level).toBe("exact");
   });
 
+  it("keeps a profile's stated unsupported entry and its reason across profiles", () => {
+    const why = { level: "unsupported", rationale: "shown to nobody" } as const;
+    const stating = (profile: CapabilityProfile): CapabilityProfile => ({
+      ...profile,
+      matrix: { ...profile.matrix, "turn.stop.notify": why },
+      fields: { "turn.stop.lastMessage": why },
+    });
+    // Stated by one profile, absent from the other, in either order; and
+    // stated by the older profile against a level the newer supports.
+    for (const profiles of [
+      [stating(older), newer],
+      [older, stating(newer)],
+      [stating(older), { ...newer, matrix: { ...newer.matrix, "turn.stop.notify": { level: "exact" } } }],
+    ] as const) {
+      const result = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2");
+      expect(result.diagnostics).toEqual([]);
+      expect(result.matrix?.["turn.stop.notify"]).toEqual(why);
+      expect(result.fields?.["turn.stop.lastMessage"]).toEqual(why);
+      // An id no profile states stays absent.
+      expect(result.matrix?.["tool.before.input.replace"]).toBeUndefined();
+    }
+    // A reason survives a later profile that states the id without one.
+    const bare = { ...newer, matrix: { ...newer.matrix, "turn.stop.notify": { level: "unsupported" as const } } };
+    expect(resolveCapabilityMatrix("fake", [stating(older), bare], ">=1.0 <2").matrix?.["turn.stop.notify"]).toEqual(
+      why,
+    );
+  });
+
   it.each([
     [">=0.9 <1.2", "leading partial overlap"],
     [">=1.8 <2.1", "trailing partial overlap"],
