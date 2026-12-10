@@ -29,6 +29,8 @@ import { readEventRecords } from "../../../.capture/opencode-v2/lifecycle.mjs";
 import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { deleteNames } from "../../../scripts/environment-names.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -1897,8 +1899,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
                       ? effect
                       : "",
           };
-          for (const key of Object.keys(env))
-            if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
+          deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/]);
           // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
           Object.assign(env, playbackQuiet.opencodeV2Env);
           const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";

@@ -20,14 +20,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const { driveEnvironment, prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 // A drive started from inside a Claude Code session inherits that session's
-// CLAUDE*/CLAUDECODE variables, which make the probe a child session.
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+// CLAUDE*/CLAUDECODE variables, which make the probe a child session; on
+// Windows, in any spelling, but for the Git Bash locator.
+deleteClaudeNames(process.env, ["AI_AGENT"]);
 
 const OUT = join(REPO, ".capture/claude-output/captured/session-start");
 const NONCE = randomBytes(4).toString("hex");
