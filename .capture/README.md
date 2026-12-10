@@ -22,6 +22,9 @@ A runner's `--scratch` option names the folder its harness process runs in.
   `<scratch>/project`, and its records go to `<scratch>/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs from the checkout root.
+- `pi/probe-tool-failures.mjs` and `pi/probe-console-close.mjs` run each case
+  in a new subdirectory of their own under it, and leave it there. Without
+  the option, each case runs in a temporary folder that is then removed.
 
 A runner resolves a relative `--scratch` and a relative record folder against
 its own working folder, then passes absolute paths to anything that runs

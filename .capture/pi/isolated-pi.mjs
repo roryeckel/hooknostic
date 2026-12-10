@@ -16,7 +16,7 @@
 // probe-completion is driven by Pi playback against the lane's installed pi
 // and is not covered.
 import { execSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,9 +168,46 @@ export function isolatedPiEnvironment(baseEnv, root, { platform = process.platfo
   };
 }
 
-/** `pi --version` for a {@link scratchPiPrefix} build, run in a disposable home and agent directory. */
-export async function isolatedPiVersion(runProcess, pi, baseEnv) {
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-version-"));
+/**
+ * A runner's `--scratch <dir>` option (.capture/README.md), taken out of
+ * `argv` in any position: `scratch`, resolved against this process's working
+ * directory (undefined without the option), and `rest`, the other arguments
+ * in order.
+ */
+export function scratchOption(argv) {
+  const at = argv.indexOf("--scratch");
+  if (at === -1) return { scratch: undefined, rest: [...argv] };
+  const value = argv[at + 1];
+  if (value === undefined || value === "") throw new Error("--scratch needs a folder");
+  return { scratch: resolve(value), rest: argv.filter((_, index) => index !== at && index !== at + 1) };
+}
+
+/**
+ * The folder one case runs in: a new directory named `<label>-<random>` inside
+ * `scratch`, which is created if missing, so every case is isolated from the
+ * others and from earlier runs. Without `scratch`, a new temporary directory
+ * named by `prefix`, as before the option existed.
+ */
+export function caseRoot(scratch, prefix, label) {
+  if (scratch === undefined) return mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(scratch, { recursive: true });
+  return mkdtempSync(join(scratch, `${label}-`));
+}
+
+/**
+ * Removes a case folder made by {@link caseRoot}. A folder under `--scratch`
+ * is left for inspection: the caller chose where it lives.
+ */
+export function removeCaseRoot(scratch, root, options = {}) {
+  if (scratch === undefined) rmSync(root, { recursive: true, force: true, ...options });
+}
+
+/**
+ * `pi --version` for a {@link scratchPiPrefix} build, run in a disposable home
+ * and agent directory: under `scratch` when given ({@link caseRoot}).
+ */
+export async function isolatedPiVersion(runProcess, pi, baseEnv, scratch) {
+  const root = caseRoot(scratch, "hkn-pi-version-", "version");
   try {
     const result = await runProcess(pi.command, [...pi.args, "--version"], {
       cwd: root,
@@ -180,6 +217,6 @@ export async function isolatedPiVersion(runProcess, pi, baseEnv) {
     if (result.code !== 0) throw new Error(`${pi.args[0]} --version exited ${result.code}: ${result.stderr}`);
     return result.stdout.trim();
   } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 100 });
   }
 }

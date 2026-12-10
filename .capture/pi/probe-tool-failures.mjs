@@ -11,15 +11,17 @@
 // Each session uses a disposable home, agent directory, and project with a
 // repository boundary. Raw results stay in ignored captured-tool-failures/.
 // Run with Node's type stripping, after `pnpm run bundle`:
-//   node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
+//   node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case] [--scratch <dir>]
+// --scratch names the folder pi runs in (.capture/README.md): each case, and
+// the version check, gets its own new subdirectory there, left in place
+// afterwards. Without it, each gets a temporary directory, removed afterwards.
 // HKN_PI_SCRATCH_ROOT and HKN_PI_BINARY must name a build installed with
 // npm install --prefix under that root (isolated-pi.mjs);
 // HKN_PI_EXPECTED_VERSION accepts a build other than the reference one. The
 // version check runs in its own disposable home.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { register } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +29,8 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
-const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("./isolated-pi.mjs");
+const { caseRoot, isolatedPiEnvironment, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary } =
+  await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const pi = scratchPiBinary();
 
@@ -120,9 +123,10 @@ async function startModel(turns) {
   };
 }
 
-const only = process.argv[2];
+const { scratch, rest } = scratchOption(process.argv.slice(2));
+const only = rest[0];
 if (only !== undefined && !(only in CASES)) throw new Error("Unknown case: " + only);
-const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials(), scratch);
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const out = resolve(
@@ -136,7 +140,7 @@ const summary = {};
 
 for (const [label, config] of Object.entries(CASES)) {
   if (only && label !== only) continue;
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-failures-"));
+  const root = caseRoot(scratch, "hkn-pi-failures-", label);
   try {
     const project = join(root, "project");
     const capture = join(root, "captured");
@@ -220,7 +224,7 @@ for (const [label, config] of Object.entries(CASES)) {
     };
     console.log(JSON.stringify({ label, ...summary[label] }));
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeCaseRoot(scratch, root);
   }
 }
 writeFileSync(join(out, "summary.json"), JSON.stringify({ version, platform: process.platform, summary }, null, 2) + "\n");

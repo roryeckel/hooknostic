@@ -386,11 +386,18 @@ Reproduce from the repository root after `pnpm run bundle`, with
 a build other than the reference one, `HKN_PI_EXPECTED_VERSION`:
 
 ```sh
-node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case]
+node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case] [--scratch <dir>]
 ```
 
 Each build's ignored `captured-tool-failures/<version>/<platform>/` holds a
 `summary.json` and, per case, the tee's events and an `observation.json`.
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). The version check and each case then
+run in a new subdirectory of their own there, which the probe leaves in place.
+Without it, each runs in a temporary directory that is removed afterwards.
+The probe gained the option after the runs above, which ran without it, as
+the probe still does when the option is absent. They were not repeated.
 
 ## Console close (1.3.0, 1.6.0, 1.6.1, and 1.8.0, Windows, 2026-12-08)
 
@@ -425,8 +432,15 @@ Reproduce from the repository root after `pnpm run bundle`, with
 it ([scratch installs](#scratch-installs)):
 
 ```powershell
-node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix-1.3.0> <prefix-1.8.0>
+node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix-1.3.0> <prefix-1.8.0> [--scratch <dir>]
 ```
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). Each build then runs in a new
+subdirectory of its own there, which the probe leaves in place. Without it,
+each runs in a temporary directory that is removed afterwards. The probe
+gained the option after the runs above, which ran without it, as the probe
+still does when the option is absent. They were not repeated.
 
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 

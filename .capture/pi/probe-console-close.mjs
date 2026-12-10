@@ -19,14 +19,16 @@
 // installed into with npm install --prefix under that root (the directory
 // holding node_modules/); relative prefixes resolve against the current
 // directory:
-//   node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix>...
+//   node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix>... [--scratch <dir>]
+// --scratch names the folder pi runs in (.capture/README.md): each build gets
+// its own new subdirectory there, left in place afterwards. Without it, each
+// gets a temporary directory, removed afterwards.
 // Writes .capture/pi/captured-console-close/<version>.json (git-ignored) for
 // each conclusive run. A run whose session never started, or whose process
 // had to be killed after the close, writes no result: the probe reports it
 // and exits 1.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -35,7 +37,7 @@ if (process.platform !== "win32") throw new Error("This probe closes a Windows p
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
-const { isolatedPiEnvironment, scratchPiPrefix } = await import("./isolated-pi.mjs");
+const { caseRoot, isolatedPiEnvironment, scratchOption, scratchPiPrefix } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const pty = createRequire(join(repo, "packages/cli/package.json"))("node-pty");
 const out = join(repo, ".capture/pi/captured-console-close");
@@ -65,7 +67,8 @@ const isAlive = (pid) => {
 // Resolved and checked before anything spawns: the child starts in the
 // scratch project, where a relative prefix would name something else, and
 // every build must be a scratch install (isolated-pi.mjs).
-const installs = process.argv.slice(2).map((prefix) => scratchPiPrefix(resolve(prefix)));
+const { scratch, rest } = scratchOption(process.argv.slice(2));
+const installs = rest.map((prefix) => scratchPiPrefix(resolve(prefix)));
 if (installs.length === 0) throw new Error("Name at least one npm --prefix directory holding a pi build.");
 const rejected = [];
 
@@ -74,7 +77,7 @@ for (const pi of installs) {
   const result = join(out, `${version}.json`);
   // A rejected run must not leave an earlier result looking current.
   rmSync(result, { force: true });
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-close-"));
+  const root = caseRoot(scratch, "hkn-pi-close-", version);
   const project = join(root, "project");
   const capture = join(root, "captured");
   let server;
@@ -140,10 +143,13 @@ for (const pi of installs) {
       } catch {}
     }
     await server?.close();
-    try {
-      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-    } catch (error) {
-      console.warn(`Left ${root}: ${error.code}`);
+    // A folder under --scratch is left for inspection.
+    if (scratch === undefined) {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+      } catch (error) {
+        console.warn(`Left ${root}: ${error.code}`);
+      }
     }
   }
 }
