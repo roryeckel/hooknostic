@@ -19,7 +19,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
-import { liveStandInRun, registeredPrefix, registeredStandIn, replacedStandIn } from "./stand-in-run.mjs";
+import { liveStandInRun, registeredStandIn, replacedStandIn, standInEntry } from "./stand-in-run.mjs";
 
 /**
  * A stand-in is a file the live run registered (scripts/stand-in-run.mjs), by
@@ -165,16 +165,33 @@ export function checkHarnessLaunch(
 }
 
 /**
- * The arguments to start `file` (as checkHarnessLaunch returned it) with,
- * for a launch whose own are `args`. Under the test runner, a registered
- * stand-in's prefix goes first (stand-in-run.mjs's registerStandIn): how a
- * native stand-in, a copy of Node, reaches its script. Anything else, a real
- * harness above all, gets `args` itself, unchanged.
+ * What to spawn, now, for `file` (as checkHarnessLaunch returned it) and a
+ * launch whose own arguments are `args`: { command, args }. Call it
+ * immediately before each spawn and spawn exactly what it returns.
+ *
+ * Under the test runner a registered stand-in's identity is read again here
+ * (stand-in-run.mjs, standInEntry): if the file at its path is no longer the
+ * one registered, the launch is refused, never started with or without its
+ * prefix. A registered stand-in starts at its real path, with its prefix
+ * first: how a native stand-in, a copy of Node, reaches its script. Anything
+ * else, a real harness above all, starts as given, with `args` unchanged.
+ *
+ * What remains: between this check and the operating system's exec of the
+ * path there is a gap, the rest of the caller's synchronous code before its
+ * spawn call and the spawn's own path lookup. Small, but a path-based launch
+ * cannot close it.
  */
-export function launchArgs(file, args, { self = process.env, platform = process.platform } = {}) {
-  if (!underTestRunner(self, platform)) return args;
-  const prefix = registeredPrefix(file, self, { platform });
-  return prefix.length > 0 ? [...prefix, ...args] : args;
+export function launchHarness(file, args, { self = process.env, platform = process.platform } = {}) {
+  if (!underTestRunner(self, platform)) return { command: file, args };
+  const entry = standInEntry(file, self, platform);
+  if (entry === undefined) return { command: file, args };
+  if (!entry.same) {
+    throw new Error(
+      `Refusing to start ${file}: it is registered as a stand-in, but it is not the file that was registered ` +
+        "(its file id, size or bytes have changed since it was checked).",
+    );
+  }
+  return { command: entry.real, args: entry.prefix.length > 0 ? [...entry.prefix, ...args] : args };
 }
 
 /**

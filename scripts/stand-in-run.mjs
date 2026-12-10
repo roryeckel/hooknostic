@@ -278,7 +278,7 @@ export function registryLine(file, { prefix = [] } = {}) {
  * identity then (fileIdentity), so that another file later put at that path
  * is not it. `prefix`, arguments every launch of it puts before its own, lets
  * a native executable stand in by itself: a copy of Node with a script as its
- * prefix (harness-launch.mjs's launchArgs). Only a registered stand-in, still
+ * prefix (harness-launch.mjs's launchHarness). Only a registered stand-in, still
  * the file that was registered, has one.
  */
 export function registerStandIn(file, env = process.env, { platform = process.platform, prefix = [] } = {}) {
@@ -313,11 +313,12 @@ export function registeredStandIns(env = process.env, { platform = process.platf
 }
 
 /**
- * `file`'s entry in the live run's registry, by real path (the latest), with
- * whether the file there now is the one registered (same identity), or
- * undefined if the run never registered that path.
+ * `file`'s entry in the live run's registry, by real path (the latest): its
+ * real path, its prefix, and whether the file there now is the one
+ * registered (same identity, read now), or undefined if the run never
+ * registered that path. One read of the file: what a launch decides from.
  */
-function standInEntry(file, env, platform) {
+export function standInEntry(file, env = process.env, platform = process.platform) {
   let real;
   try {
     real = realpathSync.native(file);
@@ -330,16 +331,6 @@ function standInEntry(file, env, platform) {
   const same =
     entry.identity !== undefined && ["dev", "ino", "size", "sha256"].every((key) => entry.identity[key] === now[key]);
   return { real, prefix: entry.prefix, same };
-}
-
-/**
- * The arguments the live run registered to go before a launch's own for
- * `file`: its prefix if `file` is a registered stand-in and still the file
- * that was registered, otherwise none.
- */
-export function registeredPrefix(file, env = process.env, { platform = process.platform } = {}) {
-  const entry = standInEntry(file, env, platform);
-  return entry?.same ? entry.prefix : [];
 }
 
 /**

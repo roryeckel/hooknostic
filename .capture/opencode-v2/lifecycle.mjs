@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { launchHarness } from "../../scripts/harness-launch.mjs";
+
 import { writeOutput } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -20,7 +22,8 @@ export async function driveLifecycle({ executable, root, project, env, model, re
     stderr = "";
   // Started again, with the same state, by a drive that restarts the server (#236).
   const start = () => {
-    server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+    const launch = launchHarness(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]);
+    server = spawn(launch.command, launch.args, {
       cwd: project,
       env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "decline" ? "permission-deny,prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "decline-reply" ? "prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" },
       windowsHide: true,

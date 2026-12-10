@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { assertNoOutwardLinks } from "./outward-links.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { checkHarnessLaunch, launchArgs } = await import("../../scripts/harness-launch.mjs");
+const { checkHarnessLaunch, launchHarness } = await import("../../scripts/harness-launch.mjs");
 const effect = process.argv[2] ?? "observe";
 // An override is a file to start: checked as every harness launch is
 // (scripts/harness-launch.mjs) before anything is written or started.
@@ -400,7 +400,8 @@ if (process.env.HOOKNOSTIC_PLAYBACK === "opencode-v2") {
   // here rather than as a misleading behavior assertion (issue #151).
   const { opencodeV2Harness } = await import("../../packages/adapter-opencode/src/index.ts");
   const expected = `opencode v${process.env.HOOKNOSTIC_PLAYBACK_VERSION ?? opencodeV2Harness.referenceVersion}`;
-  const reported = (await runCaptureProcess("native-version", executable, ["--version"], { cwd: project, env })).stdout.trim();
+  const version = launchHarness(executable, ["--version"]);
+  const reported = (await runCaptureProcess("native-version", version.command, version.args, { cwd: project, env })).stdout.trim();
   if (reported !== expected) throw new Error(`opencode-v2 playback binary mismatch: ${executable} reports "${reported}", expected "${expected}"; set HKN_OPENCODE_BINARY to the intended build`);
 }
 diagnostics.complete("resolve-native-binary");
@@ -438,11 +439,13 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
 }
 assertNoOutwardLinks(root);
 diagnostics.start("native-run", { command: executable, cwd: project });
-// A real harness starts with these arguments as given; a registered test
-// stand-in with its prefix before them (scripts/harness-launch.mjs).
+// Checked again and decided immediately before the spawn: a real harness
+// starts as given; a registered test stand-in, still the file registered,
+// with its prefix (scripts/harness-launch.mjs, launchHarness).
+const launch = launchHarness(executable, ["run", "--standalone", "--auto", "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."]);
 const child = spawn(
-  executable,
-  launchArgs(executable, ["run", "--standalone", "--auto", "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."]),
+  launch.command,
+  launch.args,
   {
     cwd: project,
     env,

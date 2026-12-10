@@ -67,17 +67,19 @@ writeFileSync(
 // launcher script. On Windows a .cmd cannot be spawned without a shell (Node
 // refuses it, EINVAL), so the stand-in is native: a copy of this Node,
 // registered as opencode.exe with an argument prefix, [recorder.mjs], which
-// the launch check hands the drive (launchArgs), so Node runs the recorder.
-let opencode;
-if (process.platform === "win32") {
-  const folder = join(root, "native-stand-ins");
-  mkdirSync(folder);
-  opencode = join(folder, "opencode.exe");
-  copyFileSync(process.execPath, opencode);
-  registerStandIn(opencode, process.env, { prefix: [recorder] });
-} else {
-  opencode = join(writeStandIns(join(root, "stand-ins"), recorder, { names: ["opencode"] }), "opencode");
+// the launch hands the drive (launchHarness), so Node runs the recorder.
+function makeStandIn(name) {
+  if (process.platform === "win32") {
+    const folder = join(root, name);
+    mkdirSync(folder);
+    const file = join(folder, "opencode.exe");
+    copyFileSync(process.execPath, file);
+    registerStandIn(file, process.env, { prefix: [recorder] });
+    return file;
+  }
+  return join(writeStandIns(join(root, name), recorder, { names: ["opencode"] }), "opencode");
 }
+const opencode = makeStandIn("stand-ins");
 
 /**
  * A caller acting during a run, preloaded into the drive's process: it polls
@@ -141,7 +143,12 @@ function callerAtCreation(name) {
 }
 
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
-async function runDrive(name, caseRoot, effect = "observe", { preload, artifacts = join(root, "artifacts") } = {}) {
+async function runDrive(
+  name,
+  caseRoot,
+  effect = "observe",
+  { preload, artifacts = join(root, "artifacts"), binary = opencode } = {},
+) {
   const record = join(root, `${name}.record`);
   const imports = preload ? ["--import", pathToFileURL(preload).href] : [];
   const result = await runProcess(process.execPath, ["--experimental-strip-types", ...imports, drive, effect], {
@@ -152,7 +159,7 @@ async function runDrive(name, caseRoot, effect = "observe", { preload, artifacts
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
       HKN_CAPTURE_ROOT: caseRoot,
       HKN_PLAYBACK_ARTIFACT_DIR: artifacts,
-      HKN_OPENCODE_BINARY: opencode,
+      HKN_OPENCODE_BINARY: binary,
       HKN_LAUNCH_RECORD: record,
     },
   });
@@ -522,5 +529,47 @@ describe("OpenCode v2's drive and its case root", () => {
       /Refusing to accept this run's records: data is no longer the folder this run created/,
     );
     expect(readFileSync(join(caseRoot, "data", "caller.txt"), "utf8")).toBe("the caller's\n");
+  }, 400_000);
+
+  // The launch check runs when the drive starts; the start comes later. The
+  // stand-in's identity is checked again immediately before each spawn, and a
+  // file that changed since is refused, never started (with or without its
+  // prefix). The seam: a preload that wraps fs.writeSync and, when the drive
+  // records the native run as started (after the launch check, before the
+  // spawn), replaces the stand-in with another runnable program.
+  it("refuses a stand-in replaced after the launch check and before the spawn, and starts nothing", async () => {
+    const binary = makeStandIn("replaced-stand-in");
+    const replacement =
+      process.platform === "win32"
+        ? `fs.copyFileSync(process.execPath, ${JSON.stringify(binary)});`
+        : `fs.writeFileSync(${JSON.stringify(binary)}, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });`;
+    const caller = join(root, "caller-replaces-stand-in.mjs");
+    writeFileSync(
+      caller,
+      [
+        'import fs from "node:fs";',
+        'import { syncBuiltinESMExports } from "node:module";',
+        "const write = fs.writeSync;",
+        "let acted = false;",
+        "fs.writeSync = function (fd, buffer, ...rest) {",
+        '  if (!acted && String(buffer).includes(\'"phase":"native-run","status":"started"\')) {',
+        "    acted = true;",
+        `    fs.rmSync(${JSON.stringify(binary)});`,
+        `    ${replacement}`,
+        "  }",
+        "  return write.call(this, fd, buffer, ...rest);",
+        "};",
+        "syncBuiltinESMExports();",
+        "",
+      ].join("\n"),
+    );
+    const caseRoot = join(root, "case-replaced-stand-in");
+    const result = await runDrive("replaced-stand-in", caseRoot, "observe", { preload: caller, binary });
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toMatch(/it is registered as a stand-in, but it is not the file that was registered/);
+    const phases = readFileSync(join(caseRoot, "phases.jsonl"), "utf8");
+    expect(phases).toContain('"phase":"native-run","status":"started"');
+    expect(phases, "the replacement ran").not.toContain('"phase":"native-run","status":"completed"');
+    expect(result.started, "the recorder ran").toBe(false);
   }, 400_000);
 });

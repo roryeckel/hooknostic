@@ -20,9 +20,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { checkHarnessLaunch, launchArgs, resolveExecutable } from "./harness-launch.mjs";
+import { checkHarnessLaunch, launchHarness, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
-import { processStartTime, registerStandIn, registryLine, startStandInRun } from "./stand-in-run.mjs";
+import { processStartTime, registerStandIn, registryLine, standInTemp, startStandInRun } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-registry-")));
@@ -352,11 +352,17 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     // A real harness: a path the run never registered, outside its folder.
     const real = mentioningLauncher(join(root, "installed"), "opencode");
     const args = ["run", "--format", "json"];
-    expect(launchArgs(withPrefix, args, { self })).toEqual(["recorder.mjs", ...args]);
-    expect(launchArgs(without, args, { self })).toBe(args);
-    expect(launchArgs(real, args, { self })).toBe(args);
+    expect(launchHarness(withPrefix, args, { self })).toEqual({
+      command: realpathSync.native(withPrefix),
+      args: ["recorder.mjs", ...args],
+    });
+    expect(launchHarness(without, args, { self }).args).toBe(args);
+    // A real harness: as given, the same arguments.
+    const realLaunch = launchHarness(real, args, { self });
+    expect(realLaunch.command).toBe(real);
+    expect(realLaunch.args).toBe(args);
     // Outside the test runner no registry is read: every launch is as given.
-    expect(launchArgs(withPrefix, args, { self: { HKN_STAND_IN_RUN: run } })).toBe(args);
+    expect(launchHarness(withPrefix, args, { self: { HKN_STAND_IN_RUN: run } })).toEqual({ command: withPrefix, args });
   });
 
   it("refuses a registered stand-in that another executable replaced at the same path, and hands it no prefix", () => {
@@ -376,7 +382,20 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(() => checkHarnessLaunch("opencode", file, { cwd: root, self })).toThrow(
       /registered as a stand-in, but it is not the file that was registered/,
     );
-    const args = ["run"];
-    expect(launchArgs(file, args, { self })).toBe(args);
+    // And at the spawn: refused, never started without its prefix.
+    expect(() => launchHarness(file, ["run"], { self })).toThrow(/not the file that was registered/);
+  });
+
+  it("refuses to copy a registered stand-in whose file changed since, for a case that asks for a real harness", () => {
+    // In this process's live run, which withRealHarness reads.
+    const folder = standInTemp("changed-before-copy-");
+    const file = join(folder, cmd("codex"));
+    writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    registerStandIn(file);
+    writeFileSync(file, process.platform === "win32" ? "@echo changed\r\n" : "#!/bin/sh\necho changed\n", {
+      mode: 0o755,
+    });
+    expect(() => withRealHarness("claude", { PATH: folder })).toThrow(/not the file that was registered/);
+    expect(existsSync(`${folder}-without-claude`) ? readdirSync(`${folder}-without-claude`) : []).toEqual([]);
   });
 });

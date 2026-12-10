@@ -300,7 +300,7 @@ path. The check accepts only a resolved file whose real location
 process lives, and only while the file there is still the one registered: its
 device and inode, size and SHA-256 are recorded at registration and compared at
 every launch, so another executable later put at that path is refused, and
-never handed the stand-in's argument prefix (`launchArgs`). The launch starts
+never handed the stand-in's argument prefix. The identity is read again immediately before each spawn (`launchHarness`), which refuses a file changed since the check rather than starting it. The launch starts
 that real path. A link, or a folder
 reached through a junction, that leads to an installed harness is not
 registered. A child without a live run, and a leftover run from a crashed

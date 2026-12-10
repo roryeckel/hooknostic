@@ -8,7 +8,13 @@ import { basename, join } from "node:path";
 
 import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command-lookup.js";
 import { grantRealHarness } from "./harness-launch.mjs";
-import { registeredFolders, registeredStandIn, registeredStandIns, registerStandIn } from "./stand-in-run.mjs";
+import {
+  registeredFolders,
+  registeredStandIn,
+  registeredStandIns,
+  registerStandIn,
+  standInEntry,
+} from "./stand-in-run.mjs";
 
 /**
  * Every harness binary scripts/drive-capture-session.mjs can start, its own
@@ -162,8 +168,18 @@ export function withRealHarness(harness, env = process.env, { platform = process
     )) {
       const name = basename(file);
       if (name === harness || name.toLowerCase().startsWith(`${harness.toLowerCase()}.`)) continue;
-      copyFileSync(file, join(without, name));
-      registerStandIn(join(without, name));
+      // Only a stand-in still the file that was registered is copied; the copy
+      // is registered with its own identity, taken from the copy, and the
+      // source's prefix.
+      const entry = standInEntry(file);
+      if (!entry?.same) {
+        throw new Error(
+          `Refusing to copy ${file} for a case that asks for the real ${harness}: it is registered as a stand-in, ` +
+            "but it is not the file that was registered.",
+        );
+      }
+      copyFileSync(entry.real, join(without, name));
+      registerStandIn(join(without, name), process.env, { prefix: entry.prefix });
     }
     return without;
   });

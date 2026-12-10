@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { launchHarness } from "../../scripts/harness-launch.mjs";
+
 import { writeOutput } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -11,7 +13,8 @@ export async function driveNested({ executable, root, project, env, build }) {
   const nested = join(project, ".claude", "worktrees", "nested");
   await build(project, "outer");
   await build(nested, "nested");
-  const server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+  const launch = launchHarness(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]);
+  const server = spawn(launch.command, launch.args, {
     cwd: nested, env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local" }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
   });
   let output = "";
