@@ -147,7 +147,7 @@ async function runDrive(
   name,
   caseRoot,
   effect = "observe",
-  { preload, artifacts = join(root, "artifacts"), binary = opencode } = {},
+  { preload, artifacts = join(root, "artifacts"), binary = opencode, extra = {} } = {},
 ) {
   const record = join(root, `${name}.record`);
   const imports = preload ? ["--import", pathToFileURL(preload).href] : [];
@@ -161,6 +161,7 @@ async function runDrive(
       HKN_PLAYBACK_ARTIFACT_DIR: artifacts,
       HKN_OPENCODE_BINARY: binary,
       HKN_LAUNCH_RECORD: record,
+      ...extra,
     },
   });
   return { ...result, output: result.stdout + result.stderr, started: existsSync(record) };
@@ -541,13 +542,19 @@ describe("OpenCode v2's drive and its case root", () => {
   // prefix). The seam: a preload that wraps fs.writeSync and, when the drive
   // records the native run as started (after the launch check, before the
   // spawn), replaces the stand-in with another runnable program.
-  it("refuses a stand-in replaced after the launch check and before the spawn, and starts nothing", async () => {
-    const binary = makeStandIn("replaced-stand-in");
+  /**
+   * A preload that replaces `binary` with another runnable program when the
+   * drive records `phase` as started: after the launch check, and after
+   * whatever the drive does before it records a phase (for a captured phase,
+   * the case-root walk); before the spawn. The original is renamed aside, not
+   * removed, so the replacement must have another file id.
+   */
+  function callerReplacesAt(binary, phase) {
     const replacement =
       process.platform === "win32"
         ? `fs.copyFileSync(process.execPath, ${JSON.stringify(binary)});`
         : `fs.writeFileSync(${JSON.stringify(binary)}, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });`;
-    const caller = join(root, "caller-replaces-stand-in.mjs");
+    const caller = join(root, `caller-replaces-at-${phase}.mjs`);
     writeFileSync(
       caller,
       [
@@ -556,9 +563,8 @@ describe("OpenCode v2's drive and its case root", () => {
         "const write = fs.writeSync;",
         "let acted = false;",
         "fs.writeSync = function (fd, buffer, ...rest) {",
-        '  if (!acted && String(buffer).includes(\'"phase":"native-run","status":"started"\')) {',
+        `  if (!acted && String(buffer).includes('"phase":"${phase}","status":"started"')) {`,
         "    acted = true;",
-        // Renamed aside, not removed, so the replacement must have another file id.
         `    fs.renameSync(${JSON.stringify(binary)}, ${JSON.stringify(`${binary}.aside`)});`,
         `    ${replacement}`,
         "  }",
@@ -568,13 +574,32 @@ describe("OpenCode v2's drive and its case root", () => {
         "",
       ].join("\n"),
     );
-    const caseRoot = join(root, "case-replaced-stand-in");
-    const result = await runDrive("replaced-stand-in", caseRoot, "observe", { preload: caller, binary });
-    expect(result.code, result.output).not.toBe(0);
-    expect(result.output).toMatch(/it was approved as a stand-in, but it is no longer the file that was approved/);
-    const phases = readFileSync(join(caseRoot, "phases.jsonl"), "utf8");
-    expect(phases).toContain('"phase":"native-run","status":"started"');
-    expect(phases, "the replacement ran").not.toContain('"phase":"native-run","status":"completed"');
-    expect(result.started, "the recorder ran").toBe(false);
-  }, 400_000);
+    return caller;
+  }
+
+  it.for([
+    // The native run.
+    ["native-run", {}],
+    // The version check, which runs under HOOKNOSTIC_PLAYBACK=opencode-v2:
+    // decided inside its captured phase, after the walk and the phase record.
+    ["native-version", { HOOKNOSTIC_PLAYBACK: "opencode-v2" }],
+  ])(
+    "refuses a stand-in replaced after the launch check and before the %s spawn, and starts nothing",
+    async ([phase, extra]) => {
+      const binary = makeStandIn(`replaced-at-${phase}`);
+      const caseRoot = join(root, `case-replaced-at-${phase}`);
+      const result = await runDrive(`replaced-at-${phase}`, caseRoot, "observe", {
+        preload: callerReplacesAt(binary, phase),
+        binary,
+        extra,
+      });
+      expect(result.code, result.output).not.toBe(0);
+      expect(result.output).toMatch(/it was approved as a stand-in, but it is no longer the file that was approved/);
+      const phases = readFileSync(join(caseRoot, "phases.jsonl"), "utf8");
+      expect(phases).toContain(`"phase":"${phase}","status":"started"`);
+      expect(phases, "the replacement ran").not.toContain(`"phase":"${phase}","status":"completed"`);
+      expect(result.started, "the recorder ran").toBe(false);
+    },
+    400_000,
+  );
 });

@@ -42,12 +42,15 @@ process.on("uncaughtExceptionMonitor", error => diagnostics.fail(error));
 const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExecutable, openCodeV2PlaybackEnv } = await diagnostics.run(
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
 );
-async function runCaptureProcess(phase, command, args, options) {
+async function runCaptureProcess(phase, command, args, options, { harness = false } = {}) {
   // Its output log is one the fresh-root check knows (run-files.mjs).
   if (!OUTPUT_PHASES.includes(phase)) throw new Error(`${phase} is not one of run-files.mjs's OUTPUT_PHASES`);
   assertNoOutwardLinks(root);
   return diagnostics.run(phase, async () => {
-    const result = await runProcess(command, args, {
+    // A harness launch is decided here, after the walk above and the phase
+    // record, immediately before the spawn (scripts/harness-launch.mjs).
+    const launch = harness ? launchHarness(command, args) : { command, args };
+    const result = await runProcess(launch.command, launch.args, {
       ...options,
       onOutput: (stream, chunk) => diagnostics.output(phase, stream, chunk),
     });
@@ -400,8 +403,7 @@ if (process.env.HOOKNOSTIC_PLAYBACK === "opencode-v2") {
   // here rather than as a misleading behavior assertion (issue #151).
   const { opencodeV2Harness } = await import("../../packages/adapter-opencode/src/index.ts");
   const expected = `opencode v${process.env.HOOKNOSTIC_PLAYBACK_VERSION ?? opencodeV2Harness.referenceVersion}`;
-  const version = launchHarness(executable, ["--version"]);
-  const reported = (await runCaptureProcess("native-version", version.command, version.args, { cwd: project, env })).stdout.trim();
+  const reported = (await runCaptureProcess("native-version", executable, ["--version"], { cwd: project, env }, { harness: true })).stdout.trim();
   if (reported !== expected) throw new Error(`opencode-v2 playback binary mismatch: ${executable} reports "${reported}", expected "${expected}"; set HKN_OPENCODE_BINARY to the intended build`);
 }
 diagnostics.complete("resolve-native-binary");
