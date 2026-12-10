@@ -63,6 +63,30 @@ export const CLAUDE_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
   "model.request.before": undefined,
 };
 
+/**
+ * Native events that get `onFailure: "block"` when `runtime.onHookError` is
+ * `"block"`: Claude Code then treats a hook process that cannot start, exits
+ * with a code other than 0 or 2, times out, or prints invalid JSON as the
+ * event's block, which is what the dispatcher does for a failing handler. They
+ * are exactly the events whose `<event>.block` capability this target rates
+ * (a test holds the two together). Live-probed on 2.1.295 and 2.1.337
+ * (.capture/hook-on-failure): PreToolUse blocks the call, UserPromptSubmit the
+ * prompt, PreCompact the compaction, and PermissionRequest denies.
+ *
+ * Not elsewhere: Stop and SubagentStop ignore the field, SessionStart cannot
+ * block, and on PostToolUse a failure only reports a result the tool already
+ * produced. It is emitted whatever the target range: 2.1.238 and 2.1.294
+ * ignore the key and still run the entry, with the rest of the file applied
+ * (plugin hooks.json and project settings). 2.1.139 through 2.1.237 was not
+ * tried (ADR-0039).
+ */
+export const CLAUDE_ON_FAILURE_BLOCK_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "UserPromptSubmit",
+  "PermissionRequest",
+  "PreCompact",
+]);
+
 const RUNTIME_PATH = "runtime/hooknostic.mjs";
 
 /** Where the hook runtime lands; the same on both deliveries. */
@@ -210,6 +234,9 @@ export function generateClaudeArtifacts(
                       : `\${CLAUDE_PROJECT_DIR}/${RUNTIME_PATH}`,
                   ],
                   timeout: claudeNativeTimeout(nativeEvent, reaching, options.runtime),
+                  ...(options.runtime.onHookError === "block" && CLAUDE_ON_FAILURE_BLOCK_EVENTS.has(nativeEvent)
+                    ? { onFailure: "block" }
+                    : {}),
                 },
               ],
             },

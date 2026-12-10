@@ -242,6 +242,78 @@ describe("dispatch composition (ADR-0003)", () => {
     expect(contextAdditions(result)).toEqual(["alpha", "beta"]);
   });
 
+  /** True when `text` holds a UTF-16 surrogate that is not half of a pair. */
+  const hasLoneSurrogate = (text: string) =>
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+
+  it("never splits a surrogate pair when the context budget cuts inside one", async () => {
+    // A lone surrogate makes a JSON reply that serde_json (Codex) rejects, so
+    // the whole reply was dropped (.capture/codex-reply-acceptance). The
+    // reviewer's case: 15,999 ASCII characters and an emoji at the default cap.
+    const result = await dispatch(
+      [
+        hook("tool.before", {
+          id: "c",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("a".repeat(15_999) + "👋 and more");
+          },
+        }),
+      ],
+      toolBefore({}),
+      { ...OPTIONS, policy: { contextCharLimit: 16_000 } },
+    );
+    const [context] = contextAdditions(result);
+    expect(hasLoneSurrogate(context!)).toBe(false);
+    expect(context).toBe("a".repeat(15_999));
+    expect(result.errors).toContainEqual(expect.objectContaining({ hookId: "c", code: "HN103" }));
+  });
+
+  it("drops, with HN103, a context or notification whose first character does not fit", async () => {
+    const result = await dispatch(
+      [
+        hook("tool.before", {
+          id: "first",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("abcd");
+          },
+        }),
+        hook("tool.before", {
+          id: "emoji",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("👋");
+          },
+        }),
+      ],
+      toolBefore({}),
+      { ...OPTIONS, policy: { contextCharLimit: 5 } },
+    );
+    expect(contextAdditions(result)).toEqual(["abcd"]);
+    expect(result.errors).toContainEqual(
+      expect.objectContaining({ hookId: "emoji", code: "HN103", message: expect.stringContaining("dropped") }),
+    );
+
+    const notified = await dispatch(
+      [
+        hook("turn.stop", {
+          id: "n",
+          capabilities: { "turn.stop.notify": "required" },
+          async run() {
+            return notify("👋 hello");
+          },
+        }),
+      ],
+      turnStop(),
+      { ...OPTIONS, policy: { notifyCharLimit: 1 } },
+    );
+    expect(notified.effects.filter((entry) => entry.effect.kind === "notify")).toEqual([]);
+    expect(notified.errors).toContainEqual(
+      expect.objectContaining({ hookId: "n", code: "HN103", message: expect.stringContaining("dropped") }),
+    );
+  });
+
   it("accumulates notifications without terminating the dispatch", async () => {
     const ran: string[] = [];
     const result = await dispatch(
