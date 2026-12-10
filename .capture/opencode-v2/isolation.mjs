@@ -13,7 +13,8 @@
 //
 // Plain JavaScript with no side effects on import, so a test can load it
 // without starting OpenCode.
-import { join } from "node:path";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 
 import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
 import {
@@ -96,6 +97,39 @@ export function openCodeCase(root, project) {
   for (const folder of [project, ...new Set(Object.values(folders))]) makeFolderInside(folder, root);
   writeFileInside(gitConfig, "", root, { flag: "a" });
   return { ...folders, GIT_CONFIG_GLOBAL: gitConfig, ...REQUIRED_VALUES };
+}
+
+/**
+ * Throws if anything under `root` is a link (a symbolic link or, on Windows, a
+ * junction) whose real location is outside `root`, or one that does not
+ * resolve. A case root can hold what an earlier run, or anyone, left there:
+ * `project/.opencode/plugins` or `captured` planted as a junction would take
+ * the drive's writes, or the tee's, elsewhere. The drive calls this before it
+ * writes into the root and again before every child starts. Links are not
+ * followed; every real folder is.
+ *
+ * @param {string} root
+ */
+export function assertNoOutwardLinks(root) {
+  const base = canonicalPath(root);
+  const visit = (folder) => {
+    for (const name of readdirSync(folder)) {
+      const path = join(folder, name);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) {
+        let target;
+        try {
+          target = realpathSync.native(path);
+        } catch {
+          throw new Error(`${path} is a link that does not resolve; the case root must hold none`);
+        }
+        const rest = relative(base, target);
+        if (rest === "" || rest.startsWith("..") || isAbsolute(rest))
+          throw new Error(`${path} is a link to ${target}, outside the case root ${root}`);
+      } else if (stat.isDirectory()) visit(path);
+    }
+  };
+  visit(base);
 }
 
 /** Whether `path` is `folder` or inside it, by real location. */

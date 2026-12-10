@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { deleteNames } from "../../scripts/environment-names.mjs";
 import { canonicalPath, makeFolderInside } from "../codex-model-request/runner.mjs";
-import { checkLaunch, isIsolatedMode, openCodeCase, openCodeEnvironment } from "./isolation.mjs";
+import { assertNoOutwardLinks, checkLaunch, isIsolatedMode, openCodeCase, openCodeEnvironment } from "./isolation.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
@@ -22,6 +22,10 @@ const isolated = isIsolatedMode(effect);
 if (isolated) canonicalPath(root);
 await mkdir(root, { recursive: true });
 const project = join(root, "project");
+// A reused root may hold links an earlier run or anyone left, such as
+// project/.opencode/plugins or captured planted to lead elsewhere: refused before
+// anything is written, and again before each child starts (launch, below).
+if (isolated) assertNoOutwardLinks(root);
 const caseFolders = isolated ? openCodeCase(root, project) : undefined;
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
@@ -335,7 +339,9 @@ const env = isolated ? openCodeEnvironment(process.env, caseValues) : {
  * The other modes start children as they always have.
  */
 const launch = (cwd, childEnv, added = {}) => {
-  if (isolated) checkLaunch({ cwd, env: childEnv, root, values: caseValues, added });
+  if (!isolated) return;
+  assertNoOutwardLinks(root);
+  checkLaunch({ cwd, env: childEnv, root, values: caseValues, added });
 };
 if (registry) {
   await writeFile(join(root, ".npmrc"), `registry=${registry.baseUrl}/\n`);

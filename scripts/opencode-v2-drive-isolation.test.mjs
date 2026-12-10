@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
 
@@ -22,6 +22,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { canonicalPath } from "../.capture/codex-model-request/runner.mjs";
 import {
+  assertNoOutwardLinks,
   checkLaunch,
   OPENCODE_ISOLATED_NAMES,
   openCodeCase,
@@ -167,8 +168,8 @@ describe.each(["win32", "linux"])("checkLaunch, by %s's rules", (platform) => {
 });
 
 /** Runs the drive in `mode` with Node standing in for OpenCode; returns what each child recorded. */
-async function driveWithStandIn(mode) {
-  const root = join(scratch, `case-${mode}`);
+async function driveWithStandIn(mode, { name = mode, plant } = {}) {
+  const root = join(scratch, `case-${name}`);
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
   // `node serve ...` and `node run ...` load these from the working folder.
@@ -177,7 +178,8 @@ async function driveWithStandIn(mode) {
     "fs.appendFileSync(process.argv[1] + '.jsonl', JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }) + '\\n');",
     "console.log('http://127.0.0.1:9');",
   ].join("\n");
-  for (const name of ["serve", "run"]) writeFileSync(join(project, name), standIn);
+  for (const file of ["serve", "run"]) writeFileSync(join(project, file), standIn);
+  plant?.(root);
   const hostEnv = {
     ...process.env,
     ...hostile(process.platform).names,
@@ -185,7 +187,7 @@ async function driveWithStandIn(mode) {
     HKN_CAPTURE_ROOT: root,
   };
   for (const name of Object.keys(hostEnv)) if (/^HOOKNOSTIC_PLAYBACK$/i.test(name)) delete hostEnv[name];
-  await new Promise((resolve, reject) => {
+  const code = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--experimental-strip-types", drive, mode], {
       cwd: scratch,
       env: hostEnv,
@@ -193,16 +195,16 @@ async function driveWithStandIn(mode) {
     });
     const timer = setTimeout(() => child.kill(), 90_000);
     child.on("error", reject);
-    child.on("exit", () => {
+    child.on("exit", (exitCode) => {
       clearTimeout(timer);
-      resolve();
+      resolve(exitCode);
     });
   });
   const records = ["serve", "run"]
     .map((name) => join(project, `${name}.jsonl`))
     .filter((path) => existsSync(path))
     .flatMap((path) => readFileSync(path, "utf8").trim().split("\n").map(JSON.parse));
-  return { root, project, records };
+  return { root, project, records, code };
 }
 
 describe("drive.mjs, the modes added for plugin routes", () => {
@@ -223,6 +225,42 @@ describe("drive.mjs, the modes added for plugin routes", () => {
         expect(env.NODE_V8_COVERAGE).toBe("");
         expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
       }
+    },
+    120_000,
+  );
+});
+
+describe("assertNoOutwardLinks", () => {
+  it("accepts a link that stays inside the case and refuses one that leaves it, however deep", () => {
+    const root = join(scratch, "links");
+    mkdirSync(join(root, "project", "deep"), { recursive: true });
+    symlinkSync(join(root, "project"), join(root, "inward"), "junction");
+    expect(() => assertNoOutwardLinks(root)).not.toThrow();
+    symlinkSync(tmpdir(), join(root, "project", "deep", "out"), "junction");
+    expect(() => assertNoOutwardLinks(root)).toThrow(/outside the case root/);
+  });
+});
+
+describe("drive.mjs, a reused case root", () => {
+  it.each([
+    ["project/.opencode/plugins", ["project", ".opencode", "plugins"]],
+    ["captured", ["captured"]],
+  ])(
+    "refuses a link at %s that leads outside, before writing or launching",
+    async (label, segments) => {
+      const outside = join(scratch, `outside-${segments.join("-")}`);
+      mkdirSync(outside, { recursive: true });
+      const { records, code } = await driveWithStandIn("route-assert", {
+        name: `planted-${segments.join("-")}`,
+        plant: (root) => {
+          const at = join(root, ...segments);
+          mkdirSync(dirname(at), { recursive: true });
+          symlinkSync(outside, at, "junction");
+        },
+      });
+      expect(readdirSync(outside), `nothing was written through ${label}`).toEqual([]);
+      expect(records, "OpenCode was not started").toEqual([]);
+      expect(code, "the drive refused").not.toBe(0);
     },
     120_000,
   );
