@@ -11,16 +11,14 @@ import {
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The allowlist below passes the account's homes; every harness call gets its own.
-import { withOwnHome } from "../../scripts/own-home.mjs";
+// The allowlist below passes the account's homes; every harness call gets a
+// launch of its own over it (scripts/isolated-launch.mjs).
+import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
-register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { openCodePlaybackHomes, withoutOpenCodeHostConfig } = await import("../../packages/cli/test/harness-playback.ts");
 
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 // `--out <dir>`: where the observations go. Without it they replace the
@@ -105,8 +103,26 @@ function checked(command, args, options = {}) {
   return result;
 }
 
-function version(command, env = captureEnvironment()) {
-  return checked(command, ["--version"], { env }).stdout.trim();
+/**
+ * A harness call's launch in `<scratch>/<label>`, over the allowlisted
+ * environment: its own home, application data, temp, git and XDG folders,
+ * `own` state folders, `set` values and `extra` settings, checked with its
+ * working folder (`cwd`, by default the case's `work` folder) before it
+ * starts.
+ */
+function launchIn(scratch, label, { own = {}, set = {}, extra = {}, cwd } = {}) {
+  const caseRoot = join(scratch, label);
+  const launch = caseLaunch({ scratch, caseRoot, own, set });
+  const work = cwd ?? join(caseRoot, "work");
+  mkdirSync(work, { recursive: true });
+  const { env, expected } = caseEnvironment(launch, extra, captureEnvironment());
+  assertCaseLaunch(launch, work, env, expected);
+  return { env, cwd: work, values: launch.values };
+}
+
+/** `<command> --version` in a launch of its own. */
+function version(command, launch) {
+  return checked(command, ["--version"], { cwd: launch.cwd, env: launch.env }).stdout.trim();
 }
 
 function buildVariants() {
@@ -143,11 +159,19 @@ function summarize(harness, harnessVersion, variant, observed) {
 }
 
 function captureClaude(results, scratch) {
-  const harnessVersion = version("claude", withOwnHome(captureEnvironment(), join(scratch, "claude-version-home")));
+  const harnessVersion = version("claude", launchIn(scratch, "claude-version", { own: { CLAUDE_CONFIG_DIR: "config" } }));
   for (const variant of variants) {
     const plugin = join(probeRoot, "dist", variant, "claude");
-    const configDir = join(scratch, `claude-${variant}`);
-    mkdirSync(configDir, { recursive: true });
+    const launch = launchIn(scratch, `claude-${variant}`, {
+      own: { CLAUDE_CONFIG_DIR: "config" },
+      extra: {
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        DISABLE_AUTOUPDATER: "1",
+        DISABLE_TELEMETRY: "1",
+        SYNTHETIC_MARKER: marker,
+      },
+    });
+    const configDir = launch.values.CLAUDE_CONFIG_DIR;
     writeFileSync(
       join(configDir, ".claude.json"),
       JSON.stringify({
@@ -156,16 +180,7 @@ function captureClaude(results, scratch) {
       }),
     );
     const observed = runRecorded(() => {
-      checked("claude", ["--plugin-dir", plugin, "mcp", "list"], {
-        env: {
-          ...withOwnHome(captureEnvironment(), join(scratch, `claude-${variant}-home`)),
-          CLAUDE_CONFIG_DIR: configDir,
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-          DISABLE_AUTOUPDATER: "1",
-          DISABLE_TELEMETRY: "1",
-          SYNTHETIC_MARKER: marker,
-        },
-      });
+      checked("claude", ["--plugin-dir", plugin, "mcp", "list"], { cwd: launch.cwd, env: launch.env });
     });
     results.push(summarize("claude", harnessVersion, variant, observed));
   }
@@ -174,35 +189,27 @@ function captureClaude(results, scratch) {
 function captureOpenCode(results, scratch) {
   // In homes of its own: `--version` alone makes OpenCode's folders in whatever
   // homes it is given.
-  const versionHome = join(scratch, "opencode-version");
-  const harnessVersion = version("opencode", {
-    ...withOwnHome(withoutOpenCodeHostConfig(captureEnvironment()), join(versionHome, "home")),
-    ...openCodePlaybackHomes(join(versionHome, "project")),
-  });
+  const harnessVersion = version("opencode", launchIn(scratch, "opencode-version"));
   for (const variant of variants) {
-    const project = join(scratch, `opencode-${variant}`);
+    // Config and cache homes in the project, as before; data and state in the
+    // launch's own XDG folders, or OpenCode keeps them in the real home of the
+    // user running the probe.
+    const project = join(scratch, `opencode-${variant}`, "project");
     const xdgConfig = join(project, "xdg-config");
     const xdgCache = join(project, "xdg-cache");
-    mkdirSync(project, { recursive: true });
     mkdirSync(xdgConfig, { recursive: true });
     mkdirSync(xdgCache, { recursive: true });
+    const launch = launchIn(scratch, `opencode-${variant}`, {
+      set: { XDG_CONFIG_HOME: xdgConfig, XDG_CACHE_HOME: xdgCache },
+      extra: { SYNTHETIC_MARKER: marker },
+      cwd: project,
+    });
     writeFileSync(
       join(project, "opencode.json"),
       `${JSON.stringify({ plugin: [join(probeRoot, "dist", variant, "opencode")] }, null, 2)}\n`,
     );
     const observed = runRecorded(() => {
-      checked("opencode", ["mcp", "list"], {
-        cwd: project,
-        // Data and state homes in the project too, or OpenCode keeps them in the
-        // real home of the user running the probe.
-        env: {
-          ...withOwnHome(withoutOpenCodeHostConfig(captureEnvironment()), join(scratch, `opencode-${variant}-home`)),
-          SYNTHETIC_MARKER: marker,
-          ...openCodePlaybackHomes(project),
-          XDG_CONFIG_HOME: xdgConfig,
-          XDG_CACHE_HOME: xdgCache,
-        },
-      });
+      checked("opencode", ["mcp", "list"], { cwd: project, env: launch.env });
     });
     results.push(summarize("opencode", harnessVersion, variant, observed));
   }
@@ -238,20 +245,18 @@ function asyncRun(command, args, options) {
 }
 
 async function captureCodex(results, scratch, command, loopbackBase) {
-  const versionRoot = join(scratch, `codex-version-${results.length}`);
-  mkdirSync(join(versionRoot, "codex-home"), { recursive: true });
-  const harnessVersion = version(command, {
-    ...withOwnHome(captureEnvironment(), join(versionRoot, "home")),
-    CODEX_HOME: join(versionRoot, "codex-home"),
-  });
+  const codexState = { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" };
+  const harnessVersion = version(command, launchIn(scratch, `codex-version-${results.length}`, { own: codexState }));
   for (const variant of variants) {
-    const caseRoot = join(scratch, `codex-${harnessVersion.replaceAll(/[^A-Za-z0-9.-]/g, "-")}-${variant}`);
+    const label = `codex-${harnessVersion.replaceAll(/[^A-Za-z0-9.-]/g, "-")}-${variant}`;
+    const caseRoot = join(scratch, label);
     const project = join(caseRoot, "project");
-    const home = join(caseRoot, "home");
     const market = join(caseRoot, "market");
     const plugin = join(market, "plugins", "path-recorder");
     mkdirSync(project, { recursive: true });
-    mkdirSync(home, { recursive: true });
+    const launch = launchIn(scratch, label, { own: codexState, extra: { SYNTHETIC_MARKER: marker }, cwd: project });
+    const home = launch.values.CODEX_HOME;
+    const env = launch.env;
     mkdirSync(join(market, ".agents", "plugins"), { recursive: true });
     cpSync(join(probeRoot, "dist", variant, "codex"), plugin, { recursive: true });
     writeFileSync(
@@ -265,13 +270,11 @@ async function captureCodex(results, scratch, command, loopbackBase) {
         2,
       )}\n`,
     );
-    checked("git", ["init"], { cwd: project });
+    checked("git", ["init"], { cwd: project, env });
     writeFileSync(
       join(home, "config.toml"),
       `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${loopbackBase}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n[windows]\nsandbox = "unelevated"\n`,
     );
-    const env = withOwnHome(captureEnvironment(), join(caseRoot, "account-home"));
-    Object.assign(env, { CODEX_HOME: home, SYNTHETIC_MARKER: marker });
     checked(command, ["plugin", "marketplace", "add", market], { cwd: project, env });
     checked(command, ["plugin", "add", "path-recorder@path-probe-market"], { cwd: project, env });
     rmSync(recordPath, { force: true });

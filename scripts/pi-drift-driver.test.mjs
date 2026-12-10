@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
@@ -30,8 +30,9 @@ const run = (env, ...args) =>
 it.each([
   [[], { probe: "tee", scratch: undefined }],
   [["block-bash"], { probe: "block-bash", scratch: undefined }],
-  [["block-bash", "--scratch", "dir"], { probe: "block-bash", scratch: "dir" }],
-  [["--scratch", "dir", "block-bash"], { probe: "block-bash", scratch: "dir" }],
+  // Resolved against the folder the runner started in, as isolated-pi.mjs reads it.
+  [["block-bash", "--scratch", "dir"], { probe: "block-bash", scratch: resolve("dir") }],
+  [["--scratch", "dir", "block-bash"], { probe: "block-bash", scratch: resolve("dir") }],
 ])("reads the capture runner's probe and --scratch from %j", (argv, expected) => {
   expect(runCaptureArgs(argv)).toEqual(expected);
 });

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createRequire, register } from "node:module";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,11 +12,8 @@ import { fileURLToPath } from "node:url";
 // (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
 // reproducer's build with HN203. The captured build, 2.1.278, is inside it.
 import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
-import { withOwnHome } from "../../scripts/own-home.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 import { answer } from "./mcp-answer.mjs";
-
-register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { openCodePlaybackHomes, withoutOpenCodeHostConfig } = await import("../../packages/cli/test/harness-playback.ts");
 
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 // `--out <dir>`: where the observations go. Without it they replace the
@@ -107,8 +104,26 @@ function checked(command, args, options = {}) {
   return result;
 }
 
-function version(command, env = captureEnvironment()) {
-  return checked(command, ["--version"], { env }).stdout.trim();
+/**
+ * A harness call's launch in `<scratch>/<label>`, over the allowlisted
+ * environment (scripts/isolated-launch.mjs): its own home, application data,
+ * temp, git and XDG folders, `own` state folders, `set` values and `extra`
+ * settings, checked with its working folder (`cwd`, by default the case's
+ * `work` folder) before it starts.
+ */
+function launchIn(scratch, label, { own = {}, set = {}, extra = {}, cwd } = {}) {
+  const caseRoot = join(scratch, label);
+  const launch = caseLaunch({ scratch, caseRoot, own, set });
+  const work = cwd ?? join(caseRoot, "work");
+  mkdirSync(work, { recursive: true });
+  const { env, expected } = caseEnvironment(launch, extra, captureEnvironment());
+  assertCaseLaunch(launch, work, env, expected);
+  return { env, cwd: work, values: launch.values };
+}
+
+/** `<command> --version` in `launch` (launchIn). */
+function version(command, launch) {
+  return checked(command, ["--version"], { cwd: launch.cwd, env: launch.env }).stdout.trim();
 }
 
 function asyncRun(command, args, options) {
@@ -361,35 +376,35 @@ function resetCase(requests) {
 
 function captureClaude(results, requests, scratch, plugin, label) {
   resetCase(requests);
-  const configDir = join(scratch, `claude-${label}`);
-  mkdirSync(configDir, { recursive: true });
+  const launch = launchIn(scratch, `claude-${label}`, {
+    own: { CLAUDE_CONFIG_DIR: "config" },
+    extra: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1" },
+  });
+  const configDir = launch.values.CLAUDE_CONFIG_DIR;
   writeFileSync(
     join(configDir, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hooknostic-playback"], rejected: [] } }),
   );
-  checked("claude", ["--plugin-dir", plugin, "mcp", "list"], {
-    env: {
-      ...withOwnHome(captureEnvironment(), join(scratch, `claude-${label}-home`)),
-      CLAUDE_CONFIG_DIR: configDir,
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_TELEMETRY: "1",
-    },
-    timeout: 90_000,
-  });
-  results.push({ harness: label, version: version("claude", withOwnHome(captureEnvironment(), join(scratch, `claude-${label}-home`))), child: readChildRecord(), remote: summarizeRequests(requests) });
+  checked("claude", ["--plugin-dir", plugin, "mcp", "list"], { cwd: launch.cwd, env: launch.env, timeout: 90_000 });
+  results.push({ harness: label, version: version("claude", launch), child: readChildRecord(), remote: summarizeRequests(requests) });
 }
 
 function captureOpenCode(results, requests, scratch, plugin, modelBase) {
   resetCase(requests);
-  const project = join(scratch, "opencode-project");
+  const project = join(scratch, "opencode", "project");
   const xdgConfig = join(project, "xdg-config");
   const xdgCache = join(project, "xdg-cache");
   mkdirSync(xdgConfig, { recursive: true });
   mkdirSync(xdgCache, { recursive: true });
-  const home = join(project, "home");
-  mkdirSync(home, { recursive: true });
-  checked("git", ["init"], { cwd: project });
+  // Config and cache homes in the project, as before; the rest the launch's.
+  // `--version` alone makes OpenCode's folders in whatever homes it is given.
+  const launch = launchIn(scratch, "opencode", {
+    set: { XDG_CONFIG_HOME: xdgConfig, XDG_CACHE_HOME: xdgCache },
+    extra: { PWD: project },
+    cwd: project,
+  });
+  const env = launch.env;
+  checked("git", ["init"], { cwd: project, env });
   writeFileSync(
     join(project, "opencode.json"),
     `${JSON.stringify(
@@ -416,19 +431,10 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
       2,
     )}\n`,
   );
-  // Every OpenCode home in the project, the probe's too: `--version` alone makes
-  // OpenCode's folders in whatever homes it is given.
-  const env = {
-    ...withOwnHome(withoutOpenCodeHostConfig(captureEnvironment()), home),
-    PWD: project,
-    ...openCodePlaybackHomes(project),
-    XDG_CONFIG_HOME: xdgConfig,
-    XDG_CACHE_HOME: xdgCache,
-  };
   checked("opencode", ["mcp", "list"], { cwd: project, env, timeout: 90_000 });
   results.push({
     harness: "opencode-projected",
-    version: version("opencode", env),
+    version: version("opencode", launch),
     child: readChildRecord(),
     remote: summarizeRequests(requests),
   });
@@ -436,12 +442,16 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
 
 async function captureCodex(results, requests, scratch, plugin, modelBase) {
   resetCase(requests);
-  const project = join(scratch, "codex-project");
-  const home = join(scratch, "codex-home");
+  const project = join(scratch, "codex", "project");
   const market = join(scratch, "codex-market");
   const installed = join(market, "plugins", "placeholder-probe");
   mkdirSync(project, { recursive: true });
-  mkdirSync(home, { recursive: true });
+  const launch = launchIn(scratch, "codex", {
+    own: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
+    cwd: project,
+  });
+  const home = launch.values.CODEX_HOME;
+  const env = launch.env;
   mkdirSync(join(market, ".agents", "plugins"), { recursive: true });
   cpSync(plugin, installed, { recursive: true });
   writeFileSync(
@@ -455,12 +465,11 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
       2,
     )}\n`,
   );
-  checked("git", ["init"], { cwd: project });
+  checked("git", ["init"], { cwd: project, env });
   writeFileSync(
     join(home, "config.toml"),
     `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${modelBase}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n[windows]\nsandbox = "unelevated"\n`,
   );
-  const env = { ...withOwnHome(captureEnvironment(), join(scratch, "codex-account-home")), CODEX_HOME: home };
   checked("codex", ["plugin", "marketplace", "add", market], { cwd: project, env });
   checked("codex", ["plugin", "add", "placeholder-probe@placeholder-probe-market"], { cwd: project, env });
   const execution = await asyncRun(
@@ -471,7 +480,7 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
   assert.ok(execution.stderr.includes("503"), `Codex did not reach the loopback model: ${execution.stderr}`);
   results.push({
     harness: "codex-projected",
-    version: version("codex", env),
+    version: version("codex", launch),
     child: readChildRecord(),
     remote: summarizeRequests(requests),
   });

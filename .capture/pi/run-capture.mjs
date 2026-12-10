@@ -3,7 +3,7 @@
 //   probe: tee (default) | block-bash | mutate-input | replace-output |
 //          inject-before-agent | input-handled | compact-cancel | prevent-stop
 //   --scratch: the folder Pi runs in, as for scripts/drive-capture-session.mjs
-//          (default: the checkout root; .capture/README.md)
+//          (default: a new folder in the run's temporary root; .capture/README.md)
 //
 // Writes to .capture/pi/captured-<probe>/ — gitignored — or to HKN_CAPTURE_DIR,
 // and refuses a folder that already holds an earlier run's records.
@@ -12,9 +12,12 @@
 //
 // HKN_PI_CAPTURE_PROFILE (required) names the capture profile: a folder that
 // holds the models.json naming the provider below, prepared for captures and
-// not the account's own ~/.pi. Pi runs on a disposable copy of it, in a home of
-// its own and with no inherited PI_* variable, so neither the account's agent
-// folder nor the profile is read or written by the run.
+// not the account's own ~/.pi. Pi runs on a disposable copy of it, in a launch
+// of its own (scripts/isolated-launch.mjs, as every other harness launch): its
+// own home, application data, temp, git and XDG folders, and no inherited
+// credential, PI_* or other harness setting, GIT_*, NODE_*, XDG_* or proxy
+// variable, so neither the account's agent folder nor the profile is read or
+// written by the run.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -22,8 +25,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runCaptureArgs } from "./run-capture-args.mjs";
-import { withoutNames } from "../../scripts/environment-names.mjs";
-import { withOwnHome } from "../../scripts/own-home.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -31,7 +33,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { runProcess } = await import(pathToFileURL(join(repoRoot, "packages/cli/test/harness-playback.ts")).href);
 const options = runCaptureArgs(process.argv.slice(2));
 const probe = options.probe;
-const scratch = options.scratch === undefined ? undefined : resolve(options.scratch);
+const scratch = options.scratch;
 // Absolute before Pi starts: the tee runs in the --scratch folder, where a
 // relative HKN_CAPTURE_DIR would name a different folder.
 const dir = resolve(process.env.HKN_CAPTURE_DIR ?? join(here, `captured-${probe}`));
@@ -83,20 +85,14 @@ if (!configuredModel) {
   throw new Error(`Configure ${provider}/${model} in ${join(profile, "models.json")} before capturing`);
 }
 
-// The run's own home and agent folder: a disposable copy of the profile.
+// The run's own launch, with its agent folder a disposable copy of the profile.
 const runRoot = mkdtempSync(join(tmpdir(), `hkn-pi-capture-${probe}-`));
-const agentDir = join(runRoot, "agent");
+const launch = caseLaunch({ scratch: runRoot, caseRoot: join(runRoot, "pi"), own: { PI_CODING_AGENT_DIR: "agent" } });
+const agentDir = launch.values.PI_CODING_AGENT_DIR;
 cpSync(profile, agentDir, { recursive: true });
-const env = {
-  // No inherited PI_* variable, nor any spelling of the names set here.
-  ...withOwnHome(withoutNames(process.env, [/^PI_/, "HKN_CAPTURE_DIR", "HKN_PI_PROBE"]), join(runRoot, "home")),
-  PI_CODING_AGENT_DIR: agentDir,
-  HKN_CAPTURE_DIR: dir,
-  HKN_PI_PROBE: probe,
-};
 if (smallContext) {
   writeFileSync(
-    join(env.PI_CODING_AGENT_DIR, "models.json"),
+    join(agentDir, "models.json"),
     JSON.stringify(
       {
         providers: {
@@ -111,7 +107,7 @@ if (smallContext) {
     ),
   );
   writeFileSync(
-    join(env.PI_CODING_AGENT_DIR, "settings.json"),
+    join(agentDir, "settings.json"),
     JSON.stringify({ compaction: { keepRecentTokens: 1 } }, null, 2),
   );
 }
@@ -129,9 +125,12 @@ const args = [
 ];
 
 // Windows resolves `pi` from the folder Pi runs in before PATH, so a test that
-// supplies its own `pi` passes a --scratch folder without one.
-const cwd = scratch ?? repoRoot;
-if (scratch !== undefined) mkdirSync(scratch, { recursive: true });
+// supplies its own `pi` passes a --scratch folder without one. Never the
+// checkout: Pi would read its project configuration from there.
+const cwd = scratch ?? join(runRoot, "project");
+mkdirSync(cwd, { recursive: true });
+const { env, expected } = caseEnvironment(launch, { HKN_CAPTURE_DIR: dir, HKN_PI_PROBE: probe });
+assertCaseLaunch(launch, cwd, env, expected, scratch);
 
 console.log(`[run-capture] probe=${probe}`);
 try {
