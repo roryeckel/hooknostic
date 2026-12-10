@@ -545,4 +545,93 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(approved, "approved").toBeUndefined();
     expect(thrown?.message).toMatch(/registered as a stand-in, but it is not the file that was registered/);
   });
+
+  // A registered path is looked up as given, before anything resolves it. If it
+  // is registered, it must be that file, in place; a link at it or above it,
+  // already there when it is first checked, is refused whatever grant exists.
+  it.for(["symbolic link", "junction"])(
+    "refuses a registered path that a %s already leads to an unregistered executable, though the case granted the harness",
+    (kind, ctx) => {
+      const tag = kind.replace(" ", "-");
+      const run = liveRunFolder(`redirected-${tag}`);
+      const granted = {
+        VITEST: "true",
+        HKN_STAND_IN_RUN: run,
+        HKN_REAL_HARNESS: "opencode",
+        HOOKNOSTIC_PLAYBACK: "opencode-v2",
+      };
+      const bin = join(run, "bin");
+      mkdirSync(bin, { recursive: true });
+      const file = join(bin, cmd("opencode"));
+      writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const registered = registerStandIn(file, granted);
+      // An executable no run registered, outside the run's folder.
+      const elsewhere = join(root, `unregistered-target-${tag}`);
+      mkdirSync(elsewhere);
+      const target = join(elsewhere, cmd("opencode"));
+      writeFileSync(target, process.platform === "win32" ? "@echo real\r\n" : "#!/bin/sh\necho real\n", {
+        mode: 0o755,
+      });
+      try {
+        if (kind === "symbolic link") {
+          renameSync(registered, `${registered}.aside`);
+          symlinkSync(target, registered, "file");
+        } else {
+          renameSync(bin, `${bin}-aside`);
+          symlinkSync(elsewhere, bin, "junction");
+        }
+      } catch (error) {
+        ctx.skip(`this host cannot create a ${kind} (${error.code})`);
+      }
+      let approved;
+      let thrown;
+      try {
+        approved = checkHarnessLaunch("opencode", registered, { cwd: root, self: granted });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(approved, "approved as a real harness").toBeUndefined();
+      expect(thrown?.message).toMatch(/registered as a stand-in, but it is not the file that was registered/);
+    },
+  );
+
+  // withRealHarness copies the entry registered for the path it was asked
+  // about, verified in place, and never follows a path to another launcher.
+  it.for(["symbolic link", "junction"])(
+    "refuses to copy a registered launcher that a %s redirects to a different registered launcher",
+    (kind, ctx) => {
+      const tag = kind.replace(" ", "-");
+      // Two registered folders in this process's live run, each with a codex.
+      const asked = standInTemp(`asked-${tag}-`);
+      const other = standInTemp(`other-${tag}-`);
+      const askedFile = join(asked, cmd("codex"));
+      const otherFile = join(other, cmd("codex"));
+      writeFileSync(askedFile, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", {
+        mode: 0o755,
+      });
+      writeFileSync(otherFile, process.platform === "win32" ? "@exit /b 2\r\n" : "#!/bin/sh\nexit 2\n", {
+        mode: 0o755,
+      });
+      registerStandIn(askedFile);
+      registerStandIn(otherFile, process.env, { prefix: ["other-recorder.mjs"] });
+      try {
+        if (kind === "symbolic link") {
+          renameSync(askedFile, `${askedFile}.aside`);
+          symlinkSync(otherFile, askedFile, "file");
+        } else {
+          renameSync(asked, `${asked}-aside`);
+          symlinkSync(other, asked, "junction");
+        }
+      } catch (error) {
+        ctx.skip(`this host cannot create a ${kind} (${error.code})`);
+      }
+      expect(() => withRealHarness("claude", { PATH: asked })).toThrow(/not the file that was registered/);
+      const copies = registeredStandIns().filter(
+        (registered) =>
+          fold(registered).startsWith(fold(`${realpathSync.native(asked)}-without-claude`)) ||
+          fold(registered).startsWith(fold(`${asked}-without-claude`)),
+      );
+      expect(copies, "a copy registered (with the other launcher's prefix)").toEqual([]);
+    },
+  );
 });

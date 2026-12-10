@@ -16,12 +16,13 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command-lookup.js";
 import { grantRealHarness } from "./harness-launch.mjs";
 import {
   fileIdentity,
+  inPlace,
   registeredFolders,
   registeredStandIn,
   registeredStandIns,
@@ -167,13 +168,27 @@ export function withRealHarness(harness, env = process.env, { platform = process
   const ours = new Map(registeredFolders().map((folder) => [fold(folder, platform), folder]));
   const registered = registeredStandIns();
   const folders = (env[pathName] ?? "").split(separatorOf(platform)).map((entry) => {
-    let real;
-    try {
-      real = entry === "" ? undefined : realpathSync.native(entry);
-    } catch {
-      real = undefined;
+    // A folder registered under the name given must be that folder, in place:
+    // one a link or junction now leads elsewhere is refused, never followed.
+    // Only a folder not registered by its given name is resolved (a system
+    // link above it, as macOS's /var is).
+    const given = entry === "" ? undefined : resolve(entry);
+    let folder = given === undefined ? undefined : ours.get(fold(given, platform));
+    if (folder !== undefined && !inPlace(folder, platform)) {
+      throw new Error(
+        `Refusing to copy the stand-ins of ${entry} for a case that asks for the real ${harness}: it is registered as ` +
+          "a stand-in folder, but it is not the file that was registered (a link now leads elsewhere).",
+      );
     }
-    const folder = real === undefined ? undefined : ours.get(fold(real, platform));
+    if (folder === undefined && given !== undefined) {
+      let real;
+      try {
+        real = realpathSync.native(given);
+      } catch {
+        real = undefined;
+      }
+      folder = real === undefined ? undefined : ours.get(fold(real, platform));
+    }
     if (folder === undefined) return entry;
     // A fresh folder for each call: every copy in it is created exclusively,
     // and a copy an earlier call registered is never overwritten.

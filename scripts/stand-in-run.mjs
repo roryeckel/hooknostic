@@ -31,6 +31,7 @@ import {
   closeSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -41,7 +42,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /** The variable naming the current run's folder. */
 export const STAND_IN_RUN = "HKN_STAND_IN_RUN";
@@ -334,23 +335,56 @@ export function registeredStandIns(env = process.env, { platform = process.platf
   return registryEntries(env, platform).map(({ path }) => path);
 }
 
-/**
- * `file`'s entry in the live run's registry, by real path (the latest): its
- * real path, its prefix, and whether the file there now is the one
- * registered (same identity, read now), or undefined if the run never
- * registered that path. One read of the file: what a launch decides from.
- */
-export function standInEntry(file, env = process.env, platform = process.platform) {
-  let real;
+/** Whether `path` is where it says: no link at it, and its real location is the path itself. */
+export function inPlace(path, platform = process.platform) {
   try {
-    real = realpathSync.native(file);
+    return !lstatSync(path).isSymbolicLink() && fold(realpathSync.native(path), platform) === fold(path, platform);
+  } catch {
+    return false;
+  }
+}
+
+const identityOrNone = (path) => {
+  try {
+    return fileIdentity(path);
   } catch {
     return undefined;
   }
-  const entry = registryEntries(env, platform).findLast(({ path }) => fold(path, platform) === fold(real, platform));
-  if (entry === undefined) return undefined;
-  const now = fileIdentity(real);
-  return { real, prefix: entry.prefix, identity: entry.identity, same: sameIdentity(entry.identity, now) };
+};
+
+/**
+ * `file`'s entry in the live run's registry (the latest): the path the
+ * launch would start, its prefix, its recorded identity, and whether the
+ * file there now is the one registered (`same`); or undefined if the run
+ * registered neither the path as given nor its real location.
+ *
+ * The path as given is looked up first, before anything resolves it. If it is
+ * registered, it must be that file, in place: no link at it or above it (its
+ * real location is the path itself) and its identity, read now, the one
+ * recorded. A link there, already or since, leads elsewhere, and `same` is
+ * false: refused, never followed to its target. Only a path not registered
+ * under its given name is resolved, and its real location looked up (a stand-in
+ * reached through a system link above it, as macOS's /var is), which must then
+ * be in place and match in the same way.
+ */
+export function standInEntry(file, env = process.env, platform = process.platform) {
+  const entries = registryEntries(env, platform);
+  const find = (path) => entries.findLast((entry) => fold(entry.path, platform) === fold(path, platform));
+  const given = resolve(file);
+  let path = given;
+  let entry = find(given);
+  if (entry === undefined) {
+    try {
+      path = realpathSync.native(file);
+    } catch {
+      return undefined;
+    }
+    entry = find(path);
+    if (entry === undefined) return undefined;
+  }
+  const same = inPlace(path, platform) && sameIdentity(entry.identity, identityOrNone(path));
+  // In place, its real location is the same file: returned in its canonical spelling.
+  return { real: same ? realpathSync.native(path) : path, prefix: entry.prefix, identity: entry.identity, same };
 }
 
 /**
