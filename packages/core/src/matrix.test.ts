@@ -88,6 +88,33 @@ describe("resolveCapabilityMatrix", () => {
     expect(result.diagnostics[0]?.message).toContain("not fully covered");
   });
 
+  it("appends an adapter's range remediation to both coverage HN203s, and only when given", () => {
+    const outside =
+      "narrow the target's version range to a validated range, or update the adapter's capability profiles.";
+    const partial =
+      "add explicit lower and upper bounds that stay within validated profiles, or update the adapter's capability data.";
+    const remediation = (range: string, options?: Parameters<typeof resolveCapabilityMatrix>[3]) =>
+      resolveCapabilityMatrix("fake", [older, newer], range, options).diagnostics[0]?.remediation;
+    // An adapter that supplies nothing keeps the generic text exactly.
+    expect(remediation(">=3 <4")).toBe(outside);
+    expect(remediation(">=0.9 <1.2")).toBe(partial);
+    const seen: string[] = [];
+    const extra = "Fake builds before 1.0 never ran hooks; see docs/fake.md.";
+    const options = {
+      rangeRemediation: (range: string) => {
+        seen.push(range);
+        return range.startsWith(">=0") ? extra : undefined;
+      },
+    };
+    expect(remediation(">=0.1 <0.5", options)).toBe(`${outside} ${extra}`);
+    expect(remediation(">=0.9 <1.2", options)).toBe(`${partial} ${extra}`);
+    // A range the adapter has nothing to say about keeps the generic text.
+    expect(remediation(">=3 <4", options)).toBe(outside);
+    expect(seen).toEqual([">=0.1 <0.5", ">=0.9 <1.2", ">=3 <4"]);
+    // A covered range has no HN203 to append to.
+    expect(resolveCapabilityMatrix("fake", [older, newer], ">=1.0 <2", options).diagnostics).toEqual([]);
+  });
+
   it("rejects an internal gap between validated profiles", () => {
     const separated = [{ ...newer, range: ">=1.6 <2" }];
     const result = resolveCapabilityMatrix("fake", [older, ...separated], ">=1 <2");

@@ -123,6 +123,12 @@ A successful run is a **live-probe** for only the installed version and harness:
 - for Claude, a nonzero shell exit reaches `tool.error`;
 - for Claude, a `requestApproval` surfaces the native approval prompt and an
   approved command executes (pty lane);
+- for Codex, a native `permissionDecision: "ask"` from a PreToolUse hook is
+  still rejected in `codex exec`, under `approval_policy = "on-request"` from
+  0.174.0 and under the `never` that `codex exec` forces below it
+  (`.capture/codex-hook-ask/exec-approval.json`): the hook is reported
+  `Failed` and the call runs unprompted (an inverted watch; the interactive TUI
+  is covered only by `.capture/codex-hook-ask`);
 - a blocked continuation surfaces its reason to the model, which decides
   whether to stop;
 - a spawned subagent dispatches `agent.start`/`agent.stop` (Claude `Agent`,
@@ -137,6 +143,12 @@ A successful run is a **live-probe** for only the installed version and harness:
   Below that build the two drives skip with that reason. CI's `code-mode` job
   runs them on the captured build, where skipping is a failure
   (`scripts/verify-code-mode.mjs`).
+- on a Claude build at or above the Monitor capture (`pre-tool-monitor`,
+  `.capture/claude-hook-surface`), a `match: { kind: "shell" }` guard, with its
+  generated native matcher, denies and rewrites the shell command of a
+  scripted Monitor call, and its trace names the tool `Monitor`. Below that
+  build the two drives skip: under the lane's traffic settings the reference
+  build does not offer Monitor.
 - on Claude 2.1.260, a projected skill is discovered; projected stdio,
   Streamable HTTP, and SSE MCP servers initialize; the stdio process receives
   Claude's plugin-root/plugin-data values translated into the Agent Plugin

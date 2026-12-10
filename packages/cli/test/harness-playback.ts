@@ -22,6 +22,9 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 // module under plain Node, where the contract suite's vitest import fails.
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { withoutNames } from "../../../scripts/environment-names.mjs";
+
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
 // ADR-0039 removed. Each native deadline is the hooks' budgets plus the process
@@ -640,92 +643,87 @@ export function spawnIntact(
   return spawn(parsed.command, parsed.args, parsed.options) as ChildProcessWithoutNullStreams;
 }
 
-/** The suite's own variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, ...), passed on deliberately. */
-const OWN_VARIABLE = /^(?:HOOKNOSTIC|HKN)_/i;
-
-/** Inherited names a rule below matches but a drive needs. */
-const KEPT_INHERITED = new Set([
-  // Locates the shell Claude Code needs on Windows; not a setting of the run.
-  "CLAUDE_CODE_GIT_BASH_PATH",
-]);
+/**
+ * Inherited names a rule below matches but a drive needs: the suite's own
+ * variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, ...), passed on
+ * deliberately, and the shell Claude Code needs on Windows, which is the
+ * host's configuration, not a setting of the run.
+ */
+const KEPT_INHERITED: readonly (string | RegExp)[] = [/^(?:HOOKNOSTIC|HKN)_/, "CLAUDE_CODE_GIT_BASH_PATH"];
 
 /**
  * Inherited variables that configure a harness a drive starts, or that a hook
  * or tool process below it would inherit: each can run a command, redirect the
- * model or its endpoint, or carry a credential. Matched case-insensitively,
- * because Windows environment names are: an inherited `Copilot_Model` beside
- * the drive's own `COPILOT_MODEL` leaves the harness to pick one. The names are
- * from each harness's own build (`copilot help environment` on 1.0.123; the
- * strings of Claude Code 2.1.337, Codex 0.169.0 and OpenCode 2.4.5; Pi's
- * package source), and every drive sets what it needs after this strip.
+ * model or its endpoint, or carry a credential. Names are compared as the child
+ * reads them (scripts/environment-names.mjs): on Windows in any case, since an
+ * inherited `Copilot_Model` beside the drive's own `COPILOT_MODEL` leaves the
+ * harness to pick one; elsewhere exactly, since another spelling is another
+ * variable. The names are from each harness's own build (`copilot help
+ * environment` on 1.0.123; the strings of Claude Code 2.1.337, Codex 0.169.0
+ * and OpenCode 2.4.5; Pi's package source), and every drive sets what it needs
+ * after this strip.
  */
 const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   // Copilot CLI: the BYOK provider and model (COPILOT_MODEL wins over a drive's
   // COPILOT_PROVIDER_MODEL_ID), COPILOT_PROVIDER_API_KEY_COMMAND (run per
   // request), COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_HEADERS and
   // COPILOT_GITHUB_TOKEN.
-  /^COPILOT_/i,
+  /^COPILOT_/,
   // Claude Code: ANTHROPIC_MODEL and the ANTHROPIC_DEFAULT_*_MODEL set, the
   // *_BASE_URL endpoints, ANTHROPIC_CUSTOM_HEADERS.
-  /^ANTHROPIC_/i,
+  /^ANTHROPIC_/,
   // Claude Code: CLAUDE_CODE_SHELL_PREFIX (wraps every shell command),
   // CLAUDE_ENV_FILE (sourced before each), CLAUDE_CODE_SHELL,
   // CLAUDE_CODE_PLUGIN_DIRS, CLAUDE_CODE_SUBAGENT_MODEL,
   // CLAUDE_CODE_API_BASE_URL, CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY, and an
   // enclosing session's CLAUDECODE and CLAUDE_CODE_* markers.
-  /^CLAUDE/i,
+  /^CLAUDE/,
   // Codex, OpenCode and Pi: OPENAI_BASE_URL and OPENAI_CUSTOM_HEADERS.
-  /^OPENAI_/i,
+  /^OPENAI_/,
   // OpenCode: OPENCODE_CONFIG, OPENCODE_CONFIG_CONTENT (providers, MCP
   // commands, plugins), OPENCODE_CONFIG_DIR, OPENCODE_MODELS_URL, and a host
   // session's OPENCODE / OPENCODE_PID linkage.
-  /^OPENCODE(?:_|$)/i,
+  /^OPENCODE(?:_|$)/,
   // An OpenChamber agent host's own settings (OPENCHAMBER_RUNTIME, _HOST,
   // _PORT, _CHATS_DIR, _INJECTED_ENV, its tool token), which an OpenCode run
   // under it inherits.
-  /^OPENCHAMBER_/i,
+  /^OPENCHAMBER_/,
   // Pi: PI_PROVIDER, PI_MODEL, PI_CODING_AGENT_DIR (settings, models.json,
   // extensions).
-  /^PI_/i,
+  /^PI_/,
   // Codex: where it keeps its state databases, ahead of CODEX_HOME when no
   // config setting names one (sqlite_home, codex-rs/config/src/config_toml.rs,
   // rust-v0.148.0 and rust-v0.175.0). An inherited one is the account's.
-  /^CODEX_SQLITE_HOME$/i,
+  /^CODEX_SQLITE_HOME$/,
   // Any credential, for any harness or the processes it starts: CODEX_API_KEY,
   // GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
   // keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS.
-  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i,
+  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/,
   // The drift workflow's disposable proxy credential (docs/harness-watch.md),
   // which no rule above names. The Codex llm drive restores it for its own
   // provider (scripts/drive-capture-session.mjs); nothing else receives it.
-  /^HARNESS_LLM_PROXY_KEY$/i,
+  /^HARNESS_LLM_PROXY_KEY$/,
 ];
-
-/** Whether an inherited variable must not reach a harness a drive starts. */
-export function inheritedHarnessSetting(name: string): boolean {
-  if (OWN_VARIABLE.test(name) || KEPT_INHERITED.has(name.toUpperCase())) return false;
-  return INHERITED_HARNESS_SETTINGS.some((pattern) => pattern.test(name));
-}
 
 /**
  * The inherited environment every harness process a drive or capture probe
  * starts begins from: `base` (default this process's) without any
- * {@link inheritedHarnessSetting}. A developer's own harness configuration --
- * a model, a provider, a key command, a token -- must never run or override
- * anything in a loopback session; the drive then sets the harness's own
- * variables. The name predates the wider strip.
+ * INHERITED_HARNESS_SETTINGS name, in every spelling a child on `platform`
+ * reads (withoutNames, scripts/environment-names.mjs). A developer's own
+ * harness configuration -- a model, a provider, a key command, a token -- must
+ * never run or override anything in a loopback session; the drive then sets
+ * the harness's own variables. The name predates the wider strip.
  */
-export function withoutCredentials(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(base)) {
-    if (!inheritedHarnessSetting(name)) env[name] = value;
-  }
-  return env;
+export function withoutCredentials(
+  base: NodeJS.ProcessEnv = process.env,
+  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+): NodeJS.ProcessEnv {
+  return withoutNames(base, INHERITED_HARNESS_SETTINGS, { except: KEPT_INHERITED, platform }) as NodeJS.ProcessEnv;
 }
 
 /**
- * Runs `probe` while this process's own environment lacks every
- * {@link inheritedHarnessSetting}, then restores it. For a harness process the
+ * Runs `probe` while this process's own environment lacks every name
+ * {@link withoutCredentials} strips, then restores it. For a harness process the
  * suite starts through product code that inherits `process.env` rather than
  * taking an environment: the lane's version pin calls an adapter's `detect()`,
  * which `hooknostic doctor` shares and which runs `<harness> --version` with
@@ -733,7 +731,8 @@ export function withoutCredentials(base: NodeJS.ProcessEnv = process.env): NodeJ
  * else in this process that reads those names.
  */
 export async function withInheritedHarnessSettingsHidden<T>(probe: () => Promise<T>): Promise<T> {
-  const hidden = Object.entries(process.env).filter(([name]) => inheritedHarnessSetting(name));
+  const kept = new Set(Object.keys(withoutCredentials(process.env)));
+  const hidden = Object.entries(process.env).filter(([name]) => !kept.has(name));
   for (const [name] of hidden) delete process.env[name];
   try {
     return await probe();
@@ -779,37 +778,45 @@ export function copilotCacheEnv(home: string): NodeJS.ProcessEnv {
 }
 
 /**
- * The environment of every Copilot process the playback lane starts: the
- * stripped inheritance, a scratch account home beside the drive's COPILOT_HOME
- * with Copilot's Windows caches in it (copilotCacheEnv), then BYOK chat
- * completions against the loopback, so no GitHub login or provider key is
- * involved.
+ * The environment of every Copilot process a drive starts, the playback lane's
+ * and the drift driver's alike: `base` (the stripped inheritance by default;
+ * the drift driver passes its driveEnvironment()), a scratch account home
+ * beside the drive's COPILOT_HOME with Copilot's Windows caches in it
+ * (copilotCacheEnv), then BYOK chat completions against `baseUrl`, so no
+ * GitHub login or provider key is involved.
  */
 export function copilotPlaybackEnv(options: {
   baseUrl: string;
   home: string;
   accountHome: string;
+  base?: NodeJS.ProcessEnv;
+  apiKey?: string;
+  /** The wire model's name; the loopback's own by default. */
+  model?: string;
   extra?: NodeJS.ProcessEnv;
 }): NodeJS.ProcessEnv {
+  const model = options.model ?? "hooknostic-playback";
   return {
-    ...withoutCredentials(),
+    ...(options.base ?? withoutCredentials()),
     ...scratchHomeEnv(options.accountHome),
     ...copilotCacheEnv(options.accountHome),
-    COPILOT_HOME: options.home,
-    COPILOT_PROVIDER_BASE_URL: `${options.baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: "completions",
-    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-    // A known catalog id keeps tool support and token limits on the
-    // model-specific path; the wire model is the loopback's own name.
-    // COPILOT_MODEL must name that wire model: on 1.0.123 a different one (an
-    // inherited one, say) replaced both the wire model and the catalog id
-    // (.capture/copilot/README.md, "Inherited BYOK variables").
-    COPILOT_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+    ...{
+      COPILOT_HOME: options.home,
+      COPILOT_PROVIDER_BASE_URL: `${options.baseUrl.replace(/\/$/, "")}/v1`,
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_WIRE_API: "completions",
+      COPILOT_PROVIDER_API_KEY: options.apiKey ?? "hooknostic-playback",
+      // A known catalog id keeps tool support and token limits on the
+      // model-specific path; the wire model is the loopback's own name.
+      // COPILOT_MODEL must name that wire model: on 1.0.123 a different one (an
+      // inherited one, say) replaced both the wire model and the catalog id
+      // (.capture/copilot/README.md, "Inherited BYOK variables").
+      COPILOT_MODEL: model,
+      COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+      COPILOT_PROVIDER_WIRE_MODEL: model,
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+    },
     ...options.extra,
   };
 }
@@ -826,11 +833,16 @@ export function copilotPlaybackEnv(options: {
  * "Account home").
  */
 export function codexPlaybackEnv(
-  options: { codexHome: string; home: string },
+  options: { codexHome: string; home: string; base?: NodeJS.ProcessEnv },
   extra: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
   mkdirSync(options.codexHome, { recursive: true });
-  return { ...withoutCredentials(), ...scratchHomeEnv(options.home), CODEX_HOME: options.codexHome, ...extra };
+  return {
+    ...(options.base ?? withoutCredentials()),
+    ...scratchHomeEnv(options.home),
+    CODEX_HOME: options.codexHome,
+    ...extra,
+  };
 }
 
 /**
@@ -1017,8 +1029,8 @@ export function openCodeV1HomeEnv(projectDir: string, home: string): NodeJS.Proc
 /**
  * The environment of every OpenCode v1 process the lane starts in
  * `projectDir`: the stripped inheritance (every OPENCODE* and OPENCHAMBER_*
- * name, in any case), the network-quiet settings, then the drive's own
- * directories (openCodeV1HomeEnv).
+ * name, in every spelling a child reads), the network-quiet settings, then the
+ * drive's own directories (openCodeV1HomeEnv).
  */
 export function openCodeV1PlaybackEnv(
   projectDir: string,
@@ -1035,10 +1047,10 @@ export function openCodeV1PlaybackEnv(
 
 /**
  * The environment of every OpenCode v2 process a drive starts: the stripped
- * inheritance (every OPENCODE* name, in any case), the drive's own settings,
- * then the ones that keep OpenCode off the network apart from the model
- * (.capture/network-egress). A drive adds settings of its own after this, such
- * as a host OPENCODE_CONFIG_CONTENT layer.
+ * inheritance (every OPENCODE* name, in every spelling a child reads), the
+ * drive's own settings, then the ones that keep OpenCode off the network apart
+ * from the model (.capture/network-egress). A drive adds settings of its own
+ * after this, such as a host OPENCODE_CONFIG_CONTENT layer.
  */
 export function openCodeV2PlaybackEnv(own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...withoutCredentials(), ...own, ...playbackQuiet.opencodeV2Env };

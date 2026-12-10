@@ -1,5 +1,5 @@
 import type { AgentPluginProjectionProfile } from "@hooknostic/agent-plugin";
-import type { CapabilityEntry, CapabilityProfile } from "@hooknostic/core";
+import type { CapabilityEntry, CapabilityEvidence, CapabilityProfile } from "@hooknostic/core";
 
 import { COPILOT_SKILL_POLICY_VALIDATION } from "./skill-policy.js";
 
@@ -73,6 +73,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     what: "Interactive /compact produced preCompact with trigger manual and transcriptPath; the capture is fixtures/copilot/1.0/pre-compact.input.json.",
   },
   {
+    id: "copilot-effect-channels-1.0.101",
     version: "1.0.101",
     date: "2026-10-20",
     method: "live-probe",
@@ -80,6 +81,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     what: "Effect channels verified by effect: preToolUse deny/ask/modifiedArgs/additionalContext, postToolUse modifiedResult/additionalContext, postToolUseFailure additionalContext, permissionRequest allow/deny, agentStop block with its eight-block guard, and sessionStart context injection.",
   },
   {
+    id: "copilot-interactive-approval-1.0.101",
     version: "1.0.101",
     date: "2026-10-20",
     method: "live-probe",
@@ -416,6 +418,25 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
 }
 
 /**
+ * `matrix` with `evidence` cited on each of `cells` (ADR-0043): both lines
+ * share copilotMatrix, and a record is cited only by the profile whose builds
+ * it names.
+ */
+function citing(
+  matrix: CapabilityProfile["matrix"],
+  evidence: readonly CapabilityEvidence[],
+  cells: readonly (keyof CapabilityProfile["matrix"])[],
+): CapabilityProfile["matrix"] {
+  const cited = { ...matrix };
+  for (const cell of cells) {
+    const entry = cited[cell];
+    if (entry === undefined) throw new Error(`copilot profile: ${cell} is not rated, so it cannot cite evidence`);
+    cited[cell] = { ...entry, evidence: [...(entry.evidence ?? []), ...evidence] };
+  }
+  return cited;
+}
+
+/**
  * GitHub Copilot CLI capability data.
  *
  * The hook surface is the documented camelCase format, with the VS Code
@@ -436,11 +457,19 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       notes: COPILOT_NOTES,
     },
     fields: COPILOT_FIELDS,
-    matrix: copilotMatrix({
-      level: "emulated",
-      rationale:
-        "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-    }),
+    matrix: citing(
+      citing(
+        copilotMatrix({
+          level: "emulated",
+          rationale:
+            "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+        }),
+        [{ record: "copilot-interactive-approval-1.0.101" }],
+        ["tool.before.requestApproval"],
+      ),
+      [{ record: "copilot-effect-channels-1.0.101" }],
+      ["turn.stop.prevent"],
+    ),
   },
   {
     range: COPILOT_RANGE,

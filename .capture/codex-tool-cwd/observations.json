@@ -1,0 +1,758 @@
+{
+  "0.148.0": {
+    "exec-none": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ],
+    "tui-native": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PermissionRequest",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input"
+        ]
+      }
+    ]
+  },
+  "0.165.0": {
+    "exec-none": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ]
+  },
+  "0.166.0": {
+    "exec-none": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ]
+  },
+  "0.174.0": {
+    "exec-none": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ],
+    "tui-native": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PermissionRequest",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input"
+        ]
+      }
+    ],
+    "exec-none-patch": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ]
+  },
+  "0.175.0": {
+    "exec-none": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ],
+    "tui-native": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PermissionRequest",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input"
+        ]
+      }
+    ],
+    "exec-none-patch": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "apply_patch",
+        "cwd": "<project>\\sub",
+        "workspace_cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id",
+          "parent_tool_use_id",
+          "workspace_cwd",
+          "tool_target_is_remote"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "apply_patch",
+        "cwd": "<project>\\sub",
+        "workspace_cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id",
+          "parent_tool_use_id",
+          "workspace_cwd",
+          "tool_target_is_remote"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ]
+  }
+}

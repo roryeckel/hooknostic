@@ -15,17 +15,19 @@ import semver from "semver";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
-import { codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import { applyCodex, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
 import { copilotCapabilityProfiles } from "@hooknostic/adapter-copilot";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { rangeCoversVersion, resolveAgentPluginProjection, runProject } from "@hooknostic/core";
-import type { HookEventName } from "@hooknostic/sdk";
+import type { HookEventName, HookResult } from "@hooknostic/sdk";
 import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { deleteNames, withoutClaudeSession } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error Repository lane metadata is plain JavaScript.
 import { isKnownLane } from "../../../scripts/harness-lanes.mjs";
 // @ts-expect-error Repository release tooling is plain JavaScript.
@@ -540,10 +542,13 @@ describe("playback artifact shim", () => {
 
 describe("model playback cleanup", () => {
   it("closes child stdin when no input is supplied", async () => {
+    // The budget covers starting and closing node too, which can take well over
+    // a second on a busy Windows runner. A child whose stdin is never closed
+    // waits forever, so any budget below the test timeout still catches that.
     const result = await runProcess("node", [StdinEofFixturePath], {
       cwd: tmpdir(),
       env: process.env,
-      timeoutMs: 1_000,
+      timeoutMs: 15_000,
     });
 
     expect(result).toEqual({ code: 0, stdout: "stdin-eof\n", stderr: "" });
@@ -892,6 +897,8 @@ async function runCodexPlaybackDrive(
             `mcp_servers.hooknostic_fixture.args=[${tomlLiteral(options.mcpServerPath)}]`,
           ]
         : []),
+      // Last, so a drive's own `-c` overrides the defaults above.
+      ...(options.extraArgs ?? []),
     ],
     {
       cwd: options.harnessCwd ?? build.artifactDir,
@@ -1299,10 +1306,7 @@ async function runOpenCodeServePlayback(
     OPENCODE_SERVER_PASSWORD: servePassword,
     OPENCODE_SERVER_USERNAME: "hooknostic",
   });
-  delete serveEnv["OPENCODE"];
-  delete serveEnv["OPENCODE_PID"];
-  delete serveEnv["OPENCODE_BINARY"];
-  delete serveEnv["OPENCODE_CONFIG_CONTENT"];
+  deleteNames(serveEnv, ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"]);
   const authHeaders = {
     authorization: `Basic ${Buffer.from(`hooknostic:${servePassword}`).toString("base64")}`,
   };
@@ -1580,9 +1584,11 @@ function requestsWithoutMarker(
 }
 
 // --- pty-approval lane ----------------------------------------------------
-// Interactive-only cells (Claude permission.request.*, tool.before
-// requestApproval) need a real pseudo-terminal: headless `-p` sessions decide
-// without prompting. The drive starts the interactive TUI under node-pty in
+// Cells the reference build exercises only interactively (Claude
+// permission.request.*, tool.before requestApproval) need a real
+// pseudo-terminal: its headless `-p` sessions decide without prompting (from
+// 2.1.268 `-p` fires PermissionRequest too; .capture/claude-hook-surface).
+// The drive starts the interactive TUI under node-pty in
 // the prompting permission mode, walks the first-run dialogs, sends a prompt
 // whose scripted tool call trips the approval prompt, and lets the hook answer
 // it — proven by the trace.
@@ -1639,34 +1645,6 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
     : ptyModule!.spawn(binary, argv, options);
 }
 
-/**
- * The inherited environment for a pty drive: no credentials, and none of an
- * enclosing Claude session's variables, so the drive starts a fresh top-level
- * session as CI does. Run from inside Claude, the child otherwise inherits the
- * parent's markers: the harness sets CLAUDECODE, CLAUDE_CODE_CHILD_SESSION,
- * CLAUDE_CODE_SESSION_ID and CLAUDE_PID on its child processes (2.1.283 adds
- * CLAUDE_CODE_SESSION_ATTENDED, so the set grows), and an inherited
- * CLAUDE_CODE_CHILD_SESSION turns transcript saving off. An inherited
- * CLAUDE_CODE_ENTRYPOINT replaces the "cli" the harness would compute, and an
- * inherited CLAUDE_CODE_MESSAGING_SOCKET is registered as the child's own. So
- * every CLAUDECODE and CLAUDE_* variable goes, plus
- * AI_AGENT and TRACEPARENT from the same child-environment builder; the drive
- * sets what it needs. CLAUDE_CODE_GIT_BASH_PATH stays: it locates the Windows
- * shell the harness needs, not a session. Names compare case-insensitively, as
- * withoutCredentials() does and Windows resolves them, so the locator survives
- * in any spelling the shared strip keeps.
- */
-function withoutClaudeSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(env)) {
-    const upper = name.toUpperCase();
-    const inherited =
-      upper === "CLAUDECODE" || upper === "AI_AGENT" || upper === "TRACEPARENT" || upper.startsWith("CLAUDE_");
-    if (!inherited || upper === "CLAUDE_CODE_GIT_BASH_PATH") result[name] = value;
-  }
-  return result;
-}
-
 describe("harness process environment", () => {
   // A developer's own harness configuration, as a shell might hold it. Each
   // can run a command, redirect the model or carry a credential.
@@ -1696,6 +1674,15 @@ describe("harness process environment", () => {
   // drive must replace comes from this process's HOME and USERPROFILE.
   const scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
   const home = (name: string) => join(scratch, name);
+  /**
+   * A variable as a child on this platform reads `name`: in any spelling on
+   * Windows, where names are case-insensitive, and exactly elsewhere, where
+   * another spelling is another variable (scripts/environment-names.mjs).
+   */
+  const readAsChild = (received: Record<string, string>) => (name: string) =>
+    process.platform === "win32"
+      ? Object.entries(received).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1]
+      : received[name];
 
   afterAll(() => {
     vi.unstubAllEnvs();
@@ -1753,20 +1740,19 @@ describe("harness process environment", () => {
           cwd: process.cwd(),
           env: build(),
         });
-        const received = JSON.parse(child.stdout) as Record<string, string>;
-        const upper = new Map(Object.entries(received).map(([name, value]) => [name.toUpperCase(), value]));
+        const read = readAsChild(JSON.parse(child.stdout) as Record<string, string>);
         for (const [name, value] of Object.entries(inherited)) {
           // A drive may set the same name itself, but never to the inherited value.
-          expect(upper.get(name.toUpperCase()), name).not.toBe(value);
+          expect(read(name.toUpperCase()), name).not.toBe(value);
         }
-        expect(upper.has("COPILOT_PROVIDER_API_KEY_COMMAND")).toBe(false);
-        expect(upper.has("CLAUDE_CODE_SHELL_PREFIX")).toBe(false);
-        expect(upper.has("OPENCODE_CONFIG_CONTENT")).toBe(false);
-        expect(upper.has("HARNESS_LLM_PROXY_KEY")).toBe(false);
-        expect(upper.has("OPENCHAMBER_RUNTIME")).toBe(false);
-        expect(upper.has("CODEX_SQLITE_HOME")).toBe(false);
-        expect(upper.get("HKN_ENV_PROBE_KEPT")).toBe("kept");
-        for (const [name, value] of Object.entries(own)) expect(upper.get(name), name).toBe(value);
+        expect(read("COPILOT_PROVIDER_API_KEY_COMMAND")).toBeUndefined();
+        expect(read("CLAUDE_CODE_SHELL_PREFIX")).toBeUndefined();
+        expect(read("OPENCODE_CONFIG_CONTENT")).toBeUndefined();
+        expect(read("HARNESS_LLM_PROXY_KEY")).toBeUndefined();
+        expect(read("OPENCHAMBER_RUNTIME")).toBeUndefined();
+        expect(read("CODEX_SQLITE_HOME")).toBeUndefined();
+        expect(read("HKN_ENV_PROBE_KEPT")).toBe("kept");
+        for (const [name, value] of Object.entries(own)) expect(read(name), name).toBe(value);
       } finally {
         vi.unstubAllEnvs();
       }
@@ -2033,15 +2019,10 @@ describe("harness process environment", () => {
         const child = spawnSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], {
           encoding: "utf8",
         });
-        return new Map(
-          Object.entries(JSON.parse(child.stdout) as Record<string, string>).map(([name, value]) => [
-            name.toUpperCase(),
-            value,
-          ]),
-        );
+        return readAsChild(JSON.parse(child.stdout) as Record<string, string>);
       });
-      for (const name of Object.keys(inherited)) expect(seen.has(name.toUpperCase()), name).toBe(false);
-      expect(seen.get("HKN_ENV_PROBE_KEPT")).toBe("kept");
+      for (const name of Object.keys(inherited)) expect(seen(name.toUpperCase()), name).toBeUndefined();
+      expect(seen("HKN_ENV_PROBE_KEPT")).toBe("kept");
       // And they are back for the rest of the suite.
       for (const [name, value] of Object.entries(inherited)) expect(process.env[name], name).toBe(value);
     } finally {
@@ -2049,7 +2030,7 @@ describe("harness process environment", () => {
     }
   });
 
-  it("strips Copilot's lane settings case-insensitively and keeps the drive's own", async () => {
+  it("strips Copilot's lane settings in every spelling a child reads and keeps the drive's own", async () => {
     vi.stubEnv("COPILOT_PROVIDER_API_KEY_COMMAND", inherited.COPILOT_PROVIDER_API_KEY_COMMAND);
     try {
       const env = copilotPlaybackEnv({
@@ -2062,30 +2043,59 @@ describe("harness process environment", () => {
     } finally {
       vi.unstubAllEnvs();
     }
-    // Windows names are case-insensitive, so an inherited spelling that differs
-    // from the drive's must go too.
-    expect(
-      withoutCredentials({
-        PATH: "/bin",
-        copilot_provider_api_key_command: "run-me",
-        Copilot_Model: "inherited-model",
-        Claude_Code_Shell_Prefix: "inherited-prefix",
-        Gh_Token: "inherited-token",
-        Opencode_Config_Content: "{}",
-        harness_llm_proxy_key: "inherited-proxy-key",
-        CLAUDE_CODE_GIT_BASH_PATH: "C:\\bash.exe",
-        CODEX_HOME: "codex-home",
-        HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
-      }),
-    ).toEqual({
+    const host = {
       PATH: "/bin",
-      CLAUDE_CODE_GIT_BASH_PATH: "C:\\bash.exe",
+      copilot_provider_api_key_command: "run-me",
+      Copilot_Model: "inherited-model",
+      COPILOT_PROVIDERS_CONFIG: "inherited-providers.json",
+      Claude_Code_Shell_Prefix: "inherited-prefix",
+      Gh_Token: "inherited-token",
+      GH_TOKEN: "inherited-token",
+      Opencode_Config_Content: "{}",
+      harness_llm_proxy_key: "inherited-proxy-key",
+      Claude_Code_Git_Bash_Path: "C:\\bash.exe",
+      CODEX_HOME: "codex-home",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+    };
+    // Windows names are case-insensitive, so an inherited spelling that differs
+    // from the drive's must go too, and the Git Bash locator stays in any.
+    expect(withoutCredentials(host, { platform: "win32" })).toEqual({
+      PATH: "/bin",
+      Claude_Code_Git_Bash_Path: "C:\\bash.exe",
+      CODEX_HOME: "codex-home",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+    });
+    // Elsewhere another spelling is another variable, which no harness reads.
+    expect(withoutCredentials(host, { platform: "linux" })).toEqual({
+      PATH: "/bin",
+      copilot_provider_api_key_command: "run-me",
+      Copilot_Model: "inherited-model",
+      Claude_Code_Shell_Prefix: "inherited-prefix",
+      Gh_Token: "inherited-token",
+      Opencode_Config_Content: "{}",
+      harness_llm_proxy_key: "inherited-proxy-key",
       CODEX_HOME: "codex-home",
       HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
     });
   });
 });
 
+/*
+ * A pty drive inherits withoutClaudeSession(withoutCredentials()), from
+ * scripts/environment-names.mjs: no credentials, and none of an
+ * enclosing Claude session's variables, so the drive starts a fresh top-level
+ * session as CI does. Run from inside Claude, the child otherwise inherits the
+ * parent's markers: the harness sets CLAUDECODE, CLAUDE_CODE_CHILD_SESSION,
+ * CLAUDE_CODE_SESSION_ID and CLAUDE_PID on its child processes (2.1.283 adds
+ * CLAUDE_CODE_SESSION_ATTENDED, so the set grows), and an inherited
+ * CLAUDE_CODE_CHILD_SESSION turns transcript saving off. An inherited
+ * CLAUDE_CODE_ENTRYPOINT replaces the "cli" the harness would compute, and an
+ * inherited CLAUDE_CODE_MESSAGING_SOCKET is registered as the child's own. So
+ * every CLAUDECODE and CLAUDE_* variable goes, plus
+ * AI_AGENT and TRACEPARENT from the same child-environment builder; the drive
+ * sets what it needs. CLAUDE_CODE_GIT_BASH_PATH stays: it locates the Windows
+ * shell the harness needs, not a session.
+ */
 describe("Claude PTY environment", () => {
   it("drops an enclosing Claude session's variables and keeps the rest", () => {
     expect(
@@ -2105,18 +2115,23 @@ describe("Claude PTY environment", () => {
     ).toEqual({ PATH: "/bin", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
   });
 
-  it("keeps the Git Bash locator and drops session markers in any spelling, after the shared strip", () => {
-    // The pty drives apply both filters; the shared one keeps the locator
-    // case-insensitively, so this one must too.
+  it("keeps the Git Bash locator and drops session markers in any spelling on Windows, after the shared strip", () => {
+    // The pty drives apply both filters; on Windows the shared one keeps the
+    // locator in any spelling, so this one must too.
+    const platform = "win32";
     expect(
       withoutClaudeSession(
-        withoutCredentials({
-          PATH: "/bin",
-          CLAUDE_Code_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe",
-          Claude_Code_Entrypoint: "claude-desktop",
-          Ai_Agent: "agent",
-          TraceParent: "00-outer",
-        }),
+        withoutCredentials(
+          {
+            PATH: "/bin",
+            CLAUDE_Code_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe",
+            Claude_Code_Entrypoint: "claude-desktop",
+            Ai_Agent: "agent",
+            TraceParent: "00-outer",
+          },
+          { platform },
+        ),
+        { platform },
       ),
     ).toEqual({ PATH: "/bin", CLAUDE_Code_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
   });
@@ -3969,6 +3984,83 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     },
   );
 
+  // Monitor. Claude runs a Monitor call's `command` as a background watch. A
+  // `match: { kind: "shell" }` guard's generated matcher names Monitor, so the
+  // hook gets Monitor's own input, where a rewrite applies and a deny holds;
+  // under `Bash|PowerShell` it got a Bash-named copy whose rewrite Claude
+  // ignored (.capture/claude-hook-surface). The minimum version is the
+  // captured record's: on the reference build, under this lane's traffic
+  // settings, Monitor is not offered, so the ordinary lane skips these.
+  it.skipIf(adapter?.id !== "claude").for([
+    ["denies", "block"],
+    ["rewrites", "rewrite"],
+  ] as const)(
+    "%s a Monitor command through the generated shell matcher",
+    { timeout: 240_000 },
+    async ([, scenario], context) => {
+      const baseline = adapter!
+        .supportedHarnessVersions()
+        .flatMap(
+          (range) =>
+            adapter!.capabilities({ id: adapter!.id, version: range, delivery: "project", output: "." }).profilesUsed,
+        )
+        .flatMap((profile) => profile.source.validatedOn)
+        .find(
+          (record) =>
+            record.method === "captured" && record.artifact === "fixtures/claude/2.1/pre-tool-monitor.input.json",
+        )?.version;
+      expect(baseline, "the Monitor capture record").toBeTypeOf("string");
+      const reported = await runProcess("claude", ["--version"], {
+        cwd: tmpdir(),
+        env: process.env,
+        timeoutMs: 30_000,
+      });
+      const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
+      expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
+      if (semver.lt(installedVersion!, baseline!)) {
+        context.skip(`Monitor hook dispatch is captured from ${baseline}; installed ${installedVersion}`);
+      }
+
+      const dir = await mkdtemp(join(tmpdir(), `hooknostic-claude-monitor-${scenario}-`));
+      tempDirs.push(dir);
+      const build = await buildPlaybackArtifact(adapter!, dir, { shellMatch: true });
+      const hooksJson = JSON.parse(await readFile(join(build.artifactDir, "hooks/hooks.json"), "utf8")) as {
+        hooks: { PreToolUse: { matcher?: string }[] };
+      };
+      expect(hooksJson.hooks.PreToolUse[0]?.matcher, "the drive must exercise the generated matcher").toBe(
+        "Bash|Monitor|PowerShell",
+      );
+      const command =
+        scenario === "block"
+          ? `node -e "require('node:fs').writeFileSync('hooknostic-blocked.txt','unexpected-execution')"`
+          : `node -e "require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"`;
+      await runInstalledHarness(build, scenario, {
+        // Monitor's required keys, as its 2.1.337 schema declares them.
+        script: [
+          {
+            kind: "tool",
+            toolName: "Monitor",
+            arguments: { description: "Playback marker watch", timeout_ms: 60_000, command },
+          },
+          { kind: "text" },
+        ],
+        verify: async () => {
+          if (scenario === "block") {
+            await expect(access(join(dir, "hooknostic-blocked.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+          } else {
+            expect(await readFile(join(dir, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
+          }
+          const toolBefore = (await readFile(build.tracePath, "utf8"))
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as { event: string; toolKind?: string; toolNativeName?: string })
+            .filter((entry) => entry.event === "tool.before");
+          expect(toolBefore).toEqual([expect.objectContaining({ toolKind: "shell", toolNativeName: "Monitor" })]);
+        },
+      });
+    },
+  );
+
   it("drives the fixture MCP tool through the generated production artifact", async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-mcp-${adapter!.id}-`));
     tempDirs.push(dir);
@@ -4990,6 +5082,33 @@ scenarioDrive(
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-mcpreplace-codex-`));
     tempDirs.push(dir);
     const build = await buildPlaybackArtifact(adapter!, dir);
+    // Codex: the artifact gates replaceOutput off (HN401), so on its own it
+    // never sends updatedMCPToolOutput and could not notice upstream starting
+    // to honour it. A raw hook beside it answers the MCP call's PostToolUse
+    // with exactly what the adapter's apply() encodes for a replacement.
+    const replacement = "hooknostic-replaced-tool-output";
+    const answered = join(dir, "replace-watch-answered.jsonl");
+    if (adapter!.id === "codex") {
+      const replace: HookResult = {
+        schemaVersion: 1,
+        event: "tool.after",
+        effects: [{ hookId: "replace-watch", effect: { kind: "replaceOutput", output: replacement } }],
+        errors: [],
+      };
+      const native = await applyCodex(
+        replace,
+        {},
+        {
+          targetId: "codex",
+          harnessVersion: adapter!.harness.referenceVersion,
+        },
+      );
+      const body = native.body as { hookSpecificOutput?: { updatedMCPToolOutput?: unknown } } | undefined;
+      expect(body?.hookSpecificOutput?.updatedMCPToolOutput, "the watch must send updatedMCPToolOutput").toBe(
+        replacement,
+      );
+      await addRawCodexHook(dir, "PostToolUse", `/^mcp__/.test(input.tool_name ?? "")`, answered, body);
+    }
     let recordedRequests: readonly unknown[] = [];
     let driveStdout = "";
     let driveStderr = "";
@@ -5023,24 +5142,25 @@ scenarioDrive(
     // additionally uses the MCP fixture so its inverted watch can exercise
     // the hook channel that rejects updatedMCPToolOutput.
     expect(events, `no tool.after\nstdout: ${driveStdout}\nstderr: ${driveStderr}`).toContain("tool.after");
-    // The cell is unsupported on the hook channel: the engine strictly
-    // rejects updatedMCPToolOutput from a PostToolUse hook (captured live on
-    // 0.151.0, .capture/codex-tools; matches upstream codex-rs
-    // unsupported_updated_mcp_tool_output_fails_open). The generated artifact
-    // gates the effect off (HN401), so the contract here is that the
-    // artifact never attempts the dead channel: the model must see the
-    // fixture's ORIGINAL output in the next request, and the replaced marker
-    // must surface nowhere.
     const contents = requestContents(recordedRequests);
     if (adapter!.id === "codex") {
       // The cell is unsupported on the hook channel: the engine strictly
       // rejects updatedMCPToolOutput from a PostToolUse hook (captured live
       // on 0.151.0, .capture/codex-tools; matches upstream codex-rs
-      // unsupported_updated_mcp_tool_output_fails_open). The generated
-      // artifact gates the effect off (HN401), so the contract here is that
-      // the artifact never attempts the dead channel: the model must see the
-      // fixture's ORIGINAL output in the next request, and the replaced
-      // marker must surface nowhere.
+      // unsupported_updated_mcp_tool_output_fails_open). The raw hook above
+      // sends it anyway, so this is a real inverted watch: Codex must report
+      // that hook Failed while the artifact's own hook Completes (the
+      // artifact never attempts the dead channel), the model must see the
+      // fixture's ORIGINAL output, and the replacement must surface nowhere.
+      const output = `${driveStdout}\n${driveStderr}`;
+      expect(
+        await readFile(answered, "utf8").catch(() => ""),
+        `the raw replacement hook never answered the MCP call:\n${output}`,
+      ).toMatch(/"tool":"mcp__/);
+      expect(
+        codexHookStatuses(output, "PostToolUse"),
+        `Codex no longer reports the updatedMCPToolOutput hook Failed (upstream honouring it?):\n${output}`,
+      ).toEqual(["Completed", "Failed"]);
       expect(
         contents.some((text) => text.includes("hooknostic-mcp-tool-output")),
         `original MCP output missing from model requests: stdout: ${driveStdout}\nstderr: ${driveStderr}\nrequests: ${JSON.stringify(contents.slice(0, 20), null, 2)}`,
@@ -5096,7 +5216,8 @@ scenarioDrive(
     }
     if (adapter!.id === "opencode") {
       // Captured live on 1.18.25 (.capture/opencode-permission): the
-      // permission.ask callback never fires (upstream #9229); the ask
+      // permission.ask callback never fires (upstream #7006, closed for 1.x as
+      // "The 1.x permission.ask hook still doesn't fire"); the ask
       // surfaces as the permission.asked bus event and the deny is delivered
       // via the client reply API. The bus fires whether or not a terminal is
       // attached, so the serve lane drives it headlessly: bash:ask makes the
@@ -5261,14 +5382,163 @@ scenarioDrive(
   () => cellLevel("context.compact.before.observe") === undefined,
 );
 
-// --- tool-before-approval (pty-approval) ----------------------------------
-// Interactive-only: headless `-p` sessions decide without prompting. The
-// drive starts the interactive TUI under node-pty, walks the first-run
+// --- tool-before-approval (pty-approval; Codex: loopback inverted watch) ---
+// Interactive-only on Claude: headless `-p` sessions decide without prompting.
+// The drive starts the interactive TUI under node-pty, walks the first-run
 // dialogs, sends a prompt whose scripted tool call trips the approval
 // prompt, and lets the hook's requestApproval surface the native prompt.
+//
+// Codex rates the cell unsupported: its hook engine rejects
+// permissionDecision "ask" and the call runs unprompted (live-probed on
+// 0.148.0, 0.174.0 and 0.175.0, exec and TUI, .capture/codex-hook-ask). The
+// generated artifact never emits `ask` there (the effect is gated, HN401), so
+// the watch cannot ride on it: a raw native hook beside the artifact answers
+// the call with the adapter's own `ask` wire (pre-tool-ask.output.json). The
+// call must still run and Codex must report that hook Failed. The drive is
+// headless (`codex exec`) and asks for approval_policy "on-request", a policy
+// under which Codex can ask, not the lane's "never". From the build the
+// profile's exec-approval record names (0.174.0) exec honours that; below it
+// exec forces "never" whatever is configured, so there the watch checks the
+// parser's rejection under "never", which is what the 0.148.0 exec capture
+// observed (.capture/codex-hook-ask). It notices an engine that stops
+// rejecting `ask`; a change confined to the interactive TUI is the manual
+// .capture/codex-hook-ask drive's to find.
+/**
+ * Adds a raw native Codex hook beside a generated artifact. An inverted watch
+ * needs it to send a wire the artifact itself never emits, because the
+ * artifact gates an unsupported effect off (HN401). For the calls `matches`
+ * (a JavaScript expression over the parsed stdin `input`) the hook records the
+ * tool name in `answered` and prints `body`; for every other call it prints
+ * nothing. The timeout is generous because a timed-out hook also reports
+ * Failed, which must not stand in for the rejection a watch is about.
+ */
+async function addRawCodexHook(
+  dir: string,
+  nativeEvent: "PreToolUse" | "PostToolUse",
+  matches: string,
+  answered: string,
+  body: unknown,
+): Promise<void> {
+  const script = join(dir, `raw-${nativeEvent}-hook.mjs`);
+  await writeFile(
+    script,
+    `import { appendFileSync } from "node:fs";
+let raw = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) raw += chunk;
+const input = raw ? JSON.parse(raw) : {};
+if (${matches}) {
+  appendFileSync(${JSON.stringify(answered)}, JSON.stringify({ tool: input.tool_name }) + "\\n");
+  process.stdout.write(${JSON.stringify(JSON.stringify(body))});
+}
+`,
+    "utf8",
+  );
+  const hooksPath = join(dir, ".codex/hooks.json");
+  const hooksJson = JSON.parse(await readFile(hooksPath, "utf8")) as {
+    hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[]>;
+  };
+  hooksJson.hooks[nativeEvent] = [
+    ...(hooksJson.hooks[nativeEvent] ?? []),
+    { hooks: [{ type: "command", command: `node "${script.replaceAll("\\", "/")}"`, timeout: 30 }] },
+  ];
+  await writeFile(hooksPath, JSON.stringify(hooksJson, null, 2), "utf8");
+}
+
+/**
+ * The first Codex build whose `codex exec` runs under a configured approval
+ * policy, read from the profile's own record (.capture/codex-hook-ask,
+ * exec-approval.json). Below it exec forces "never".
+ */
+function codexExecApprovalPolicyFrom(target: NonNullable<typeof adapter>): string {
+  const record = target
+    .supportedHarnessVersions()
+    .flatMap(
+      (range) => target.capabilities({ id: target.id, version: range, delivery: "project", output: "." }).profilesUsed,
+    )
+    .flatMap((profile) => profile.source.validatedOn)
+    .find((entry) => entry.artifact === ".capture/codex-hook-ask/exec-approval.json" && entry.method === "live-probe");
+  if (!record) throw new Error(`${target.id}: missing codex exec approval-policy evidence`);
+  return record.version;
+}
+
+/** The statuses `codex exec` printed for one native event's hook runs, sorted. */
+function codexHookStatuses(output: string, nativeEvent: string): string[] {
+  return [...output.matchAll(new RegExp(`^hook: ${nativeEvent} (\\w+)\\s*$`, "gm"))].map((match) => match[1]!).sort();
+}
+
+async function codexAskWatch(): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "hooknostic-askwatch-codex-"));
+  tempDirs.push(dir);
+  const build = await buildPlaybackArtifact(adapter!, dir);
+  const marker = "hooknostic-ask-watch.txt";
+  const answered = join(dir, "ask-watch-answered.jsonl");
+  const wire = JSON.parse(await readFile(join(adapterFixturesDir(adapter!), "pre-tool-ask.output.json"), "utf8")) as {
+    body: { hookSpecificOutput: { permissionDecision?: string } };
+  };
+  expect(wire.body.hookSpecificOutput.permissionDecision, "the watch must send the ask wire").toBe("ask");
+  await addRawCodexHook(
+    dir,
+    "PreToolUse",
+    `JSON.stringify(input.tool_input ?? {}).includes(${JSON.stringify(marker)})`,
+    answered,
+    wire.body,
+  );
+
+  let output = "";
+  await runInstalledHarness(build, "rewrite", {
+    // exec_command {cmd} is the shell tool both 0.148.0 and 0.174.0 advertise
+    // (.capture/codex-hook-ask discovery); the command trips neither the
+    // artifact's rewrite nor its block branch.
+    script: [
+      {
+        kind: "tool",
+        toolName: "exec_command",
+        arguments: { cmd: `node -e "require('node:fs').writeFileSync('${marker}','ran')"` },
+      },
+      { kind: "text" },
+    ],
+    // A later `-c` overrides the drive's approval_policy="never" from the
+    // recorded build on; the header assertion below proves which policy ran.
+    extraArgs: ["-c", 'approval_policy="on-request"'],
+    capture: (raw) => {
+      output = `${raw.stdout}\n${raw.stderr}`;
+    },
+    verify: async () => {},
+  });
+  const installed = /OpenAI Codex v(\d+\.\d+\.\d+)/.exec(output)?.[1];
+  expect(installed, `codex exec printed no version header:\n${output}`).toBeTypeOf("string");
+  const honoursPolicy = codexExecApprovalPolicyFrom(adapter!);
+  if (semver.gte(installed!, honoursPolicy)) {
+    expect(output, "the watch must run under a policy that can prompt").toMatch(/^approval: on-request\s*$/m);
+  } else {
+    // codex exec forces "never" before the recorded build; if it stops doing
+    // so, the record is wrong and the watch should run under on-request here.
+    expect(output, `codex exec below ${honoursPolicy} is recorded as forcing approval never`).toMatch(
+      /^approval: never\s*$/m,
+    );
+  }
+  expect(await readFile(answered, "utf8").catch(() => ""), "the raw ask hook never answered the call").toContain(
+    "Bash",
+  );
+  // The artifact's own PreToolUse completes; only the ask hook may fail.
+  expect(
+    codexHookStatuses(output, "PreToolUse"),
+    `Codex no longer reports the ask hook Failed (upstream honouring permissionDecision "ask"?):\n${output}`,
+  ).toEqual(["Completed", "Failed"]);
+  expect(
+    await readFile(join(dir, marker), "utf8").catch(() => null),
+    `the asked-about call did not run unprompted (upstream honouring "ask"?):\n${output}`,
+  ).toBe("ran");
+}
+
 scenarioDrive(
   "tool-before-approval",
   async () => {
+    if (adapter!.id === "codex") {
+      await codexAskWatch();
+      return;
+    }
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-ptyapproval-claude-`));
     tempDirs.push(dir);
     const build = await buildPlaybackArtifact(adapter!, dir);
@@ -5352,7 +5622,12 @@ scenarioDrive(
       await server.close();
     }
   },
-  () => !ptyApprovable() || adapter?.id !== "claude" || cellLevel("tool.before.requestApproval") === undefined,
+  () => {
+    if (cellLevel("tool.before.requestApproval") === undefined) return true;
+    // Codex takes the loopback lane (`driverByHarness`), which needs no pty.
+    if (adapter?.id === "codex") return false;
+    return adapter?.id !== "claude" || !ptyApprovable();
+  },
 );
 
 // --- tool-after-block-continuation (loopback) ------------------------------

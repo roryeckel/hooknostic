@@ -258,7 +258,8 @@ await writeFile(
   }),
 );
 // The strip (every inherited OPENCODE* name, credential and other harness's
-// setting, in any case), the drive's own settings, then the network-quiet ones:
+// setting, in every spelling a child reads: scripts/environment-names.mjs),
+// the drive's own settings, then the network-quiet ones:
 // no model catalog fetch and no update check (.capture/network-egress). Every
 // harness process below inherits this env: `run` here, `serve --stdio` in
 // lifecycle.mjs and nested.mjs, and the TUI in notification-drive.mjs.

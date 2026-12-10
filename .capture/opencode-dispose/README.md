@@ -14,7 +14,11 @@ binary's strings show what should happen at exit:
 - the command wrapper does `finally { await runPromise(store.dispose(ctx)) }`, and
   the CLI entry ends in `finally { process.exit() }`.
 
-`dispose` is not in `@opencode-ai/plugin`'s `Hooks` type. This capture checks that
+`@opencode-ai/plugin`'s published `dist/index.d.ts` declares
+`dispose?: () => Promise<void>` as the first member of `Hooks` from 1.15.11
+through 1.19.6, including the reference build 1.18.18 and the captured build
+1.18.33; 1.15.10 does not declare it (type-derived, unpkg, read 2026-12-08).
+The type says nothing about when the host calls it. This capture checks that
 it is called, awaited, and unbounded, and what that means for OpenCode 2.x.
 
 ## Method

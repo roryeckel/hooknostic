@@ -238,6 +238,57 @@ describe("createHooknosticExtension", () => {
     expect(liveInput).toEqual({ command: "pnpm test" });
   });
 
+  it("hands pi arguments it can write into, all the way down", async () => {
+    // Dispatch freezes the replacement it records; pi runs, and may edit, the live object.
+    const pi = fakePi();
+    const extension = createHooknosticExtension(
+      pluginWith([
+        hook("tool.before", {
+          id: "r",
+          capabilities: { "tool.before.input.replace": "required" },
+          async run() {
+            return { kind: "replaceInput" as const, input: { command: "pnpm test", options: { timeout: 5 } } };
+          },
+        }),
+      ]),
+      { ...INVOCATION, capabilities: LEVELS },
+    );
+    extension(pi);
+    const liveInput: Record<string, unknown> = { command: "npm test" };
+    await fire(pi, "tool_call", { type: "tool_call", toolName: "bash", toolCallId: "c1", input: liveInput });
+    const options = liveInput["options"] as Record<string, unknown>;
+    expect(Object.isFrozen(options)).toBe(false);
+    options["timeout"] = 10;
+    expect(liveInput).toEqual({ command: "pnpm test", options: { timeout: 10 } });
+  });
+
+  it("hands pi every value of the replacement as the hook wrote it, -0 and null prototypes included", async () => {
+    // pi runs live JavaScript arguments, not JSON: a JSON round trip would turn
+    // -0 into 0 (1 / offset from -Infinity to Infinity) and give a
+    // null-prototype object Object.prototype.
+    const pi = fakePi();
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { depth: -0 });
+    const extension = createHooknosticExtension(
+      pluginWith([
+        hook("tool.before", {
+          id: "r",
+          capabilities: { "tool.before.input.replace": "required" },
+          async run() {
+            return { kind: "replaceInput" as const, input: { command: "pnpm test", offset: -0, bare } };
+          },
+        }),
+      ]),
+      { ...INVOCATION, capabilities: LEVELS },
+    );
+    extension(pi);
+    const liveInput: Record<string, unknown> = { command: "npm test" };
+    await fire(pi, "tool_call", { type: "tool_call", toolName: "bash", toolCallId: "c1", input: liveInput });
+    expect(1 / (liveInput["offset"] as number)).toBe(-Infinity);
+    const delivered = liveInput["bare"] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(delivered)).toBeNull();
+    expect(Object.is(delivered["depth"], -0)).toBe(true);
+  });
+
   it.each([null, "not an argument object", ["not", "an", "object"]])(
     "rejects an input replacement pi cannot apply in place: %j",
     async (replacement) => {
@@ -299,6 +350,54 @@ describe("createHooknosticExtension", () => {
       });
       expect(input).toEqual({ command: "original" });
       expect(error).toHaveBeenCalledWith(expect.stringContaining("HN401"));
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  // Reporting never decides the call. An extension that replaced console.error
+  // with one that throws while the shim reports an earlier hook's refused
+  // rewrite drops neither a later hook's block nor the rewrite it accepted.
+  it.each(["block", "rewrite"] as const)("keeps a later %s though reporting throws", async (kind) => {
+    const pi = fakePi();
+    const input = { command: "original" };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {
+      throw new Error("sink refused");
+    });
+    try {
+      createHooknosticExtension(
+        pluginWith([
+          hook("tool.before", {
+            id: "invalid",
+            capabilities: { "tool.before.input.replace": "required" },
+            async run() {
+              return { kind: "replaceInput" as const, input: null };
+            },
+          }),
+          kind === "block"
+            ? hook("tool.before", {
+                id: "guard",
+                capabilities: { "tool.before.block": "required" },
+                async run() {
+                  return { kind: "block" as const, reason: "blocked by guard" };
+                },
+              })
+            : hook("tool.before", {
+                id: "rewrite",
+                capabilities: { "tool.before.input.replace": "required" },
+                async run() {
+                  return replaceInput({ command: "rewritten" });
+                },
+              }),
+        ]),
+        { ...INVOCATION, capabilities: LEVELS },
+      )(pi);
+      const result = await fire(pi, "tool_call", { type: "tool_call", toolName: "bash", toolCallId: "c1", input });
+      if (kind === "block") expect(result).toEqual({ block: true, reason: "blocked by guard" });
+      else {
+        expect(result).toBeUndefined();
+        expect(input).toEqual({ command: "rewritten" });
+      }
     } finally {
       error.mockRestore();
     }
