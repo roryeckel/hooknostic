@@ -1,10 +1,12 @@
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, PluginSpec } from "@hooknostic/sdk";
 import { hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { withTimeout } from "../bounded-post.js";
+import { reportHandlerErrors } from "../diagnostics.js";
 import { dialectOfStatedShell, statedShellV2 } from "../shell-statement.js";
 import type { OpenCodeShimOptions } from "../shim.js";
+import { clone, validateOpenCodeRewrite, writeRewrite } from "../validate.js";
 import type { OpenCodeV2Application } from "./apply.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import type { OpenCodeV2Child, OpenCodeV2Execution } from "./decode.js";
@@ -324,6 +326,14 @@ export async function setupOpenCodeV2(
     subagent?: OpenCodeV2Child,
   ) => {
     let event: HookEvent;
+    // The input object the host handed a tool call. Read once, before
+    // decoding and only for a tool call, and decoded from this read: hooks see
+    // a copy of this very object, a rewrite is checked against it and written
+    // into it, and checking any other effect reads nothing, whatever a hook has
+    // since put in the slot. An input the decoder cannot clone (a proxy) ends
+    // the call here, reported, before any write.
+    const toolCall = hook === "execute.before";
+    const handedInput = toolCall ? native.input : undefined;
     const shell = typeof native.sessionID === "string" ? statedShells.get(native.sessionID) : undefined;
     // Also given to dispatch, which re-derives the view after a rewrite and
     // could not otherwise know a dialect the first input had no view to carry.
@@ -337,6 +347,7 @@ export async function setupOpenCodeV2(
           ...(shell !== undefined ? { shell } : {}),
           ...(child ? { child } : {}),
           ...(subagent ? { subagent } : {}),
+          ...(toolCall ? { toolInput: { value: handedInput } } : {}),
         },
       );
     } catch (error) {
@@ -352,15 +363,18 @@ export async function setupOpenCodeV2(
       shellCodec: opencodeV2ShellCodec,
       ...(shellDialect !== undefined ? { shellDialect } : {}),
       fileCodec: opencodeV2FileCodec,
+      // A rewrite is written into the host's input object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedInput),
       ...(options.policy ? { policy: options.policy } : {}),
       ...(options.minimumCapabilityLevel ? { minimumCapabilityLevel: options.minimumCapabilityLevel } : {}),
       ...(options.pluginRoot ? { plugin: { root: options.pluginRoot } } : {}),
     });
-    // In-process, so the channel is console.error, as on v1 and Pi; stdout is
-    // not ours. Reported before any block returns or throws, so a failed
-    // handler is named even when another hook blocks.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) console.error(diagnostics);
+    // Reported before any block returns or throws, so a failed handler is
+    // named even when another hook blocks; and never throwing, so a failing
+    // report cannot drop a block or a rewrite.
+    reportHandlerErrors(result);
     const application = planOpenCodeV2Application(result);
     if (application.throwMessage !== undefined) {
       if (event.event === "permission.request") {
@@ -392,17 +406,16 @@ export async function setupOpenCodeV2(
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (
-      application.input !== undefined &&
-      native.input &&
-      typeof native.input === "object" &&
-      application.input &&
-      typeof application.input === "object"
-    ) {
-      const replacement = structuredClone(application.input);
-      for (const key of Object.keys(native.input)) delete (native.input as Record<string, unknown>)[key];
-      Object.defineProperties(native.input, Object.getOwnPropertyDescriptors(replacement));
-    }
+    // Anything that would stop the write, a hook having put another input in
+    // the slot included, is an internal error before anything is changed.
+    if (application.input !== undefined)
+      writeRewrite(
+        handedInput,
+        () => native.input,
+        application.input,
+        () => (event as { tool?: { input?: unknown } }).tool?.input,
+        clone,
+      );
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);

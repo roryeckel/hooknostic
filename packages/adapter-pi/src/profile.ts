@@ -26,6 +26,20 @@ const piLegacyCompletionEdgesValidation = {
   what: "Credential-free RPC probes on Windows reused one session across HTTP errors, in-flight cancellation, a successful retry, retry cancellation and subsequent successful turns, then reopened it from disk. Settled branch tips carried current success ids or unsuccessful messages; generated-extension playback verifies final fields and avoids stale responses.",
 };
 
+/**
+ * The 0.84.4 stop-prevention capture (`.capture/pi/README.md`, "Stop
+ * prevention on 0.84.4"): what the `>=0.84 <1` rating of turn.stop.prevent
+ * rests on.
+ */
+export const piLegacyStopPreventValidation = {
+  id: "pi-stop-prevent-0.84.4",
+  version: piLegacyFeatureValidation.version,
+  date: "2026-12-09",
+  method: "live-probe" as const,
+  artifact: ".capture/pi/stop-prevent-evidence",
+  what: "probe-sessions stop-prevent-* on Windows, five runs per surface, prompt intact: the generated extension's turn.stop hook prevented the stop of a run that finished normally. Over RPC and in the interactive TUI, pi started another agent run, and its model request carried the hook's reason as a user-role message. In print mode, pi took the posted message and fired that run's agent_start, then printed the first reply and exited 0 with one model request.",
+};
+
 /** The reference build's feature probes (`.capture/pi/feature-evidence/1.3.0`). */
 export const piFeatureValidation = {
   version: "1.3.0",
@@ -155,8 +169,7 @@ function piMatrix(
       rationale:
         "pi has no idle event; agent_settled fires after an agent run fully settles (no retry, compaction, or queued continuation remains), the closest semantic match to a turn boundary",
     },
-    // Each line states its own evidence for this cell in an override: the
-    // continuation is verified on 1.3.0 and unverified on 0.84.4.
+    // Each line states its own evidence for this cell in an override.
     "turn.stop.prevent": {
       level: "emulated",
       rationale:
@@ -302,6 +315,7 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/pi/README.md",
           what: "Windows loopback tool-failure probe: a call failing schema validation or naming an unknown tool fired tool_execution_start and tool_execution_end (isError) but neither tool_call nor tool_result; a blocked call, and the first call of a batch aborted from its tool_call, fired tool_execution_start, tool_call and tool_execution_end (isError) but no tool_result, and the batch's second call fired no event; truncated JSON arguments were repaired and the command ran through tool_call and tool_result",
         },
+        piLegacyStopPreventValidation,
       ],
       notes: [
         "https://pi.dev/ (fetched 2026-09-27); installed package dist type definitions are the schema-derived source",
@@ -310,22 +324,23 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
     fields: piFields,
     // Playback runs no 0.84 build, so these rest on the 0.84.4 probes alone
     // (.capture/pi/README.md, "Captured facts": each "verified by effect").
-    // turn.stop.prevent cites nothing and stays emulated: ADR-0043 gives its
-    // rating to a scoped 0.84.4 capture of the continuation, in a separate
-    // change. The original effect probe's only discriminator was two
-    // agent_start events, from a launcher that split multiword prompts into
-    // separate submissions, which invalidates cadence conclusions
-    // (.capture/pi/README.md, "Playback-era findings"). The abort-prevent and
-    // settle-delivery probes are recorded above: their RPC control continued,
-    // and print mode exited after one request.
     matrix: citing(
       piMatrix("0.84.4", "0.84", {
+        // The scoped 0.84.4 capture ADR-0043 called for (stop-prevent) rates
+        // this cell: the original effect probe counted two agent_start events
+        // from a launcher that split the prompt, and print mode fires a second
+        // agent_start for a run that never sends a request. The abort-prevent
+        // and settle-delivery probes observed the guards and the attribution
+        // limits on the same build.
         "turn.stop.prevent": {
-          // emulated and uncited here: ADR-0043 gives this cell's rating to a
-          // scoped 0.84.4 capture of the continuation, in a separate change.
-          level: "emulated",
+          level: "approximate",
           rationale:
-            "The shim requests a continuation with sendMessage({triggerTurn: true}). It refuses prevention for recognized incomplete or unattributed runs and skips stale stops. A triggered run can look like a retry. The RPC control continued; print mode exited after one request. The cross-mode rating awaits scoped verification.",
+            "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled. Over RPC and in the interactive TUI, pi then starts another agent run, and its model request carries the reason as a user-role message (stop-prevent-rpc, stop-prevent-tui; verified by effect on 0.84.4, .capture/pi/stop-prevent-evidence). Approximate for two reasons. Print mode (-p) does not continue: pi takes the message and starts the run, then prints the first reply and exits before that run's model request, so there the prevention has no effect (stop-prevent-print; verified by effect on 0.84.4). And pi 0.84.4 cannot always say which run a stop ends. While an earlier extension holds a run's stop, the next prompt's run starts at once, and the held stop arrives late: after that run's reply (held-both), or after that run's own stop, in reverse order (late-settle). A run another extension starts with sendMessage({triggerTurn: true}) fires no before_agent_start, as a retry does, and its stop arrives before the held one (held-triggered), so the shim cannot tell it from a retry of the held run (verified by effect on 0.84.4, .capture/pi/settle-delivery-evidence). What the shim can tell, it guards. On a run that did not complete, whose last assistant message (from the run's own message_end events) stopped on aborted or error, as after an RPC abort (rpc-abort), Esc in the TUI (tui-esc), an abort during a tool (rpc-abort-tool), a failed request (rpc-error), or a cancelled or exhausted retry (rpc-retry-abort, rpc-retry-exhausted), with or without a queued shell result (queued-bash-abort, queued-bash-error), and on a stop whose run the shim cannot tell, as when two runs were open (held-settles), preventStop is refused in dispatch with an HN401 before it ends the dispatch, so the hooks after it still run, and nothing is posted. Nor is a prevention posted when a prompt (stale-prompt), tree navigation (stale-tree) or new_session (stale-session) arrived while the stop hooks ran (verified by effect on 0.84.4, .capture/pi/abort-prevent-evidence).",
+          evidence: [
+            { record: piLegacyStopPreventValidation.id },
+            { record: `pi-abort-prevent-${piLegacyFeatureValidation.version}` },
+            { record: `pi-settle-delivery-${piLegacyFeatureValidation.version}` },
+          ],
         },
       }),
       [{ record: "pi-effect-probes-0.84.4" }],

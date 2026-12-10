@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const PACKAGE = "@earendil-works/pi-coding-agent";
@@ -50,16 +50,53 @@ export function within(child, parent) {
   return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !isAbsolute(rel));
 }
 
+/**
+ * The environment `npm prefix -g` runs in, for every probe that calls
+ * scratchRoot(), not only probe-sessions: this process's, so npm still reads
+ * the real configuration that decides the global prefix (its npm_config_*
+ * names, proxies included, and the home and AppData folders its .npmrc and
+ * default prefix live in), without:
+ * - anything withoutSecrets removes (scripts/environment-names.mjs): the shared
+ *   credential names, credential-shaped names, credential selectors such as
+ *   AWS_PROFILE, and an enclosing Claude session's names;
+ * - any NODE_* name, NODE_EXTRA_CA_CERTS included, with NODE_V8_COVERAGE set
+ *   empty.
+ * `npm prefix -g` makes no network call, so neither a CA bundle nor a proxy
+ * matters to it; on this machine it printed the same prefix with and without
+ * those names (scripts/pi-isolated-environment.test.mjs pins what it removes).
+ */
+export function npmPrefixEnvironment(env = process.env, { platform = process.platform } = {}) {
+  // npm is a Node child: no inherited NODE_* name (NODE_OPTIONS preloads,
+  // NODE_PATH, ...) runs code in it or redirects it, in any spelling. An own
+  // empty NODE_V8_COVERAGE stops child_process from copying this process's
+  // value back in at spawn (lib/child_process.js, copyProcessEnvToEnv).
+  return { ...withoutNames(withoutSecrets(env, { platform }), [/^NODE_/], { platform }), NODE_V8_COVERAGE: "" };
+}
+
+/**
+ * The global npm prefix, or undefined without npm. `exec` is execSync, or a
+ * recorder in tests.
+ */
+export function globalNpmPrefix(exec = execSync, env = process.env) {
+  try {
+    // A fixed command line: npm is npm.cmd on Windows, which needs a shell.
+    const prefix = exec("npm prefix -g", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: npmPrefixEnvironment(env),
+    });
+    return String(prefix).trim() || undefined;
+  } catch {
+    // No npm on PATH: the environment names forbiddenRoots also reads still apply.
+    return undefined;
+  }
+}
+
 /** Directories no scratch root may be inside or contain: this checkout and global package prefixes. */
 function forbiddenRoots() {
   const roots = [repo];
-  try {
-    // A fixed command line: npm is npm.cmd on Windows, which needs a shell.
-    const npm = execSync("npm prefix -g", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    if (npm) roots.push(npm);
-  } catch {
-    // No npm on PATH: the environment names below still apply.
-  }
+  const npm = globalNpmPrefix();
+  if (npm) roots.push(npm);
   for (const name of ["npm_config_prefix", "PNPM_HOME"]) {
     if (process.env[name]) roots.push(process.env[name]);
   }
