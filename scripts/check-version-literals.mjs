@@ -47,9 +47,29 @@ function meets(upper, lower) {
   return upper.operator === "<=" && lower.operator === ">" && upper.semver.version === lower.semver.version;
 }
 
+/** Whether any version satisfies `clause`, under semver's default (non-prerelease-inclusive) rules. */
+function satisfiable(clause) {
+  return semver.minVersion(new semver.Range(clause.map((c) => c.value).join(" ") || "*")) !== null;
+}
+
 export function matchesDeclaredRanges(range, declared) {
   if (declared.has(range)) return true;
   if (semver.validRange(range) === null) return false;
+  const contained = declaredCoverage(declared).filter((candidate) => semver.subset(candidate, range));
+  return contained.length > 0 && semver.subset(range, contained.join(" || "));
+}
+
+/**
+ * Every clause the declared ranges cover, as range strings: each declared
+ * clause that some version satisfies, and every join of them (below). A
+ * declared clause no version satisfies, such as `>=2.0.0 <2.0.0-beta`, is
+ * left out before joining: its bounds would otherwise extend a neighbour over
+ * versions neither range admits.
+ *
+ * @param {Iterable<string>} declared
+ * @returns {string[]}
+ */
+export function declaredCoverage(declared) {
   // A capability threshold can partition one authored profile into <v and
   // >=v, and profiles can split a build line at v. Rejoin complementary
   // clauses with identical remaining bounds, and two-sided clauses whose
@@ -72,7 +92,10 @@ export function matchesDeclaredRanges(range, declared) {
     clauses.push(clause);
     return true;
   };
-  for (const value of declared) for (const clause of new semver.Range(value).set) add(clause);
+  for (const value of declared) {
+    if (semver.validRange(value) === null) continue;
+    for (const clause of new semver.Range(value).set) if (satisfiable(clause)) add(clause);
+  }
   for (let grew = true; grew;) {
     grew = false;
     const current = [...clauses];
@@ -103,10 +126,7 @@ export function matchesDeclaredRanges(range, declared) {
       }
     }
   }
-  const contained = clauses
-    .map((clause) => clause.map((c) => c.value).join(" ") || "*")
-    .filter((candidate) => semver.subset(candidate, range));
-  return contained.length > 0 && semver.subset(range, contained.join(" || "));
+  return clauses.map((clause) => clause.map((c) => c.value).join(" ") || "*");
 }
 
 // Lines that record what was true at a named commit, in a file that cannot be

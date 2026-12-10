@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 
+import semver from "semver";
 import { describe, expect, it } from "vitest";
 
 import { codexAdapter } from "../packages/adapter-codex/src/index.js";
-import { isDatedRecord, matchesDeclaredRanges } from "./check-version-literals.mjs";
+import { declaredCoverage, isDatedRecord, matchesDeclaredRanges } from "./check-version-literals.mjs";
 
 const ADR_0043 = "docs/decisions/0043-capability-evidence.md";
 const adrLines = () => readFileSync(new URL(`../${ADR_0043}`, import.meta.url), "utf8").split(/\r?\n/);
@@ -105,6 +106,62 @@ describe("documented version ranges", () => {
     ])("gives %s the same answer for every order of %j", (range, ranges, expected) => {
       for (const order of orders(ranges)) {
         expect(matchesDeclaredRanges(range, new Set(order)), JSON.stringify(order)).toBe(expected);
+      }
+    });
+
+    it.each([
+      [">=1 <2.0.0-beta", [">=1 <2", ">=2.0.0 <2.0.0-beta"]],
+      [">=1 <2.0.0-rc.1", [">=1 <2", ">=2.0.0 <2.0.0-rc.1"]],
+      [">=1 <1.5.0-beta", [">=1 <1.5.0", ">=1.5.0 <1.5.0-beta"]],
+    ])("joins no range to an empty clause, so %s stays undeclared", (range, ranges) => {
+      // The empty clause admits nothing, but its upper bound would carry the
+      // join over prereleases neither range admits (2.0.0-alpha, 1.5.0-alpha).
+      expect(matchesDeclaredRanges(range, new Set(ranges))).toBe(false);
+    });
+
+    it("leaves every unsatisfiable declared clause out of the coverage", () => {
+      expect(declaredCoverage([">=2.0.0 <2.0.0-beta", ">=1.0.0 <1.0.0", ">2.0.0 <2.0.1-0", "<1.0.0 >1.0.0"])).toEqual(
+        [],
+      );
+      expect(declaredCoverage([">=1 <2", ">=2.0.0 <2.0.0-beta"])).toEqual([">=1.0.0 <2.0.0-0"]);
+    });
+
+    it("admits, in every joined clause, only versions some declared range admits", () => {
+      // A small seeded generator: the same sets on every run.
+      let seed = 0x2f6e2b1;
+      const next = () => {
+        seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+        return seed / 2 ** 32;
+      };
+      const pick = (items) => items[Math.floor(next() * items.length)];
+      const versions = [
+        "1.0.0",
+        "1.0.0-beta",
+        "1.2.0",
+        "1.5.0-0",
+        "1.5.0-alpha",
+        "1.5.0",
+        "1.8.0",
+        "2.0.0-0",
+        "2.0.0-alpha",
+        "2.0.0-beta",
+        "2.0.0",
+        "2.0.1-0",
+        "2.0.1",
+      ];
+      const bound = () => pick(["1", "1.2", "1.5", "1.5.0", "1.5.0-beta", "2", "2.0.0", "2.0.0-beta", "2.0.1-0"]);
+      const range = () => `${pick([">=", ">"])}${bound()} ${pick(["<", "<="])}${bound()}`;
+      for (let round = 0; round < 400; round++) {
+        const declared = Array.from({ length: 1 + Math.floor(next() * 4) }, range);
+        for (const candidate of declaredCoverage(declared)) {
+          for (const version of versions) {
+            if (!semver.satisfies(version, candidate)) continue;
+            expect(
+              declared.some((value) => semver.satisfies(version, value)),
+              `${version} is admitted by ${candidate}, joined from ${JSON.stringify(declared)}, and by none of them`,
+            ).toBe(true);
+          }
+        }
       }
     });
 
