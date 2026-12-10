@@ -181,7 +181,7 @@ async function session(label, script, configuration = {}) {
   let result;
   try {
     if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { settings });
-    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { codexHome: process.env.CODEX_HOME, settings });
+    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { scratchRoot: root, codexHome: process.env.CODEX_HOME, settings });
     else if (harness === "copilot") {
       result = await driveCopilot(scratch, {
         baseUrl: server.baseUrl,

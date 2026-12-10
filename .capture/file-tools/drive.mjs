@@ -13,7 +13,7 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -144,7 +144,9 @@ async function session(harness, script, modelLabel = "hooknostic-playback") {
   try {
     if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, PROMPT);
     else if (harness === "codex")
-      result = await driveCodex(scratch, { baseUrl: `${server.baseUrl}/v1`, name: "hooknostic-playback" }, PROMPT);
+      result = await driveCodex(scratch, { baseUrl: `${server.baseUrl}/v1`, name: "hooknostic-playback" }, PROMPT, {
+        scratchRoot: dirname(scratch),
+      });
     else {
       writeOpencodeConfig(scratch, server.baseUrl, "hooknostic-playback", modelLabel);
       result = await driveOpencode(scratch, modelLabel, PROMPT);

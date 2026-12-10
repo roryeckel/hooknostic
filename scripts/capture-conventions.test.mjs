@@ -87,14 +87,15 @@ if (name === "opencode") {
   process.exit(tee.status ?? 1);
 }
 `;
-  const DRIVE = `const [driver, repo, harness, scratch] = process.argv.slice(2);
+  const DRIVE = `import { dirname } from "node:path";
+const [driver, repo, harness, scratch] = process.argv.slice(2);
 const { driveClaude, driveCodex, driveOpencode, prepareScratch } = await import(driver);
 prepareScratch(repo, harness, scratch);
 const result =
   harness === "claude"
     ? await driveClaude(scratch, { url: "http://127.0.0.1:9" })
     : harness === "codex"
-      ? await driveCodex(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "stand-in" })
+      ? await driveCodex(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "stand-in" }, undefined, { scratchRoot: dirname(scratch) })
       : await driveOpencode(scratch, "stand-in");
 process.exit(result.code ?? 1);
 `;

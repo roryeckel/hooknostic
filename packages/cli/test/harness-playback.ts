@@ -886,9 +886,23 @@ export function copilotCacheEnv(home: string, { create = true }: { create?: bool
  */
 function createCheckedLocations(env: NodeJS.ProcessEnv, names: readonly string[]): void {
   for (const name of names) {
-    const value = env[name];
+    const value = checkedEnvValue(env, name);
     if (value !== undefined) mkdirSync(value, { recursive: true });
   }
+}
+
+/**
+ * The value `env` gives `name`, in whichever spelling it holds it: on Windows a
+ * caller's setting may spell a name in any case (withOwnSettings).
+ */
+export function checkedEnvValue(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== "win32") return env[name];
+  const upper = name.toUpperCase();
+  return Object.entries(env).find(([key, value]) => key.toUpperCase() === upper && value !== undefined)?.[1];
 }
 
 /**
@@ -1262,8 +1276,15 @@ export function codexPlaybackEnv(
     codexHome: string;
     home: string;
     base?: NodeJS.ProcessEnv;
+    /**
+     * The caller's own settings, last of all and before the check, so none can
+     * move a location after it was checked; `null` unsets a name.
+     */
+    settings?: OwnSettings;
+    /** False to plan only: check, and create nothing (createCodexLocations later). */
+    create?: boolean;
   },
-  extra: NodeJS.ProcessEnv = {},
+  extra: OwnSettings = {},
 ): NodeJS.ProcessEnv {
   const env = withOwnSettings(
     // No inherited account location, XDG_* among them: each would name the
@@ -1275,11 +1296,17 @@ export function codexPlaybackEnv(
     copilotCacheEnv(options.home, { create: false }),
     { CODEX_HOME: options.codexHome },
     extra,
+    options.settings ?? {},
   );
   // Checked before anything is created (assertScratchEnv).
   assertScratchEnv(env, options.scratch, { required: ["CODEX_HOME"] });
-  createCheckedLocations(env, ["HOME", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]);
+  if (options.create !== false) createCodexLocations(env);
   return env;
+}
+
+/** Creates the folders a checked Codex environment (codexPlaybackEnv) names. */
+export function createCodexLocations(env: NodeJS.ProcessEnv): void {
+  createCheckedLocations(env, ["HOME", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]);
 }
 
 /**

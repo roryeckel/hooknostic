@@ -26,11 +26,12 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
+import { randomUUID } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -55,7 +56,10 @@ const hookUrl = new URL("ts-resolve-hook.mjs", import.meta.url).href;
 register(hookUrl);
 
 const {
+  assertScratchFolder,
+  checkedEnvValue,
   codexPlaybackEnv,
+  createCodexLocations,
   codexWindowsAccountRefusal,
   copilotPlaybackEnv,
   helperProcessEnv,
@@ -393,89 +397,117 @@ async function drivePi(scratch, model, toolName) {
 }
 
 /**
- * `codexHome` names a scratch CODEX_HOME the caller prepared (a capture's own
- * config.toml); without one the drive makes its own. An inherited CODEX_HOME,
- * which may be the developer's, is never used. `accountProfile` names the
- * profile whose ~/.agents skills the drive disables (writeCodexAccountSkillRules):
- * the operating system's by default, a simulated one in a test. `settings` as
- * for driveClaude.
+ * A Codex drive's plan: every path it will write or give Codex, checked against
+ * `scratchRoot`, which the caller supplies and which contains the project
+ * `scratch`. Writes and creates nothing. The drive's own homes are planned in a
+ * new folder in `scratchRoot`; `codexHome` names a scratch CODEX_HOME the caller
+ * prepared instead (a capture's own config.toml). An inherited CODEX_HOME, which
+ * may be the developer's, is never used. `settings` as for driveClaude, applied
+ * before the check (codexPlaybackEnv), so a setting that moves a home out of
+ * `scratchRoot` is refused rather than applied after the check.
+ */
+export function planCodexDrive(scratch, model, { scratchRoot, codexHome, settings = {} } = {}) {
+  if (typeof scratchRoot !== "string" || scratchRoot === "") {
+    throw new Error(
+      "Refusing a Codex drive without its caller's scratchRoot: every path it writes or gives Codex is checked against that folder.",
+    );
+  }
+  assertScratchFolder(scratch, scratchRoot);
+  const home = join(scratchRoot, `hkn-drift-codex-${randomUUID()}`);
+  const env = codexPlaybackEnv(
+    {
+      scratch: scratchRoot,
+      codexHome: codexHome ?? join(home, "codex-home"),
+      home: join(home, "home"),
+      base: driveEnvironment(),
+      settings,
+      create: false,
+    },
+    model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
+  );
+  return { scratch, env, codexHome: checkedEnvValue(env, "CODEX_HOME"), args: codexExecArgs(scratch, model) };
+}
+
+/**
+ * What a checked plan writes (planCodexDrive): its homes, a Git repository in
+ * the project, and the rules disabling the account's skills in its CODEX_HOME.
+ * `accountProfile` names the profile whose ~/.agents skills those rules disable
+ * (writeCodexAccountSkillRules): the operating system's by default, a simulated
+ * one in a test.
+ */
+export async function applyCodexDrivePlan(plan, { accountProfile } = {}) {
+  createCodexLocations(plan.env);
+  // Codex refuses to run outside a git repo ("Not inside a trusted directory")
+  // — git init in the scratch dir is a capture-skill trap, same as the
+  // playback lane (harness-playback.test.ts:296).
+  await runProcess("git", ["init"], {
+    cwd: plan.scratch,
+    env: helperProcessEnv({ scratch: plan.scratch }),
+    timeoutMs: 30_000,
+  });
+  // Its own CODEX_HOME and home: without CODEX_HOME, Codex reads the account's
+  // ~/.codex whatever HOME says. On Windows neither moves the profile's
+  // ~/.agents skills, so the drive's config disables each one: in the config,
+  // not on the command line, which a .cmd launcher caps.
+  writeCodexAccountSkillRules({ codexHome: plan.codexHome, projectDir: plan.scratch, profile: accountProfile });
+}
+
+/**
+ * The drive: its plan is checked first (planCodexDrive), then the Windows
+ * account refusal, and only then is anything written (applyCodexDrivePlan)
+ * and Codex started. Options as for planCodexDrive and applyCodexDrivePlan.
  */
 export async function driveCodex(
   scratch,
   model,
   prompt = DRIVE_PROMPT,
-  { codexHome, accountProfile, settings = {} } = {},
+  { scratchRoot, codexHome, accountProfile, settings = {} } = {},
 ) {
+  const plan = planCodexDrive(scratch, model, { scratchRoot, codexHome, settings });
   // On Windows only as CI's disposable lane account: anywhere else Codex would
   // read the real profile's ~/.agents/skills (codexWindowsAccountRefusal).
   const refusal = codexWindowsAccountRefusal();
   if (refusal !== undefined) throw new Error(refusal);
+  await applyCodexDrivePlan(plan, { accountProfile });
+  return runProcess("codex", plan.args, { cwd: scratch, input: prompt, timeoutMs: DRIVE_TIMEOUT_MS, env: plan.env });
+}
+
+/** The arguments of a Codex drive's `codex exec`, which reads its prompt from stdin. */
+export function codexExecArgs(scratch, model) {
   const q = tomlLiteral;
-  // Codex refuses to run outside a git repo ("Not inside a trusted directory")
-  // — git init in the scratch dir is a capture-skill trap, same as the
-  // playback lane (harness-playback.test.ts:296).
-  await runProcess("git", ["init"], { cwd: scratch, env: helperProcessEnv({ scratch }), timeoutMs: 30_000 });
-  const home = driveHome("codex");
-  const codexHomeDir = codexHome ?? join(home, "codex-home");
-  // Its own CODEX_HOME and home: without CODEX_HOME, Codex reads the account's
-  // ~/.codex whatever HOME says. On Windows neither moves the profile's
-  // ~/.agents skills, so the drive's config disables each one.
-  writeCodexAccountSkillRules({ codexHome: codexHomeDir, projectDir: scratch, profile: accountProfile });
-  return runProcess(
-    "codex",
-    [
-      "exec",
-      "-",
-      "--dangerously-bypass-hook-trust",
-      "--color",
-      "never",
-      "-c",
-      `model="${model.name}"`,
-      "-c",
-      'model_provider="hooknostic_drift"',
-      "-c",
-      'approval_policy="never"',
-      "-c",
-      'sandbox_mode="danger-full-access"',
-      "-c",
-      'model_providers.hooknostic_drift.name="Hooknostic Drift"',
-      "-c",
-      `model_providers.hooknostic_drift.base_url=${q(model.baseUrl)}`,
-      "-c",
-      'model_providers.hooknostic_drift.wire_api="responses"',
-      // env_key names the env var carrying the disposable local proxy
-      // credential; an empty env_key with requires_openai_auth=false is how the
-      // loopback lane runs.
-      ...(model.key !== undefined
-        ? ["-c", 'model_providers.hooknostic_drift.env_key="HARNESS_LLM_PROXY_KEY"']
-        : ["-c", "model_providers.hooknostic_drift.requires_openai_auth=false"]),
-      "-c",
-      "model_providers.hooknostic_drift.request_max_retries=0",
-      "-c",
-      "model_providers.hooknostic_drift.stream_max_retries=0",
-      "-c",
-      `projects={${q(scratch)}={trust_level=${q("trusted")}}}`,
-    ],
-    {
-      cwd: scratch,
-      input: prompt,
-      timeoutMs: DRIVE_TIMEOUT_MS,
-      env: withOwnSettings(
-        codexPlaybackEnv(
-          {
-            // The drive's own scratch home, and a CODEX_HOME the caller
-            // prepared in its own scratch folder.
-            scratch: codexHome === undefined ? home : [home, codexHome],
-            codexHome: codexHomeDir,
-            home: join(home, "home"),
-            base: driveEnvironment(),
-          },
-          model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
-        ),
-        settings,
-      ),
-    },
-  );
+  return [
+    "exec",
+    "-",
+    "--dangerously-bypass-hook-trust",
+    "--color",
+    "never",
+    "-c",
+    `model="${model.name}"`,
+    "-c",
+    'model_provider="hooknostic_drift"',
+    "-c",
+    'approval_policy="never"',
+    "-c",
+    'sandbox_mode="danger-full-access"',
+    "-c",
+    'model_providers.hooknostic_drift.name="Hooknostic Drift"',
+    "-c",
+    `model_providers.hooknostic_drift.base_url=${q(model.baseUrl)}`,
+    "-c",
+    'model_providers.hooknostic_drift.wire_api="responses"',
+    // env_key names the env var carrying the disposable local proxy
+    // credential; an empty env_key with requires_openai_auth=false is how the
+    // loopback lane runs.
+    ...(model.key !== undefined
+      ? ["-c", 'model_providers.hooknostic_drift.env_key="HARNESS_LLM_PROXY_KEY"']
+      : ["-c", "model_providers.hooknostic_drift.requires_openai_auth=false"]),
+    "-c",
+    "model_providers.hooknostic_drift.request_max_retries=0",
+    "-c",
+    "model_providers.hooknostic_drift.stream_max_retries=0",
+    "-c",
+    `projects={${q(scratch)}={trust_level=${q("trusted")}}}`,
+  ];
 }
 
 /** `settings` as for driveClaude. */
@@ -708,7 +740,8 @@ async function main() {
               name: modelSide.config.model,
               key: modelSide.config.proxyKey,
             };
-      result = await driveCodex(scratch, wired);
+      // The scratch root: the folder prepareScratch made, or the one named, holds the project.
+      result = await driveCodex(scratch, wired, undefined, { scratchRoot: dirname(scratch) });
     } else if (opts.harness === "copilot") {
       const base = opts.transport === "playback" ? server.baseUrl : modelSide.config.proxyUrl;
       result = await driveCopilot(scratch, {

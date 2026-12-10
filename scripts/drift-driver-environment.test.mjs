@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -104,9 +105,15 @@ async function driveCodexWithProfile(accountProfile) {
   writeFileSync(
     call,
     "const { driveCodex } = await import(process.argv[2]); " +
-      'const result = await driveCodex(process.argv[3], { baseUrl: "http://127.0.0.1:9/v1", name: "hooknostic-drift" }, "Reply.", { accountProfile: process.argv[4] }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
+      'const result = await driveCodex(process.argv[3], { baseUrl: "http://127.0.0.1:9/v1", name: "hooknostic-drift" }, "Reply.", { scratchRoot: process.argv[5], accountProfile: process.argv[4] }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
   );
-  return recordDrive("codex", ["profile"], {}, scratch, [call, pathToFileURL(driver).href, scratch, accountProfile]);
+  return recordDrive("codex", ["profile"], {}, scratch, [
+    call,
+    pathToFileURL(driver).href,
+    scratch,
+    accountProfile,
+    root,
+  ]);
 }
 
 /** The `[[skills.config]]` rules in a Codex drive's CODEX_HOME/config.toml, by path. */
@@ -411,6 +418,90 @@ it.runIf(process.platform === "win32")(
   },
   120_000,
 );
+
+/**
+ * Calls the driver's Codex drive alone, the project in a scratch root, with the
+ * options `options` builds from that root and a folder outside it. Reports
+ * whether the stand-in Codex started and what the drive left in the project and
+ * outside.
+ */
+async function driveCodexPaths(name, options) {
+  const caseRoot = join(root, name);
+  const scratchRoot = join(caseRoot, "scratch-root");
+  const scratch = join(scratchRoot, "project");
+  const outside = join(caseRoot, "outside");
+  mkdirSync(scratch, { recursive: true });
+  mkdirSync(outside);
+  const record = join(caseRoot, "codex-started.json");
+  const call = join(caseRoot, "drive-codex-paths.mjs");
+  writeFileSync(
+    call,
+    "const { driveCodex } = await import(process.argv[2]); " +
+      'await driveCodex(process.argv[3], { baseUrl: "http://127.0.0.1:9/v1", name: "hooknostic-drift" }, "Reply.", JSON.parse(process.argv[4]));\n',
+  );
+  const result = await runProcess(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      call,
+      pathToFileURL(driver).href,
+      scratch,
+      JSON.stringify(options({ scratchRoot, outside })),
+    ],
+    {
+      cwd: caseRoot,
+      timeoutMs: 90_000,
+      env: {
+        ...process.env,
+        PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
+        HKN_ENV_RECORD: record,
+      },
+    },
+  );
+  return {
+    output: result.stdout + result.stderr,
+    code: result.code,
+    started: existsSync(record),
+    outside: readdirSync(outside, { recursive: true }),
+    project: readdirSync(scratch, { recursive: true }),
+    scratchRoot: readdirSync(scratchRoot),
+  };
+}
+
+/** Refused before anything was written: no Codex, nothing outside, nothing in the project or beside it. */
+function expectRefusedBeforeWriting(drive, reason) {
+  expect(drive.code, drive.output).not.toBe(0);
+  expect(drive.output).toMatch(reason);
+  expect(drive.started, "a stand-in Codex was started").toBe(false);
+  expect(drive.outside, "created outside the scratch root").toEqual([]);
+  expect(drive.project, "written into the project").toEqual([]);
+  expect(drive.scratchRoot, "created in the scratch root").toEqual(["project"]);
+}
+
+it("refuses a Codex drive whose CODEX_HOME lies outside the caller's scratch root, before writing anything", async () => {
+  const drive = await driveCodexPaths("codex-home-outside", ({ scratchRoot, outside }) => ({
+    scratchRoot,
+    codexHome: join(outside, "codex-home"),
+  }));
+  expectRefusedBeforeWriting(drive, /outside its scratch folder[^\n]*CODEX_HOME=/);
+}, 120_000);
+
+it.each(["CODEX_HOME", "HOME"])(
+  "refuses a Codex drive whose settings would move %s outside the caller's scratch root, before writing anything",
+  async (name) => {
+    const drive = await driveCodexPaths(`codex-settings-${name.toLowerCase()}`, ({ scratchRoot, outside }) => ({
+      scratchRoot,
+      settings: { [name]: join(outside, "moved") },
+    }));
+    expectRefusedBeforeWriting(drive, new RegExp(`outside its scratch folder[^\\n]*${name}=`));
+  },
+  120_000,
+);
+
+it("refuses a Codex drive whose caller names no scratch root", async () => {
+  const drive = await driveCodexPaths("codex-no-root", () => ({}));
+  expectRefusedBeforeWriting(drive, /scratchRoot/);
+}, 120_000);
 
 it.skipIf(process.platform === "win32")(
   "keeps the account's skills off a Codex drive's command line, however many there are",
