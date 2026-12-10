@@ -197,8 +197,8 @@ HKN_CLAUDE_OAUTH_TOKEN=<token> probe.mjs [--scratch <dir>] --paid --spend-model-
   - the file is the path the operator named;
   - the file is in the native format;
   - its `--version` reports the pinned version;
-  - its SHA-256 is the same before and after the session. The runner
-    computes the hash both times and records whether it changed, not the
+  - whether its SHA-256 changed during the session. The runner computes the
+    hash before and after and records only whether the two match, not the
     hash itself.
 
   That the file is Claude Code is the operator's to know.
@@ -247,8 +247,8 @@ its project is a scratch folder too. Its config starts as
     it runs, `spawn-helper` holds the token in its environment. Established
     from the source only; not run on macOS here.
 - **Claude Code**, in its environment. More exactly: the file `--claude`
-  names, which the runner checks for its native format, version and an
-  unchanged hash, but cannot authenticate. If that file is a native launcher
+  names. The runner checks its native format and version and records
+  whether its hash changed, but cannot authenticate it. If that file is a native launcher
   stub, the stub holds the token, and so does whatever it starts.
 - **Whatever Claude Code starts**, the hooks and the MCP server included: they
   get whatever environment Claude Code passes them, which may include the
