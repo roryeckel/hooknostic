@@ -1042,19 +1042,24 @@ jobs:
           echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
           cat "drift-report-${{ matrix.harness }}.log"
           # Copy capture + report next to the workspace for artifact upload.
-          # The driver runs each session in <scratch>/project, its homes beside it;
-          # OpenCode v2's records are in the run's own case root,
-          # <scratch>/opencode-v2-run-*/captured (one run per job).
-          V2_CAPTURED=""
-          for dir in "$SCRATCH_HOST"/opencode-v2-run-*/captured; do
-            if [ -d "$dir" ]; then V2_CAPTURED="$dir"; fi
-          done
+          # The driver runs each session in <scratch>/project, its homes beside it.
           if [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then
             cp -r "$SCRATCH_HOST/project/.opencode/plugins/captured" "./captured-${{ matrix.harness }}"
           elif [ -d "$SCRATCH_HOST/project/captured" ]; then
             cp -r "$SCRATCH_HOST/project/captured" "./captured-${{ matrix.harness }}"
-          elif [ -n "$V2_CAPTURED" ]; then
-            cp -r "$V2_CAPTURED" "./captured-${{ matrix.harness }}"
+          elif [ "${{ matrix.harness }}" = "opencode-v2" ]; then
+            # OpenCode v2's records are in the run's own case root, which the
+            # container made 0700 as its user: copied out by that user, to the
+            # mounted /drift, and required to be a non-empty events file.
+            docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec '
+              for dir in /drift/opencode-v2/opencode-v2-run-*/captured; do
+                if [ -d "$dir" ]; then cp -r "$dir" /drift/v2-captured; fi
+              done'
+            if [ ! -s "$SCRATCH_ROOT/v2-captured/events.jsonl" ]; then
+              echo "no non-empty OpenCode v2 records (captured/events.jsonl) in $SCRATCH_HOST" >&2
+              exit 1
+            fi
+            cp -r "$SCRATCH_ROOT/v2-captured" "./captured-${{ matrix.harness }}"
           fi
 
       - name: Write the verdict artifact

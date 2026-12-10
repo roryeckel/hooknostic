@@ -383,6 +383,57 @@ it("records which part of drift's phase 1 failed, as verify's labels do, and run
   expect(runDriftDrive({ bridge: 6, forceLlm: "true" })).toEqual(["docker: bridge", "code=6", "failed_phase="]);
 });
 
+// OpenCode v2's records, in the run's own case root, which the container
+// creates 0700 as its own user: the step copies them out as that user, inside
+// a container, to the mounted output, and requires a non-empty events file.
+// docker is a stub; the copy container's own script is what it stands for.
+function runV2Copy(records) {
+  const writes =
+    records === undefined
+      ? ""
+      : `mkdir -p "$SCRATCH_ROOT/v2-captured" && printf '%s' ${JSON.stringify(records)} > "$SCRATCH_ROOT/v2-captured/events.jsonl";`;
+  const result = runWatchStep(
+    "Run the drift capture-compare",
+    {
+      "inputs.force_llm": "false",
+      "matrix.harness": "opencode-v2",
+      "matrix.pkg": "@opencode/cli",
+      "matrix.latest": "2.4.6",
+      "matrix.bootstrap": "bin/postinstall.mjs",
+    },
+    `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
+    GITHUB_WORKSPACE="$PWD"
+    docker() {
+      case "$*" in
+        *"opencode-v2-run-"*) echo "docker: copy" >> calls.txt; ${writes} return 0 ;;
+        *"--network bridge"*) echo "docker: bridge" >> calls.txt; return 0 ;;
+        *"--network none"*) echo "docker: none" >> calls.txt; return 0 ;;
+      esac
+    }
+    trap 'code=$?; cat calls.txt; { ls captured-opencode-v2 2>/dev/null || true; } | sed "s/^/copied: /"; exit $code' EXIT`,
+    "harness-watch",
+    records ? 0 : 1,
+  );
+  return {
+    lines: result.stdout.split(/\r?\n/).filter((line) => /^(docker: |copied: )/.test(line)),
+    stderr: result.stderr,
+  };
+}
+
+it("copies OpenCode v2's records out as the container's user, and fails the step on none or an empty file", () => {
+  expect(runV2Copy('{"hook":"event"}\n').lines).toEqual([
+    "docker: bridge",
+    "docker: none",
+    "docker: copy",
+    "copied: events.jsonl",
+  ]);
+  for (const records of ["", undefined]) {
+    const { lines, stderr } = runV2Copy(records);
+    expect(lines).toEqual(["docker: bridge", "docker: none", "docker: copy"]);
+    expect(stderr).toMatch(/no non-empty OpenCode v2 records/);
+  }
+});
+
 it.each([
   ["install", "1", "install-failure"],
   ["install", "4", "install-failure"],

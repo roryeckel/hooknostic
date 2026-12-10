@@ -19,9 +19,11 @@ A runner's `--scratch` option names the folder its harness process runs in.
   Pi sessions there. The homes a drive makes go in other folders of the
   scratch folder, outside the project, and nothing is created beside the
   scratch folder. Without the option, the driver makes a new temporary
-  folder. For OpenCode v2 the driver hands the folder to
-  `opencode-v2/drive.mjs` as its `HKN_CAPTURE_ROOT`. That session runs in
-  `<scratch>/project` too, and its records go to `<scratch>/captured`.
+  folder. For OpenCode v2 the driver makes a fresh case root for each run,
+  `<scratch>/opencode-v2-run-*`, and hands it to `opencode-v2/drive.mjs` as
+  its `HKN_CAPTURE_ROOT` (a case root is single-use). That session runs in
+  `<scratch>/opencode-v2-run-*/project`, and its records go to
+  `<scratch>/opencode-v2-run-*/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs from the checkout root.
 - `pi/probe-tool-failures.mjs`, `pi/probe-console-close.mjs`,
@@ -67,8 +69,9 @@ runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
   - The drift driver's Pi and OpenCode v2 lanes set it, like other runners.
     Pi's goes to `<scratch>/project/captured`, in the project Pi runs in. For
     v2, `opencode-v2/drive.mjs` sets it to `captured/` in its
-    `HKN_CAPTURE_ROOT`, which is the scratch folder: `<scratch>/captured`, not
-    in the `<scratch>/project` folder the session runs in.
+    `HKN_CAPTURE_ROOT`, the run's own folder under the scratch folder:
+    `<scratch>/opencode-v2-run-*/captured`, not in the project folder the
+    session runs in.
   - `pi/run-capture.mjs` treats its caller's `HKN_CAPTURE_DIR` as its own
     choice and passes it on as an absolute path. Without one, it uses
     `pi/captured-<probe>/`.

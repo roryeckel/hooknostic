@@ -538,4 +538,21 @@ describe("harness-watch workflow structure", () => {
       "      checks: read",
     ]);
   });
+
+  // OpenCode v2's drive writes its records in a fresh case root under the
+  // drift container's --scratch, which the container makes 0700 as its own
+  // user (mkdtemp). The host runner's uid may differ, so the copy runs in a
+  // container as that user, to the mounted /drift, and a missing or empty
+  // records file fails the step instead of being skipped.
+  it("copies OpenCode v2's drift records out as the container's user, and requires them non-empty", () => {
+    const drift = jobSource("drift");
+    expect(drift).toContain("COMMON=(--rm --init --user node");
+    expect(drift).toContain('elif [ "${{ matrix.harness }}" = "opencode-v2" ]; then');
+    expect(drift).toContain('docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec \'');
+    expect(drift).toContain("for dir in /drift/opencode-v2/opencode-v2-run-*/captured; do");
+    expect(drift).toContain('if [ ! -s "$SCRATCH_ROOT/v2-captured/events.jsonl" ]; then');
+    expect(drift).toContain('cp -r "$SCRATCH_ROOT/v2-captured" "./captured-${{ matrix.harness }}"');
+    // No host-side read of the container's 0700 run folder.
+    expect(drift).not.toContain('"$SCRATCH_HOST"/opencode-v2-run-');
+  });
 });
