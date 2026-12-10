@@ -31,6 +31,8 @@ export function placeRecorder(plugin, destination) {
     (entry) => entry.isFile() && entry.name === "record.mjs",
   );
   if (recorders.length === 0) throw new Error(`${plugin} holds no record.mjs`);
+  // A record already there is another case's, or another run's: never read as this one's.
+  if (existsSync(destination)) throw new Error(`${destination} already holds a record; each case needs a destination of its own`);
   mkdirSync(dirname(destination), { recursive: true });
   for (const recorder of recorders) {
     writeFileSync(join(recorder.parentPath, DESTINATION_FILE), `${JSON.stringify({ path: destination })}\n`);

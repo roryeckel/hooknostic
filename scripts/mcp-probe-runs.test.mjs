@@ -94,9 +94,12 @@ if (name === "claude") {
   const remembered = join(process.env.CODEX_HOME, "stand-in-marketplace");
   if (args[0] === "plugin" && args[1] === "marketplace") writeFileSync(remembered, args[3]);
   else if (args[0] === "exec") {
-    // The installed plugin's .mcp.json, then the model's 503, as Codex reports it.
+    // The installed plugin's .mcp.json, then the model's 503, as Codex reports
+    // it. A stand-in told HKN_STAND_IN_NO_SERVERS reaches its 503 without
+    // starting any server: a binary that never ran the recorder.
     const market = readFileSync(remembered, "utf8");
-    for (const entry of readdirSync(join(market, "plugins"))) {
+    const plugins = process.env.HKN_STAND_IN_NO_SERVERS ? [] : readdirSync(join(market, "plugins"));
+    for (const entry of plugins) {
       const plugin = join(market, "plugins", entry);
       const { mcpServers } = JSON.parse(readFileSync(join(plugin, ".mcp.json"), "utf8"));
       for (const server of Object.values(mcpServers)) {
@@ -111,39 +114,72 @@ if (name === "claude") {
 }
 `;
 
-/** `bin` holding claude, opencode and codex stand-ins, and an environment that finds them first. */
+/** A stand-in launcher for `name` in `dir`, running `script`, with `set` in its own environment; its path. */
+function launcher(dir, name, script, set = {}) {
+  if (process.platform === "win32") {
+    const path = join(dir, `${name}.cmd`);
+    const sets = Object.entries(set).map(([key, value]) => `@set ${key}=${value}\r\n`);
+    writeFileSync(path, batchFile(`${sets.join("")}@${batchWord(process.execPath)} ${batchWord(script)} ${name} %*`));
+    return path;
+  }
+  const path = join(dir, name);
+  const sets = Object.entries(set).map(([key, value]) => `${key}=${shellWord(value)} `);
+  writeFileSync(
+    path,
+    `#!/bin/sh\n${sets.join("")}exec ${shellWord(process.execPath)} ${shellWord(script)} ${name} "$@"\n`,
+  );
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/**
+ * `bin` holding claude, opencode and codex stand-ins, and an environment that
+ * finds them first; `other` a second codex stand-in, by absolute path, that
+ * reports the same version and starts no server.
+ */
 function standIns(root) {
   const bin = join(root, "bin");
   mkdirSync(bin);
   const script = join(bin, "stand-in.mjs");
   writeFileSync(script, STAND_IN);
-  for (const name of ["claude", "opencode", "codex"]) {
-    if (process.platform === "win32") {
-      writeFileSync(
-        join(bin, `${name}.cmd`),
-        batchFile(`@${batchWord(process.execPath)} ${batchWord(script)} ${name} %*`),
-      );
-    } else {
-      const launcher = join(bin, name);
-      writeFileSync(launcher, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(script)} ${name} "$@"\n`);
-      chmodSync(launcher, 0o755);
-    }
-  }
+  for (const name of ["claude", "opencode", "codex"]) launcher(bin, name, script);
+  const otherBin = join(root, "other-codex");
+  mkdirSync(otherBin);
+  const other = launcher(otherBin, "codex", script, { HKN_STAND_IN_NO_SERVERS: "1" });
   const pathName = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
   return {
-    ...withoutNames(process.env, ["HOOKNOSTIC_PLAYBACK", "HKN_OPENCODE_BINARY", "NODE_OPTIONS"]),
-    [pathName]: bin + delimiter + (process.env[pathName] ?? ""),
+    env: {
+      ...withoutNames(process.env, [
+        "HOOKNOSTIC_PLAYBACK",
+        "HKN_OPENCODE_BINARY",
+        "NODE_OPTIONS",
+        "HKN_STAND_IN_NO_SERVERS",
+      ]),
+      [pathName]: bin + delimiter + (process.env[pathName] ?? ""),
+    },
+    other,
   };
 }
 
-/** The probe at `.capture/<probe>`, run whole with the stand-ins and `--out` a folder of the test's own. */
-function runProbe(probe) {
+/**
+ * The probe at `.capture/<probe>`, run whole with the stand-ins and `--out` a
+ * folder of the test's own; `withOtherCodex` adds the second codex stand-in
+ * (`--codex <path>`).
+ */
+function runProbe(probe, { withOtherCodex = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "hooknostic-mcp-probe-run-"));
   made.push(root);
+  const { env, other } = standIns(root);
   return spawnSync(
     process.execPath,
-    ["--experimental-strip-types", join(repo, ".capture", probe, "probe.mjs"), "--out", join(root, "out")],
-    { cwd: root, env: standIns(root), encoding: "utf8", timeout: 240_000 },
+    [
+      "--experimental-strip-types",
+      join(repo, ".capture", probe, "probe.mjs"),
+      "--out",
+      join(root, "out"),
+      ...(withOtherCodex ? ["--codex", other] : []),
+    ],
+    { cwd: root, env, encoding: "utf8", timeout: 240_000 },
   );
 }
 
@@ -165,8 +201,8 @@ it("mcp-child-path reads back every case's record, from where the case told its 
     "claude declared",
     "opencode undeclared",
     "opencode declared",
-    "codex codex-cli 0.153.0 undeclared",
-    "codex codex-cli 0.153.0 declared",
+    "codex 1 codex-cli 0.153.0 undeclared",
+    "codex 1 codex-cli 0.153.0 declared",
   ]);
   for (const entry of read)
     expect(entry.from).toMatch(/hooknostic-mcp-environment-[^\\/]+[\\/][^\\/]+[\\/]records[\\/]path-recorder\.jsonl$/);
@@ -174,6 +210,25 @@ it("mcp-child-path reads back every case's record, from where the case told its 
   // child; the stand-in passes everything.
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("codex codex-cli 0.153.0 undeclared marker mismatch");
+}, 300_000);
+
+it("mcp-child-path never credits a second codex binary of the same version with the first one's record", () => {
+  // The second binary reports the first's version and reaches its 503 without
+  // starting the recorder: its first case must find no record of its own.
+  const result = runProbe("mcp-child-path", { withOtherCodex: true });
+  const read = recordsRead(result.stderr, "mcp-child-path").map((entry) => entry.label);
+  expect(read, result.stderr.slice(-2000)).toEqual([
+    "claude undeclared",
+    "claude declared",
+    "opencode undeclared",
+    "opencode declared",
+    "codex 1 codex-cli 0.153.0 undeclared",
+    "codex 1 codex-cli 0.153.0 declared",
+  ]);
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toMatch(
+    /MCP child wrote no record to \S*hooknostic-mcp-environment-[^\\/]+[\\/]codex-2-codex-cli-0\.153\.0-undeclared[\\/]records[\\/]path-recorder\.jsonl/,
+  );
 }, 300_000);
 
 it.skipIf(process.platform !== "win32")(

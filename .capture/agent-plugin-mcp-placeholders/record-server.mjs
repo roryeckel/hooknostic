@@ -1,9 +1,9 @@
 import { appendFileSync } from "node:fs";
 import { basename } from "node:path";
 // Where to write: PLACEHOLDER_RECORDER_OUT, which probe.mjs declares in this
-// server's own env block with a file in its run folder (a declared literal
-// reaches the child under Claude, OpenCode and Codex: SIBLING_BOTH in
-// observations.json). Never the temporary folder: the launch redirects it, so a
+// server's own env block with a file in its run folder (in the committed
+// observations, a declared literal reached the child under Claude, OpenCode
+// and Codex: SIBLING_BOTH in observations.json). Never the temporary folder: the launch redirects it, so a
 // path computed from it is not the one the probe reads. Unset, nothing is written.
 const OUT = process.env.PLACEHOLDER_RECORDER_OUT;
 if (!OUT) {

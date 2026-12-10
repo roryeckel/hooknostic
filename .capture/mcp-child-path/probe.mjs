@@ -256,11 +256,17 @@ function asyncRun(command, args, options) {
   });
 }
 
-async function captureCodex(results, scratch, command, loopbackBase) {
+/**
+ * One `--codex` binary's cases. `invocation` (1, 2, ...) is this binary's place
+ * in the run: its case folders are keyed on it, not on the version it reports,
+ * since two binaries can report the same version, and a second binary's case
+ * must never find the first's record.
+ */
+async function captureCodex(results, scratch, command, loopbackBase, invocation) {
   const codexState = { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" };
-  const harnessVersion = version(command, launchIn(scratch, `codex-version-${results.length}`, { own: codexState }));
+  const harnessVersion = version(command, launchIn(scratch, `codex-${invocation}-version`, { own: codexState }));
   for (const variant of variants) {
-    const label = `codex-${harnessVersion.replaceAll(/[^A-Za-z0-9.-]/g, "-")}-${variant}`;
+    const label = `codex-${invocation}-${harnessVersion.replaceAll(/[^A-Za-z0-9.-]/g, "-")}-${variant}`;
     const caseRoot = join(scratch, label);
     const project = join(caseRoot, "project");
     const market = join(caseRoot, "market");
@@ -299,7 +305,7 @@ async function captureCodex(results, scratch, command, loopbackBase) {
       { cwd: project, env, input: "Synthetic packaged MCP environment probe.\n", timeout: 40_000 },
     );
     assert.ok(execution.stderr.includes("503"), `Codex did not reach the loopback model: ${execution.stderr}`);
-    const observed = readObservation(`codex ${harnessVersion} ${variant}`, destination);
+    const observed = readObservation(`codex ${invocation} ${harnessVersion} ${variant}`, destination);
     results.push({
       ...summarize("codex", harnessVersion, variant, observed),
       loopbackModelFailure: true,
@@ -337,7 +343,9 @@ try {
   const results = [];
   captureClaude(results, scratch);
   captureOpenCode(results, scratch);
-  for (const command of codexCommands()) await captureCodex(results, scratch, command, base);
+  for (const [index, command] of codexCommands().entries()) {
+    await captureCodex(results, scratch, command, base, index + 1);
+  }
 
   for (const result of results) {
     const expectedMarker = result.harness !== "codex" || result.variant === "declared" ? marker : null;

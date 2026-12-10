@@ -157,11 +157,14 @@ committed records do not assert.
 
 Because each launch has a temporary folder of its own, the stdio recorder no
 longer writes to the temporary folder: a path it computed there was not the one
-the probe read, so every case failed with "MCP child wrote no record". The
-server's own env block now declares `PLACEHOLDER_RECORDER_OUT`, a file in the
-run's folder, and the probe reads that file back. A literal declared value
-reaches the child under all three harnesses (`SIBLING_BOTH` below), and the
-recorder records only the names it lists, so the observations are unaffected.
+the probe read. With stand-in harnesses (`scripts/mcp-probe-runs.test.mjs`),
+every case then failed with "MCP child wrote no record"; the probe has not been
+run against the real harnesses under these launches. The server's own env
+block now declares `PLACEHOLDER_RECORDER_OUT`, a file in the run's folder, and
+the probe reads that file back, removing it before each case. In the committed
+observations, which predate these launches, a literal declared value reached
+the child under all three harnesses (`SIBLING_BOTH` below); the recorder
+records only the names it lists, so the observations' fields are unaffected.
 Two runs at once no longer share a file.
 
 ## `opencode mcp list` hangs with the projected plugin (2026-12, unresolved)

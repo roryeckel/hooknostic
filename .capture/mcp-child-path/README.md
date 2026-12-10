@@ -37,8 +37,14 @@ which `probe.mjs` writes beside each copy of the recorder in the case's own copy
 of the plugin (`recording.mjs`), naming `<case>/records/path-recorder.jsonl`;
 the probe reads that file back. Not the temporary folder: each harness call's
 launch has its own, so a path the recorder computed from it was not the one the
-probe read, and every case failed with "MCP child wrote no record". Run alone,
-it writes where `PATH_RECORDER_OUT` says, and with neither it writes nothing.
+probe read. With stand-in harnesses (`scripts/mcp-probe-runs.test.mjs`), every
+case then failed with "MCP child wrote no record"; the probe has not been run
+against the real harnesses under these launches, and the committed
+observations predate them. Each `--codex` binary's case folders are keyed on
+its place in the run, not on the version it reports, and a destination that
+already holds a record is refused, so a binary that never starts the recorder
+is not credited with another's record. Run alone, the recorder writes where
+`PATH_RECORDER_OUT` says, and with neither it writes nothing.
 
 Four spawns, all from the same Git Bash parent so the comparison is like for
 like:
