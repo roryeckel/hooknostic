@@ -464,7 +464,9 @@ and locators, and `GH_*`. Git reads no system configuration and a scratch
 global one, the XDG base directories are the scratch account's, and
 `NODE_V8_COVERAGE` is held empty, so that Node's spawn copies no coverage
 setting in (`copilotAccountEnv`, `helperProcessEnv`). This applies to the
-harness child and its helpers only. The test process keeps its own
+harness child and its helpers only. Every such child also gets a working
+folder inside its scratch folder, `--version` and helpers included, and
+`assertScratchFolder` refuses one given none. The test process keeps its own
 environment, and neither the suite nor CI runs under `NODE_V8_COVERAGE` or a
 `NODE_OPTIONS` loader. The runner passes on only the provider variables a caller
 names with `--pass`. The Codex account-skills control

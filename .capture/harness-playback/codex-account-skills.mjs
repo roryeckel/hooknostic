@@ -48,7 +48,9 @@ if (process.platform === "win32") {
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const {
   assertScratchEnv,
+  assertScratchFolder,
   codexSkillDocuments,
+  helperProcessEnv,
   runProcess,
   scratchHomeEnv,
   startModelPlayback,
@@ -108,7 +110,8 @@ async function drive(name, { prepare = () => {}, check = () => "" } = {}) {
   const { profile, codexHome, env } = disposableProfile(caseRoot);
   skill(join(project, ".agents", "skills", "project-probe"), "project-probe");
   prepare({ project, codexHome, profile, caseRoot });
-  await runProcess("git", ["init", "-q"], { cwd: project, env: process.env, timeoutMs: 30_000 });
+  assertScratchFolder(project, caseRoot);
+  await runProcess("git", ["init", "-q"], { cwd: project, env: helperProcessEnv({ scratch: caseRoot }), timeoutMs: 30_000 });
   const server = await startModelPlayback("openai-responses", "rewrite", [{ kind: "text", text: "ready" }]);
   try {
     // Checked again as it starts: every home and state location in the case.

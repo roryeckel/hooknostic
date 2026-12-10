@@ -1078,6 +1078,37 @@ export function canonicalLocation(path: string): string {
 }
 
 /**
+ * Throws unless `folder`, a child process's working folder, is given and lies
+ * inside `scratch` (or one of the folders it lists), where both are on disk
+ * (canonicalLocation). A child given none would run in this process's own
+ * folder, the checkout for a runner started from it.
+ */
+export function assertScratchFolder(
+  folder: string | undefined,
+  scratch: string | readonly string[],
+  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+): void {
+  if (typeof folder !== "string" || folder === "") {
+    throw new Error("Refusing to start a child process with no working folder: every child gets a scratch one.");
+  }
+  const fold = (path: string) => (platform === "win32" ? path.toLowerCase() : path);
+  let location: string;
+  try {
+    location = fold(canonicalLocation(folder));
+  } catch (error) {
+    throw new Error(`Refusing to start a child process in working folder ${folder}: ${String(error)}`, {
+      cause: error,
+    });
+  }
+  const roots = (typeof scratch === "string" ? [scratch] : scratch).map((root) => fold(canonicalLocation(root)));
+  if (!roots.some((root) => location === root || location.startsWith(root.endsWith(sep) ? root : root + sep))) {
+    throw new Error(
+      `Refusing to start a child process in working folder ${folder}, outside its scratch folder ${[scratch].flat().join(", ")}.`,
+    );
+  }
+}
+
+/**
  * Throws unless every home and state location `env` gives a harness lies
  * inside `scratch` (or one of the folders it lists): each ACCOUNT_LOCATIONS
  * name it sets, in every spelling a child reads, and on Windows HOMEDRIVE plus

@@ -52,7 +52,8 @@ function copilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    roots.push(runHelper("npm", ["root", "-g"], { scratch: helperScratch(), encoding: "utf8", shell: true }).trim());
+    const lookup = helperScratch();
+    roots.push(runHelper("npm", ["root", "-g"], { scratch: lookup, cwd: lookup, encoding: "utf8", shell: true }).trim());
   } catch {
     // The platform root above covers an npm install without a spawnable shell.
   }

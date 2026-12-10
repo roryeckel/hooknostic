@@ -124,6 +124,7 @@ const server = createServer((request, response) => {
   // Under a helper's checked environment, the CGI's own variables set on it.
   const cgi = spawnHelper("git", ["http-backend"], {
     scratch: ROOT,
+    cwd: ROOT,
     extra: {
       GIT_PROJECT_ROOT: ROOT,
       GIT_HTTP_EXPORT_ALL: "1",

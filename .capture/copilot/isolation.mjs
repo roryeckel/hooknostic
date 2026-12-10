@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { assertScratchEnv, copilotAccountEnv, helperProcessEnv } = await import(
+const { assertScratchEnv, assertScratchFolder, copilotAccountEnv, helperProcessEnv } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 
@@ -39,13 +39,16 @@ export function helperEnv(scratch, extra = {}) {
 }
 
 /**
- * execFileSync for a helper under its checked environment.
+ * execFileSync for a helper under its checked environment, in `options.cwd`,
+ * which must be given and lie inside `scratch` (assertScratchFolder): a helper
+ * given no working folder would run in the runner's own, the checkout.
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{ scratch: string | string[], extra?: Record<string, string> } & import("node:child_process").ExecFileSyncOptions} options
+ * @param {{ scratch: string | string[], cwd: string, extra?: Record<string, string> } & import("node:child_process").ExecFileSyncOptions} options
  */
 export function runHelper(command, args, { scratch, extra, ...options }) {
+  assertScratchFolder(options.cwd, scratch);
   return execFileSync(command, args, { ...options, env: helperEnv(scratch, extra) });
 }
 
@@ -57,6 +60,8 @@ export function runHelper(command, args, { scratch, extra, ...options }) {
  * @param {{ scratch: string | string[], extra?: Record<string, string> } & import("node:child_process").SpawnOptions} options
  */
 export function spawnHelper(command, args, { scratch, extra, ...options }) {
+  // As runHelper: a working folder inside the scratch folder, or no start.
+  assertScratchFolder(options.cwd, scratch);
   return spawn(command, args, { ...options, env: helperEnv(scratch, extra) });
 }
 
@@ -134,5 +139,7 @@ export function copilotVersion(bin, scratchRoot, { pass = [], extra = {} } = {})
   mkdirSync(scratchRoot, { recursive: true });
   const scratch = mkdtempSync(join(scratchRoot, "hkn-copilot-version-"));
   const env = copilotCaptureEnv({ scratch, pass, extra: { COPILOT_AUTO_UPDATE: "false", ...extra } });
-  return execFileSync(bin, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  // In its own scratch folder, never the runner's.
+  assertScratchFolder(scratch, scratch);
+  return execFileSync(bin, ["--version"], { cwd: scratch, env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
 }

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -67,6 +67,80 @@ describe("the Copilot capture runners", () => {
       }
     },
   );
+});
+
+describe("every child a Copilot runner starts", () => {
+  // A recording spawn: child_process patched in a Node child, with the change
+  // synced into ES module imports, so isolation.mjs's own calls are recorded
+  // and nothing runs.
+  const RECORDER = `import { createRequire, syncBuiltinESMExports } from "node:module";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+const childProcess = createRequire(import.meta.url)("node:child_process");
+const records = [];
+for (const name of ["execFileSync", "spawn"]) {
+  const real = childProcess[name];
+  childProcess[name] = (command, args, options) => {
+    records.push({ name, command, args, cwd: options?.cwd ?? null });
+    if (name === "spawn") return real(process.execPath, ["-e", ""], { stdio: "ignore", cwd: process.cwd() });
+    return "GitHub Copilot CLI 9.9.9\\n";
+  };
+}
+syncBuiltinESMExports();
+const isolation = await import(process.argv[2]);
+const root = process.argv[3];
+const scratch = mkdtempSync(join(root, "case-"));
+const outcome = (run) => {
+  try {
+    run();
+    return "ran";
+  } catch (error) {
+    return String(error.message);
+  }
+};
+const result = {
+  version: (() => {
+    try {
+      return isolation.copilotVersion("copilot", root);
+    } catch (error) {
+      return String(error.message);
+    }
+  })(),
+  helperWithout: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch })),
+  helperOutside: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch, cwd: root })),
+  helperInside: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch, cwd: scratch })),
+  spawnWithout: outcome(() => isolation.spawnHelper("git", ["http-backend"], { scratch })),
+  records,
+  scratch,
+};
+process.stdout.write(JSON.stringify(result));
+`;
+
+  it("gets a working folder inside its scratch folder, and one given none is refused", () => {
+    const script = join(root, "record-children.mjs");
+    writeFileSync(script, RECORDER);
+    const folder = mkdtempSync(join(root, "children-"));
+    const isolation = pathToFileURL(join(ROOT, ".capture/copilot/isolation.mjs")).href;
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", script, isolation, folder], {
+      cwd: folder,
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const seen = JSON.parse(result.stdout.trim().split("\n").at(-1));
+    // --version runs in a scratch folder of its own, inside the root it was given.
+    expect(seen.version).toBe("GitHub Copilot CLI 9.9.9");
+    const version = seen.records.find((record) => record.args?.[0] === "--version");
+    expect(version?.cwd ?? null, "the --version call's working folder").not.toBeNull();
+    expect(version.cwd.startsWith(folder), version.cwd).toBe(true);
+    // A helper with no working folder, or one outside its scratch folder, never starts.
+    expect(seen.helperWithout).toMatch(/working folder/);
+    expect(seen.helperOutside).toMatch(/working folder/);
+    expect(seen.spawnWithout).toMatch(/working folder/);
+    expect(seen.helperInside).toBe("ran");
+    const git = seen.records.filter((record) => record.command === "git");
+    expect(git.map((record) => record.cwd)).toEqual([seen.scratch]);
+  });
 });
 
 /** The Copilot runners that drive a terminal. */
