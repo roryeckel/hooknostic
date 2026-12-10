@@ -343,11 +343,14 @@ only, the drive does the following:
      and under any message name.
    - No INFO line comes from the server process (`role=server`). The drive's
      own `--version` call does not count.
-   - The server logged an `rg` other than the expected one. The server's
-     lines are those tagged `role=server`, plus untagged lines from the same
-     run; the CLI's own spawns do not count. The expected one is the seeded file,
-     unless the harness's `PATH` holds an `rg`, which the harness looks up
-     first.
+   - The server logged an `rg` other than the one the build's lookup should
+     reach. The server's lines are those tagged `role=server`, plus untagged
+     lines from the same run; the CLI's own spawns do not count. That `rg` is
+     the harness's `PATH` one if it has one (`lookup: path`, looked up first by
+     every build read); else, if the build wrote its own copy under
+     `<cache>/opencode/bin/ripgrep/` (`lookup: embedded`, 2.4.5 and later),
+     that copy; else the seeded file (`lookup: legacy`). Only the legacy
+     lookup requires the seed.
    - The log covers the tool calls, the server logs the processes it starts
      (2.0.17), and no `rg` is among them. "Covers" means at least one server
      line at or after the first `glob`/`grep` call, timed by the capture's
@@ -355,9 +358,13 @@ only, the drive does the following:
    - The seeded file no longer carries its modification time, meaning
      something replaced it.
 
-   `ripgrep.json` records the seed, the expected `rg`, the `rg` processes
-   logged, and `coversTools`. Its `verified: true` means the checks ran and
-   passed; with `coversTools: false` they could not see the tool calls.
+   `ripgrep.json` records the seed, `downloaded: false`, the `lookup`, the
+   `rg` paths it `accepted`, any `embedded` copy found, the `rg` processes
+   logged, `coversTools`, and, separately from "no download", which
+   `executable` ran and whether that was the seed (`usedSeed`). Both are null
+   when the server logged no `rg` spawn (2.3.2 and later log none): unknown,
+   not "the seed". Its `verified: true` means the checks ran and passed; with
+   `coversTools: false` they could not see the tool calls.
 
    A `tools` run that produced no seed record fails before the harness
    starts, so the check is never skipped. The playback test also requires
@@ -428,6 +435,39 @@ checks both pins. The test's own `ensureRipgrep()` call and the drive's seed
 and verify phases are unchanged. Inside the namespace they find the verified
 copy, and any fetch they attempted would fail as `ripgrep pre-seed failed: …`
 instead of downloading.
+
+**2.4.4 to 2.4.6: an embedded ripgrep (2026-12-08).** Release notes say
+ripgrep is bundled from 2.4.4 or 2.4.5. Binary reading (weaker than capture,
+as above) of the Windows x64 executables:
+
+- 2.4.4 downloads ripgrep **15.2.0**, not 15.1.0, and still looks for `rg.exe`
+  on `PATH`, then in `<cache>/opencode/bin/rg.exe`, so the pre-seed (15.1.0)
+  is still found first and used.
+- 2.4.5 and 2.4.6 embed ripgrep **16.0.0** in the executable
+  (`B:/~BUN/root/rg-*.exe`, with a SHA-256 pin). The lookup is `rg.exe` on
+  `PATH`, then `OPENCODE_RIPGREP_PATH`, then the embedded copy, which is
+  written to `<cache>/opencode/bin/ripgrep/<version>-<hash>/rg.exe`. A download
+  remains only for a build with nothing embedded. `<cache>/opencode/bin/rg.exe`
+  is no longer looked up at all.
+
+Live, the `tools` drive on 2.4.6: `glob` and `grep` completed; the harness
+wrote its embedded copy to `bin/ripgrep/16.0.0-73fbf84fb6190911/rg.exe`
+(SHA-256 `73fbf84f…`, the embedded pin); the seed at `bin/rg.exe` was left
+untouched and unused; the log named no ripgrep at all; and the seed check
+passed with `verified: true` and `coversTools: true`. So from 2.4.5 the
+pre-seed is inert but harmless, and the download scan still holds.
+
+The check now tells the two apart (review follow-up, 2026-12-08). It still
+seeds every run: the reference build and every build through 2.4.4 use the
+seed, and the Linux and macOS executables of 2.4.5 and later were not read.
+It records the embedded candidate on its own and accepts it as the `rg` an
+embedded build runs, so a later build that logs spawning it is not
+rejected, while a spawn of the seed or of any other `rg` on such a build
+still fails. Re-run on 2.4.6: `lookup: embedded`, the 16.0.0 copy recorded,
+`executable` and `usedSeed` null (no spawn logged). On 2.0.17: `lookup:
+legacy`, `executable` the seed, `usedSeed: true`. Unit mutants (the old
+seed-only lookup, accepting any `rg` once a copy exists, and reporting the
+seed as used with no spawn logged) each fail a test.
 
 ## Remaining-capability audit
 
@@ -861,6 +901,268 @@ Consequence: 2.4.1 stays inside the `>=2.0.17 <3` profile. No normalized view,
 effect or capability cell changed. Playback now matches whichever wrapper the
 build's validation record says, and asserts the SSE sequence as discovery
 POSTs, one failed `initialize` and no GET.
+
+## bash and cwd repair (2026-12-08)
+
+**Question.** OpenCode's built-in tool-input repair plugin rewrites some model
+calls inside `execute.before`: from 2.2.5 (anomalyco/opencode#60687) it runs a
+call to `bash` as `shell` when no tool is named `bash`, and from 2.4.5
+(anomalyco/opencode#68184) it renames a shell call's `cwd` to `workdir`, which
+it used to drop. The toolmap knows only `shell` and `workdir`. Does the
+generated hook see the call before the repair (`bash` is `other`, so a
+`kind: "shell"` guard would never run for a command the host then runs; a raw
+`cwd` would leave `tool.shell.cwd` missing for a command running there) or
+after it?
+
+**Method.** `drive.mjs alias` scripts three calls from the loopback model
+(constructed replies; the payloads are the harness's own):
+`bash {command}` carrying the playback hook's rewrite marker, `bash {command}`
+carrying its block marker, and `shell {command, cwd: "<project>/working
+directory"}` whose command writes `cwd-probe.txt` relative to the directory it
+ran in. `alias-match` builds the hooks with `match: { kind: "shell" }`, and
+`package-hooks-alias` loads them from a packed hooks-only package instead of
+project wiring, since the two load at different points. The playback trace now
+records each tool event's input and `tool.shell.cwd`, so the run shows what
+the generated hook itself received. Windows 11, native scratch installs of
+2.0.17, 2.2.4, 2.2.5, 2.4.4, 2.4.5 and 2.4.6 behind `HKN_OPENCODE_BINARY`,
+isolated state, no credential or paid model.
+
+**Observed.**
+
+| Build | The hook's view of `bash` | Outcome | The hook's view of `cwd` | Ran in |
+| --- | --- | --- | --- | --- |
+| 2.0.17, 2.2.4 | `bash`, kind `other` | refused: `No tool named "bash"`; neither marker written | dropped | session directory |
+| 2.2.5 | `shell`, kind `shell` | rewrite ran, block held; content gains `There is no "bash" tool, so this ran as "shell"…` | dropped | session directory |
+| 2.4.4 | `shell` | the same; the note now first, in `<tool-repair>` | dropped | session directory |
+| 2.4.5, 2.4.6 | `shell` | the same | `workdir`, so `tool.shell.cwd` set | `working directory` |
+
+The capture plugin, a project plugin like the generated one, saw the same
+repaired call in every run, and on 2.4.6 all three routes agree. No other
+plugin was loaded. The bus
+events still say what the model sent: `session.tool.input.started` names
+`bash`, and `session.tool.called` carries the raw `cwd`. Only the hook
+boundary is repaired.
+
+`alias-plugin-bash` (2.4.6) has the capture plugin register its own `bash`
+tool, which echoes its input and runs no shell. The repair then left both
+`bash` calls alone: the hooks saw `bash` (kind `other`), and the plugin's
+tool ran, writing neither marker.
+
+**Consequences.** The guarantee is scoped to what ran. In every configuration
+probed, the repair ran before the generated hooks' `execute.before`: project
+wiring on each build from 2.2.5, and on 2.4.6 also a packed hooks-only
+package and a `kind: "shell"` matcher, which would not have run for these
+calls had the hooks seen `bash`. In those configurations a model's `bash`
+call that the host runs as its built-in `shell` reached the hooks as `shell`,
+and before the repair existed the host refused it. Only the generated plugin
+and the capture plugin were loaded, so this does not establish the order
+against every other plugin. A plugin that registers its own `bash` tool is a
+different case (`alias-plugin-bash`): its calls are not repaired, run that
+tool, and reach the hooks as `bash`, kind `other`, so a `kind: "shell"` hook
+does not guard them. No hook in these runs saw a raw `cwd`, and
+`tool.shell.cwd` matched where the command ran, absent exactly when that was
+the session directory. The toolmap is unchanged: `bash` stays absent, which
+is right for a plugin's own `bash` tool, whose shape is that plugin's. `promote-audits.mjs alias
+<version>=<root> ...` promoted `tool-bash-before` (2.0.17),
+`tool-bash-repaired-after` (2.2.5), `tool-shell-cwd-dropped-before` (2.0.17)
+and `tool-shell-cwd-renamed-before` (2.4.5), and each build's tool hooks and
+bus events as `alias/events-<version>.jsonl`. The playback test "a model's bash
+call runs only as a shell call the hooks saw" asserts the matching row for the
+build under test, taking the thresholds from the 2.2.5 and 2.4.5 validation
+records. Mutants: the 2.2.5 record moved to 2.2.4 and run against 2.2.4 (the
+hooks saw `bash`), and `cwdKey: "cwd"` run against 2.4.6 (`tool.shell.cwd`
+missing while the command ran in `working directory`), each failed all three
+modes.
+
+Not probed: other plugins loaded beside the generated one (npm packages,
+user-level plugins, plugins registering `execute.before` themselves) in any
+order, Linux and macOS, the TUI and the background service, a Code Mode
+script calling `tools.bash` or passing `cwd` (the upstream review says Code
+Mode calls take the same repair), and a call sending its whole input as a JSON
+string, where upstream says `cwd` is still dropped.
+
+## Permission decline and siblings (2026-12-08)
+
+**Question.** From 2.4.5 a declined permission ends the step as a user stop
+(anomalyco/opencode#68079), and a declined or crashed tool stops the step's
+parallel tools (#68077). What do the hooks see when a permission is refused,
+by the generated `permission.request` hook or by the user: which execution
+event ends the turn, does `turn.stop` dispatch, does stop prevention post, and
+do the stopped siblings report `tool.error`?
+
+**Method.** `drive.mjs decline` and `decline-reply` run `serve --stdio` with
+the generated playback hooks, stop prevention and notices on
+(`prevent-stop-once,notify`), through `decline-audit.mjs`. Two sessions each:
+`single`, where every permission asks and the model makes one shell call, and
+`siblings`, where a session rule asks only for a command naming
+`hooknostic-decline` and the model makes that call and an allowed one in the
+same step, which writes `sibling-started.txt` at once and
+`sibling-finished.txt` 5 s later. In `decline` the hook's
+`permission.request` block denies the ask (`permission-deny`); in
+`decline-reply` the drive rejects it through
+`POST /session/:id/permission/:id/reply` as a user would. The audit then
+waits for the prevention continuation and its notice (`decline`), or 8 s
+(`decline-reply`). Windows 11, 2.0.17, 2.4.4, 2.4.5 and 2.4.6, isolated
+state, loopback model.
+
+**Observed.**
+
+| | 2.0.17, 2.4.4 | 2.4.5, 2.4.6 |
+| --- | --- | --- |
+| Hook block | `execute.after` error (Tool.Error wrapping `Permission.BlockedError`; on 2.0.17 its message read `Unable to execute command: …`), `tool.error`; the model continues, the execution succeeds, prevention posts and its continuation runs, the next stop takes the notice; the sibling runs to the end and reports `tool.after` | the same, with the hook's message |
+| User reject | `session.execution.interrupted`, reason `shutdown`; `turn.stop` once, nothing posted; no `execute.after` for the declined call; the sibling runs to the end, reports `tool.after`, and the execution ends after it | reason `user`; `turn.stop` once, nothing posted; the sibling is interrupted (`session.tool.failed`: `Tool execution interrupted`) before its command wrote a marker, and neither call reaches `execute.after` |
+
+`evaluate` fired with `ask` for the declined call and `allow` for the
+sibling. No run executed the declined command.
+
+**Consequences.** No code change. A hook's block is a tool error, not a
+decline: it never ends the turn or stops siblings, and prevention still
+applies after it. A user's decline ends the turn as interrupted on every
+build, so the shim posts nothing, as before. What changed in 2.4.5 is the
+reason and the sibling: an interrupted sibling dispatches neither `tool.after`
+nor `tool.error`, so a hook pairing `tool.before` with an after-event sees
+none for it. The `permission.request.block`, `turn.stop.observe`,
+`turn.stop.prevent` and `tool.error.observe` rationales say so.
+`promote-audits.mjs decline <version>=<root> ...` promoted each run as
+`decline/<effect>-<version>.json` (reduced to the fields the claims read),
+`execution-interrupted-decline` (2.4.5) and `tool-shell-denied-after`
+(2.4.6). The playback test "a denied ask fails only its call, a declined one
+stops the execution" asserts the table for the build under test, with the
+2.4.5 threshold read from its validation record.
+
+The serve drives' API calls time out after 15 s. On this machine, under load
+from other concurrent harness runs, the first prompt, which sets the plugins
+up, sometimes took longer, and the deeper the project directory the longer
+(the server watches every ancestor). `HKN_API_TIMEOUT_MS` raises the bound for
+a local capture; the runs above used 60000 and the default OS-temp root.
+`lifecycle.mjs` now names the route and keeps the server's output when a call
+times out.
+
+Not probed: a decline through the TUI, a question cancellation or a crashed
+tool (which #68077 also covers), a sibling whose command was already running
+when the decline arrived (in every 2.4.5 and 2.4.6 run it was stopped before
+it wrote its first marker), and Linux and macOS. The playback test therefore
+asserts a stopped sibling only at the hooks (no `tool.after`, no
+`tool.error`), not by its marker, which on another OS could still appear if
+the host stops the tool without killing its process.
+
+## Code Mode call ids and permission prompts (2026-12-08)
+
+**Question.** From 2.3.1 each tool call inside a Code Mode program gets its
+own call id in hooks, while permission prompts stay on the outer `execute`
+call's id (anomalyco/opencode#64324). `permission.request.correlation.toolCallId`
+is the evaluation's `source.id`, rated `exact`. For a prompt an inner call
+raises, which `tool.before` does it match?
+
+**Method.** `drive.mjs codemode-ask` runs `serve --stdio` with the MCP
+fixture server and the custom tool beside it (as the `mcp-` drives have them),
+through `codemode-audit.mjs`: one session whose every permission asks, and one
+scripted `execute` program that calls `tools.hooknostic.hooknostic_echo` and
+`tools.hooknostic.custom_echo` together. The drive answers each pending
+permission `once` through the API. The playback trace now records each
+event's `correlation.toolCallId`. Windows 11, 2.0.17, 2.3.0, 2.3.1 and 2.4.6,
+isolated state, loopback model.
+
+**Observed.** Only the MCP call asked (`action` is its tool name, `resources`
+`*`); the outer `execute` and the custom tool did not.
+
+| Build | Outer `execute` | Inner calls at `execute.before`/`after` | The prompt's `source.id` |
+| --- | --- | --- | --- |
+| 2.0.17, 2.3.0 | `call_probe_1` | `call_probe_1`, both | `call_probe_1` |
+| 2.3.1, 2.4.6 | `call_probe_1` | one id each, neither the outer's | `call_probe_1` |
+
+The generated hooks' `tool.before`, `tool.after` and `permission.request`
+carried the same ids, decoded unchanged. On 2.4.6 the MCP server's
+`tools/call` carried no call id (`_meta` has the session id and a progress
+token); the other builds' were not compared.
+
+**Consequences.** No code change. `permission.request.correlation.toolCallId`
+stays `exact` under ADR-0027 (the native event carries the value), and its
+rationale now says that for an inner call the value is the program's id: from
+2.3.1 it matches the outer `execute`'s `tool.before` and no inner call's. The
+`tool.*.correlation.toolCallId` rationales say inner calls shared the program's
+id up to 2.3.0. The rating stays `exact`, and the rationale says the id joins
+to the outer `execute` call, not to a unique inner call, and that the inner
+call must not be inferred from the evaluation's `action`: it names the inner
+tool, but nothing in it tells two concurrent inner calls of the same tool
+apart. `promote-audits.mjs codemode <version>=<root> ...`
+promoted each run as `codemode/codemode-<version>.json`,
+`permission-ask-codemode` and `tool-mcp-inner-own-id-before` (both 2.3.1).
+The playback test "keeps a Code Mode prompt on the program's call id" asserts
+the table for the build under test, with the 2.3.1 threshold read from its
+validation record.
+
+Also seen, not acted on: from 2.3.0 the MCP call's evaluation carries
+`metadata: { input: {} }` (2.0.17: `metadata: {}`); shell evaluations carry no
+`metadata` on any build probed. Whether `metadata.input` is the inner call's
+input was not probed with a non-empty input, and nothing decodes it.
+
+## Shell timeouts and background commands (2026-12-08)
+
+**Question.** From 2.3.1 a shell command that outlives its timeout moves to
+the background instead of being killed. What does `execute.after`, and so
+`tool.after`, report for it?
+
+**Method.** `drive.mjs shell-background` (`run --standalone`, generated
+project wiring) scripts two shell calls: one whose command writes
+`timeout-finished.txt` after 12 s, given `timeout: 1000`, and one whose
+command writes `background-finished.txt` after 3 s, given `background: true`,
+both arguments the advertised shell schema lists (on 2.0.17 too). The
+captures below ran with 4 s and 2 s; the playback drive now spaces the two
+results about 8 s apart (constructed timing), so each starts an execution of
+its own instead of possibly being steered into the other's. Windows 11,
+2.0.17, 2.3.0, 2.3.1 and 2.4.6, isolated state, loopback model.
+
+**Observed.**
+
+| Build | Outlived its timeout | `background: true` |
+| --- | --- | --- |
+| 2.0.17 | killed; `execute.after` completed with `Command exceeded timeout of 1000 ms…` and `Timed out before completion`; the marker never written | the launch notice at once; `run --standalone` exited as the execution ended, before the command finished: no marker, no result |
+| 2.3.0 | killed (`exit 143`, `SIGTERM`); `execute.after` completed with `Command timed out after 1 seconds…`; the marker never written | `execute.after` completed at once with `Command moved to the background (shell ID: …)`; the command finished, and its result reached the inbox as a synthetic `<shell id=… state="completed" …>` message that started another execution |
+| 2.3.1 | `execute.after` completed at once with the launch notice and `The command did not finish within its timeout of 1 seconds and was moved to the background…` (`result.output` has the `shellID`, `exitCode: null`); the command finished, and its result started another execution as above | the same as 2.3.0 |
+| 2.4.6 | as 2.3.1; the result wrapped as `<background-result kind="shell" …>` | as 2.3.1, with the new wrapper |
+
+Each execution a result started dispatched `turn.stop` without a turn id:
+two in all on 2.3.0, three on 2.3.1 and 2.4.6 (one on 2.0.17). The builds
+between 2.0.17 and 2.3.0 were not probed for when `run` began waiting.
+
+**Consequences.** No code change. `tool.after` for a backgrounded command
+reports the launch notice, as for a background subagent, and the command's
+output reaches no tool hook; `tool.after.observe`, `turn.stop.observe` and the
+`turn.stop.correlation.turnId` rationale say so.
+`promote-audits.mjs shell-background <version>=<root> ...` promoted
+`tool-shell-timeout-after` (2.3.0), `tool-shell-timeout-background-after`
+(2.3.1) and each build's result message as
+`shell-background/inbox-<version>.json` (2.0.17's run was not promoted).
+The playback test "reports a backgrounded shell command's launch notice"
+asserts the table for the build under test, with the 2.3.1 and 2.3.0
+thresholds read from their validation records. It reads the portable
+`tool.after` output from the generated hooks' trace (now recorded), requires
+it to equal the content the model got and to name the launched shell id, and
+follows each result from its inbox item, by that shell id, to the execution
+it started and that execution's `turn.stop`, which must carry no turn id,
+while the prompt's own execution stops with the prompt's id. A decoder
+reporting `result.output` instead, and a shim keeping the prompt's id
+pending past its execution, each failed it on 2.4.6. Not probed: a backgrounded
+command that fails, and the TUI.
+
+## Compaction on 2.4.6 (2026-12-08)
+
+Upstream's 2.3.1 runs automatic compaction in the background by default
+(`compaction.background`). `drive.mjs lifecycle` was re-run on 2.4.6
+(Windows, isolated state, loopback model). Manual compaction through
+`POST /session/:id/compact` now answers with a queued inbox item
+(`type: "compaction"`, `delivery: "steer"`) and runs as an execution of its
+own (`session.execution.started`, `session.compaction.started`, `…ended`,
+`session.execution.succeeded`). The compaction callback ran before summary
+generation, the summary request carried the generated
+`context.compact.before` marker, and `context.compact.before` and
+`context.compact.after` dispatched once each, so the `exact` ratings stand
+for manual compaction, and the rationales say they rest on that route.
+Automatic compaction was not driven: the free lane cannot fill a context
+deterministically (`docs/testing.md`). It is recorded as inconclusive, in the
+rationales and in the `context-compact` scenario's OpenCode reason
+(`packages/testkit/src/scenarios.ts`), which the scheduled lanes report.
 
 ## 2.5.0
 
