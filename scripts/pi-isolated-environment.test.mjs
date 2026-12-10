@@ -10,7 +10,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   caseRoot,
+  globalNpmPrefix,
   isolatedPiEnvironment,
+  npmPrefixEnvironment,
   removeCaseRoot,
   scratchOption,
   teeEnvironment,
@@ -143,5 +145,87 @@ describe("caseRoot", () => {
     expect(dirname(root)).toBe(tmpdir());
     removeCaseRoot(undefined, root);
     expect(existsSync(root)).toBe(false);
+  });
+});
+
+describe("npm prefix -g", () => {
+  // npm's real configuration, the credentials pi reads in Windows spellings,
+  // npm auth values, and an enclosing Claude session's names in mixed case.
+  const inherited = {
+    PATH: "/bin",
+    APPDATA: "/real/appdata",
+    USERPROFILE: "/real/profile",
+    npm_config_prefix: "/real/npm-prefix",
+    npm_config_userconfig: "/real/profile/.npmrc",
+    npm_config__authToken: "npm-secret",
+    Anthropic_OAuth_Token: "sk-ant-oat-secret",
+    Gemini_Api_Key: "gemini-secret",
+    Copilot_GitHub_Token: "ghu-secret",
+    OPENAI_API_KEY: "sk-secret",
+    Claude_Code_Entrypoint: "cli",
+    ClaudeCode: "1",
+  };
+
+  it("keeps npm's real configuration and drops everything credential-shaped and the Claude session's names", () => {
+    expect(npmPrefixEnvironment(inherited, { platform: "win32" })).toEqual({
+      PATH: "/bin",
+      APPDATA: "/real/appdata",
+      USERPROFILE: "/real/profile",
+      npm_config_prefix: "/real/npm-prefix",
+      npm_config_userconfig: "/real/profile/.npmrc",
+      NODE_V8_COVERAGE: "",
+    });
+  });
+
+  // Shared by every probe that calls scratchRoot(): what the call removes, and
+  // what npm keeps to find the real prefix.
+  it("removes selectors and NODE_* for every caller, and keeps npm's proxies and configuration", () => {
+    const env = npmPrefixEnvironment(
+      {
+        ...inherited,
+        Aws_Profile: "someone",
+        Aws_Config_File: "/real/.aws/config",
+        Node_Extra_Ca_Certs: "/real/ca.pem",
+        Node_V8_Coverage: "/real/coverage",
+        HTTPS_PROXY: "http://proxy.example:8080",
+        npm_config_proxy: "http://proxy.example:8080",
+      },
+      { platform: "win32" },
+    );
+    expect(Object.keys(env).filter((name) => /^(AWS_|NODE_)/i.test(name))).toEqual(["NODE_V8_COVERAGE"]);
+    expect(env.NODE_V8_COVERAGE).toBe("");
+    expect(env).toMatchObject({
+      HTTPS_PROXY: "http://proxy.example:8080",
+      npm_config_proxy: "http://proxy.example:8080",
+    });
+  });
+
+  it("gives npm, a Node child, no inherited NODE_* name in any Windows spelling", () => {
+    const env = npmPrefixEnvironment(
+      {
+        ...inherited,
+        Node_Options: "--require /inherited/preload.cjs",
+        Node_Path: "/inherited/modules",
+        Node_Extra_Ca_Certs: "/inherited/ca.pem",
+        Node_Repl_External_Module: "/inherited/repl.cjs",
+      },
+      { platform: "win32" },
+    );
+    expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual(["NODE_V8_COVERAGE"]);
+    expect(env.npm_config_prefix).toBe("/real/npm-prefix");
+  });
+
+  it("runs npm with that environment", () => {
+    const calls = [];
+    const prefix = globalNpmPrefix((command, options) => {
+      calls.push({ command, options });
+      return "/real/npm-prefix\n";
+    }, inherited);
+    expect(prefix).toBe("/real/npm-prefix");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].command).toBe("npm prefix -g");
+    expect(calls[0].options.env).toEqual(npmPrefixEnvironment(inherited));
+    // Credential-shaped names go in any case on every platform.
+    expect(Object.keys(calls[0].options.env).filter((name) => /TOKEN|KEY/i.test(name))).toEqual([]);
   });
 });

@@ -26,6 +26,9 @@ A runner's `--scratch` option names the folder its harness process runs in.
   `pi/probe-abort-prevent.mjs`, and `pi/probe-settle-delivery.mjs` run each case
   in a new subdirectory of their own under it, and leave it there. Without
   the option, each case runs in a temporary folder that is then removed.
+- `pi/probe-sessions.mjs` does the same, and its `stop-prevent-*` sessions
+  require the option. Its version check, git check, and the generated
+  extension's build also run in folders of their own under it.
 
 A runner resolves a relative `--scratch` and a relative record folder against
 its own working folder, then passes absolute paths to anything that runs
@@ -90,7 +93,15 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   because it is the host's shell configuration, not session state. Elsewhere,
   `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
 - The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
-  so a runner that reuses either one follows the same rule.
+  so a runner that reuses either one follows the same rule. Its credential
+  list is `CREDENTIAL_NAMES` there.
+- A child that needs no secret gets `withoutSecrets(env)`: `CREDENTIAL_NAMES`,
+  every name `CREDENTIAL_SHAPE` matches (key, token, secret, password,
+  credential, `_AUTH`), `CREDENTIAL_SELECTORS` (names that select or locate
+  credentials, such as `AWS_PROFILE` and `AWS_CONFIG_FILE`), and
+  `withoutClaudeSession`. Harnesses read credentials under names no list keeps
+  up with: pi alone reads some forty. `withoutCredentials()` still removes
+  only `CREDENTIAL_NAMES`.
 
 ## Older runners' own folder options
 
