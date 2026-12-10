@@ -1,7 +1,7 @@
 // Small, runtime-independent helpers for the drift capture driver. Keeping
 // these separate lets their filesystem and entrypoint behavior be tested
 // without loading the driver's TypeScript playback dependencies.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const SYNTHETIC_CAPTURE_FILES = {
@@ -31,12 +31,12 @@ export function resetCaptureDir(dir) {
 
 /**
  * How the drift driver's OpenCode v2 lane launches `.capture/opencode-v2/drive.mjs`
- * with Node: its arguments, its working folder (`repo`), and its environment,
- * `env` plus HKN_CAPTURE_ROOT, the folder it records in. That folder is
- * `scratch` resolved against `cwd`, where the driver started, and is returned
- * as well: absolute, as prepareScratch makes it for the other lanes, because
- * the drive runs in the checkout, where a relative path would name another
- * folder. Creates nothing; the driver makes the folder and starts the drive.
+ * with Node: its arguments, its working folder (`repo`), its environment
+ * (`env`), and `scratch` resolved against `cwd`, where the driver started:
+ * absolute, as prepareScratch makes it for the other lanes, because the drive
+ * runs in the checkout, where a relative path would name another folder. The
+ * drive's case root is single-use, so it is not `scratch` but a fresh folder
+ * under it for each run (openCodeV2Run). Creates nothing.
  *
  * @param {string} repo
  * @param {string} scratch
@@ -49,8 +49,23 @@ export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
     scratch: root,
     args: ["--experimental-strip-types", join(repo, ".capture/opencode-v2/drive.mjs"), "observe"],
     cwd: repo,
-    env: { ...env, HKN_CAPTURE_ROOT: root },
+    env: { ...env },
   };
+}
+
+/**
+ * A run of the lane `drive` (openCodeV2Drive) describes: a fresh, uniquely
+ * named case root under its scratch folder (`opencode-v2-run-*`, created
+ * here, empty), and the drive's environment naming it in HKN_CAPTURE_ROOT.
+ * An earlier run's root is never reused or touched; old roots are the
+ * developer's to remove.
+ *
+ * @param {{ scratch: string, env: Record<string, string | undefined> }} drive
+ */
+export function openCodeV2Run(drive) {
+  mkdirSync(drive.scratch, { recursive: true });
+  const root = mkdtempSync(join(drive.scratch, "opencode-v2-run-"));
+  return { root, env: { ...drive.env, HKN_CAPTURE_ROOT: root } };
 }
 
 /**

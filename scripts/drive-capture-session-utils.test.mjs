@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import {
   isEntrypoint,
   listCaptured,
   openCodeV2Drive,
+  openCodeV2Run,
   resetCaptureDir,
 } from "./drive-capture-session-utils.mjs";
 
@@ -81,12 +82,12 @@ describe("the drift driver's OpenCode v2 lane", () => {
   const repo = fileURLToPath(new URL("..", import.meta.url));
   const launchedFrom = join(tmpdir(), "hooknostic-v2-launch-never-created");
 
-  it("hands a relative --scratch to the drive as an absolute HKN_CAPTURE_ROOT, from where the driver started", () => {
+  it("resolves a relative --scratch from where the driver started, and names no case root yet", () => {
     const drive = openCodeV2Drive(repo, "relative-scratch", { HKN_SYNTHETIC: "kept" }, launchedFrom);
-    expect(isAbsolute(drive.env.HKN_CAPTURE_ROOT)).toBe(true);
-    expect(drive.env.HKN_CAPTURE_ROOT).toBe(join(launchedFrom, "relative-scratch"));
-    // The driver makes this folder and reads the drive's records from it.
-    expect(drive.scratch).toBe(drive.env.HKN_CAPTURE_ROOT);
+    expect(isAbsolute(drive.scratch)).toBe(true);
+    expect(drive.scratch).toBe(join(launchedFrom, "relative-scratch"));
+    // Each run's case root is a fresh folder under it (openCodeV2Run).
+    expect(drive.env.HKN_CAPTURE_ROOT).toBeUndefined();
     // The drive runs in the checkout, where the relative path would name another folder.
     expect(drive.cwd).toBe(repo);
     expect(drive.args).toEqual(["--experimental-strip-types", join(repo, ".capture/opencode-v2/drive.mjs"), "observe"]);
@@ -98,7 +99,29 @@ describe("the drift driver's OpenCode v2 lane", () => {
   it("keeps an absolute --scratch as given", () => {
     const scratch = join(tmpdir(), "hooknostic-v2-scratch-never-created");
     const drive = openCodeV2Drive(repo, scratch, {}, launchedFrom);
-    expect(drive.env.HKN_CAPTURE_ROOT).toBe(scratch);
     expect(drive.scratch).toBe(scratch);
+  });
+
+  it("gives each run a fresh, empty case root of its own under --scratch, and hands it to the drive", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hooknostic-v2-runs-"));
+    try {
+      // A run before this one left its root; the next run never reuses it.
+      const drive = openCodeV2Drive(repo, scratch, { HKN_SYNTHETIC: "kept" }, launchedFrom);
+      const first = openCodeV2Run(drive);
+      writeFileSync(join(first.root, "phases.jsonl"), "an earlier run's\n");
+      const second = openCodeV2Run(drive);
+      for (const run of [first, second]) {
+        expect(dirname(run.root)).toBe(scratch);
+        expect(basename(run.root)).toMatch(/^opencode-v2-run-/);
+        expect(run.env.HKN_CAPTURE_ROOT).toBe(run.root);
+        expect(run.env.HKN_SYNTHETIC).toBe("kept");
+      }
+      expect(second.root).not.toBe(first.root);
+      expect(readdirSync(second.root)).toEqual([]);
+      // The earlier root is left as it was.
+      expect(readFileSync(join(first.root, "phases.jsonl"), "utf8")).toBe("an earlier run's\n");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });

@@ -34,7 +34,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { flattenCaptured, isEntrypoint, listCaptured, openCodeV2Drive } from "./drive-capture-session-utils.mjs";
+import {
+  flattenCaptured,
+  isEntrypoint,
+  listCaptured,
+  openCodeV2Drive,
+  openCodeV2Run,
+} from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
 import { checkHarnessLaunch } from "./harness-launch.mjs";
@@ -710,24 +716,19 @@ async function main() {
       opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")),
       withoutCredentials(),
     );
-    // The folders .capture/opencode-v2/drive.mjs creates and writes in its
-    // HKN_CAPTURE_ROOT, checked against it before it starts.
+    // The drive's case root is single-use: each run gets a fresh one under
+    // the scratch folder, checked against it before the drive starts.
     scratchSubfolder(drive.scratch, drive.scratch);
-    for (const folder of [
-      join(drive.scratch, "project"),
-      join(drive.scratch, "project", ".opencode"),
-      join(drive.scratch, "project", ".opencode", "plugins"),
-      join(drive.scratch, "captured"),
-    ]) {
-      assertScratchSubfolder(folder, drive.scratch);
-    }
+    const run = openCodeV2Run(drive);
+    assertScratchSubfolder(run.root, drive.scratch);
+    console.log(`opencode-v2 case root: ${run.root}`);
     const result = await runProcess(process.execPath, drive.args, {
       cwd: drive.cwd,
-      env: drive.env,
+      env: run.env,
       timeoutMs: DRIVE_TIMEOUT_MS,
     });
     console.log(result.stdout + result.stderr);
-    const path = join(drive.scratch, "captured/events.jsonl");
+    const path = join(run.root, "captured/events.jsonl");
     if (result.code !== 0) process.exit(6);
     const captured = readFileSync(path, "utf8")
       .trim()
