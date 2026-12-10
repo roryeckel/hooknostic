@@ -2,7 +2,9 @@
 // environment reads those names. On Windows names are case-insensitive: a child
 // reading OPENAI_API_KEY gets an inherited `Openai_Api_Key`, so a variable is
 // gone only once every spelling of its name is. Elsewhere another spelling is
-// another variable, and names stay exact.
+// another variable, and names stay exact, unless a caller asks for
+// `caseInsensitive` matching on every platform: a strip that removes more,
+// never less, and behaves the same on every platform.
 //
 // Plain JavaScript with no dependencies, so the drift driver, the capture
 // runners under .capture/ and the tests import it without a build step.
@@ -15,10 +17,11 @@
  *
  * @param {Iterable<string | RegExp>} names
  * @param {string} platform
+ * @param {boolean} [caseInsensitive] ignore case whatever the platform (default: on Windows only)
  * @returns {(name: string) => boolean}
  */
-function nameTest(names, platform) {
-  const folded = platform === "win32";
+function nameTest(names, platform, caseInsensitive = platform === "win32") {
+  const folded = caseInsensitive;
   const fold = (name) => (folded ? name.toUpperCase() : name);
   const exact = new Set();
   const patterns = [];
@@ -40,14 +43,15 @@ function nameTest(names, platform) {
  * @template {Record<string, string | undefined>} Env
  * @param {Env} env
  * @param {Iterable<string | RegExp>} names exact names, or patterns
- * @param {{ except?: Iterable<string | RegExp>, platform?: string }} [options]
+ * @param {{ except?: Iterable<string | RegExp>, platform?: string, caseInsensitive?: boolean }} [options]
  *   `except` keeps what it matches even where `names` matches too; `platform`
- *   is whose rules apply, this process's by default.
+ *   is whose rules apply, this process's by default; `caseInsensitive` matches
+ *   names ignoring case on every platform (by default, on Windows only).
  * @returns {Env}
  */
-export function deleteNames(env, names, { except = [], platform = process.platform } = {}) {
-  const removed = nameTest(names, platform);
-  const kept = nameTest(except, platform);
+export function deleteNames(env, names, { except = [], platform = process.platform, caseInsensitive } = {}) {
+  const removed = nameTest(names, platform, caseInsensitive);
+  const kept = nameTest(except, platform, caseInsensitive);
   for (const name of Object.keys(env)) {
     if (removed(name) && !kept(name)) delete env[name];
   }
@@ -61,7 +65,7 @@ export function deleteNames(env, names, { except = [], platform = process.platfo
  *
  * @param {Record<string, string | undefined>} env
  * @param {Iterable<string | RegExp>} names
- * @param {{ except?: Iterable<string | RegExp>, platform?: string }} [options]
+ * @param {{ except?: Iterable<string | RegExp>, platform?: string, caseInsensitive?: boolean }} [options]
  * @returns {Record<string, string | undefined>}
  */
 export function withoutNames(env, names, options) {

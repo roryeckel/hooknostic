@@ -99,6 +99,31 @@ describe("deleteNames", () => {
 /** `env` without the names `removed` tests true for: a filter as the runners wrote it before it ignored case. */
 const filteredBefore = (env, removed) => Object.fromEntries(Object.entries(env).filter(([name]) => !removed(name)));
 
+describe("caseInsensitive", () => {
+  const inherited = { Git_Config_Parameters: "a", GIT_CONFIG_PARAMETERS: "b", node_options: "c", Kept: "d" };
+  const names = ["GIT_CONFIG_PARAMETERS", /^NODE_/];
+
+  it("keeps a POSIX name's other spellings by default, as other variables", () => {
+    expect(Object.keys(withoutNames(inherited, names, { platform: "linux" })).sort()).toEqual(
+      ["Git_Config_Parameters", "Kept", "node_options"].sort(),
+    );
+  });
+
+  it("removes every spelling on every platform when asked, and keeps what except names in any spelling", () => {
+    for (const platform of ["linux", "darwin", "win32"]) {
+      expect(Object.keys(withoutNames(inherited, names, { platform, caseInsensitive: true })), platform).toEqual([
+        "Kept",
+      ]);
+      expect(
+        Object.keys(
+          withoutNames(inherited, names, { platform, caseInsensitive: true, except: ["git_config_parameters"] }),
+        ).sort(),
+        platform,
+      ).toEqual(["GIT_CONFIG_PARAMETERS", "Git_Config_Parameters", "Kept"].sort());
+    }
+  });
+});
+
 describe("withoutClaudeSession", () => {
   // The pty runner's and the playback pty lane's own test, before either ignored case.
   const before = (name) =>

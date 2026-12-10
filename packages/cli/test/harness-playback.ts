@@ -796,11 +796,22 @@ const INHERITED_CREDENTIALS: readonly RegExp[] = [
  */
 export function withoutCredentials(
   base: NodeJS.ProcessEnv = process.env,
-  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+  {
+    platform = process.platform,
+    caseInsensitive,
+  }: {
+    platform?: NodeJS.Platform;
+    /** Every spelling of each name, on every platform (by default on Windows only). */
+    caseInsensitive?: boolean;
+  } = {},
 ): NodeJS.ProcessEnv {
-  const settings = withoutNames(base, INHERITED_HARNESS_SETTINGS, { except: KEPT_INHERITED, platform });
+  const settings = withoutNames(base, INHERITED_HARNESS_SETTINGS, {
+    except: KEPT_INHERITED,
+    platform,
+    caseInsensitive,
+  });
   // Credentials last, with no exception, so a kept prefix never shelters one.
-  return withoutNames(settings, INHERITED_CREDENTIALS, { platform }) as NodeJS.ProcessEnv;
+  return withoutNames(settings, INHERITED_CREDENTIALS, { platform, caseInsensitive }) as NodeJS.ProcessEnv;
 }
 
 /**
@@ -1051,15 +1062,23 @@ export function copilotAccountEnv(options: {
   base?: NodeJS.ProcessEnv;
   pass?: readonly string[];
   extra?: OwnSettings;
+  /** Whose rules the name matching follows (this process's by default); paths are checked as this host's. */
+  platform?: NodeJS.Platform;
 }): NodeJS.ProcessEnv {
+  const platform = options.platform ?? process.platform;
   const env = withOwnSettings(
     // No inherited account location: XDG_*, and a CODEX_HOME, CLAUDE_CONFIG_DIR
-    // or the like another harness's run left set.
-    withoutNames(options.base ?? withoutCredentials(), [
-      /^XDG_/,
-      ...ACCOUNT_LOCATIONS,
-      ...HARNESS_CHILD_REMOVED,
-    ]) as NodeJS.ProcessEnv,
+    // or the like another harness's run left set. Every family this strips
+    // (Git, Node, proxies, cloud selectors, XDG and account locations, and the
+    // credentials of the default base) goes in every spelling on every
+    // platform: on POSIX a mixed-case twin is another variable no harness
+    // needs, and a strip that behaves the same everywhere removes more, never
+    // less.
+    withoutNames(
+      options.base ?? withoutCredentials(process.env, { platform, caseInsensitive: true }),
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED],
+      { platform, caseInsensitive: true },
+    ) as NodeJS.ProcessEnv,
     scratchHomeEnv(options.accountHome, { create: false }),
     copilotCacheEnv(options.accountHome, { create: false }),
     harnessChildSettings(options.accountHome),

@@ -2288,7 +2288,7 @@ describe("harness process environment", () => {
       return dir;
     };
     beforeAll(() => mkdirSync(home("inherit"), { recursive: true }));
-    const build = (base: NodeJS.ProcessEnv) => {
+    const build = (base: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform) => {
       const scratch = mkdtempSync(join(home("inherit"), "scratch-"));
       return {
         scratch,
@@ -2297,68 +2297,76 @@ describe("harness process environment", () => {
           home: join(scratch, "copilot-home"),
           accountHome: join(scratch, "account-home"),
           base,
+          platform,
         }),
       };
     };
 
-    it("keeps no Git, Node, proxy or cloud-credential selector, and redirects XDG into scratch", () => {
-      const dir = account();
-      const inherited = {
-        PATH: process.env["PATH"],
-        SystemRoot: process.env["SystemRoot"],
-        GIT_DIR: join(dir, ".git"),
-        Git_Config_Parameters: "'core.fsmonitor=evil'",
-        GIT_CONFIG_GLOBAL: join(dir, ".gitconfig"),
-        GIT_EXEC_PATH: dir,
-        NODE_OPTIONS: "--require evil.cjs",
-        Node_Extra_Ca_Certs: join(dir, "ca.pem"),
-        NODE_PATH: dir,
-        http_proxy: "http://proxy.invalid",
-        HTTPS_PROXY: "http://proxy.invalid",
-        https_proxy: "http://proxy.invalid",
-        ALL_PROXY: "socks5://proxy.invalid",
-        no_proxy: "*",
-        FTP_PROXY: "http://proxy.invalid",
-        AWS_PROFILE: "account",
-        AWS_DEFAULT_PROFILE: "account",
-        Aws_Config_File: join(dir, "aws-config"),
-        AWS_SHARED_CREDENTIALS_FILE: join(dir, "aws-credentials"),
-        AWS_ROLE_ARN: "arn:aws:iam::1:role/account",
-        AWS_WEB_IDENTITY_TOKEN_FILE: join(dir, "token"),
-        AWS_CONTAINER_CREDENTIALS_FULL_URI: "http://169.254.170.2/creds",
-        AWS_EC2_METADATA_SERVICE_ENDPOINT: "http://169.254.169.254",
-        GOOGLE_APPLICATION_CREDENTIALS: join(dir, "gcloud.json"),
-        CLOUDSDK_CONFIG: join(dir, "gcloud"),
-        GOOGLE_CLOUD_PROJECT: "account",
-        AZURE_CONFIG_DIR: join(dir, "azure"),
-        GH_HOST: "github.invalid",
-        GH_CONFIG_DIR: join(dir, "gh"),
-        XDG_CONFIG_HOME: join(dir, ".config"),
-        XDG_DATA_HOME: join(dir, ".local", "share"),
-      };
-      const { scratch, env } = build(inherited);
-      const removed = Object.keys(inherited).filter((name) => !["PATH", "SystemRoot"].includes(name));
-      const spellings = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
-      const own = new Set(["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]);
-      for (const name of removed) {
-        // Gone in every spelling (proxies in both cases on every platform), or replaced by the builder's own.
-        if (own.has(name)) expect(env[name], name).not.toBe(inherited[name as keyof typeof inherited]);
-        else expect(spellings(name), name).toEqual([]);
-      }
-      expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
-      for (const name of [
-        "GIT_CONFIG_GLOBAL",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_STATE_HOME",
-      ]) {
-        expect(canonicalLocation(env[name]!).startsWith(canonicalLocation(scratch)), `${name}=${env[name]}`).toBe(true);
-      }
-      // The exact key, held empty, so Node's spawn does not copy a parent's in.
-      expect(Object.hasOwn(env, "NODE_V8_COVERAGE")).toBe(true);
-      expect(env["NODE_V8_COVERAGE"]).toBe("");
-    });
+    // Under each platform's name rules, whichever host runs it: the POSIX rule
+    // runs on Windows too, and the Windows rule on Linux and macOS.
+    it.for(["win32", "linux"] as const)(
+      "keeps no Git, Node, proxy or cloud-credential selector, and redirects XDG into scratch, under %s name rules",
+      (platform) => {
+        const dir = account();
+        const inherited = {
+          PATH: process.env["PATH"],
+          SystemRoot: process.env["SystemRoot"],
+          GIT_DIR: join(dir, ".git"),
+          Git_Config_Parameters: "'core.fsmonitor=evil'",
+          GIT_CONFIG_GLOBAL: join(dir, ".gitconfig"),
+          GIT_EXEC_PATH: dir,
+          NODE_OPTIONS: "--require evil.cjs",
+          Node_Extra_Ca_Certs: join(dir, "ca.pem"),
+          NODE_PATH: dir,
+          http_proxy: "http://proxy.invalid",
+          HTTPS_PROXY: "http://proxy.invalid",
+          https_proxy: "http://proxy.invalid",
+          ALL_PROXY: "socks5://proxy.invalid",
+          no_proxy: "*",
+          FTP_PROXY: "http://proxy.invalid",
+          AWS_PROFILE: "account",
+          AWS_DEFAULT_PROFILE: "account",
+          Aws_Config_File: join(dir, "aws-config"),
+          AWS_SHARED_CREDENTIALS_FILE: join(dir, "aws-credentials"),
+          AWS_ROLE_ARN: "arn:aws:iam::1:role/account",
+          AWS_WEB_IDENTITY_TOKEN_FILE: join(dir, "token"),
+          AWS_CONTAINER_CREDENTIALS_FULL_URI: "http://169.254.170.2/creds",
+          AWS_EC2_METADATA_SERVICE_ENDPOINT: "http://169.254.169.254",
+          GOOGLE_APPLICATION_CREDENTIALS: join(dir, "gcloud.json"),
+          CLOUDSDK_CONFIG: join(dir, "gcloud"),
+          GOOGLE_CLOUD_PROJECT: "account",
+          AZURE_CONFIG_DIR: join(dir, "azure"),
+          GH_HOST: "github.invalid",
+          GH_CONFIG_DIR: join(dir, "gh"),
+          XDG_CONFIG_HOME: join(dir, ".config"),
+          XDG_DATA_HOME: join(dir, ".local", "share"),
+        };
+        const { scratch, env } = build(inherited, platform);
+        const removed = Object.keys(inherited).filter((name) => !["PATH", "SystemRoot"].includes(name));
+        const spellings = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
+        const own = new Set(["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]);
+        for (const name of removed) {
+          // Gone in every spelling (proxies in both cases on every platform), or replaced by the builder's own.
+          if (own.has(name)) expect(env[name], name).not.toBe(inherited[name as keyof typeof inherited]);
+          else expect(spellings(name), name).toEqual([]);
+        }
+        expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+        for (const name of [
+          "GIT_CONFIG_GLOBAL",
+          "XDG_CONFIG_HOME",
+          "XDG_DATA_HOME",
+          "XDG_CACHE_HOME",
+          "XDG_STATE_HOME",
+        ]) {
+          expect(canonicalLocation(env[name]!).startsWith(canonicalLocation(scratch)), `${name}=${env[name]}`).toBe(
+            true,
+          );
+        }
+        // The exact key, held empty, so Node's spawn does not copy a parent's in.
+        expect(Object.hasOwn(env, "NODE_V8_COVERAGE")).toBe(true);
+        expect(env["NODE_V8_COVERAGE"]).toBe("");
+      },
+    );
 
     it("gives a Git child none of the account's Git configuration", () => {
       const dir = account();
