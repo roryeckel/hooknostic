@@ -34,7 +34,9 @@ describe("updateRecord", () => {
       throw new Error("interrupted mid-write");
     };
     expect(() =>
-      updateRecord(path, (current) => `${JSON.stringify({ ...current, added: true }, null, 2)}\n`, { writeFile: interrupted }),
+      updateRecord(path, (current) => `${JSON.stringify({ ...current, added: true }, null, 2)}\n`, {
+        writeFile: interrupted,
+      }),
     ).toThrow("interrupted mid-write");
     expect(readFileSync(path, "utf8")).toBe(before);
     // Nothing half-written is left beside it either.
@@ -64,7 +66,9 @@ updateRecord(path, (current) => {
     const startAt = Date.now() + 1_500;
     const run = (key) =>
       new Promise((resolve) => {
-        const proc = spawn(process.execPath, [child, RECORD, path, key, String(startAt)], { stdio: ["ignore", "ignore", "pipe"] });
+        const proc = spawn(process.execPath, [child, RECORD, path, key, String(startAt)], {
+          stdio: ["ignore", "ignore", "pipe"],
+        });
         let stderr = "";
         proc.stderr.on("data", (chunk) => (stderr += chunk));
         proc.on("close", (code) => resolve({ code, stderr }));
