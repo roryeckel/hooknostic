@@ -1,7 +1,7 @@
 // The shared HKN_CAPTURE_DIR convention (.capture/README.md): a tee with no
 // runner reads it with its own default, and the drift driver, which owns its
 // run, keeps an inherited value away from the tees it starts.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -76,7 +76,7 @@ describe("command-hook tees", () => {
 describe("drift driver sessions", () => {
   // A stand-in harness fires one hook, loading the tee from the scratch folder
   // the way the real harness does, in the environment the driver gave it.
-  const STAND_IN = `import { spawnSync } from "node:child_process";
+  const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
@@ -268,6 +268,56 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(changed.stderr).toMatch(/already recorded, differently/);
     expect(readFileSync(into, "utf8")).toBe(bytes);
   });
+
+  it("keeps both promotions' records when two run at once", async () => {
+    const promote = join(repo, ".capture/codex-model-request/promote-precompact-failure.mjs");
+    const out = tempDir("hooknostic-promote-race-");
+    for (const version of ["0.173.0", "0.175.0"]) {
+      const arm = join(out, version, "precompact-exit1-block");
+      mkdirSync(arm, { recursive: true });
+      writeFileSync(
+        join(arm, "summary.json"),
+        JSON.stringify({
+          exit: 1,
+          preCompactRuns: 1,
+          compactionRequests: 0,
+          postCompactRuns: 0,
+          requestsAfterPreCompact: [],
+          stopRuns: 0,
+          scratch: join(out, "scratch"),
+          hookLines: [],
+        }),
+      );
+      writeFileSync(join(arm, "stderr.txt"), "hook: PreCompact Blocked\n");
+    }
+    const folder = tempDir("hooknostic-promote-race-into-");
+    const into = join(folder, "observations.json");
+    const earlier = [{ harness: "codex", version: "0.148.0", case: "tol-deny-block", callRan: false }];
+    writeFileSync(into, JSON.stringify(earlier, null, 2) + "\n");
+    // Each holds between reading and replacing, long enough that without a
+    // lock both read the same file and the second replace drops the first's.
+    const promotion = (version) =>
+      new Promise((done) => {
+        const child = spawn(process.execPath, [promote, "--from", out, "--into", into, version], {
+          env: { ...process.env, HKN_PROMOTE_PAUSE_AFTER_READ_MS: "1500" },
+        });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => (stderr += chunk));
+        child.on("close", (code) => done({ code, stderr }));
+      });
+    const results = await Promise.all([promotion("0.173.0"), promotion("0.175.0")]);
+    for (const result of results) expect(result.code, result.stderr).toBe(0);
+    const written = JSON.parse(readFileSync(into, "utf8"));
+    expect(written[0]).toEqual(earlier[0]);
+    expect(
+      written
+        .slice(1)
+        .map((entry) => entry.version)
+        .sort(),
+    ).toEqual(["0.173.0", "0.175.0"]);
+    // The lock is gone with its holders.
+    expect(readdirSync(folder).sort()).toEqual(["observations.json"]);
+  }, 60_000);
 
   it("isolates every home, temp and Codex state variable inside the scratch folder", async () => {
     const { ISOLATED_NAMES, REQUIRED_VALUES, assertIsolated, isolatedHome, probeEnvironment } = await runner();

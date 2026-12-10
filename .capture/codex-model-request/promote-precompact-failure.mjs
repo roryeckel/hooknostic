@@ -15,12 +15,15 @@
 // unchanged and in order, then the new ones. A record already present with the
 // same harness, version and case is kept as it is if identical, and refused if
 // not. The file is written beside itself and renamed over the old one, then
-// read back and checked.
+// read back and checked. The read, the merge and the replace all happen under
+// the folder's lock, so two promoters at once cannot lose each other's records.
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+
+import { withLock } from "../../scripts/dist-output.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -104,23 +107,39 @@ for (const version of versions) {
   }
 }
 
-const existing = JSON.parse(readFileSync(TARGET, "utf8"));
-if (!Array.isArray(existing)) throw new Error(`${TARGET} is not an array`);
-const same = (a, b) => a.harness === b.harness && a.version === b.version && a.case === b.case;
-const added = [];
-for (const entry of additions) {
-  const present = existing.find((candidate) => same(candidate, entry));
-  if (present === undefined) added.push(entry);
-  else if (!isDeepStrictEqual(present, entry)) {
-    throw new Error(`${entry.version} ${entry.case} is already recorded, differently; not replacing it`);
+/**
+ * Test seam: HKN_PROMOTE_PAUSE_AFTER_READ_MS holds a promotion between reading
+ * the file and replacing it, so a test can run two at once and see whether the
+ * second waits for the first.
+ */
+const PAUSE_MS = Number(process.env["HKN_PROMOTE_PAUSE_AFTER_READ_MS"] ?? 0);
+
+// The whole read-merge-replace runs under the folder's lock
+// (scripts/dist-output.mjs withLock, `<folder>/.dist.lock`): a second promoter
+// waits for a live holder, and reclaims the lock from one that has exited. The
+// rename alone is atomic, but two promoters that both read before either
+// replaced would each write the file without the other's records.
+const summary = withLock(dirname(TARGET), () => {
+  const existing = JSON.parse(readFileSync(TARGET, "utf8"));
+  if (!Array.isArray(existing)) throw new Error(`${TARGET} is not an array`);
+  if (PAUSE_MS > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, PAUSE_MS);
+  const same = (a, b) => a.harness === b.harness && a.version === b.version && a.case === b.case;
+  const added = [];
+  for (const entry of additions) {
+    const present = existing.find((candidate) => same(candidate, entry));
+    if (present === undefined) added.push(entry);
+    else if (!isDeepStrictEqual(present, entry)) {
+      throw new Error(`${entry.version} ${entry.case} is already recorded, differently; not replacing it`);
+    }
   }
-}
-const next = [...existing, ...added];
-const staged = `${TARGET}.${process.pid}.tmp`;
-writeFileSync(staged, JSON.stringify(next, null, 2) + "\n", "utf8");
-renameSync(staged, TARGET);
-const written = JSON.parse(readFileSync(TARGET, "utf8"));
-if (written.length !== next.length || !existing.every((entry, index) => isDeepStrictEqual(written[index], entry))) {
-  throw new Error(`${TARGET} does not hold every earlier record after the write`);
-}
-console.log(`${TARGET}: ${existing.length} kept, ${added.length} added, ${additions.length - added.length} already present`);
+  const next = [...existing, ...added];
+  const staged = `${TARGET}.${process.pid}.tmp`;
+  writeFileSync(staged, JSON.stringify(next, null, 2) + "\n", "utf8");
+  renameSync(staged, TARGET);
+  const written = JSON.parse(readFileSync(TARGET, "utf8"));
+  if (written.length !== next.length || !existing.every((entry, index) => isDeepStrictEqual(written[index], entry))) {
+    throw new Error(`${TARGET} does not hold every earlier record after the write`);
+  }
+  return `${existing.length} kept, ${added.length} added, ${additions.length - added.length} already present`;
+});
+console.log(`${TARGET}: ${summary}`);
