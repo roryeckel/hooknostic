@@ -124,6 +124,35 @@ describe("caseInsensitive", () => {
   });
 });
 
+describe("caseInsensitive: false", () => {
+  // Windows names are case-insensitive whatever a caller asks: there a child
+  // reads every spelling as one name, so matching always folds. The option
+  // asks for exact names on POSIX only.
+  const inherited = { Git_Config_Parameters: "a", node_options: "b", Kept: "c" };
+  const names = ["GIT_CONFIG_PARAMETERS", /^NODE_/];
+
+  it("still removes every spelling under Windows rules", () => {
+    expect(Object.keys(withoutNames(inherited, names, { platform: "win32", caseInsensitive: false }))).toEqual([
+      "Kept",
+    ]);
+    expect(
+      Object.keys(
+        withoutNames(inherited, names, {
+          platform: "win32",
+          caseInsensitive: false,
+          except: ["git_config_parameters"],
+        }),
+      ),
+    ).toEqual(["Git_Config_Parameters", "Kept"]);
+  });
+
+  it.for(["linux", "darwin"])("keeps another spelling under %s rules, as another variable", (platform) => {
+    expect(Object.keys(withoutNames(inherited, names, { platform, caseInsensitive: false })).sort()).toEqual(
+      ["Git_Config_Parameters", "Kept", "node_options"].sort(),
+    );
+  });
+});
+
 describe("withoutClaudeSession", () => {
   // The pty runner's and the playback pty lane's own test, before either ignored case.
   const before = (name) =>

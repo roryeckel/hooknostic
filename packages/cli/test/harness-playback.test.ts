@@ -2147,8 +2147,12 @@ describe("harness process environment", () => {
         HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
       });
     }
-    // A caller can still ask for the child's own rule: exact names on POSIX.
+    // A caller can still ask for exact names, on POSIX only: under Windows
+    // rules every spelling goes whatever the option says.
     expect(Object.keys(withoutCredentials(host, { platform: "linux", caseInsensitive: false }))).toContain(
+      "Copilot_Model",
+    );
+    expect(Object.keys(withoutCredentials(host, { platform: "win32", caseInsensitive: false }))).not.toContain(
       "Copilot_Model",
     );
   });

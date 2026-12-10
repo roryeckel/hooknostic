@@ -797,8 +797,8 @@ const INHERITED_CREDENTIALS: readonly RegExp[] = [
  * starts begins from: `base` (default this process's) without any
  * INHERITED_HARNESS_SETTINGS name but those KEPT_INHERITED keeps, and then
  * without any INHERITED_CREDENTIALS name at all, each in every spelling on
- * every platform (EVERY_SPELLING; `caseInsensitive: false` gives the child's
- * own rule on `platform`, exact names on POSIX). A developer's own
+ * every platform (EVERY_SPELLING; `caseInsensitive: false` gives exact names
+ * on POSIX only, since Windows always matches in any case). A developer's own
  * harness configuration -- a model, a provider, a key command, a token -- must
  * never run or override anything in a loopback session; the drive then sets
  * the harness's own variables. The name predates the wider strip.
@@ -810,7 +810,7 @@ export function withoutCredentials(
     caseInsensitive = EVERY_SPELLING.caseInsensitive,
   }: {
     platform?: NodeJS.Platform;
-    /** Every spelling of each name on every platform (the default), or false for exact names on POSIX. */
+    /** Every spelling of each name on every platform (the default), or false for exact names on POSIX only. */
     caseInsensitive?: boolean;
   } = {},
 ): NodeJS.ProcessEnv {

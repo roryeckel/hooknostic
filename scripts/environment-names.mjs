@@ -3,8 +3,9 @@
 // reading OPENAI_API_KEY gets an inherited `Openai_Api_Key`, so a variable is
 // gone only once every spelling of its name is. Elsewhere another spelling is
 // another variable, and names stay exact, unless a caller asks for
-// `caseInsensitive` matching on every platform: a strip that removes more,
-// never less, and behaves the same on every platform.
+// `caseInsensitive` matching: every spelling on every platform. Windows
+// always folds, whatever a caller asks, since its child reads every spelling
+// as one name.
 //
 // Plain JavaScript with no dependencies, so the drift driver, the capture
 // runners under .capture/ and the tests import it without a build step.
@@ -17,11 +18,12 @@
  *
  * @param {Iterable<string | RegExp>} names
  * @param {string} platform
- * @param {boolean} [caseInsensitive] ignore case whatever the platform (default: on Windows only)
+ * @param {boolean} [caseInsensitive] ignore case on POSIX too (Windows always does)
  * @returns {(name: string) => boolean}
  */
-function nameTest(names, platform, caseInsensitive = platform === "win32") {
-  const folded = caseInsensitive;
+function nameTest(names, platform, caseInsensitive = false) {
+  // Windows names are case-insensitive whatever a caller asks.
+  const folded = platform === "win32" || caseInsensitive === true;
   const fold = (name) => (folded ? name.toUpperCase() : name);
   const exact = new Set();
   const patterns = [];
@@ -46,7 +48,8 @@ function nameTest(names, platform, caseInsensitive = platform === "win32") {
  * @param {{ except?: Iterable<string | RegExp>, platform?: string, caseInsensitive?: boolean }} [options]
  *   `except` keeps what it matches even where `names` matches too; `platform`
  *   is whose rules apply, this process's by default; `caseInsensitive` matches
- *   names ignoring case on every platform (by default, on Windows only).
+ *   names ignoring case on POSIX as well. Windows always ignores case: false
+ *   there still removes every spelling.
  * @returns {Env}
  */
 export function deleteNames(env, names, { except = [], platform = process.platform, caseInsensitive } = {}) {
