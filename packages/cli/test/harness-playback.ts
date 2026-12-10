@@ -88,6 +88,11 @@ export type PlaybackScenario = "rewrite" | "block" | "fail" | "continuation";
 export interface ModelPlayback {
   baseUrl: string;
   requests: unknown[];
+  /**
+   * When each entry of `requests` arrived (`Date.now()`, the same index), so a
+   * capture can place model turns among hook events on one clock.
+   */
+  requestTimes: number[];
   errors: string[];
   urls: string[];
   /**
@@ -1802,6 +1807,7 @@ export async function startModelPlayback(
       : [{ kind: "text", text: "playback complete" }]);
   const auxiliaryAction: TurnAction = [...turns].reverse().find((action) => action.kind === "text") ?? { kind: "text" };
   const requests: unknown[] = [];
+  const requestTimes: number[] = [];
   const errors: string[] = [];
   const urls: string[] = [];
   let turn = 0;
@@ -1833,6 +1839,7 @@ export async function startModelPlayback(
       const body = Buffer.concat(chunks).toString("utf8");
       const parsed = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>);
       requests.push(parsed);
+      requestTimes.push(Date.now());
       if (request.url?.includes("count_tokens")) {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ input_tokens: 10 }));
@@ -1894,6 +1901,7 @@ export async function startModelPlayback(
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     requests,
+    requestTimes,
     errors,
     urls,
     get turnCount() {

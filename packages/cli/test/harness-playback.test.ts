@@ -247,6 +247,7 @@ describe("model playback steps resolved per request", () => {
         .map((line) => JSON.parse(line.slice("data: ".length)) as { type: string; item?: Record<string, unknown> })
         .filter((event) => event.type === "response.output_item.done" && event.item?.["type"] === "function_call")
         .map((event) => event.item!);
+    const before = Date.now();
     try {
       const [exec] = calls(await send([]));
       expect(exec).toMatchObject({ name: "exec_command", call_id: "call_exec", id: "fc_call_exec" });
@@ -259,6 +260,10 @@ describe("model playback steps resolved per request", () => {
       expect(poll).toMatchObject({ name: "write_stdin", call_id: "call_poll" });
       expect(JSON.parse(String(poll!["arguments"]))).toEqual({ session_id: 4242 });
       expect(server.errors).toEqual([]);
+      // Each request's arrival, on the clock the capture's hook tee uses.
+      expect(server.requestTimes).toHaveLength(server.requests.length);
+      expect(server.requestTimes[0]).toBeGreaterThanOrEqual(before);
+      expect(server.requestTimes[1]).toBeGreaterThanOrEqual(server.requestTimes[0]!);
     } finally {
       await server.close();
     }
