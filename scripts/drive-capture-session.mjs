@@ -33,7 +33,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { flattenCaptured, isEntrypoint, listCaptured, resetCaptureDir } from "./drive-capture-session-utils.mjs";
+import {
+  flattenCaptured,
+  isEntrypoint,
+  listCaptured,
+  openCodeV2Drive,
+  resetCaptureDir,
+} from "./drive-capture-session-utils.mjs";
+import { deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -58,10 +65,13 @@ const {
 const DRIVE_PROMPT = "Use the shell tool exactly once to print the word drift-probe, then stop.";
 const DRIVE_TIMEOUT_MS = 120_000;
 
-/** Credential-scrubbed environment: the drive must never see model tokens. */
+/**
+ * Credential-scrubbed environment: the drive must never see model tokens. On
+ * Windows every spelling goes, since a child reads an inherited
+ * `Openai_Api_Key` as OPENAI_API_KEY.
+ */
 export function withoutCredentials() {
-  const env = { ...process.env };
-  for (const name of [
+  return withoutNames(process.env, [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "AWS_ACCESS_KEY_ID",
@@ -75,10 +85,7 @@ export function withoutCredentials() {
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
     "HARNESS_LLM_API_KEY",
-  ]) {
-    delete env[name];
-  }
-  return env;
+  ]);
 }
 
 /**
@@ -89,13 +96,9 @@ export function withoutCredentials() {
  * rather than setting it leaves a default session's environment as it was.
  */
 export function driveEnvironment() {
-  const env = withoutCredentials();
   // Every spelling on Windows, whose names are case-insensitive: a child would
   // read `hkn_capture_dir` as HKN_CAPTURE_DIR.
-  for (const name of Object.keys(env)) {
-    if ((process.platform === "win32" ? name.toUpperCase() : name) === "HKN_CAPTURE_DIR") delete env[name];
-  }
-  return env;
+  return deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR"]);
 }
 
 function tomlLiteral(value) {
@@ -519,21 +522,19 @@ async function main() {
       console.error("v2 paid drift capture is not established; use the offline playback transport");
       process.exit(5);
     }
-    // Absolute, as prepareScratch makes it for the other lanes: the v2 drive
-    // runs in the checkout, where a relative path would name another folder.
-    const scratch = resolve(opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")));
-    mkdirSync(scratch, { recursive: true });
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", join(REPO, ".capture/opencode-v2/drive.mjs"), "observe"],
-      {
-        cwd: REPO,
-        env: { ...withoutCredentials(), HKN_CAPTURE_ROOT: scratch },
-        timeoutMs: DRIVE_TIMEOUT_MS,
-      },
+    const drive = openCodeV2Drive(
+      REPO,
+      opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")),
+      withoutCredentials(),
     );
+    mkdirSync(drive.scratch, { recursive: true });
+    const result = await runProcess(process.execPath, drive.args, {
+      cwd: drive.cwd,
+      env: drive.env,
+      timeoutMs: DRIVE_TIMEOUT_MS,
+    });
     console.log(result.stdout + result.stderr);
-    const path = join(scratch, "captured/events.jsonl");
+    const path = join(drive.scratch, "captured/events.jsonl");
     if (result.code !== 0) process.exit(6);
     const captured = readFileSync(path, "utf8")
       .trim()

@@ -65,6 +65,29 @@ runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
 - Copilot's tee (`copilot/tee.mjs`) takes its folder as its first argument
   instead. The runner writes that folder into each hook entry.
 
+## Removing variables from a harness's environment
+
+Before it starts a harness, a runner removes the host's model credentials and
+the variables that would make the harness a child of another session. It
+removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
+
+- `withoutNames(env, names)` returns a copy without them, and
+  `deleteNames(env, names)` removes them in place, from `process.env` as well.
+  A name is a string, or a RegExp for a family such as `/^CLAUDE_/`. The
+  `except` option keeps a name that a pattern would remove.
+- On Windows a child reads a name in any case, so an inherited
+  `Openai_Api_Key` reaches it as `OPENAI_API_KEY`. There, both functions
+  remove every spelling, and a pattern ignores case. Elsewhere, names are exact.
+- For an enclosing Claude Code session's variables, use one of the two shared
+  filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
+  TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`
+  removes every name that starts CLAUDE, plus `others`. Both keep Claude Code's
+  Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
+  because it is the host's shell configuration, not session state. Elsewhere,
+  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
+- The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
+  so a runner that reuses either one follows the same rule.
+
 ## Older runners' own folder options
 
 Many runners predate these conventions. Most build a new temporary folder for

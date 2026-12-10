@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { withoutNames } from "./environment-names.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const tempDirs = [];
@@ -28,9 +29,8 @@ const tempDir = (prefix) => {
   tempDirs.push(dir);
   return dir;
 };
-/** Whether `name` is HKN_CAPTURE_DIR as a child reads it: any spelling on Windows. */
-const isCaptureDir = (name) => (process.platform === "win32" ? name.toUpperCase() : name) === "HKN_CAPTURE_DIR";
-const withoutCaptureDir = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !isCaptureDir(name)));
+/** This environment without HKN_CAPTURE_DIR as a child reads it: any spelling on Windows. */
+const withoutCaptureDir = () => withoutNames(process.env, ["HKN_CAPTURE_DIR"]);
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
