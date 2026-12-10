@@ -268,3 +268,121 @@ describe("copyJsonValue", () => {
     expect(copy.a).not.toBe(copy.b);
   });
 });
+
+describe("objects with an internal slot", () => {
+  // Behind Object.prototype, each passes a prototype check, and its own keys
+  // and descriptors look like a plain record's, but what it holds lives in a
+  // slot no property shows: a copy as a record would change its type, and a
+  // typed array's elements would become keys. Each kind here was accepted
+  // before the walk asked for slots.
+  const posing = (make: () => object, prototype: object | null = Object.prototype): object =>
+    Object.assign(Object.setPrototypeOf(make(), prototype) as object, { command: "x" });
+  const kinds: [string, () => object][] = [
+    ["a typed array", () => new Uint8Array(2)],
+    ["a DataView", () => new DataView(new ArrayBuffer(1))],
+    ["an ArrayBuffer", () => new ArrayBuffer(1)],
+    ["a SharedArrayBuffer", () => new SharedArrayBuffer(1)],
+    ["a Date", () => new Date(0)],
+    ["a Map", () => new Map()],
+    ["a Set", () => new Set()],
+    ["a WeakMap", () => new WeakMap()],
+    ["a WeakSet", () => new WeakSet()],
+    ["a Boolean wrapper", () => Object(false) as object],
+    ["a Number wrapper", () => Object(1) as object],
+    ["a BigInt wrapper", () => Object(1n) as object],
+    ["a Symbol wrapper", () => Object(Symbol("x")) as object],
+    ["a Promise", () => Promise.resolve(1)],
+    ["a Map iterator", () => new Map().keys()],
+    ["a Set iterator", () => new Set().values()],
+    ["a generator", () => (function* () {})()],
+    // Refused before the slot checks too, by a non-enumerable or symbol own key.
+    ["a String wrapper", () => Object("ab") as object],
+    ["a RegExp", () => /x/],
+    ["an Error", () => new Error("x")],
+  ];
+
+  it.each(kinds)("refuses %s whatever its prototype, and never copies it", (_name, make) => {
+    expect(findNonJsonPath(posing(make))).toBe("$");
+    expect(findNonJsonPath({ nested: [posing(make)] })).toBe("$.nested[0]");
+    expect(isJsonValue(posing(make))).toBe(false);
+    expect(() => copyJsonValue(posing(make), { freeze: true })).toThrow("not a JSON value at $:");
+    expect(() => copyJsonValue({ a: posing(make) }, { freeze: false })).toThrow("not a JSON value at $.a:");
+    // A null prototype is as plain as Object.prototype to rule (a).
+    expect(findNonJsonPath(posing(make, null))).toBe("$");
+    expect(() => copyJsonValue(posing(make, null), { freeze: true })).toThrow("not a JSON value at $:");
+  });
+
+  // Host objects and the rest .capture/sdk-slot-checks records. Which of
+  // them a runtime refuses differs (Node refuses a Blob by its symbol-keyed
+  // own properties, Bun by its engine class); what never differs is the
+  // guarantee: refused, or copied as exactly its own enumerable data.
+  const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+  // The SDK's TypeScript lib has no WebAssembly declarations; every supported runtime has it.
+  const { WebAssembly: wasmApi } = globalThis as unknown as {
+    WebAssembly: { Module: new (bytes: Uint8Array) => object; Memory: new (descriptor: { initial: number }) => object };
+  };
+  const hosts: [string, () => object][] = [
+    ["a Blob", () => new Blob(["x"])],
+    ["a File", () => new File(["x"], "f.txt")],
+    ["a URL", () => new URL("http://example.invalid/")],
+    ["a URLSearchParams", () => new URLSearchParams("a=1")],
+    ["a Headers", () => new Headers({ a: "1" })],
+    ["a Request", () => new Request("http://example.invalid/")],
+    ["a Response", () => new Response("x")],
+    ["a FormData", () => new FormData()],
+    ["a ReadableStream", () => new ReadableStream()],
+    ["an AbortController", () => new AbortController()],
+    ["an AbortSignal", () => new AbortController().signal],
+    ["an EventTarget", () => new EventTarget()],
+    ["a TextEncoder", () => new TextEncoder()],
+    ["a TextDecoder", () => new TextDecoder()],
+    ["a DOMException", () => new DOMException("x")],
+    ["a Buffer", () => Buffer.from("x")],
+    ["a WeakRef", () => new WeakRef({})],
+    ["a FinalizationRegistry", () => new FinalizationRegistry(() => {})],
+    ["an Intl.DateTimeFormat", () => new Intl.DateTimeFormat("en")],
+    ["an Intl.Locale", () => new Intl.Locale("en")],
+    ["a WebAssembly.Module", () => new wasmApi.Module(wasm)],
+    ["a WebAssembly.Memory", () => new wasmApi.Memory({ initial: 1 })],
+    ["an array iterator", () => [][Symbol.iterator]()],
+    ["a string iterator", () => ""[Symbol.iterator]()],
+  ];
+
+  it.each(hosts)("refuses %s behind a plain prototype, or copies only its own enumerable data", (_name, make) => {
+    for (const prototype of [Object.prototype, null]) {
+      const value = posing(make, prototype);
+      if (findNonJsonPath(value) !== undefined) {
+        expect(() => copyJsonValue(value, { freeze: true })).toThrow("not a JSON value at $");
+        continue;
+      }
+      const copy = copyJsonValue(value, { freeze: true });
+      expect(Reflect.ownKeys(copy as object)).toEqual(["command"]);
+      expect(copy).toEqual({ command: "x" });
+    }
+  });
+
+  it.each([
+    ["a Blob", () => new Blob(["x"])],
+    ["a File", () => new File(["x"], "f.txt")],
+  ])("refuses %s behind a plain prototype", (_name, make) => {
+    expect(findNonJsonPath(posing(make))).toBe("$");
+    expect(findNonJsonPath(posing(make, null))).toBe("$");
+  });
+
+  it("asks the ArrayBuffer.isView it took when the SDK loaded, whatever replaces it later", () => {
+    const isView = ArrayBuffer.isView;
+    try {
+      ArrayBuffer.isView = (() => false) as unknown as typeof ArrayBuffer.isView;
+      expect(findNonJsonPath(posing(() => new Uint8Array(2)))).toBe("$");
+      expect(findNonJsonPath(posing(() => new DataView(new ArrayBuffer(1))))).toBe("$");
+    } finally {
+      ArrayBuffer.isView = isView;
+    }
+  });
+
+  it("accepts a Proxy of a plain record, asking it nothing more", () => {
+    // A Proxy has no slot of its own: what it is, is what its traps answer,
+    // each asked once (see "observes each trap of an object at most once").
+    expect(copyJsonValue(new Proxy({ command: "x" }, {}), { freeze: true })).toEqual({ command: "x" });
+  });
+});

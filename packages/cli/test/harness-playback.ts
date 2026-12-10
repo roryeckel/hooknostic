@@ -174,6 +174,7 @@ export type PlaybackEffect =
   | "replace-mcp-outputs" // tool.after.output.replace, on MCP tools only
   | "handler-error" // tool.before throws, before any effect, so the shim must report it
   | "internal-error" // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
+  | "unwritable-rewrite" // tool.before answers the rewrite marker with replaceInput(null), which is refused
   | "slow-stop"; // stop hooks wait HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS (default 3000) before any effect
 
 /**
@@ -181,12 +182,13 @@ export type PlaybackEffect =
  * throw comes before every other branch of the tool.before hook, so enabling
  * it would silently disable every other tool.before behaviour driven beside
  * it: context-add, request-approval and the marker-driven block and rewrite.
- * `internal-error` is left out because it makes the rewrite fail. `slow-stop`
- * only delays, to let a drive act while a stop hook is still running.
+ * `internal-error` is left out because it makes the rewrite fail, and
+ * `unwritable-rewrite` because it replaces the rewrite. `slow-stop` only
+ * delays, to let a drive act while a stop hook is still running.
  */
 export const ALL_PLAYBACK_EFFECTS: readonly Exclude<
   PlaybackEffect,
-  "handler-error" | "internal-error" | "slow-stop"
+  "handler-error" | "internal-error" | "unwritable-rewrite" | "slow-stop"
 >[] = [
   "context-add",
   "block-prompt",
@@ -209,6 +211,9 @@ export const PLAYBACK_HANDLER_ERROR_LINE = new RegExp(
 
 /** The line the OpenCode v2 shim reports when the `internal-error` rewrite cannot be applied. */
 export const PLAYBACK_INTERNAL_ERROR_LINE = /^hooknostic internal \[execute\.before\]: /m;
+/** The line an OpenCode shim reports when it refuses the `unwritable-rewrite` replacement. */
+export const PLAYBACK_UNWRITABLE_REWRITE_LINE =
+  /^hooknostic HN401 \[playback-tool\.before\]: hook "playback-tool\.before" returned "replaceInput" that target "opencode" cannot apply: /m;
 /** Any other internal report, such as one from the subscription as the host shuts down. */
 export const PLAYBACK_STRAY_INTERNAL_ERROR_LINE = /^hooknostic internal(?! \[execute\.before\]: )/m;
 
@@ -275,8 +280,10 @@ function playbackPluginSource(
         }
         // Constructed test infrastructure, not a harness behaviour: no real
         // host is known to freeze a tool input. The v2 envelope's input is
-        // swapped for a frozen copy, so the shim's in-place rewrite below
-        // throws on the copy; the host's own input object is never touched.
+        // swapped for a frozen copy, so the shim finds a different input in
+        // the slot than the one it was handed, and reports that instead of
+        // writing the rewrite below; the host's own input object is never
+        // touched.
         if (effects.includes("internal-error") && "${event}" === "tool.before" &&
             typeof event.raw?.event?.input === "object" && event.raw.event.input !== null) {
           event.raw.event.input = Object.freeze({ ...event.raw.event.input });
@@ -333,6 +340,11 @@ function playbackPluginSource(
         if (event.event === "tool.before" && command?.includes("hooknostic-blocked")) {
           return block("blocked by harness playback");
         }
+        // A replacement no OpenCode build can write into the tool's input.
+        if (effects.includes("unwritable-rewrite") && event.event === "tool.before" &&
+            command?.includes("hooknostic-original")) {
+          return replaceInput(null);
+        }
         if (event.event === "tool.before" && command?.includes("hooknostic-original")) {
           return updateShell({
             command: command.replace("hooknostic-original", "hooknostic-rewritten"),
@@ -382,6 +394,7 @@ import {
   hook,
   notify,
   preventStop,
+  replaceInput,
   replaceOutput,
   requestApproval,
   updateShell,
