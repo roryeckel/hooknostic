@@ -24,7 +24,7 @@
         "PreToolUse"
       ],
       "kind": "array",
-      "hash": "c549a1b03a353209742acf01c9e15b35030d0653b0d839e825350f225b773e02",
+      "hash": "b95d11a6ed46cf18457923387ccdcca54cdef8da3501c18f44a9970029a65cf0",
       "context": []
     },
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/hooks/hooks.json",
-      "hash": "3caaa45b89c1bc49a8d5fe949f94416530b4712576c8c7bda6a3c34f09e8333b",
+      "hash": "84ac6de34e08d03a702e901536445fabce22aaf7d60580c1cdd214f392f701e0",
       "mode": 420
     },
     {
@@ -99,7 +99,7 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/runtime/hooknostic.mjs",
-      "hash": "91b7b8ffa5bfeb4312bef0367883c592e432b1f66ae994b89c0275aa5db737a7",
+      "hash": "8d82da217f89fdd7bfd7cf86559b32d05c35ab7929e2ff670cc261d996f17654",
       "mode": 420
     },
     {

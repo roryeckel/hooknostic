@@ -173,9 +173,11 @@ HOOKNOSTIC_PLAYBACK=claude HOOKNOSTIC_PLAYBACK_VERSION=2.1.250 \
 
 ### The pty lane
 
-Claude's `permission.request.*` cells are interactive-only: headless `-p`
-sessions decide without prompting (that limit is why the PermissionRequest
-fixture carries doc-derived provenance). The pty-approval scenario starts the
+Claude's reference build fires PermissionRequest only in interactive
+sessions: its headless `-p` sessions decide without prompting. From 2.1.268
+`-p` fires it too in the prompting modes (`.capture/claude-hook-surface`), so a
+headless drive could replace this one once `referenceVersion` reaches that
+build; `tool.before.requestApproval` still needs the native prompt. The pty-approval scenario starts the
 interactive TUI under `node-pty`, walks the first-run dialogs by polling for
 their screen markers, sends a prompt whose scripted tool call trips the native
 approval prompt, and lets the generated hook deny it — asserted from the hook

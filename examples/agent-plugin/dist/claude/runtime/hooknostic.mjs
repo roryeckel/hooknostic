@@ -8066,6 +8066,10 @@ function applyClaude(result, _nativeEvent, _invocation) {
 var CLAUDE_TOOL_KINDS = {
   Bash: "shell",
   PowerShell: "shell",
+  // A shell command Claude watches in the background (.capture/claude-hook-surface).
+  // Classified here, it also joins the native matcher generated for
+  // `kind: "shell"` (see CLAUDE_SHELL_SHAPES for why that matters).
+  Monitor: "shell",
   BashOutput: "other",
   Read: "file.read",
   Glob: "file.read",
@@ -8081,6 +8085,7 @@ var CLAUDE_TOOL_KINDS = {
 };
 var CLAUDE_SHELL_SHAPES = {
   Bash: { commandKey: "command", dialect: "posix" },
+  Monitor: { commandKey: "command" },
   PowerShell: { commandKey: "command", dialect: "powershell" }
 };
 var claudeShellCodec = shellCodec(CLAUDE_SHELL_SHAPES);
@@ -8092,6 +8097,11 @@ var CLAUDE_FILE_SHAPES = {
 };
 var claudeFileCodec = fileCodec(CLAUDE_FILE_SHAPES);
 var CLAUDE_MCP_TOOL = /^mcp__(.+)__([^_].*)$/;
+function claudeToolKind(nativeName, input) {
+  const kind = (Object.hasOwn(CLAUDE_TOOL_KINDS, nativeName) ? CLAUDE_TOOL_KINDS[nativeName] : void 0) ?? "other";
+  const watch = nativeName === "Monitor" && input !== null && typeof input === "object" && Object.hasOwn(input, "ws") && !Object.hasOwn(input, "command");
+  return watch ? "other" : kind;
+}
 function classifyClaudeTool(nativeName, input) {
   const mcpMatch = CLAUDE_MCP_TOOL.exec(nativeName);
   if (mcpMatch) {
@@ -8105,7 +8115,7 @@ function classifyClaudeTool(nativeName, input) {
   const shell = claudeShellCodec.classify(nativeName, input);
   const file = claudeFileCodec.classify(nativeName, input);
   return {
-    kind: (Object.hasOwn(CLAUDE_TOOL_KINDS, nativeName) ? CLAUDE_TOOL_KINDS[nativeName] : void 0) ?? "other",
+    kind: claudeToolKind(nativeName, input),
     nativeName,
     input,
     ...shell !== void 0 ? { shell } : {},
@@ -8217,6 +8227,21 @@ function decodeClaude(nativeEvent, invocation) {
       throw new ClaudeDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function monitorSource(input) {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return "not an object";
+  const command = Object.hasOwn(input, "command");
+  const ws = Object.hasOwn(input, "ws");
+  if (command === ws) return "neither or both";
+  return command ? "command" : "ws";
+}
+function validateClaudeEffect(effect, event) {
+  if (effect.kind !== "replaceInput" || event.event !== "tool.before") return void 0;
+  if (event.tool.nativeName !== "Monitor") return void 0;
+  const from = monitorSource(event.tool.input);
+  const to = monitorSource(effect.input);
+  if (from === to) return void 0;
+  return `a Monitor replacement must keep the call's ${from} source, not make it ${to}: hooks were chosen by the call's original kind, so a shell guard would not see a command a WebSocket watch became, and Claude Code's handling of the switch is uncaptured`;
+}
 async function readStdin() {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -8258,6 +8283,7 @@ async function runClaudeCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: claudeShellCodec,
       fileCodec: claudeFileCodec,
+      validateEffect: validateClaudeEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     trace?.(describeHookResult(result));
@@ -8287,7 +8313,7 @@ async function runClaudeCommandShim(source, options) {
 // hooknostic-shim-entry.ts
 await runClaudeCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "claude",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "permission.request.context.add": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "exact" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "approximate", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "exact" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, "..")

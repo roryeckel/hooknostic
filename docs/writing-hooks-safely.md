@@ -210,6 +210,48 @@ hook("session.start", {
 `ctx.plugin.root` is the package's root on every target (ADR-0020), and is present
 only when the build projects a `components.root` package.
 
+## Select shell tools by kind, not by name
+
+`match: { kind: "shell" }` follows each adapter's classification, including shell
+tools a harness adds later. A `nativeName` selection takes the names literally, and
+a harness can run shell commands through a tool you did not name. On Claude Code,
+the `Monitor` tool runs a shell command as a background watch. A hook that names
+`Bash` without `Monitor` still meets those commands, because Claude's own `Bash`
+matcher hands it a Bash-named copy, but Claude ignores that copy's rewrite while
+honouring a deny. To rewrite Monitor commands, select `kind: "shell"` or name
+`Monitor` too: either way the hook receives Monitor's own input, where both apply
+([capture](../.capture/claude-hook-surface/README.md)). A handwritten native
+`Bash` matcher in your own Claude settings has the same gap.
+
+A Bash-only selection also depends on its neighbours. Claude gets one native
+matcher per event, covering every hook on it. If another hook on the same event
+selects `kind: "shell"` or `Monitor`, or matches every tool, that matcher lets
+Monitor's own input through, and an exact `Bash` selection no longer matches a
+Monitor command at all. Its deny would silently stop applying. So a Claude build
+that pairs a Bash-only hook able to block with such a hook fails with HN301 and
+names the hook; select `kind: "shell"` in it, or add `Monitor` to its `nativeName`
+list. A hook can block if it declares `block` (or `requestApproval` before a tool
+runs), and under `runtime.onHookError: "block"` any hook can, because a failure
+becomes a deny. Bash-only is judged as dispatch matches: a hook whose `match` also
+requires a kind Bash's payload lacks, such as `kind: "file.read"` with
+`nativeName: ["Bash", "Read"]`, never meets Bash and is not affected.
+
+Monitor's kind follows its input: a `command` is a shell call, a `ws` WebSocket
+watch is `other`. The hooks that run for a call are chosen by the kind it arrived
+with, so a rewrite may change a command into another command, or a watch into
+another watch, but not one into the other: a watch turned into a command would
+skip every `kind: "shell"` guard. The Claude target refuses such a replacement
+with HN401, handled by your `onHookError` policy.
+
+Applying is not the same as running, though. In auto mode Claude Code can refuse
+rewritten calls, including documented-exempt tools: a Bash rewrite was refused in
+one paid run with feature flags off and project-only settings, and whether either
+setting removed the exemption is not established
+([capture](../.capture/claude-auto-mode-rewrite/README.md)). A refused call does not
+run, so a rewrite that makes a command safe fails closed there; what it can cost is
+the call itself, which runs only if Claude issues the rewritten input again for
+review.
+
 ## Decide what happens when a tool view is absent
 
 `tool.shell` and `tool.file` are normalized from each harness's captured argument
@@ -253,7 +295,7 @@ edition, so a hook cannot assume a PowerShell 7 operator such as `&&`.
 
 | Target | `dialect` |
 | --- | --- |
-| Claude Code | Set whenever the view is: `Bash` is `posix`, `PowerShell` is `powershell` |
+| Claude Code | `Bash` is `posix`, `PowerShell` is `powershell`. A `Monitor` command's view has none: no capture has established which shell runs it, so a parsing guard refuses it. A `Monitor` WebSocket watch runs no command and is not a shell call |
 | OpenCode | Set once the harness has stated a shell this adapter maps: bash, zsh, powershell, pwsh or cmd. Absent before that, and for any other shell |
 | Codex | Never set: the model picks the interpreter per call, and no hook input says which |
 | Pi | `powershell` is `powershell`; `bash` stays unknown because `shellPath` can select different interpreter families without changing the hook input |

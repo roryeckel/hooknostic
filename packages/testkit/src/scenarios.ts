@@ -172,7 +172,10 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   {
     id: "permission-request",
     title: "an interactive permission prompt is observable and deniable from a hook",
-    covers: ["permission.request.observe", "permission.request.block", "permission.request.context.add"],
+    // No adapter rates permission.request.context.add, and no drive asserted
+    // it: Claude's channel is captured as dropped (.capture/claude-hook-surface)
+    // and Copilot's likewise (.capture/copilot).
+    covers: ["permission.request.observe", "permission.request.block"],
     driver: "pty-approval",
     // Captured live on 1.18.25 (.capture/opencode-permission): OpenCode's
     // permission ask surfaces as the permission.asked bus event whether or
