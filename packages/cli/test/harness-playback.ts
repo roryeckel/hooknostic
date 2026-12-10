@@ -103,8 +103,12 @@ export interface PlaybackTargetOverride {
    * native deadline is the hooks' budgets plus this.
    */
   processAllowanceMs?: number;
-  /** The build's error policy, replacing the product default (`continue`). */
-  onHookError?: NonNullable<RuntimePolicy["onHookError"]>;
+  /**
+   * The build's `runtime.onHookError`, replacing the product default. It
+   * reaches both the dispatcher's policy and the generator, which emits the
+   * native `onFailure` switch from it.
+   */
+  onHookError?: RuntimePolicy["onHookError"];
 }
 
 function targetFor(adapter: HarnessAdapter, output: string, override: PlaybackTargetOverride = {}) {

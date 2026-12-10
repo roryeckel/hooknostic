@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
-import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+import { block, definePlugin, hook, HOOK_EVENT_NAMES, replaceInput } from "@hooknostic/sdk";
 
-import { generateClaudeArtifacts } from "./generate.js";
+import { CLAUDE_NATIVE_EVENT, CLAUDE_ON_FAILURE_BLOCK_EVENTS, generateClaudeArtifacts } from "./generate.js";
 import { claudeHarness } from "./harness.js";
 import { claudeAdapter } from "./index.js";
+import { projectIntegration } from "./project.js";
 
 const TARGET = {
   id: "claude",
@@ -316,6 +317,78 @@ describe("Claude native tool matchers", () => {
       { id: "b", match: { kind: "other" }, async run() {} },
     );
     expect(hooks.PreToolUse[0]).not.toHaveProperty("matcher");
+  });
+});
+
+describe("Claude native onFailure", () => {
+  /** One hook on every event Claude maps, so each native event is generated. */
+  function everyEventIR() {
+    const ir = exampleIR();
+    ir.hooks = HOOK_EVENT_NAMES.filter((event) => CLAUDE_NATIVE_EVENT[event] !== undefined).map((event, index) => ({
+      index,
+      event,
+      id: `on-${event}`,
+      capabilities: {},
+    }));
+    return ir;
+  }
+  const handlers = (onHookError: "continue" | "block", version: string = claudeHarness.recommendedRange) => {
+    const artifacts = generateClaudeArtifacts(everyEventIR(), { ...TARGET, version }, BUNDLE, {
+      runtime: { ...OPTIONS.runtime, onHookError },
+    });
+    const hooks = JSON.parse(artifacts[1]!.contents as string).hooks as Record<string, { hooks: object[] }[]>;
+    return Object.fromEntries(Object.entries(hooks).map(([event, groups]) => [event, groups[0]!.hooks[0]!]));
+  };
+
+  it("emits nothing under the default fail-open policy", () => {
+    // The default artifact must stay byte-identical to the one before onFailure existed.
+    for (const [event, handler] of Object.entries(handlers("continue"))) {
+      expect(handler, event).not.toHaveProperty("onFailure");
+    }
+  });
+
+  it.each([claudeHarness.recommendedRange, claudeHarness.referenceVersion])(
+    "blocks on exactly the blockable events under onHookError block (%s)",
+    (version) => {
+      // Emitted whatever the range: builds before the feature ignore the key
+      // and still run the entry (.capture/hook-on-failure, 2.1.238 and 2.1.294).
+      const generated = handlers("block", version);
+      const blocking = Object.entries(generated)
+        .filter(([, handler]) => (handler as { onFailure?: string }).onFailure === "block")
+        .map(([event]) => event)
+        .sort();
+      expect(blocking).toEqual(["PermissionRequest", "PreCompact", "PreToolUse", "UserPromptSubmit"]);
+      for (const event of ["Stop", "SubagentStop", "SessionStart", "SessionEnd", "PostToolUse"]) {
+        expect(generated[event], event).not.toHaveProperty("onFailure");
+      }
+    },
+  );
+
+  it("keeps the switch on the project route's settings entries", () => {
+    // `.claude/settings.json` is the other route Claude reads hooks from; the
+    // capture probed it alongside plugin hooks.json.
+    const artifacts = generateClaudeArtifacts(everyEventIR(), { ...TARGET, delivery: "project" }, BUNDLE, {
+      runtime: { ...OPTIONS.runtime, onHookError: "block" },
+    });
+    const entries = projectIntegration(artifacts, ".hooknostic/artifacts/claude").entries;
+    const onFailure = (event: string) =>
+      (entries.find((entry) => entry.key.at(-1) === event)?.value as { hooks: { onFailure?: string }[] }).hooks[0]!
+        .onFailure;
+    expect(onFailure("PreToolUse")).toBe("block");
+    expect(onFailure("Stop")).toBeUndefined();
+  });
+
+  it("names exactly the native events whose block capability the profile rates", () => {
+    // The dispatcher blocks a failing handler only where `<event>.block` is
+    // available; the native switch must cover the same events, no more.
+    const matrix = claudeAdapter().capabilities(TARGET).matrix!;
+    const blockable = HOOK_EVENT_NAMES.filter((event) => {
+      const level = matrix[`${event}.block` as keyof typeof matrix]?.level;
+      return level !== undefined && level !== "unsupported";
+    })
+      .map((event) => CLAUDE_NATIVE_EVENT[event])
+      .sort();
+    expect([...CLAUDE_ON_FAILURE_BLOCK_EVENTS].sort()).toEqual(blockable);
   });
 });
 

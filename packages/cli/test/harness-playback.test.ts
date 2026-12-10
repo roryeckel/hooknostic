@@ -1515,6 +1515,56 @@ afterAll(async () => {
   // exists to prevent, arrived at through the cleanup rather than the leak.
 }, 120_000);
 
+/**
+ * The earliest build the native onFailure switch was observed honoured on,
+ * read from the profile's own live-probe records (.capture/hook-on-failure).
+ * Below it the key is ignored, so a native failure fails open there.
+ */
+function onFailureBaseline(target: NonNullable<typeof adapter>): string {
+  const versions = target
+    .supportedHarnessVersions()
+    .flatMap(
+      (range) => target.capabilities({ id: target.id, version: range, delivery: "project", output: "." }).profilesUsed,
+    )
+    .flatMap((profile) => profile.source.validatedOn)
+    .filter((record) => record.artifact === ".capture/hook-on-failure" && record.method === "live-probe")
+    .map((record) => record.version)
+    .sort(semver.compare);
+  if (versions.length === 0) throw new Error(`${target.id}: missing native onFailure evidence`);
+  return versions[0]!;
+}
+
+/** The generated hooks manifest of a playback build, by harness. */
+function nativeHooksPath(dir: string): string {
+  return join(dir, adapter!.id === "claude" ? "hooks/hooks.json" : ".codex/hooks.json");
+}
+
+type NativeHandler = { command: string; args?: string[]; onFailure?: string };
+
+async function nativeHandler(dir: string, nativeEvent: string): Promise<NativeHandler> {
+  const manifest = JSON.parse(await readFile(nativeHooksPath(dir), "utf8")) as {
+    hooks: Record<string, { hooks: NativeHandler[] }[]>;
+  };
+  return manifest.hooks[nativeEvent]![0]!.hooks[0]!;
+}
+
+/**
+ * Point one native event's entry at a runtime that does not exist, so its
+ * process exits 1 before any Hooknostic code runs: a hook failure only the
+ * harness can see. Every other event keeps the working runtime.
+ */
+async function breakNativeHandler(dir: string, nativeEvent: string): Promise<NativeHandler> {
+  const path = nativeHooksPath(dir);
+  const manifest = JSON.parse(await readFile(path, "utf8")) as { hooks: Record<string, { hooks: NativeHandler[] }[]> };
+  const handler = manifest.hooks[nativeEvent]![0]!.hooks[0]!;
+  const broken = (text: string) => text.replace("hooknostic.mjs", "hooknostic-missing.mjs");
+  if (handler.args !== undefined) handler.args = handler.args.map(broken);
+  else handler.command = broken(handler.command);
+  expect(JSON.stringify(handler)).toContain("hooknostic-missing.mjs");
+  await writeFile(path, JSON.stringify(manifest, null, 2), "utf8");
+  return handler;
+}
+
 /** The adapter's resolved level for a cell at its own referenceVersion. */
 function cellLevel(id: string): string | undefined {
   if (adapter === undefined) return undefined;
@@ -3439,6 +3489,82 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
           expect(toolBefore).toEqual([expect.objectContaining({ toolKind: "shell", toolNativeName: "Bash" })]);
         },
       });
+    },
+  );
+
+  // Native onFailure (ADR-0039, 2026-12-08 amendment; .capture/hook-on-failure).
+  // Under onHookError "block" the generator also asks the harness to block when
+  // the hook PROCESS fails, not only a handler inside it. From the build the
+  // profile's live-probe record names, the drive breaks the PreToolUse entry's
+  // runtime path after the build, so its process exits 1 before Hooknostic
+  // runs: the call must be blocked, with the harness's own failure message on
+  // the model side, while the default build lets it run (the control). Older
+  // builds ignore the key, so there the drive checks the other half of the
+  // emission rule: a block build's hooks still load and deny.
+  it.skipIf(adapter?.id !== "claude" && adapter?.id !== "codex")(
+    "blocks a call whose hook process fails under onHookError block",
+    { timeout: 240_000 },
+    async () => {
+      const reported = await runProcess(adapter!.id, ["--version"], {
+        cwd: tmpdir(),
+        env: process.env,
+        timeoutMs: 30_000,
+      });
+      const installed = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
+      expect(installed, reported.stdout + reported.stderr).toBeTypeOf("string");
+      const marker = (dir: string, name: string) => readFile(join(dir, name), "utf8").catch(() => null);
+
+      if (semver.lt(installed!, onFailureBaseline(adapter!))) {
+        const dir = await mkdtemp(join(tmpdir(), `hooknostic-onfailure-tolerance-${adapter!.id}-`));
+        tempDirs.push(dir);
+        const build = await buildPlaybackArtifact(adapter!, dir, { onHookError: "block" });
+        expect(await nativeHandler(dir, "PreToolUse"), "the build must emit the switch").toMatchObject({
+          onFailure: "block",
+        });
+        await runInstalledHarness(build, "block", {
+          verify: async () => {
+            expect(await marker(dir, "hooknostic-blocked.txt"), "a block build's deny did not apply").toBeNull();
+          },
+        });
+        return;
+      }
+
+      for (const policy of ["block", "continue"] as const) {
+        const dir = await mkdtemp(join(tmpdir(), `hooknostic-onfailure-${policy}-${adapter!.id}-`));
+        tempDirs.push(dir);
+        const build = await buildPlaybackArtifact(adapter!, dir, { onHookError: policy });
+        const handler = await breakNativeHandler(dir, "PreToolUse");
+        expect(handler.onFailure, `onHookError ${policy}`).toBe(policy === "block" ? "block" : undefined);
+        let requests: readonly unknown[] = [];
+        let output = "";
+        await runInstalledHarness(build, "rewrite", {
+          // The broken PreToolUse never reaches the trace, which both drives
+          // otherwise require; the marker and the model side are the evidence.
+          requireAgentRequest: false,
+          capture: (raw) => {
+            output = `${raw.stdout}\n${raw.stderr}`;
+          },
+          verify: async ({ server }) => {
+            requests = server.requests;
+          },
+        });
+        const contents = requestContents(requests);
+        if (policy === "block") {
+          expect(await marker(dir, "hooknostic-tool.txt"), `call ran although its hook failed:\n${output}`).toBeNull();
+          const message =
+            adapter!.id === "claude"
+              ? 'blocking because onFailure is "block"'
+              : "configured to block continuation on failure";
+          expect(
+            contents.some((text) => text.includes(message)),
+            `the model was not told why: ${JSON.stringify(contents.slice(-10), null, 2)}`,
+          ).toBe(true);
+        } else {
+          expect(await marker(dir, "hooknostic-tool.txt"), `default build did not fail open:\n${output}`).toBe(
+            "hooknostic-original",
+          );
+        }
+      }
     },
   );
 
