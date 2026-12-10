@@ -269,3 +269,16 @@ control. That is outside this record.
 - **Gating now.** Five capability ratings are unevidenced, three are leads,
   ten are weak, and 21 fields are weak. Nor are the drive classifications
   checked yet (3).
+
+## Amendment — 2026-12-10: pi 0.84 stop prevention is evidenced
+
+The scoped capture the owner decided on for Pi `>=0.84 <1`
+`turn.stop.prevent` (Status, and the unevidenced list in Context) was made on
+0.84.4, Windows, 2026-12-09 (`.capture/pi/README.md`, "Stop prevention on
+0.84.4"). With the prompt intact, the generated extension's prevention
+continued the session over RPC and in the interactive TUI, where the next
+model request carried the reason, and print mode exited before that request.
+The cell is now `approximate` by that observation, and cites it
+(`pi-stop-prevent-0.84.4`) with the abort-prevent and settle-delivery probes
+on the same build. It is no longer unevidenced; the lists above record the
+audit as it ran.

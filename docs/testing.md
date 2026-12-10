@@ -193,6 +193,29 @@ does (`.capture/claude-permission-mode`).
 Scenario-to-lane mapping lives in the registry's `driverByHarness` overrides,
 and `docs/harness-watch.md` documents which lane runs on which schedule.
 
+### node-pty on macOS
+
+The pty lane runs on Windows and Linux only. On macOS, the repository's
+install does not produce a node-pty that can open a terminal. node-pty 1.1.0
+publishes `prebuilds/darwin-{arm64,x64}/spawn-helper` with mode 0644 (the
+1.2.0 betas pack it 0755). Its install script runs in CI (`allowBuilds`), but
+it only checks that the prebuild folder exists before it skips
+`node-gyp rebuild`, so nothing sets the execute bit. On macOS node-pty
+`posix_spawn`s that helper for every terminal, and the kernel refuses it.
+node-pty then reports only `posix_spawnp failed.`, without the errno.
+
+The PTY host the pi capture runner uses (`.capture/pi/pty-host.mjs`) checks
+the helper before it spawns, with `.capture/pi/pty-helper.mjs`. A
+non-executable helper refuses the session, with the path, the mode and the
+fix. Any other failure to spawn is reported with the command, the working
+folder and the helper, and whether each exists. In
+`scripts/pi-probe-sessions-runner.test.mjs` the tests that open a real
+terminal skip with that same reason, printed once to the log. They skip only
+when the check fails, which can happen only on macOS, so they still run on
+Windows and Linux. CI's macOS job therefore does not exercise node-pty. On a
+Mac, `chmod +x` the helper the message names to run those tests, or a capture
+that needs a terminal.
+
 ## Version pinning
 
 CI does not copy harness patch versions into workflow YAML.
