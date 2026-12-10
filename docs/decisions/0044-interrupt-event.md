@@ -336,6 +336,7 @@ non-terminal effects, with non-interactive evidence first (open decision 5).
 - Copilot CLI: the hooks reference (fetched 2026-12-09); `.capture/interrupt`.
 - Process: `CONTRIBUTING.md` asks for an issue before a change to the portable
   vocabulary. This record was written at the maintainer's direction: on 2026-12-08 the
-  maintainer explicitly asked for a Proposed ADR on a portable interrupt event. Its
-  pull request therefore carries the discussion of evidence and scope that such an
-  issue would hold.
+  maintainer explicitly asked for a Proposed ADR on a portable interrupt event, and on
+  2026-12-09 waived the issue-first rule for work they direct. Its pull request
+  therefore takes the issue's place, and carries the discussion of evidence and scope
+  that the issue would hold.
