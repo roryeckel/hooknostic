@@ -665,7 +665,12 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
   return result;
 }
 
-export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { keep = [] } = {}) {
+export async function driveCopilot(
+  scratch,
+  model,
+  prompt = DRIVE_PROMPT,
+  { keep = [], platform = process.platform } = {},
+) {
   // Without --no-auto-update a run can download a newer build into the shared
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
@@ -673,15 +678,18 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { keep
   // Its own COPILOT_HOME, and on Windows its own LOCALAPPDATA: Copilot keeps a
   // user cache, managed settings, marketplaces and an unpacked runtime (about
   // 200 MB on 1.0.101) under %LOCALAPPDATA%\copilot whatever COPILOT_HOME says.
+  // Elsewhere LOCALAPPDATA is the launch's, inside its home, which the sentinel
+  // watches: a Copilot writing there fails the drive. `platform` is injectable
+  // so a test can run either rule on any host.
   const launch = driveLaunch(scratch, "copilot", {
     own: {
       COPILOT_HOME: "copilot-home",
-      ...(process.platform === "win32" ? { LOCALAPPDATA: "localappdata" } : {}),
+      ...(platform === "win32" ? { LOCALAPPDATA: "localappdata" } : {}),
     },
     keep,
   });
   const copilotHome = launch.values.COPILOT_HOME;
-  const localAppData = process.platform === "win32" ? launch.values.LOCALAPPDATA : undefined;
+  const localAppData = platform === "win32" ? launch.values.LOCALAPPDATA : undefined;
   const result = await runLaunched(launch, "copilot", args, {
     timeoutMs: DRIVE_TIMEOUT_MS,
     extra: {

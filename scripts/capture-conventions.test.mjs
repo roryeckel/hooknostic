@@ -158,12 +158,16 @@ if (name === "opencode") {
     if (homes.home) keep(transcript, join(day, "rollout-earlier.jsonl"));
     payload = { session_id: id, transcript_path: transcript };
   } else {
-    homes = { home: process.env.COPILOT_HOME, localAppData: process.env.LOCALAPPDATA };
+    // Copilot keeps its cache under %LOCALAPPDATA%\\copilot on Windows only;
+    // elsewhere LOCALAPPDATA means nothing to it (HKN_STAND_IN_PLATFORM models
+    // either on any host).
+    const windows = (process.env.HKN_STAND_IN_PLATFORM ?? process.platform) === "win32";
+    homes = { home: process.env.COPILOT_HOME, ...(windows ? { localAppData: process.env.LOCALAPPDATA } : {}) };
     if (homes.home) {
       const state = join(homes.home, "session-state");
       keep(join(state, id, "events.jsonl"), join(state, "earlier", "events.jsonl"));
     }
-    if (homes.localAppData) put(join(homes.localAppData, "copilot", "stand-in-cache.json"), "{}\\n");
+    if (windows && homes.localAppData) put(join(homes.localAppData, "copilot", "stand-in-cache.json"), "{}\\n");
     payload = { sessionId: id };
   }
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
@@ -186,7 +190,9 @@ const result =
     : harness === "codex"
       ? await driveCodex(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "stand-in" })
       : harness === "copilot"
-        ? await driveCopilot(scratch, { baseUrl: "http://127.0.0.1:9", name: "stand-in" })
+        ? await driveCopilot(scratch, { baseUrl: "http://127.0.0.1:9", name: "stand-in" }, undefined, {
+            platform: process.env.HKN_DRIVE_PLATFORM || undefined,
+          })
         : await driveOpencode(scratch, "stand-in");
 process.exit(result.code ?? 1);
 `;
@@ -473,9 +479,38 @@ process.exit(result.code ?? 1);
     ],
   ])("keep %s's account state in the scratch folder, not an inherited home", (harness, names, own) => {
     const inherited = Object.fromEntries(names.map((name) => [name, tempDir("hooknostic-drift-account-")]));
-    const { scratch } = driveStandIn(harness, inherited);
+    // The stand-in models this host's platform, as the drive does.
+    const { scratch } = driveStandIn(harness, { ...inherited, HKN_STAND_IN_PLATFORM: process.platform });
     expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual(own(scratch));
     for (const dir of Object.values(inherited)) expect(readdirSync(dir)).toEqual([]);
+  });
+
+  // Copilot's cache rule differs by platform: on Windows the drive gives it a
+  // LOCALAPPDATA of its own and requires the cache there; elsewhere
+  // LOCALAPPDATA is the launch's, inside the home the sentinel watches, and a
+  // Copilot (or stand-in) writing a cache there fails the drive. The stand-in
+  // and the drive are both told the platform, so each rule runs on this host.
+  it.each(["win32", "linux", "darwin"])("drive copilot by %s's cache rule, with the sentinel strict", (platform) => {
+    const { scratch, result } = driveStandIn("copilot", {
+      HKN_STAND_IN_PLATFORM: platform,
+      HKN_DRIVE_PLATFORM: platform,
+    });
+    const homes = JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"));
+    expect(homes, result.stdout + result.stderr).toEqual({
+      home: join(caseFolder(scratch, "copilot"), "copilot-home"),
+      ...(platform === "win32" ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+    });
+  });
+
+  it("fail a POSIX copilot drive whose harness wrote a cache under the launch's LOCALAPPDATA", () => {
+    // A Copilot that behaved as on Windows, on Linux: the sentinel catches it.
+    const { result } = driveStandIn(
+      "copilot",
+      { HKN_STAND_IN_PLATFORM: "win32", HKN_DRIVE_PLATFORM: "linux" },
+      { expectFailure: true },
+    );
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toContain("stand-in-cache.json");
   });
 
   // `git init` runs in the drive's launch: no inherited git or Node setting
