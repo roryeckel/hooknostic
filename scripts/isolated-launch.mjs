@@ -304,9 +304,24 @@ function removedWhenInherited(name, keep, drop = []) {
  * @returns {Record<string, string | undefined>}
  */
 export function isolatedEnvironment(env, extra, { platform = process.platform, keep = [], drop = [] } = {}) {
-  const scrubbed = withoutNames(env, [...CREDENTIALS, ...INHERITED_FAMILIES, ...drop], { platform });
-  const kept = withoutNames(scrubbed, HARNESS_FAMILIES, { except: [...KEPT, ...keep], platform });
-  return { ...withoutNames(kept, [...RECORD_LOCATIONS, ...Object.keys(extra)], { platform }), ...extra };
+  const scrubbed = withoutNames(env, anyCase([...CREDENTIALS, ...INHERITED_FAMILIES, ...drop]), { platform });
+  const kept = withoutNames(scrubbed, HARNESS_FAMILIES, { except: anyCase([...KEPT, ...keep]), platform });
+  return { ...withoutNames(kept, anyCase([...RECORD_LOCATIONS, ...Object.keys(extra)]), { platform }), ...extra };
+}
+
+/**
+ * `names` with each string matched in any letter case, on every platform. A
+ * POSIX child reads only the exact name, but the launch's own check
+ * (removedWhenInherited) refuses a removed name in any spelling: a host's
+ * `Hkn_Capture_Dir` on Linux would otherwise be kept and then refused. Every
+ * RegExp family here is already case-insensitive.
+ *
+ * @param {Iterable<string | RegExp>} names
+ */
+function anyCase(names) {
+  return [...names].map((name) =>
+    typeof name === "string" ? new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") : name,
+  );
 }
 
 /**

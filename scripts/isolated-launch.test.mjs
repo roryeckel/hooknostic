@@ -427,3 +427,40 @@ describe("a runner's environment and the stand-in recorder", () => {
     }
   });
 });
+
+// A host may spell a removed name any way it likes (Hkn_Capture_Dir,
+// Aws_Profile, Anthropic_Api_Key, Home beside the launch's HOME). On Windows a
+// child reads any spelling; on POSIX only the exact one, but the launch's own
+// check refuses a removed name in any spelling, so the builder removes them in
+// any letter case on every platform. Each platform's rule runs on this host.
+describe.each(["linux", "darwin", "win32"])("a %s launch given mixed-case host names", (platform) => {
+  it("drops them, passes its own check, and hands the child none of them", () => {
+    const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-mixed-case-")));
+    try {
+      const outer = {
+        ...process.env,
+        Hkn_Capture_Dir: join(scratch, "elsewhere"),
+        Hkn_Raw_Dir: join(scratch, "elsewhere"),
+        Aws_Profile: "host-profile",
+        Anthropic_Api_Key: "host-key",
+        Git_Config_Parameters: "'core.pager=host'",
+      };
+      const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case"), platform });
+      const { env, expected } = caseEnvironment(launch, {}, outer);
+      const cwd = join(scratch, "case", "work");
+      mkdirSync(cwd, { recursive: true });
+      expect(() => assertCaseLaunch(launch, cwd, env, expected)).not.toThrow();
+      const planted = /^(hkn_capture_dir|hkn_raw_dir|aws_profile|anthropic_api_key|git_config_parameters)$/i;
+      expect(Object.keys(env).filter((name) => planted.test(name))).toEqual([]);
+      const child = spawnSync(
+        process.execPath,
+        ["-e", `console.log(JSON.stringify(Object.keys(process.env).filter((name) => ${planted}.test(name))))`],
+        { cwd, env, encoding: "utf8" },
+      );
+      expect(child.status, child.stderr).toBe(0);
+      expect(JSON.parse(child.stdout)).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
