@@ -14,10 +14,11 @@
 //
 // COPILOT_BINARY selects the build, as in the headless probe.
 // Writes .capture/copilot/captured/session-start-notify-pty/<build>/<variant>/ (git-ignored).
-// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
 // started with the session's checked environment in its folder, so nothing it
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
-import { spawnHostedPty } from "../../scripts/pty-host.mjs";
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -84,7 +85,7 @@ async function session(paths, variant, label, args, clear = false) {
   const terminal = screen();
   const chunks = [];
   let exited = false;
-  const child = spawnHostedPty(
+  const child = startPtyHost(
     BIN,
     // --trust-folder is refused outside a new -p session; COPILOT_ALLOW_ALL
     // (copilotEnv) trusts the folder instead.

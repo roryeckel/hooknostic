@@ -509,6 +509,26 @@ describe("claudeAdapter capability data", () => {
     expect(live?.what).toContain("exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit");
   });
 
+  it("rates the output channels captured in .capture/claude-hook-outputs", () => {
+    const at = (version: string) => claudeAdapter().capabilities({ ...TARGET, version }).matrix;
+    // Plain stdout reached the compaction request on 2.1.238 and 2.1.337.
+    expect(at(TARGET.version)?.["context.compact.before.context.add"]?.level).toBe("exact");
+    // Replacements reach the model only in the tool's own output shape, for
+    // every tool across the supported range: the CHANGELOG extends
+    // updatedToolOutput past MCP tools in 2.1.121, before the exec-form floor.
+    expect(at(TARGET.version)?.["tool.after.output.replace"]?.level).toBe("approximate");
+  });
+
+  it("states the plugin SessionEnd budget a package-delivered hook runs under", () => {
+    // .capture/claude-hook-outputs (session-end): a plugin's timeout does not
+    // raise Claude's SessionEnd budget, so the 60 s cap the generator applies
+    // holds for project delivery only.
+    const cell = claudeAdapter().capabilities(TARGET).matrix?.["session.end.observe"];
+    expect(cell?.level).toBe("exact");
+    expect(cell?.rationale).toContain("a plugin's does not (package delivery)");
+    expect(cell?.rationale).toContain("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS");
+  });
+
   it("reports HN203 outside validated ranges", () => {
     const resolved = claudeAdapter().capabilities({ ...TARGET, version: ">=99" });
     expect(resolved.diagnostics[0]?.code).toBe("HN203");

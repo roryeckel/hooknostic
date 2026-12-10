@@ -17,10 +17,11 @@
 // is the loopback playback server, which scripts the shell call, every
 // inherited COPILOT_* variable is dropped and nothing is spent; it needs
 // --experimental-strip-types. COPILOT_BINARY selects the build.
-// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
 // started with the session's checked environment in its folder, so nothing it
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
-import { spawnHostedPty } from "../../scripts/pty-host.mjs";
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire, register } from "node:module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -184,7 +185,7 @@ writeFileSync(
 );
 
 const home = join(SCRATCH, ".copilot-home");
-const child = spawnHostedPty(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
+const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
   rows: 40,

@@ -8,10 +8,11 @@
 // command, and records the screen. `--headless` also runs the -p control that
 // names the skill: that path has no slash command and reaches the model-facing
 // skill tool, which excludes a gated skill.
-// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
 // started with the session's checked environment in its folder, so nothing it
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
-import { spawnHostedPty } from "../../scripts/pty-host.mjs";
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, mkdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
@@ -235,7 +236,7 @@ async function captureInteractive(mode, scratch) {
 
   const args = ["--disable-client-telemetry", "--no-auto-update"];
   if (mode === "plugin") args.push("--plugin-dir", join(scratch, "plugin"));
-  const child = spawnHostedPty(copilotBinary(), args, {
+  const child = startPtyHost(copilotBinary(), args, {
     name: "xterm-256color",
     cols: 120,
     rows: 40,

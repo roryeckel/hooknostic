@@ -74,8 +74,13 @@ for (const adapter of adapters) {
     delivery: "project",
     output: ".",
   });
+  // Profiles split at a capability threshold can share one source; a record
+  // is printed once however many profiles carry it.
+  const printed = new Set();
   for (const profile of resolution.profilesUsed) {
     for (const record of profile.source.validatedOn) {
+      if (printed.has(record)) continue;
+      printed.add(record);
       lines.push(
         `| ${record.version} | ${record.date} | ${record.method} | ` +
           `${record.artifact ? `\`${record.artifact}\`` : "—"} | ${record.what} |`,
@@ -230,8 +235,11 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
   }
   lines.push("", recordsLabel, "");
   lines.push("| Version | Date | Method | Evidence | Established |", "| --- | --- | --- | --- | --- |");
+  const printed = new Set();
   for (const profile of profiles) {
     for (const record of profile.source.validatedOn) {
+      if (printed.has(record)) continue;
+      printed.add(record);
       lines.push(
         `| ${record.version} | ${record.date} | ${record.method} | ` +
           `${record.artifact ? `\`${record.artifact}\`` : "—"} | ${record.what} |`,

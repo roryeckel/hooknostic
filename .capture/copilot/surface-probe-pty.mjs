@@ -16,10 +16,11 @@
 // stream with escape sequences stripped, in every file under COPILOT_HOME and
 // in every loopback model request.
 // Writes .capture/copilot/captured/surface/<build>/pty-<mode>/ (git-ignored).
-// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
 // started with the session's checked environment in its folder, so nothing it
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
-import { spawnHostedPty } from "../../scripts/pty-host.mjs";
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -103,7 +104,7 @@ export async function ptySession(paths, { script, prompt, modelId = "claude-sonn
   const chunks = [];
   const samples = [];
   let exited = false;
-  const child = spawnHostedPty(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
+  const child = startPtyHost(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
     name: "xterm-256color",
     cols: COLS,
     rows: ROWS,
@@ -251,7 +252,7 @@ async function sessionEnd() {
     const playback = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
     const terminal = screen();
     let exited = false;
-    const child = spawnHostedPty(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
+    const child = startPtyHost(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
       name: "xterm-256color",
       cols: COLS,
       rows: ROWS,

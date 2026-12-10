@@ -1,7 +1,8 @@
-// Why node-pty cannot start a terminal, for scripts/pty-host.mjs to report
-// before it tries and after it fails. Reports paths, modes and existence only:
-// never an environment value. The pi capture runner's host has the same check
-// (.capture/pi/pty-helper.mjs); docs/testing.md, "node-pty on macOS".
+// Why node-pty cannot start a terminal, for pty-host.mjs to report before it
+// tries and after it fails. Reports paths, modes and existence only: never an
+// environment value. The same check as the pi capture runner's
+// .capture/pi/pty-helper.mjs (a sibling branch); see docs/testing.md,
+// "node-pty on macOS".
 //
 // On macOS, node-pty 1.1.0 does not start the terminal's process itself. It
 // posix_spawn()s its `spawn-helper` binary on an absolute path
@@ -15,15 +16,14 @@
 // mode 0644 (1.2.0-beta.19 packs 0755), and its install script
 // (scripts/prebuild.js) only checks the prebuild folder exists before
 // skipping `node-gyp rebuild`. pnpm keeps the tarball's mode, so a fresh
-// install has a helper posix_spawn refuses (EACCES). Linux uses forkpty and
-// Windows ConPTY: neither runs a helper.
+// install has a helper posix_spawn refuses (EACCES).
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 const requireFromCli = createRequire(new URL("../packages/cli/package.json", import.meta.url));
 
-/** The node-pty package folder, as the host loads it (from packages/cli). */
+/** The node-pty package folder, as the repository loads it (from packages/cli). */
 export function nodePtyRoot() {
   return dirname(requireFromCli.resolve("node-pty/package.json"));
 }
@@ -61,7 +61,8 @@ export function spawnHelperProblem(path, mode) {
 
 /**
  * Why node-pty cannot start its spawn-helper here, or undefined. Only macOS
- * runs one. `root` is node-pty's folder (a fake one in a test).
+ * runs one: Linux uses forkpty and Windows ConPTY. `platform` and `root` are
+ * for tests that simulate a Mac.
  */
 export function spawnHelperCheck({ platform = process.platform, root } = {}) {
   if (platform !== "darwin") return undefined;
@@ -95,7 +96,7 @@ function describePath(path) {
 export function spawnFailureDetails({ command, cwd, platform = process.platform, root }) {
   const lines = [
     `file: ${command} (${isAbsolute(command) ? describePath(command) : "not absolute: looked up on the PTY's PATH"})`,
-    `working folder: ${cwd} (${describePath(cwd)})`,
+    `working folder: ${cwd ?? `${process.cwd()} (the host's own)`} (${describePath(cwd ?? process.cwd())})`,
   ];
   if (platform === "darwin") {
     try {

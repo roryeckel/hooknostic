@@ -207,11 +207,15 @@ const COPILOT_PTY_RUNNERS = [
 ];
 
 describe("the Copilot terminal runners", () => {
-  it.each(COPILOT_PTY_RUNNERS)("%s owns no terminal itself: a host process does (scripts/pty-host.mjs)", (file) => {
-    const source = readFileSync(join(ROOT, file), "utf8");
-    expect(source, file).not.toMatch(/node-pty"\)|\bpty\.spawn\(/);
-    expect(source, file).toMatch(/spawnHostedPty\(/);
-  });
+  it.each(COPILOT_PTY_RUNNERS)(
+    "%s owns no terminal itself: the shared host does (startPtyHost, scripts/pty-process.mjs)",
+    (file) => {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      expect(source, file).not.toMatch(/node-pty"\)|\bpty\.spawn\(/);
+      expect(source, file).toMatch(/import \{ startPtyHost \} from "\.\.\/\.\.\/scripts\/pty-process\.mjs";/);
+      expect(source, file).toMatch(/startPtyHost\(/);
+    },
+  );
 });
 
 describe("the Codex account-skills control", () => {

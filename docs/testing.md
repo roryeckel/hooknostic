@@ -223,10 +223,17 @@ Windows and Linux. CI's macOS job therefore does not exercise node-pty. On a
 Mac, `chmod +x` the helper the message names to run those tests, or a capture
 that needs a terminal.
 
-The Copilot capture runners' host (`scripts/pty-host.mjs`) does the same with
-`scripts/pty-helper.mjs`. A terminal that cannot start rejects the runner's
-`ready` with that report. The tests in `scripts/pty-host.test.mjs` that open
-a real terminal skip with the reason in the same way.
+The general PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
+`scripts/pty-process.mjs`) does the same with `scripts/pty-helper.mjs`. It is
+the one host every capture runner that drives a terminal uses: the
+`.capture/claude-hook-outputs` runners, and the Copilot terminal runners
+(`.capture/copilot`'s surface, session-start, approval, compact and skill
+probes, and `.capture/interrupt/copilot-pty.mjs`). A terminal that cannot
+start ends the host, and its report reaches the runner's `onError` (stderr by
+default) with the file, the working folder and the helper, and no environment
+value. The tests that open a real terminal through it
+(`scripts/pty-process.test.mjs`, and the coverage test in
+`scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
 
 ## Version pinning
 

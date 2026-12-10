@@ -41,9 +41,10 @@ no provider.
 
 The runners that drive a terminal (`surface-probe-pty.mjs`,
 `session-start-notify-pty.mjs`, and the interactive approval, compact and
-skill probes) own none themselves. A host process of its own
-(`scripts/pty-host.mjs`), started with the session's checked environment in
-its folder, owns the terminal and talks to the runner over IPC. So node-pty's
+skill probes) own none themselves. A host process of its own, the shared one
+(`scripts/pty-host.mjs`, started by `startPtyHost` in
+`scripts/pty-process.mjs`) with the session's checked environment in its
+folder, owns the terminal and talks to the runner over IPC. So node-pty's
 Windows teardown helper, which node-pty forks with no options, inherits
 those, not the runner's. The recorded runs created their terminals in the
 runner. On macOS the host first checks node-pty's `spawn-helper`, which

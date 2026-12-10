@@ -23,7 +23,8 @@ checks every home and state location before Copilot starts. The recorded
 Copilot runs had a private `COPILOT_HOME`, but they inherited the account's
 `HOME`, `USERPROFILE`, application data and any XDG directory, and their
 `--version` ran with the shell's whole environment. Its terminal is now owned
-by a host process of its own (`scripts/pty-host.mjs`), started with that
+by a host process of its own (the shared `scripts/pty-host.mjs`, through
+`startPtyHost` in `scripts/pty-process.mjs`), started with that
 environment in the process's folder, so node-pty's Windows teardown helper
 inherits those rather than the runner's. The recorded runs created the
 terminal in the runner.
