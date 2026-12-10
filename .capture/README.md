@@ -22,7 +22,8 @@ A runner's `--scratch` option names the folder its harness process runs in.
   `<scratch>/project`, and its records go to `<scratch>/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs from the checkout root.
-- `pi/probe-tool-failures.mjs` and `pi/probe-console-close.mjs` run each case
+- `pi/probe-tool-failures.mjs`, `pi/probe-console-close.mjs`,
+  `pi/probe-abort-prevent.mjs`, and `pi/probe-settle-delivery.mjs` run each case
   in a new subdirectory of their own under it, and leave it there. Without
   the option, each case runs in a temporary folder that is then removed.
 
@@ -147,6 +148,7 @@ established. A re-run is a new capture, not a replay.
 | Runner | Server files | Moved in step 1 | What step 2 changed |
 | --- | --- | --- | --- |
 | `agent-plugin-mcp-placeholders` | `record-server.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `probe.mjs` and `package-remote.test.ts` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |
+| `claude-mcp-env-spelling` | `record.mjs` (stdio) | from `probe.mjs` | -32601 instead of `{}` |
 | `claude-project-mcp-environment` | `recorder.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `stdio.test.ts` and `probe.test.ts` | as above |
 | `codex-project-mcp` | `mcp-answer.mjs` (HTTP) | from `startup.mjs` | -32601 instead of `{ tools: [] }` for every method but `initialize`; the 400 and version negotiation |
 | `copilot` | `probe-mcp-server.mjs` (stdio), `mcp-transport-server.mjs` (Streamable HTTP and HTTP+SSE) | the stdio server, from `probe.mjs` | stdio: -32601 instead of `{}`; Streamable HTTP: the 400, and `initialize` negotiates instead of always answering 2025-06-18 (its unserved methods already got -32601) |

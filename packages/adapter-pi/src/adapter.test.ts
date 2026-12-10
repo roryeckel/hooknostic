@@ -14,7 +14,13 @@ import { decodePi, PiDecodeError, type PiEnrichment, type PiNativeEvent } from "
 import { generatePiArtifacts } from "./generate.js";
 import { piHarness } from "./harness.js";
 import { piAdapter, piNativeMcp } from "./index.js";
-import { PI_LEGACY_RANGE, PI_RANGE, piCapabilityProfiles } from "./profile.js";
+import {
+  PI_LEGACY_RANGE,
+  PI_RANGE,
+  piCapabilityProfiles,
+  piFeatureValidation,
+  piLegacyFeatureValidation,
+} from "./profile.js";
 import { classifyPiTool } from "./toolmap.js";
 
 const INVOCATION = { targetId: "pi", harnessVersion: piHarness.referenceVersion };
@@ -541,31 +547,34 @@ describe("generatePiArtifacts", () => {
 });
 
 describe("pi capability evidence (ADR-0043)", () => {
-  it("cites no evidence for 0.84 stop prevention, whose only probe split its prompt", () => {
-    // The original prevent-stop probe's two agent_start events came from a
-    // launcher that split multiword prompts, and with the prompt intact 0.84.4
-    // exited after one request (.capture/pi/README.md). Cite a scoped 0.84
-    // observation of the continuation here, or nothing.
+  it("cites no evidence for 0.84 stop prevention, whose rating waits for its scoped capture", () => {
+    // ADR-0043 gives this cell's rating to a scoped 0.84.4 capture of the
+    // continuation, in a separate change. Until then it cites nothing: the
+    // original probe split its prompt, and the abort-prevent and
+    // settle-delivery probes are recorded without being cited here.
     const legacy = piCapabilityProfiles.find((profile) => profile.range === PI_LEGACY_RANGE)!;
     expect(legacy.matrix["turn.stop.prevent"]).toBeDefined();
     expect(legacy.matrix["turn.stop.prevent"]!.evidence).toBeUndefined();
+    const version = piLegacyFeatureValidation.version;
+    expect(legacy.source.validatedOn.map((record) => record.id)).toEqual(
+      expect.arrayContaining([`pi-abort-prevent-${version}`, `pi-settle-delivery-${version}`]),
+    );
   });
 
-  it("tells inspect that 0.84 stop prevention is unverified, and 1.x's is verified on 1.3.0", () => {
-    const rationale = (range: string) =>
+  it("tells inspect that 0.84 stop prevention awaits verification, and that 1.x's is approximate, and why", () => {
+    const rating = (range: string) =>
       piCapabilityProfiles.find((profile) => profile.range === range)!.matrix["turn.stop.prevent"]!;
-    const legacy = rationale(PI_LEGACY_RANGE);
+    const legacy = rating(PI_LEGACY_RANGE);
     expect(legacy.level).toBe("emulated");
     expect(legacy.rationale).not.toContain("verified by effect");
-    expect(legacy.rationale).toContain("On 0.84.4 the continuation is unverified");
-    expect(legacy.rationale).toContain("exited after one request");
-    expect(rationale(PI_RANGE)).toEqual(
-      expect.objectContaining({
-        level: "emulated",
-        rationale:
-          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
-      }),
-    );
+    expect(legacy.rationale).toContain("refuses prevention for recognized incomplete or unattributed runs");
+    expect(legacy.rationale).toContain("The RPC control continued; print mode exited after one request");
+    expect(legacy.rationale).toContain("awaits scoped verification");
+    const current = rating(PI_RANGE);
+    expect(current.level).toBe("approximate");
+    expect(current.rationale).toContain(`verified by effect on ${piFeatureValidation.version}`);
+    expect(current.rationale).toContain("Approximate because the continuation can run after another run");
+    expect(current.evidence).toContainEqual({ record: `pi-abort-prevent-${piFeatureValidation.version}` });
   });
 });
 
@@ -614,6 +623,54 @@ describe("pi output replacement fidelity", () => {
       adapters,
     );
     expect(relaxed.ok).toBe(true);
+  });
+});
+
+describe("pi stop prevention fidelity", () => {
+  const plugin = () =>
+    buildPluginIR(
+      definePlugin({
+        name: "p",
+        hooks: [
+          hook("turn.stop", {
+            id: "keep-going",
+            capabilities: { "turn.stop.prevent": "required" },
+            async run() {
+              return { kind: "preventStop" as const, reason: "keep going" };
+            },
+          }),
+        ],
+      }),
+    ).ir!;
+  const configFor = (version: string, minimum?: "approximate"): HooknosticConfig => ({
+    entry: "./hooks.ts",
+    targets: {
+      pi: {
+        version,
+        delivery: "project",
+        output: "./dist/pi",
+        ...(minimum === undefined ? {} : { compatibility: { minimum } }),
+      },
+    },
+  });
+
+  // pi 1.x runs a continuation it held behind a prompt sent during the stop
+  // hooks after that prompt's run, and no extension can withdraw it
+  // (.capture/pi/README.md, "Settle delivery and held continuations").
+  it("requires an explicit approximate minimum for a required preventStop on 1.x", () => {
+    const strict = analyzeCapabilities(plugin(), configFor(piHarness.referenceVersion), { pi: piAdapter() });
+    expect(strict.ok).toBe(false);
+    expect(strict.targets.pi?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN201",
+        severity: "error",
+        capability: "turn.stop.prevent",
+        support: "approximate",
+      }),
+    );
+    expect(
+      analyzeCapabilities(plugin(), configFor(piHarness.referenceVersion, "approximate"), { pi: piAdapter() }).ok,
+    ).toBe(true);
   });
 });
 

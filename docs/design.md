@@ -686,7 +686,13 @@ error (#247).
 **HN104** a declared executable mode cannot apply to a skill the target discovers
 in place. **HN105** a declared MCP environment names a server that cannot receive
 it -- one `mcp.json` does not declare, or a remote server with no child to
-receive a value -- so nothing is forwarded for that name. **HN106** an emitted
+receive a value -- so nothing is forwarded for that name; or a stdio server's
+`env` declares a key that Windows treats as its own variable but Node's spawn
+merges with another the generated launcher passes, such as `PLUGıN_ROOT` beside
+`PLUGIN_ROOT`, so on Windows it never reaches the server. That one is reported
+after projection, for each target whose output starts the server through the
+self-resolving launcher, and only for a pair Windows was captured keeping apart.
+Both are warnings. **HN106** an emitted
 Agent Plugin component instance that the target harness treats differently from
 the specification. Each is a deviation declared on the adapter's profile, and it
 is fatal under `components.onDeviation: "error"` (ADR-0019). **HN107** project

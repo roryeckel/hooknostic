@@ -1,7 +1,13 @@
 import type { AgentPluginProjectionProfile } from "@hooknostic/agent-plugin";
 import type { ProjectComponents } from "@hooknostic/agent-plugin";
 import { contentsText, SKILL_REFERENCE_UNEXPANDED } from "@hooknostic/agent-plugin";
-import type { GeneratedArtifact, ProjectComponentOptions, ProjectEntry, ProjectIntegration } from "@hooknostic/core";
+import type {
+  GeneratedArtifact,
+  HookProjectIntegration,
+  ProjectComponentOptions,
+  ProjectEntry,
+  ProjectIntegration,
+} from "@hooknostic/core";
 import {
   launcherEnvironmentReferences,
   projectHookBootstrap,
@@ -66,7 +72,7 @@ export function projectIntegration(
   artifacts: readonly GeneratedArtifact[],
   output: string,
   config: string,
-): ProjectIntegration {
+): HookProjectIntegration {
   if (/[$`]/.test(output))
     throw new Error("Codex project output paths containing shell expansion characters are unsupported");
   const manifest = artifacts.find((a) => a.path === ".codex/hooks.json");
@@ -112,7 +118,9 @@ export async function projectComponents(
   );
   if (translated.omitted.length)
     throw new Error(translated.omitted.map((item) => `${item.name}: ${item.reason}`).join("; "));
-  result.files.push(...(await projectMcpLauncher(source, root, output, translated.launcherServers)).files);
+  const launcher = await projectMcpLauncher(source, root, output, translated.launcherServers);
+  result.files.push(...launcher.files);
+  if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
   for (const [name, server] of Object.entries(translated.servers)) {
     const declaration = source.mcp?.config.mcpServers[name];
     const launcherIndex = "command" in server ? Number(server.args![1]) : -1;

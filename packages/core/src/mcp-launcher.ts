@@ -1,12 +1,17 @@
 import { createRequire, isBuiltin } from "node:module";
-import { dirname, isAbsolute } from "node:path";
+import nodePath, { dirname, isAbsolute, type PlatformPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build, type Plugin } from "esbuild";
 
-import { PLUGIN_DATA_PLACEHOLDER, PLUGIN_ROOT_PLACEHOLDER } from "@hooknostic/agent-plugin";
+import {
+  type AgentPluginLauncherServer,
+  PLUGIN_DATA_PLACEHOLDER,
+  PLUGIN_ROOT_PLACEHOLDER,
+} from "@hooknostic/agent-plugin";
 
 import { createRequireBanner, licenseNoticesPlugin } from "./bundle-support.mjs";
+import type { Diagnostic } from "./diagnostics.js";
 import { ownPnpApi, PNP_PATH } from "./sdk-resolution.js";
 
 export const MCP_LAUNCHER_FILE = "mcp-launcher.mjs";
@@ -60,6 +65,108 @@ export function launcherEnvironmentReferences(server: McpLauncherServer): string
     }
   }
   return [...names].sort();
+}
+
+/**
+ * Characters toUpperCase() maps onto an ASCII letter that Windows keeps apart
+ * from that letter, as captured by effect
+ * (`.capture/claude-mcp-env-spelling/windows-folding.json`): the dotless ı (I)
+ * and the long ſ (S). The same capture shows Windows keeping the Kelvin sign
+ * and the dotted İ apart from K and i, but toUpperCase() keeps those apart too,
+ * so Node never merges them.
+ */
+const NODE_MERGES_WINDOWS_KEEPS_APART = new Set(["ı", "ſ"]);
+
+/**
+ * Whether two names Node's spawn merges (equal under toUpperCase()) are
+ * different variables to Windows, as captured: they differ in a character
+ * Windows was observed to keep apart. Every other difference is either one
+ * Windows was observed to fold (ASCII case, é with É) or one the capture does
+ * not cover (ß with SS), and neither is claimed.
+ */
+function windowsKeepsApart(a: string, b: string): boolean {
+  const fold = (name: string) =>
+    Array.from(name, (character) =>
+      NODE_MERGES_WINDOWS_KEEPS_APART.has(character) ? character : character.toUpperCase(),
+    ).join("");
+  return fold(a) !== fold(b);
+}
+
+/**
+ * Declared `env` keys no generated launcher can deliver on Windows, each with
+ * the name that displaces it.
+ *
+ * Node's spawn passes a child one of the spellings toUpperCase() merges, so
+ * PLUGıN_ROOT (dotless ı) and PLUGIN_ROOT, two variables to Windows, reach a
+ * child as one. Of each set Node merges, the launcher keeps the name it binds
+ * last, and it binds PLUGIN_ROOT and PLUGIN_DATA after every declared key, as
+ * Agent Plugins 1.0 requires (9.1). An earlier key that Windows keeps apart
+ * from the kept one (`windowsKeepsApart`) never reaches the server. One that
+ * Windows treats as the same variable is replaced, as the specification
+ * requires, and is not reported. Elsewhere the spellings are distinct names
+ * and all arrive.
+ */
+export function launcherUndeliverableEnvKeys(
+  env: Readonly<Record<string, string>> | undefined,
+): { key: string; displacedBy: string }[] {
+  const declared = Object.keys(env ?? {});
+  const kept = new Map<string, string>();
+  for (const key of [...declared, ...LAUNCHER_SUPPLIED]) kept.set(key.toUpperCase(), key);
+  return declared.flatMap((key) => {
+    const displacedBy = kept.get(key.toUpperCase())!;
+    return windowsKeepsApart(displacedBy, key) ? [{ key, displacedBy }] : [];
+  });
+}
+
+/**
+ * Where a direct MCP source is, for a diagnostic's location: resolved by the
+ * build host's path rules, as the source itself is loaded and as its load
+ * errors name it. So a UNC root survives on Windows, and a backslash stays an
+ * ordinary character in a POSIX filename. `paths` is for tests.
+ */
+export function directMcpSourceLocation(
+  configDir: string,
+  configured: string,
+  paths: Pick<PlatformPath, "resolve"> = nodePath,
+): string {
+  return paths.resolve(configDir, configured);
+}
+
+/** One JSON Pointer reference token (RFC 6901): `~` first, then `/`. */
+function pointerToken(name: string): string {
+  return name.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+/**
+ * HN105 for each declared env key a target's self-resolving launcher carries
+ * but cannot deliver on Windows (`launcherUndeliverableEnvKeys`).
+ *
+ * `servers` is the list the generator wrote into that launcher's document
+ * (`AgentPluginProjectionPlan.launcherServers`,
+ * `ProjectIntegration.launcherServers`), handed back where it was generated.
+ * Nothing is read back from projected files, which may hold authored files of
+ * the same names. A target that generates no self-resolving launcher --
+ * Copilot's package, which hands `mcp.json` to Copilot, or Claude's package,
+ * whose client-expanded launcher Claude passes the declared env -- has no list
+ * and reports nothing.
+ */
+export function launcherEnvironmentDiagnostics(
+  target: string,
+  servers: readonly AgentPluginLauncherServer[],
+  /** The MCP document the servers were declared in, as the location names it. */
+  source = "mcp.json",
+): Diagnostic[] {
+  return servers.flatMap((server) =>
+    launcherUndeliverableEnvKeys(server.env).map(({ key, displacedBy }): Diagnostic => ({
+      code: "HN105",
+      severity: "warn",
+      target,
+      component: "agent-plugin.mcp.stdio",
+      location: { file: `${source}#/mcpServers/${pointerToken(server.name)}` },
+      message: `MCP server ${JSON.stringify(server.name)} declares env key ${JSON.stringify(key)}, which will not reach the server on Windows: target ${JSON.stringify(target)} starts it through Hooknostic's generated launcher, where Node's spawn merges the key with ${JSON.stringify(displacedBy)}, a variable Windows keeps apart from it, and passes ${JSON.stringify(displacedBy)}.`,
+      remediation: `rename ${JSON.stringify(key)} so that toUpperCase() does not turn it into ${JSON.stringify(displacedBy.toUpperCase())}.`,
+    })),
+  );
 }
 
 /**
@@ -253,9 +360,37 @@ const args = (entry.args ?? []).map(expand);
 // own property, but assigning it into an ordinary object reaches the
 // inherited setter, and the variable would vanish from the spawned server.
 const env = Object.assign(Object.create(null), process.env);
-for (const [key, value] of Object.entries(entry.env ?? {})) env[key] = expand(value);
-env.PLUGIN_ROOT = pluginRoot;
-env.PLUGIN_DATA = pluginData;
+// Windows names are case-insensitive, and Node's spawn (24.x) keeps one of the
+// spellings toUpperCase() merges, the first in sort order: a host's API_TOKEN
+// beat a declared Api_Token. So on Windows every spelling Node would merge goes
+// before a write, and the value written last is the one the server reads, and
+// the one cross-spawn's command lookup reads for PATH and PATHEXT. The declared
+// spelling is kept, except where Node itself would write the exact uppercase
+// key beside it (nodeWrites). Elsewhere spellings are distinct names, all kept
+// as declared.
+function bind(key, value) {
+  if (process.platform === "win32") {
+    const merged = key.toUpperCase();
+    for (const other of Object.keys(env)) if (other.toUpperCase() === merged) delete env[other];
+    // ASCII letters only: still the same variable to Windows, which folds ASCII
+    // case, where toUpperCase() would turn a dotless ı into I, another variable.
+    const exact = key.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+    if (nodeWrites(exact)) key = exact;
+  }
+  env[key] = value;
+}
+// The names Node's spawn (24.x) writes into a child's environment by exact key,
+// and when: NODE_V8_COVERAGE, copied from this process unless the child's
+// environment holds that exact key; NODE_OPTIONS, given the permission model's
+// flags. Beside another spelling Node's own would sort first and win, so only
+// then is a declared spelling written as the exact key.
+function nodeWrites(name) {
+  if (name === "NODE_V8_COVERAGE") return Boolean(process.env.NODE_V8_COVERAGE);
+  return name === "NODE_OPTIONS" && process.permission !== undefined;
+}
+for (const [key, value] of Object.entries(entry.env ?? {})) bind(key, expand(value));
+bind("PLUGIN_ROOT", pluginRoot);
+bind("PLUGIN_DATA", pluginData);
 
 // Created only inside PLUGIN_DATA, whose tree the client owns and which nothing
 // has populated on a first run. A package-relative cwd is never created: that
