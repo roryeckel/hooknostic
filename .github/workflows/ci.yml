@@ -47,14 +47,6 @@ jobs:
             echo "If no successor appears, inspect Renovate artifacts and Apply Renovate artifacts; do not treat skipped matrix jobs as validation."
             exit 1
           fi
-          # The committed local project's runtime and manifest, which the
-          # Renovate artifact writer does not write (scripts/renovate-artifacts.mjs).
-          local_changes="$(git status --porcelain -- examples/local-project)"
-          if [ -n "$local_changes" ]; then
-            printf '%s\n' "$local_changes"
-            echo "examples/local-project needs refreshing, and the Renovate artifact writer does not write it: run pnpm build:examples from the repository root and commit the result."
-            exit 1
-          fi
 
   dependency-policy:
     needs: renovate-ready

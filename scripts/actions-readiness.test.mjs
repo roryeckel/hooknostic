@@ -105,24 +105,22 @@ git() {
   if [[ "$1" == status && " $* " == *" examples/local-project"* ]]; then echo ' M examples/local-project/.hooknostic/integration.json'; fi
 }`;
 
-it.each(["Require current generated artifacts", "Committed example artifacts are reproducible"])(
-  "%s: fails when generation changes the committed examples/local-project",
-  (name) => {
-    const result = runWatchStep(name, {}, LOCAL_PROJECT_ONLY, "ci", 1);
-    expect(result.stdout).toContain("examples/local-project/.hooknostic/integration.json");
-  },
-);
+it("fails the reproducibility check when generation changes the committed examples/local-project", () => {
+  const result = runWatchStep("Committed example artifacts are reproducible", {}, LOCAL_PROJECT_ONLY, "ci", 1);
+  expect(result.stdout).toContain("examples/local-project/.hooknostic/integration.json");
+});
+
+// The Renovate-only check is as master has it: it compares only what the
+// Renovate artifact writer writes (scripts/renovate-artifacts.mjs). A stale
+// examples/local-project is caught by the reproducibility check above.
+it("leaves examples/local-project out of the Renovate-only check", () => {
+  runWatchStep("Require current generated artifacts", {}, LOCAL_PROJECT_ONLY, "ci", 0);
+});
 
 it("fails the reproducibility check when git status fails, rather than reading its empty output as clean", () => {
   // A failing git with no output: under the step's set -e, a status that
   // cannot be read must fail the step, never pass as "no changes".
   runWatchStep("Committed example artifacts are reproducible", {}, "pnpm() { :; }\ngit() { return 25; }", "ci", 25);
-});
-
-it("tells a Renovate PR that examples/local-project needs a person, since the artifact writer does not write it", () => {
-  const result = runWatchStep("Require current generated artifacts", {}, LOCAL_PROJECT_ONLY, "ci", 1);
-  expect(result.stdout).toContain("the Renovate artifact writer does not write it");
-  expect(result.stdout).toContain("pnpm build:examples");
 });
 
 it("allows the matrix for clean Renovate artifacts but fails closed on build or git errors", () => {
