@@ -1,0 +1,126 @@
+// Recording stand-ins for every harness the drift driver can start, for the
+// tests that run the driver or its drives. A test that runs a drive without one
+// first on PATH would start whatever harness is installed: a real one, on a real
+// account. scripts/harness-stand-ins.test.mjs pins that every such test file
+// uses this module, and that its list is the driver's.
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+
+import { batchFile, batchWord, shellWord } from "../packages/testkit/src/command-lookup.js";
+
+/**
+ * Every harness binary scripts/drive-capture-session.mjs can start, its own
+ * drives' and OpenCode v2's (.capture/opencode-v2/drive.mjs, `opencode` unless
+ * HKN_OPENCODE_BINARY names one).
+ */
+export const DRIFT_HARNESS_BINARIES = Object.freeze(["claude", "codex", "copilot", "opencode", "pi"]);
+
+/** The file that marks a folder of stand-ins written here. */
+const MARKER = ".hooknostic-stand-ins";
+
+/**
+ * Writes into `folder` a launcher for each of `names` (every harness the driver
+ * can start, by default) that runs `node <script> [name] <args>`: with
+ * `withName`, the launcher's own name comes first. Marks the folder as one of
+ * stand-ins, and returns it.
+ *
+ * @param {string} folder
+ * @param {string} script
+ * @param {{ names?: readonly string[], withName?: boolean, platform?: string }} [options]
+ */
+export function writeStandIns(
+  folder,
+  script,
+  { names = DRIFT_HARNESS_BINARIES, withName = false, platform = process.platform } = {},
+) {
+  mkdirSync(folder, { recursive: true });
+  for (const name of names) {
+    // Quoted as the testkit's command lookup quotes a launcher, so any path works.
+    if (platform === "win32") {
+      const words = [process.execPath, script, ...(withName ? [name] : [])].map(batchWord).join(" ");
+      writeFileSync(join(folder, `${name}.cmd`), batchFile(`@${words} %*`));
+    } else {
+      const words = [process.execPath, script, ...(withName ? [name] : [])].map(shellWord).join(" ");
+      const launcher = join(folder, name);
+      writeFileSync(launcher, `#!/bin/sh\nexec ${words} "$@"\n`);
+      chmodSync(launcher, 0o755);
+    }
+  }
+  writeFileSync(join(folder, MARKER), "");
+  return folder;
+}
+
+/** `env`'s PATH, in whichever spelling it holds it. */
+function pathOf(env, platform) {
+  if (platform !== "win32") return env.PATH ?? "";
+  return Object.entries(env).find(([name, value]) => name.toUpperCase() === "PATH" && value !== undefined)?.[1] ?? "";
+}
+
+/**
+ * Where a command `name` resolves on `env`'s PATH, as a child started with
+ * `env` would find it (on Windows each PATHEXT extension in each folder), or
+ * undefined.
+ */
+export function resolveOnPath(name, env, { platform = process.platform } = {}) {
+  const extensions =
+    platform === "win32"
+      ? (Object.entries(env).find(([key]) => key.toUpperCase() === "PATHEXT")?.[1] ?? ".COM;.EXE;.BAT;.CMD")
+          .split(";")
+          .filter(Boolean)
+      : [""];
+  const separator = platform === "win32" ? ";" : delimiter;
+  for (const folder of pathOf(env, platform).split(separator).filter(Boolean)) {
+    for (const extension of extensions) {
+      const candidate = join(folder, `${name}${extension.toLowerCase()}`);
+      if (existsSync(candidate)) return { folder, file: candidate };
+      if (platform === "win32" && existsSync(join(folder, `${name}${extension}`))) {
+        return { folder, file: join(folder, `${name}${extension}`) };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Throws unless each of `names` (every harness the driver can start, by
+ * default) resolves on `env`'s PATH first to a stand-in written by
+ * writeStandIns. `except` names a harness a test deliberately runs for real,
+ * such as Pi under HOOKNOSTIC_PLAYBACK=pi.
+ */
+export function assertHarnessesShadowed(
+  env,
+  { names = DRIFT_HARNESS_BINARIES, except = [], platform = process.platform } = {},
+) {
+  const problems = [];
+  for (const name of names) {
+    if (except.includes(name)) continue;
+    const found = resolveOnPath(name, env, { platform });
+    if (found === undefined) problems.push(`${name} resolves to nothing`);
+    else if (!existsSync(join(found.folder, MARKER))) problems.push(`${name} resolves to ${found.file}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `A drive here could start a real harness: ${problems.join("; ")}. ` +
+        "Put a stand-in for every harness the driver can start first on PATH (scripts/harness-stand-ins.mjs).",
+    );
+  }
+}
+
+/**
+ * Stand-ins for every harness the driver can start, in `folder`, running
+ * `script` (writeStandIns' options), put first on this process's PATH, which
+ * every child inherits, and checked (assertHarnessesShadowed). A harness named
+ * in `except`, which the test runs for real, gets none. Returns a function that
+ * restores the PATH.
+ */
+export function shadowHarnesses(folder, script, options = {}) {
+  const except = options.except ?? [];
+  const names = (options.names ?? DRIFT_HARNESS_BINARIES).filter((name) => !except.includes(name));
+  writeStandIns(folder, script, { ...options, names });
+  const saved = process.env.PATH;
+  process.env.PATH = `${folder}${process.platform === "win32" ? ";" : delimiter}${saved ?? ""}`;
+  assertHarnessesShadowed(process.env, options);
+  return () => {
+    process.env.PATH = saved;
+  };
+}

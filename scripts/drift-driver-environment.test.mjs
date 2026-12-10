@@ -23,6 +23,7 @@ import {
   runProcess,
   startModelPlayback,
 } from "../packages/cli/test/harness-playback.js";
+import { shadowHarnesses } from "./harness-stand-ins.mjs";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "hooknostic-drift-env-"));
@@ -53,6 +54,7 @@ const inherited = {
   Codex_Sqlite_Home: join(account, ".codex-sqlite"),
 };
 
+let restorePath;
 beforeAll(() => {
   mkdirSync(bin);
   mkdirSync(account);
@@ -61,19 +63,14 @@ beforeAll(() => {
     join(bin, "record-env.mjs"),
     'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ env: process.env, argv: process.argv.slice(2) }));\n',
   );
-  // Every harness the driver can start, so no installed one is ever found on PATH.
-  for (const harness of ["claude", "codex", "copilot", "opencode", "pi"]) {
-    if (process.platform === "win32") {
-      writeFileSync(join(bin, `${harness}.cmd`), '@node "%~dp0\\record-env.mjs" %*\r\n');
-    } else {
-      const launcher = join(bin, harness);
-      writeFileSync(launcher, '#!/bin/sh\nexec node "$(dirname "$0")/record-env.mjs" "$@"\n');
-      chmodSync(launcher, 0o755);
-    }
-  }
+  // Every harness the driver can start, first on this process's PATH, which
+  // every drive here inherits: no installed harness is ever found
+  // (scripts/harness-stand-ins.mjs).
+  restorePath = shadowHarnesses(bin, join(bin, "record-env.mjs"));
 });
 
 afterAll(() => {
+  restorePath?.();
   rmSync(root, { recursive: true, force: true });
 });
 

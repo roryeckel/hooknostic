@@ -3,7 +3,6 @@
 // run, keeps an inherited value away from the tees it starts.
 import { spawn, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -21,8 +20,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { readProjectToml } from "../packages/core/src/project-toml.js";
-import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { withoutNames } from "./environment-names.mjs";
+import { assertHarnessesShadowed, DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const tempDirs = [];
@@ -126,25 +126,17 @@ process.exit(result.code ?? 1);
     writeFileSync(standIn, STAND_IN);
     const drive = join(root, "drive.mjs");
     writeFileSync(drive, DRIVE);
-    // `bin` is the whole PATH: the harness and the `git init` before it.
-    for (const name of [harness, "git"]) {
-      if (process.platform === "win32") {
-        writeFileSync(
-          join(bin, `${name}.cmd`),
-          batchFile(`@${batchWord(process.execPath)} ${batchWord(standIn)} ${name} %*`),
-        );
-      } else {
-        const launcher = join(bin, name);
-        writeFileSync(launcher, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(standIn)} ${name} "$@"\n`);
-        chmodSync(launcher, 0o755);
-      }
-    }
+    // `bin` is the whole PATH: a stand-in for every harness the driver can
+    // start, and the `git init` before a drive (scripts/harness-stand-ins.mjs).
+    writeStandIns(bin, standIn, { names: [...DRIFT_HARNESS_BINARIES, "git"], withName: true });
+    const env = withCommandLookupIn(bin, { ...withoutCaptureDir(), [spelling]: inherited });
+    assertHarnessesShadowed(env);
     const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
     const result = spawnSync(process.execPath, ["--experimental-strip-types", drive, driver, repo, harness, scratch], {
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
-      env: withCommandLookupIn(bin, { ...withoutCaptureDir(), [spelling]: inherited }),
+      env,
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     // Where the driver reads them, not where the inherited value pointed.

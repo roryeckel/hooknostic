@@ -4,11 +4,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 
 import { runCaptureArgs } from "../.capture/pi/run-capture-args.mjs";
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { shadowHarnesses } from "./harness-stand-ins.mjs";
+
+// Every harness the driver can start has a stand-in first on this process's
+// PATH, which every drive here inherits (scripts/harness-stand-ins.mjs). Pi
+// runs for real only in the cases gated on HOOKNOSTIC_PLAYBACK=pi, CI's pi
+// lane, where it is the binary under test; everywhere else Pi is a stand-in too.
+const standIns = mkdtempSync(join(tmpdir(), "hooknostic-pi-drift-stand-ins-"));
+writeFileSync(
+  join(standIns, "stand-in.mjs"),
+  'process.stderr.write("a harness stand-in: no real harness runs here\\n");\nprocess.exit(1);\n',
+);
+const restorePath = shadowHarnesses(join(standIns, "bin"), join(standIns, "stand-in.mjs"), {
+  except: process.env.HOOKNOSTIC_PLAYBACK === "pi" ? ["pi"] : [],
+});
+afterAll(() => {
+  restorePath();
+  rmSync(standIns, { recursive: true, force: true });
+});
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const captureDriver = fileURLToPath(new URL("../.capture/pi/run-capture.mjs", import.meta.url));
