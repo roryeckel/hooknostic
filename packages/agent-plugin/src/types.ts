@@ -308,12 +308,25 @@ export interface AgentPluginProjectionSummary {
   copiedPaths: readonly string[];
 }
 
+/** A stdio server as Hooknostic's generated self-resolving MCP launcher starts it. */
+export interface AgentPluginLauncherServer {
+  name: string;
+  env?: Readonly<Record<string, string>>;
+}
+
 export interface AgentPluginProjectionPlan {
   files: AgentPluginProjectionFile[];
   /** Directories required by the projection, including those with no files. */
   directories?: readonly string[];
   issues: AgentPluginIssue[];
   summary: AgentPluginProjectionSummary;
+  /**
+   * Every server the projection's generated self-resolving launcher starts,
+   * exactly as the projector wrote them into that launcher's document. Absent
+   * when it generates none. Core reads declared env from here, never from the
+   * projected files, which may hold authored files of the same names.
+   */
+  launcherServers?: readonly AgentPluginLauncherServer[];
 }
 
 export interface AgentPluginProjector<TTarget = AgentPluginProjectionTarget> {

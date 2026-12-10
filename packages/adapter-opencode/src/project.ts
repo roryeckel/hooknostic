@@ -3,7 +3,12 @@ import { realpath } from "node:fs/promises";
 import type { AgentPluginProjectionProfile, SkillTextTarget } from "@hooknostic/agent-plugin";
 import type { ProjectComponents } from "@hooknostic/agent-plugin";
 import { RELATIVE_SKILL_TEXT, skillInvocationPolicyProfiles } from "@hooknostic/agent-plugin";
-import type { GeneratedArtifact, ProjectComponentOptions, ProjectIntegration } from "@hooknostic/core";
+import type {
+  GeneratedArtifact,
+  HookProjectIntegration,
+  ProjectComponentOptions,
+  ProjectIntegration,
+} from "@hooknostic/core";
 import { portableRelative, projectMcpLauncher, projectSkillFiles, REMOTE_ENVIRONMENT_SOURCE } from "@hooknostic/core";
 
 import { opencodeHarness } from "./harness.js";
@@ -20,7 +25,7 @@ import {
 import { OPENCODE_SKILL_REFERENCE_DEGRADATION, OPENCODE_SKILL_TEXT_RATIONALE } from "./skill-text.js";
 /** Project wiring whose `.opencode/plugins` module is `wrap(importPathOfArtifact)`. */
 export function projectIntegrationWith(wrap: (importPath: string) => string) {
-  return (artifacts: readonly GeneratedArtifact[], output: string): ProjectIntegration => {
+  return (artifacts: readonly GeneratedArtifact[], output: string): HookProjectIntegration => {
     const importPath = (path: string): string =>
       path
         .split("/")
@@ -85,6 +90,7 @@ export async function projectComponents(
     const projectRoot = await realpath(root);
     const launcher = await projectMcpLauncher(source, projectRoot, output);
     result.files.push(...launcher.files);
+    if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
     const sourceRoot = portableRelative(projectRoot, source.mcp?.root ?? projectRoot);
     const translated = translateMcp(
       source.mcp ? { mcp: source.mcp.config } : {},

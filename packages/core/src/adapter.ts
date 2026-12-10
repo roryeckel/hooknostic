@@ -25,7 +25,7 @@ import type {
 
 import type { Diagnostic } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
-import type { ProjectIntegration } from "./project-files.js";
+import type { HookProjectIntegration, ProjectIntegration } from "./project-files.js";
 
 export interface ProjectComponentOptions {
   /** Policies actually applied to discovered copies, including copies emitted by other targets. */
@@ -421,11 +421,15 @@ export interface HarnessAdapter {
     config: string,
     options: ProjectComponentOptions,
   ): Promise<ProjectIntegration>;
+  /**
+   * Places hook artifacts. It is never handed an MCP server, so it cannot
+   * report `launcherServers`: core reads those only from `projectComponents`.
+   */
   projectIntegration?(
     artifacts: readonly GeneratedArtifact[],
     outputFromRoot: string,
     configFromRoot: string,
-  ): ProjectIntegration;
+  ): HookProjectIntegration;
   /** Project MCP options this adapter can encode without dropping policy. */
   projectMcpOptions?: { startupTimeoutMs?: true };
   /**
