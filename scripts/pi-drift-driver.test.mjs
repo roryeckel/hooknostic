@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
@@ -9,6 +18,7 @@ import { expect, it } from "vitest";
 import { runCaptureArgs } from "../.capture/pi/run-capture-args.mjs";
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { withoutNames } from "./environment-names.mjs";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
 const captureDriver = fileURLToPath(new URL("../.capture/pi/run-capture.mjs", import.meta.url));
@@ -47,7 +57,7 @@ function piStandIn(root) {
   const stub = join(bin, "record-argv.mjs");
   writeFileSync(
     stub,
-    'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); writeFileSync(process.env.HKN_CAPTURE_DIR + "/cwd.txt", process.cwd()); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
+    'import { writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); writeFileSync(process.env.HKN_CAPTURE_DIR + "/cwd.txt", process.cwd()); writeFileSync(process.env.HKN_CAPTURE_DIR + "/env.json", JSON.stringify({ agent: process.env.PI_CODING_AGENT_DIR, home: process.env.HOME, userprofile: process.env.USERPROFILE })); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
   );
   // `bin` is the whole PATH: Node and the recorder by absolute path, and
   // shell builtins only (no `dirname`).
@@ -59,9 +69,97 @@ function piStandIn(root) {
     chmodSync(launcher, 0o755);
   }
   // Its stand-in alone: prepended to the host's PATH, a lookup that skips it
-  // (a PATHEXT without .CMD) runs the installed Pi instead.
-  return withCommandLookupIn(bin, { ...process.env, PI_CODING_AGENT_DIR: agentDir });
+  // (a PATHEXT without .CMD) runs the installed Pi instead. The homes stand for
+  // the account's, in `<root>/account`, which holds a Pi folder of its own.
+  const account = join(root, "account");
+  mkdirSync(join(account, ".pi", "agent"), { recursive: true });
+  writeFileSync(join(account, ".pi", "agent", "models.json"), readFileSync(join(agentDir, "models.json")));
+  return withCommandLookupIn(bin, {
+    ...withoutNames(process.env, ["HOME", "USERPROFILE", "PI_CODING_AGENT_DIR", "HKN_PI_CAPTURE_PROFILE"]),
+    HOME: account,
+    USERPROFILE: account,
+    HKN_PI_CAPTURE_PROFILE: agentDir,
+  });
 }
+
+it("refuses to run Pi without a capture profile, or with the account's own", () => {
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-profile-"));
+  try {
+    const records = join(root, "records");
+    const env = { ...piStandIn(root), HKN_CAPTURE_DIR: records };
+    const capture = [...nodeArgs, captureDriver, "tee", "--scratch", join(root, "scratch")];
+    for (const profile of [undefined, join(root, "account", ".pi", "agent")]) {
+      const result = spawnSync(process.execPath, capture, {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 10_000,
+        env: {
+          ...withoutNames(env, ["HKN_PI_CAPTURE_PROFILE"]),
+          ...(profile ? { HKN_PI_CAPTURE_PROFILE: profile } : {}),
+        },
+      });
+      expect(existsSync(join(records, "argv.json")), `Pi ran with profile ${profile}`).toBe(false);
+      expect(result.status, result.stdout + result.stderr).not.toBe(0);
+      expect(result.stderr).toContain("HKN_PI_CAPTURE_PROFILE");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("runs Pi on a copy of the capture profile, in a home of its own", () => {
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-home-"));
+  try {
+    const records = join(root, "records");
+    const env = { ...piStandIn(root), HKN_CAPTURE_DIR: records };
+    const result = spawnSync(
+      process.execPath,
+      [...nodeArgs, captureDriver, "tee", "--scratch", join(root, "scratch")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 10_000,
+        env,
+      },
+    );
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const seen = JSON.parse(readFileSync(join(records, "env.json"), "utf8"));
+    for (const path of [seen.agent, seen.home, seen.userprofile]) {
+      expect(path).toBeTypeOf("string");
+      expect([join(root, "pi-home"), join(root, "account")]).not.toContain(path);
+      expect(path.startsWith(join(root, "account"))).toBe(false);
+    }
+    // A copy, gone with the run; the profile itself is as it was.
+    expect(existsSync(dirname(seen.agent))).toBe(false);
+    expect(readdirSync(join(root, "pi-home"))).toEqual(["models.json"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("never replaces an earlier run's records", () => {
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-records-"));
+  try {
+    const records = join(root, "records");
+    mkdirSync(records);
+    writeFileSync(join(records, "earlier.jsonl"), "{}\n");
+    const result = spawnSync(
+      process.execPath,
+      [...nodeArgs, captureDriver, "tee", "--scratch", join(root, "scratch")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 10_000,
+        env: { ...piStandIn(root), HKN_CAPTURE_DIR: records },
+      },
+    );
+    expect(existsSync(join(records, "argv.json")), "Pi ran into an earlier run's records").toBe(false);
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(readFileSync(join(records, "earlier.jsonl"), "utf8")).toBe("{}\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it("resolves a relative HKN_CAPTURE_DIR where the runner starts, not in --scratch", () => {
   const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-relative-"));
@@ -108,7 +206,8 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
       cwd: scratch,
       encoding: "utf8",
       timeout: 10_000,
-      env: { ...env, HKN_FAKE_EXIT: "7" },
+      // A folder of its own: the runner never adds to an earlier run's records.
+      env: { ...env, HKN_CAPTURE_DIR: join(scratch, "captured-failing"), HKN_FAKE_EXIT: "7" },
     });
     expect(failed.status, failed.stdout + failed.stderr).toBe(7);
   } finally {

@@ -5,16 +5,25 @@
 //   --scratch: the folder Pi runs in, as for scripts/drive-capture-session.mjs
 //          (default: the checkout root; .capture/README.md)
 //
-// Writes to .capture/pi/captured-<probe>/ — gitignored — or to HKN_CAPTURE_DIR.
+// Writes to .capture/pi/captured-<probe>/ — gitignored — or to HKN_CAPTURE_DIR,
+// and refuses a folder that already holds an earlier run's records.
 // Raw payloads land there; curated fixtures are copied into
 // fixtures/pi/<version>/ by hand with provenance rows in the fixtures README.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+//
+// HKN_PI_CAPTURE_PROFILE (required) names the capture profile: a folder that
+// holds the models.json naming the provider below, prepared for captures and
+// not the account's own ~/.pi. Pi runs on a disposable copy of it, in a home of
+// its own and with no inherited PI_* variable, so neither the account's agent
+// folder nor the profile is read or written by the run.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runCaptureArgs } from "./run-capture-args.mjs";
+import { withoutNames } from "../../scripts/environment-names.mjs";
+import { withOwnHome } from "../../scripts/own-home.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -26,7 +35,25 @@ const scratch = options.scratch === undefined ? undefined : resolve(options.scra
 // Absolute before Pi starts: the tee runs in the --scratch folder, where a
 // relative HKN_CAPTURE_DIR would name a different folder.
 const dir = resolve(process.env.HKN_CAPTURE_DIR ?? join(here, `captured-${probe}`));
-if (process.env.HKN_CAPTURE_DIR === undefined) rmSync(dir, { recursive: true, force: true });
+// Read before anything else: a run without a profile of its own, or one that
+// would replace earlier records, stops here.
+const profileValue = process.env.HKN_PI_CAPTURE_PROFILE;
+if (!profileValue) {
+  throw new Error(
+    "Set HKN_PI_CAPTURE_PROFILE to a capture profile: a folder holding the models.json to capture with. " +
+      "The account's own ~/.pi/agent is never read.",
+  );
+}
+const profile = resolve(profileValue);
+const accountPi = join(homedir(), ".pi");
+const insideAccount = (() => {
+  const rel = relative(accountPi, profile);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+})();
+if (insideAccount) throw new Error(`HKN_PI_CAPTURE_PROFILE ${profile} is the account's own Pi folder; prepare a profile elsewhere`);
+if (existsSync(dir) && readdirSync(dir).length > 0) {
+  throw new Error(`${dir} already holds a run's records; move them first or set HKN_CAPTURE_DIR to a new folder`);
+}
 mkdirSync(dir, { recursive: true });
 
 const prompts = {
@@ -49,22 +76,25 @@ const prompts = {
 const smallContext = probe === "compact-cancel" || probe === "compact-run";
 const provider = "ollama-localhost";
 const model = "deepseek-v4.1-flash:cloud";
-const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-const models = JSON.parse(readFileSync(join(agentDir, "models.json"), "utf8"));
+const models = JSON.parse(readFileSync(join(profile, "models.json"), "utf8"));
 const configuredProvider = models.providers?.[provider];
 const configuredModel = configuredProvider?.models?.find((entry) => entry.id === model);
 if (!configuredModel) {
-  throw new Error(`Configure ${provider}/${model} in ${join(agentDir, "models.json")} before capturing`);
+  throw new Error(`Configure ${provider}/${model} in ${join(profile, "models.json")} before capturing`);
 }
 
+// The run's own home and agent folder: a disposable copy of the profile.
+const runRoot = mkdtempSync(join(tmpdir(), `hkn-pi-capture-${probe}-`));
+const agentDir = join(runRoot, "agent");
+cpSync(profile, agentDir, { recursive: true });
 const env = {
-  ...process.env,
+  // No inherited PI_* variable, nor any spelling of the names set here.
+  ...withOwnHome(withoutNames(process.env, [/^PI_/, "HKN_CAPTURE_DIR", "HKN_PI_PROBE"]), join(runRoot, "home")),
+  PI_CODING_AGENT_DIR: agentDir,
   HKN_CAPTURE_DIR: dir,
   HKN_PI_PROBE: probe,
 };
 if (smallContext) {
-  env.PI_CODING_AGENT_DIR = join(here, "scratch", "pi-settings-home");
-  mkdirSync(env.PI_CODING_AGENT_DIR, { recursive: true });
   writeFileSync(
     join(env.PI_CODING_AGENT_DIR, "models.json"),
     JSON.stringify(
@@ -114,4 +144,6 @@ try {
   console.error(`[run-capture] Pi failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 }
+// The disposable profile copy and home: nothing in them is a record.
+rmSync(runRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 console.log(`[run-capture] captured => ${dir}`);
