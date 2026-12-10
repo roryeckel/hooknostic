@@ -12,4 +12,4 @@ pnpm_version=$(node -p 'JSON.parse(require("fs").readFileSync("/source/package.j
 su hkncaptureaccount -s /bin/bash -c "npm install --prefix /tools @earendil-works/pi-coding-agent@$pi_version $pnpm_version"
 su hkncaptureaccount -s /bin/bash -c 'cd /work && /tools/node_modules/.bin/pnpm install --frozen-lockfile'
 su hkncaptureaccount -s /bin/bash -c 'cd /work && PATH=/tools/node_modules/.bin:$PATH pnpm run bundle'
-su hkncaptureaccount -s /bin/bash -c 'cd /work && HKN_PI_BINARY=/tools/node_modules/.bin/pi HKN_PI_FEATURE_OUTPUT=/evidence node --experimental-strip-types .capture/pi/probe-features.mjs shells'
+su hkncaptureaccount -s /bin/bash -c 'cd /work && HKN_PI_SCRATCH_ROOT=/tools HKN_PI_BINARY=/tools/node_modules/.bin/pi HKN_PI_FEATURE_OUTPUT=/evidence node --experimental-strip-types .capture/pi/probe-features.mjs shells'

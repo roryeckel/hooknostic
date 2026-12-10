@@ -18,7 +18,10 @@ const { runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } 
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+// A scratch install only, every pi started without inherited PI_* variables
+// and with a disposable home (isolated-pi.mjs).
+const { isolatedPiVersion, scratchPiBinary, withoutPiVariables } = await import("./isolated-pi.mjs");
+const pi = scratchPiBinary();
 const out = resolve(process.env.HKN_PI_SESSION_OUTPUT ?? join(repo, ".capture/pi/captured-sessions", process.platform));
 
 const bash = (command) => ({ kind: "tool", toolName: "bash", arguments: { command } });
@@ -93,9 +96,7 @@ const SESSIONS = {
 const only = process.argv[2];
 if (only !== undefined && !(only in SESSIONS)) throw new Error("Unknown session: " + only);
 mkdirSync(out, { recursive: true });
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 writeFileSync(
@@ -108,7 +109,7 @@ writeFileSync(
 );
 
 async function runRpc(args, options) {
-  const child = spawnIntact(executable, ["--mode", "rpc", ...args], { ...options, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawnIntact(pi.command, [...pi.args, "--mode", "rpc", ...args], { ...options, stdio: ["pipe", "pipe", "pipe"] });
   const rows = [];
   const state = { stderr: "", closed: false, code: null };
   let pending = "";
@@ -161,7 +162,7 @@ for (const [label, config] of Object.entries(SESSIONS)) {
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
     config.setup?.(project);
     const env = {
-      ...withoutCredentials(),
+      ...withoutPiVariables(withoutCredentials()),
       HOME: root,
       USERPROFILE: root,
       PI_CODING_AGENT_DIR: join(root, "agent"),
@@ -187,7 +188,7 @@ for (const [label, config] of Object.entries(SESSIONS)) {
       ];
       result = config.rpc
         ? await runRpc(args, { cwd: project, env, prompt: config.prompt })
-        : await runProcess(executable, [...args, "--no-session", "-p", config.prompt], {
+        : await runProcess(pi.command, [...pi.args, ...args, "--no-session", "-p", config.prompt], {
             cwd: project,
             env,
             timeoutMs: 60000,

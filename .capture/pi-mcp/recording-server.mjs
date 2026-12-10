@@ -4,8 +4,11 @@
 // asks about -- then serves `probe_echo`; `probe_structured`, which declares
 // an output schema and returns structured content beside its text; and two
 // failing tools: `probe_fail` returns an MCP tool error result (isError) and
-// `probe_throw` answers with a JSON-RPC error. The recording is evidence of
-// what pi passed to the child; the server itself is test infrastructure.
+// `probe_throw` answers with a JSON-RPC error; and `probe_typed`, whose
+// integer and array parameters show whether pi coerces arguments. When
+// HKN_MCP_CALLS is set, every tools/call's name and arguments are appended
+// there. The recording is evidence of what pi passed to the child; the server
+// itself is test infrastructure.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -35,6 +38,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (request.id === undefined) return;
+  if (request.method === "tools/call" && process.env.HKN_MCP_CALLS) {
+    appendFileSync(
+      process.env.HKN_MCP_CALLS,
+      JSON.stringify({ name: request.params?.name, arguments: request.params?.arguments }) + "\n",
+    );
+  }
   if (request.method === "initialize") {
     respond(request.id, {
       protocolVersion: request.params?.protocolVersion ?? "2024-11-05",
@@ -64,6 +73,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           name: "probe_throw",
           description: "Fail with a JSON-RPC error. Takes no arguments.",
           inputSchema: { type: "object", properties: {}, required: [] },
+        },
+        {
+          name: "probe_typed",
+          description: "Echo a count and tags.",
+          inputSchema: {
+            type: "object",
+            properties: { count: { type: "integer" }, tags: { type: "array", items: { type: "string" } } },
+            required: ["count", "tags"],
+          },
         },
       ],
     });
