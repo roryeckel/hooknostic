@@ -119,7 +119,7 @@ it explicitly:
 
 ```ts
 claude: {
-  version: ">=2.1 <3",
+  version: ">=2.1.139 <3",
   delivery: "package",
   output: "./dist/claude",
   compatibility: { minimum: "approximate" },

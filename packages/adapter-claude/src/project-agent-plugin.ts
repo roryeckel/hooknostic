@@ -583,7 +583,9 @@ const nativeClaudeAgentPluginProjector: AgentPluginProjector<TargetSpec> = {
   // package IS the hook channel here and both share the target's output.
   profiles: [
     {
-      range: ">=2.1 <3",
+      // The capability profile's floor: below 2.1.139 the plugin's hooks never
+      // run (profile.ts, the 2.1.139 record), so the package is not projected there.
+      range: ">=2.1.139 <3",
       components: {
         "agent-plugin.manifest": {
           level: "exact",
