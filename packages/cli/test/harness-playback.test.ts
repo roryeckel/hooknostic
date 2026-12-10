@@ -3857,6 +3857,40 @@ scenarioDrive("shell-tool-variants", async () => {
 scenarioDrive(
   "tool-error",
   async () => {
+    if (adapter!.id === "pi") {
+      // pi rates no error-context channel, so its arm observes only, through
+      // the generated extension. tool.error reports a tool that executed: a
+      // nonzero exit reaches tool_result with isError and dispatches it. A call
+      // pi rejects in schema validation fires neither tool_call nor
+      // tool_result, so nothing dispatches, although the model reads the
+      // validation error (.capture/pi/README.md, tool failures before execution).
+      const executedDir = await mkdtemp(join(tmpdir(), "hooknostic-failure-pi-"));
+      tempDirs.push(executedDir);
+      const executed = await buildPlaybackArtifact(adapter!, executedDir);
+      await runInstalledHarness(executed, "fail");
+      expect(await traceEvents(executed.tracePath)).toContain("tool.error");
+
+      const rejectedDir = await mkdtemp(join(tmpdir(), "hooknostic-rejected-pi-"));
+      tempDirs.push(rejectedDir);
+      const rejected = await buildPlaybackArtifact(adapter!, rejectedDir);
+      let rejectedRequests: readonly unknown[] = [];
+      await runInstalledHarness(rejected, "fail", {
+        // bash takes `command`; `cmd` fails pi's schema validation.
+        script: [{ kind: "tool", toolName: "bash", arguments: { cmd: "echo hooknostic-rejected" } }, { kind: "text" }],
+        verify: async ({ server }) => {
+          rejectedRequests = server.requests;
+        },
+      });
+      const contents = requestContents(rejectedRequests);
+      expect(
+        contents.some((text) => text.includes('Validation failed for tool "bash"')),
+        `the rejected call's validation error is missing from model requests: ${JSON.stringify(contents.slice(-10), null, 2)}`,
+      ).toBe(true);
+      const events = await traceEvents(rejected.tracePath);
+      expect(events).not.toContain("tool.before");
+      expect(events).not.toContain("tool.error");
+      return;
+    }
     if (adapter!.id === "copilot") {
       // A nonzero shell exit is a successful tool result on Copilot (captured:
       // exit 7 produced no postToolUseFailure). A failing `view` does, so the
@@ -3905,7 +3939,10 @@ scenarioDrive(
       `injected tool.error context missing from model requests: ${JSON.stringify(contents.slice(0, 20), null, 2)}`,
     ).toBe(true);
   },
-  () => (adapter?.id !== "claude" && adapter?.id !== "copilot") || cellLevel("tool.error.context.add") === undefined,
+  () =>
+    adapter?.id === "pi"
+      ? cellLevel("tool.error.observe") === undefined
+      : (adapter?.id !== "claude" && adapter?.id !== "copilot") || cellLevel("tool.error.context.add") === undefined,
 );
 
 scenarioDrive(
