@@ -8176,7 +8176,7 @@ function openCodeV2PluginId(name, targetId) {
   return `hooknostic.${name}.${targetId}`;
 }
 function promptContextPlugin(pluginId) {
-  return createHash("sha256").update(pluginId).digest("hex").slice(0, 12);
+  return createHash("sha256").update(pluginId, "utf16le").digest("hex").slice(0, 12);
 }
 function promptMessageKey(messageID) {
   if (/[^A-Za-z0-9_]/.test(messageID) || messageID === "") return void 0;
