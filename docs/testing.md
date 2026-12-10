@@ -84,11 +84,10 @@ and their tests record exactly why:
   (shell results are capped ~30k chars, turn count is capped at 6 against a
   200k-token context). Decisive validation requires a separately captured
   live run.
-- **Codex interactive permission and approval** — the capability profile has
-  captured evidence, but this suite has no captured Codex interactive driver.
-  The Claude pty driver is never treated as evidence for Codex; these cells
-  remain explicitly inconclusive in scheduled playback until that driver is
-  added.
+- **Codex interactive permission** — this suite has no captured Codex
+  interactive driver. The Claude pty driver is never treated as evidence for
+  Codex; these cells remain explicitly inconclusive in scheduled playback
+  until that driver is added.
 
 Codex's `tool.after.output.replace` is rated `unsupported` (captured live on
 0.151.0: the hook engine strictly rejects `updatedMCPToolOutput` from a
@@ -97,8 +96,31 @@ updatedMCPToolOutput"). The mcp-stdio drive therefore runs as an inverted
 watch on the scheduled lane: the MCP tool call must dispatch end to end (the
 scripted namespace-pair emission resolves the router's exact
 `{namespace, name}` lookup), the model must see the fixture's *original*
-output, and the replaced marker must surface nowhere. If upstream starts
-honouring the field, the watch fails and the rating is revisited.
+output, and the replaced marker must surface nowhere. The generated artifact
+gates the effect off and never sends the field, so a raw native PostToolUse
+hook beside it answers the MCP call with exactly what the adapter's `apply()`
+encodes for a replacement. Codex must report that hook `Failed` and the
+artifact's own hook `Completed`. If upstream starts honouring the field, the
+watch fails and the rating is revisited.
+
+Codex's `tool.before.requestApproval` is rated `unsupported` too (live-probed
+on 0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI: the
+engine rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
+`.capture/codex-hook-ask`). The generated artifact no longer emits `ask`, so
+the `tool-before-approval` drive runs on Codex's loopback lane with a raw
+native PreToolUse hook beside the artifact that answers with the adapter's
+`ask` wire. Codex must report that hook `Failed`, the artifact's own hook
+`Completed`, and the call must run. The watch is headless: it runs `codex exec`
+and asks for `approval_policy = "on-request"` over the lane's `"never"`. That
+takes effect only from 0.174.0: below it `codex exec` forces `never` whatever
+is configured (`.capture/codex-hook-ask/exec-approval.json`). So the watch
+asserts the effective policy per build, `on-request` from 0.174.0 and `never`
+below it. The session header is evidence of that policy, not that Codex
+prompts. On every build the watch fails if the hook engine stops rejecting
+`ask` or the call no longer runs; below 0.174.0 it cannot detect behaviour
+that only a policy other than `never` would show. A change that honours `ask` only in the
+interactive TUI would leave it green; that surface is covered only by rerunning
+the manual `.capture/codex-hook-ask` drive with `--surface tui`.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires

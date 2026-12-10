@@ -94,10 +94,11 @@ credential. The worked pair is `.capture/copilot/claude-settings-probe.sh`
 
 The shape a harness uses internally is **not** necessarily the shape hooks
 receive: Codex 0.151 routes `exec_command {cmd, workdir}` but presents the
-hook a translated `Bash {command}` payload with `workdir` dropped. So: a
-router-log capture is evidence about the router, a hook capture is evidence
-about the hook boundary, and only the latter is what adapters decode. File
-them as different provenance.
+hook a translated `Bash {command}` payload with no `workdir` in `tool_input`.
+From 0.166 the call's directory arrives instead as the payload's top-level
+`cwd` (`.capture/codex-tool-cwd`). So: a router-log capture is evidence about
+the router, a hook capture is evidence about the hook boundary, and only the
+latter is what adapters decode. File them as different provenance.
 
 ## Verify effects by effect, never by harness output
 

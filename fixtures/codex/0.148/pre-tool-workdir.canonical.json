@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "01a25871-4f43-7011-ae79-e9e257c174b1",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-IoO3XR\\project\\sub"
+  },
+  "correlation": {
+    "turnId": "01a25871-4fd0-7c12-9e47-9241f8c6c69a",
+    "toolCallId": "call_playback"
+  },
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+    },
+    "shell": {
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+      "commandKey": "command"
+    }
+  }
+}
