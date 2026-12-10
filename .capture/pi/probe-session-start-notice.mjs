@@ -28,6 +28,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -74,10 +76,7 @@ export default function (pi) {
 const found = (text) => [...new Set(text.match(FOUND) ?? [])].sort();
 
 function environment(root) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^CLAUDE/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
+  const env = deleteClaudeNames(withoutCredentials(), ["AI_AGENT"]);
   return {
     // A disposable home and agent directory, offline (no version check or tool
     // download: the only traffic is the loopback model), and no inherited

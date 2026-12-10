@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback, openCodePlaybackConfigHome, prepareOpenCodePluginDependency } = await import(
@@ -57,11 +59,7 @@ const trace = join(root, "trace.jsonl");
 writeFileSync(trace, "");
 
 const model = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
-const env = {};
-for (const [name, value] of Object.entries(withoutCredentials())) {
-  if (/^(CLAUDE|OPENCODE)/.test(name) || name === "AI_AGENT") continue;
-  env[name] = value;
-}
+const env = deleteClaudeNames(withoutCredentials(), [/^OPENCODE/, "AI_AGENT"]);
 Object.assign(env, {
   PWD: project,
   HKN_NOTICE: NOTICE,

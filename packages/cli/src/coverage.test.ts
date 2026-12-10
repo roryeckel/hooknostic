@@ -156,9 +156,10 @@ describe("handler error reporting coverage", () => {
 
 describe("scheduled scenario limitations", () => {
   it("declares non-silent limits for the unsupported Codex playback drivers", () => {
-    expect(scenarioById("tool-before-approval")?.inconclusiveByHarness?.["codex"]).toMatch(
-      /interactive approval driver/,
-    );
+    // Codex approval is an inverted watch on the loopback lane, not a skip
+    // (.capture/codex-hook-ask): a declared limitation there would silence it.
+    expect(scenarioById("tool-before-approval")?.inconclusiveByHarness?.["codex"]).toBeUndefined();
+    expect(scenarioById("tool-before-approval")?.driverByHarness?.["codex"]).toBe("loopback");
     expect(scenarioById("permission-request")?.inconclusiveByHarness?.["codex"]).toMatch(
       /interactive permission driver/,
     );

@@ -540,6 +540,35 @@ describe("generatePiArtifacts", () => {
   });
 });
 
+describe("pi capability evidence (ADR-0043)", () => {
+  it("cites no evidence for 0.84 stop prevention, whose only probe split its prompt", () => {
+    // The original prevent-stop probe's two agent_start events came from a
+    // launcher that split multiword prompts, and with the prompt intact 0.84.4
+    // exited after one request (.capture/pi/README.md). Cite a scoped 0.84
+    // observation of the continuation here, or nothing.
+    const legacy = piCapabilityProfiles.find((profile) => profile.range === PI_LEGACY_RANGE)!;
+    expect(legacy.matrix["turn.stop.prevent"]).toBeDefined();
+    expect(legacy.matrix["turn.stop.prevent"]!.evidence).toBeUndefined();
+  });
+
+  it("tells inspect that 0.84 stop prevention is unverified, and 1.x's is verified on 1.3.0", () => {
+    const rationale = (range: string) =>
+      piCapabilityProfiles.find((profile) => profile.range === range)!.matrix["turn.stop.prevent"]!;
+    const legacy = rationale(PI_LEGACY_RANGE);
+    expect(legacy.level).toBe("emulated");
+    expect(legacy.rationale).not.toContain("verified by effect");
+    expect(legacy.rationale).toContain("On 0.84.4 the continuation is unverified");
+    expect(legacy.rationale).toContain("exited after one request");
+    expect(rationale(PI_RANGE)).toEqual(
+      expect.objectContaining({
+        level: "emulated",
+        rationale:
+          "no stop-prevention channel exists; prevent is delivered by sendMessage({triggerTurn: true}) from agent_settled, which starts another agent run (verified by effect on 1.3.0); since 1.2 that run fires a custom-message before_agent_start, which prompt.before declines",
+      }),
+    );
+  });
+});
+
 describe("pi output replacement fidelity", () => {
   it("requires an explicit approximate minimum for a required output replacement", () => {
     const plugin = buildPluginIR(

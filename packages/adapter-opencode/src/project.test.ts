@@ -176,6 +176,33 @@ describe("OpenCode project components", () => {
     warn.mockRestore();
   });
 
+  // A report never stops the configuration: with console.warn replaced by one
+  // that throws, the server whose variable is missing is still configured
+  // disabled, and the servers after it are still configured.
+  it("configures every server though reporting a disabled one throws", async () => {
+    expect(process.env["HOOKNOSTIC_PROJECT_ABSENT"]).toBeUndefined();
+    const path = await moduleFor(
+      "direct",
+      {},
+      {
+        absent: { type: "streamable-http", url: "https://example.invalid/${HOOKNOSTIC_PROJECT_ABSENT}/mcp" },
+        after: { type: "streamable-http", url: "https://example.invalid/after/mcp" },
+      },
+    );
+    const plugin = await (await import(pathToFileURL(path).href + "?refusing")).default();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+      throw new Error("sink refused");
+    });
+    const config: { mcp?: Record<string, { enabled?: boolean; url?: string }> } = {};
+    try {
+      expect(() => plugin.config(config)).not.toThrow();
+    } finally {
+      warn.mockRestore();
+    }
+    expect(config.mcp?.["absent"]).toMatchObject({ enabled: false });
+    expect(config.mcp?.["after"]).toMatchObject({ url: "https://example.invalid/after/mcp" });
+  });
+
   // The rules Claude applies to the same text natively
   // (`.capture/claude-project-mcp-environment`): a defined variable wins even
   // when empty, and only an undefined one takes the default.
