@@ -1,0 +1,12 @@
+{
+  "kind": "sampling",
+  "request_id": "fe58700e-b34d-4926-877c-d7a0efbe1ac3",
+  "attempt_number": 1,
+  "session_id": "01a25960-a521-7c62-a535-b18bd2a0a827",
+  "thread_id": "01a25960-a521-7c62-a535-b18bd2a0a827",
+  "turn_id": "01a25960-a597-7271-ae53-7f7b8d1f04c2",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-cadence-zLxVgY\\project",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-cadence-zLxVgY\\codex-home\\sessions\\2026\\12\\08\\rollout-2026-12-08T23-57-15-01a25960-a521-7c62-a535-b18bd2a0a827.jsonl",
+  "model": "hooknostic-playback",
+  "hook_event_name": "PreModelRequest"
+}

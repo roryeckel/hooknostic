@@ -122,6 +122,19 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
         event: "turn.stop",
         ...(typeof payload.last_assistant_message === "string" ? { lastMessage: payload.last_assistant_message } : {}),
       };
+    // Before each observed sampling or auto-compaction request attempt
+    // (`kind`; memory-consolidation requests run no project or plugin hooks);
+    // the payload's request_id, attempt_number and model stay in raw
+    // (fixtures/codex/0.171).
+    case "PreModelRequest":
+      return { ...base, event: "model.request.before" };
+    // The outcome of a request attempt (status, error, token_usage,
+    // response_id). No portable event names a model response, so it is
+    // declined rather than mapped onto one it would only approximate.
+    case "PostModelRequest":
+      throw new CodexDecodeError(
+        "PostModelRequest is declined: it reports a model request's outcome, and no portable event names a model response",
+      );
     default:
       throw new CodexDecodeError(`unmapped native event "${nativeName}"`);
   }

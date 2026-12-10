@@ -126,8 +126,13 @@ function targetFor(adapter: HarnessAdapter, output: string, override: PlaybackTa
   };
 }
 
-export function observedEvents(adapter: HarnessAdapter): HookEventName[] {
-  const target = targetFor(adapter, ".");
+/**
+ * Events whose `observe` cell resolves for the build: the adapter's
+ * referenceVersion, or the version an artifact is built for, where a newer
+ * profile can observe more (Codex's model.request.before from 0.171.0).
+ */
+export function observedEvents(adapter: HarnessAdapter, version?: string): HookEventName[] {
+  const target = targetFor(adapter, ".", version === undefined ? {} : { version });
   const resolved = adapter.capabilities(target);
   if (resolved.matrix === undefined || resolved.diagnostics.length > 0) {
     throw new Error(
@@ -172,6 +177,7 @@ export type PlaybackEffect =
   | "permission-deny" // permission.request.block on any permission prompt
   | "replace-outputs" // tool.after.output.replace
   | "replace-mcp-outputs" // tool.after.output.replace, on MCP tools only
+  | "block-compact" // context.compact.before.block on every compaction
   | "handler-error" // tool.before throws, before any effect, so the shim must report it
   | "internal-error" // tool.before leaves the shim a rewrite it cannot apply (OpenCode v2 only)
   | "unwritable-rewrite" // tool.before answers the rewrite marker with replaceInput(null), which is refused
@@ -200,6 +206,7 @@ export const ALL_PLAYBACK_EFFECTS: readonly Exclude<
   "permission-deny",
   "replace-outputs",
   "replace-mcp-outputs",
+  "block-compact",
 ];
 
 /** The message the `handler-error` effect throws, and the line a shim must report for it. */
@@ -238,6 +245,7 @@ function playbackPluginSource(
         : undefined,
       event === "permission.request" ? `"permission.request.block": "optional"` : undefined,
       event === "prompt.before" ? `"prompt.before.block": "optional"` : undefined,
+      event === "context.compact.before" ? `"context.compact.before.block": "optional"` : undefined,
       event === "session.start" ? `"session.start.notify": "optional"` : undefined,
       event === "agent.stop"
         ? `"agent.stop.prevent": "optional",
@@ -321,6 +329,9 @@ function playbackPluginSource(
         if (effects.includes("permission-deny") && "${event}" === "permission.request") {
           return block("permission denied by harness playback");
         }
+        if (effects.includes("block-compact") && "${event}" === "context.compact.before") {
+          return block("compaction blocked by harness playback");
+        }
         if (effects.includes("slow-stop") && ("${event}" === "turn.stop" || "${event}" === "agent.stop")) {
           const delayMs = Number(process.env["HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS"] ?? "3000");
           await new Promise((done) => setTimeout(done, delayMs));
@@ -378,7 +389,11 @@ function playbackPluginSource(
           correlationAgentId: event.correlation.agentId,
           parentAgentId: event.correlation.parentAgentId,
           instance: playbackInstance,
-          nativeId: event.raw?.event?.id,${label === undefined ? "" : `\n          label: ${JSON.stringify(label)},`}
+          nativeId: event.raw?.event?.id,
+          // Codex's PreModelRequest names the request it precedes: sampling
+          // or foreground_compaction (fixtures/codex/0.171). Raw, so a drive
+          // can count each kind's dispatches.
+          requestKind: event.event === "model.request.before" ? event.raw?.kind : undefined,${label === undefined ? "" : `\n          label: ${JSON.stringify(label)},`}
         }) + "\\n");${extraEffects}
       },
     })`;
@@ -430,13 +445,14 @@ export async function buildPlaybackArtifact(
     throw new Error(`${adapter.id}: playback requires a generated shim entry and aliases`);
   }
 
-  const events = observedEvents(adapter);
+  const events = observedEvents(adapter, override.version);
   const contextAdd = contextAddEvents(adapter);
   const target = targetFor(adapter, artifactDir, override);
   const resolution = adapter.capabilities(target);
   const fields = (
     [
       "prompt.before.correlation.turnId",
+      "model.request.before.correlation.turnId",
       "turn.stop.lastMessage",
       "turn.stop.correlation.turnId",
       "agent.stop.lastMessage",
@@ -506,6 +522,9 @@ export async function buildPlaybackArtifact(
       }
       if (event === "prompt.before") {
         declared["prompt.before.block"] = "optional" as const;
+      }
+      if (event === "context.compact.before") {
+        declared["context.compact.before.block"] = "optional" as const;
       }
       if (event === "session.start") declared["session.start.notify"] = "optional" as const;
       if (event === "agent.stop") {
@@ -1099,6 +1118,13 @@ export interface TurnAction {
   freeformInput?: string;
   /** Text emitted for `kind: "text"`. */
   text?: string;
+  /**
+   * The input token count the turn's `response.completed` reports
+   * (`openai-responses` only; default 10). Above a harness's auto-compaction
+   * limit, it makes the harness compact before its next request: Codex's
+   * `model_auto_compact_token_limit` (.capture/codex-model-request).
+   */
+  reportedInputTokens?: number;
   /** Extra nested `exec_command` arguments beside `cmd`; only for `kind: "code"`. */
   codeArgs?: Record<string, unknown>;
 }
@@ -1300,16 +1326,17 @@ function responsesTurn(
       },
     });
   }
+  const inputTokens = action.reportedInputTokens ?? 10;
   events.push({
     type: "response.completed",
     response: {
       id,
       usage: {
-        input_tokens: 10,
+        input_tokens: inputTokens,
         input_tokens_details: null,
         output_tokens: 3,
         output_tokens_details: null,
-        total_tokens: 13,
+        total_tokens: inputTokens + 3,
       },
     },
   });
@@ -1638,24 +1665,15 @@ interface HookProcessRecord {
   writeErrors?: string[];
 }
 
-/**
- * One block per hook process from a recorder log, in start order: native event,
- * exit code, wall time from process start, and its stdout and stderr. A process
- * with no exit record is called out, because that is a hook killed or aborted
- * before Node could run its exit handlers.
- */
-export async function hookProcessReport(logPath: string): Promise<string> {
+/** A recorder log's records, by hook process. Throws when the log directory is unreadable. */
+async function readHookProcessRecords(logPath: string): Promise<Map<number, HookProcessRecord[]>> {
   // The recorder writes `<logPath>.<pid>.jsonl`, one file per hook process.
   let contents = "";
-  try {
-    const prefix = `${basename(logPath)}.`;
-    for (const name of await readdir(dirname(logPath))) {
-      if (name.startsWith(prefix) && name.endsWith(".jsonl")) {
-        contents += await readFile(join(dirname(logPath), name), "utf8");
-      }
+  const prefix = `${basename(logPath)}.`;
+  for (const name of await readdir(dirname(logPath))) {
+    if (name.startsWith(prefix) && name.endsWith(".jsonl")) {
+      contents += await readFile(join(dirname(logPath), name), "utf8");
     }
-  } catch (error) {
-    return `hook processes: recorder logs unreadable at ${logPath} (${error instanceof Error ? error.message : String(error)})`;
   }
   const byPid = new Map<number, HookProcessRecord[]>();
   for (const line of contents.split("\n").filter(Boolean)) {
@@ -1666,6 +1684,36 @@ export async function hookProcessReport(logPath: string): Promise<string> {
       continue;
     }
     byPid.set(parsed.pid, [...(byPid.get(parsed.pid) ?? []), parsed]);
+  }
+  return byPid;
+}
+
+/**
+ * What each hook process that exited wrote to its real stdout, the harness's
+ * wire, with the native event it read from stdin; in no particular order. A
+ * process with no exit record is left out (hookProcessReport names those).
+ */
+export async function hookProcessOutputs(
+  logPath: string,
+): Promise<{ nativeEvent: string | undefined; stdout: string }[]> {
+  return [...(await readHookProcessRecords(logPath)).values()].flatMap((records) => {
+    const exit = records.find((record) => record.phase === "exit");
+    return exit === undefined ? [] : [{ nativeEvent: exit.nativeEvent, stdout: exit.stdout ?? "" }];
+  });
+}
+
+/**
+ * One block per hook process from a recorder log, in start order: native event,
+ * exit code, wall time from process start, and its stdout and stderr. A process
+ * with no exit record is called out, because that is a hook killed or aborted
+ * before Node could run its exit handlers.
+ */
+export async function hookProcessReport(logPath: string): Promise<string> {
+  let byPid: Map<number, HookProcessRecord[]>;
+  try {
+    byPid = await readHookProcessRecords(logPath);
+  } catch (error) {
+    return `hook processes: recorder logs unreadable at ${logPath} (${error instanceof Error ? error.message : String(error)})`;
   }
   const blocks = [...byPid.entries()]
     .map(([pid, records]) => {

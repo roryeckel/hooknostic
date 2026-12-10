@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { CODEX_MODEL_REQUEST_RANGE } from "../packages/adapter-codex/src/profile.js";
 import { ALL_CAPABILITY_IDS } from "../packages/sdk/src/capabilities.js";
 import { ALL_EVENT_FIELD_IDS } from "../packages/sdk/src/fields.js";
 import { assertCapabilityEvidence } from "../packages/testkit/src/capability-evidence.js";
@@ -25,6 +26,7 @@ import {
   SCENARIO_ASSERTIONS,
   SCENARIO_LANES,
   SCENARIO_SUITE,
+  SCENARIO_SUITE_TESTS,
 } from "./capability-evidence-drives.mjs";
 import { harnessLanes } from "./harness-lanes.mjs";
 
@@ -164,6 +166,66 @@ describe("the capability evidence audit", () => {
     expect(row("alpha", "tool.before.block")).toMatchObject({
       verdict: "unevidenced",
       drives: [{ status: "not-this-profile" }],
+    });
+  });
+
+  /** One lane with a profile per build line, playback running a build in each, and one scenario and suite test. */
+  function twoProfiles({ skip, suiteTests = [] }) {
+    const profile = (range, matrix) => ({ range, matrix, source: { date: "2026-12-08", validatedOn: [] } });
+    const report = auditCapabilityEvidence({
+      families: [
+        {
+          lane: "alpha",
+          adapterId: "alpha",
+          displayName: "alpha",
+          referenceVersion: "1.0.0",
+          playbackVersions: ["1.0.0", "2.0.0"],
+          profiles: [
+            profile(">=1 <2", { "tool.before.observe": { level: "exact" } }),
+            profile(">=2 <3", {
+              "tool.before.observe": { level: "exact" },
+              "tool.before.block": { level: "exact" },
+            }),
+          ],
+        },
+      ],
+      scenarios: [scenario("block", ["tool.before.block"])],
+      scenarioLanes: ["alpha"],
+      scenarioAssertions: { block: { default: effect("tool.before.block") } },
+      suiteTests: suiteTests.map((test) => ({ lane: "alpha", suite: "suite.test.ts", ...test })),
+      suiteSources: { "suite.test.ts": suiteTests.map((test) => JSON.stringify(test.test)).join("\n") },
+      driveSkips: new Map([["block", { text: skip.toString(), evaluate: skip }]]),
+      events: EVENTS,
+      artifacts: { exists: () => true, names: () => new Set() },
+      fixtures: { payloads: () => [] },
+    });
+    return (range, id) =>
+      report.families[0].profiles.find((entry) => entry.range === range).capabilities.find((row) => row.id === id);
+  }
+
+  it("evaluates a drive's skip predicate at the reference build's profile, as the suite's cellLevel does", () => {
+    // The reference build's profile rates no tool.before.block, so playback
+    // skips the drive on every build, the newer profile's included.
+    const row = twoProfiles({ skip: (_adapter, cellLevel) => cellLevel("tool.before.block") === undefined });
+    expect(row(">=2 <3", "tool.before.block")).toMatchObject({
+      verdict: "unevidenced",
+      drives: [{ id: "block", status: "not-driven" }],
+    });
+  });
+
+  it("counts a suite test only for a profile holding a build it runs for", () => {
+    const row = twoProfiles({
+      skip: () => true,
+      suiteTests: [{ test: "observes from 2", versions: ">=2 <3", asserts: effect("tool.before.observe") }],
+    });
+    expect(row(">=1 <2", "tool.before.observe")).toMatchObject({
+      verdict: "unevidenced",
+      drives: [{ id: "observes from 2", status: "not-this-profile" }],
+    });
+    expect(row(">=2 <3", "tool.before.observe")).toMatchObject({
+      verdict: "evidenced",
+      basis: "declared-drive",
+      drives: [{ id: "observes from 2", status: "decisive" }],
     });
   });
 
@@ -546,6 +608,49 @@ describe("the drive table", () => {
     }
   });
 
+  it("declares what the Codex drives assert: the Stop notice partly, compaction's block and after event", () => {
+    // harness-playback.test.ts: codex exec cannot show the TUI-only notice, so
+    // stop-notify checks only the rest of the approximate rating.
+    expect(SCENARIO_ASSERTIONS["stop-notify"].lanes.codex).toEqual([
+      { cell: "turn.stop.notify", kind: "partial", note: expect.stringMatching(/codex-stop-notice/) },
+      { cell: "turn.stop.observe", kind: "effect" },
+    ]);
+    // codexCompactionDrive: an observed session and a blocked one.
+    expect(SCENARIO_ASSERTIONS["context-compact"].lanes.codex).toEqual(
+      effect(
+        "context.compact.before.observe",
+        "context.compact.before.block",
+        "context.compact.after.observe",
+        "turn.stop.observe",
+      ),
+    );
+    // The model-request test, not the context-injection drive, which playback
+    // skips on Codex: the reference build rates no model.request.before cell.
+    expect(SCENARIO_ASSERTIONS["model-request-before-context-add"].lanes?.codex).toBeUndefined();
+    expect(SCENARIO_SUITE_TESTS).toEqual([
+      {
+        test: "dispatches model.request.before before every Codex model request, compaction included",
+        lane: "codex",
+        versions: CODEX_MODEL_REQUEST_RANGE,
+        asserts: [
+          { cell: "model.request.before.observe", kind: "effect" },
+          { cell: "model.request.before.context.add", kind: "inverted" },
+        ],
+        fields: ["model.request.before.correlation.turnId"],
+      },
+    ]);
+  });
+
+  it("names tests the scenario suite still has, on known lanes", () => {
+    const source = readFileSync(join(ROOT, SCENARIO_SUITE), "utf8");
+    for (const test of SCENARIO_SUITE_TESTS) {
+      expect(source, test.test).toContain(JSON.stringify(test.test));
+      expect(SCENARIO_LANES, test.test).toContain(test.lane);
+      for (const { cell } of test.asserts) expect(ALL_CAPABILITY_IDS, `${test.test}: ${cell}`).toContain(cell);
+      for (const field of test.fields ?? []) expect(ALL_EVENT_FIELD_IDS, `${test.test}: ${field}`).toContain(field);
+    }
+  });
+
   it("declares the tool-error drive on pi as observing tool.error, and injecting no context", () => {
     // pi's arm of harness-playback.test.ts checks tool.error in the trace for an
     // executed failure, and no tool.before or tool.error for a rejected call. It
@@ -593,6 +698,7 @@ describe("the drive table", () => {
     const entries = [
       ...Object.values(SCENARIO_ASSERTIONS).flatMap((entry) => [entry.default, ...Object.values(entry.lanes ?? {})]),
       ...OPENCODE_V2_ASSERTIONS.map((test) => test.asserts),
+      ...SCENARIO_SUITE_TESTS.map((test) => test.asserts),
     ].flat();
     for (const entry of entries.filter((row) => row.kind === "partial")) {
       expect(entry.note, entry.cell).toMatch(/\w/);
@@ -657,6 +763,17 @@ describe("audit-capability-evidence.mjs", () => {
       for (const row of rows.filter((entry) => entry.verdict === "evidenced")) {
         expect(["evidence", "declared-drive", "payload"], row.id).toContain(row.basis);
       }
+      // Codex, from 0.171: model.request.before rests on the model-request
+      // test, and the context-injection drive, which playback skips there,
+      // counts for nothing.
+      const codex = report.families.find((family) => family.lane === "codex");
+      const modelRequest = codex.profiles
+        .find((profile) => profile.range === CODEX_MODEL_REQUEST_RANGE)
+        .capabilities.find((row) => row.id === "model.request.before.observe");
+      expect(Object.fromEntries(modelRequest.drives.map((drive) => [drive.id, drive.status]))).toMatchObject({
+        "model-request-before-context-add": "not-driven",
+        [SCENARIO_SUITE_TESTS[0].test]: "decisive",
+      });
       expect(readFileSync(markdown, "utf8")).toMatch(/^# Capability evidence audit/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

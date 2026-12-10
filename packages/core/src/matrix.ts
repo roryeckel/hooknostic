@@ -260,6 +260,11 @@ export function resolveCapabilityMatrix(
  * Least-capable guaranteed intersection: an id's level is the lowest level
  * across all intersecting profiles; missing entries are unsupported. Shared by
  * capabilities and event fields, which resolve by the same rule (ADR-0027).
+ *
+ * A profile's own `unsupported` entry stays in the result, as it does when one
+ * profile resolves alone, so the reason it states reaches `inspect` for a range
+ * spanning several profiles too. An id no intersecting profile states as
+ * unsupported is left out.
  */
 function leastCapableMatrix<Id extends CapabilityId | EventFieldId>(
   ids: readonly Id[],
@@ -268,15 +273,30 @@ function leastCapableMatrix<Id extends CapabilityId | EventFieldId>(
   const matrix: Partial<Record<Id, CapabilityEntry>> = {};
   for (const id of ids) {
     let entry: CapabilityEntry | undefined;
+    let stated = false;
     for (const profileMatrix of matrices) {
-      const candidate = profileMatrix[id] ?? { level: "unsupported" as const };
+      const own = profileMatrix[id];
+      const candidate = own ?? { level: "unsupported" as const };
       if (entry === undefined) {
         entry = candidate;
-      } else if (leastCapable(entry.level, candidate.level) === candidate.level) {
-        entry = candidate;
+        stated = own !== undefined;
+        continue;
       }
+      if (leastCapable(entry.level, candidate.level) !== candidate.level) continue;
+      // Between two unsupported entries, keep the one that says why, and a
+      // profile's own entry over an absent one.
+      if (
+        entry.level === "unsupported" &&
+        candidate.level === "unsupported" &&
+        candidate.rationale === undefined &&
+        (entry.rationale !== undefined || own === undefined)
+      ) {
+        continue;
+      }
+      entry = candidate;
+      stated = own !== undefined;
     }
-    if (entry && entry.level !== "unsupported") {
+    if (entry && (entry.level !== "unsupported" || stated)) {
       matrix[id] = entry;
     }
   }

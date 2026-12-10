@@ -45,6 +45,7 @@ ran every case:
 | Codex 0.173.0 | 2026-12-08 | exit 1 under block and controls on PreToolUse, UserPromptSubmit and PermissionRequest, and the SessionEnd load case |
 | Claude 2.1.238, 2.1.294; Codex 0.148.0, 0.172.0 | 2026-12-08 | tolerance (below), Claude on both routes |
 | Claude Code 2.0.0, below the supported range | 2026-12-09 | tolerance on project settings, with the entries in shell form (below) |
+| Codex 0.173.0, 0.175.0 | 2026-12-10 | PreCompact on an auto-compaction: exit 1 and a timeout, each under block, unset and `continue`, and a hook that succeeds under block (below) |
 
 The native builds ran from their binaries; 2.0.0 ships `cli.js`, run under Node.
 Codex 0.140.0 and 0.147.0, the bottom of the Codex profile's range, were not
@@ -113,7 +114,7 @@ The full matrix, on Claude Code 2.1.337 and Codex 0.175.0:
 | PreToolUse | **blocked** for timeout, exit 1, invalid JSON and missing executable; the model got the command and `failed; blocking because onFailure is "block"` (`timed out` for a timeout) and the hook's stderr | **blocked** for timeout, exit 1, exit 2, invalid JSON and missing executable; `hook: PreToolUse Blocked`, and the model got `PreToolUse hook failed. This hook is configured to block continuation on failure.` |
 | UserPromptSubmit | **prompt blocked**: no model request, an `operation blocked by hook` notice | **prompt blocked**: no model request |
 | PermissionRequest | **denied**, decision reason `hook`, with the same message | **rejected** (`PermissionRequest hook failed. …`) |
-| PreCompact | **compaction blocked** (`Compaction blocked by PreCompact hook`) | not probed: Hooknostic has no Codex compaction block |
+| PreCompact | **compaction blocked** (`Compaction blocked by PreCompact hook`) | **compaction skipped, turn interrupted** for exit 1 and a timeout (`hook: PreCompact Blocked`, `turn interrupted`): no compaction request, no PostCompact, no further request or Stop, exit 1. Observed 2026-12-10 on 0.173.0 too (below) |
 | PostToolUse | the tool ran; the model got a `hook blocking error` | the tool ran; its result was **withheld** |
 | Stop | unaffected (one model request) | a Stop hook that always failed **kept the turn going without end**: 373 model requests before the driver's 120 s limit |
 | SessionStart | unaffected | **the turn ended** before any model request |
@@ -126,6 +127,26 @@ PermissionRequest. Codex 0.173.0 blocked the PreToolUse call and the
 UserPromptSubmit prompt, and dropped the SessionEnd handler set to block, with
 the same warning. On 0.173.0 PermissionRequest did not fire in `exec` (its own
 tests list the event), so that cell rests on source there.
+
+**Codex PreCompact** (2026-12-10). This was driven by
+`.capture/codex-model-request/drive.mjs`, the runner that already forces a
+Codex auto-compaction over the loopback model. Its scenarios are
+`precompact-{exit1,timeout}-{block,unset,continue}` and `precompact-ok-block`.
+The runner refuses to start Codex unless the PreCompact entry on disk carries
+the `onFailure` value its case names. Every child it starts runs with HOME,
+USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, CODEX_HOME and CODEX_SQLITE_HOME
+inside the scratch folder, and it checks that before starting each one. Both
+builds gave the same result in every arm:
+
+| PreCompact hook | `onFailure` | compaction request | PostCompact | requests after | Stop | exit |
+| --- | --- | --- | --- | --- | --- | --- |
+| exits 1 | block | none | no | none | no | 1 |
+| outlives its 3 s timeout | block | none | no | none | no | 1 |
+| exits 1, or times out | unset or `continue` | sent (`hook: PreCompact Failed`, `context compacted`) | yes | the compaction, then the turn's next request | yes | 0 |
+| succeeds | block | sent | yes | the compaction, then the turn's next request | yes | 0 |
+
+`.capture/codex-model-request/promote-precompact-failure.mjs` appended these 14
+records to `observations.json`, keeping every earlier record.
 
 Controls on every feature build: the same failing hook unset, or set to
 `"continue"`, let the call run. On 2.1.337 and 0.175.0 a hook that succeeded
@@ -157,8 +178,9 @@ and 2.1.238 the same entries ran (`exec-form.json`). That says nothing about
 ## What this establishes
 
 - From Claude Code 2.1.295 and Codex 0.173.0, `onFailure: "block"` turns a
-  failed hook process into the event's block on PreToolUse, UserPromptSubmit and
-  PermissionRequest, and on Claude's PreCompact too. These are exactly the
+  failed hook process into the event's block on PreToolUse, UserPromptSubmit,
+  PermissionRequest and PreCompact (Codex PreCompact observed on 0.173.0 and
+  0.175.0, on an auto-compaction). These are exactly the
   events where Hooknostic's `onHookError: "block"` already blocks a failing
   handler (the `<event>.block` cells).
 - Elsewhere the switch would do things `onHookError` never promised. On Codex
@@ -187,7 +209,9 @@ and 2.1.238 the same entries ran (`exec-form.json`). That says nothing about
 ## Not established
 
 - macOS and Linux; `http` and `mcp_tool` handlers (Hooknostic emits neither).
-- Codex PermissionRequest under `exec` on 0.173.0, and Codex PreCompact.
+- Codex PermissionRequest under `exec` on 0.173.0. Codex PreCompact on a manual
+  `/compact`, under the other failure modes, or on builds other than 0.173.0 and
+  0.175.0.
 - The failure modes other than exit 1 on Claude 2.1.295 and Codex 0.173.0, and
   on Claude project settings anywhere.
 - Codex 0.140.0 and 0.147.0, live (source only, above).
