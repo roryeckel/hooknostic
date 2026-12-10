@@ -230,6 +230,11 @@ and system `init.defaultBranch` were both `master`.
     36, 59 and 38 ms after its process started (committed 31 to 32), sessions
     ending in 1,222 to 1,286 ms (committed 1,225 to 1,297), cold starts 58 to 69
     ms (committed 67 to 74). The table in section 3 keeps the committed times.
+    Re-run again later on 2026-12-10 with the pty host ending by itself after
+    `/exit` (and the filtering above): the same entry and the same result in all
+    three runs (finished 35, 53 and 40 ms after the hook's process started), the
+    runner ending on its own after 37 s with no pty host left, and the real
+    `~/.claude` and `%APPDATA%` not written by it.
 
 `promote.mjs` merges into the committed `observations-<version>.json`,
 replacing only the entries it has fresh output for. It reads, merges and
