@@ -155,17 +155,31 @@ export function withoutPiVariables(env, { platform = process.platform } = {}) {
 
 /**
  * The environment a pi process gets inside `root`: no inherited PI_* variable,
- * that home and agent directory, and offline.
+ * that home and agent directory, offline, and `set`. Every name it sets is
+ * first removed as the child reads it (every spelling on Windows), so an
+ * inherited `UserProfile` or `Hkn_Capture_Dir` cannot sit beside the value
+ * the runner chose (.capture/README.md).
  */
-export function isolatedPiEnvironment(baseEnv, root, { platform = process.platform } = {}) {
-  return {
-    ...withoutPiVariables(baseEnv, { platform }),
+export function isolatedPiEnvironment(baseEnv, root, { set = {}, platform = process.platform } = {}) {
+  const values = {
     HOME: root,
     USERPROFILE: root,
     PI_CODING_AGENT_DIR: join(root, "agent"),
     PI_OFFLINE: "1",
     PI_SKIP_VERSION_CHECK: "1",
+    ...set,
   };
+  return { ...withoutNames(baseEnv, [/^PI_/, ...Object.keys(values)], { platform }), ...values };
+}
+
+/**
+ * The environment a probe's pi runs in with the passive tee loaded: the
+ * {@link isolatedPiEnvironment} of `root`, with the tee writing to `capture`
+ * in `probe` mode. The runner owns the run, so no inherited spelling of
+ * HKN_CAPTURE_DIR or HKN_PI_PROBE reaches the tee.
+ */
+export function teeEnvironment(baseEnv, root, capture, probe, { platform = process.platform } = {}) {
+  return isolatedPiEnvironment(baseEnv, root, { set: { HKN_CAPTURE_DIR: capture, HKN_PI_PROBE: probe }, platform });
 }
 
 /**

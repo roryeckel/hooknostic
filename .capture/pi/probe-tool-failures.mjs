@@ -29,7 +29,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
-const { caseRoot, isolatedPiEnvironment, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary } =
+const { caseRoot, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary, teeEnvironment } =
   await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const pi = scratchPiBinary();
@@ -148,11 +148,7 @@ for (const [label, config] of Object.entries(CASES)) {
       mkdirSync(path, { recursive: true });
     writeFileSync(join(project, ".pi/settings.json"), "{}");
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
-    const env = {
-      ...isolatedPiEnvironment(withoutCredentials(), root),
-      HKN_CAPTURE_DIR: capture,
-      HKN_PI_PROBE: config.probe ?? "tee",
-    };
+    const env = teeEnvironment(withoutCredentials(), root, capture, config.probe ?? "tee");
     const model = await startModel(config.turns);
     let result;
     try {

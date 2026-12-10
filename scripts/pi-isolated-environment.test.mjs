@@ -13,6 +13,7 @@ import {
   isolatedPiEnvironment,
   removeCaseRoot,
   scratchOption,
+  teeEnvironment,
   withoutPiVariables,
 } from "../.capture/pi/isolated-pi.mjs";
 
@@ -60,6 +61,44 @@ describe("isolatedPiEnvironment", () => {
     ]);
     expect(env.HOME).toBe("/scratch");
     expect(env.USERPROFILE).toBe("/scratch");
+  });
+});
+
+describe("teeEnvironment", () => {
+  // Spellings a Windows child reads as the names the runner sets.
+  const spelled = {
+    ...inherited,
+    Home: "/inherited/home",
+    UserProfile: "/inherited/profile",
+    Hkn_Capture_Dir: "/inherited/captured",
+    hkn_pi_probe: "mutate-input",
+  };
+  const OWNED = ["HOME", "USERPROFILE", "HKN_CAPTURE_DIR", "HKN_PI_PROBE"];
+  const spellingsOf = (env, name) => Object.keys(env).filter((key) => key.toUpperCase() === name);
+
+  it("removes every inherited spelling on Windows, so the runner chooses the home and the tee's destination", () => {
+    const env = teeEnvironment(spelled, "/scratch", "/scratch/captured", "tee", { platform: "win32" });
+    for (const name of OWNED) expect(spellingsOf(env, name), name).toEqual([name]);
+    expect(env).toMatchObject({
+      HOME: "/scratch",
+      USERPROFILE: "/scratch",
+      HKN_CAPTURE_DIR: "/scratch/captured",
+      HKN_PI_PROBE: "tee",
+      PI_CODING_AGENT_DIR: join("/scratch", "agent"),
+      PATH: "/bin",
+    });
+  });
+
+  it("keeps other spellings elsewhere, where they are other variables", () => {
+    const env = teeEnvironment(spelled, "/scratch", "/scratch/captured", "tee", { platform: "linux" });
+    expect(env).toMatchObject({
+      Home: "/inherited/home",
+      UserProfile: "/inherited/profile",
+      Hkn_Capture_Dir: "/inherited/captured",
+      hkn_pi_probe: "mutate-input",
+      HKN_CAPTURE_DIR: "/scratch/captured",
+      HKN_PI_PROBE: "tee",
+    });
   });
 });
 

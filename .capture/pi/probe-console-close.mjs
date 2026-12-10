@@ -37,7 +37,7 @@ if (process.platform !== "win32") throw new Error("This probe closes a Windows p
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback, writePiProviderExtension } = await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
-const { caseRoot, isolatedPiEnvironment, scratchOption, scratchPiPrefix } = await import("./isolated-pi.mjs");
+const { caseRoot, scratchOption, scratchPiPrefix, teeEnvironment } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const pty = createRequire(join(repo, "packages/cli/package.json"))("node-pty");
 const out = join(repo, ".capture/pi/captured-console-close");
@@ -89,7 +89,7 @@ for (const pi of installs) {
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
     server = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "UNUSED" }]);
     const provider = await writePiProviderExtension(project, server.baseUrl);
-    const env = { ...isolatedPiEnvironment(withoutCredentials(), root), HKN_CAPTURE_DIR: capture, HKN_PI_PROBE: "tee" };
+    const env = teeEnvironment(withoutCredentials(), root, capture, "tee");
     const argv = [
       ...pi.args,
       "--provider",
