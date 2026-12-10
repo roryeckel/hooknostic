@@ -74,18 +74,29 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
 });
 
 it("reports an unavailable Pi proxy path as inconclusive", () => {
-  const result = spawnSync(process.execPath, [...nodeArgs, driver, "pi", "--transport", "llm"], {
-    encoding: "utf8",
-    timeout: 30_000,
-    env: {
-      ...process.env,
-      HARNESS_LLM_MODEL: "hooknostic-playback",
-      HARNESS_LLM_PROXY_URL: "http://127.0.0.1:1",
-      HARNESS_LLM_PROXY_KEY: "playback",
-    },
-  });
-  expect(result.status, result.stderr).toBe(5);
-  expect(result.stderr).toContain("LLM endpoint probe failed");
+  // The driver keeps its scratch for inspection; given none, it makes an
+  // hkn-drift-* directory the test could not remove. This one is the test's.
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-inconclusive-"));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [...nodeArgs, driver, "pi", "--transport", "llm", "--scratch", join(root, "project")],
+      {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          ...process.env,
+          HARNESS_LLM_MODEL: "hooknostic-playback",
+          HARNESS_LLM_PROXY_URL: "http://127.0.0.1:1",
+          HARNESS_LLM_PROXY_KEY: "playback",
+        },
+      },
+    );
+    expect(result.status, result.stderr).toBe(5);
+    expect(result.stderr).toContain("LLM endpoint probe failed");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi")(
