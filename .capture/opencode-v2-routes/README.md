@@ -161,7 +161,8 @@ with a validation error.
 **Outcome.**
 
 - **`prompt.before.context.add`: implemented** (approximate) for ranges from
-  2.2.0. The prompt hook puts one entry per prompt when the prompt is posted.
+  2.2.0. The prompt hook puts one entry per prompt per plugin when the
+  prompt is posted.
   An entry is session state, announced at the session's next request, so the
   prompt's first request has it when the prompt starts an execution or is
   steered into a running one, where it is announced just before the prompt.
@@ -170,9 +171,17 @@ with a validation error.
   (`drive.mjs prompt-context`, 2.2.0 and 2.4.6). The shim removes no entry:
   a removal announces "no longer applies. Disregard it." while the old block
   stays in the system message, so it would not make context turn-local. The
-  key is
-  `hooknostic-prompt-` and the message id, with each capital written as `.`
-  and its lower case (message ids carry capitals). The rendering differs
+  key was `hooknostic-prompt-` and the message id, with each capital written
+  as `.` and its lower case (message ids carry capitals); the captures here
+  were made with that key. It is now `hooknostic-prompt-<plugin>-<prompt>`:
+  `<plugin>` is the first 12 hex digits of the SHA-256 of the id the
+  generated entry gives OpenCode (`hooknostic.<plugin name>.<target id>`),
+  and `<prompt>` is the message id written as before. With the earlier key,
+  two plugins adding context to one prompt wrote one key, and the second put
+  superseded the first (the table above). Two plugins' entries now coexist,
+  on the captured behaviour that distinct keys do, and a shim test shows it;
+  no capture ran two plugins. No capture records a length limit for keys,
+  and none is claimed. The rendering differs
   between the first prompt and later ones. Values are escaped in an
   announcement. Entries accumulate and come back in the system message after
   a compaction. `../opencode-v2/drive.mjs prompt-context` checks this end to

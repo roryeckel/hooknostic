@@ -163,12 +163,16 @@ No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
 From OpenCode 2.2.0, a `prompt.before` hook can return `addContext`
 (approximate). The target's range must start at 2.2.0 or later; 2.1.4 and
 earlier have no way to do it. The shim puts the context as one of the
-session's instruction entries, one per prompt, when the prompt is posted. An
-entry is session state, which OpenCode announces at the session's next model
-request, not a part of the prompt. Where it appears:
+session's instruction entries, one per prompt per plugin, when the prompt is
+posted. The entry's key names the plugin (a digest of the id OpenCode loads it
+by) and the prompt, so two Hooknostic plugins that add context to one prompt
+each keep their own entry. That rests on the captured behaviour that distinct
+keys coexist, and on a shim test; no capture ran two plugins. An entry is
+session state, which OpenCode announces at the session's next model request,
+not a part of the prompt. Where it appears:
 
 - **The session's first prompt:** in the system message, as
-  `<context key="hooknostic-prompt-…">`.
+  `<context key="hooknostic-prompt-<plugin>-<prompt>">`.
 - **A later prompt:** just before that prompt, as a user-role
   `<system-update>` around the same tag. `<`, `>` and `&` in your context are
   written as HTML entities there. This holds for a prompt that starts an
