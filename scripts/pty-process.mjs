@@ -30,7 +30,8 @@ const nodePty = () => createRequire(new URL("../packages/cli/package.json", impo
  * (pty-host.mjs). They are never in the host's environment or on its command
  * line. Without it, nothing changes: the host starts the terminal at once.
  * The values are sent once, on the host's first request, and the client keeps
- * no copy after that (`privateEnvHeld`); the caller's own `options` object is
+ * no copy after that, nor after the host disconnects, exits or fails without
+ * asking (`privateEnvHeld`); the caller's own `options` object is
  * the caller's to drop.
  *
  * @param {{ env: Record<string, string | undefined>, privateEnv?: Record<string, string>, cwd: string, cols?: number, rows?: number, name?: string, platform?: string, module?: string, startProcess?: typeof spawn }} options
@@ -120,17 +121,47 @@ export function startPtyHost(file, args, options) {
             undelivered(error);
           }
         })({ ...privateEnv });
-  let privateAnswered = false;
+  // What became of the private environment: "pending" until the first request
+  // is answered ("sent") or the host is gone without asking ("released").
+  let privateState = answerPrivateRequest === undefined ? "none" : "pending";
+  // A host that disconnects, exits or fails before it asks will never ask:
+  // drop the pending answer, and the values with it. These listeners are the
+  // handshake's own (other listeners on the host are not relied on), and all
+  // three come off once the values are sent or released, so a later host
+  // error is handled as it would be without them.
+  const releaseListeners = () => {
+    host.off("disconnect", releasePrivate);
+    host.off("exit", releasePrivate);
+    host.off("error", hostFailedBeforeAsking);
+  };
+  const releasePrivate = () => {
+    if (privateState !== "pending") return;
+    privateState = "released";
+    answerPrivateRequest = undefined;
+    releaseListeners();
+  };
+  const hostFailedBeforeAsking = (error) => {
+    releasePrivate();
+    onError(`pty host: failed before asking for the private environment (${error?.code ?? "no code"}); nothing sent`);
+  };
+  if (privateState === "pending") {
+    host.on("disconnect", releasePrivate);
+    host.on("exit", releasePrivate);
+    host.on("error", hostFailedBeforeAsking);
+  }
   host.on("message", (message) => {
     if (message?.type === "private-env-request") {
-      if (answerPrivateRequest !== undefined) {
-        privateAnswered = true;
+      if (privateState === "pending" && answerPrivateRequest !== undefined) {
+        privateState = "sent";
+        releaseListeners();
         answerPrivateRequest();
       } else {
         onError(
-          privateAnswered
+          privateState === "sent"
             ? "pty host: asked for the private environment again; nothing sent"
-            : "pty host: asked for a private environment it was not given; nothing sent",
+            : privateState === "released"
+              ? "pty host: asked for the private environment after it had gone; nothing sent"
+              : "pty host: asked for a private environment it was not given; nothing sent",
         );
       }
     } else if (message?.type === "ready") pid = message.pid;

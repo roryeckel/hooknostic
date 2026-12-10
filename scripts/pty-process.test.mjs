@@ -390,6 +390,40 @@ describe("startPtyHost's private-environment handshake", () => {
     expect(delivered(child)).toHaveLength(1);
   });
 
+  // Review finding: a host gone before it asked left the pending answer, and
+  // so the returned handle, holding the values for as long as the handle lived.
+  it.each(["disconnect", "exit", "error"])(
+    "drops the values, sending nothing, when the host's %s comes before its request",
+    async (event) => {
+      const child = standInHost();
+      const errors = [];
+      const term = start(child, errors);
+      expect(term.privateEnvHeld).toBe(true);
+      if (event === "error") child.emit("error", closed());
+      else if (event === "exit") child.emit("exit", 1, null);
+      else {
+        child.connected = false;
+        child.emit("disconnect");
+      }
+      expect(term.privateEnvHeld).toBe(false);
+      child.emit("message", { type: "private-env-request" });
+      await settle();
+      expect(delivered(child)).toEqual([]);
+      expect(errors.join("\n").includes(SECRET)).toBe(false);
+      expect(errors.at(-1)).toBe("pty host: asked for the private environment after it had gone; nothing sent");
+      // The handshake's own listeners are off again: none of the three is left.
+      expect(["disconnect", "error"].map((name) => child.listenerCount(name))).toEqual([0, 0]);
+    },
+  );
+
+  it("leaves no listener of its own on the host once the values are sent", async () => {
+    const child = standInHost();
+    start(child, []);
+    child.emit("message", { type: "private-env-request" });
+    await settle();
+    expect(["disconnect", "error"].map((name) => child.listenerCount(name))).toEqual([0, 0]);
+  });
+
   it.each(["closed before the send", "callback", "throw"])(
     "reports a host gone between the request and the send (%s), without the values and without an uncaught error",
     async (how) => {
