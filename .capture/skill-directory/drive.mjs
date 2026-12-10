@@ -23,8 +23,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { prepareOpenCodePluginDependency, runProcess, startModelPlayback, openCodePlaybackConfigHome } =
-  await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
+const {
+  prepareOpenCodePluginDependency,
+  runProcess,
+  startModelPlayback,
+  openCodePlaybackConfigHome,
+  withoutOpenCodeHostConfig,
+} = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const { withoutCredentials, writeOpencodeConfig } = await import(
   pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href
 );
@@ -59,7 +64,14 @@ function evidence(requests) {
 }
 
 if (harness === "opencode-v1") {
-  const version = (await runProcess("opencode", ["--version"], { cwd: REPO, env: process.env })).stdout.trim();
+  // The session's environment, which the version probe shares: `--version`
+  // alone makes OpenCode's folders in whatever homes it is given.
+  const env = {
+    ...withoutOpenCodeHostConfig(withoutCredentials()),
+    ...isolated,
+    XDG_CONFIG_HOME: openCodePlaybackConfigHome(project),
+  };
+  const version = (await runProcess("opencode", ["--version"], { cwd: project, env })).stdout.trim();
   await prepareOpenCodePluginDependency(project, version);
   // Discovery turn: learn the skill tool's name and argument key from the
   // live request, then load the probe skill with it.
@@ -73,7 +85,7 @@ if (harness === "opencode-v1") {
     const result = await runProcess("opencode", ["run", "Load the where skill.", "--model", "drift/hooknostic-playback"], {
       cwd: project,
       timeoutMs: 120_000,
-      env: { ...withoutCredentials(), ...isolated, XDG_CONFIG_HOME: openCodePlaybackConfigHome(project) },
+      env,
     });
     writeFileSync(join(root, "requests.json"), JSON.stringify(server.requests, null, 2));
     console.log(

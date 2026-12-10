@@ -17,10 +17,12 @@ const binary = process.env.HKN_OPENCODE_BINARY ?? "opencode";
 const artifactDir = process.env.HKN_CAPTURE_ARTIFACT_DIR ?? tmpdir();
 const root = await mkdtemp(join(await realpath(artifactDir), "hooknostic-disabled-mcp-"));
 await mkdir(root, { recursive: true });
-console.log(JSON.stringify({ root, what, layer, binary, version: version() }));
+console.log(JSON.stringify({ root, what, layer, binary, version: await version() }));
 
-function version() {
-  const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 60000 });
+/** In homes of its own, as each run's are: `--version` alone makes OpenCode's folders in the homes it is given. */
+async function version() {
+  const env = await isolated(join(root, "version"), root);
+  const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 60000, env });
   return result.stdout?.trim() || result.stderr?.trim() || String(result.status);
 }
 

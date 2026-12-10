@@ -241,6 +241,12 @@ version:
 The playback test also calls the adapter's normal detector and fails unless the
 installed binary reports the expected version — `referenceVersion`, or the build
 named in `HOOKNOSTIC_PLAYBACK_VERSION` when harness-watch verifies a newer one.
+For OpenCode it runs the detector with the test's environment set as a drive's:
+homes of its own and no inherited `OPENCODE*` variable. `opencode --version`
+alone makes OpenCode's folders in whatever homes it is given, so the detector
+run as `hooknostic doctor` runs it would make them in the real home of whoever
+ran the lane. The v1 lane points its host's XDG homes at a folder of its own and
+fails if any OpenCode it started made a folder there.
 
 The model-side request inspection and scripted response envelopes are test
 infrastructure, not harness fixtures. Their constructed provenance, the exact

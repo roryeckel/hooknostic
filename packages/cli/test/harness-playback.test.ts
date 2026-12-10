@@ -932,6 +932,28 @@ async function runCodexPlaybackDrive(
 }
 
 /**
+ * Runs `probe` with this process's environment set as an OpenCode drive's:
+ * every home inside `dir`, which joins tempDirs, and none of the host's OpenCode
+ * variables. For a probe the product makes itself, such as adapter detection,
+ * which reads process.env. `opencode --version` alone creates OpenCode's
+ * folders (`log`, `repos`, `bin` and the rest) in the homes it is given:
+ * measured on 1.18.18, 2.0.17 and 2.5.0.
+ */
+async function inOpenCodeDriveEnv<T>(dir: string, probe: () => Promise<T>): Promise<T> {
+  tempDirs.push(dir);
+  const before = { ...process.env };
+  const drive = { ...withoutOpenCodeHostConfig(process.env), ...openCodePlaybackHomes(dir) };
+  for (const name of Object.keys(process.env)) if (!(name in drive)) delete process.env[name];
+  Object.assign(process.env, drive);
+  try {
+    return await probe();
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name];
+    Object.assign(process.env, before);
+  }
+}
+
+/**
  * The drive's OpenCode kept its session store in the project's own data home
  * (openCodePlaybackHomes), so not in the store of the user running the lane.
  */
@@ -1506,16 +1528,34 @@ function scenarioSkipReason(scenario: (typeof SCENARIOS)[number], entry: { skip:
 // 1.18.18 rejects ("Configuration is invalid ... skills: Expected object |
 // undefined"): every v1 drive that inherited it failed. Each now starts from
 // withoutOpenCodeHostConfig, and this host configuration fails any that does not.
+// The host's XDG homes are a folder of the lane's too. The OpenCode the lane
+// starts, drive or probe, runs in homes of its own, so OpenCode makes nothing in
+// these: one that inherited them wrote its sessions or folders into the real
+// homes of whoever ran the lane.
+let openCodeHost: string | undefined;
+const openCodeHostHomes = (host: string) => ({
+  XDG_CONFIG_HOME: join(host, "config"),
+  XDG_DATA_HOME: join(host, "data"),
+  XDG_STATE_HOME: join(host, "state"),
+  XDG_CACHE_HOME: join(host, "cache"),
+});
 beforeAll(async () => {
   if (selected !== "opencode" && selected !== "opencode-v1") return;
-  const host = await mkdtemp(join(tmpdir(), "hooknostic-opencode-host-"));
-  tempDirs.push(host);
-  const config = join(host, "opencode.managed.json");
-  await writeFile(config, JSON.stringify({ skills: [join(host, "skills")] }));
+  openCodeHost = await mkdtemp(join(tmpdir(), "hooknostic-opencode-host-"));
+  const config = join(openCodeHost, "opencode.managed.json");
+  await writeFile(config, JSON.stringify({ skills: [join(openCodeHost, "skills")] }));
   vi.stubEnv("OPENCODE_CONFIG", config);
+  for (const [name, dir] of Object.entries(openCodeHostHomes(openCodeHost))) vi.stubEnv(name, dir);
 });
-afterAll(() => {
+afterAll(async () => {
   vi.unstubAllEnvs();
+  if (openCodeHost === undefined) return;
+  const made: string[] = [];
+  for (const home of Object.values(openCodeHostHomes(openCodeHost))) {
+    if ((await readdir(home).catch((): string[] => [])).includes("opencode")) made.push(join(home, "opencode"));
+  }
+  await rm(openCodeHost, { recursive: true, force: true });
+  expect(made, "OpenCode folders the lane made in its host's own homes").toEqual([]);
 });
 
 afterAll(async () => {
@@ -2202,7 +2242,14 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   );
 
   it("uses exactly the captured reference harness version", async () => {
-    const detection = await adapter!.detect!();
+    // OpenCode's probe runs where its drives do: `--version` alone makes
+    // OpenCode's folders in whatever homes it is given.
+    const detection =
+      adapter!.id === "opencode"
+        ? await inOpenCodeDriveEnv(await mkdtemp(join(tmpdir(), "hooknostic-opencode-version-")), () =>
+            adapter!.detect!(),
+          )
+        : await adapter!.detect!();
     expect(detection.installed, detection.detail).toBe(true);
     // harness-watch installs a build newer than referenceVersion and names it
     // here so verification runs against the build under test; unset means
