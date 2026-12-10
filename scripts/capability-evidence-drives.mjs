@@ -86,7 +86,15 @@ export const SCENARIO_ASSERTIONS = {
   "tool-before-rewrite": { default: effect("tool.before.input.replace", "tool.before.observe") },
   "shell-tool-variants": { default: effect("tool.before.observe", "tool.after.observe") },
   // tool.error in the trace, and its injected context in a model request.
-  "tool-error": { default: effect("tool.error.observe", "tool.error.context.add") },
+  "tool-error": {
+    default: effect("tool.error.observe", "tool.error.context.add"),
+    lanes: {
+      // Observation only: an executed failure dispatches tool.error, and a call
+      // pi rejects in schema validation dispatches neither tool.before nor
+      // tool.error. No context is injected or checked.
+      pi: effect("tool.error.observe"),
+    },
+  },
   "session-start-context-add": { default: effect("session.start.context.add") },
   "prompt-before-context-add": { default: effect("prompt.before.context.add") },
   // The marker in every model request: the hook must have run for each.

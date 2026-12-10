@@ -546,6 +546,15 @@ describe("the drive table", () => {
     }
   });
 
+  it("declares the tool-error drive on pi as observing tool.error, and injecting no context", () => {
+    // pi's arm of harness-playback.test.ts checks tool.error in the trace for an
+    // executed failure, and no tool.before or tool.error for a rejected call. It
+    // injects and checks no context, so it must not be credited with
+    // tool.error.context.add.
+    const declared = SCENARIO_ASSERTIONS["tool-error"].lanes?.pi;
+    expect(declared).toEqual([{ cell: "tool.error.observe", kind: "effect" }]);
+  });
+
   it("gives every partial assertion a note saying what it does not check", () => {
     const entries = [
       ...Object.values(SCENARIO_ASSERTIONS).flatMap((entry) => [entry.default, ...Object.values(entry.lanes ?? {})]),
