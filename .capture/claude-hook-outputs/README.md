@@ -179,6 +179,10 @@ and system `init.defaultBranch` were both `master`.
   - `precompact-pty` `stdout-text`: the same PreCompact payload keys, PostCompact
     fired once, and two compaction requests (15 tools, 8 messages) carried the
     hook's stdout under `Additional Instructions:` at `user#7`, as committed.
+    Re-run again later on 2026-12-10 with the pty host, the Git, Node and
+    credential filtering and the checked working folders: the same result, the
+    real `~/.claude` and `%APPDATA%` unchanged by it, and no pty host left
+    running.
   - `session-end` `package-exit-0`: the same generated entry (timeout 20); in
     all three `/exit` runs the hook started and finished (reason
     `prompt_input_exit`). Its times differ within run-to-run variation: finished
