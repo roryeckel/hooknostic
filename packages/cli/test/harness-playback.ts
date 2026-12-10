@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, execSync, spawn, type SpawnOptions } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -1079,7 +1080,7 @@ export function copilotAccountEnv(options: {
   ]);
   // An empty global Git configuration of the run's own.
   const gitConfig = env["GIT_CONFIG_GLOBAL"];
-  if (gitConfig !== undefined && !existsSync(gitConfig)) writeFileSync(gitConfig, "");
+  if (gitConfig !== undefined && !existsSync(gitConfig)) writeScratchFile(gitConfig, "", options.scratch);
   return env;
 }
 
@@ -1208,6 +1209,78 @@ export function canonicalLocation(path: string): string {
     throw new Error(`${existing} cannot be resolved on disk: ${String(error)}`, { cause: error });
   }
   return rest.length === 0 ? real : join(real, ...rest);
+}
+
+/**
+ * Throws unless `path`, a file about to be written, may be written inside
+ * `root` (or one of the folders it lists), compared on disk
+ * (canonicalLocation). Its folder must lie inside the root. An existing file
+ * must be a plain file with one link: not a symbolic link, a junction or another
+ * reparse point (whose real location is not where it stands), and not a hard
+ * link, since writing through any of them could change a file outside the
+ * root. Its real location must lie inside the root as well. Every file a
+ * drive writes is checked so before the write (writeScratchFile).
+ */
+export function assertScratchFile(
+  path: string,
+  root: string | readonly string[],
+  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+): void {
+  const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
+  const roots = (typeof root === "string" ? [root] : root).map((folder) => fold(canonicalLocation(folder)));
+  const within = (location: string) =>
+    roots.some((folder) => location === folder || location.startsWith(folder.endsWith(sep) ? folder : folder + sep));
+  const refuse = (why: string) => {
+    throw new Error(
+      `Refusing to write ${path}: ${why}. A drive writes only plain files inside ${[root].flat().join(", ")}.`,
+    );
+  };
+  const standing = join(canonicalLocation(dirname(path)), basename(path));
+  if (!within(fold(standing))) refuse("it lies outside the scratch folder");
+  let stat: ReturnType<typeof lstatSync> | undefined;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (stat === undefined) return;
+  if (stat.isSymbolicLink()) refuse("it is a symbolic link or junction");
+  if (!stat.isFile()) refuse("it is not a plain file");
+  if (stat.nlink > 1) refuse(`it is a hard link (${stat.nlink} names for one file)`);
+  const real = realpathSync.native(path);
+  if (fold(real) !== fold(standing)) refuse(`it is a reparse point whose real location is ${real}`);
+  if (!within(fold(real))) refuse(`its real location ${real} lies outside the scratch folder`);
+}
+
+/** writeFileSync, after assertScratchFile has checked `path` against `root`. */
+export function writeScratchFile(path: string, data: string, root: string | readonly string[]): void {
+  assertScratchFile(path, root);
+  writeFileSync(path, data);
+}
+
+/**
+ * cpSync `source` (a file or a folder) to `destination` inside `root`, after
+ * every file it would write there is checked (assertScratchFile), and every
+ * folder it would write into is neither a link nor outside the root.
+ */
+export function copyIntoScratch(source: string, destination: string, root: string | readonly string[]): void {
+  const check = (from: string, to: string) => {
+    if (lstatSync(from).isDirectory()) {
+      let stat: ReturnType<typeof lstatSync> | undefined;
+      try {
+        stat = lstatSync(to);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (stat?.isSymbolicLink()) throw new Error(`Refusing to copy into ${to}: it is a symbolic link or junction.`);
+      assertScratchFolder(to, root);
+      for (const name of readdirSync(from)) check(join(from, name), join(to, name));
+    } else {
+      assertScratchFile(to, root);
+    }
+  };
+  check(source, destination);
+  cpSync(source, destination, { recursive: true });
 }
 
 /**
@@ -1541,6 +1614,8 @@ export function writeCodexAccountSkillRules(options: {
   cwd?: string;
   profile?: string;
   platform?: NodeJS.Platform;
+  /** The scratch folder config.toml must lie in (assertScratchFile); `codexHome` by default. */
+  root?: string | readonly string[];
 }): string[] {
   if ((options.platform ?? process.platform) !== "win32") return [];
   const root = join(options.profile ?? userInfo().homedir, ".agents", "skills");
@@ -1558,6 +1633,8 @@ export function writeCodexAccountSkillRules(options: {
   }
   mkdirSync(options.codexHome, { recursive: true });
   const config = join(options.codexHome, "config.toml");
+  // Before reading it too: a link would read, and then write, another file.
+  assertScratchFile(config, options.root ?? options.codexHome);
   let existing = "";
   try {
     existing = readFileSync(config, "utf8");
@@ -1580,7 +1657,7 @@ export function writeCodexAccountSkillRules(options: {
           "",
         ].join("\n");
   const separator = existing === "" || existing.endsWith("\n") ? "" : "\n";
-  writeFileSync(config, existing + separator + block);
+  writeScratchFile(config, existing + separator + block, options.root ?? options.codexHome);
   return documents;
 }
 
@@ -1642,6 +1719,7 @@ export function openCodeV2PlaybackEnv(own: NodeJS.ProcessEnv): NodeJS.ProcessEnv
 export async function prepareClaudeConfigDir(dir: string, apiKey: string): Promise<string> {
   const configDir = join(dir, "claude-config");
   await mkdir(configDir, { recursive: true });
+  assertScratchFile(join(configDir, ".claude.json"), dir);
   await writeFile(
     join(configDir, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: [apiKey], rejected: [] } }),
@@ -2896,6 +2974,7 @@ export async function writePiProviderExtension(
   const model = options.model ?? "hooknostic-playback";
   const apiKey = options.apiKey ?? "playback";
   const path = join(artifactDir, "playback-provider.js");
+  assertScratchFile(path, artifactDir);
   await writeFile(
     path,
     `export default function (pi) {

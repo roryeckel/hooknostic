@@ -1,6 +1,7 @@
 import { execSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -867,7 +868,7 @@ async function codexDriveEnv(
       ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
     },
   );
-  writeCodexAccountSkillRules({ codexHome, projectDir: build.artifactDir, cwd });
+  writeCodexAccountSkillRules({ codexHome, projectDir: build.artifactDir, cwd, root: homes });
   return env;
 }
 
@@ -2405,6 +2406,97 @@ process.stdout.write(child.stdout);
       // The parent writes its own coverage there; the child must write none.
       expect(readdirSync(coverage).filter((name) => name.includes(`-${childPid}-`))).toEqual([]);
     }, 150_000);
+  });
+
+  describe("a file a drive writes", () => {
+    const scratchFolder = () => {
+      const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-file-destination-")));
+      tempDirs.push(folder);
+      return folder;
+    };
+    /** A file outside every scratch folder, holding "outside". */
+    const outsideFile = () => {
+      const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-outside-")));
+      tempDirs.push(folder);
+      const file = join(folder, "outside.txt");
+      writeFileSync(file, "outside\n");
+      return file;
+    };
+    /** `at` as a real file symbolic link to `target`, or the test skips where this host cannot make one. */
+    const fileLink = (ctx: { skip: (note?: string) => void }, target: string, at: string) => {
+      mkdirSync(dirname(at), { recursive: true });
+      try {
+        symlinkSync(target, at, "file");
+      } catch (error) {
+        ctx.skip(
+          `this host cannot create a file symbolic link (${(error as NodeJS.ErrnoException).code}); on Windows that takes Developer Mode or an administrator`,
+        );
+      }
+    };
+    const profileWithSkill = (scratch: string) => {
+      const skill = join(scratch, "profile", ".agents", "skills", "one");
+      mkdirSync(skill, { recursive: true });
+      writeFileSync(join(skill, "SKILL.md"), "---\nname: one\n---\n");
+      mkdirSync(join(scratch, "project"));
+      return join(scratch, "profile");
+    };
+
+    it("refuses the skill rules' config.toml when it is a symbolic link out of scratch, and leaves its target", (ctx) => {
+      const scratch = scratchFolder();
+      const profile = profileWithSkill(scratch);
+      const outside = outsideFile();
+      fileLink(ctx, outside, join(scratch, "codex-home", "config.toml"));
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(scratch, "codex-home"),
+          projectDir: join(scratch, "project"),
+          profile,
+          platform: "win32",
+          root: scratch,
+        }),
+      ).toThrow(/symbolic link/);
+      expect(readFileSync(outside, "utf8")).toBe("outside\n");
+    });
+
+    it("refuses the skill rules' config.toml when it is a hard link to a file out of scratch", () => {
+      const scratch = scratchFolder();
+      const profile = profileWithSkill(scratch);
+      const outside = outsideFile();
+      mkdirSync(join(scratch, "codex-home"));
+      linkSync(outside, join(scratch, "codex-home", "config.toml"));
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(scratch, "codex-home"),
+          projectDir: join(scratch, "project"),
+          profile,
+          platform: "win32",
+          root: scratch,
+        }),
+      ).toThrow(/hard link/);
+      expect(readFileSync(outside, "utf8")).toBe("outside\n");
+    });
+
+    it("refuses Claude's .claude.json and Pi's provider file when each is a symbolic link out of scratch", async (ctx) => {
+      const scratch = scratchFolder();
+      const claudeTarget = outsideFile();
+      fileLink(ctx, claudeTarget, join(scratch, "claude-config", ".claude.json"));
+      await expect(prepareClaudeConfigDir(scratch, "key")).rejects.toThrow(/symbolic link/);
+      expect(readFileSync(claudeTarget, "utf8")).toBe("outside\n");
+      const piTarget = outsideFile();
+      fileLink(ctx, piTarget, join(scratch, "playback-provider.js"));
+      await expect(writePiProviderExtension(scratch, "http://127.0.0.1:9")).rejects.toThrow(/symbolic link/);
+      expect(readFileSync(piTarget, "utf8")).toBe("outside\n");
+    });
+
+    it("refuses a Git config file that is a dangling symbolic link out of scratch, and creates nothing there", (ctx) => {
+      const scratch = scratchFolder();
+      const made = join(dirname(outsideFile()), "made-through-the-link");
+      fileLink(ctx, made, join(scratch, "account", ".gitconfig"));
+      expect(() =>
+        copilotAccountEnv({ scratch, home: join(scratch, "copilot-home"), accountHome: join(scratch, "account") }),
+      ).toThrow(/Refusing/);
+      expect(existsSync(made)).toBe(false);
+    });
   });
 
   describe("the lane's own helper starts", () => {

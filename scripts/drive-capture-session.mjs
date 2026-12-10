@@ -27,7 +27,7 @@
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -59,6 +59,7 @@ const {
   assertScratchFolder,
   checkedEnvValue,
   codexPlaybackEnv,
+  copyIntoScratch,
   createCodexLocations,
   codexWindowsAccountRefusal,
   copilotPlaybackEnv,
@@ -71,6 +72,7 @@ const {
   withOwnSettings,
   withoutCredentials: playbackWithoutCredentials,
   writeCodexAccountSkillRules,
+  writeScratchFile,
   writePiProviderExtension,
 } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 
@@ -153,7 +155,7 @@ export function prepareScratch(repo, harness, scratchOverride) {
     mkdirSync(scratch, { recursive: true });
     // Stop Pi's project skill discovery before it reaches ancestor directories.
     mkdirSync(join(scratch, ".git"), { recursive: true });
-    cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(scratch, "hooknostic-capture.ts"));
+    copyIntoScratch(join(repo, ".capture/pi/hooknostic-capture.ts"), join(scratch, "hooknostic-capture.ts"), scratch);
     rmSync(join(scratch, "captured"), { recursive: true, force: true });
     mkdirSync(join(scratch, "captured"), { recursive: true });
     return scratch;
@@ -166,14 +168,14 @@ export function prepareScratch(repo, harness, scratchOverride) {
     mkdirSync(join(scratch, ".github", "hooks"), { recursive: true });
     resetCaptureDir(join(scratch, "captured"));
     mkdirSync(join(scratch, ".copilot-home"), { recursive: true });
-    cpSync(join(repo, ".capture/copilot/tee.mjs"), join(scratch, "capture-tee.mjs"));
+    copyIntoScratch(join(repo, ".capture/copilot/tee.mjs"), join(scratch, "capture-tee.mjs"), scratch);
     const tee = (event) => ({
       type: "command",
       exec: "node",
       args: [join(scratch, "capture-tee.mjs"), join(scratch, "captured"), event, "", "0"],
       timeoutSec: 30,
     });
-    writeFileSync(
+    writeScratchFile(
       join(scratch, ".github", "hooks", "drift.json"),
       `${JSON.stringify(
         {
@@ -194,12 +196,12 @@ export function prepareScratch(repo, harness, scratchOverride) {
         null,
         2,
       )}\n`,
-      "utf8",
+      scratch,
     );
     return scratch;
   }
   const template = join(repo, TEE_TEMPLATE_DIRS[harness]);
-  cpSync(template, scratch, { recursive: true });
+  copyIntoScratch(template, scratch, scratch);
   rmSync(join(scratch, "captured"), { recursive: true, force: true });
   mkdirSync(join(scratch, "captured"), { recursive: true });
   if (harness === "codex") {
@@ -207,10 +209,10 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // ${CAPTURE_DIR} placeholder pattern; codex hook commands carry no
     // project-dir variable, so the absolute path must be baked in here).
     const tpl = readFileSync(join(scratch, ".codex", "hooks.json.template"), "utf8");
-    writeFileSync(
+    writeScratchFile(
       join(scratch, ".codex", "hooks.json"),
       tpl.replaceAll("${CAPTURE_DIR}", scratch.replaceAll("\\", "/")),
-      "utf8",
+      scratch,
     );
   }
   if (harness === "opencode") {
@@ -221,7 +223,11 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // HKN_CAPTURE_DIR), so point the comparator at the load location's
     // captured/ dir.
     mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
-    cpSync(join(scratch, "hooknostic-capture.js"), join(scratch, ".opencode", "plugins", "hooknostic-capture.js"));
+    copyIntoScratch(
+      join(scratch, "hooknostic-capture.js"),
+      join(scratch, ".opencode", "plugins", "hooknostic-capture.js"),
+      scratch,
+    );
   }
   return scratch;
 }
@@ -443,7 +449,13 @@ export function planCodexDrive(scratch, model, { scratchRoot, codexHome, setting
     },
     model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
   );
-  return { scratch, env, codexHome: checkedEnvValue(env, "CODEX_HOME"), args: codexExecArgs(scratch, model) };
+  return {
+    scratch,
+    scratchRoot,
+    env,
+    codexHome: checkedEnvValue(env, "CODEX_HOME"),
+    args: codexExecArgs(scratch, model),
+  };
 }
 
 /**
@@ -467,7 +479,12 @@ export async function applyCodexDrivePlan(plan, { accountProfile } = {}) {
   // ~/.codex whatever HOME says. On Windows neither moves the profile's
   // ~/.agents skills, so the drive's config disables each one: in the config,
   // not on the command line, which a .cmd launcher caps.
-  writeCodexAccountSkillRules({ codexHome: plan.codexHome, projectDir: plan.scratch, profile: accountProfile });
+  writeCodexAccountSkillRules({
+    codexHome: plan.codexHome,
+    projectDir: plan.scratch,
+    profile: accountProfile,
+    root: plan.scratchRoot,
+  });
 }
 
 /**
@@ -580,7 +597,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { sett
 }
 
 export function writeOpencodeConfig(scratch, baseUrl, apiKey, modelLabel) {
-  writeFileSync(
+  writeScratchFile(
     join(scratch, "opencode.json"),
     JSON.stringify(
       {
@@ -604,7 +621,7 @@ export function writeOpencodeConfig(scratch, baseUrl, apiKey, modelLabel) {
       null,
       2,
     ),
-    "utf8",
+    scratch,
   );
 }
 

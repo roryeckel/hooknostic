@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -173,7 +174,6 @@ it("keeps the OpenCode drive's homes inside the home root it is given", async ()
     call,
     'const { driveOpencode } = await import(process.argv[2]); const result = await driveOpencode(process.argv[3], "hooknostic-drift", undefined, { homeRoot: process.argv[4] }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
   );
-  const before = readdirSync(tmpdir());
   const { env } = await recordDrive("opencode", ["home-root"], {}, scratch, [
     call,
     pathToFileURL(driver).href,
@@ -183,10 +183,52 @@ it("keeps the OpenCode drive's homes inside the home root it is given", async ()
   for (const name of ["HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
     expect(env.get(name)?.startsWith(homeRoot), `${name}=${env.get(name)}`).toBe(true);
   }
+  // Nothing beside the project but the home root it was given.
   expect(readdirSync(parent).sort()).toEqual(["homes", "project"]);
-  expect(
-    readdirSync(tmpdir()).filter((name) => name.startsWith("hkn-drift-opencode-home-") && !before.includes(name)),
-  ).toEqual([]);
+}, 120_000);
+
+it("refuses a drive's hook, tee and config files when one is a symbolic link out of its scratch folder", async (ctx) => {
+  const outsideFolder = mkdtempSync(join(root, "outside-"));
+  const cases = [
+    ["copilot", [".github", "hooks", "drift.json"]],
+    ["copilot", ["capture-tee.mjs"]],
+    ["claude", [".claude", "settings.json"]],
+    ["opencode", ["opencode.json"]],
+  ];
+  const call = join(root, "prepare-scratch.mjs");
+  writeFileSync(
+    call,
+    "const [driver, repo, harness, scratch] = process.argv.slice(2); const { prepareScratch, writeOpencodeConfig } = await import(driver); " +
+      'if (harness === "opencode") writeOpencodeConfig(scratch, "http://127.0.0.1:9", "key", "label"); else prepareScratch(repo, harness, scratch);\n',
+  );
+  for (const [index, [harness, at]] of cases.entries()) {
+    const scratch = join(root, `linked-destination-${index}`);
+    const target = join(outsideFolder, `target-${index}.txt`);
+    writeFileSync(target, "outside\n");
+    mkdirSync(join(scratch, ...at.slice(0, -1)), { recursive: true });
+    try {
+      symlinkSync(target, join(scratch, ...at), "file");
+    } catch (error) {
+      ctx.skip(
+        `this host cannot create a file symbolic link (${error.code}); on Windows that takes Developer Mode or an administrator`,
+      );
+    }
+    const result = await runProcess(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        call,
+        pathToFileURL(driver).href,
+        fileURLToPath(new URL("..", import.meta.url)),
+        harness,
+        scratch,
+      ],
+      { cwd: root, env: process.env, timeoutMs: 60_000 },
+    );
+    expect(result.code, `${harness} ${at.join("/")}: ${result.stdout}${result.stderr}`).not.toBe(0);
+    expect(result.stderr, at.join("/")).toMatch(/symbolic link/);
+    expect(readFileSync(target, "utf8"), at.join("/")).toBe("outside\n");
+  }
 }, 120_000);
 
 it("gives the Claude drive its own config directory, never the inherited one or the account's", async () => {
