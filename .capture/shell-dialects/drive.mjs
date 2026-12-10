@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Evidence-only shell interpreter probe; model replies and argument values are scripted.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
 import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -84,19 +85,9 @@ const captureBase = process.env.HKN_CAPTURE_ROOT ? resolve(process.env.HKN_CAPTU
 const captureRoot = resolve(captureBase, (mode ? [mode] : []).concat(process.platform === "win32" ? [] : process.platform).join("-"));
 const out = resolve(captureRoot, mode === "builds" ? harness + "-" + version : harness);
 if (dirname(out) !== captureRoot) throw new Error("Capture path must be a direct child of the output root");
-// Only a previous capture of this harness is cleared: the root can be named from outside, and this deletes.
-const previousCapture = () => {
-  try {
-    const previous = JSON.parse(readFileSync(join(out, "metadata.json"), "utf8"));
-    return previous.harness === harness && previous.platform === process.platform && typeof previous.capturedAt === "string"
-      && (mode !== "builds" || previous.version === version);
-  } catch {
-    return false;
-  }
-};
-if (existsSync(out) && readdirSync(out).length && !previousCapture()) throw new Error("Not a capture directory, so not cleared: " + out);
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+// The root can be named from outside (HKN_CAPTURE_ROOT): a previous capture
+// there is the caller's, so it is never cleared; this run needs an empty folder.
+claimEmptyFolder(out, "move the previous capture first, or set HKN_CAPTURE_ROOT to a new folder");
 // Every directory on PATH holding a bash.exe, whoever installed it: Windows ships a WSL launcher by that name.
 const bashOnPath = () => [...new Set((process.env.PATH ?? "").split(delimiter).filter(Boolean).map((directory) => join(directory, "bash.exe").toLowerCase()))].filter((file) => existsSync(file));
 // The shell tools this driver calls on Claude Code. Promotion expects a call for each one advertised.

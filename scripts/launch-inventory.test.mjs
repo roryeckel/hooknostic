@@ -645,6 +645,29 @@ describe("the launch inventory", () => {
     expect(calls.length, `${file} starts OpenCode or Codex without reporting its limit`).toBeGreaterThan(0);
   });
 
+  // A runner's own import written inside a template literal (a tee or hook it
+  // writes out) is no import of the runner's: the name is undefined when the
+  // runner calls it, and the written file imports a path that does not exist
+  // where it lands. c6950f13 put reportProfileLimit's import in
+  // codex-model-request's TEE that way.
+  it.each(PINNED)("imports no repository module from inside a template literal in %s", (file) => {
+    const text = readFileSync(join(repo, file), "utf8");
+    const found = [];
+    let inTemplate = false;
+    let line = 1;
+    for (let index = 0; index < text.length; index += 1) {
+      const atLineStart = index === 0 || text[index - 1] === "\n";
+      if (atLineStart && inTemplate && /^import [^\n]*["'](?:\.\.?\/|[^"']*scripts\/)/.test(text.slice(index))) {
+        found.push(`${file}:${line}: ${text.slice(index, text.indexOf("\n", index)).trim()}`);
+      }
+      const char = text[index];
+      if (char === "\\") index += 1;
+      else if (char === "`") inTemplate = !inTemplate;
+      else if (char === "\n") line += 1;
+    }
+    expect(found).toEqual([]);
+  });
+
   it("names a route for every entry", () => {
     for (const entries of Object.values(INVENTORY)) {
       for (const [, , route] of entries) expect(route).toMatch(/^(?:checked|excepted|runner): /);

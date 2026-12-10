@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeNewFile } from "../../scripts/caller-outputs.mjs";
 
 // The Claude target range comes from the adapter's metadata, so a later floor
 // (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
@@ -639,7 +640,8 @@ try {
 
   const observation = { capturedOn: localDate(), platform: process.platform, cases: results };
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, "observations.json"), `${JSON.stringify(observation, null, 2)}\n`);
+  // With --out the folder is the caller's: an earlier run's observations there are never replaced.
+(outIndex === -1 ? writeFileSync : writeNewFile)(join(outDir, "observations.json"), `${JSON.stringify(observation, null, 2)}\n`);
   console.log(JSON.stringify(observation, null, 2));
 } finally {
   server.closeAllConnections();

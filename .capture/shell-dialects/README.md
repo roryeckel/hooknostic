@@ -63,11 +63,12 @@ model from `packages/cli/test/harness-playback.ts`.
    also show identical hook-visible input for every case of one tool. It
    redacts only the account path segment to `user`.
 
-Each harness rerun clears its ignored output directory before discovery, so
-retired cases cannot survive into a new capture. `HKN_CAPTURE_ROOT` names
-another root for that output, for a host that mounts the checkout read-only;
-wherever it is, the driver clears only a directory that is empty or holds the
-metadata of a previous capture of the same harness. Every platform and comparison
+Each harness run needs its output directory new or empty, so retired cases
+cannot survive into a new capture: the driver refuses a directory that holds
+anything, a previous capture of the same harness included, and never clears
+one. Move or delete the previous capture before a rerun. `HKN_CAPTURE_ROOT`
+names another root for that output, for a host that mounts the checkout
+read-only. Every platform and comparison
 has its own output directory; promotion requires metadata and process
 observations to match the selected platform.
 

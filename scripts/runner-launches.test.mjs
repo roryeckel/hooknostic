@@ -29,6 +29,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { codexHarness } from "../packages/adapter-codex/src/harness.ts";
 import { opencodeV2Harness } from "../packages/adapter-opencode/src/v2/harness.ts";
 import { piHarness } from "../packages/adapter-pi/src/harness.ts";
 import { REQUIRED_VALUES, runnerEnvironment } from "./isolated-launch.mjs";
@@ -260,6 +261,20 @@ describe("capture runner launches", () => {
     expectIsolated(run);
   }, 150_000);
 
+  it("opencode-v2-audit session-get refuses a root the caller already filled, and deletes nothing there", () => {
+    let root;
+    const run = runRunner(".capture/opencode-v2-audit/session-get/probe.mjs", (standIn, dir) => {
+      root = join(dir, "temp", "callers-root");
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, "caller.txt"), "the caller's\n");
+      return [standIn, "baseline", root];
+    });
+    expect(run.output).toContain("is not empty");
+    expect(run.starts).toEqual([]);
+    expect(readdirSync(root)).toEqual(["caller.txt"]);
+    expect(readFileSync(join(root, "caller.txt"), "utf8")).toBe("the caller's\n");
+  }, 150_000);
+
   it("pi probe-completion keeps the host's environment", () => {
     const run = runRunner(".capture/pi/probe-completion.mjs", () => [], {
       binaryVariable: "HKN_PI_BINARY",
@@ -394,4 +409,102 @@ reap(child);`,
     },
     150_000,
   );
+});
+
+// A runner writes where its caller pointed it (--out, --output, --project)
+// only beside what is there: it refuses to replace an earlier result before
+// it starts anything (scripts/caller-outputs.mjs).
+describe("what a capture runner does to a location its caller names", () => {
+  const CODEX = `codex-cli ${codexHarness.referenceVersion}`;
+
+  it("codex-model-request reaches codex exec, and refuses a case folder an earlier run filled", () => {
+    // A fresh --out: the runner imports what it calls and gets to the harness.
+    const fresh = runRunner(
+      ".capture/codex-model-request/drive.mjs",
+      (standIn, dir) => [
+        "--bin",
+        standIn,
+        "--out",
+        join(dir, "temp", "out"),
+        "--scratch",
+        join(dir, "temp", "scratch"),
+        "cadence",
+      ],
+      { version: CODEX },
+    );
+    expect(
+      fresh.starts.map((start) => start.args[0]),
+      fresh.output,
+    ).toEqual(["--version", "exec"]);
+    // An earlier run's records in the case folder: refused before Codex runs, and kept.
+    let earlier;
+    const refused = runRunner(
+      ".capture/codex-model-request/drive.mjs",
+      (standIn, dir) => {
+        earlier = join(dir, "temp", "out", codexHarness.referenceVersion, "cadence");
+        mkdirSync(earlier, { recursive: true });
+        writeFileSync(join(earlier, "summary.json"), "an earlier run's\n");
+        return [
+          "--bin",
+          standIn,
+          "--out",
+          join(dir, "temp", "out"),
+          "--scratch",
+          join(dir, "temp", "scratch"),
+          "cadence",
+        ];
+      },
+      { version: CODEX },
+    );
+    expect(refused.output).toContain("is not empty");
+    expect(refused.starts.map((start) => start.args[0])).toEqual(["--version"]);
+    expect(readdirSync(earlier)).toEqual(["summary.json"]);
+    expect(readFileSync(join(earlier, "summary.json"), "utf8")).toBe("an earlier run's\n");
+  }, 300_000);
+
+  it("pi probe-completion refuses an earlier --output, and a Pi setting already in its --project", () => {
+    let output;
+    const run = runRunner(
+      ".capture/pi/probe-completion.mjs",
+      (standIn, dir) => {
+        output = join(dir, "temp", "completion.json");
+        writeFileSync(output, "an earlier run's\n");
+        return ["--output", output];
+      },
+      { binaryVariable: "HKN_PI_BINARY", version: piHarness.referenceVersion },
+    );
+    expect(run.output).toContain("already exists");
+    expect(run.starts).toEqual([]);
+    expect(readFileSync(output, "utf8")).toBe("an earlier run's\n");
+    let settings;
+    const project = runRunner(
+      ".capture/pi/probe-completion.mjs",
+      (standIn, dir) => {
+        settings = join(dir, "temp", "project", ".pi", "settings.json");
+        mkdirSync(dirname(settings), { recursive: true });
+        writeFileSync(settings, "{}\n");
+        return ["--project", join(dir, "temp", "project"), "--output", join(dir, "temp", "completion.json")];
+      },
+      { binaryVariable: "HKN_PI_BINARY", version: piHarness.referenceVersion },
+    );
+    expect(project.output).toContain("already exists");
+    expect(project.starts).toEqual([]);
+    expect(readFileSync(settings, "utf8")).toBe("{}\n");
+  }, 150_000);
+
+  it("pi probe-abort-prevent refuses an earlier --output", () => {
+    let output;
+    const run = runRunner(
+      ".capture/pi/probe-abort-prevent.mjs",
+      (standIn, dir) => {
+        output = join(dir, "temp", "out.json");
+        writeFileSync(output, "an earlier run's\n");
+        return ["--playback", "--output", output];
+      },
+      { binaryVariable: "HKN_PI_BINARY", version: piHarness.referenceVersion },
+    );
+    expect(run.output).toContain("Refusing to replace");
+    expect(run.starts).toEqual([]);
+    expect(readFileSync(output, "utf8")).toBe("an earlier run's\n");
+  }, 150_000);
 });

@@ -1,6 +1,6 @@
 // #232 session.get probe driver: `serve` with only probe-plugin.js, a loopback
 // model and the HTTP API. No credentials; isolated state under <root>.
-// usage: node probe.mjs <opencode-executable> <scenario> <root>
+// usage: node probe.mjs <opencode-executable> <scenario> <root>   (<root> new or empty)
 // Scenarios: baseline, reload-mid-child, reload-mid-child-then-followup,
 // reload-followup, api-child-presetup, otherloc-both; and for #236
 // overlap-new-session and reload-mid-child-then-new-child (instances.mjs reads
@@ -8,7 +8,7 @@
 // Constructed timing: HKN_CHILD_DELAY_MS delays the child's model reply;
 // HKN_TAIL_MS keeps the server up after the scenario (to see a late disposal).
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,7 +18,11 @@ import { assertCaseLaunch, caseEnvironment, caseLaunch, reportProfileLimit } fro
 const [executable, scenario, rootArgument] = process.argv.slice(2);
 if (!executable || !scenario || !rootArgument) throw new Error("usage: probe.mjs <opencode-executable> <scenario> <root>");
 const root = resolve(rootArgument);
-await rm(root, { recursive: true, force: true });
+// The root is the caller's: used only if it is new or empty, never emptied.
+if ((await readdir(root).catch(() => [])).length > 0) {
+  throw new Error(`${root} is not empty; name a new or empty folder for this probe's run`);
+}
+await mkdir(root, { recursive: true });
 const project = join(root, "project");
 const other = join(root, "other");
 const plugin = new URL("probe-plugin.js", import.meta.url);

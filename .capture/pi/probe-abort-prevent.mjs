@@ -94,6 +94,8 @@ const named = argv.filter((value, index) => !value.startsWith("--") && !VALUED.h
 const playback = argv.includes("--playback");
 const output = option("--output") === undefined ? undefined : resolve(option("--output"));
 if (playback && output === undefined) throw new Error("--playback needs --output <file>");
+// The caller's file: an earlier result there is never replaced.
+if (output !== undefined && existsSync(output)) throw new Error(`Refusing to replace ${output}`);
 const phase = option("--phase");
 if (!playback && !/^[a-z][a-z-]*$/.test(phase ?? "")) throw new Error("--phase <name> is required");
 

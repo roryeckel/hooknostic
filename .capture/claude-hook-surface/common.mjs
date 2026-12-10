@@ -13,6 +13,8 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
+
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
@@ -229,9 +231,8 @@ export function redact(text) {
 
 export function outDir(...parts) {
   const root = process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-surface/captured");
-  const path = join(root, ...parts);
-  mkdirSync(path, { recursive: true });
-  return path;
+  // HKN_PROBE_OUT is the caller's: a run's case folder must be new or empty, never overwritten.
+  return claimEmptyFolder(join(root, ...parts), "move the earlier run's records first, or set HKN_PROBE_OUT to a new folder");
 }
 
 /** `scratch`, a runner's `--scratch` (args.mjs), before HKN_PROBE_SCRATCH. */

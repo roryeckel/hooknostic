@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
 
+import { writeNewFile } from "../../scripts/caller-outputs.mjs";
 import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 // `--out <dir>`: where the observations go. Without it they replace the
@@ -351,7 +352,8 @@ try {
     cases: results,
   };
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, "environment-observations.json"), `${JSON.stringify(output, null, 2)}\n`);
+  // With --out the folder is the caller's: an earlier run's observations there are never replaced.
+(outIndex === -1 ? writeFileSync : writeNewFile)(join(outDir, "environment-observations.json"), `${JSON.stringify(output, null, 2)}\n`);
   console.log(JSON.stringify(output, null, 2));
 } finally {
   server.closeAllConnections();

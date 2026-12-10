@@ -5,6 +5,7 @@ import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertAbsent } from "../../scripts/caller-outputs.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { spawnIntact, runProcess, startModelPlayback, writePiProviderExtension } =
@@ -24,6 +25,10 @@ const output =
     ? resolve(process.argv[outputArgument + 1])
     : join(repo, ".capture/pi/captured-completion", process.platform + ".json");
 const capturePath = join(root, "settled.jsonl");
+// --output and --project are the caller's: an earlier result, or a Pi setting
+// or provider already in that project, is never replaced.
+assertAbsent(output);
+if (projectArgument >= 0) for (const file of [".pi/settings.json", "playback-provider.js"]) assertAbsent(join(project, file));
 const events = [];
 const requests = [];
 let fault = "success";
