@@ -8,10 +8,16 @@ import { resolve } from "node:path";
 import { withoutNames } from "../../scripts/environment-names.mjs";
 
 /**
+ * Any credential, whatever its name starts with: no prefix keeps one. Each
+ * pattern here and below ignores case on every platform, as these probes
+ * always have.
+ */
+const CREDENTIALS = [/API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i];
+
+/**
  * Inherited settings a probe must not hand Codex or the hooks it starts: other
- * harnesses' configuration, an enclosing agent session's markers, every
- * CODEX_* name (the probe sets CODEX_HOME itself) and any credential. Each
- * pattern ignores case on every platform, as these probes always have.
+ * harnesses' configuration, an enclosing agent session's markers, and every
+ * CODEX_* name (the probe sets CODEX_HOME itself).
  */
 const STRIPPED = [
   /^COPILOT_/i,
@@ -23,14 +29,14 @@ const STRIPPED = [
   /^CODEX_/i,
   /^AI_AGENT$/i,
   /^HARNESS_LLM_/i,
-  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i,
 ];
 
-/** The probe's own settings, kept even where a stripped pattern matches them. */
+/** The probe's own settings, kept where a {@link STRIPPED} pattern matches them, never past {@link CREDENTIALS}. */
 const KEPT = [/^(?:HKN|HOOKNOSTIC)_/i];
 
 /**
- * `env` without what {@link STRIPPED} matches, then with `extra`. The runner
+ * `env` without credentials, then without what {@link STRIPPED} matches
+ * outside the probe's own settings, then with `extra`. The runner
  * owns its tee's record folder, so an inherited HKN_CAPTURE_DIR never passes
  * through, and every name `extra` sets replaces each inherited spelling of it:
  * on Windows a child reading a name gets any spelling, so two would leave which
@@ -42,7 +48,7 @@ const KEPT = [/^(?:HKN|HOOKNOSTIC)_/i];
  * @returns {Record<string, string | undefined>}
  */
 export function probeEnvironment(env, extra, { platform = process.platform } = {}) {
-  const kept = withoutNames(env, STRIPPED, { except: KEPT, platform });
+  const kept = withoutNames(withoutNames(env, CREDENTIALS, { platform }), STRIPPED, { except: KEPT, platform });
   return { ...withoutNames(kept, ["HKN_CAPTURE_DIR", ...Object.keys(extra)], { platform }), ...extra };
 }
 

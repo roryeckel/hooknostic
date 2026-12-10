@@ -170,6 +170,23 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(env).toEqual({ Hkn_Probe: "kept", PATH: "path", CODEX_HOME: "home" });
   });
 
+  it.each(["win32", "linux"])("drops a credential under the probe's own prefixes on %s", async (platform) => {
+    const { probeEnvironment } = await runner();
+    const env = probeEnvironment(
+      {
+        HKN_API_KEY: "key",
+        HOOKNOSTIC_PROJECT_TOKEN: "token",
+        Hkn_Secret: "secret",
+        hooknostic_password: "password",
+        HKN_PROBE: "kept",
+        HOOKNOSTIC_CODEX_BIN: "codex",
+      },
+      {},
+      { platform },
+    );
+    expect(env).toEqual({ HKN_PROBE: "kept", HOOKNOSTIC_CODEX_BIN: "codex" });
+  });
+
   it("keeps an inherited HKN_CAPTURE_DIR away, and passes each name it sets in one spelling", async () => {
     const { probeEnvironment } = await runner();
     const env = probeEnvironment(
