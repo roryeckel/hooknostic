@@ -339,8 +339,8 @@ job's steps:
    `<scratch>/project/.opencode/plugins/captured`, and OpenCode v2's, which
    go to `<scratch>/captured`.
    For the tees that record beside themselves, the driver clears any inherited
-   `HKN_CAPTURE_DIR`; the Pi and OpenCode v2 drives set it to
-   `<scratch>/captured`. The driver resolves a relative `--scratch` against its
+   `HKN_CAPTURE_DIR`; the Pi drive sets it to `<scratch>/project/captured`
+   and the OpenCode v2 drive to `<scratch>/captured`. The driver resolves a relative `--scratch` against its
    own working folder (`.capture/README.md`).
 4. The driver reuses `startModelPlayback` from
    `packages/cli/test/harness-playback.ts` outside vitest via module-loader

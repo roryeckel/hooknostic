@@ -64,10 +64,11 @@ runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
     argument. Clearing leaves a default session's environment exactly as it
     was. Setting a value would add a variable the harness has never run with.
     On Windows, where names are case-insensitive, every spelling is cleared.
-  - The drift driver's Pi and OpenCode v2 lanes set it, like other runners,
-    both to `<scratch>/captured`. For v2, `opencode-v2/drive.mjs` sets it to
-    `captured/` in its `HKN_CAPTURE_ROOT`, which is the scratch folder. That
-    is not the `<scratch>/project` folder the session runs in.
+  - The drift driver's Pi and OpenCode v2 lanes set it, like other runners.
+    Pi's goes to `<scratch>/project/captured`, in the project Pi runs in. For
+    v2, `opencode-v2/drive.mjs` sets it to `captured/` in its
+    `HKN_CAPTURE_ROOT`, which is the scratch folder: `<scratch>/captured`, not
+    in the `<scratch>/project` folder the session runs in.
   - `pi/run-capture.mjs` treats its caller's `HKN_CAPTURE_DIR` as its own
     choice and passes it on as an absolute path. Without one, it uses
     `pi/captured-<probe>/`.

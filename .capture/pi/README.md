@@ -1016,7 +1016,8 @@ This starts a loopback model server, loads the tee in passive mode, and drives
 one bash exchange in a fresh temporary project with an isolated Pi agent home.
 The generated command writes `hooknostic-original` to `hooknostic-tool.txt`;
 this driver captures native events and does not load the hook-rewriting plugin.
-Raw JSONL stays in `<scratch>/captured`, and unwrapped `{event, ctx}` records
+Pi runs in `<scratch>/project`. Raw JSONL stays in
+`<scratch>/project/captured`, and unwrapped `{event, ctx}` records
 are compared with the committed fixtures. `--scratch <directory>` selects a
 scratch workspace; each run replaces that workspace's capture output.
 

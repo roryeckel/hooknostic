@@ -167,7 +167,8 @@ it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi")(
       expect(result.stdout).toContain("Verdict: clean");
       expect(server.urls).toContain("POST /v1/chat/completions");
       expect(server.requests.some((request) => request.model === "hooknostic-drift-test")).toBe(true);
-      const provider = readFileSync(join(scratch, "playback-provider.js"), "utf8");
+      // The driver runs Pi in <scratch>/project, where drivePi writes its provider.
+      const provider = readFileSync(join(scratch, "project", "playback-provider.js"), "utf8");
       expect(provider).toContain('pi.registerProvider("hooknostic-drift"');
       expect(provider).not.toContain("never-pass-to-pi");
     } finally {
@@ -201,12 +202,15 @@ it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi").each(["ancestor", "home"])(
       );
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain("Verdict: clean");
-      const prompt = JSON.parse(readFileSync(join(scratch, "captured/before_agent_start.jsonl"), "utf8").trim());
+      // Pi runs in <scratch>/project: its records go to project/captured
+      // (HKN_CAPTURE_DIR, drivePi), and its tool writes in project/.
+      const project = join(scratch, "project");
+      const prompt = JSON.parse(readFileSync(join(project, "captured/before_agent_start.jsonl"), "utf8").trim());
       expect(prompt.payload.event.systemPromptOptions.skills).toEqual([]);
-      const call = JSON.parse(readFileSync(join(scratch, "captured/tool_call.jsonl"), "utf8").trim());
+      const call = JSON.parse(readFileSync(join(project, "captured/tool_call.jsonl"), "utf8").trim());
       expect(call.payload.event.toolName).toBe("bash");
       expect(call.payload.event.input.command).toContain("hooknostic-original");
-      expect(readFileSync(join(scratch, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-original");
+      expect(readFileSync(join(project, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-original");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

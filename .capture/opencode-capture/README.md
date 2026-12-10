@@ -27,8 +27,11 @@ the harness then executes.
 
 ## Install (what a driver does, or you by hand)
 
+The project is the folder OpenCode runs in; the drift driver's is
+`<scratch>/project`.
+
 ```
-<scratch>/
+<project>/
   .opencode/plugins/hooknostic-capture.js   ← copy of this file
   opencode.json                             ← provider config (the driver's)
 ```
