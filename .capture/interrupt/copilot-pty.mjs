@@ -22,6 +22,10 @@
 // probe.
 //
 // Writes .capture/interrupt/captured/copilot/<version>/ (git-ignored).
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { spawnHostedPty } from "../../scripts/pty-host.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
@@ -155,9 +159,8 @@ async function runProcess(label, extraArgs, cases) {
       }
     },
   });
-  const pty = requireFromCli("node-pty");
   // --trust-folder is prompt-mode only; the TUI asks instead (walked below).
-  const term = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", ...extraArgs], {
+  const term = spawnHostedPty(BIN, ["--disable-client-telemetry", "--no-auto-update", ...extraArgs], {
     name: "xterm-256color",
     cols: COLS,
     rows: ROWS,

@@ -69,6 +69,24 @@ describe("the Copilot capture runners", () => {
   );
 });
 
+/** The Copilot runners that drive a terminal. */
+const COPILOT_PTY_RUNNERS = [
+  ".capture/interrupt/copilot-pty.mjs",
+  ".capture/copilot/surface-probe-pty.mjs",
+  ".capture/copilot/interactive-approval-probe.mjs",
+  ".capture/copilot/interactive-compact-probe.mjs",
+  ".capture/copilot/interactive-skill-probe.mjs",
+  ".capture/copilot/session-start-notify-pty.mjs",
+];
+
+describe("the Copilot terminal runners", () => {
+  it.each(COPILOT_PTY_RUNNERS)("%s owns no terminal itself: a host process does (scripts/pty-host.mjs)", (file) => {
+    const source = readFileSync(join(ROOT, file), "utf8");
+    expect(source, file).not.toMatch(/node-pty"\)|\bpty\.spawn\(/);
+    expect(source, file).toMatch(/spawnHostedPty\(/);
+  });
+});
+
 describe("the Codex account-skills control", () => {
   const runner = join(ROOT, ".capture/harness-playback/codex-account-skills.mjs");
   const record = join(root, "codex-starts.jsonl");

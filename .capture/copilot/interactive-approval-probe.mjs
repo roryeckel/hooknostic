@@ -17,6 +17,10 @@
 // is the loopback playback server, which scripts the shell call, every
 // inherited COPILOT_* variable is dropped and nothing is spent; it needs
 // --experimental-strip-types. COPILOT_BINARY selects the build.
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { spawnHostedPty } from "../../scripts/pty-host.mjs";
 import { createRequire, register } from "node:module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,7 +32,6 @@ import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const requireFromCli = createRequire(resolve(REPO, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 const TEE = resolve(import.meta.dirname, "tee.mjs");
@@ -181,7 +184,7 @@ writeFileSync(
 );
 
 const home = join(SCRATCH, ".copilot-home");
-const child = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
+const child = spawnHostedPty(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
   rows: 40,

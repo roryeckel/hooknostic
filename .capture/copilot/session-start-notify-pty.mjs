@@ -14,6 +14,10 @@
 //
 // COPILOT_BINARY selects the build, as in the headless probe.
 // Writes .capture/copilot/captured/session-start-notify-pty/<build>/<variant>/ (git-ignored).
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { spawnHostedPty } from "../../scripts/pty-host.mjs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -36,7 +40,6 @@ import {
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 
 const COLS = 160;
@@ -81,7 +84,7 @@ async function session(paths, variant, label, args, clear = false) {
   const terminal = screen();
   const chunks = [];
   let exited = false;
-  const child = pty.spawn(
+  const child = spawnHostedPty(
     BIN,
     // --trust-folder is refused outside a new -p session; COPILOT_ALLOW_ALL
     // (copilotEnv) trusts the folder instead.

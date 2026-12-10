@@ -39,6 +39,15 @@ folder, and it refuses to start otherwise. A probe that drives a real provider
 endpoint. The scratch account holds no login, so a run without `--pass` has
 no provider.
 
+The runners that drive a terminal (`surface-probe-pty.mjs`,
+`session-start-notify-pty.mjs`, and the interactive approval, compact and
+skill probes) own none themselves. A host process of its own
+(`scripts/pty-host.mjs`), started with the session's checked environment in
+its folder, owns the terminal and talks to the runner over IPC. So node-pty's
+Windows teardown helper, which node-pty forks with no options, inherits
+those, not the runner's. The recorded runs created their terminals in the
+runner.
+
 The observations committed here came from the probes as they were before this
 isolation, and none was re-run. Those runs inherited the shell's environment,
 except where a section below says otherwise. `HOME`, `USERPROFILE`, `APPDATA`

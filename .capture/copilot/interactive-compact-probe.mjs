@@ -11,6 +11,10 @@
 // the context token, and prints the session-event types, so a block shows as a
 // missing compaction and a delivered context as a quoted token. sessionStart
 // and an undocumented postCompact name are teed too, in a separate hook file.
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { spawnHostedPty } from "../../scripts/pty-host.mjs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,7 +29,6 @@ const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
 const REPO = resolve(import.meta.dirname, "../..");
 const requireFromCli = createRequire(resolve(REPO, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 const BIN = resolveCopilotBinary();
 const TEE = resolve(import.meta.dirname, "tee.mjs");
@@ -132,7 +135,7 @@ function eventTypes() {
   return counts;
 }
 
-const child = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
+const child = spawnHostedPty(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
   rows: 40,
