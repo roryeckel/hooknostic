@@ -41,11 +41,16 @@ export const CODEX_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
   "agent.start": "SubagentStart",
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop",
-  // Neither event exists on Codex; capability analysis rejects a hook on them
-  // first (HN202). Mapped explicitly rather than omitted so the Record stays
-  // total and a future SDK event cannot be forgotten here silently.
+  // Before the sampling and auto-compaction requests observed from 0.171.0
+  // (CODEX_MODEL_REQUEST_RANGE; memory consolidation runs no project hooks); a
+  // target reaching back before that is rejected by capability analysis first
+  // (HN202). The entry carries only type, command and timeout: 0.173.0 refuses
+  // an onFailure: block handler on this event at load (.capture/codex-model-request).
+  "model.request.before": "PreModelRequest",
+  // No such event on Codex; capability analysis rejects a hook on it first
+  // (HN202). Mapped explicitly rather than omitted so the Record stays total
+  // and a future SDK event cannot be forgotten here silently.
   "tool.error": undefined,
-  "model.request.before": undefined,
 };
 
 /**
@@ -57,6 +62,9 @@ export const CODEX_NATIVE_EVENT: Record<HookEventName, string | undefined> = {
  * together). Live-probed on 0.173.0 and 0.175.0 (.capture/hook-on-failure):
  * PreToolUse blocks the call, UserPromptSubmit the prompt, and
  * PermissionRequest rejects (observed on 0.175.0; 0.173.0's own tests list it).
+ * PreCompact, on an auto-compaction, skips the compaction and interrupts the
+ * turn for a hook that exits 1 or times out, as `continue: false` does
+ * (.capture/codex-model-request, observed on both builds).
  *
  * Never elsewhere, and three of these are hazards rather than gaps:
  * - SessionEnd: codex-cli refuses `block` there and drops the handler with a
@@ -73,6 +81,7 @@ export const CODEX_ON_FAILURE_BLOCK_EVENTS: ReadonlySet<string> = new Set([
   "PreToolUse",
   "UserPromptSubmit",
   "PermissionRequest",
+  "PreCompact",
 ]);
 
 const RUNTIME_PATH = ".codex/hooknostic/hooknostic.mjs";

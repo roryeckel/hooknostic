@@ -186,9 +186,84 @@ describe("applyCodex", () => {
     });
   });
 
-  it("emits no systemMessage on the stop family, which discards it", async () => {
+  it("encodes a turn-stop notice as systemMessage beside a stop prevention, and none for a subagent stop", async () => {
+    // Stop's systemMessage renders in the TUI from 0.171.0; SubagentStop's
+    // renders nowhere (.capture/codex-stop-notice).
+    const turn = await applyCodex(
+      result({
+        event: "turn.stop",
+        effects: [
+          { hookId: "n", effect: { kind: "notify", message: "checks passed" } },
+          { hookId: "p", effect: { kind: "preventStop", reason: "run the tests" } },
+        ],
+        terminatedBy: "p",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(turn).toEqual({
+      exitCode: 0,
+      body: { systemMessage: "checks passed", decision: "block", reason: "run the tests" },
+    });
+    const agent = await applyCodex(
+      result({ event: "agent.stop", effects: [{ hookId: "n", effect: { kind: "notify", message: "checks passed" } }] }),
+      {},
+      INVOCATION,
+    );
+    expect(agent).toEqual({ exitCode: 0 });
+  });
+
+  it("encodes a compaction block as continue:false with its stop reason", async () => {
+    // The pre-compact wire has no decision field (.capture/codex-model-request).
     const native = await applyCodex(
-      result({ event: "turn.stop", effects: [{ hookId: "a", effect: { kind: "notify", message: "x" } }] }),
+      result({
+        event: "context.compact.before",
+        effects: [{ hookId: "keep", effect: { kind: "block", reason: "keep the full history" } }],
+        terminatedBy: "keep",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native).toEqual({ exitCode: 0, body: { continue: false, stopReason: "keep the full history" } });
+  });
+
+  it("sends a compaction block's reason and a Stop notice well formed", async () => {
+    // Codex refuses a whole reply holding an unpaired surrogate
+    // (.capture/codex-reply-acceptance), so half a pair becomes U+FFFD.
+    const half = "\ud83d";
+    const compact = await applyCodex(
+      result({
+        event: "context.compact.before",
+        effects: [{ hookId: "keep", effect: { kind: "block", reason: `keep${half}` } }],
+        terminatedBy: "keep",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(compact).toEqual({ exitCode: 0, body: { continue: false, stopReason: "keep�" } });
+    const stop = await applyCodex(
+      result({ event: "turn.stop", effects: [{ hookId: "n", effect: { kind: "notify", message: `done${half}` } }] }),
+      {},
+      INVOCATION,
+    );
+    expect(stop).toEqual({ exitCode: 0, body: { systemMessage: "done�" } });
+  });
+
+  it("writes nothing for model.request.before, whose output Codex treats as diagnostic", async () => {
+    const native = await applyCodex(
+      result({
+        event: "model.request.before",
+        effects: [{ hookId: "ctx", effect: { kind: "addContext", context: "never delivered" } }],
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(native).toEqual({ exitCode: 0 });
+  });
+
+  it("emits no systemMessage on SubagentStop, which renders it nowhere", async () => {
+    const native = await applyCodex(
+      result({ event: "agent.stop", effects: [{ hookId: "a", effect: { kind: "notify", message: "x" } }] }),
       {},
       INVOCATION,
     );

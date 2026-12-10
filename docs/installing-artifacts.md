@@ -472,7 +472,7 @@ whose test `failure_policy_is_preserved_in_discovery_and_trust_hashes` hashes
 bundled runtime keeps the trust, and a rebuild that changes an entry loses it.
 
 **`runtime.onHookError: "block"` changes entries on Codex 0.173.0 and later.**
-Under it the PreToolUse, UserPromptSubmit and PermissionRequest entries carry
+Under it the PreToolUse, UserPromptSubmit, PermissionRequest and PreCompact entries carry
 `onFailure: "block"`, so they change, and need trust again, in two cases:
 
 - you switch `onHookError` to or from `"block"`;

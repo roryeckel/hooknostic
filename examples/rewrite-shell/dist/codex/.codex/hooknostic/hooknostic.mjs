@@ -8265,6 +8265,7 @@ var NATIVE_EVENT = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
   "prompt.before": "UserPromptSubmit",
+  "model.request.before": "PreModelRequest",
   "tool.before": "PreToolUse",
   "tool.after": "PostToolUse",
   "permission.request": "PermissionRequest",
@@ -8280,6 +8281,7 @@ function nonEmptyReason(reason, fallback) {
   return reason !== void 0 && !new RegExp("^\\p{White_Space}*$", "u").test(reason) ? wellFormed(reason) : fallback;
 }
 function applyCodex(result, _nativeEvent, _invocation) {
+  if (result.event === "model.request.before") return Promise.resolve({ exitCode: 0 });
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
   const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
   const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
@@ -8294,7 +8296,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
     hookSpecificOutput["additionalContext"] = wellFormed(context.join("\n"));
     hasHookSpecific = true;
   }
-  if (result.event === "session.start") {
+  if (result.event === "session.start" || result.event === "turn.stop") {
     const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
     if (notices.length > 0) body["systemMessage"] = wellFormed(notices.join("\n"));
   }
@@ -8317,6 +8319,9 @@ function applyCodex(result, _nativeEvent, _invocation) {
       } else if (result.event === "permission.request") {
         hookSpecificOutput["decision"] = { behavior: "deny", message: wellFormed(terminal.reason) };
         hasHookSpecific = true;
+      } else if (result.event === "context.compact.before") {
+        body["continue"] = false;
+        body["stopReason"] = wellFormed(terminal.reason);
       } else {
         body["decision"] = "block";
         body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
@@ -8485,6 +8490,19 @@ function decodeCodex(nativeEvent, invocation) {
         event: "turn.stop",
         ...typeof payload.last_assistant_message === "string" ? { lastMessage: payload.last_assistant_message } : {}
       };
+    // Before each observed sampling or auto-compaction request attempt
+    // (`kind`; memory-consolidation requests run no project or plugin hooks);
+    // the payload's request_id, attempt_number and model stay in raw
+    // (fixtures/codex/0.171).
+    case "PreModelRequest":
+      return { ...base, event: "model.request.before" };
+    // The outcome of a request attempt (status, error, token_usage,
+    // response_id). No portable event names a model response, so it is
+    // declined rather than mapped onto one it would only approximate.
+    case "PostModelRequest":
+      throw new CodexDecodeError(
+        "PostModelRequest is declined: it reports a model request's outcome, and no portable event names a model response"
+      );
     default:
       throw new CodexDecodeError(`unmapped native event "${nativeName}"`);
   }
@@ -8568,7 +8586,7 @@ async function runCodexCommandShim(source, options) {
 // hooknostic-shim-entry.ts
 await runCodexCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "codex",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "unsupported", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "unsupported", "tool.after.blockContinuation": "exact", "tool.after.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "unsupported", "agent.stop.notify": "unsupported" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "model.request.before.context.add": "unsupported", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "unsupported", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "unsupported", "tool.after.blockContinuation": "exact", "tool.after.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "approximate", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "unsupported", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
 });

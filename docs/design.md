@@ -951,8 +951,8 @@ start, crashes, passes its native deadline, or prints an invalid reply. The Clau
 and Codex generators then emit `onFailure: "block"`, only on the native events whose
 `<event>.block` capability the target rates:
 
-- PreToolUse, UserPromptSubmit and PermissionRequest;
-- PreCompact as well on Claude Code.
+- PreToolUse, UserPromptSubmit, PermissionRequest and PreCompact, on both (Codex
+  PreCompact observed on 0.173.0 and 0.175.0, ADR-0039's 2026-12-10 amendment).
 
 A failed process then blocks what a failing handler blocks. So does a reply the
 harness rejects, which is why every reply an adapter can send must be one its

@@ -49,6 +49,7 @@ import {
   SCENARIO_ASSERTIONS,
   SCENARIO_LANES,
   SCENARIO_SUITE,
+  SCENARIO_SUITE_TESTS,
 } from "./capability-evidence-drives.mjs";
 import { harnessLanes } from "./harness-lanes.mjs";
 import { isMainModule } from "./is-main-module.mjs";
@@ -70,7 +71,8 @@ export const DOCUMENTING = new Set(["doc-derived", "router-log"]);
 export const CAVEATS = [
   "Drive classifications are declared, not checked. scripts/capability-evidence-drives.mjs is a hand-kept reading " +
     "of each drive, and deleting an assertion from a drive leaves it unchanged. Skip predicates are re-evaluated " +
-    "from the suite's source against each profile, where playback resolves them at the reference build.",
+    "from the suite's source against the reference build's profile, where playback resolves them. A test outside " +
+    "the scenario drives counts only where its declared builds include a build playback runs.",
   "A lead is a captured or live-probe record whose text, or whose artifact for that harness, names the cell id. " +
     "Naming is not establishing: an artifact may list the cell under what it did not establish. Read the passage; " +
     "if it shows the behaviour, cite the record by id.",
@@ -132,9 +134,12 @@ export function scenarioStatus({ scenario, family, profile, id, inputs }) {
   if (declared !== undefined) return { ...source, status: "inconclusive", reason: declared };
   const skip = inputs.driveSkips.get(scenario.id);
   if (skip === undefined) return { ...source, status: "no-drive", reason: `no scenarioDrive("${scenario.id}")` };
+  // The suite's cellLevel() resolves at the reference build whatever build the
+  // lane runs, so its skip predicates read that build's profile, not this one.
+  const reference = family.profiles?.find((candidate) => covers(candidate.range, family.referenceVersion)) ?? profile;
   let skipped;
   try {
-    skipped = skip.evaluate({ id: family.adapterId }, (cell) => profile.matrix[cell]?.level);
+    skipped = skip.evaluate({ id: family.adapterId }, (cell) => reference.matrix[cell]?.level);
   } catch (error) {
     return { ...source, status: "unparsed", reason: `skip predicate not evaluable: ${String(error)}` };
   }
@@ -160,11 +165,18 @@ export function suiteTestStatus({ test, family, profile, id, inputs }) {
       reason: `no test titled ${JSON.stringify(test.test)} in ${test.suite}`,
     };
   }
-  if (!family.playbackVersions.some((version) => covers(profile.range, version))) {
+  // A test that runs only on some builds (`versions`) counts for a profile only
+  // through a build playback runs that is inside both.
+  const runs = family.playbackVersions.filter(
+    (version) => covers(profile.range, version) && (test.versions === undefined || covers(test.versions, version)),
+  );
+  if (runs.length === 0) {
     return {
       ...source,
       status: "not-this-profile",
-      reason: `playback runs ${family.playbackVersions.join(", ")}, outside ${profile.range}`,
+      reason:
+        `playback runs ${family.playbackVersions.join(", ")}, none inside ${profile.range}` +
+        (test.versions === undefined ? "" : ` and ${test.versions}`),
     };
   }
   const assertion = [...test.asserts, ...(test.fields ?? []).map((cell) => ({ cell, kind: "effect" }))].find(
@@ -753,7 +765,10 @@ export async function loadInputs(root = ROOT) {
     scenarios: SCENARIOS,
     scenarioLanes: SCENARIO_LANES,
     scenarioAssertions: SCENARIO_ASSERTIONS,
-    suiteTests: OPENCODE_V2_ASSERTIONS.map((test) => ({ ...test, lane: "opencode-v2", suite: OPENCODE_V2_SUITE })),
+    suiteTests: [
+      ...OPENCODE_V2_ASSERTIONS.map((test) => ({ ...test, lane: "opencode-v2", suite: OPENCODE_V2_SUITE })),
+      ...SCENARIO_SUITE_TESTS.map((test) => ({ ...test, suite: SCENARIO_SUITE })),
+    ],
     suiteSources,
     driveSkips: await driveSkips(suiteSources[SCENARIO_SUITE]),
     events: HOOK_EVENT_NAMES,
