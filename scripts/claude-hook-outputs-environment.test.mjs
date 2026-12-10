@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { cleanEnv, scratchFolder, withValues } from "../.capture/claude-hook-outputs/environment.mjs";
+import { cleanEnv, runnerArgs, withValues } from "../.capture/claude-hook-outputs/environment.mjs";
 
 const inherited = {
   Path: "C:\\bin",
@@ -79,16 +79,41 @@ describe("claude-hook-outputs withValues", () => {
   });
 });
 
-describe("claude-hook-outputs scratchFolder", () => {
-  it("takes --scratch first, as an absolute path, then HKN_PROBE_SCRATCH, then the temp folder", () => {
-    const env = { HKN_PROBE_SCRATCH: "from-env" };
-    expect(scratchFolder(["a-variant", "--scratch", "runs"], env)).toBe(resolve("runs"));
-    expect(scratchFolder(["a-variant"], env)).toBe(resolve("from-env"));
-    expect(scratchFolder([], {})).toBe(resolve(tmpdir()));
+describe("claude-hook-outputs runnerArgs", () => {
+  // The case names of precompact.mjs, the runner the review reproduced with.
+  const names = ["stdout-text", "json-context", "stdout-long"];
+
+  it("does not read the --scratch folder as a case name", () => {
+    // Review finding: `precompact.mjs --scratch stdout-text` ran only
+    // stdout-text, its scratch folder's name, instead of the whole matrix.
+    expect(runnerArgs(names, ["--scratch", "stdout-text"], {})).toEqual({
+      cases: names,
+      scratch: resolve("stdout-text"),
+    });
+    expect(runnerArgs(names, ["--scratch", "stdout-text", "json-context"], {})).toEqual({
+      cases: ["json-context"],
+      scratch: resolve("stdout-text"),
+    });
+    expect(runnerArgs(names, ["--scratch=stdout-text"], {}).cases).toEqual(names);
   });
 
-  it("refuses --scratch without a folder", () => {
-    expect(() => scratchFolder(["--scratch"], {})).toThrow("--scratch needs a folder");
-    expect(() => scratchFolder(["--scratch", "--other"], {})).toThrow("--scratch needs a folder");
+  it("takes --scratch first, as an absolute path, then HKN_PROBE_SCRATCH, then the temp folder", () => {
+    const env = { HKN_PROBE_SCRATCH: "from-env" };
+    expect(runnerArgs(names, ["json-context", "--scratch", "runs"], env)).toEqual({
+      cases: ["json-context"],
+      scratch: resolve("runs"),
+    });
+    expect(runnerArgs(names, ["json-context"], env).scratch).toBe(resolve("from-env"));
+    expect(runnerArgs(names, [], {})).toEqual({ cases: names, scratch: resolve(tmpdir()) });
+  });
+
+  it("refuses --scratch without one folder, an unknown option, and an unknown case", () => {
+    expect(() => runnerArgs(names, ["--scratch"], {})).toThrow("--scratch needs a folder");
+    expect(() => runnerArgs(names, ["--scratch", "--other"], {})).toThrow("--scratch needs a folder");
+    expect(() => runnerArgs(names, ["--scratch="], {})).toThrow("--scratch needs a folder");
+    expect(() => runnerArgs(names, ["--scratch", "a", "--scratch", "b"], {})).toThrow("--scratch given twice");
+    expect(() => runnerArgs(names, ["--fast"], {})).toThrow("unknown option --fast");
+    // A misspelt case used to be dropped in silence, so the run did something else.
+    expect(() => runnerArgs(names, ["stdout-txt"], {})).toThrow("unknown case stdout-txt");
   });
 });

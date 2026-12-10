@@ -30,6 +30,7 @@ import {
   REPO,
   requestsCarrying,
   runProcess,
+  runnerArgs,
   scratchRoot,
   startModelPlayback,
   toolResults,
@@ -92,15 +93,14 @@ const CASES = {
 function reasonOf(nonce) {
   return nonce.replace("HKN-REPLACED-", "HKN-REASON-");
 }
-const selected = process.argv.slice(2).filter((arg) => arg in CASES);
-const cases = selected.length > 0 ? selected : Object.keys(CASES);
+const { cases, scratch } = runnerArgs(Object.keys(CASES));
 
 for (const name of cases) {
   const spec = CASES[name];
   const tool = TOOLS[spec.tool];
   const nonce = `HKN-REPLACED-${randomBytes(4).toString("hex")}`;
   const answer = spec.answer === undefined ? null : { $onlyTool: tool.name, ...spec.answer(nonce) };
-  const r = prepareRun(scratchRoot(), `tool-output-${name}`, { PostToolUse: [{ label: "PostToolUse" }] }, { PostToolUse: answer });
+  const r = prepareRun(scratchRoot(scratch), `tool-output-${name}`, { PostToolUse: [{ label: "PostToolUse" }] }, { PostToolUse: answer });
   writeFileSync(join(r.project, "seed.txt"), "hkn-original-file\n", "utf8");
   const mcpConfig = join(r.dir, "mcp.json");
   writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { hooknostic_fixture: { type: "stdio", command: "node", args: [SERVER] } } }));

@@ -14,9 +14,9 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { cleanEnv, scratchFolder, withValues } from "./environment.mjs";
+import { cleanEnv, runnerArgs, withValues } from "./environment.mjs";
 
-export { cleanEnv, withValues };
+export { cleanEnv, runnerArgs, withValues };
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
@@ -203,9 +203,8 @@ export function outDir(...parts) {
   return path;
 }
 
-/** Where runs go: `--scratch <dir>`, else HKN_PROBE_SCRATCH, else the OS temp folder (scratchFolder). */
-export function scratchRoot() {
-  const root = scratchFolder();
+/** The folder runs go in, `runnerArgs(...).scratch`, created if missing. */
+export function scratchRoot(root) {
   mkdirSync(root, { recursive: true });
   return root;
 }

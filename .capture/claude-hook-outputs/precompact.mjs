@@ -24,6 +24,7 @@ import {
   readLabel,
   redact,
   runProcess,
+  runnerArgs,
   scratchRoot,
   startModelPlayback,
   writeJson,
@@ -64,8 +65,7 @@ const VARIANTS = {
   // Both together.
   "custom-and-stdout": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }), custom: (n) => `HKN-CUSTOM-${n}` },
 };
-const selected = process.argv.slice(2).filter((arg) => arg in VARIANTS);
-const variants = selected.length > 0 ? selected : Object.keys(VARIANTS);
+const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 
 /** Where in each request the needle appears: system, a message role, or elsewhere. */
 function where(requests, needle) {
@@ -105,7 +105,7 @@ for (const variant of variants) {
   const spec = VARIANTS[variant];
   const nonce = randomBytes(4).toString("hex");
   const answer = await spec.answer(nonce);
-  const r = prepareRun(scratchRoot(), `precompact-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
+  const r = prepareRun(scratchRoot(scratch), `precompact-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
   // 2.1.238 refuses to compact a session this short ("Not enough messages to
   // compact.") after two exchanges, so every variant sends four first.
   const first = await run(r, ["Reply with the single word ready."]);

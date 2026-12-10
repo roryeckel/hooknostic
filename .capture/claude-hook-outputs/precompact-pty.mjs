@@ -15,7 +15,7 @@ import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-import { claudeBinary, claudeVersion, outDir, prepareRun, probeEnv, readLabel, redact, REPO, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
+import { claudeBinary, claudeVersion, outDir, prepareRun, probeEnv, readLabel, redact, REPO, runnerArgs, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
 
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 const pty = requireCli("node-pty");
@@ -43,8 +43,7 @@ const VARIANTS = {
   "custom-only": { answer: () => null, custom: (n) => `HKN-CUSTOM-${n}` },
   "custom-and-stdout": { answer: (n) => ({ $stdout: `HKN-PRECOMPACT-${n}` }), custom: (n) => `HKN-CUSTOM-${n}` },
 };
-const selected = process.argv.slice(2).filter((arg) => arg in VARIANTS);
-const variants = selected.length > 0 ? selected : Object.keys(VARIANTS);
+const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 
 const flat = (text) => text.replace(/\s+/g, "");
 
@@ -126,7 +125,7 @@ for (const variant of variants) {
   const spec = VARIANTS[variant];
   const nonce = randomBytes(4).toString("hex");
   const answer = await spec.answer(nonce);
-  const r = prepareRun(scratchRoot(), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
+  const r = prepareRun(scratchRoot(scratch), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const screen = createScreen();
   const argv = ["--model", "hooknostic-playback"];

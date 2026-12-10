@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { claudeBinary, claudeVersion, cleanEnv, outDir, prepareRun, probeEnv, REPO, runProcess, scratchRoot, startModelPlayback, withValues, writeJson } from "./common.mjs";
+import { claudeBinary, claudeVersion, cleanEnv, outDir, prepareRun, probeEnv, REPO, runnerArgs, runProcess, scratchRoot, startModelPlayback, withValues, writeJson } from "./common.mjs";
 import { createScreen, SETTLE_MS, sleep, spawnTui, until, walk } from "./pty.mjs";
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
@@ -42,8 +42,7 @@ const VARIANTS = {
   // A settings-file hook, whose own timeout the reference says raises the budget.
   "project-exit-3000": { delivery: "project", surface: "exit", sleepMs: 3_000 },
 };
-const selected = process.argv.slice(2).filter((arg) => arg in VARIANTS);
-const variants = selected.length > 0 ? selected : Object.keys(VARIANTS);
+const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 
 const HOOKS = `import { appendFileSync } from "node:fs";
 import { definePlugin, hook } from "@hooknostic/sdk";
@@ -177,7 +176,7 @@ for (const variant of variants) {
   let generated;
   let baseline;
   for (let attempt = 0; attempt < (spec.repeat ?? 1); attempt += 1) {
-    const r = prepareRun(scratchRoot(), `session-end-${variant}`, {});
+    const r = prepareRun(scratchRoot(scratch), `session-end-${variant}`, {});
     let runtime;
     const argv = [];
     if (spec.delivery === "package") {

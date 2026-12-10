@@ -31,7 +31,11 @@ settings. Each tee takes its record folder as an argument, so no tee reads
 `--scratch <dir>` names the folder the runs go in (default:
 `HKN_PROBE_SCRATCH`, else the OS temp folder), resolved to an absolute path.
 Each case or variant gets its own new subdirectory there, holding its
-project, config dir and tee records. `HKN_PROBE_OUT` is where a probe writes its
+project, config dir and tee records. The runners read their command lines
+with `runnerArgs` (`environment.mjs`): `--scratch` and its folder are taken
+first, so a folder named like a case does not select it, and any other
+argument must name a case; an unknown option or case stops the run. With no
+case named, every case runs. `HKN_PROBE_OUT` is where a probe writes its
 summaries, which `promote.mjs` reads.
 
 ```powershell

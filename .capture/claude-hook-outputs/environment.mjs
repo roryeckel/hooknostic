@@ -42,18 +42,48 @@ export function withValues(base, values, { platform = process.platform } = {}) {
 }
 
 /**
- * The folder each run's project, config dir and tee records go in: `--scratch
- * <dir>` (.capture/README.md), else HKN_PROBE_SCRATCH, else the OS temp
- * folder. Absolute, resolved against this process's working folder, since the
- * harness and the tee run elsewhere and read it there.
+ * A runner's command line: `[--scratch <dir>] [case...]`, in any order.
  *
+ * `--scratch` (or `--scratch=<dir>`) is consumed with its operand before any
+ * argument is read as a case, so a scratch folder named like a case does not
+ * select it. `scratch` is the folder each run's project, config dir and tee
+ * records go in (.capture/README.md): the option, else HKN_PROBE_SCRATCH, else
+ * the OS temp folder, resolved against this process's working folder, since
+ * the harness and the tee run elsewhere and read it there. `cases` are the
+ * named ones, or every one in `names` when none is named. Any other option and
+ * any name not in `names` is refused rather than dropped, so a run never does
+ * something other than what was asked.
+ *
+ * @param {readonly string[]} names the runner's cases, in run order
  * @param {readonly string[]} [argv]
  * @param {Record<string, string | undefined>} [env]
+ * @returns {{ cases: string[], scratch: string }}
  */
-export function scratchFolder(argv = process.argv.slice(2), env = process.env) {
-  const at = argv.indexOf("--scratch");
-  if (at !== -1 && (argv[at + 1] === undefined || argv[at + 1].startsWith("--"))) {
-    throw new Error("--scratch needs a folder");
+export function runnerArgs(names, argv = process.argv.slice(2), env = process.env) {
+  const cases = [];
+  let scratch;
+  const setScratch = (value) => {
+    if (value === undefined || value === "" || value.startsWith("--")) throw new Error("--scratch needs a folder");
+    if (scratch !== undefined) throw new Error("--scratch given twice");
+    scratch = value;
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--scratch") {
+      setScratch(argv[index + 1]);
+      index += 1;
+    } else if (arg.startsWith("--scratch=")) {
+      setScratch(arg.slice("--scratch=".length));
+    } else if (arg.startsWith("-")) {
+      throw new Error(`unknown option ${arg}; usage: [--scratch <dir>] [case...]`);
+    } else if (!names.includes(arg)) {
+      throw new Error(`unknown case ${arg}; the cases are ${names.join(", ")}`);
+    } else {
+      cases.push(arg);
+    }
   }
-  return resolve(at === -1 ? (env["HKN_PROBE_SCRATCH"] ?? tmpdir()) : argv[at + 1]);
+  return {
+    cases: cases.length > 0 ? cases : [...names],
+    scratch: resolve(scratch ?? env["HKN_PROBE_SCRATCH"] ?? tmpdir()),
+  };
 }
