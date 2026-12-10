@@ -81,6 +81,23 @@ export function withoutCredentials() {
   return env;
 }
 
+/**
+ * A drive session's environment: no credentials, and no inherited
+ * HKN_CAPTURE_DIR. The driver owns its run, and the Claude, Codex and OpenCode
+ * tees record beside themselves in the scratch folder, where it reads them; an
+ * inherited value would move their records (.capture/README.md). Clearing
+ * rather than setting it leaves a default session's environment as it was.
+ */
+export function driveEnvironment() {
+  const env = withoutCredentials();
+  // Every spelling on Windows, whose names are case-insensitive: a child would
+  // read `hkn_capture_dir` as HKN_CAPTURE_DIR.
+  for (const name of Object.keys(env)) {
+    if ((process.platform === "win32" ? name.toUpperCase() : name) === "HKN_CAPTURE_DIR") delete env[name];
+  }
+  return env;
+}
+
 function tomlLiteral(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
@@ -163,8 +180,9 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // OpenCode auto-loads plugins from .opencode/plugins/ only — the template
     // root copy is documentation; the loadable copy goes where the harness
     // looks (smoke-proven layout from the step-6 template README). The plugin
-    // tees relative to its own directory (HKN_CAPTURE_DIR unset), so point the
-    // comparator at the load location's captured/ dir.
+    // tees relative to its own directory (driveEnvironment clears
+    // HKN_CAPTURE_DIR), so point the comparator at the load location's
+    // captured/ dir.
     mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
     cpSync(join(scratch, "hooknostic-capture.js"), join(scratch, ".opencode", "plugins", "hooknostic-capture.js"));
   }
@@ -291,7 +309,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...withoutCredentials(),
+        ...driveEnvironment(),
         // Claude always needs a nonempty proxy-facing key (playback parity:
         // harness-playback.test.ts:84). This is only the disposable local
         // LiteLLM credential, never the upstream API key.
@@ -390,7 +408,7 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT) {
       input: prompt,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...withoutCredentials(),
+        ...driveEnvironment(),
         ...(model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {}),
       },
     },
@@ -408,7 +426,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...withoutCredentials(),
+        ...driveEnvironment(),
         PWD: scratch,
         XDG_CONFIG_HOME: openCodePlaybackConfigHome(scratch),
       },
@@ -425,7 +443,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
     env: {
-      ...withoutCredentials(),
+      ...driveEnvironment(),
       COPILOT_HOME: join(scratch, ".copilot-home"),
       // BYOK: no GitHub login; chat completions against the loopback or proxy.
       COPILOT_PROVIDER_BASE_URL: `${model.baseUrl.replace(/\/$/, "")}/v1`,
@@ -501,7 +519,9 @@ async function main() {
       console.error("v2 paid drift capture is not established; use the offline playback transport");
       process.exit(5);
     }
-    const scratch = opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-"));
+    // Absolute, as prepareScratch makes it for the other lanes: the v2 drive
+    // runs in the checkout, where a relative path would name another folder.
+    const scratch = resolve(opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")));
     mkdirSync(scratch, { recursive: true });
     const result = await runProcess(
       process.execPath,

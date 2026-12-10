@@ -128,7 +128,8 @@ rules:
   documented shapes that the binaries did not honor; docs are a hypothesis.
 - Keep raw captures under ignored `captured/`; commit the drive scripts,
   redacted fixtures, and a README that records question, method, observation,
-  consequence, and limits.
+  consequence, and limits. Drive scripts follow the shared capture conventions
+  in `.capture/README.md` (`--scratch`, `HKN_CAPTURE_DIR`).
 - Capture both a positive and a negative control for every semantic claim.
   "Gated skill" needs an ungated control; "explicit allow" needs an absent or
   false control; "block" needs an allowed call.

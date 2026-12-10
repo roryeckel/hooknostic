@@ -96,8 +96,10 @@ apply contract, not harness shape.
 
 **The envelope's `directory` is reconstructed in both captured sets above.**
 The tee plugin (`.capture/opencode-capture/hooknostic-capture.js`) fills it from
-`HKN_CAPTURE_CWD` or its own `process.cwd()`, not from the harness, while the
-adapter shim uses the plugin context's `directory`. For every session promoted
+its own `process.cwd()`, not from the harness, while the adapter shim uses the
+plugin context's `directory`. When both sets were captured, the tee also
+accepted an `HKN_CAPTURE_CWD` override, which has since been retired; the check
+below holds either way. For every session promoted
 here the tee value was checked against the harness's own record, the
 `plugin-load.jsonl` row's `input.directory`, and they were identical, so the
 derived `cwd` is correct. The field is still not a harness-reported value.

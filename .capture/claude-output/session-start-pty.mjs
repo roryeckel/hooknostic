@@ -33,7 +33,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { prepareScratch, withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { driveEnvironment, prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const pty = createRequire(join(REPO, "packages/cli/package.json"))("node-pty");
 
 const OUT = join(REPO, ".capture/claude-output/captured/session-start-pty");
@@ -75,7 +75,7 @@ function claudeBinary() {
 
 function environment(baseUrl, configDir, variant) {
   const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
+  for (const [name, value] of Object.entries(driveEnvironment())) {
     const inherited = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
     if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") env[name] = value;
   }

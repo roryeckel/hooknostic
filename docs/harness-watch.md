@@ -326,6 +326,14 @@ job's steps:
    Every consumer compares
    the verdict only with `clean`. Under `always()` the job uploads `drift-verdict-<harness>.json`,
    the complete driver report, and the raw captures.
+
+   Sessions run in the `--scratch` folder, except OpenCode v2's, which runs in
+   `<scratch>/project`. Every lane's records go to `<scratch>/captured`,
+   except OpenCode v1's, which go to `<scratch>/.opencode/plugins/captured`.
+   For the tees that record beside themselves, the driver clears any inherited
+   `HKN_CAPTURE_DIR`; the Pi and OpenCode v2 drives set it to
+   `<scratch>/captured`. The driver resolves a relative `--scratch` against its
+   own working folder (`.capture/README.md`).
 4. The driver reuses `startModelPlayback` from
    `packages/cli/test/harness-playback.ts` outside vitest via module-loader
    hooks (`scripts/ts-resolve-hook.mjs` + `scripts/vitest-stub.mjs`), copies
