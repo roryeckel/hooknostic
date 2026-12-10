@@ -11,6 +11,7 @@ import { opencodeAdapter, opencodeHarness, opencodeV2Harness } from "@hooknostic
 import { type HarnessAdapter, HOOKNOSTIC_VERSION, runProject } from "@hooknostic/core";
 import { makeFakeAdapter } from "@hooknostic/testkit";
 
+import { sandboxHarnesses } from "../test/hermetic-harnesses.js";
 import { doctorVersionLine, resolveOnPath, runDoctor } from "./doctor.js";
 import { defaultAdapterRegistry } from "./registry.js";
 
@@ -175,6 +176,9 @@ describe("doctor version comparison", () => {
   it.each(["toString", "__proto__"])(
     "reports adapter %s, inherited from Object.prototype, as unregistered (#195)",
     async (adapter) => {
+      // The real registry, whose detect no target here selects: should doctor
+      // probe one anyway, a stand-in runs and fails the test.
+      await sandboxHarnesses();
       const root = await mkdtemp(join(tmpdir(), "hooknostic-doctor-inherited-"));
       try {
         const configPath = join(root, "hooknostic.config.ts");
@@ -497,7 +501,9 @@ describe("doctor versions", () => {
   ])("does not report an SDK that only NODE_PATH reaches when the project %s", async (_, emptyFolder) => {
     // The build's esbuild never searches NODE_PATH, which pnpm's bin shims
     // set, so such an SDK is not the project's. Spawned, so the child's
-    // NODE_PATH is the test's alone.
+    // NODE_PATH is the test's alone. The CLI's doctor probes with the real
+    // registry: the child inherits a lookup that finds only stand-ins.
+    await sandboxHarnesses();
     const global = await realpath(await mkdtemp(join(tmpdir(), "hooknostic-doctor-node-path-")));
     const { root, configPath } = await projectWith(undefined);
     try {
