@@ -638,6 +638,22 @@ export const RUNNER_SETTINGS = Object.freeze([
  * @param {Record<string, string | undefined>} env
  * @param {{ set?: Record<string, string>, pass?: string[], platform?: string }} [options]
  */
+/**
+ * The value of `name` in `env` as a child on `platform` reads it: any spelling
+ * on Windows, the exact name elsewhere (a POSIX child never reads another
+ * spelling). Undefined when there is none.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {string} name
+ * @param {string} [platform]
+ */
+export function readSetting(env, name, platform = process.platform) {
+  const spelled = Object.keys(env).find((key) =>
+    platform === "win32" ? key.toUpperCase() === name.toUpperCase() : key === name,
+  );
+  return spelled === undefined ? undefined : env[spelled];
+}
+
 export function runnerEnvironment(env = process.env, { set = {}, pass = [], platform = process.platform } = {}) {
   const read = (name) => {
     const spelled = Object.keys(env).find((key) =>

@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { runnerEnvironment } from "./isolated-launch.mjs";
+import { readSetting, runnerEnvironment } from "./isolated-launch.mjs";
 
 const SYNTHETIC_CAPTURE_FILES = {
   // The OpenCode tee records its own module initialization as a diagnostic.
@@ -160,16 +160,17 @@ export async function runV2Drive(drive, start) {
  * @param {Record<string, string | undefined>} env
  * @param {string} [cwd]
  */
-export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
+export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd(), platform = process.platform) {
   const root = resolve(cwd, scratch);
-  const ripgrep = Object.keys(env).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
+  // As the drive would read it: any spelling on Windows, the exact name elsewhere.
+  const ripgrep = readSetting(env, "HKN_RIPGREP_DIR", platform);
   const set = { HKN_CAPTURE_ROOT: root };
-  if (ripgrep !== undefined && env[ripgrep]) set.HKN_RIPGREP_DIR = resolve(cwd, env[ripgrep]);
+  if (ripgrep) set.HKN_RIPGREP_DIR = resolve(cwd, ripgrep);
   return {
     scratch: root,
     args: ["--experimental-strip-types", resolve(repo, ".capture/opencode-v2/drive.mjs"), "observe"],
     cwd: join(root, "driver"),
-    env: runnerEnvironment(env, { set }),
+    env: runnerEnvironment(env, { set, platform }),
   };
 }
 

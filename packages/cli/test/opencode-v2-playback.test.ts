@@ -19,7 +19,7 @@ import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
-import { runnerEnvironment } from "../../../scripts/isolated-launch.mjs";
+import { readSetting, runnerEnvironment } from "../../../scripts/isolated-launch.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -171,9 +171,10 @@ function v2DriveEnv(
 ): NodeJS.ProcessEnv {
   // drive.mjs starts in the suite's folder, not here: a relative ripgrep folder
   // is resolved where this suite runs, as it was read before.
-  const ripgrep = Object.keys(env).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
+  // As the drive would read it: any spelling on Windows, the exact name elsewhere.
+  const ripgrep = readSetting(env, "HKN_RIPGREP_DIR", platform) as string | undefined;
   const set: Record<string, string> = { HKN_PLAYBACK_ARTIFACT_DIR: artifactDir };
-  if (ripgrep !== undefined && env[ripgrep]) set["HKN_RIPGREP_DIR"] = resolve(cwd, env[ripgrep]!);
+  if (ripgrep) set["HKN_RIPGREP_DIR"] = resolve(cwd, ripgrep);
   return runnerEnvironment(env, { set, platform }) as NodeJS.ProcessEnv;
 }
 
@@ -790,6 +791,11 @@ describe("OpenCode v2 playback scratch", () => {
 
   it("names a relative ripgrep folder where the suite runs, since drive.mjs starts elsewhere", () => {
     const here = join(tmpdir(), "hooknostic-v2-suite-cwd");
+    // A spelling only Windows folds: elsewhere it is another variable, which no drive reads.
+    expect(v2DriveEnv({ Hkn_Ripgrep_Dir: "ripgrep" }, "/suite", "linux", here)["HKN_RIPGREP_DIR"]).toBeUndefined();
+    expect(v2DriveEnv({ Hkn_Ripgrep_Dir: "ripgrep" }, "/suite", "win32", here)["HKN_RIPGREP_DIR"]).toBe(
+      join(here, "ripgrep"),
+    );
     expect(v2DriveEnv({ HKN_RIPGREP_DIR: "ripgrep" }, "/suite", "linux", here)["HKN_RIPGREP_DIR"]).toBe(
       join(here, "ripgrep"),
     );

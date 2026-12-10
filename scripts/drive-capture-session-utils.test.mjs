@@ -150,6 +150,18 @@ describe("the drift driver's OpenCode v2 lane", () => {
     expect(existsSync(raw)).toBe(false);
   });
 
+  // The ripgrep folder as the drive reads it: any spelling on Windows, the exact
+  // name elsewhere, where Hkn_Ripgrep_Dir is another variable.
+  it.each([
+    ["win32", "Hkn_Ripgrep_Dir", true],
+    ["linux", "Hkn_Ripgrep_Dir", false],
+    ["darwin", "Hkn_Ripgrep_Dir", false],
+    ["linux", "HKN_RIPGREP_DIR", true],
+  ])("reads the ripgrep folder on %s from %s: %s", (platform, name, read) => {
+    const drive = openCodeV2Drive(repo, "relative-scratch", { [name]: "rg" }, launchedFrom, platform);
+    expect(drive.env.HKN_RIPGREP_DIR).toBe(read ? join(launchedFrom, "rg") : undefined);
+  });
+
   it("starts the drive with only its own record root, whatever spelling an inherited selector has", () => {
     const root = mkdtempSync(join(tmpdir(), "hooknostic-v2-launch-"));
     tempDirs.push(root);
