@@ -9,9 +9,10 @@
 // the generated extension's build run in a new folder of their own under it,
 // and are left there; without it, in temporary folders that are removed. Every
 // child starts in such a folder with isolatedPiEnvironment, no secret
-// (withoutSecrets), and nothing inherited from the PI_*, HKN_*, HOOKNOSTIC_*
-// or GIT_* families; git reads no configuration outside its folder and
-// writes nothing; the bundler loads from the template's folder; the TUI's PTY
+// (withoutSecrets), and nothing inherited from the PI_*, HKN_*, HOOKNOSTIC_*,
+// GIT_* or NODE_* families; the evidence check reads no git configuration of
+// the checkout's (checkoutState) and writes nothing; the bundler loads from
+// the template's folder; the TUI's PTY
 // lives in pty-host.mjs; and the runner refuses a home or state location
 // outside that folder once links are resolved (probe-sessions-runner.mjs,
 // .capture/README.md).
@@ -50,9 +51,8 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const { caseRoot, isolatedPiVersion, removeCaseRoot, scratchPiBinary } = await import("./isolated-pi.mjs");
 const {
   assertInside,
+  checkoutState,
   childEnvironment,
-  gitEnvironment,
-  gitInCheckout,
   loadInFolder,
   parseSessionArguments,
   runnerBaseEnvironment,
@@ -196,16 +196,13 @@ const { buildPlaybackArtifact, runProcess, spawnIntact, startModelPlayback, writ
  */
 function cleanRevision() {
   const { root } = childRoot("git", "hkn-pi-sessions-git-");
-  const env = gitEnvironment(baseEnv, root);
-  assertInside(scratch ?? root, env, [root]);
   try {
-    const git = (args) => gitInCheckout(repo, args, { cwd: root, env });
+    // A scratch repository borrowing the checkout's objects: the checkout's git
+    // configuration is never read (checkoutState).
     const sources = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
-    // Staged, unstaged and untracked changes in one read-only command: status
-    // honours --no-optional-locks, where porcelain diff rewrites the index.
-    const differing = [git(["status", "--porcelain=v1", "--untracked-files=all", "--", ...sources])].filter(Boolean);
+    const { revision, differing } = checkoutState(repo, sources, { root, baseEnv });
     if (differing.length > 0) throw new Error(`Extension sources differ from HEAD:\n${differing.join("\n")}`);
-    return git(["rev-parse", "--short", "HEAD"]);
+    return revision;
   } finally {
     removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 200 });
   }

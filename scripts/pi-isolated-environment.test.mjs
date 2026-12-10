@@ -176,6 +176,21 @@ describe("npm prefix -g", () => {
     });
   });
 
+  it("gives npm, a Node child, no inherited NODE_* name in any Windows spelling", () => {
+    const env = npmPrefixEnvironment(
+      {
+        ...inherited,
+        Node_Options: "--require /inherited/preload.cjs",
+        Node_Path: "/inherited/modules",
+        Node_Extra_Ca_Certs: "/inherited/ca.pem",
+        Node_Repl_External_Module: "/inherited/repl.cjs",
+      },
+      { platform: "win32" },
+    );
+    expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual([]);
+    expect(env.npm_config_prefix).toBe("/real/npm-prefix");
+  });
+
   it("runs npm with that environment", () => {
     const calls = [];
     const prefix = globalNpmPrefix((command, options) => {

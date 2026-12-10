@@ -3,7 +3,7 @@
 // its arguments, the environment each child gets, where that environment may
 // point, and how a committed record is written (.capture/README.md).
 import { execFileSync, fork } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,10 +13,31 @@ import { isolatedPiEnvironment, scratchOption, within } from "./isolated-pi.mjs"
 /**
  * Inherited families no child of the runner keeps, in any spelling a Windows
  * child reads: the capture and playback variables its own tee and hooks read
- * (the runner sets the ones it means), and git's, which can redirect the
- * repository or its configuration. PI_* goes in isolatedPiEnvironment.
+ * (the runner sets the ones it means); git's, which can redirect the
+ * repository or its configuration; and Node's, which can load code into every
+ * Node child (NODE_OPTIONS --require/--import, NODE_PATH, NODE_REPL_EXTERNAL_
+ * MODULE), change what it trusts (NODE_EXTRA_CA_CERTS) or write outside scratch
+ * (NODE_COMPILE_CACHE, NODE_V8_COVERAGE). No child needs one: pi runs offline
+ * against loopback HTTP, and git and esbuild are not Node. PI_* goes in
+ * isolatedPiEnvironment.
  */
-const RUNNER_FAMILIES = [/^HKN_/, /^HOOKNOSTIC_/, /^GIT_/];
+const RUNNER_FAMILIES = [/^HKN_/, /^HOOKNOSTIC_/, /^GIT_/, /^NODE_/];
+
+/**
+ * What every session sets besides isolatedPiEnvironment's home: AppData in the
+ * case folder (on Windows, google-auth-library looks for application default
+ * credentials under %APPDATA%\gcloud, which the scratch home does not move),
+ * and no instance-metadata lookups (AWS SDK v3's IMDS provider and
+ * gcp-metadata), which no home can hide.
+ */
+function sessionDefaults(root) {
+  return {
+    APPDATA: resolve(root, "AppData", "Roaming"),
+    LOCALAPPDATA: resolve(root, "AppData", "Local"),
+    AWS_EC2_METADATA_DISABLED: "true",
+    METADATA_SERVER_DETECTION: "none",
+  };
+}
 
 /**
  * The runner's arguments. `--scratch <dir>` and `--runs <n>` are taken out,
@@ -60,7 +81,10 @@ export function parseSessionArguments(argv, sessions) {
  * offline switches.
  */
 export function sessionEnvironment(baseEnv, root, set, { platform = process.platform } = {}) {
-  return isolatedPiEnvironment(runnerBaseEnvironment(baseEnv, { platform }), root, { set, platform });
+  return isolatedPiEnvironment(runnerBaseEnvironment(baseEnv, { platform }), root, {
+    set: { ...sessionDefaults(root), ...set },
+    platform,
+  });
 }
 
 /**
@@ -87,6 +111,9 @@ const LOCATIONS = [
   "HKN_CAPTURE_DIR",
   "HOOKNOSTIC_PLAYBACK_TRACE",
   "GIT_CONFIG_GLOBAL",
+  "GIT_INDEX_FILE",
+  "APPDATA",
+  "LOCALAPPDATA",
 ];
 
 /** `path` made comparable: the nearest existing ancestor's real path, case folded on Windows. */
@@ -149,33 +176,115 @@ export function writeNewRecord(path, text) {
  * configuration (GIT_CONFIG_NOSYSTEM), a global configuration that is an empty
  * file in `root` (GIT_CONFIG_GLOBAL, so neither ~/.gitconfig nor an XDG one is
  * read), and no optional locks (GIT_OPTIONAL_LOCKS=0, so a read-only command
- * never rewrites the index). Only the checkout's own repository configuration
- * is read. Creates the empty file.
+ * never rewrites the index), plus `set` (GIT_INDEX_FILE). The repository's own
+ * configuration is the only other one git reads: {@link checkoutState} gives
+ * it a scratch repository, so the checkout's is never read. Creates the empty
+ * file.
  */
-export function gitEnvironment(baseEnv, root, { platform = process.platform } = {}) {
+export function gitEnvironment(baseEnv, root, { platform = process.platform, set = {} } = {}) {
   const globalConfig = resolve(root, "empty.gitconfig");
   mkdirSync(root, { recursive: true });
   if (!existsSync(globalConfig)) writeFileSync(globalConfig, "");
   return sessionEnvironment(
     baseEnv,
     root,
-    { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: globalConfig, GIT_OPTIONAL_LOCKS: "0" },
+    { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: globalConfig, GIT_OPTIONAL_LOCKS: "0", ...set },
     { platform },
   );
 }
 
+/** The checkout's git directory and common directory, read from its `.git` without git. */
+function gitDirectories(checkout) {
+  const dotGit = resolve(checkout, ".git");
+  if (!existsSync(dotGit)) throw new Error(`${checkout} has no .git`);
+  let gitDir = dotGit;
+  if (!statSync(dotGit).isDirectory()) {
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
+    if (!pointer) throw new Error(`${dotGit} names no gitdir`);
+    gitDir = resolve(checkout, pointer[1]);
+  }
+  const commonFile = resolve(gitDir, "commondir");
+  const commonDir = existsSync(commonFile) ? resolve(gitDir, readFileSync(commonFile, "utf8").trim()) : gitDir;
+  if (existsSync(resolve(commonDir, "reftable"))) throw new Error(`${checkout} keeps reftable refs, which this check does not read`);
+  return { gitDir, commonDir };
+}
+
+/** The commit `HEAD` names, read from the HEAD, loose ref and packed-refs files. */
+function headCommit({ gitDir, commonDir }) {
+  let value = readFileSync(resolve(gitDir, "HEAD"), "utf8").trim();
+  for (let depth = 0; depth < 5; depth++) {
+    if (/^[0-9a-f]{40}$/.test(value)) return value;
+    const symbolic = /^ref:\s*(\S+)$/.exec(value);
+    if (!symbolic) break;
+    const ref = symbolic[1];
+    const loose = [resolve(gitDir, ref), resolve(commonDir, ref)].find((path) => existsSync(path));
+    if (loose !== undefined) {
+      value = readFileSync(loose, "utf8").trim();
+      continue;
+    }
+    const packed = resolve(commonDir, "packed-refs");
+    const line = existsSync(packed)
+      ? readFileSync(packed, "utf8")
+          .split(/\r?\n/)
+          .find((entry) => entry.endsWith(` ${ref}`))
+      : undefined;
+    if (line === undefined) break;
+    value = line.split(" ")[0];
+  }
+  throw new Error(`HEAD does not name a SHA-1 commit this check can read (${value})`);
+}
+
 /**
- * Runs git against the checkout `repo` from `cwd` (a scratch folder, so git's
- * process starts there), in an environment from {@link gitEnvironment}: `-C`
- * points it at the checkout, and `--no-optional-locks` keeps `git status`
- * from writing the refreshed index back. Callers use only commands that never
- * write otherwise (`status`, `ls-files`, `rev-parse`): porcelain `git diff`
- * rewrites the index after a stat change whatever the locks setting, which
- * scripts/pi-probe-sessions-runner.test.mjs showed. `exec` is execFileSync,
- * or a recorder in tests.
+ * Whether `checkout`'s `sources` (pathspecs) match its HEAD commit, without
+ * reading the checkout's git configuration: that configuration can include
+ * files from anywhere (`include.path`, `includeIf`) and name commands git runs
+ * (`core.fsmonitor`). HEAD is read from the ref files; a scratch repository in
+ * `root` borrows the checkout's objects through `objects/info/alternates`;
+ * a scratch index is built from HEAD (`read-tree`); and `git status` compares
+ * the checkout's files with it, through `--git-dir` and `--work-tree`. Git
+ * reads the scratch repository's configuration, the checkout's objects, and its
+ * files, `.gitignore` and `.gitattributes` included, but not its
+ * `.git/info/exclude`, so a file ignored only there counts as a change. Line
+ * endings follow `.gitattributes` alone (this repository's `* text=auto
+ * eol=lf`): a checkout whose files got CRLF from a `core.autocrlf` setting
+ * would read as changed, which refuses evidence rather than passing it. Every
+ * git process starts in `root` in
+ * {@link gitEnvironment}. Returns `{ commit, revision, differing }`. `exec` is
+ * execFileSync, or a recorder in tests.
  */
-export function gitInCheckout(repo, args, { cwd, env, exec = execFileSync }) {
-  return String(exec("git", ["--no-optional-locks", "-C", repo, ...args], { cwd, env, encoding: "utf8" })).trim();
+export function checkoutState(checkout, sources, { root, baseEnv, exec = execFileSync, platform = process.platform }) {
+  const dirs = gitDirectories(checkout);
+  const commit = headCommit(dirs);
+  const meta = resolve(root, "meta");
+  const metaGit = resolve(meta, ".git");
+  const env = gitEnvironment(baseEnv, root, { platform, set: { GIT_INDEX_FILE: resolve(root, "index") } });
+  assertInside(root, env, [root], { platform });
+  const git = (args) => String(exec("git", ["--no-optional-locks", ...args], { cwd: root, env, encoding: "utf8" }));
+  git(["init", "-q", "--template=", meta]);
+  writeFileSync(resolve(metaGit, "objects", "info", "alternates"), `${resolve(dirs.commonDir, "objects").replaceAll("\\", "/")}\n`);
+  // The scratch HEAD is the checkout's commit, detached, so status compares
+  // that commit, the index read from it, and the checkout's files.
+  writeFileSync(resolve(metaGit, "HEAD"), `${commit}\n`);
+  git(["--git-dir", metaGit, "read-tree", commit]);
+  // `-C` moves git's own folder into the work tree, where pathspecs resolve
+  // (from outside it, status matched nothing); the process still starts in
+  // `root`, and an explicit --git-dir means the checkout's .git is not used.
+  const status = git([
+    "-C",
+    checkout,
+    "--git-dir",
+    metaGit,
+    "--work-tree",
+    checkout,
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+    "--",
+    ...sources,
+  ]);
+  const differing = status.split("\n").filter((line) => line.trim() !== "");
+  const revision = git(["--git-dir", metaGit, "rev-parse", "--short", commit]).trim();
+  return { commit, revision, differing };
 }
 
 /**

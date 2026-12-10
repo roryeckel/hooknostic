@@ -97,8 +97,11 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   list is `CREDENTIAL_NAMES` there.
 - A child that needs no secret gets `withoutSecrets(env)`: `CREDENTIAL_NAMES`,
   every name `CREDENTIAL_SHAPE` matches (key, token, secret, password,
-  credential, `_AUTH`), and `withoutClaudeSession`. Harnesses read credentials
-  under names no list keeps up with: pi alone reads some forty.
+  credential, `_AUTH`), `CREDENTIAL_SELECTORS` (names that select or locate
+  credentials, such as `AWS_PROFILE` and `AWS_CONFIG_FILE`), and
+  `withoutClaudeSession`. Harnesses read credentials under names no list keeps
+  up with: pi alone reads some forty. `withoutCredentials()` still removes
+  only `CREDENTIAL_NAMES`.
 
 ## Older runners' own folder options
 

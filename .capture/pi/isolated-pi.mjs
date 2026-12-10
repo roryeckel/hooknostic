@@ -59,7 +59,9 @@ export function within(child, parent) {
  * secret.
  */
 export function npmPrefixEnvironment(env = process.env, { platform = process.platform } = {}) {
-  return withoutSecrets(env, { platform });
+  // npm is a Node child: no inherited NODE_* name (NODE_OPTIONS preloads,
+  // NODE_PATH, ...) runs code in it or redirects it, in any spelling.
+  return withoutNames(withoutSecrets(env, { platform }), [/^NODE_/], { platform });
 }
 
 /**

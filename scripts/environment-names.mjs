@@ -100,17 +100,74 @@ export const CREDENTIAL_NAMES = Object.freeze([
 export const CREDENTIAL_SHAPE = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|_AUTH/i;
 
 /**
+ * Names that select or locate credentials without holding one, so a credential
+ * chain can reach outside a child's scratch folder through them: a profile, a
+ * credentials or config file, a role, a token file, a container or metadata
+ * endpoint, a cache or config directory. From pi 0.84.4's provider table
+ * (pi-ai dist/env-api-keys.js) and the credential chains it ships, read in the
+ * installed packages: @aws-sdk/credential-provider-* and @smithy/shared-ini-
+ * file-loader and credential-provider-imds (AWS SDK v3), google-auth-library
+ * and gcp-metadata. AWS_DEFAULT_PROFILE and AWS_SDK_LOAD_CONFIG (AWS CLI and
+ * SDK v2), and AZURE_CONFIG_DIR (Azure CLI), are for other tools on the same
+ * host; pi ships no Azure identity library. Names already matching
+ * {@link CREDENTIAL_SHAPE} (AWS_WEB_IDENTITY_TOKEN_FILE,
+ * AWS_CONTAINER_CREDENTIALS_*, GOOGLE_APPLICATION_CREDENTIALS, ...) are listed
+ * anyway, so this list stands on its own.
+ */
+export const CREDENTIAL_SELECTORS = Object.freeze([
+  // AWS SDK v3 profiles and files (shared-ini-file-loader), and older tools.
+  "AWS_PROFILE",
+  "AWS_DEFAULT_PROFILE",
+  "AWS_CONFIG_FILE",
+  "AWS_SHARED_CREDENTIALS_FILE",
+  "AWS_SDK_LOAD_CONFIG",
+  // Web identity (credential-provider-web-identity).
+  "AWS_ROLE_ARN",
+  "AWS_ROLE_SESSION_NAME",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  // Container credentials (credential-provider-http).
+  "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+  "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+  "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+  // Instance metadata (credential-provider-imds).
+  "AWS_EC2_METADATA_SERVICE_ENDPOINT",
+  "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE",
+  "AWS_EC2_METADATA_DISABLED",
+  "AWS_EC2_METADATA_V1_DISABLED",
+  // Login cache (credential-provider-login).
+  "AWS_LOGIN_CACHE_DIRECTORY",
+  // Google: the credentials file, gcloud's config directory (where application
+  // default credentials live), mTLS certificate config, the metadata server and
+  // its detection, and the project pi requires before it treats Vertex as set up.
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "CLOUDSDK_CONFIG",
+  "GOOGLE_API_CERTIFICATE_CONFIG",
+  "GCE_METADATA_HOST",
+  "GCE_METADATA_IP",
+  "METADATA_SERVER_DETECTION",
+  "GOOGLE_CLOUD_PROJECT",
+  "GCLOUD_PROJECT",
+  "GOOGLE_CLOUD_QUOTA_PROJECT",
+  // Azure CLI configuration.
+  "AZURE_CONFIG_DIR",
+]);
+
+/**
  * A copy of `env` for a child that needs no secret: without
- * {@link CREDENTIAL_NAMES}, without any {@link CREDENTIAL_SHAPE} name, and
- * without an enclosing Claude Code session's variables
- * ({@link withoutClaudeSession}), each in every spelling on Windows.
+ * {@link CREDENTIAL_NAMES}, any {@link CREDENTIAL_SHAPE} name,
+ * {@link CREDENTIAL_SELECTORS}, and an enclosing Claude Code session's
+ * variables ({@link withoutClaudeSession}), each in every spelling on Windows.
+ * The drift driver's `withoutCredentials()` removes only CREDENTIAL_NAMES.
  *
  * @param {Record<string, string | undefined>} env
  * @param {{ platform?: string }} [options]
  * @returns {Record<string, string | undefined>}
  */
 export function withoutSecrets(env, { platform = process.platform } = {}) {
-  return withoutClaudeSession(withoutNames(env, [...CREDENTIAL_NAMES, CREDENTIAL_SHAPE], { platform }), { platform });
+  return withoutClaudeSession(
+    withoutNames(env, [...CREDENTIAL_NAMES, CREDENTIAL_SHAPE, ...CREDENTIAL_SELECTORS], { platform }),
+    { platform },
+  );
 }
 
 /**

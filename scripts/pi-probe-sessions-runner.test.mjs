@@ -30,9 +30,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   assertInside,
+  checkoutState,
   childEnvironment,
-  gitEnvironment,
-  gitInCheckout,
   loadInFolder,
   parseSessionArguments,
   runnerBaseEnvironment,
@@ -41,6 +40,7 @@ import {
   withProcessEnvironment,
   writeNewRecord,
 } from "../.capture/pi/probe-sessions-runner.mjs";
+import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
 
 const tempDirs = [];
 const tempDir = (prefix) => {
@@ -250,74 +250,121 @@ describe("secrets", () => {
   });
 });
 
-describe("git", () => {
-  // A stand-in for git that records what it was started with.
-  const recorder = (log) => (file, args, options) => {
-    const script = join(log, "..", "record.cjs");
+describe("checkoutState", () => {
+  // A stand-in for git that records what it was started with, then runs git
+  // with the same arguments, so the check still works.
+  const recordingGit = (log) => (file, args, options) => {
+    const script = join(log, "..", "record-git.cjs");
     writeFileSync(
       script,
-      `require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), env: Object.fromEntries(Object.entries(process.env).filter(([name]) => /^GIT_/i.test(name))) }));`,
+      `const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), env: Object.fromEntries(Object.entries(process.env).filter(([name]) => /^GIT_/i.test(name))) }) + "\\n");
+const run = require("node:child_process").spawnSync(process.argv[2], process.argv.slice(3), { stdio: "inherit" });
+process.exit(run.status ?? 1);`,
     );
     return execFileSync(process.execPath, [script, file, ...args], options);
   };
 
-  it("starts in its scratch folder, pointed at the checkout, with no configuration from outside and no optional locks", () => {
-    const scratch = tempDir("hkn-pi-git-test-");
-    const root = join(scratch, "git");
-    // Mixed case where a Windows child reads it as git's own name.
-    const spelled = (name) => (process.platform === "win32" ? name.toLowerCase().replace(/^git/, "Git") : name);
-    const inherited = {
-      ...process.env,
-      [spelled("GIT_DIR")]: join(scratch, "elsewhere", ".git"),
-      GIT_CONFIG_SYSTEM: join(scratch, "elsewhere", "gitconfig"),
-      [spelled("GIT_CONFIG_GLOBAL")]: join(scratch, "elsewhere", "global"),
-    };
-    const env = gitEnvironment(inherited, root);
-    const log = join(scratch, "git.json");
-    gitInCheckout("/the/checkout", ["diff", "--name-only", "HEAD"], { cwd: root, env, exec: recorder(log) });
-    const seen = JSON.parse(readFileSync(log, "utf8"));
-    expect(realpathSync.native(seen.cwd)).toBe(realpathSync.native(root));
-    expect(seen.argv).toEqual(["git", "--no-optional-locks", "-C", "/the/checkout", "diff", "--name-only", "HEAD"]);
-    expect(
-      Object.keys(seen.env)
-        .map((name) => name.toUpperCase())
-        .sort(),
-    ).toEqual(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_OPTIONAL_LOCKS"].sort());
-    const global = Object.entries(seen.env).find(([name]) => name.toUpperCase() === "GIT_CONFIG_GLOBAL")[1];
-    expect(readFileSync(global, "utf8")).toBe("");
-    expect(() => assertInside(scratch, env, [root])).not.toThrow();
-  });
-
-  it("leaves the checkout's index as it was when a file's stat changed", () => {
+  /** A repository whose own config includes an external file that would change the answer. */
+  function repositoryWithExternalConfig() {
     const repo = tempDir("hkn-pi-git-repo-");
+    const external = tempDir("hkn-pi-git-external-");
     const git = (...args) =>
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
         cwd: repo,
         encoding: "utf8",
       });
     git("init", "-q");
-    writeFileSync(join(repo, "tracked.txt"), "x\n");
-    git("add", "tracked.txt");
+    // As in this repository: line endings are fixed by attributes, not config.
+    writeFileSync(join(repo, ".gitattributes"), "* text=auto eol=lf\n");
+    mkdirSync(join(repo, "packages", "a", "src"), { recursive: true });
+    writeFileSync(join(repo, "packages", "a", "src", "tracked.ts"), "export {};\n");
+    git("add", ".");
     git("commit", "-q", "-m", "c");
-    // Same content, new mtime: a refreshing git would rewrite the index.
-    const later = new Date(Date.now() + 60_000);
-    utimesSync(join(repo, "tracked.txt"), later, later);
+    // The external file hides an untracked source from status, and names an
+    // fsmonitor command that leaves a marker if git runs it.
+    const marker = join(external, "fsmonitor-ran");
+    const hook = join(external, "fsmonitor.cjs");
+    writeFileSync(hook, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+    writeFileSync(join(external, "ignore"), "packages/a/src/hidden.ts\n");
+    writeFileSync(
+      join(external, "included.gitconfig"),
+      `[core]\n\texcludesFile = ${join(external, "ignore").replaceAll("\\", "/")}\n\tfsmonitor = "\\"${process.execPath.replaceAll("\\", "/")}\\" ${hook.replaceAll("\\", "/")}"\n`,
+    );
+    git("config", "include.path", join(external, "included.gitconfig").replaceAll("\\", "/"));
+    // With the checkout's config, the external file applies (the check below must not see this).
+    writeFileSync(join(repo, "packages", "a", "src", "hidden.ts"), "export {};\n");
+    const seenWithConfig = git("status", "--porcelain=v1", "--untracked-files=all");
+    rmSync(marker, { force: true });
+    return { repo, git, marker, seenWithConfig };
+  }
+  const SOURCES = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
+
+  it("reads neither the checkout's config nor what it includes, and still sees every change", () => {
+    const { repo, git, marker, seenWithConfig } = repositoryWithExternalConfig();
+    // The external excludes file hides hidden.ts from a git that reads the checkout's config.
+    expect(seenWithConfig).not.toContain("hidden.ts");
     const index = () =>
       createHash("sha256")
         .update(readFileSync(join(repo, ".git", "index")))
         .digest("hex");
     const before = index();
-    const scratch = tempDir("hkn-pi-git-test-");
-    const run = (args) => gitInCheckout(repo, args, { cwd: scratch, env: gitEnvironment(process.env, scratch) });
-    // What cleanRevision runs.
-    expect(run(["status", "--porcelain=v1", "--untracked-files=all", "--", "."])).toBe("");
-    expect(run(["rev-parse", "--short", "HEAD"])).toMatch(/^[0-9a-f]{7,}$/);
+    // A stat-only change, which a refreshing git would write back to the index.
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(join(repo, "packages", "a", "src", "tracked.ts"), later, later);
+    const root = tempDir("hkn-pi-git-root-");
+    const state = checkoutState(repo, SOURCES, { root, baseEnv: process.env });
+    expect(state.commit).toBe(git("rev-parse", "HEAD").trim());
+    expect(state.revision).toBe(git("rev-parse", "--short", "HEAD").trim());
+    expect(state.differing).toEqual(["?? packages/a/src/hidden.ts"]);
+    expect(existsSync(marker)).toBe(false);
     expect(index()).toBe(before);
-    // And it still reports a real change, staged or not, and an untracked file.
-    writeFileSync(join(repo, "tracked.txt"), "y\n");
-    writeFileSync(join(repo, "new.txt"), "n\n");
-    const changed = run(["status", "--porcelain=v1", "--untracked-files=all", "--", "."]).split("\n");
-    expect(changed.map((line) => line.trim()).sort()).toEqual(["?? new.txt", "M tracked.txt"]);
+    // A tracked change counts too.
+    writeFileSync(join(repo, "packages", "a", "src", "tracked.ts"), "export const x = 1;\n");
+    const changed = checkoutState(repo, SOURCES, { root: tempDir("hkn-pi-git-root-"), baseEnv: process.env });
+    expect(changed.differing.sort()).toEqual([" M packages/a/src/tracked.ts", "?? packages/a/src/hidden.ts"].sort());
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("reads a linked worktree's HEAD and the common objects", () => {
+    const { repo, git } = repositoryWithExternalConfig();
+    const worktree = join(tempDir("hkn-pi-git-worktree-"), "wt");
+    git("worktree", "add", "-q", "-b", "side", worktree);
+    rmSync(join(repo, "packages", "a", "src", "hidden.ts"));
+    const state = checkoutState(worktree, SOURCES, { root: tempDir("hkn-pi-git-root-"), baseEnv: process.env });
+    expect(state.commit).toBe(git("rev-parse", "HEAD").trim());
+    expect(state.differing).toEqual([]);
+  });
+
+  it("starts every git process in its scratch folder, with no configuration from outside", () => {
+    const { repo } = repositoryWithExternalConfig();
+    const root = tempDir("hkn-pi-git-root-");
+    const log = join(tempDir("hkn-pi-git-log-"), "git.jsonl");
+    // Mixed case where a Windows child reads it as git's own name.
+    const spelled = (name) => (process.platform === "win32" ? name.toLowerCase().replace(/^git/, "Git") : name);
+    const inherited = {
+      ...process.env,
+      [spelled("GIT_DIR")]: join(repo, ".git"),
+      GIT_CONFIG_SYSTEM: join(repo, "elsewhere"),
+      [spelled("GIT_CONFIG_GLOBAL")]: join(repo, "elsewhere-global"),
+    };
+    checkoutState(repo, SOURCES, { root, baseEnv: inherited, exec: recordingGit(log) });
+    const calls = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    // init, read-tree, status, rev-parse: each `git --no-optional-locks ...`.
+    expect(calls.map((call) => call.argv.slice(0, 2))).toEqual(Array(4).fill(["git", "--no-optional-locks"]));
+    for (const call of calls) {
+      expect(realpathSync.native(call.cwd)).toBe(realpathSync.native(root));
+      const names = Object.keys(call.env)
+        .map((name) => name.toUpperCase())
+        .sort();
+      expect(names).toEqual(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_INDEX_FILE", "GIT_OPTIONAL_LOCKS"]);
+      // Every git-dir is the scratch repository.
+      const gitDir = call.argv[call.argv.indexOf("--git-dir") + 1];
+      if (call.argv.includes("--git-dir")) expect(gitDir.startsWith(resolve(root))).toBe(true);
+    }
   });
 });
 
@@ -457,5 +504,128 @@ childProcess.fork = function (modulePath, args, options) {
       if (child.host.connected) child.host.disconnect();
       await Promise.race([gone, delay(10_000)]);
     }
+  });
+});
+
+describe("Node's own variables", () => {
+  // Each, in a spelling a Windows child reads as Node's own name.
+  const NODE_NAMES = ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_REPL_EXTERNAL_MODULE"];
+  const mixed = (name) =>
+    name
+      .split("_")
+      .map((part) => part[0] + part.slice(1).toLowerCase())
+      .join("_");
+
+  it("reach no child of the runner, in any Windows spelling", () => {
+    const inherited = Object.fromEntries(NODE_NAMES.map((name) => [mixed(name), "/inherited"]));
+    for (const env of [
+      runnerBaseEnvironment(inherited, { platform: "win32" }),
+      sessionEnvironment(inherited, "/scratch/case", {}, { platform: "win32" }),
+      childEnvironment(inherited, "/scratch/case", { platform: "win32" }),
+    ]) {
+      expect(Object.keys(env).filter((name) => /^NODE_/i.test(name))).toEqual([]);
+    }
+  });
+
+  it("cannot preload code into the PTY host or anything it starts", async () => {
+    const scratch = tempDir("hkn-pi-node-test-");
+    const host = join(scratch, "host");
+    mkdirSync(host);
+    const marker = join(scratch, "preloaded");
+    const preload = join(scratch, "preload.cjs");
+    writeFileSync(preload, `require("node:fs").appendFileSync(${JSON.stringify(marker)}, process.pid + "\\n");\n`);
+    const name = process.platform === "win32" ? "Node_Options" : "NODE_OPTIONS";
+    const env = sessionEnvironment({ ...process.env, [name]: `--require ${preload}` }, host, {});
+    const target = join(scratch, "target.cjs");
+    const started = join(scratch, "started");
+    writeFileSync(
+      target,
+      `require("node:fs").writeFileSync(${JSON.stringify(started)}, "1");\nsetInterval(() => {}, 1000);\n`,
+    );
+    const child = startPty(process.execPath, [target], { cwd: host, env, hostCwd: host });
+    try {
+      await child.ready;
+      const deadline = Date.now() + 20_000;
+      while (!existsSync(started) && Date.now() < deadline) await delay(50);
+      expect(existsSync(started)).toBe(true);
+      child.kill();
+      await Promise.race([child.exited, delay(5000)]);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      child.kill();
+      await Promise.race([child.exited, delay(5000)]);
+      const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
+      if (child.host.connected) child.host.disconnect();
+      await Promise.race([gone, delay(10_000)]);
+    }
+  });
+});
+
+describe("credential selectors", () => {
+  const mixed = (name) =>
+    name
+      .split("_")
+      .map((part) => part[0] + part.slice(1).toLowerCase())
+      .join("_");
+
+  it.each(CREDENTIAL_SELECTORS)("%s reaches no capture child, in any Windows spelling", (name) => {
+    const inherited = { PATH: "/bin", [mixed(name)]: "/outside/credentials" };
+    for (const env of [
+      withoutSecrets(inherited, { platform: "win32" }),
+      runnerBaseEnvironment(inherited, { platform: "win32" }),
+    ]) {
+      expect(Object.keys(env).filter((key) => key.toUpperCase() === name)).toEqual([]);
+      expect(env.PATH).toBe("/bin");
+    }
+  });
+
+  it("covers the profile and config-file selectors the review found, and pi's whole AWS and Google chain", () => {
+    for (const name of [
+      "AWS_PROFILE",
+      "AWS_CONFIG_FILE",
+      "AWS_SHARED_CREDENTIALS_FILE",
+      "AWS_DEFAULT_PROFILE",
+      "AWS_ROLE_ARN",
+      "AWS_WEB_IDENTITY_TOKEN_FILE",
+      "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+      "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "CLOUDSDK_CONFIG",
+      "AZURE_CONFIG_DIR",
+    ]) {
+      expect(CREDENTIAL_SELECTORS).toContain(name);
+    }
+  });
+
+  it("sets each pi session's AppData inside it and switches instance-metadata lookups off", () => {
+    const inherited = { APPDATA: "/real/appdata", LocalAppData: "/real/local", Aws_Ec2_Metadata_Disabled: "false" };
+    const env = sessionEnvironment(inherited, "/scratch/case", {}, { platform: "win32" });
+    expect(env).toMatchObject({
+      APPDATA: resolve("/scratch/case", "AppData", "Roaming"),
+      LOCALAPPDATA: resolve("/scratch/case", "AppData", "Local"),
+      AWS_EC2_METADATA_DISABLED: "true",
+      METADATA_SERVER_DETECTION: "none",
+    });
+    for (const name of ["APPDATA", "LOCALAPPDATA", "AWS_EC2_METADATA_DISABLED"]) {
+      expect(Object.keys(env).filter((key) => key.toUpperCase() === name)).toEqual([name]);
+    }
+  });
+
+  it("leaves the drift driver's credential list as it was", () => {
+    expect([...CREDENTIAL_NAMES]).toEqual([
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN",
+      "AZURE_OPENAI_API_KEY",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "CLAUDE_CODE_USE_VERTEX",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "OPENAI_API_KEY",
+      "OPENROUTER_API_KEY",
+      "HARNESS_LLM_API_KEY",
+    ]);
   });
 });

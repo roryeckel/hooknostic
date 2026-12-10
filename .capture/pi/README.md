@@ -287,11 +287,31 @@ re-run:
   `pi-ai/dist/env-api-keys.js`, schema-derived). The scratch-root check's
   `npm prefix -g` keeps npm's real configuration and loses the same secrets
   (`isolated-pi.mjs`).
-- Each child starts in its own scratch folder. git runs there, pointed at the
-  checkout with `-C`, with no system configuration, an empty global one, and
-  no optional locks. It runs only `status`, `ls-files` and `rev-parse`:
-  porcelain `git diff` rewrote the index after a stat change even with
-  optional locks off. esbuild fixes its service's folder when it loads
+- Each child starts in its own scratch folder. The `--evidence` source check
+  never reads the checkout's git configuration, which can include files from
+  anywhere (`include.path`, `includeIf`) and name commands git runs
+  (`core.fsmonitor`). It reads HEAD from the ref files, borrows the
+  checkout's objects in a scratch repository (`objects/info/alternates`),
+  builds a scratch index from HEAD, and runs `git status` against the
+  checkout's files (`checkoutState`). git has no system configuration, an
+  empty global one, and no optional locks: porcelain `git diff` rewrote the
+  index after a stat change even with optional locks off. Line endings follow
+  `.gitattributes` alone.
+- No inherited `NODE_*` name, in any spelling, reaches a Node child (pi, the
+  PTY host, `npm prefix -g`). `NODE_OPTIONS` and `NODE_PATH` load code,
+  `NODE_EXTRA_CA_CERTS` changes trust, `NODE_COMPILE_CACHE` and
+  `NODE_V8_COVERAGE` write outside scratch, and no child needs any of them.
+- Names that select or locate credentials are removed too
+  (`CREDENTIAL_SELECTORS`: AWS profiles, config and credentials files, roles,
+  token files, container and metadata endpoints, gcloud's config directory,
+  and others, from pi's provider table and the AWS and Google chains it
+  ships). The scratch home already hides `~/.aws` and `~/.config/gcloud`.
+  Each session's `APPDATA` and `LOCALAPPDATA` also move into its folder,
+  because on Windows Google's application default credentials live under
+  `%APPDATA%\gcloud`. Instance metadata cannot be hidden by a home, so every
+  session sets `AWS_EC2_METADATA_DISABLED=true` and
+  `METADATA_SERVER_DETECTION=none`. The sessions select only the loopback
+  provider, so these chains are not expected to run. esbuild fixes its service's folder when it loads
   (0.28.2 `lib/main.js`, `defaultWD = process.cwd()`), so the runner loads the
   bundler from the template's scratch folder.
 - The location check resolves real paths (junctions, symlinks, 8.3 names)
