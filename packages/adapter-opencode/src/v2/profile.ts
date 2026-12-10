@@ -359,6 +359,20 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           what: "Linux isolated harness-watch playback capture (run 45213265898, #303), compared with the 2.0.17 fixtures; which build changed each field is not established. Shell execute.before adds top-level codemode and info; the advertised shell input keys (command, workdir) are unchanged, so tool.shell decodes as before. Shell execute.after's result.output drops exit, truncated and status and adds exitCode and wallTimeSeconds; result.metadata still carries status, truncated and exit, and tool.after reads result.content, which is unchanged. The context callback's messages drop metadata and its tools add generate_image and generate_video (tool-after-watch-linux, context-watch-linux). Raw forms are preserved; no capability changes.",
         },
         {
+          version: "2.4.6",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: "MCP 2026-07-28 discovery re-probe, Windows loopback remote and project-remote drives. With server/discover answered by JSON-RPC error -32601 in a 200 response (tolerated by OpenCode; the Streamable HTTP binding prescribes a 400, see the next record), OpenCode fell back to initialize, negotiated 2024-11-05 and listed and called the tool, as it did after the earlier empty result. With a valid DiscoverResult (HKN_REMOTE_MCP_ERA=modern) it sent no initialize, no notifications/initialized and no GET: tools/list and tools/call carried MCP-Protocol-Version 2026-07-28, Mcp-Method, Mcp-Name on the call, and _meta protocol version, client info and capabilities. Either way the call returned hooknostic-remote-output and the capture plugin's execute.before and execute.after saw it; in project-remote the compiled tool.before and tool.after hooks traced it (bare remote installs the capture plugin alone and builds no compiled hooks). The legacy SSE endpoint still failed with no fallback GET.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/opencode-v2",
+          what: "MCP discovery re-probe against spec-following peers, Windows loopback remote, project-remote and project-oauth drives. The legacy Streamable HTTP peer answered the server/discover probe (MCP-Protocol-Version 2026-07-28) with the plain 400 the 2025-11-25 binding requires for an unsupported version, the answer the 2026-07-28 binding falls back on; OpenCode fell back to initialize at 2025-11-25 and listed and called the tool, as it had after a 200. Unauthorized, the OAuth peer's probe got 401 and OpenCode sent initialize before running OAuth; authorized, the probe got 400 and it fell back. A 2026-07-28 peer validating MCP-Protocol-Version, Mcp-Method, Mcp-Name (strict Base64), and _meta with object client capabilities accepted every OpenCode request, and the tool was called without initialize. Each call returned its peer's marker (hooknostic-remote-output; hooknostic-oauth-output in project-oauth), and the capture plugin saw it in every run. Compiled tool.before and tool.after hooks traced it in project-remote and project-oauth; bare remote installs the capture plugin alone and builds none.",
+        },
+        {
           version: "2.0.17",
           date: "2026-12-08",
           method: "captured",

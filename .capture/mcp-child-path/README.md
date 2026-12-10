@@ -47,6 +47,12 @@ like:
 - **OpenCode** — a project `opencode.json` naming the built directory, then
   `opencode mcp list`, which connects. No model call.
 
+The recorder, `probe/record.mjs`, has changed its replies since these
+observations were recorded: a method it does not serve now gets JSON-RPC error
+-32601 where it got an empty success. The observations below predate that
+change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
 ## Observations
 
 | | PATH entries | env keys | PATH vs parent | `PLUGIN_ROOT` | cwd |

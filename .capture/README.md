@@ -119,3 +119,36 @@ Options that name an input are not listed here: a harness binary, another
 checkout (`HKN_REPO`), or the ripgrep cache (`HKN_RIPGREP_DIR`). A later change
 can bring the options above onto `--scratch` and `HKN_CAPTURE_DIR`. New
 runners use those two from the start.
+
+## MCP servers changed after their observations
+
+Several runners start a hand-written MCP server for the harness to connect
+to. Those servers changed in two steps after the runners' committed
+observations were recorded, and the observations were not re-run:
+
+1. **Moved into files, unchanged.** Servers that a runner held as a string
+   or a function moved into their own files, so
+   `packages/cli/test/mcp-peers.test.ts` can start them. Their replies were
+   unchanged.
+2. **Replies changed.** Every server now answers the way a legacy (MCP
+   2025-11-25 or earlier) server must:
+   - A request it does not serve, `server/discover` included, gets JSON-RPC
+     error -32601. Before, most returned an empty success result.
+   - A Streamable HTTP server also answers a request whose
+     `MCP-Protocol-Version` it does not support with a plain 400.
+     `initialize` now answers the version asked for only when the server
+     supports it, else 2025-11-25 (`packages/cli/test/mcp-legacy-http.mjs`).
+
+Each runner's committed observations were recorded with the earlier replies,
+before step 2, and were not re-run against the changed servers. Which of
+those observations a harness would record differently today is not
+established. A re-run is a new capture, not a replay.
+
+| Runner | Server files | Moved in step 1 | What step 2 changed |
+| --- | --- | --- | --- |
+| `agent-plugin-mcp-placeholders` | `record-server.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `probe.mjs` and `package-remote.test.ts` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |
+| `claude-project-mcp-environment` | `recorder.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `stdio.test.ts` and `probe.test.ts` | as above |
+| `codex-project-mcp` | `mcp-answer.mjs` (HTTP) | from `startup.mjs` | -32601 instead of `{ tools: [] }` for every method but `initialize`; the 400 and version negotiation |
+| `copilot` | `probe-mcp-server.mjs` (stdio), `mcp-transport-server.mjs` (Streamable HTTP and HTTP+SSE) | the stdio server, from `probe.mjs` | stdio: -32601 instead of `{}`; Streamable HTTP: the 400, and `initialize` negotiates instead of always answering 2025-06-18 (its unserved methods already got -32601) |
+| `mcp-child-path` | `probe/record.mjs` (stdio) | no, it was already a file | -32601 instead of `{}` |
+| `pi-mcp` | `recording-server.mjs` (stdio), `http-endpoint.mjs` (HTTP) | the HTTP endpoint, from `probe.mjs` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |
