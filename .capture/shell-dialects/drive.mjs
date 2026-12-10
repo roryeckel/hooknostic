@@ -8,7 +8,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
+const { checkHarnessLaunch, launchHarness } = await import("../../scripts/harness-launch.mjs");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { codexWindowsAccountRefusal, describeTools, harnessProbeEnv, prepareOpenCodePluginDependency, runProcess, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -79,7 +79,10 @@ const versionEnv = copilotIsolation
   : harnessProbeEnv(harness, { scratch: versionScratch });
 // The exact file this starts, checked as every harness launch is (scripts/harness-launch.mjs).
 const versionFile = checkHarnessLaunch(harness.startsWith("opencode") ? "opencode" : harness, versionCommand, { env: versionEnv, cwd: versionScratch });
-const versionResult = await runProcess(versionFile, copilotIsolation ? ["--version", "--no-auto-update"] : ["--version"], {
+// Started as launchHarness decides, immediately before the spawn: a registered
+// stand-in with its prefix, still the file approved.
+const versionLaunch = launchHarness(versionFile, copilotIsolation ? ["--version", "--no-auto-update"] : ["--version"]);
+const versionResult = await runProcess(versionLaunch.command, versionLaunch.args, {
   cwd: versionScratch,
   env: versionEnv,
   timeoutMs: 30000,
@@ -229,8 +232,8 @@ async function session(label, script, configuration = {}) {
       // The file the version check resolved and checked (scripts/harness-launch.mjs),
       // never HKN_OPENCODE_BINARY read again: a case's host configuration may
       // have changed it since.
-      result = await runProcess(versionFile, ["run", "--standalone", "--auto", "--format", "json", prompt],
-        { cwd: scratch, env, timeoutMs: 120000 });
+      const session = launchHarness(versionFile, ["run", "--standalone", "--auto", "--format", "json", prompt]);
+      result = await runProcess(session.command, session.args, { cwd: scratch, env, timeoutMs: 120000 });
     }
   } finally {
     await server.close();

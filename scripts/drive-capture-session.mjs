@@ -43,7 +43,7 @@ import {
 } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
-import { checkHarnessLaunch } from "./harness-launch.mjs";
+import { checkHarnessLaunch, launchHarness } from "./harness-launch.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -139,11 +139,14 @@ function ownHome(homeRoot, harness) {
  * checkHarnessLaunch has resolved the exact file a launch with `options.env` in
  * `options.cwd` starts and allowed it (scripts/harness-launch.mjs): under a
  * test runner a marked stand-in, or the real one a case granted in an isolated
- * lane. It starts that file. Every drive here starts its harness through this.
+ * lane. It starts that file, as launchHarness decides immediately before the
+ * spawn: a registered stand-in with its prefix, still the file approved.
+ * Every drive here starts its harness through this.
  */
 function runHarness(harness, args, options) {
   const file = checkHarnessLaunch(harness, harness, { env: options.env, cwd: options.cwd });
-  return runProcess(file, args, options);
+  const launch = launchHarness(file, args);
+  return runProcess(launch.command, launch.args, options);
 }
 
 function tomlLiteral(value) {
