@@ -64,17 +64,24 @@ writes it, keeps that file's descriptor open for the run, and writes through
 it. Before every later write it checks that the path is still that file
 (the held file still has a link, and the path has its device and inode),
 stopping with a refusal that names it if not. Every folder it creates in the
-root is created exclusively too, as it is first needed: one that appeared
-after the start is refused.
+root (`project`, the XDG homes, `npm-cache`, `package-source`, `relocated`,
+`packed-*`) is created exclusively too, as it is first needed: one that
+appeared after the start is refused. Its device and inode are recorded then
+and checked at exit, not before each later write into it. No descriptor is
+held for a folder, so a folder removed and recreated with the same inode
+number is not detected.
 
 OpenCode, the tee and the MCP servers append to the sinks and
 `captured/events.jsonl` by name, through their own handles, and nothing makes
 them check. So the drive creates those files exclusively when it starts, and
 when it exits checks that each file it created is still the file it created
-(device, inode, a link, and the held descriptor's size equal to the path's).
-A file replaced or removed while the run went fails the run: exit code 1, and
+(device, inode, a link, and the held descriptor's size equal to the path's),
+and each folder it created is still that folder (device and inode). A file or
+folder replaced or removed while the run went fails the run: exit code 1, and
 "Refusing to accept this run's records: …" on stderr and in `failure.json`.
-That run's records are not to be used; nothing is deleted. Package
+That run's records are not to be used; nothing is deleted. The check is made
+once, at exit: a sink replaced and then put back before the end passes it,
+and what OpenCode wrote to the replacement meanwhile is not seen. Package
 mode still packs into a `packed-<uuid>` folder it creates and installs that
 archive only. And a link out of the root, or a hard link to a file outside
 it, is still refused before anything is written and before each child starts

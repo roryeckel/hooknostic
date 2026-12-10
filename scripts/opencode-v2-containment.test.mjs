@@ -504,4 +504,23 @@ describe("OpenCode v2's drive and its case root", () => {
     );
     expect(readFileSync(join(caseRoot, "trace.jsonl"), "utf8")).toBe("the caller's\n");
   }, 400_000);
+
+  // A claimed folder's identity is recorded when the run creates it and
+  // checked at exit (not before each write into it).
+  it("fails a run whose claimed folder another replaced while it ran", async () => {
+    const caseRoot = join(root, "case-folder-replaced");
+    // data/ (XDG_DATA_HOME): claimed just before OpenCode starts, and not its
+    // working folder, so a caller can replace it on any platform.
+    const caller = callerWhen(
+      "folder",
+      "data",
+      'fs.rmdirSync(path.join(root, "data")); fs.mkdirSync(path.join(root, "data")); fs.writeFileSync(path.join(root, "data", "caller.txt"), "the caller\'s\\n");',
+    );
+    const result = await runDrive("folder-replaced", caseRoot, "package", { preload: caller });
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toMatch(
+      /Refusing to accept this run's records: data is no longer the folder this run created/,
+    );
+    expect(readFileSync(join(caseRoot, "data", "caller.txt"), "utf8")).toBe("the caller's\n");
+  }, 400_000);
 });

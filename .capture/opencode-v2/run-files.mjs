@@ -8,11 +8,16 @@
 // While the run goes:
 // - each file it writes is created exclusively the first time (writeOutput,
 //   appendOutput, writeOwned), or when the run starts, for what OpenCode's
-//   processes append to; before every later write it checks, on the opened
-//   file, that it is still that file (its file id). A file another has put at
-//   that name stops the run, its bytes untouched.
-// - each folder it fills with a tool (ownFolder: package-source, relocated,
-//   packed-<uuid>) is created exclusively.
+//   processes append to, and its descriptor is held for the run and written
+//   through. Before every later write the path must still be that file
+//   (sameFile). A file another has put at that name stops the run, its bytes
+//   untouched.
+// - each folder it creates (ownFolder: project, the XDG homes, npm-cache,
+//   package-source, relocated, packed-<uuid>) is created exclusively, and its
+//   device and inode are recorded.
+// - at exit, every file and folder it created is checked once more
+//   (replacedEntries): one replaced or removed fails the run. Folders are
+//   checked only then; a sink replaced and put back before the end passes.
 // scripts/opencode-v2-containment.test.mjs pins the literal names against the
 // drive's code, and covers the computed ones by behaviour.
 import {
@@ -210,18 +215,29 @@ export const writeOwned = (root, name, data) =>
   writeRunFile(root, name, data, { append: false, allowed: (key) => key === ".npmrc", what: "a file this drive creates when needed" });
 
 /**
- * The files this run created that are no longer the files it created: each
- * held descriptor checked against its path (sameFile), and its size against
- * the path's. OpenCode, the tee and the MCP servers append to the sinks by
- * name, through their own handles, without any such check; this is how the
- * run finds a sink another replaced while it ran.
+ * What this run created that is no longer what it created, as sentences:
+ * - each file, its held descriptor checked against its path (sameFile), and
+ *   its size against the path's. OpenCode, the tee and the MCP servers append
+ *   to the sinks by name, through their own handles, without any such check;
+ *   this is how the run finds a sink another replaced while it ran. A sink
+ *   replaced and then put back before the end passes: what went to the
+ *   replacement meanwhile is not seen.
+ * - each folder it created (ownFolder), by the device and inode recorded when
+ *   it created it. No descriptor is held for a folder, so a folder removed and
+ *   recreated with a reused inode number passes.
  */
-function replacedFiles() {
+function replacedEntries() {
   const replaced = [];
   for (const [key, fd] of active.created) {
     const held = fstatSync(fd, { bigint: true });
     const atPath = statAt(join(active.root, key));
-    if (!sameFile(held, atPath) || held.size !== atPath.size) replaced.push(key);
+    if (!sameFile(held, atPath) || held.size !== atPath.size) replaced.push(`${key} is no longer the file this run created`);
+  }
+  for (const [entry, { dev, ino }] of active.folders) {
+    const atPath = statAt(join(active.root, entry));
+    if (!atPath?.isDirectory() || atPath.dev !== dev || atPath.ino !== ino) {
+      replaced.push(`${entry} is no longer the folder this run created`);
+    }
   }
   return replaced;
 }
@@ -235,10 +251,11 @@ function replacedFiles() {
  * run made.
  *
  * When the process exits (unless `verifyAtExit` is false, for a test), every
- * file the run created is checked (replacedFiles). If any was replaced or
- * removed, the run fails: exit code 1, and on stderr and in failure.json
- * "Refusing to accept this run's records: ...". Its records are not to be
- * used; nothing is deleted.
+ * file and folder the run created is checked (replacedEntries). If any was
+ * replaced or removed, the run fails: exit code 1, and on stderr and in
+ * failure.json "Refusing to accept this run's records: ...". Its records are
+ * not to be used; nothing is deleted. Folders are checked there only, not
+ * before each write into them.
  *
  * Returns ownFolder, and close, which closes the descriptors the run holds.
  */
@@ -266,12 +283,11 @@ export function startRun(root, effect, { verifyAtExit = true } = {}) {
   };
   if (verifyAtExit) {
     process.on("exit", () => {
-      const replaced = replacedFiles();
+      const replaced = replacedEntries();
       if (replaced.length > 0) {
         const message =
-          `Refusing to accept this run's records: ${replaced.join(", ")} ${replaced.length === 1 ? "is" : "are"} no longer the ` +
-          `file${replaced.length === 1 ? "" : "s"} this run created (replaced or removed while it ran). Do not use this run's ` +
-          "records; nothing was deleted. Use a fresh case root.";
+          `Refusing to accept this run's records: ${replaced.join("; ")} (replaced or removed while it ran). ` +
+          "Do not use this run's records; nothing was deleted. Use a fresh case root.";
         process.stderr.write(`${message}\n`);
         try {
           writeOutput(root, "failure.json", `${JSON.stringify({ phase: "exit-verification", error: message })}\n`);
@@ -286,8 +302,9 @@ export function startRun(root, effect, { verifyAtExit = true } = {}) {
   return {
     /**
      * Creates `entry`, a folder the run is about to fill, exclusively, and
-     * records its identity (device and inode): refused if something is
-     * there, as one that appeared after the absent-outputs check would be.
+     * records its identity (device and inode), which the exit verification
+     * checks: refused if something is there, as one that appeared after the
+     * absent-outputs check would be.
      */
     ownFolder(entry) {
       if (!(RUN_FOLDERS.includes(entry) || PACKED.test(entry)) || /[\\/]/.test(entry)) {
