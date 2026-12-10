@@ -49,6 +49,8 @@ export interface PlaybackBuild {
   tracePath: string;
   events: HookEventName[];
   fields: readonly EventFieldId[];
+  /** Every file on disk the runtime bundle was built from (bundleRuntime's esbuild metafile). */
+  bundleInputs?: readonly string[];
 }
 
 export type ModelProtocol = "anthropic-messages" | "openai-responses" | "openai-chat";
@@ -573,6 +575,7 @@ export async function buildPlaybackArtifact(
     tracePath,
     events,
     fields,
+    bundleInputs: bundle.inputs,
     ...(override.project ? { project: true } : {}),
   };
 }

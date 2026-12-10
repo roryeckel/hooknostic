@@ -297,6 +297,9 @@ re-run:
   empty global one, and no optional locks: porcelain `git diff` rewrote the
   index after a stat change even with optional locks off. Line endings follow
   `.gitattributes` alone.
+- esbuild fixes its service's folder when it loads (0.28.2 `lib/main.js`,
+  `defaultWD = process.cwd()`), so the runner loads the bundler from the
+  template's scratch folder.
 - No inherited `NODE_*` name, in any spelling, reaches a Node child (pi, the
   PTY host, `npm prefix -g`). `NODE_OPTIONS` and `NODE_PATH` load code,
   `NODE_EXTRA_CA_CERTS` changes trust, `NODE_COMPILE_CACHE` and
@@ -336,17 +339,21 @@ re-run:
   files, tee included. The built `sdk` and `agent-plugin` dist folders, which
   git does not track, must equal a fresh `tsc -p tsconfig.build.json` of their
   sources. A loader hook (`load-recorder.mjs`) records every file the run
-  loads, and the generated extension names every module it bundles. Any of
-  those not covered by the sources, a verified dist folder, `node_modules`
-  or the scratch folder refuses the evidence. On this checkout the build
-  loaded 232 files and bundled 41 modules, all covered.
+  loads, and esbuild's own input list (its metafile, returned by
+  `bundleRuntime` and passed on by `buildPlaybackArtifact`) names every file
+  bundled into the extension. Any of those not covered by the sources, a
+  verified dist folder, `node_modules` or the scratch folder refuses the
+  evidence. On this checkout the build loaded 232 files, and esbuild listed
+  122 bundle inputs, all covered.
 - An exit before the runner's own teardown fails the session and records
   nothing. A TUI whose process exits during the observation fails with its
   exit code and signal (`observePty`). Neither can an RPC process that exits
   before the runner closes its stdin. In print mode the exit is the
   observation, so only the orderly one counts (`printModeExitProblem`):
   - exit code 0 with no signal;
-  - the first scripted reply printed;
+  - stdout exactly the reply to the last request the loopback model served:
+    after one request, the first reply (no continuation); after two, the
+    continuation's. Either outcome can be recorded;
   - a `session_shutdown` recorded by the tee. `AgentSessionRuntime.dispose()`
     emits it from print mode's `finally` (installed `dist`, schema-derived).
 - The scratch-root check's `npm prefix -g` is shared by every probe that calls
@@ -354,9 +361,7 @@ re-run:
   selectors, or `NODE_*` names, and with `NODE_V8_COVERAGE` empty. npm keeps
   its own configuration, proxies included. `npm prefix -g` makes no network
   call, and on Windows it printed the same prefix with and without those
-  names. `scripts/pi-isolated-environment.test.mjs` pins what it removes. esbuild fixes its service's folder when it loads
-  (0.28.2 `lib/main.js`, `defaultWD = process.cwd()`), so the runner loads the
-  bundler from the template's scratch folder.
+  names. `scripts/pi-isolated-environment.test.mjs` pins what it removes.
 - The location check resolves real paths (junctions, symlinks, 8.3 names)
   and refuses a location written with `..`.
 - The TUI's PTY is owned by `pty-host.mjs`, forked into the case folder with
@@ -372,8 +377,9 @@ The committed record shows its exits were the expected ones:
   and one `session_shutdown`. Those are the three marks of print mode's
   orderly exit above. A crash after the first settle would have left a
   non-zero code or a signal, no printed reply, or no `session_shutdown`.
-- **RPC:** all five RPC runs exited 0 after the runner closed their stdin,
-  with one `session_shutdown`.
+- **RPC:** all five RPC runs record exit code 0 and one `session_shutdown`.
+  The runner that made them did not establish whether pi exited before or
+  after it closed pi's stdin.
 - **TUI:** the TUI runs record no exit, since the runner kills them. Their
   observation is positive (a second model request carrying the reason, and a
   second `agent_settled`), which an early exit cannot produce, only cut short.

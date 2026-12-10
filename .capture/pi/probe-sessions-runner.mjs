@@ -324,6 +324,20 @@ export function uncoveredLoads(repo, files, { root, verifiedDists = [], platform
   return [...new Set(uncovered)].sort();
 }
 
+/**
+ * The files the generated extension was bundled from, as esbuild itself
+ * listed them (its metafile, through bundleRuntime and buildPlaybackArtifact's
+ * `bundleInputs`). The path comments in the bundle are not read: a path with a
+ * space in it does not survive being parsed back out of them. A build that
+ * reports no list fails, so --evidence never checks an empty one.
+ */
+export function bundledModules(build) {
+  if (!Array.isArray(build.bundleInputs)) {
+    throw new Error("the extension's build reported no bundle inputs (esbuild metafile); --evidence cannot check them");
+  }
+  return [...build.bundleInputs];
+}
+
 /** The `.js` files under `dir`, relative, with forward slashes. */
 function javascriptFiles(dir) {
   const found = [];
@@ -540,13 +554,24 @@ export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
  * crash has to be told from the orderly exit by what only that exit leaves
  * (installed dist/modes/print-mode.js, schema-derived): exit code 0 with no
  * signal (an error path prints the error and returns 1); stdout exactly the
- * first scripted reply (print mode prints the last assistant message only when
- * it ends normally); and a session_shutdown the tee recorded, which
- * AgentSessionRuntime.dispose() emits from print mode's `finally`.
+ * reply to the last request the loopback model served (print mode prints the
+ * last assistant message only when it ends normally); and a session_shutdown
+ * the tee recorded, which AgentSessionRuntime.dispose() emits from print
+ * mode's `finally`.
+ *
+ * Either outcome the probe exists to tell apart passes: an orderly exit after
+ * one request, printing the first reply (no continuation), or after two,
+ * printing the continuation's. `turns` is the scripted model; `served` is how
+ * many agent requests it answered (the loopback's turnCount). Past the end of
+ * the script it repeats the last turn.
  */
-export function printModeExitProblem({ code, signal = null, stdout }, { reply, events }) {
+export function printModeExitProblem({ code, signal = null, stdout }, { turns, served, events }) {
   if (code !== 0 || signal !== null) return `pi exited with code ${code ?? "none"}, signal ${signal ?? "none"}`;
-  if (stdout.trim() !== reply) return `pi printed ${JSON.stringify(stdout.trim().slice(0, 80))}, not the first reply ${JSON.stringify(reply)}`;
+  if (!(served >= 1)) return "the loopback model served no request";
+  const reply = turns[Math.min(served, turns.length) - 1]?.text;
+  if (stdout.trim() !== reply) {
+    return `pi printed ${JSON.stringify(stdout.trim().slice(0, 80))}, not the reply to the last of ${served} request(s), ${JSON.stringify(reply)}`;
+  }
   if (!(events.session_shutdown >= 1)) return "the tee recorded no session_shutdown, so pi did not shut down in order";
   return undefined;
 }

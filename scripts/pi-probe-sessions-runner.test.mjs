@@ -30,6 +30,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   assertInside,
+  bundledModules,
   checkoutState,
   childEnvironment,
   compareJavaScript,
@@ -934,18 +935,68 @@ describe("observePty", () => {
 
 describe("printModeExitProblem", () => {
   const events = { agent_settled: 1, session_shutdown: 1 };
-  const reply = "FIRST_REPLY";
+  // The stop-prevent sessions' scripted model.
+  const turns = [
+    { kind: "text", text: "FIRST_REPLY" },
+    { kind: "text", text: "CONTINUED_REPLY" },
+  ];
 
-  it("accepts the orderly print-mode exit: code 0, the first reply printed, session_shutdown recorded", () => {
-    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY\n" }, { reply, events })).toBeUndefined();
+  it("accepts an orderly exit after one request, printing the first reply: no continuation", () => {
+    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY\n" }, { turns, served: 1, events })).toBeUndefined();
   });
 
-  it("rejects a crash: a non-zero code, a signal, another output, or no session_shutdown", () => {
-    expect(printModeExitProblem({ code: 1, stdout: "" }, { reply, events })).toMatch(/code 1/);
-    expect(printModeExitProblem({ code: null, signal: "SIGKILL", stdout: "" }, { reply, events })).toMatch(/SIGKILL/);
-    expect(printModeExitProblem({ code: 0, stdout: "" }, { reply, events })).toMatch(/not the first reply/);
-    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY" }, { reply, events: { agent_settled: 1 } })).toMatch(
-      /session_shutdown/,
+  it("accepts an orderly exit after two requests, printing the continuation's reply", () => {
+    const continued = { agent_settled: 2, session_shutdown: 1 };
+    expect(
+      printModeExitProblem({ code: 0, stdout: "CONTINUED_REPLY\n" }, { turns, served: 2, events: continued }),
+    ).toBeUndefined();
+  });
+
+  it("rejects a printed reply that is not the last one served", () => {
+    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY" }, { turns, served: 2, events })).toMatch(
+      /not the reply to the last of 2/,
     );
+    expect(printModeExitProblem({ code: 0, stdout: "CONTINUED_REPLY" }, { turns, served: 1, events })).toMatch(
+      /not the reply to the last of 1/,
+    );
+    expect(printModeExitProblem({ code: 0, stdout: "" }, { turns, served: 1, events })).toMatch(/not the reply/);
+  });
+
+  it("rejects a crash: a non-zero code, a signal, no request served, or no session_shutdown", () => {
+    expect(printModeExitProblem({ code: 1, stdout: "" }, { turns, served: 1, events })).toMatch(/code 1/);
+    expect(printModeExitProblem({ code: null, signal: "SIGKILL", stdout: "" }, { turns, served: 1, events })).toMatch(
+      /SIGKILL/,
+    );
+    expect(printModeExitProblem({ code: 0, stdout: "FIRST_REPLY" }, { turns, served: 0, events })).toMatch(
+      /served no request/,
+    );
+    expect(
+      printModeExitProblem({ code: 0, stdout: "FIRST_REPLY" }, { turns, served: 1, events: { agent_settled: 1 } }),
+    ).toMatch(/session_shutdown/);
+  });
+});
+
+describe("bundledModules", () => {
+  it("lists a bundled module whose path contains a space, from esbuild's own input list", async () => {
+    const { bundleRuntime } = await import("../packages/core/src/bundle.ts");
+    const project = tempDir("hkn-pi-bundle-test-");
+    mkdirSync(join(project, "dir with space"));
+    writeFileSync(join(project, "dir with space", "spaced module.ts"), "export const spaced = 'hkn-spaced';\n");
+    const bundle = await bundleRuntime({
+      source: 'import { spaced } from "./dir with space/spaced module.ts";\nconsole.log(spaced);\n',
+      resolveDir: project,
+    });
+    // As the runner keeps it: the extension on disk beside its input list.
+    const artifactDir = join(project, "artifact");
+    mkdirSync(join(artifactDir, ".pi", "extensions"), { recursive: true });
+    writeFileSync(join(artifactDir, ".pi", "extensions", "hooknostic.js"), bundle.code);
+    const listed = bundledModules({ artifactDir, bundleInputs: bundle.inputs }).map((file) =>
+      realpathSync.native(file),
+    );
+    expect(listed).toContain(realpathSync.native(join(project, "dir with space", "spaced module.ts")));
+  });
+
+  it("refuses a build that reported no input list", () => {
+    expect(() => bundledModules({ artifactDir: "/nowhere" })).toThrow(/no bundle inputs/);
   });
 });

@@ -71,6 +71,7 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const { caseRoot, removeCaseRoot, scratchPiBinary } = await import("./isolated-pi.mjs");
 const {
   assertInside,
+  bundledModules,
   checkoutState,
   childEnvironment,
   distPackages,
@@ -235,10 +236,8 @@ function evidenceRevision() {
   try {
     const { revision, differing } = checkoutState(repo, EVIDENCE_SOURCES, { root, baseEnv });
     if (differing.length > 0) throw new Error(`Evidence sources differ from HEAD:\n${differing.join("\n")}`);
-    const bundle = readFileSync(join(template.artifactDir, ".pi", "extensions", "hooknostic.js"), "utf8");
-    const bundled = [...bundle.matchAll(/^\/\/ (\S+\.(?:[cm]?[jt]s|json))$/gm)].map((match) =>
-      resolve(template.artifactDir, match[1]),
-    );
+    // esbuild's own input list (its metafile), not the bundle's path comments.
+    const bundled = bundledModules(template);
     const files = [...loadedFiles(), ...bundled];
     const dists = distPackages(repo, files);
     for (const name of dists) {
@@ -302,7 +301,7 @@ async function generatedExtension() {
     }
   };
   walk(join(build.artifactDir, ".pi", "extensions"));
-  template = { root, artifactDir: build.artifactDir, sha256: hash.digest("hex") };
+  template = { root, artifactDir: build.artifactDir, sha256: hash.digest("hex"), bundleInputs: build.bundleInputs };
   return template;
 }
 
@@ -594,7 +593,9 @@ for (const [label, config] of selected) {
       if (!config.tui && result.code !== 0) throw new Error(`${label}: Pi exited ${result.code}: ${result.stderr}`);
       // In print mode the exit is the observation: only the orderly one counts.
       if (surface === "print" && config.hook !== undefined) {
-        const problem = printModeExitProblem(result, { reply: config.turns[0].text, events });
+        // Whichever reply the loopback served last: one request and the first
+        // reply, or two and the continuation's, are both orderly outcomes.
+        const problem = printModeExitProblem(result, { turns: config.turns, served: server.turnCount, events });
         if (problem !== undefined) throw new Error(`${label}: ${problem}; nothing was recorded: ${result.stderr}`);
       }
       if (config.hook !== undefined) (records[label] ??= []).push(observation);
