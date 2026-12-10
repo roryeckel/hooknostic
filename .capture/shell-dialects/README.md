@@ -442,3 +442,12 @@ every user's shell configuration. OpenCode's statements are prose the harness
 writes for the model, so their wording is evidence about these builds and not a
 contract. Codex's transcript is an internal file whose format no hook input
 describes.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. OpenCode now starts without the host's `OPENCODE*` variables, its version
+probe runs in homes of its own, and the drift driver's Claude, Codex,
+Copilot and OpenCode drives it uses point every home they do not name at a
+sentinel and check this run's session there. The shells observed are
+unchanged; a re-capture checks more.

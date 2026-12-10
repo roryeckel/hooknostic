@@ -136,3 +136,13 @@ are normalized to stable markers. No account name or credential is recorded.
 
 - POSIX behavior. This capture is Windows-only.
 - Placeholder-like `env` keys.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. Claude Code, OpenCode and Codex, version probes included, now run with a
+home of their own (`scripts/own-home.mjs`) rather than the account's
+`HOME`, `USERPROFILE` and AppData folders, and OpenCode without the host's
+`OPENCODE*` variables; `--out <dir>` sends `observations.json` elsewhere.
+The scripted calls are unchanged. A re-capture may differ in values derived
+from the home, which the committed records do not assert.

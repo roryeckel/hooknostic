@@ -146,3 +146,9 @@ Hooknostic reads the inherited entry before writing its own:
 - **Pi** is untouched: whether a same-named `.pi/mcp.json` entry with
   `enabled: false` suppresses a server an extension registered is unprobed. See
   [`../pi-mcp/README.md`](../pi-mcp/README.md).
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. `v1` now refuses a build that is not OpenCode 1.x ("v1 needs a 1.x build"
+above). The runs recorded here used 1.18.18 for `v1`, which it accepts.

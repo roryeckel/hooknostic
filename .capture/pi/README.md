@@ -1116,3 +1116,11 @@ Package-route probe: install `scratch/hkn-probe-package` into
   print mode (`hasUI: false`). Rendering from `session_start` in the TUI and
   in RPC is covered by [session-start notices](#session-start-notices-130-and-140-windows-2026-10-30).
   Notify from other events is not probed.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. `run-capture.mjs` now needs a capture profile (`HKN_PI_CAPTURE_PROFILE`)
+and runs Pi on a disposable copy of it, in a home of its own; the sessions
+recorded here ran on the account's `~/.pi/agent` and home. It also refuses
+to replace earlier records. The probes' prompts and the tee are unchanged.

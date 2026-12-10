@@ -294,3 +294,10 @@ and [errors, `a hook changed this call's input after auto mode reviewed it`](htt
   *Superseded in part 2026-12-09:* `.capture/claude-auto-mode-rewrite` observed
   it once on the real API.
 - What a WebSocket watch does with a hook's answer; macOS and Linux.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. `monitor.mjs`, `permission-headless.mjs` and `permission-context-pty.mjs`
+now read `--scratch <dir>` and refuse an unknown argument before they start
+Claude (`args.mjs`). What a case does is unchanged.

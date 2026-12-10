@@ -166,3 +166,13 @@ was deleted.
 The 2026-09-21 driver uses only disposable configuration roots and removes its
 scratch projects, isolated homes, marketplaces, plugin installs and recorder
 output in `finally`. The generated `probe/dist/` trees are ignored build output.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. Every harness call, version probes included, now runs with a home of its
+own (`scripts/own-home.mjs`), Codex's version probe with a `CODEX_HOME`, and
+OpenCode with its data, state and cache homes beside its project; `--out
+<dir>` sends `environment-observations.json` elsewhere. The MCP child's
+environment is what this capture records, so a re-capture may report a
+different `envKeyCount` where the home-derived names differ.
