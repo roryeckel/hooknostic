@@ -240,7 +240,9 @@ jobs:
   harness-playback:
     needs: renovate-ready
     if: ${{ !cancelled() && (needs.renovate-ready.result == 'success' || needs.renovate-ready.result == 'skipped') }}
-    name: offline harness playback (${{ matrix.harness }}, ${{ matrix.os }})
+    # TEMPORARY (#355): a pinned entry's name adds its version, so it differs
+    # from the reference-build lanes, whose names and required checks are unchanged.
+    name: offline harness playback (${{ matrix.harness }}${{ matrix.version && format(' {0}', matrix.version) || '' }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -267,6 +269,15 @@ jobs:
             os: ubuntu-latest
           - harness: opencode-v2
             os: windows-latest
+          # TEMPORARY (#355), reverted before merge: the approval and prompt
+          # context routes are first claimed at 2.0.29 and 2.2.0, above the
+          # reference build, so only a pinned newer build drives them.
+          - harness: opencode-v2
+            version: 2.4.6
+            os: ubuntu-latest
+          - harness: opencode-v2
+            version: 2.4.6
+            os: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -291,7 +302,14 @@ jobs:
         id: harness
         shell: bash
         run: |
-          version="$(node --experimental-strip-types scripts/harness-playback-version.mjs '${{ matrix.harness }}')"
+          # TEMPORARY (#355): a pinned entry's version, else the reference build.
+          version='${{ matrix.version }}'
+          if [ -z "$version" ]; then
+            version="$(node --experimental-strip-types scripts/harness-playback-version.mjs '${{ matrix.harness }}')"
+          else
+            # Only for a pinned entry: an empty value would read as a pin.
+            echo "HOOKNOSTIC_PLAYBACK_VERSION=$version" >> "$GITHUB_ENV"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           package="$(node --input-type=module -e 'import { harnessLanes } from "./scripts/harness-lanes.mjs"; console.log(harnessLanes[process.argv[1]].pkg)' '${{ matrix.harness }}')"
           echo "package=$package" >> "$GITHUB_OUTPUT"
@@ -357,7 +375,8 @@ jobs:
         if: runner.os != 'Linux'
         timeout-minutes: 11
         shell: pwsh
-        run: ./scripts/without-network.ps1 -StepTimeoutMinutes 11 -RequireEnv 'HOOKNOSTIC_PLAYBACK,HKN_PLAYBACK_ARTIFACT_DIR,HKN_RIPGREP_DIR' -Run 'pnpm exec vitest run packages/cli/test/harness-playback.test.ts packages/cli/test/opencode-v2-playback.test.ts scripts/pi-drift-driver.test.mjs'
+        # TEMPORARY (#355): a pinned entry also requires its version inside the wrapper.
+        run: ./scripts/without-network.ps1 -StepTimeoutMinutes 11 -RequireEnv '${{ matrix.version && 'HOOKNOSTIC_PLAYBACK,HOOKNOSTIC_PLAYBACK_VERSION,HKN_PLAYBACK_ARTIFACT_DIR,HKN_RIPGREP_DIR' || 'HOOKNOSTIC_PLAYBACK,HKN_PLAYBACK_ARTIFACT_DIR,HKN_RIPGREP_DIR' }}' -Run 'pnpm exec vitest run packages/cli/test/harness-playback.test.ts packages/cli/test/opencode-v2-playback.test.ts scripts/pi-drift-driver.test.mjs'
         env:
           HOOKNOSTIC_PLAYBACK: ${{ matrix.harness }}
           HKN_PLAYBACK_ARTIFACT_DIR: ${{ runner.temp }}/opencode-v2-playback
@@ -383,7 +402,9 @@ jobs:
         if: ${{ always() && matrix.harness == 'opencode-v2' && job.status == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: opencode-v2-playback-${{ matrix.os }}-${{ github.run_attempt }}
+          # TEMPORARY (#355): a pinned entry's artifact names its version, so it
+          # cannot collide with the reference lane's on the same OS.
+          name: opencode-v2-playback-${{ matrix.os }}${{ matrix.version && format('-{0}', matrix.version) || '' }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: warn
           include-hidden-files: true
