@@ -81,9 +81,19 @@ export function startPtyHost(file, args, options) {
   // A host that ends before its terminal reports an exit (it failed to start
   // the terminal, or crashed) ends the terminal as far as the caller can tell.
   host.on("exit", (code) => exited({ exitCode: code ?? -1, signal: undefined }));
+  // A send can still fail after the check, when the host disconnects
+  // meanwhile; Node then reports it to the send's callback, or without one as
+  // an "error" on the host process. Both reach onError, never unhandled.
+  host.on("error", (error) => onError(`pty host: ${error.message}`));
   const send = (message, then) => {
-    if (host.connected) host.send(message, then);
-    else then?.();
+    if (!host.connected) {
+      then?.();
+      return;
+    }
+    host.send(message, (error) => {
+      if (error) onError(`pty host: ${message.type}: ${error.message}`);
+      then?.();
+    });
   };
 
   return {

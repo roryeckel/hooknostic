@@ -37,7 +37,9 @@ import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
 
 const spec = JSON.parse(process.argv[2] ?? "{}");
 const send = (message) => {
-  if (process.connected) process.send(message);
+  // The caller may disconnect between the check and the write: with nobody left
+  // to tell, a failed send is dropped rather than raised as an unhandled error.
+  if (process.connected) process.send(message, () => {});
 };
 const refuse = (message) => {
   send({ type: "error", message });
