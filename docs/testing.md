@@ -486,6 +486,18 @@ clears a dead break once it holds the lock.
 or suite is running in that checkout. After a dead lock and dead break,
 deleting the break is enough; the next bundle then reclaims the dead lock.
 
+**OpenCode v2's case roots are single-use.** `.capture/opencode-v2/drive.mjs`
+never deletes or resets anything in its case root (`HKN_CAPTURE_ROOT`). It
+refuses, before writing or starting anything, a root that already holds any
+name a run would create, naming what it found: "Refusing to run in the case
+root <root>: it already holds …, which this run would create. A case root is
+single-use: nothing in it was deleted or changed. Use a fresh case root." The
+playback tests give each run a fresh folder (the drive's own, under
+`HKN_PLAYBACK_ARTIFACT_DIR`), and the drift driver's `opencode-v2` lane makes
+one per run under `--scratch`. Old roots are the developer's to remove. The
+names, and what a caller may keep in a root, are in
+`.capture/opencode-v2/README.md`, "A case root is single-use".
+
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see

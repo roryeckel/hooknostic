@@ -22,6 +22,51 @@ The driver strips model credentials, redirects all four XDG homes, and uses
 `run --standalone` with the loopback model server. It does not use the user's
 background service. The model replies are constructed; hook payloads are live.
 
+### A case root is single-use
+
+`HKN_CAPTURE_ROOT` names the case root a run writes in; without it, the run
+makes a fresh folder of its own (`hooknostic-v2-*` under
+`HKN_PLAYBACK_ARTIFACT_DIR`, or the OS temp folder). The drive never deletes
+anything in a case root, and never resets one for another run. A run starts
+only in a root that holds none of the names it would create
+(`.capture/opencode-v2/run-files.mjs`):
+
+- every output any mode writes: the sinks (`trace.jsonl`, `mcp-calls.jsonl`,
+  `results.jsonl`, `notifications.jsonl`, `guard.jsonl`),
+  `captured/events.jsonl`, the diagnostics (`phases.jsonl`,
+  `current-phase.json`, `failure.json`, `<phase>.stdout.log` and
+  `<phase>.stderr.log`), and each mode's files (`result.json`, `model.json`,
+  `oauth.json` and the rest of `WRITTEN_FILES`);
+- the folders it creates: `project`, `package-source`, `relocated`, `data`,
+  `config`, `cache`, `state`, `npm-cache`, and any `packed-*`;
+- in `package-registry` mode, `.npmrc`.
+
+Anything else in the root is a caller's and is left alone: notes, settings,
+an archive, a `captured/` folder holding other files, and an `.npmrc` in every
+mode but `package-registry`. That mode writes its own `.npmrc`, pointing npm
+at the run's loopback registry, so an existing one blocks the run rather than
+being used: a caller's registry setting would send the run's install
+elsewhere, and overwriting it would change a caller's file.
+
+A root holding any of those names is refused before anything is written or
+started, and nothing in it changes:
+
+```text
+Refusing to run in the case root <root>: it already holds phases.jsonl, relocated, which this run would create. A case root is single-use: nothing in it was deleted or changed. Use a fresh case root.
+```
+
+Give each run its own root: a new, uniquely named folder. The drift driver's
+`opencode-v2` lane makes one per run under its `--scratch` folder
+(`opencode-v2-run-*`). Old roots are the developer's to remove.
+
+While a run goes, the drive still creates each output exclusively when it
+first writes it, and before every later write checks that the file is still
+the one it created, stopping with a refusal that names it if not. Package
+mode still packs into a `packed-<uuid>` folder it creates and installs that
+archive only. And a link out of the root, or a hard link to a file outside
+it, is still refused before anything is written and before each child starts
+(`outward-links.mjs`).
+
 ## Observations (Windows, 2.0.17, 2026-09-26)
 
 | Probe | Observable result |

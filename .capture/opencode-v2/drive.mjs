@@ -20,15 +20,15 @@ const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
 const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
 await mkdir(root, { recursive: true });
-// A reused root may hold links an earlier run or anyone left, or a file with a
-// second name outside it: refused before anything is written, and again
-// before each phase that starts a child (outward-links.mjs, #355's rule).
+// A root may hold links anyone left, or a file with a second name outside it:
+// refused before anything is written, and again before each phase that starts
+// a child (outward-links.mjs, #355's rule).
 assertNoOutwardLinks(root);
-// Then what the previous run recorded creating goes, and a file this run would
-// write that no run of this drive created is refused (run-files.mjs). Anything
-// else in the root, such as what a caller placed there, is left as it is.
-const { appendOutput, CAPTURE_DIR, OUTPUT_PHASES, SINKS, startRun, tarballFiles, writeOutput, writeOwned } = await import("./run-files.mjs");
-const { ownFolder, establish, listing } = startRun(root);
+// A case root is single-use: one that already holds any name this run would
+// create is refused, and nothing in it is deleted or changed (run-files.mjs).
+// What a caller placed at other names is left as it is.
+const { appendOutput, CAPTURE_DIR, OUTPUT_PHASES, SINKS, startRun, writeOutput, writeOwned } = await import("./run-files.mjs");
+const { ownFolder } = startRun(root, effect);
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
 const diagnostics = createPlaybackDiagnostics(root, effect, {
@@ -40,7 +40,7 @@ const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExec
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
 );
 async function runCaptureProcess(phase, command, args, options) {
-  // Its output log is one the reset knows (run-files.mjs).
+  // Its output log is one the fresh-root check knows (run-files.mjs).
   if (!OUTPUT_PHASES.includes(phase)) throw new Error(`${phase} is not one of run-files.mjs's OUTPUT_PHASES`);
   assertNoOutwardLinks(root);
   return diagnostics.run(phase, async () => {
@@ -232,16 +232,11 @@ if (
   if (effect.startsWith("package")) {
     // Into a folder this run creates, so the archive is the one it packed,
     // never another in the root.
-    const packedName = `packed-${randomUUID()}`;
-    const packed = ownFolder(packedName);
+    const packed = ownFolder(`packed-${randomUUID()}`);
     await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", packed], { cwd: output, env: process.env });
     const archives = (await readdir(packed)).filter((name) => name.endsWith(".tgz"));
     if (archives.length !== 1) throw new Error(`pnpm pack left ${archives.length} archives in ${packed}, not one`);
     const tarball = join(packed, archives[0]);
-    // What each folder's writer reported: pnpm pack, its one archive; the
-    // drive, package-source as its own writes and pnpm's left it.
-    establish(packedName, new Map([[archives[0], listing(packedName).get(archives[0])]]), "pnpm pack");
-    establish("package-source", listing("package-source"), "the drive's build");
     const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
     if (effect === "package-registry") {
       registry = await (await import("./registry.mjs")).startRegistry(manifest, await readFile(tarball));
@@ -254,16 +249,6 @@ if (
         "npm",
         ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", tarball],
         { cwd: installed, env: process.env },
-      );
-      // What npm installs: the archive's files, as the archive lists them, and
-      // its own three files, whose bytes are npm's to choose (by name only).
-      establish(
-        "relocated",
-        new Map([
-          ...["package.json", "package-lock.json", "node_modules/.package-lock.json"].map((file) => [file, null]),
-          ...[...tarballFiles(tarball)].map(([file, sha256]) => [`node_modules/${manifest.name}/${file}`, sha256]),
-        ]),
-        "npm install",
       );
       packagePath = join(installed, "node_modules", manifest.name);
     }
@@ -332,7 +317,7 @@ const env = openCodeV2PlaybackEnv({
   HKN_CAPTURE_DIR: join(root, CAPTURE_DIR),
   HKN_PROBE_EFFECT: effect,
   HKN_PLAYBACK_KEY: "local-playback",
-  // The harness-side sinks, from the table the reset reads (run-files.mjs).
+  // The harness-side sinks, from the table the fresh-root check reads (run-files.mjs).
   ...Object.fromEntries(Object.entries(SINKS).map(([name, file]) => [name, join(root, file)])),
   HKN_MCP_GUARD: effect === "mcp-block" ? "block" : "allow",
   ...(remote ? { HKN_REMOTE_ORIGIN: remote.url, HKN_REMOTE_HEADER: "remote-expanded" } : {}),
