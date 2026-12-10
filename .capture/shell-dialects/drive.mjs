@@ -7,6 +7,8 @@ import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withOwnHome } from "../../scripts/own-home.mjs";
+
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, openCodePlaybackHomes, prepareOpenCodePluginDependency, runProcess, startModelPlayback, withoutOpenCodeHostConfig } =
@@ -202,7 +204,9 @@ async function session(label, script, configuration = {}) {
           models: { "hooknostic-playback": { name: "Playback", limit: { context: 128000, output: 4096 } } },
         } },
       }));
-      const env = { ...withoutOpenCodeHostConfig(withoutCredentials()), PWD: scratch,
+      // A home of its own too: the shell the harness starts writes there
+      // (PowerShell's StartupProfileData-NonInteractive under AppData\Local).
+      const env = { ...withOwnHome(withoutOpenCodeHostConfig(withoutCredentials()), join(root, "home")), PWD: scratch,
         HKN_CAPTURE_DIR: join(root, "captured"), HKN_PROBE_EFFECT: "observe", HKN_PLAYBACK_KEY: "local-playback",
         XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data"),
         XDG_CACHE_HOME: join(root, "cache"), XDG_STATE_HOME: join(root, "state"),

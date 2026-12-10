@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -340,5 +341,7 @@ try {
   server.closeAllConnections();
   await new Promise((resolvePromise) => server.close(resolvePromise));
   rmSync(recordPath, { force: true });
-  rmSync(scratch, { recursive: true, force: true });
+  // Retried: a harness that just exited can hold a file in it a moment longer,
+  // which rmSync gives up on at once (EPERM on Windows).
+  await rm(scratch, { recursive: true, force: true, maxRetries: 30, retryDelay: 250 });
 }

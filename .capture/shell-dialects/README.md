@@ -447,7 +447,8 @@ describes.
 
 The runner's source changed after the observations committed here were
 recorded, and they were not captured again. OpenCode now starts without the host's `OPENCODE*` variables, its version
-probe runs in homes of its own, and the drift driver's Claude, Codex,
+probe runs in homes of its own, its v2 sessions run in a home of their own
+(where the PowerShell they start keeps its profile data), and the drift driver's Claude, Codex,
 Copilot and OpenCode drives it uses point every home they do not name at a
 sentinel and check this run's session there. The shells observed are
 unchanged; a re-capture checks more.
