@@ -70,18 +70,26 @@ export const CREDENTIALS = Object.freeze([
  * - Cloud credential selectors and provider settings: AWS_*, GOOGLE_CLOUD_*,
  *   CLOUDSDK_*, AZURE_*, OTEL_* (Codex 0.175.0's binary names them).
  * - XDG_*: every base folder and the runtime folder.
+ * - Any name holding OPENCODE, in any case: the rule the v2 drive and its
+ *   effect drives used before this module (/API_KEY|...|OPENCODE/), which also
+ *   covers an OpenCode host's own names (OPENCODE, OPENCODE_PID, OPENCODE2_*)
+ *   and the repository's HKN_OPENCODE_BINARY, which no harness child reads. A
+ *   launch sets the OpenCode names it means to afterwards.
+ * - GOOGLE_APPLICATION_*: the credentials file and the rest of that prefix, as
+ *   claude-hook-surface's own strip removed it.
  */
 export const INHERITED_FAMILIES = Object.freeze([
   /^GIT_/i,
   /^NODE_/i,
   /^(?:http|https|all|no|ftp)_proxy$/i,
   /^AWS_/i,
-  /^GOOGLE_APPLICATION_CREDENTIALS$/i,
+  /^GOOGLE_APPLICATION_/i,
   /^GOOGLE_CLOUD_/i,
   /^CLOUDSDK_/i,
   /^AZURE_/i,
   /^OTEL_/i,
   /^XDG_/i,
+  /OPENCODE/i,
 ]);
 
 /**
@@ -95,8 +103,8 @@ export const HARNESS_FAMILIES = Object.freeze([
   /^ANTHROPIC_/i,
   /^CLAUDE/i,
   /^OPENAI_/i,
-  /^OPENCODE(?:_|$)/i,
-  /^OPENCHAMBER(?:_|$)/i,
+  /^OPENCHAMBER/i,
+  /^OPENROUTER_/i,
   /^PI_/i,
   /^CODEX_/i,
   /^AI_AGENT$/i,

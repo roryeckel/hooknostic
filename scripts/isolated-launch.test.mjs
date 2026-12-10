@@ -21,6 +21,184 @@ const tempDir = (prefix) => {
   return dir;
 };
 
+/**
+ * Every strip rule a runner used before it moved to the shared launch, as
+ * master or this branch's earlier rounds had it, with names each rule removed.
+ * The launch must remove every one of them: moving to the shared list may add
+ * removals, never drop one.
+ */
+const REPLACED_RULES = [
+  // .capture/opencode-disabled-mcp/drive.mjs (master): isolatedEnv.
+  ["opencode-disabled-mcp", "/^OPENCODE/", ["OPENCODE", "OPENCODE_CONFIG", "OPENCODE2_BINARY", "OPENCODEX"]],
+  [
+    "opencode-disabled-mcp",
+    "/API_KEY|AUTH_TOKEN|SECRET|TOKEN/",
+    ["EXA_API_KEY", "GH_AUTH_TOKEN", "MY_SECRET", "GITHUB_TOKEN"],
+  ],
+  ["opencode-disabled-mcp", '"AI_PAT"', ["AI_PAT"]],
+  ["opencode-disabled-mcp", '"EXA_API_KEY"', ["EXA_API_KEY"]],
+  ["opencode-disabled-mcp", '"STRIPE_DEV_SECRET_KEY"', ["STRIPE_DEV_SECRET_KEY"]],
+  // .capture/opencode-v2/drive.mjs and the v2 effect drives (master).
+  [
+    "opencode-v2 drive, v2 effect drives",
+    "/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/",
+    ["X_API_KEY", "MY_TOKEN", "OPENCODE_PID", "MY_OPENCODE_DIR"],
+  ],
+  // .capture/claude-hook-surface/common.mjs cleanEnv (master).
+  [
+    "claude-hook-surface",
+    '"CLAUDECODE", "AI_AGENT", "TRACEPARENT", CLAUDE_*',
+    ["CLAUDECODE", "AI_AGENT", "TRACEPARENT", "CLAUDE_CODE_ENTRYPOINT"],
+  ],
+  [
+    "claude-hook-surface",
+    "/^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION|HARNESS_LLM)_/",
+    [
+      "ANTHROPIC_BASE_URL",
+      "OPENAI_BASE_URL",
+      "OPENROUTER_BASE_URL",
+      "AZURE_OPENAI_ENDPOINT",
+      "AWS_REGION",
+      "GOOGLE_APPLICATION_NAME",
+      "HARNESS_LLM_MODEL",
+    ],
+  ],
+  // .capture/skill-invocation/drive.mjs and permission-preservation.mjs (master).
+  [
+    "skill-invocation, permission-preservation",
+    "OPENCODE_CONFIG*, OPENCODE_BINARY, CLAUDE_CODE_OAUTH_TOKEN*, ANTHROPIC_BASE_URL, OPENAI_BASE_URL",
+    [
+      "OPENCODE_CONFIG",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_CONFIG_DIR",
+      "OPENCODE_BINARY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+      "ANTHROPIC_BASE_URL",
+      "OPENAI_BASE_URL",
+    ],
+  ],
+  // .capture/opencode-notice/drive.mjs (master): deleteClaudeNames(..., [/^OPENCODE/, "AI_AGENT"]).
+  ["opencode-notice", '/^CLAUDE/, /^OPENCODE/, "AI_AGENT"', ["CLAUDEX", "CLAUDE_PID", "OPENCODEX", "AI_AGENT"]],
+  // .capture/opencode-permission/run-capture.mjs and the serve lane (master).
+  [
+    "opencode-permission, serve lane",
+    '"OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"',
+    ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"],
+  ],
+  // withoutCredentials(): the driver's CREDENTIAL_NAMES, and the lane's own list (master).
+  [
+    "drift driver, lanes, dispose, turn-fields, skill-directory, shell-dialects",
+    "withoutCredentials()",
+    [
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN",
+      "AZURE_OPENAI_API_KEY",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "CLAUDE_CODE_USE_VERTEX",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "OPENAI_API_KEY",
+      "OPENROUTER_API_KEY",
+      "HARNESS_LLM_API_KEY",
+    ],
+  ],
+  // The lanes' withoutClaudeSession (master) and this branch's earlier withoutOpenCodeHostConfig.
+  [
+    "pty lanes",
+    'withoutClaudeSession: "CLAUDECODE", "AI_AGENT", "TRACEPARENT", /^CLAUDE_/',
+    ["CLAUDECODE", "AI_AGENT", "TRACEPARENT", "CLAUDE_CODE_SESSION_ID"],
+  ],
+  [
+    "OpenCode lanes, earlier rounds",
+    "withoutOpenCodeHostConfig: /^OPENCODE/",
+    ["OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE2_HOME"],
+  ],
+  // .capture/pi/run-capture.mjs (master): /^PI_/ and the probe's own names, which it then set.
+  [
+    "pi run-capture",
+    '/^PI_/, "HKN_CAPTURE_DIR", "HKN_PI_PROBE"',
+    ["PI_CODING_AGENT_DIR", "PI_OFFLINE", "HKN_CAPTURE_DIR"],
+  ],
+  // .capture/codex-model-request/runner.mjs (#352, master): CREDENTIALS, INHERITED_FAMILIES, STRIPPED.
+  [
+    "codex-model-request (#352)",
+    "/API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/i",
+    ["X_API_KEY", "MY_TOKEN", "DB_PASSWORD", "AWS_ACCESS_KEY", "MY_CREDENTIAL"],
+  ],
+  [
+    "codex-model-request (#352)",
+    "INHERITED_FAMILIES",
+    [
+      "GIT_DIR",
+      "NODE_OPTIONS",
+      "https_proxy",
+      "AWS_PROFILE",
+      "GOOGLE_CLOUD_PROJECT",
+      "CLOUDSDK_CONFIG",
+      "AZURE_CONFIG_DIR",
+      "OTEL_EXPORTER_OTLP_HEADERS",
+      "XDG_RUNTIME_DIR",
+    ],
+  ],
+  [
+    "codex-model-request (#352)",
+    "STRIPPED",
+    [
+      "COPILOT_HOME",
+      "ANTHROPIC_MODEL",
+      "CLAUDE_CONFIG_DIR",
+      "OPENAI_ORG",
+      "OPENCODE_CONFIG",
+      "PI_HOME",
+      "CODEX_HOME",
+      "AI_AGENT",
+      "HARNESS_LLM_MODEL",
+    ],
+  ],
+];
+
+describe("the rules the shared launch replaced", () => {
+  it.each(
+    REPLACED_RULES.flatMap(([runner, rule, names]) =>
+      ["win32", "linux"].map((platform) => [runner, rule, names, platform]),
+    ),
+  )("%s: %s is still removed on %s", (_runner, _rule, names, platform) => {
+    const scratch = tempDir("hooknostic-launch-replaced-");
+    const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case"), platform });
+    // Every name as written, and on Windows in two other spellings as well.
+    const spellings = names.flatMap((name) =>
+      platform === "win32" ? [name, name.toLowerCase(), name[0] + name.slice(1).toLowerCase()] : [name],
+    );
+    const inherited = Object.fromEntries(spellings.map((name) => [name, "inherited"]));
+    const { env } = caseEnvironment(launch, {}, { PATH: "/bin", ...inherited });
+    expect(Object.keys(env).filter((name) => spellings.includes(name))).toEqual([]);
+  });
+
+  it("gives a child no AI_PAT in any spelling", () => {
+    const scratch = tempDir("hooknostic-launch-ai-pat-");
+    const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case") });
+    const work = join(scratch, "case", "home");
+    for (const spelling of ["AI_PAT", "ai_pat", "Ai_Pat"]) {
+      const { env, expected } = caseEnvironment(launch, {}, { ...process.env, [spelling]: "hooknostic-synthetic-pat" });
+      assertCaseLaunch(launch, work, env, expected);
+      // What the child itself reads: only whether such a name is there.
+      const seen = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          "process.stdout.write(String(Object.keys(process.env).some((name) => name.toUpperCase() === 'AI_PAT')))",
+        ],
+        { cwd: work, env, encoding: "utf8" },
+      );
+      expect(seen, spelling).toBe("false");
+    }
+  });
+});
+
 describe("a case launch", () => {
   it.each(["win32", "linux"])(
     "removes every inherited record location on %s, in any spelling a child reads",
@@ -32,13 +210,13 @@ describe("a case launch", () => {
         HKN_CAPTURE_ROOT: "/elsewhere",
         HKN_PLAYBACK_ARTIFACT_DIR: "/elsewhere",
         HKN_CAPTURE_DIR: "/elsewhere",
-        HKN_OPENCODE_BINARY: "/opt/opencode",
+        HKN_MODEL_ID: "hooknostic-playback",
         ...(platform === "win32" ? { hkn_capture_root: "/elsewhere" } : {}),
       };
       const { env } = caseEnvironment(launch, {}, inherited);
       for (const name of [...RECORD_LOCATIONS, "hkn_capture_root"]) expect(env[name], name).toBeUndefined();
-      // The repository's other settings stay: a lane needs its binary.
-      expect(env["HKN_OPENCODE_BINARY"]).toBe("/opt/opencode");
+      // The repository's other settings stay.
+      expect(env["HKN_MODEL_ID"]).toBe("hooknostic-playback");
     },
   );
 
