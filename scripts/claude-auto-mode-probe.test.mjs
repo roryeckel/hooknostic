@@ -1,38 +1,73 @@
 // .capture/claude-auto-mode-rewrite: the paid probe's refusals, the
-// environments its children get, and what flag-fetch.mjs records. No harness
-// starts: preflight and the environment builders run in this process, and the
-// probe itself is spawned only with a stand-in `claude` that records how it
-// was started, in cases that stop before any project or terminal exists.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// environments its children get, what its records hold, and what
+// flag-fetch.mjs records. No harness starts: preflight, the environment
+// builders and the version check run in this process (the version check with a
+// stand-in `claude`), the hook and the MCP server are started on their own
+// with a stand-in token, and the probe itself is spawned only to show that it
+// refuses under the test runner.
+import { spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { verifyBinary } from "../.capture/claude-auto-mode-rewrite/binary.mjs";
 import {
   featureFlagRecord,
   FLAG_FETCH_OFF,
   flagFetchOffVariables,
 } from "../.capture/claude-auto-mode-rewrite/flag-fetch.mjs";
 import {
+  AGENT_MARKERS,
   assertPaidEnvironment,
   AUTOMATION_NAMES,
   checkVersion,
   paidEnvironment,
   preflight,
   SPEND_FLAG,
+  within,
 } from "../.capture/claude-auto-mode-rewrite/preflight.mjs";
+import {
+  digestArgs,
+  digestRedactor,
+  exactRedactor,
+  readDigestArgs,
+  REDACTED,
+} from "../.capture/claude-auto-mode-rewrite/redact-secret.mjs";
 import { createLauncher } from "../.capture/claude-hook-outputs/launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
-const probe = fileURLToPath(new URL("../.capture/claude-auto-mode-rewrite/probe.mjs", import.meta.url));
+const here = fileURLToPath(new URL("../.capture/claude-auto-mode-rewrite/", import.meta.url));
+const probe = join(here, "probe.mjs");
+
+// A stand-in token: token characters only, long enough to redact by digest.
+const TOKEN = "hkn-test-oauth-token_4c1f9e2a7b3d5f60";
 
 function withScratch(run) {
   const scratch = mkdtempSync(join(tmpdir(), "hkn-auto-mode-probe-"));
   try {
     return run(scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function withScratchAsync(run) {
+  const scratch = mkdtempSync(join(tmpdir(), "hkn-auto-mode-probe-"));
+  try {
+    return await run(scratch);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -54,22 +89,34 @@ const paidArgs = (claude, ...extra) => [
   "9.9.9",
   ...extra,
 ];
-const quiet = { PATH: process.env.PATH ?? "", HKN_CLAUDE_OAUTH_TOKEN: "test-token-not-real" };
+const quiet = { PATH: process.env.PATH ?? "", HKN_CLAUDE_OAUTH_TOKEN: TOKEN };
+const tty = { stdin: true, stdout: true };
+/** preflight as run by hand from a terminal, unless the input says otherwise. */
+const run = (input) => preflight({ terminal: tty, ...input });
 
 describe("preflight", () => {
   it("refuses --paid without the flag naming the spend", () => {
     withScratch((scratch) => {
       const claude = binaryIn(scratch);
-      expect(() =>
-        preflight({ argv: ["--paid", "--claude", claude, "--claude-version", "9.9.9"], env: quiet }),
-      ).toThrow(`--paid spends model credits: pass ${SPEND_FLAG} as well`);
+      expect(() => run({ argv: ["--paid", "--claude", claude, "--claude-version", "9.9.9"], env: quiet })).toThrow(
+        `--paid spends model credits: pass ${SPEND_FLAG} as well`,
+      );
     });
   });
 
   it.each(AUTOMATION_NAMES)("refuses to start under %s, a CI service or test runner", (name) => {
     withScratch((scratch) => {
       expect(() =>
-        preflight({ argv: paidArgs(binaryIn(scratch), "--scratch", scratch), env: { ...quiet, [name]: "true" } }),
+        run({ argv: paidArgs(binaryIn(scratch), "--scratch", scratch), env: { ...quiet, [name]: "true" } }),
+      ).toThrow(/this is CI or a test runner/);
+    });
+  });
+
+  // Review finding: an empty marker passed. Present at all is set.
+  it.each(AUTOMATION_NAMES)("treats %s set to an empty value as set", (name) => {
+    withScratch((scratch) => {
+      expect(() =>
+        run({ argv: paidArgs(binaryIn(scratch), "--scratch", scratch), env: { ...quiet, [name]: "" } }),
       ).toThrow(/this is CI or a test runner/);
     });
   });
@@ -77,12 +124,29 @@ describe("preflight", () => {
   it("reads an automation variable in any spelling on Windows", () => {
     withScratch((scratch) => {
       expect(() =>
-        preflight({
-          argv: paidArgs(binaryIn(scratch), "--scratch", scratch),
-          env: { ...quiet, Ci: "1" },
-          platform: "win32",
-        }),
+        run({ argv: paidArgs(binaryIn(scratch), "--scratch", scratch), env: { ...quiet, Ci: "1" }, platform: "win32" }),
       ).toThrow(/CI is set/);
+    });
+  });
+
+  // Review finding: a run from inside an agent session was not refused.
+  it.each(AGENT_MARKERS)("refuses to start inside an agent session marked by %s, even empty", (name) => {
+    withScratch((scratch) => {
+      for (const value of ["1", ""]) {
+        expect(() =>
+          run({ argv: paidArgs(binaryIn(scratch), "--scratch", scratch), env: { ...quiet, [name]: value } }),
+        ).toThrow(/inside an agent session/);
+      }
+    });
+  });
+
+  it("refuses unless stdin and stdout are both a terminal", () => {
+    withScratch((scratch) => {
+      const argv = paidArgs(binaryIn(scratch), "--scratch", scratch);
+      for (const terminal of [{ stdin: false, stdout: true }, { stdin: true, stdout: false }, undefined]) {
+        expect(() => preflight({ argv, env: quiet, terminal })).toThrow(/stdin and stdout must both be a terminal/);
+      }
+      expect(run({ argv, env: quiet }).paid).toBe(true);
     });
   });
 
@@ -92,18 +156,18 @@ describe("preflight", () => {
   it.each(FLAG_FETCH_OFF)("refuses --flags-on with an inherited %s, before any variable is removed", (name) => {
     withScratch((scratch) => {
       expect(() =>
-        preflight({
-          argv: paidArgs(binaryIn(scratch), "--flags-on", "--scratch", scratch),
-          env: { ...quiet, [name]: "1" },
-        }),
+        run({ argv: paidArgs(binaryIn(scratch), "--flags-on", "--scratch", scratch), env: { ...quiet, [name]: "1" } }),
       ).toThrow(`--flags-on needs feature-flag fetching, but the environment sets ${name}`);
     });
   });
 
-  it("needs the OAuth token for a paid run", () => {
+  it("needs the OAuth token for a paid run, of a shape the hook and MCP server can redact", () => {
     withScratch((scratch) => {
-      expect(() => preflight({ argv: paidArgs(binaryIn(scratch), "--scratch", scratch), env: { PATH: "x" } })).toThrow(
-        /--paid needs HKN_CLAUDE_OAUTH_TOKEN/,
+      const argv = paidArgs(binaryIn(scratch), "--scratch", scratch);
+      expect(() => run({ argv, env: { PATH: "x" } })).toThrow(/--paid needs HKN_CLAUDE_OAUTH_TOKEN/);
+      expect(() => run({ argv, env: { PATH: "x", HKN_CLAUDE_OAUTH_TOKEN: "short" } })).toThrow(/16 or more/);
+      expect(() => run({ argv, env: { PATH: "x", HKN_CLAUDE_OAUTH_TOKEN: `${TOKEN} with spaces` } })).toThrow(
+        /16 or more/,
       );
     });
   });
@@ -111,14 +175,14 @@ describe("preflight", () => {
   it("takes --scratch and its operand first, so the operand is never read as an option", () => {
     withScratch((scratch) => {
       const claude = binaryIn(scratch);
-      expect(() => preflight({ argv: ["--scratch", SPEND_FLAG, ...paidArgs(claude)], env: quiet })).toThrow(
+      expect(() => run({ argv: ["--scratch", SPEND_FLAG, ...paidArgs(claude)], env: quiet })).toThrow(
         "--scratch needs a folder",
       );
       expect(() =>
-        preflight({ argv: ["--scratch", scratch, "--scratch", scratch, ...paidArgs(claude)], env: quiet }),
+        run({ argv: ["--scratch", scratch, "--scratch", scratch, ...paidArgs(claude)], env: quiet }),
       ).toThrow("--scratch given twice");
       const folder = join(scratch, "runs");
-      expect(preflight({ argv: [...paidArgs(claude), `--scratch=${folder}`], env: quiet }).scratch).toBe(folder);
+      expect(run({ argv: [...paidArgs(claude), `--scratch=${folder}`], env: quiet }).scratch).toBe(folder);
     });
   });
 
@@ -126,20 +190,20 @@ describe("preflight", () => {
     withScratch((scratch) => {
       const claude = binaryIn(scratch);
       const env = quiet;
-      expect(() => preflight({ argv: ["--dry-run", "--claude", "claude", "--claude-version", "9.9.9"], env })).toThrow(
+      expect(() => run({ argv: ["--dry-run", "--claude", "claude", "--claude-version", "9.9.9"], env })).toThrow(
         /absolute path/,
       );
-      expect(() => preflight({ argv: ["--dry-run", "--claude", claude], env })).toThrow(/--claude-version/);
-      expect(() => preflight({ argv: ["--dry-run", "--claude", claude, "--claude-version", "latest"], env })).toThrow(
+      expect(() => run({ argv: ["--dry-run", "--claude", claude], env })).toThrow(/--claude-version/);
+      expect(() => run({ argv: ["--dry-run", "--claude", claude, "--claude-version", "latest"], env })).toThrow(
         /x\.y\.z/,
       );
       expect(() =>
-        preflight({
+        run({
           argv: ["--dry-run", "--claude", join(scratch, "none"), "--claude-version", "9.9.9", "--scratch", scratch],
           env,
         }),
       ).toThrow(/names no file/);
-      expect(() => preflight({ argv: [...paidArgs(claude), "--extra"], env })).toThrow(/unknown argument --extra/);
+      expect(() => run({ argv: [...paidArgs(claude), "--extra"], env })).toThrow(/unknown argument --extra/);
       expect(checkVersion("9.9.9", "9.9.9")).toBe("9.9.9");
       expect(() => checkVersion("9.9.8", "9.9.9")).toThrow("the binary is 9.9.8, not the pinned 9.9.9");
     });
@@ -149,12 +213,27 @@ describe("preflight", () => {
     withScratch((scratch) => {
       const claude = binaryIn(scratch);
       const realHome = join(scratch, "home");
-      const check = (folder) => () =>
-        preflight({ argv: [...paidArgs(claude), "--scratch", folder], env: quiet, realHome });
+      const check = (folder) => () => run({ argv: [...paidArgs(claude), "--scratch", folder], env: quiet, realHome });
       expect(check(join(repo, "scratch-here"))).toThrow(/inside the checkout/);
       expect(check(join(realHome, ".claude", "runs"))).toThrow(/inside the real ~\/.claude/);
       expect(check(scratch)).toThrow(/holds the real home/);
       expect(existsSync(join(repo, "scratch-here"))).toBe(false);
+    });
+  });
+
+  // Review finding: a name that merely began with ".." was read as a parent
+  // step, so a folder inside a prohibited one passed. A fake home: the real
+  // one is never touched.
+  it("compares whole path segments, so a folder named ..name inside a prohibited one is inside it", () => {
+    withScratch((scratch) => {
+      const claude = binaryIn(scratch);
+      const realHome = join(scratch, "home");
+      const check = (folder) => () => run({ argv: [...paidArgs(claude), "--scratch", folder], env: quiet, realHome });
+      expect(check(join(repo, "..scratch"))).toThrow(/inside the checkout/);
+      expect(check(join(realHome, ".claude", "..runs"))).toThrow(/inside the real ~\/.claude/);
+      expect(within(join(scratch, "..runs", "x"), scratch)).toBe(true);
+      expect(within(join(scratch, "..", "elsewhere"), scratch)).toBe(false);
+      expect(existsSync(join(repo, "..scratch"))).toBe(false);
     });
   });
 
@@ -168,7 +247,7 @@ describe("preflight", () => {
       }
       const claude = binaryIn(scratch);
       expect(() =>
-        preflight({
+        run({
           argv: [...paidArgs(claude), "--scratch", join(link, "runs")],
           env: quiet,
           realHome: join(scratch, "home"),
@@ -179,11 +258,11 @@ describe("preflight", () => {
   });
 });
 
-describe("the paid session's environment", () => {
+describe("the paid session's environments", () => {
   const inherited = {
     PATH: process.env.PATH ?? "",
     ANTHROPIC_API_KEY: "sk-not-real",
-    HKN_CLAUDE_OAUTH_TOKEN: "test-token-not-real",
+    HKN_CLAUDE_OAUTH_TOKEN: TOKEN,
     AWS_PROFILE: "someone",
     GIT_DIR: "/elsewhere/.git",
     NODE_OPTIONS: "--require /elsewhere/preload.js",
@@ -192,44 +271,58 @@ describe("the paid session's environment", () => {
     CLAUDECODE: "1",
   };
 
-  it("keeps the token as the one credential, with a scratch home and config and no auto-update", () => {
+  // Review finding: the token was in the pty host's environment, so every
+  // process the host or node-pty started inherited it.
+  it("keeps the token out of the environment the pty host gets, and in the private one alone", () => {
     withScratch((scratch) => {
       const launcher = createLauncher(scratch, { base: inherited });
       const configDir = join(scratch, "run", "claude-config");
-      const env = paidEnvironment(launcher.env, { token: "test-token-not-real", configDir, flagsOn: true, scratch });
-      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("test-token-not-real");
+      const { env, privateEnv } = paidEnvironment(launcher.env, { token: TOKEN, configDir, flagsOn: true, scratch });
+      expect(privateEnv).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN });
+      expect(
+        Object.values(env).some((value) => String(value).includes(TOKEN)),
+        "the token in the host's environment",
+      ).toBe(false);
+      expect(Object.keys(env).map((name) => name.toUpperCase())).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
       for (const name of Object.keys(inherited).filter((name) => name !== "PATH"))
         expect(env[name], name).toBeUndefined();
       expect(env.DISABLE_AUTOUPDATER).toBe("1");
       expect(env.NODE_V8_COVERAGE).toBe("");
       expect(env.CLAUDE_CONFIG_DIR).toBe(configDir);
       for (const name of ["HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR"])
-        expect(env[name].startsWith(scratch), name).toBe(true);
+        expect(within(env[name], scratch), name).toBe(true);
       expect(flagFetchOffVariables(env)).toEqual([]);
-      const off = paidEnvironment(launcher.env, { token: "t", configDir, flagsOn: false, scratch });
-      expect(flagFetchOffVariables(off)).toEqual(["CLAUDE_CODE_DISABLE_FEATURE_FLAGS"]);
+      const off = paidEnvironment(launcher.env, { token: TOKEN, configDir, flagsOn: false, scratch });
+      expect(flagFetchOffVariables(off.env)).toEqual(["CLAUDE_CODE_DISABLE_FEATURE_FLAGS"]);
     });
   });
 
-  it("refuses a second credential, a second token spelling, a Node preload, or auto-update left on", () => {
+  it("refuses the token in the host's environment, a second credential, a Node preload, or auto-update left on", () => {
     withScratch((scratch) => {
       const launcher = createLauncher(scratch, { base: { PATH: "x" } });
       const configDir = join(scratch, "run", "claude-config");
-      const good = paidEnvironment(launcher.env, { token: "t", configDir, flagsOn: true, scratch });
+      const good = paidEnvironment(launcher.env, { token: TOKEN, configDir, flagsOn: true, scratch });
       const check =
-        (env, platform = process.platform) =>
+        (env, privateEnv = good.privateEnv, platform = process.platform) =>
         () =>
-          assertPaidEnvironment(env, { scratch, flagsOn: true, platform });
-      expect(check({ ...good, ANTHROPIC_API_KEY: "sk" })).toThrow(/ANTHROPIC_API_KEY may not be set/);
-      expect(check({ ...good, Claude_Code_Oauth_Token: "t2" }, "win32")).toThrow(/set once, under that exact name/);
-      expect(check({ ...good, NODE_OPTIONS: "--require x" })).toThrow(/NODE_OPTIONS may not be set/);
-      expect(check({ ...good, DISABLE_AUTOUPDATER: "0" })).toThrow(/DISABLE_AUTOUPDATER must be set/);
-      expect(check({ ...good, DISABLE_TELEMETRY: "1" })).toThrow(/feature-flag setting/);
+          assertPaidEnvironment(env, privateEnv, { scratch, flagsOn: true, platform });
+      expect(check({ ...good.env, CLAUDE_CODE_OAUTH_TOKEN: TOKEN })).toThrow(
+        /may not be in the environment the pty host/,
+      );
+      expect(check({ ...good.env, Claude_Code_Oauth_Token: TOKEN }, good.privateEnv, "win32")).toThrow(
+        /may not be in the environment/,
+      );
+      expect(check({ ...good.env, SOMETHING: `x${TOKEN}` })).toThrow(/the token may not be in the environment/);
+      expect(check(good.env, { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, OTHER: "x" })).toThrow(/CLAUDE_CODE_OAUTH_TOKEN alone/);
+      expect(check({ ...good.env, ANTHROPIC_API_KEY: "sk" })).toThrow(/ANTHROPIC_API_KEY may not be set/);
+      expect(check({ ...good.env, NODE_OPTIONS: "--require x" })).toThrow(/NODE_OPTIONS may not be set/);
+      expect(check({ ...good.env, DISABLE_AUTOUPDATER: "0" })).toThrow(/DISABLE_AUTOUPDATER must be set/);
+      expect(check({ ...good.env, DISABLE_TELEMETRY: "1" })).toThrow(/feature-flag setting/);
       // paidEnvironment checks what it builds: a credential in the env it is given stops it.
       expect(() =>
         paidEnvironment(
           { ...launcher.env, ANTHROPIC_API_KEY: "sk" },
-          { token: "t", configDir, flagsOn: true, scratch },
+          { token: TOKEN, configDir, flagsOn: true, scratch },
         ),
       ).toThrow(/ANTHROPIC_API_KEY may not be set/);
     });
@@ -253,60 +346,26 @@ function standInClaude(dir, record, version) {
   return launcher;
 }
 
-/** Spawn the probe. `automation: false` takes this test runner's own variables out, for the cases that must get past them. */
-function spawnProbe(args, env, { automation = true } = {}) {
-  const inheritedEnv = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) =>
-        !/^(HKN_|HOOKNOSTIC_)/i.test(name) &&
-        !FLAG_FETCH_OFF.includes(name.toUpperCase()) &&
-        (automation || !AUTOMATION_NAMES.includes(name.toUpperCase())),
-    ),
-  );
-  return spawnSync(process.execPath, ["--experimental-strip-types", probe, ...args], {
-    encoding: "utf8",
-    timeout: 60_000,
-    env: { ...inheritedEnv, ...env },
-  });
-}
-
-describe("probe.mjs, spawned with a stand-in claude", () => {
-  it("starts nothing under the test runner, and creates no folder", () => {
-    withScratch((dir) => {
-      const record = join(dir, "started.json");
-      const claude = standInClaude(dir, record, "9.9.9");
-      const scratch = join(dir, "scratch");
-      const result = spawnProbe(paidArgs(claude, "--scratch", scratch), {
-        HKN_CLAUDE_OAUTH_TOKEN: "t",
-        VITEST: "true",
-      });
-      expect(result.stderr).toMatch(/this is CI or a test runner/);
-      expect(result.status).not.toBe(0);
-      expect(existsSync(record)).toBe(false);
-      expect(existsSync(scratch)).toBe(false);
-    });
-  }, 90_000);
-
-  it("runs --version scrubbed, in a scratch folder, with auto-update off, and stops on an unpinned version", () => {
+describe("the pinned binary's --version", () => {
+  it("runs scrubbed, in a scratch folder, with auto-update off, and stops on an unpinned version", () => {
     withScratch((dir) => {
       const record = join(dir, "started.json");
       const claude = standInClaude(dir, record, "9.9.8");
       const scratch = join(dir, "scratch");
-      const result = spawnProbe(
-        paidArgs(claude, "--scratch", scratch),
-        {
-          HKN_CLAUDE_OAUTH_TOKEN: "test-token-not-real",
-          ANTHROPIC_API_KEY: "sk-not-real",
-          AWS_PROFILE: "someone",
-          GIT_DIR: join(dir, "elsewhere.git"),
-          XDG_CONFIG_HOME: join(dir, "elsewhere-config"),
-          HTTPS_PROXY: "http://127.0.0.1:9",
-          NODE_OPTIONS: "--no-deprecation",
-        },
-        { automation: false },
-      );
-      expect(result.stderr).toContain("the binary is 9.9.8, not the pinned 9.9.9");
-      expect(result.status).not.toBe(0);
+      mkdirSync(scratch);
+      const base = {
+        PATH: process.env.PATH ?? "",
+        ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }),
+        HKN_CLAUDE_OAUTH_TOKEN: TOKEN,
+        ANTHROPIC_API_KEY: "sk-not-real",
+        AWS_PROFILE: "someone",
+        GIT_DIR: join(dir, "elsewhere.git"),
+        XDG_CONFIG_HOME: join(dir, "elsewhere-config"),
+        HTTPS_PROXY: "http://127.0.0.1:9",
+        NODE_OPTIONS: "--no-deprecation",
+      };
+      const launcher = createLauncher(scratch, { base });
+      expect(() => verifyBinary(launcher, claude, "9.9.9")).toThrow("the binary is 9.9.8, not the pinned 9.9.9");
       const started = JSON.parse(readFileSync(record, "utf8"));
       const names = Object.keys(started.env).map((name) => name.toUpperCase());
       for (const name of [
@@ -321,14 +380,116 @@ describe("probe.mjs, spawned with a stand-in claude", () => {
       ]) {
         expect(names, name).not.toContain(name);
       }
+      expect(Object.values(started.env).some((value) => String(value).includes(TOKEN))).toBe(false);
       expect(started.env.DISABLE_AUTOUPDATER).toBe("1");
       expect(started.env.NODE_V8_COVERAGE).toBe("");
-      const inside = (path) => path.toLowerCase().startsWith(scratch.toLowerCase());
-      expect(inside(started.cwd), started.cwd).toBe(true);
-      expect(inside(started.env.HOME ?? started.env.USERPROFILE), "home").toBe(true);
-      expect(readdirSync(scratch).filter((name) => name.startsWith("auto-mode-rewrite-"))).toEqual([]);
+      expect(within(started.cwd, scratch), started.cwd).toBe(true);
+      expect(within(started.env.HOME ?? started.env.USERPROFILE, scratch), "home").toBe(true);
+      expect(verifyBinary(launcher, standInClaude(dir, record, "9.9.9"), "9.9.9")).toBe("9.9.9");
+    });
+  });
+});
+
+describe("probe.mjs, spawned", () => {
+  it("starts nothing under the test runner, and creates no folder", () => {
+    withScratch((dir) => {
+      const record = join(dir, "started.json");
+      const claude = standInClaude(dir, record, "9.9.9");
+      const scratch = join(dir, "scratch");
+      const result = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", probe, ...paidArgs(claude, "--scratch", scratch)],
+        {
+          encoding: "utf8",
+          timeout: 60_000,
+          env: { ...process.env, HKN_CLAUDE_OAUTH_TOKEN: TOKEN, VITEST: "true" },
+        },
+      );
+      expect(result.stderr).toMatch(/this is CI or a test runner/);
+      expect(result.status).not.toBe(0);
+      expect(existsSync(record)).toBe(false);
+      expect(existsSync(scratch)).toBe(false);
     });
   }, 90_000);
+});
+
+/** Every file under `dir`, with its content. */
+function filesUnder(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath ?? entry.path, entry.name))
+    .map((path) => ({ path, text: readFileSync(path, "utf8") }));
+}
+
+// Review finding: the hook and the MCP server wrote payloads as they arrived,
+// so the token reached disk before any scrub. Now each redacts at its first
+// write, from the digest and length alone.
+describe("records the runner owns, redacted at their first write", () => {
+  it("the hook writes a payload holding the token redacted, and is never given the token", () => {
+    withScratch((dir) => {
+      const out = join(dir, "captured");
+      mkdirSync(out);
+      const args = digestArgs(TOKEN);
+      expect(args.join(" ").includes(TOKEN)).toBe(false);
+      const payload = {
+        tool_name: "Bash",
+        tool_input: { command: `echo ${TOKEN}` },
+        tool_response: { stdout: `x${TOKEN}y ${TOKEN}` },
+      };
+      const result = spawnSync(process.execPath, [join(here, "hook.mjs"), out, "PostToolUse", ...args], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH ?? "",
+          ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }),
+        },
+        timeout: 30_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const files = filesUnder(dir);
+      expect(files.map((file) => file.path)).toEqual([join(out, "PostToolUse.jsonl")]);
+      expect(files[0].text.includes(TOKEN)).toBe(false);
+      expect(files[0].text.split(REDACTED)).toHaveLength(4);
+    });
+  });
+
+  it("the MCP server logs a call holding the token redacted", async () => {
+    await withScratchAsync(async (dir) => {
+      const log = join(dir, "echo-calls.jsonl");
+      const server = spawn(process.execPath, [join(here, "echo-server.mjs"), ...digestArgs(TOKEN)], {
+        env: {
+          PATH: process.env.PATH ?? "",
+          HKN_ECHO_LOG: log,
+          ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }),
+        },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      let replies = "";
+      server.stdout.on("data", (chunk) => (replies += chunk));
+      server.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "echo", arguments: { text: `say ${TOKEN}` } } })}\n`,
+      );
+      const end = Date.now() + 15_000;
+      while (!replies.includes('"id":1') && Date.now() < end) await delay(50);
+      server.kill();
+      await new Promise((resolve) => server.on("exit", resolve));
+      const text = readFileSync(log, "utf8");
+      expect(text.includes(TOKEN)).toBe(false);
+      expect(text).toContain(REDACTED);
+    });
+  }, 30_000);
+
+  it("finds the token by digest anywhere in a run of token characters, and leaves other text alone", () => {
+    const redact = digestRedactor(readDigestArgs(digestArgs(TOKEN)).target);
+    expect(redact(`a ${TOKEN} b`)).toBe(`a ${REDACTED} b`);
+    expect(redact(`pre${TOKEN}post`)).toBe(`pre${REDACTED}post`);
+    expect(redact(`${TOKEN}${TOKEN}`)).toBe(`${REDACTED}${REDACTED}`);
+    expect(redact(`"${TOKEN}"`)).toBe(`"${REDACTED}"`);
+    expect(redact("nothing secret here")).toBe("nothing secret here");
+    expect(digestRedactor(null)(`a ${TOKEN}`)).toBe(`a ${TOKEN}`);
+    expect(exactRedactor(TOKEN)(`a ${TOKEN}`)).toBe(`a ${REDACTED}`);
+    expect(() => readDigestArgs(["--redact-sha256", "nothex", "--redact-length", "30"])).toThrow(/SHA-256 hex digest/);
+  });
 });
 
 describe("flag-fetch.mjs", () => {

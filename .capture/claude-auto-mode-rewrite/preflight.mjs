@@ -9,8 +9,8 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertIsolatedEnvironment, realLocation, withValues } from "../claude-hook-outputs/environment.mjs";
-import { withoutNames } from "../../scripts/environment-names.mjs";
 import { flagFetchOffVariables } from "./flag-fetch.mjs";
+import { assertRedactable } from "./redact-secret.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -29,9 +29,11 @@ export const TOKEN_VARIABLE = "HKN_CLAUDE_OAUTH_TOKEN";
 export const SESSION_TOKEN_NAME = "CLAUDE_CODE_OAUTH_TOKEN";
 
 /**
- * Variables that mean an automated run: a CI service, or a test runner. Under
- * any of them, set to anything, the probe starts nothing: it is never started
- * by a pipeline or a test, by accident or otherwise.
+ * Variables that mean an automated run: a CI service, or a test runner. A
+ * marker counts as set when it is present at all, empty included: an empty
+ * value is still a deliberate setting, and no marker here has a documented
+ * reason to read an empty one as "not CI". Under any of them the probe starts
+ * nothing: it is never started by a pipeline or a test.
  */
 export const AUTOMATION_NAMES = [
   "CI",
@@ -44,6 +46,36 @@ export const AUTOMATION_NAMES = [
   "VITEST_POOL_ID",
   "JEST_WORKER_ID",
   "NODE_TEST_CONTEXT",
+];
+
+/**
+ * Variables that mean the probe was started from inside an agent session: by
+ * an agent's tool call or hook, not by hand. Each is a marker the harness puts
+ * in its children's environment, as this repository records it; present at
+ * all counts as set. Codex, Copilot and pi are not listed: no capture or doc
+ * here records a variable they set for their children.
+ */
+export const AGENT_MARKERS = [
+  // Claude Code's child-process environment builder sets these on every child
+  // (.capture/claude-permission-mode/README.md, "Read from the installed
+  // binaries", 2.1.238 and 2.1.283; packages/cli/test/harness-playback.test.ts,
+  // "Claude PTY environment"). The env-vars reference documents CLAUDECODE and
+  // CLAUDE_CODE_CHILD_SESSION as set in the processes Claude Code spawns.
+  "CLAUDECODE",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_PID",
+  // Added by the same builder on 2.1.283 (same README).
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  // Added by the same builder under some conditions (same README).
+  "AI_AGENT",
+  // The launcher of an enclosing session sets it, and Claude Code keeps an
+  // inherited one (same README; the playback test's enclosing-session case).
+  "CLAUDE_CODE_ENTRYPOINT",
+  // An OpenCode-hosted session's children carry these
+  // (packages/cli/test/harness-playback.test.ts, the OpenCode serve lane).
+  "OPENCODE",
+  "OPENCODE_PID",
 ];
 
 const USAGE =
@@ -108,34 +140,51 @@ export function parseArgs(argv) {
   return { mode: paid ? (flags.has("--flags-on") ? "paid-flags-on" : "paid") : "dry-run", paid, flagsOn: flags.has("--flags-on"), scratch, claude, claudeVersion };
 }
 
-/** True when `path` is `root` or inside it, on disk (links and short names resolved), case ignored on Windows. */
-function within(path, root, platform) {
+/**
+ * True when `path` is `root` or inside it, on disk (links and short names
+ * resolved), case ignored on Windows. Compared by whole path segments: only a
+ * first segment that is exactly `..` leaves `root`, so a folder named, say,
+ * `..scratch` inside it is inside.
+ */
+export function within(path, root, platform = process.platform) {
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
   const from = relative(fold(realLocation(root)), fold(realLocation(path)));
-  return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+  if (from === "") return true;
+  if (isAbsolute(from)) return false;
+  return from.split(/[\\/]+/)[0] !== "..";
 }
 
 /**
- * The run's plan, or a refusal. Nothing is created or started. The order:
- * the command line, then an automated run (CI or a test runner), then, for a
- * paid run, the token, then for --flags-on whatever would turn fetching off
- * (read before any variable is removed, so CLAUDE_CODE_DISABLE_FEATURE_FLAGS
- * and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC are refused, not dropped), then
- * the folders: the scratch folder, where it is on disk, may not be in the
- * checkout (Claude Code would read its CLAUDE.md and settings from there), in
- * the real ~/.claude, or the real home itself; and the pinned binary must
- * exist.
+ * The run's plan, or a refusal. Nothing is created or started. The order: the
+ * command line; an automated run (CI or a test runner); an agent session;
+ * stdin or stdout not a terminal; for a paid run, the token (present and of a
+ * shape the hook and MCP server can redact by digest); for --flags-on,
+ * whatever would turn fetching off (read before any variable is removed, so
+ * CLAUDE_CODE_DISABLE_FEATURE_FLAGS and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+ * are refused, not dropped); then the folders: the scratch folder, where it
+ * is on disk, may not be in the checkout (Claude Code would read its
+ * CLAUDE.md and settings from there), in the real ~/.claude, or hold the real
+ * home; and the pinned binary must exist.
  *
- * @param {{ argv: readonly string[], env: Record<string, string | undefined>, platform?: string, realHome?: string, repo?: string }} input
+ * @param {{ argv: readonly string[], env: Record<string, string | undefined>, terminal: { stdin: boolean, stdout: boolean }, platform?: string, realHome?: string, repo?: string }} input
  */
-export function preflight({ argv, env, platform = process.platform, realHome = homedir(), repo = REPO }) {
+export function preflight({ argv, env, terminal, platform = process.platform, realHome = homedir(), repo = REPO }) {
   const args = parseArgs(argv);
-  const automated = AUTOMATION_NAMES.filter((name) => (read(env, name, platform) ?? "") !== "");
+  const automated = AUTOMATION_NAMES.filter((name) => read(env, name, platform) !== undefined);
   if (automated.length > 0) {
     throw new Error(`refused: ${automated.join(", ")} ${automated.length === 1 ? "is" : "are"} set, so this is CI or a test runner; this probe starts a live harness and is run only by hand`);
   }
-  if (args.paid && (read(env, TOKEN_VARIABLE, platform) ?? "") === "") {
-    throw new Error(`--paid needs ${TOKEN_VARIABLE}: an OAuth token from \`claude setup-token\`, the run's only login`);
+  const agent = AGENT_MARKERS.filter((name) => read(env, name, platform) !== undefined);
+  if (agent.length > 0) {
+    throw new Error(`refused: ${agent.join(", ")} ${agent.length === 1 ? "is" : "are"} set, so this runs inside an agent session; run it by hand from your own terminal`);
+  }
+  if (terminal?.stdin !== true || terminal?.stdout !== true) {
+    throw new Error("refused: stdin and stdout must both be a terminal; this probe is run by hand");
+  }
+  if (args.paid) {
+    const token = read(env, TOKEN_VARIABLE, platform) ?? "";
+    if (token === "") throw new Error(`--paid needs ${TOKEN_VARIABLE}: an OAuth token from \`claude setup-token\`, the run's only login`);
+    assertRedactable(token);
   }
   if (args.flagsOn) {
     const conflicting = flagFetchOffVariables(env);
@@ -160,36 +209,43 @@ export function checkVersion(reported, pinned) {
 }
 
 /**
- * The paid session's environment: the launcher's (credentials, an enclosing
- * session's variables, Git, XDG, Node and proxy variables gone; a scratch
- * home, temp and config dir; DISABLE_AUTOUPDATER=1, GIT_CONFIG_NOSYSTEM=1,
- * NODE_V8_COVERAGE=""), the run's own config dir, the token as
- * CLAUDE_CODE_OAUTH_TOKEN, and for a flags-off run
- * CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1. Checked before it is returned.
+ * The paid session's environments. `env` is what the pty host and everything
+ * it starts get: the launcher's (credentials, an enclosing session's
+ * variables, Git, XDG, Node and proxy variables gone; a scratch home, temp and
+ * config dir; DISABLE_AUTOUPDATER=1, GIT_CONFIG_NOSYSTEM=1,
+ * NODE_V8_COVERAGE=""), the run's own config dir, and for a flags-off run
+ * CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1. It holds no credential. `privateEnv`
+ * holds the token as CLAUDE_CODE_OAUTH_TOKEN alone, for the host to merge
+ * into Claude Code's own launch (scripts/pty-host.mjs, privateEnv). Both are
+ * checked before they are returned.
  */
 export function paidEnvironment(launcherEnv, { token, configDir, flagsOn, scratch, platform = process.platform }) {
-  const env = withValues(
-    launcherEnv,
-    { CLAUDE_CONFIG_DIR: configDir, [SESSION_TOKEN_NAME]: token, ...(flagsOn ? {} : { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1" }) },
-    { platform },
-  );
-  assertPaidEnvironment(env, { scratch, flagsOn, platform });
-  return env;
+  const env = withValues(launcherEnv, { CLAUDE_CONFIG_DIR: configDir, ...(flagsOn ? {} : { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1" }) }, { platform });
+  const privateEnv = { [SESSION_TOKEN_NAME]: token };
+  assertPaidEnvironment(env, privateEnv, { scratch, flagsOn, platform });
+  return { env, privateEnv };
 }
 
 /**
- * Throws unless `env` is one the paid session may start with: the token once,
- * under its exact name; everything else as the launcher's check requires of any
- * child (assertIsolatedEnvironment), so no other credential, selector, Git,
- * XDG outside the scratch folder, Node preload or proxy; and the feature-flag
- * setting the mode names.
+ * Throws unless `env` and `privateEnv` are what the paid session may start
+ * with. `env` holds no credential at all, the token included in any
+ * spelling, and passes the launcher's check of any child
+ * (assertIsolatedEnvironment: no credential, selector, Git, XDG outside the
+ * scratch folder, Node preload or proxy), with the feature-flag setting the
+ * mode names. `privateEnv` is exactly the token, under its exact name.
  */
-export function assertPaidEnvironment(env, { scratch, flagsOn, platform = process.platform }) {
-  const spellings = Object.keys(env).filter((key) => (platform === "win32" ? key.toUpperCase() === SESSION_TOKEN_NAME : key === SESSION_TOKEN_NAME));
-  if (spellings.length !== 1 || spellings[0] !== SESSION_TOKEN_NAME || (env[SESSION_TOKEN_NAME] ?? "") === "") {
-    throw new Error(`the paid session needs ${SESSION_TOKEN_NAME} set once, under that exact name`);
+export function assertPaidEnvironment(env, privateEnv, { scratch, flagsOn, platform = process.platform }) {
+  const names = Object.keys(privateEnv ?? {});
+  if (names.length !== 1 || names[0] !== SESSION_TOKEN_NAME || (privateEnv[SESSION_TOKEN_NAME] ?? "") === "") {
+    throw new Error(`the paid session's private environment must be ${SESSION_TOKEN_NAME} alone`);
   }
-  assertIsolatedEnvironment(withoutNames(env, [SESSION_TOKEN_NAME], { platform }), scratch, { platform });
+  if (read(env, SESSION_TOKEN_NAME, platform) !== undefined) {
+    throw new Error(`${SESSION_TOKEN_NAME} may not be in the environment the pty host and its children get`);
+  }
+  if (Object.values(env).some((value) => String(value).includes(privateEnv[SESSION_TOKEN_NAME]))) {
+    throw new Error("the token may not be in the environment the pty host and its children get");
+  }
+  assertIsolatedEnvironment(env, scratch, { platform });
   const off = flagFetchOffVariables(env);
   const expected = flagsOn ? [] : ["CLAUDE_CODE_DISABLE_FEATURE_FLAGS"];
   if (JSON.stringify(off) !== JSON.stringify(expected)) {

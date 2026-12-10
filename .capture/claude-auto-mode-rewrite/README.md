@@ -115,8 +115,9 @@ record came out byte-identical, so the original pairing was right.
 
 After the two runs the runner was brought to the conventions every capture
 runner follows (`.capture/README.md`). None of this has been exercised by a
-paid run, and no run was made to test it: it is checked by
-`scripts/claude-auto-mode-probe.test.mjs`, which starts no harness.
+paid run, and no run was made to test it. It is checked by
+`scripts/claude-auto-mode-probe.test.mjs` and, for the shared pty host's
+private environment, `scripts/pty-process.test.mjs`. Neither starts a harness.
 
 **Starting it.** `preflight.mjs` decides everything before anything else
 loads, a folder is created or a process starts:
@@ -130,32 +131,84 @@ HKN_CLAUDE_OAUTH_TOKEN=<token> probe.mjs [--scratch <dir>] --paid --spend-model-
 - `--scratch` and its operand are taken out first, so the operand is never
   read as an option. Any other unknown argument is refused.
 - A paid run needs `--paid` and `--spend-model-credits` together.
-- Either mode refuses under CI or a test runner: `CI`, `GITHUB_ACTIONS`,
-  `GITLAB_CI`, `BUILDKITE`, `TF_BUILD`, `VITEST`, `VITEST_WORKER_ID`,
-  `VITEST_POOL_ID`, `JEST_WORKER_ID` or `NODE_TEST_CONTEXT` set to anything.
+- Either mode refuses under CI or a test runner, when any of these is present,
+  even empty: `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `TF_BUILD`,
+  `VITEST`, `VITEST_WORKER_ID`, `VITEST_POOL_ID`, `JEST_WORKER_ID` or
+  `NODE_TEST_CONTEXT`. An empty value is still a deliberate setting, and none
+  of these has a documented reason to read an empty one as unset.
+- Either mode refuses inside an agent session, when any of these markers is
+  present, even empty:
+  - `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_SESSION_ID` and
+    `CLAUDE_PID`: Claude Code's child-process environment builder sets them
+    on every child (`.capture/claude-permission-mode/README.md`, "Read from the
+    installed binaries", 2.1.238 and 2.1.283; and the "Claude PTY environment"
+    case in `packages/cli/test/harness-playback.test.ts`). The env-vars
+    reference also documents `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`.
+  - `CLAUDE_CODE_SESSION_ATTENDED` and `AI_AGENT`: the same builder, on 2.1.283
+    and under some conditions (same README).
+  - `CLAUDE_CODE_ENTRYPOINT`: set by an enclosing session's launcher, and kept
+    when inherited (same README and test).
+  - `OPENCODE` and `OPENCODE_PID`: carried by an OpenCode-hosted session's
+    children (`packages/cli/test/harness-playback.test.ts`, the OpenCode serve
+    lane).
+  - Codex, Copilot and pi are not covered: nothing in this repository records
+    a variable they set for their children.
+- Either mode refuses unless stdin and stdout are both a terminal.
+- For a paid run, the token must be 16 or more characters from
+  `A-Za-z0-9._~+/=-`, so the hook and MCP server can redact it by digest
+  (below).
 - `--flags-on` refuses an inherited variable that turns flag fetching off:
   `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `DISABLE_GROWTHBOOK`,
   `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` or
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. They are read before any
   variable is removed, so the last two are refused rather than dropped.
-- The scratch folder, compared where it is on disk (links and short names
-  resolved), may not be in the checkout, where Claude Code would read the
-  repository's `CLAUDE.md` and settings; nor in the real `~/.claude`; nor hold
-  the real home.
+- The scratch folder may not be in the checkout, where Claude Code would read
+  the repository's `CLAUDE.md` and settings; nor in the real `~/.claude`; nor
+  hold the real home. It is compared where it is on disk (links and short
+  names resolved), by whole path segments, so a folder named `..name` is
+  inside its parent.
 - The binary is pinned: `--claude` names it by absolute path, and its
   `--version` must report `--claude-version`. If it does not, the run stops
   before its project exists.
 
 **What it takes from the real account.** A paid run's only login is an OAuth
-token from `claude setup-token`, read from `HKN_CLAUDE_OAUTH_TOKEN` and given
-to the session alone as `CLAUDE_CODE_OAUTH_TOKEN`. The env-vars reference
-documents it as an alternative to `/login` that takes precedence over stored
-credentials. Nothing else comes from the real account. The session's `HOME`,
-`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, temp folder and `CLAUDE_CONFIG_DIR`
-are scratch folders, and its project is a scratch folder too. Its config starts
-as `{ "hasCompletedOnboarding": true }`, with no flag cache. The token is never
-written: any occurrence is replaced before a summary, screen or transcript is
-saved.
+token from `claude setup-token`, read from `HKN_CLAUDE_OAUTH_TOKEN`. The
+env-vars reference documents `CLAUDE_CODE_OAUTH_TOKEN` as an alternative to
+`/login` that takes precedence over stored credentials. Nothing else comes from
+the real account. The session's `HOME`, `USERPROFILE`, `APPDATA`,
+`LOCALAPPDATA`, temp folder and `CLAUDE_CONFIG_DIR` are scratch folders, and
+its project is a scratch folder too. Its config starts as
+`{ "hasCompletedOnboarding": true }`, with no flag cache.
+
+**Where the token goes.** Only into Claude Code's own launch. The pty host
+starts with an environment that holds no credential, and so does everything it
+starts, which on Windows includes node-pty's console-list agent. The runner
+then passes `CLAUDE_CODE_OAUTH_TOKEN` over the host's IPC channel
+(`startPtyHost`'s `privateEnv`), and the host merges it into the one
+environment it hands node-pty's spawn of Claude Code, never into its own
+`process.env` or onto a command line. The same holds under
+`NODE_DEBUG=child_process`, which prints every spawn's whole environment. The
+hooks and the MCP server are Claude Code's own children, so they get whatever
+Claude Code passes them, which may include the token.
+
+**What is redacted, and what is not.** Every record the runner owns is
+redacted at its first write:
+
+- The runner's own files (`summary.raw.json`, `screen-*.txt`, its copy of the
+  transcript) and console summary: it holds the token and replaces it exactly.
+- The hook's records (`captured/<event>.jsonl`) and the MCP server's log
+  (`echo-calls.jsonl`). Neither is handed the token. Each gets its SHA-256
+  digest and length as arguments, written into the scratch project's
+  `.claude/settings.json` and `mcp.json`, and replaces any run of token
+  characters whose window of that length hashes to the digest
+  (`redact-secret.mjs`). Neither reads a credential from its environment.
+
+Claude Code's own files are not the runner's and are not redacted: its
+transcript under `<run>/claude-config/projects/`, and its state in
+`<run>/claude-config/.claude.json` and the rest of that folder. A tool's
+output can put the token there, for instance a command that prints its
+environment. Treat the scratch folder as holding a credential until it is
+deleted.
 
 **What it reads and writes in the real home.** Nothing, by design. As a check,
 it lists the real `~/.claude` top level, `~/.claude.json`, the native
@@ -165,23 +218,19 @@ after the session, and records what changed, writer unknown (another Claude
 Code session on the host may have written it). It also records whether the
 pinned binary's hash changed.
 
-**Children.** `--version`, `git init` and the dry run's session start through
-the launcher of `.capture/claude-hook-outputs` (`launch.mjs`). Each gets a
-scratch working folder and an environment without credentials, credential
-selectors, `CLAUDE*` session variables, `GIT_*`, `XDG_*`, Node preloads and
-paths, or proxies, with `NODE_V8_COVERAGE=""`, `GIT_CONFIG_NOSYSTEM=1` and
-`DISABLE_AUTOUPDATER=1`, checked before it starts. The paid session's
-environment is the same, plus its config dir and the token, checked the same
-way with the token as the one credential allowed. The hooks and the MCP server
-are the session's own children and get whatever Claude Code passes them,
-which may include the token. They write only the payloads and arguments they
-receive.
+**Children.** `--version`, `git init`, the pty host and the dry run's session
+start through, or are checked by, the launcher of
+`.capture/claude-hook-outputs` (`launch.mjs`). Each gets a scratch working
+folder and an environment without credentials, credential selectors,
+`CLAUDE*` session variables, `GIT_*`, `XDG_*`, Node preloads and paths, or
+proxies, with `NODE_V8_COVERAGE=""`, `GIT_CONFIG_NOSYSTEM=1` and
+`DISABLE_AUTOUPDATER=1`, checked before it starts.
 
 **The terminal.** The shared pty host (`scripts/pty-host.mjs`, through
 `scripts/pty-process.mjs`, with its macOS spawn-helper check) opens it, in the
-session's checked environment and the scratch project. Screen reading and the
-first-run walk come from `.capture/claude-hook-outputs/pty.mjs`. The probe's
-own copies of those helpers were removed.
+scratch project. Screen reading and the first-run walk come from
+`.capture/claude-hook-outputs/pty.mjs`. The probe's own copies of those helpers
+were removed.
 
 **What a run records**, all in its own scratch folder:
 

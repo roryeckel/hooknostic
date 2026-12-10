@@ -14,14 +14,17 @@
 //   hooks, the MCP server and the drive; no credentials, no spend.
 // --paid --spend-model-credits: ONE interactive session against the real API
 //   (Haiku 5.5, project settings only, strict MCP config, auto mode). Its only
-//   login is HKN_CLAUDE_OAUTH_TOKEN, handed to the session as
-//   CLAUDE_CODE_OAUTH_TOKEN; its home, temp folder and CLAUDE_CONFIG_DIR are
-//   scratch folders, so it reads nothing else from the real account. Without
+//   login is HKN_CLAUDE_OAUTH_TOKEN, handed to Claude Code's own launch alone
+//   as CLAUDE_CODE_OAUTH_TOKEN, over the pty host's IPC channel (privateEnv):
+//   the host's environment, and whatever else the host or node-pty starts,
+//   never holds it. Its home, temp folder and CLAUDE_CONFIG_DIR are scratch
+//   folders, so it reads nothing else from the real account. Without
 //   --flags-on it sets CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1 (so the server
 //   reviews, with no fallback classifier); with it, fetching stays enabled.
 //
 // Before anything else loads, preflight.mjs refuses: under CI or a test
-// runner; --paid without --spend-model-credits or without the token;
+// runner; inside an agent session (AGENT_MARKERS); when stdin or stdout is
+// not a terminal; --paid without --spend-model-credits or without the token;
 // --flags-on with any variable that turns flag fetching off; a scratch folder
 // in the checkout, the real ~/.claude or holding the real home; a binary not
 // named by absolute path or a version not given. The binary's --version must
@@ -48,17 +51,25 @@
 // recorded, writer unknown.
 //
 // Writes the run's records, screens included, to its own folder in the
-// scratch folder; promote.mjs reads them there. The token is never written:
-// any occurrence is replaced before a file is written.
+// scratch folder; promote.mjs reads them there. Every record the runner owns
+// is redacted at its first write: its own (the token replaced exactly), the
+// hook's and the MCP server's (by the token's digest; redact-secret.mjs).
+// Claude Code's own files under the scratch CLAUDE_CONFIG_DIR, its
+// transcript included, are not the runner's and are not redacted: the
+// scratch folder holds a credential until it is deleted.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { checkVersion, paidEnvironment, preflight, readToken, SESSION_TOKEN_NAME, TOKEN_VARIABLE } from "./preflight.mjs";
+import { paidEnvironment, preflight, readToken, SESSION_TOKEN_NAME, TOKEN_VARIABLE } from "./preflight.mjs";
 
-const plan = preflight({ argv: process.argv.slice(2), env: process.env });
+const plan = preflight({
+  argv: process.argv.slice(2),
+  env: process.env,
+  terminal: { stdin: process.stdin.isTTY === true, stdout: process.stdout.isTTY === true },
+});
 
 // Loaded only past the refusals: the launcher, the pty host, the playback
 // harness and the terminal reader. A refused run loads and starts none of them.
@@ -68,6 +79,8 @@ const { startModelPlayback } = await import("../claude-hook-outputs/common.mjs")
 const { createScreen, SETTLE_MS, sleep, until, walk } = await import("../claude-hook-outputs/pty.mjs");
 const { startPtyHost } = await import("../../scripts/pty-process.mjs");
 const { costModels, featureFlagRecord, FLAG_FETCH_OFF, statusRow } = await import("./flag-fetch.mjs");
+const { digestArgs, exactRedactor } = await import("./redact-secret.mjs");
+const { verifyBinary } = await import("./binary.mjs");
 
 const HERE = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const MODEL = "claude-haiku-5-5";
@@ -87,13 +100,15 @@ const rows = (path) =>
     : [];
 const sha = (path) => (existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null);
 const token = plan.paid ? readToken(process.env) : undefined;
-/** `text` with the token replaced: applied to everything this run writes. */
-const scrub = (text) => (token === undefined ? text : String(text).replaceAll(token, "<oauth-token>"));
+/** The runner's own redaction, applied to everything it writes, at the first write. */
+const scrub = exactRedactor(token);
+/** What the hook and the MCP server are told to redact: the token's digest and length, never the token. */
+const redactArgs = token === undefined ? [] : digestArgs(token);
 
 // --- the folders and the launcher ------------------------------------------------
 mkdirSync(plan.scratch, { recursive: true });
 const launcher = createLauncher(plan.scratch);
-const version = checkVersion(launcher.version(plan.claude), plan.claudeVersion);
+const version = verifyBinary(launcher, plan.claude, plan.claudeVersion);
 
 const root = mkdtempSync(join(plan.scratch, `auto-mode-rewrite-${plan.mode}-`));
 assertPathInside(root, "the run's folder", plan.scratch);
@@ -102,7 +117,7 @@ const tee = join(root, "captured");
 const configDir = join(root, "claude-config");
 for (const path of [project, tee, join(project, ".claude"), configDir]) mkdirSync(path, { recursive: true });
 launcher.exec("git", ["init", "-q", "--initial-branch=master"], { cwd: project, env: launcher.env });
-const hookCommand = (label) => ({ type: "command", command: "node", args: [join(HERE, "hook.mjs"), tee, label], timeout: 30 });
+const hookCommand = (label) => ({ type: "command", command: "node", args: [join(HERE, "hook.mjs"), tee, label, ...redactArgs], timeout: 30 });
 writeFileSync(
   join(project, ".claude/settings.json"),
   JSON.stringify({ hooks: Object.fromEntries(LABELS.map((label) => [label, [{ hooks: [hookCommand(label)] }]])) }, null, 2),
@@ -111,7 +126,7 @@ const echoLog = join(root, "echo-calls.jsonl");
 const mcpConfig = join(root, "mcp.json");
 writeFileSync(
   mcpConfig,
-  JSON.stringify({ mcpServers: { hkn_echo: { type: "stdio", command: "node", args: [join(HERE, "echo-server.mjs")], env: { HKN_ECHO_LOG: echoLog } } } }, null, 2),
+  JSON.stringify({ mcpServers: { hkn_echo: { type: "stdio", command: "node", args: [join(HERE, "echo-server.mjs"), ...redactArgs], env: { HKN_ECHO_LOG: echoLog } } } }, null, 2),
 );
 // The session's config starts with onboarding done and no flag cache. A paid
 // session's login is the token; a dry run's is the loopback key, approved.
@@ -121,10 +136,14 @@ writeFileSync(
 );
 
 // --- the session's environment -------------------------------------------------
+// `env` is what the pty host and everything it starts get: no credential.
+// A paid run's token is in `privateEnv`, which the host merges into Claude
+// Code's own launch alone (scripts/pty-host.mjs).
 let env;
+let privateEnv;
 let server;
 if (plan.paid) {
-  env = paidEnvironment(launcher.env, { token, configDir, flagsOn: plan.flagsOn, scratch: plan.scratch });
+  ({ env, privateEnv } = paidEnvironment(launcher.env, { token, configDir, flagsOn: plan.flagsOn, scratch: plan.scratch }));
 } else {
   server = await startModelPlayback("anthropic-messages", "rewrite", [
     { kind: "tool", toolName: "Bash", arguments: { command: "echo HKN-BASH-ORIGINAL", description: "echo" } },
@@ -179,7 +198,9 @@ const configBefore = JSON.parse(readFileSync(join(configDir, ".claude.json"), "u
 const startedAt = Date.now();
 const screen = createScreen();
 assertPathInside(project, "the session's working folder", plan.scratch);
-const term = plan.paid ? startPtyHost(plan.claude, argv, { env, cwd: project }) : launcher.spawnPty(plan.claude, argv, { env, cwd: project });
+const term = plan.paid
+  ? startPtyHost(plan.claude, argv, { env: launcher.check(env), privateEnv, cwd: project })
+  : launcher.spawnPty(plan.claude, argv, { env, cwd: project });
 let exited = false;
 term.onExit(() => {
   exited = true;
