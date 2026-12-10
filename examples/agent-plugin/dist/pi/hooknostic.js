@@ -212,97 +212,142 @@ function hook(event, spec) {
 }
 
 // ../../packages/sdk/dist/json.js
-function isPlainObject(value) {
-  const prototype = Object.getPrototypeOf(value);
+var STOP = new Error("not a canonical JSON value");
+function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
-function hasToJson(value) {
-  let prototype = value;
-  while (prototype !== null) {
-    if (Object.getOwnPropertyDescriptor(prototype, "toJSON") !== void 0)
+function inheritsToJson(prototype, origin) {
+  const seen = /* @__PURE__ */ new Set([origin]);
+  for (let link = prototype; link !== null; link = Object.getPrototypeOf(link)) {
+    if (seen.has(link))
       return true;
-    prototype = Object.getPrototypeOf(prototype);
+    seen.add(link);
+    if (Object.getOwnPropertyDescriptor(link, "toJSON") !== void 0)
+      return true;
   }
   return false;
 }
-function dataProperty(value, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function hasIgnoredOwnProperties(value) {
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1)
-      return true;
-    return keys.some((key) => {
+function inspect(current, path, stop) {
+  const keys = Reflect.ownKeys(current);
+  const prototype = Object.getPrototypeOf(current);
+  const array2 = Array.isArray(current);
+  if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (inheritsToJson(prototype, current))
+    return stop(path);
+  if (array2) {
+    const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
+    if (typeof length !== "number" || keys.length !== length + 1)
+      return stop(path);
+    for (const key of keys) {
       if (key === "length")
-        return false;
+        continue;
       if (typeof key !== "string")
-        return true;
+        return stop(path);
       const index = Number(key);
-      return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key;
-    });
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key)
+        return stop(path);
+    }
+    const children2 = [];
+    for (let index = 0; index < length; index += 1) {
+      const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
+      if (item === void 0)
+        return stop(`${path}[${index}]`);
+      children2.push([String(index), item.value]);
+    }
+    return { array: true, prototype, children: children2 };
   }
-  return Reflect.ownKeys(value).some((key) => {
-    if (typeof key !== "string")
-      return true;
-    return Object.getOwnPropertyDescriptor(value, key)?.enumerable !== true;
-  });
+  const descriptors = [];
+  for (const key of keys) {
+    if (typeof key !== "string" || key === "toJSON")
+      return stop(path);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor?.enumerable !== true)
+      return stop(path);
+    descriptors.push([key, descriptor]);
+  }
+  const children = [];
+  for (const [key, descriptor] of descriptors) {
+    const property = dataValue(descriptor);
+    if (property === void 0)
+      return stop(`${path}.${key}`);
+    children.push([key, property.value]);
+  }
+  return { array: false, prototype, children };
 }
-function findNonJsonPath(value) {
+function walk(value, copy, state) {
+  const stop = (path) => {
+    state.stoppedAt = path;
+    throw STOP;
+  };
   const ancestors = /* @__PURE__ */ new Set();
   const visit = (current, path) => {
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        return Number.isFinite(current) ? current : stop(path);
+      case "object":
+        break;
+      default:
+        return stop(path);
+    }
+    if (current === null)
+      return null;
+    if (ancestors.has(current))
+      return stop(path);
     try {
-      switch (typeof current) {
-        case "string":
-        case "boolean":
-          return void 0;
-        case "number":
-          return Number.isFinite(current) ? void 0 : path;
-        case "object":
-          break;
-        default:
-          return path;
-      }
-      if (current === null)
-        return void 0;
-      if (ancestors.has(current))
-        return path;
-      if (hasToJson(current))
-        return path;
-      if (hasIgnoredOwnProperties(current))
-        return path;
-      if (Array.isArray(current)) {
-        ancestors.add(current);
-        for (let index = 0; index < current.length; index += 1) {
-          const item = dataProperty(current, String(index));
-          if (item === void 0)
-            return `${path}[${index}]`;
-          const found = visit(item.value, `${path}[${index}]`);
-          if (found !== void 0)
-            return found;
-        }
-        ancestors.delete(current);
-        return void 0;
-      }
-      if (!isPlainObject(current))
-        return path;
+      const inspected = inspect(current, path, stop);
       ancestors.add(current);
-      for (const key of Object.keys(current)) {
-        const property = dataProperty(current, key);
-        if (property === void 0)
-          return `${path}.${key}`;
-        const found = visit(property.value, `${path}.${key}`);
-        if (found !== void 0)
-          return found;
+      const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
+      let result;
+      if (copy === void 0) {
+        for (const [key, child] of inspected.children)
+          visit(child, childPath(key));
+      } else if (inspected.array) {
+        result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+      } else {
+        const record3 = Object.create(inspected.prototype);
+        for (const [key, child] of inspected.children) {
+          Object.defineProperty(record3, key, {
+            value: visit(child, childPath(key)),
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        }
+        result = record3;
       }
       ancestors.delete(current);
-      return void 0;
-    } catch {
-      return path;
+      return copy?.freeze === true ? Object.freeze(result) : result;
+    } catch (error2) {
+      if (error2 === STOP)
+        throw STOP;
+      return stop(path);
     }
   };
   return visit(value, "$");
+}
+function findNonJsonPath(value) {
+  const state = {};
+  try {
+    walk(value, void 0, state);
+    return void 0;
+  } catch {
+    return state.stoppedAt ?? "$";
+  }
+}
+function copyJsonValue(value, options) {
+  const state = {};
+  try {
+    return walk(value, options, state);
+  } catch {
+    throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
+  }
 }
 
 // ../../packages/sdk/dist/plugin.js
@@ -338,7 +383,7 @@ var TOOL_KINDS = [
   "other"
 ];
 var SHELL_DIALECTS = ["posix", "powershell", "cmd"];
-function isPlainObject2(value) {
+function isPlainObject(value) {
   if (typeof value !== "object" || value === null)
     return false;
   const proto = Object.getPrototypeOf(value);
@@ -352,7 +397,7 @@ function shellCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       const command = input[shape.commandKey];
       if (typeof command !== "string")
@@ -368,7 +413,7 @@ function shellCodec(shapes, options) {
     },
     encode(nativeName, input, patch) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if (typeof input[shape.commandKey] !== "string")
         return void 0;
@@ -426,7 +471,7 @@ function fileCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if ("pathKey" in shape) {
         const path = input[shape.pathKey];
@@ -531,7 +576,7 @@ __export(util_exports, {
   hide: () => hide,
   installLazyProp: () => installLazyProp,
   isObject: () => isObject,
-  isPlainObject: () => isPlainObject3,
+  isPlainObject: () => isPlainObject2,
   issue: () => issue,
   joinValues: () => joinValues,
   jsonStringifyReplacer: () => jsonStringifyReplacer,
@@ -773,7 +818,7 @@ var allowsEval = /* @__PURE__ */ cached(() => {
     return false;
   }
 });
-function isPlainObject3(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -790,7 +835,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -979,7 +1024,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -1001,7 +1046,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3225,7 +3270,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -3323,7 +3368,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
-    if (!isPlainObject3(input)) {
+    if (!isPlainObject2(input)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
@@ -7238,6 +7283,19 @@ function truncateNotification(message, limit) {
   const splitsPair = code >= 55296 && code <= 56319;
   return message.slice(0, splitsPair ? limit - 1 : limit);
 }
+function detachPayload(value) {
+  return copyJsonValue(value, { freeze: true });
+}
+function readOnce(effect) {
+  try {
+    if (effect.kind === "replaceInput") return { effect: { kind: "replaceInput", input: detachPayload(effect.input) } };
+    if (effect.kind === "replaceOutput")
+      return { effect: { kind: "replaceOutput", output: detachPayload(effect.output) } };
+    return { effect };
+  } catch (error2) {
+    return { error: errorMessage(error2) };
+  }
+}
 async function dispatch(hooks, event, options) {
   const policy = { ...DEFAULT_RUNTIME, ...options.policy };
   const targetCapabilities = createCapabilitySet(options.capabilities);
@@ -7299,8 +7357,8 @@ async function dispatch(hooks, event, options) {
     }
     return { effect: parsed.data };
   };
-  const applyEffect = (hook2, capabilities, effect) => {
-    const capability = capabilityForEffect(event.event, effect.kind);
+  const applyEffect = (hook2, capabilities, returned) => {
+    const capability = capabilityForEffect(event.event, returned.kind);
     if (capability === void 0) {
       return failDispatch(
         hook2.id,
@@ -7308,7 +7366,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `effect "${effect.kind}" is not defined for event "${event.event}".`
+          message: `effect "${returned.kind}" is not defined for event "${event.event}".`
         },
         capabilities
       );
@@ -7320,7 +7378,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `hook "${hook2.id}" returned "${effect.kind}" without declaring capability "${capability}".`
+          message: `hook "${hook2.id}" returned "${returned.kind}" without declaring capability "${capability}".`
         },
         capabilities
       );
@@ -7337,6 +7395,20 @@ async function dispatch(hooks, event, options) {
         capabilities
       );
     }
+    const read = readOnce(returned);
+    if ("error" in read) {
+      return failDispatch(
+        hook2.id,
+        {
+          hookId: hook2.id,
+          kind: "unsupported-effect",
+          code: "HN401",
+          message: `hook "${hook2.id}" returned "${returned.kind}" with a payload that could not be read as a JSON value: ${read.error}`
+        },
+        capabilities
+      );
+    }
+    const effect = read.effect;
     let loweredShellInput;
     if (effect.kind === "updateShell") {
       const tool = toolOf(event);
@@ -7349,6 +7421,20 @@ async function dispatch(hooks, event, options) {
             kind: "unsupported-effect",
             code: "HN401",
             message: `hook "${hook2.id}" returned "updateShell" for tool "${toolOf(event)?.nativeName ?? "<none>"}", whose argument shape this target has not captured; guard with event.tool.shell !== undefined, and use replaceInput for uncaptured shapes.`
+          },
+          capabilities
+        );
+      }
+      try {
+        loweredShellInput = detachPayload(loweredShellInput);
+      } catch (error2) {
+        return failDispatch(
+          hook2.id,
+          {
+            hookId: hook2.id,
+            kind: "unsupported-effect",
+            code: "HN401",
+            message: `hook "${hook2.id}" returned "updateShell", and the input it lowers to could not be read as a JSON value: ${errorMessage(error2)}`
           },
           capabilities
         );
@@ -7558,6 +7644,13 @@ async function dispatch(hooks, event, options) {
 function formatHandlerErrors(result) {
   if (result.errors.length === 0) return void 0;
   return result.errors.map((e) => `hooknostic ${e.code ?? e.kind} [${e.hookId}]: ${e.message}`).join("\n");
+}
+function reportHandlerErrors(result) {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
+  } catch {
+  }
 }
 function pluginRootFrom(moduleUrl, offset) {
   return pathResolve(pathDirname(urlToPath(moduleUrl)), offset);
@@ -7828,76 +7921,6 @@ function decodePi(nativeEvent, invocation, enrichment = {}, options = {}) {
       throw new PiDecodeError(`unmapped pi event "${type}"`);
   }
 }
-function record22(value) {
-  return typeof value === "object" && value !== null ? value : {};
-}
-var PiRunTracker = class {
-  /** Runs started and not yet settled, oldest first. */
-  #runs = [];
-  #runRequested = false;
-  /** More than one run was open at a settle, and runs from then are still open. */
-  #ambiguous = false;
-  #generation = 0;
-  /** `before_agent_start`: the next `agent_start` begins a new run, not a retry. */
-  runRequested() {
-    this.#runRequested = true;
-  }
-  /** `agent_start`: a new run, or a retry or continuation of the newest open one, whose earlier outcome no longer stands. */
-  runStarted() {
-    this.#generation += 1;
-    const newest = this.#runs.at(-1);
-    if (this.#runRequested || newest === void 0) this.#runs.push({ stopReason: void 0 });
-    else newest.stopReason = void 0;
-    this.#runRequested = false;
-  }
-  /** `message_end`: an assistant message is the newest open run's outcome so far; other roles are not a run's. */
-  messageEnded(event) {
-    const message = record22(record22(event)["message"]);
-    const newest = this.#runs.at(-1);
-    if (newest !== void 0 && message["role"] === "assistant") newest.stopReason = message["stopReason"];
-  }
-  /** `agent_settled`, before any hook runs: it claims the oldest open run. */
-  settled(event, ctx) {
-    const open2 = this.#runs.length;
-    const run = this.#runs.shift();
-    const ambiguous = open2 > 1 || this.#ambiguous;
-    this.#ambiguous = ambiguous && this.#runs.length > 0;
-    let place;
-    try {
-      const manager = ctx?.sessionManager;
-      place = { sessionId: manager?.getSessionId?.(), leafId: manager?.getLeafId?.() };
-    } catch {
-      place = void 0;
-    }
-    const stopReason = run?.stopReason;
-    const outcome = record22(event)["aborted"] === true ? "incomplete" : run === void 0 || ambiguous || stopReason === void 0 ? "unattributed" : stopReason === "aborted" || stopReason === "error" ? "incomplete" : "completed";
-    return { outcome, generation: this.#generation, place };
-  }
-  /**
-   * Whether pi still holds the settled run, now that its hooks have run: no
-   * run started since (pi 0.84.4 started a prompt sent while a stop hook
-   * awaited), pi is idle, the session is the one it settled in (`new_session`
-   * ran during the hook on every build), and its leaf is still on the
-   * session's branch. An append after it keeps the leaf there; tree
-   * navigation moves off it (0.84.4 navigated during the hook). A read that
-   * fails is a change. What pi 1.x queues behind the settle (a prompt, an
-   * extension command) is not visible here: it runs after the hooks.
-   */
-  stillCurrent(run, ctx) {
-    if (run.place === void 0 || this.#generation !== run.generation) return false;
-    try {
-      const context = ctx;
-      if (context?.isIdle?.() === false) return false;
-      const manager = context?.sessionManager;
-      if (manager?.getSessionId?.() !== run.place.sessionId) return false;
-      if (run.place.leafId === void 0) return true;
-      const branch = manager?.getBranch?.();
-      return Array.isArray(branch) && branch.some((entry) => record22(entry)["id"] === run.place?.leafId);
-    } catch {
-      return false;
-    }
-  }
-};
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -7915,13 +7938,6 @@ function registeredToolSource(pi, name) {
   const registered = tools.find((tool) => isPlainRecord(tool) && tool["name"] === name);
   return isPlainRecord(registered) ? registered["sourceInfo"] : void 0;
 }
-function settledBranch(ctx) {
-  try {
-    return ctx?.sessionManager?.getBranch?.();
-  } catch {
-    return void 0;
-  }
-}
 function isMutablePlainRecord(value) {
   return isPlainRecord(value) && Object.isExtensible(value) && Reflect.ownKeys(value).every((key) => Object.getOwnPropertyDescriptor(value, key)?.configurable === true);
 }
@@ -7937,10 +7953,7 @@ function createHooknosticExtension(plugin, options) {
   const readsTurnFields = plugin.hooks.some(
     (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.fields?.some((field) => field === "turn.stop.lastMessage" || field === "turn.stop.correlation.turnId")
   );
-  const mayPreventStop = plugin.hooks.some(
-    (h) => h.event === "turn.stop" && hookAppliesToTarget(h, targetId) && h.capabilities["turn.stop.prevent"] !== void 0
-  );
-  const run = async (native, enrichment, settledRun) => {
+  const run = async (native, enrichment) => {
     let event;
     try {
       event = decodePi(
@@ -7965,19 +7978,12 @@ function createHooknosticExtension(plugin, options) {
         if (effect.kind === "replaceInput" && !isMutablePlainRecord(native.event["input"])) {
           return "pi cannot apply a rewrite because the live tool input is not a mutable plain object";
         }
-        if (effect.kind === "preventStop" && settledRun?.outcome === "incomplete") {
-          return "the run did not complete (it was aborted or failed), and continuing would restart it";
-        }
-        if (effect.kind === "preventStop" && settledRun?.outcome === "unattributed") {
-          return "the shim cannot tell which run this stop ends (pi 0.84 delivers stops late and out of order behind a slower extension), so continuing could restart a run that did not complete";
-        }
         return validatePiEffect(effect);
       },
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planPiApplication(dispatchResult);
-    const diagnostics = formatHandlerErrors(dispatchResult);
-    if (diagnostics !== void 0) console.error(diagnostics);
+    reportHandlerErrors(dispatchResult);
     const piEvent = native.event;
     const result = {
       ...application.block !== void 0 ? { block: true, reason: application.block.reason } : {},
@@ -7992,7 +7998,7 @@ function createHooknosticExtension(plugin, options) {
       if (!isMutablePlainRecord(existing) || !isPlainRecord(replacement)) {
         throw new Error("pi input replacement escaped dispatch validation");
       }
-      const replacementSnapshot = { ...replacement };
+      const replacementSnapshot = copyJsonValue(replacement, { freeze: false });
       for (const key of Reflect.ownKeys(existing)) {
         delete existing[key];
       }
@@ -8014,62 +8020,45 @@ function createHooknosticExtension(plugin, options) {
     }
     return { result: Object.keys(result).length > 0 ? result : void 0, application };
   };
-  const runFailingOpen = async (name, prepare, settledRun) => {
+  const runFailingOpen = async (name, prepare) => {
     try {
       const { native, enrichment } = prepare();
-      return await run(native, enrichment, settledRun);
+      return await run(native, enrichment);
     } catch (error2) {
       reportInternalError(error2, name);
       return { result: void 0, application: {} };
     }
   };
   return (pi) => {
-    const runs = new PiRunTracker();
-    const tracking = (update) => (event) => {
-      try {
-        update(event);
-      } catch (error2) {
-        reportInternalError(error2, "run tracking");
-      }
-      return void 0;
-    };
     const handler = (name) => async (event, ctx) => {
-      let settledRun;
-      if (name === "agent_settled" && mayPreventStop) {
-        try {
-          settledRun = runs.settled(event, ctx);
-        } catch (error2) {
-          reportInternalError(error2, name);
-        }
-      }
-      const { result, application } = await runFailingOpen(
-        name,
-        () => {
-          const ctxCwd = ctx?.cwd;
-          const ctxMode = ctx?.mode;
-          const eventCwd = event.cwd;
-          const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
-          const native = {
-            event,
-            ctx: { cwd, ...typeof ctxMode === "string" ? { mode: ctxMode } : {} }
-          };
-          const enrichment = {};
-          if (name === "agent_settled" && readsTurnFields) {
-            const branch = settledBranch(ctx);
+      const { result, application } = await runFailingOpen(name, () => {
+        const ctxCwd = ctx?.cwd;
+        const ctxMode = ctx?.mode;
+        const eventCwd = event.cwd;
+        const cwd = typeof ctxCwd === "string" ? ctxCwd : typeof eventCwd === "string" ? eventCwd : process.cwd();
+        const native = {
+          event,
+          ctx: { cwd, ...typeof ctxMode === "string" ? { mode: ctxMode } : {} }
+        };
+        const enrichment = {};
+        if (name === "agent_settled" && readsTurnFields) {
+          try {
+            const manager = ctx?.sessionManager;
+            const branch = manager?.getBranch?.();
             if (branch !== void 0) enrichment.branch = branch;
+          } catch {
           }
-          const toolName = event.toolName;
-          if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
-            try {
-              const source = registeredToolSource(pi, toolName);
-              if (source !== void 0) enrichment.toolSource = source;
-            } catch {
-            }
+        }
+        const toolName = event.toolName;
+        if (name === "tool_result" && options.nativeMcp !== false && typeof toolName === "string" && toolName.startsWith(PI_MCP_PREFIX)) {
+          try {
+            const source = registeredToolSource(pi, toolName);
+            if (source !== void 0) enrichment.toolSource = source;
+          } catch {
           }
-          return { native, enrichment };
-        },
-        settledRun
-      );
+        }
+        return { native, enrichment };
+      });
       if (name === "session_start" && application.notices !== void 0) {
         for (const message of application.notices) {
           try {
@@ -8079,7 +8068,7 @@ function createHooknosticExtension(plugin, options) {
           }
         }
       }
-      if (name === "agent_settled" && application.sendMessage !== void 0 && settledRun?.outcome === "completed" && runs.stillCurrent(settledRun, ctx)) {
+      if (name === "agent_settled" && application.sendMessage !== void 0) {
         for (const message of application.sendMessage) {
           try {
             pi.sendMessage?.(
@@ -8096,20 +8085,6 @@ function createHooknosticExtension(plugin, options) {
       }
       return result;
     };
-    if (events.has("turn.stop") && mayPreventStop) {
-      pi.on?.(
-        "before_agent_start",
-        tracking(() => runs.runRequested())
-      );
-      pi.on?.(
-        "agent_start",
-        tracking(() => runs.runStarted())
-      );
-      pi.on?.(
-        "message_end",
-        tracking((event) => runs.messageEnded(event))
-      );
-    }
     if (events.has("session.start")) pi.on?.("session_start", handler("session_start"));
     if (events.has("session.end")) pi.on?.("session_shutdown", handler("session_shutdown"));
     if (events.has("prompt.before")) pi.on?.("before_agent_start", handler("before_agent_start"));
@@ -8128,7 +8103,7 @@ function createHooknosticExtension(plugin, options) {
 // hooknostic-shim-entry.ts
 var extension = createHooknosticExtension(hooks_default, {
   targetId: "pi",
-  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate", "session.end.observe": "emulated", "session.start.notify": "approximate" },
+  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "emulated", "session.end.observe": "emulated", "session.start.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, "package")

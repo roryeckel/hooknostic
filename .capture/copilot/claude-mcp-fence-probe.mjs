@@ -18,6 +18,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 const CLAUDE = process.argv[2] ?? (process.platform === "win32" ? "claude.exe" : "claude");
 const ROOT = join(tmpdir(), "hooknostic-claude-mcp-fence");
 rmSync(ROOT, { recursive: true, force: true });
@@ -61,7 +63,7 @@ writeFileSync(
 );
 spawnSync("git", ["init", "-q"], { cwd: PROJECT });
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|ANTHROPIC)/.test(key)));
+const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);
 const run = spawnSync(CLAUDE, ["-p", "Reply OK.", "--max-turns", "1"], {
   cwd: PROJECT,
   encoding: "utf8",

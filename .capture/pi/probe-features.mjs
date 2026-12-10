@@ -12,15 +12,16 @@ const { describeTools, runProcess, startModelPlayback, writePiProviderExtension 
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+// A scratch install only, every pi started without inherited PI_* variables
+// and with a disposable home (isolated-pi.mjs).
+const { isolatedPiVersion, scratchPiBinary, withoutPiVariables } = await import("./isolated-pi.mjs");
+const pi = scratchPiBinary();
 const mode = process.argv[2] ?? "all";
 if (!["all", "shells", "files", "skills", "fields"].includes(mode)) throw new Error("Unknown probe mode: " + mode);
 const only = process.argv[3];
 const out = resolve(process.env.HKN_PI_FEATURE_OUTPUT ?? join(repo, ".capture/pi/captured-features", process.platform));
 mkdirSync(out, { recursive: true });
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
 // A capture session may probe a candidate build before the metadata moves to it.
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
@@ -50,7 +51,7 @@ async function session(label, options = {}) {
     for (const path of [project, agent, capture, join(project, ".git"), join(project, ".pi")])
       mkdirSync(path, { recursive: true });
     const env = {
-      ...withoutCredentials(),
+      ...withoutPiVariables(withoutCredentials()),
       HOME: root,
       USERPROFILE: root,
       PI_CODING_AGENT_DIR: agent,
@@ -79,8 +80,9 @@ async function session(label, options = {}) {
     try {
       const provider = await writePiProviderExtension(project, server.baseUrl);
       result = await runProcess(
-        executable,
+        pi.command,
         [
+          ...pi.args,
           "--provider",
           "hooknostic-playback",
           "--model",
@@ -252,7 +254,7 @@ if (mode === "all" || mode === "skills") {
               join(pkg, "package.json"),
               JSON.stringify({ name: "pi-feature-probe", version: "1.0.0", pi: { skills: ["./skills"] } }),
             );
-            const installed = await runProcess(executable, ["install", "-l", "--approve", pkg], { cwd: project, env });
+            const installed = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", pkg], { cwd: project, env });
             if (installed.code !== 0) throw new Error(installed.stderr);
           }
           writeFileSync(join(agent, "settings.json"), "{}\n");

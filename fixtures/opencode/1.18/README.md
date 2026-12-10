@@ -51,7 +51,8 @@ Ground truth notes (1.18.x):
   is typed in the SDK but **never fires** on 1.18.x: the active Permission
   module publishes a `permission.asked` bus event instead of triggering the
   plugin hook (captured live on 1.18.25, `.capture/opencode-permission`;
-  upstream anomalyco/opencode #9229). The `permission-ask.type-derived.json`
+  upstream anomalyco/opencode #7006, closed on 2026-10-01 with "The 1.x
+  `permission.ask` hook still doesn't fire"). The `permission-ask.type-derived.json`
    fixture is
   therefore **type-derived** (callback envelope from the published Hooks type
   definitions), not captured; `permission-asked` is captured. Denial works
@@ -95,8 +96,10 @@ apply contract, not harness shape.
 
 **The envelope's `directory` is reconstructed in both captured sets above.**
 The tee plugin (`.capture/opencode-capture/hooknostic-capture.js`) fills it from
-`HKN_CAPTURE_CWD` or its own `process.cwd()`, not from the harness, while the
-adapter shim uses the plugin context's `directory`. For every session promoted
+its own `process.cwd()`, not from the harness, while the adapter shim uses the
+plugin context's `directory`. When both sets were captured, the tee also
+accepted an `HKN_CAPTURE_CWD` override, which has since been retired; the check
+below holds either way. For every session promoted
 here the tee value was checked against the harness's own record, the
 `plugin-load.jsonl` row's `input.directory`, and they were identical, so the
 derived `cwd` is correct. The field is still not a harness-reported value.

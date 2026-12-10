@@ -24,7 +24,7 @@
         "PreToolUse"
       ],
       "kind": "array",
-      "hash": "c549a1b03a353209742acf01c9e15b35030d0653b0d839e825350f225b773e02",
+      "hash": "b95d11a6ed46cf18457923387ccdcca54cdef8da3501c18f44a9970029a65cf0",
       "context": []
     },
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/hooks/hooks.json",
-      "hash": "3caaa45b89c1bc49a8d5fe949f94416530b4712576c8c7bda6a3c34f09e8333b",
+      "hash": "84ac6de34e08d03a702e901536445fabce22aaf7d60580c1cdd214f392f701e0",
       "mode": 420
     },
     {
@@ -99,12 +99,12 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/runtime/hooknostic.mjs",
-      "hash": "3e0b2a7543403f7f93bf848b71840c8621f70fc21acfa97d6c5a7ea6adac6618",
+      "hash": "78a5d157a3a5f2659492efb335bdeb70dffb39e1706876729e6dc0cc0f14266a",
       "mode": 420
     },
     {
       "path": ".hooknostic/artifacts/codex/.codex/hooknostic/hooknostic.mjs",
-      "hash": "7ddf435a013f03992538f9a40833445b8ff2ef4d2f24ad3fec55ab983678e2d5",
+      "hash": "2c49b7eefba3416904b6231eb0554da7d27ce6bfa70ff2f9a6b5a10b88b31426",
       "mode": 420
     },
     {
@@ -149,7 +149,7 @@
     },
     {
       "path": ".hooknostic/artifacts/copilot/runtime/hooknostic.mjs",
-      "hash": "7dc563bb9c45b015eba21bfb379fbee60d113865efbac67184e8e0db5a9e1bad",
+      "hash": "0d1fd65e1252fd4ffcc0ae13622098526a37d45b3b9be167920fe96991eddfb0",
       "mode": 420
     },
     {
@@ -159,7 +159,7 @@
     },
     {
       "path": ".hooknostic/artifacts/opencode/.opencode/plugins/hooknostic.js",
-      "hash": "02da074f199c6696dc3f27c979b6e94f53db1483a34ab0b16bdf227600fdaeb1",
+      "hash": "3d0b14160ae1e6fca07721399c99bd0a0b259f523b5b461ecd64daaffa341cd2",
       "mode": 420
     },
     {
@@ -179,7 +179,7 @@
     },
     {
       "path": ".hooknostic/artifacts/pi/.pi/extensions/hooknostic.js",
-      "hash": "0b181d4dc6fc905c72d883c38d0570cb93b24ac243ebff2434c9f7f3a2cec3eb",
+      "hash": "acb6ac51e34273aeec7c38687809623e422ef1ddf3fca734b7842096ceeb2294",
       "mode": 420
     },
     {
@@ -208,7 +208,7 @@
     },
     {
       "path": ".opencode/plugins/hooknostic-components.js",
-      "hash": "3006f5d4c38336dd411fa9a290b2afd572d3d1cddb92fa5f696faadee60903b6",
+      "hash": "bd70b0569c8110cb977f7925c15405b9012c1da3fdaab7ed468d3dfeddad69d3",
       "mode": 420
     },
     {
@@ -223,7 +223,7 @@
     },
     {
       "path": ".pi/extensions/hooknostic-mcp.js",
-      "hash": "1727e846230e240649c737c65d2446d2e3496f6bc95d19b89fa2213b0a1bb687",
+      "hash": "6bdbf34cb21eb204800d095f820e2e1764a0243a0d7656edfff8e8e78abdd687",
       "mode": 420
     },
     {

@@ -11,14 +11,19 @@
 // be installed under a designated scratch root, and it is started from its
 // package's own entry rather than through any launcher.
 //
-// Covered: probe-abort-prevent and probe-settle-delivery. probe-abort-prevent's playback mode, like probe-completion,
-// drives the lane's installed pi rather than a scratch build, though still in
-// isolatedPiEnvironment. probe-completion is not covered.
+// Covered: probe-sessions, probe-features, probe-session-start-notice,
+// probe-tool-failures, probe-console-close, probe-abort-prevent,
+// probe-settle-delivery, and ../pi-mcp/probe.mjs. probe-abort-prevent's
+// playback mode, like probe-completion, drives the lane's installed pi rather
+// than a scratch build, though still in isolatedPiEnvironment.
+// probe-completion is not covered.
 import { execSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { withoutNames } from "../../scripts/environment-names.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const PACKAGE = "@earendil-works/pi-coding-agent";
@@ -141,29 +146,84 @@ export function scratchPiBinary(variable = "HKN_PI_BINARY") {
   return scratchPi(value);
 }
 
-/** `env` without any PI_* variable; Windows names are case-insensitive, so neither is the match. */
-export function withoutPiVariables(env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^PI_/i.test(name)));
+/**
+ * A copy of `env` without any PI_* variable as a child on `platform` reads it:
+ * every spelling on Windows, the exact names elsewhere
+ * (scripts/environment-names.mjs).
+ */
+export function withoutPiVariables(env, { platform = process.platform } = {}) {
+  return withoutNames(env, [/^PI_/], { platform });
 }
 
 /**
  * The environment a pi process gets inside `root`: no inherited PI_* variable,
- * that home and agent directory, and offline.
+ * that home and agent directory, offline, and `set`. Every name it sets is
+ * first removed as the child reads it (every spelling on Windows), so an
+ * inherited `UserProfile` or `Hkn_Capture_Dir` cannot sit beside the value
+ * the runner chose (.capture/README.md).
  */
-export function isolatedPiEnvironment(baseEnv, root) {
-  return {
-    ...withoutPiVariables(baseEnv),
+export function isolatedPiEnvironment(baseEnv, root, { set = {}, platform = process.platform } = {}) {
+  const values = {
     HOME: root,
     USERPROFILE: root,
     PI_CODING_AGENT_DIR: join(root, "agent"),
     PI_OFFLINE: "1",
     PI_SKIP_VERSION_CHECK: "1",
+    ...set,
   };
+  return { ...withoutNames(baseEnv, [/^PI_/, ...Object.keys(values)], { platform }), ...values };
 }
 
-/** `pi --version` for a {@link scratchPiPrefix} build, run in a disposable home and agent directory. */
-export async function isolatedPiVersion(runProcess, pi, baseEnv) {
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-version-"));
+/**
+ * The environment a probe's pi runs in with the passive tee loaded: the
+ * {@link isolatedPiEnvironment} of `root`, with the tee writing to `capture`
+ * in `probe` mode. The runner owns the run, so no inherited spelling of
+ * HKN_CAPTURE_DIR or HKN_PI_PROBE reaches the tee.
+ */
+export function teeEnvironment(baseEnv, root, capture, probe, { platform = process.platform } = {}) {
+  return isolatedPiEnvironment(baseEnv, root, { set: { HKN_CAPTURE_DIR: capture, HKN_PI_PROBE: probe }, platform });
+}
+
+/**
+ * A runner's `--scratch <dir>` option (.capture/README.md), taken out of
+ * `argv` in any position: `scratch`, resolved against this process's working
+ * directory (undefined without the option), and `rest`, the other arguments
+ * in order.
+ */
+export function scratchOption(argv) {
+  const at = argv.indexOf("--scratch");
+  if (at === -1) return { scratch: undefined, rest: [...argv] };
+  const value = argv[at + 1];
+  if (value === undefined || value === "") throw new Error("--scratch needs a folder");
+  return { scratch: resolve(value), rest: argv.filter((_, index) => index !== at && index !== at + 1) };
+}
+
+/**
+ * The folder one case runs in: a new directory named `<label>-<random>` inside
+ * `scratch`, which is created if missing, so every case is isolated from the
+ * others and from earlier runs. Without `scratch`, a new temporary directory
+ * named by `prefix`, as before the option existed.
+ */
+export function caseRoot(scratch, prefix, label) {
+  if (scratch === undefined) return mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(scratch, { recursive: true });
+  return mkdtempSync(join(scratch, `${label}-`));
+}
+
+/**
+ * Removes a case folder made by {@link caseRoot}. A folder under `--scratch`
+ * is left for inspection: the caller chose where it lives.
+ */
+export function removeCaseRoot(scratch, root, options = {}) {
+  if (scratch === undefined) rmSync(root, { recursive: true, force: true, ...options });
+}
+
+/**
+ * `pi --version` for a {@link scratchPiPrefix} build, run in a disposable home
+ * and agent directory: under `scratch` when given ({@link caseRoot}).
+ */
+export async function isolatedPiVersion(runProcess, pi, baseEnv, scratch) {
+  const root = caseRoot(scratch, "hkn-pi-version-", "version");
   try {
     const result = await runProcess(pi.command, [...pi.args, "--version"], {
       cwd: root,
@@ -173,6 +233,6 @@ export async function isolatedPiVersion(runProcess, pi, baseEnv) {
     if (result.code !== 0) throw new Error(`${pi.args[0]} --version exited ${result.code}: ${result.stderr}`);
     return result.stdout.trim();
   } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeCaseRoot(scratch, root, { maxRetries: 10, retryDelay: 100 });
   }
 }
