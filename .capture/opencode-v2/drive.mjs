@@ -8,9 +8,10 @@ import { fileURLToPath } from "node:url";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
-const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
+const artifactDir = process.env.HKN_CAPTURE_ROOT ?? process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
-const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
+// A fresh run folder under the caller's root, every time: nothing an earlier run left is read, packed or installed, and nothing the caller placed is touched.
+const root = await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-"));
 await mkdir(root, { recursive: true });
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");

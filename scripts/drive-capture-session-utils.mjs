@@ -1,8 +1,8 @@
 // Small, runtime-independent helpers for the drift capture driver. Keeping
 // these separate lets their filesystem and entrypoint behavior be tested
 // without loading the driver's TypeScript playback dependencies.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 const SYNTHETIC_CAPTURE_FILES = {
   // The OpenCode tee records its own module initialization as a diagnostic.
@@ -58,21 +58,65 @@ export function readV2Events(sink) {
 }
 
 /**
- * One v2 drive as the driver runs it: its root and working folder made, its
- * sink emptied (a reused root's events.jsonl is an earlier run's), `start`
- * called with the drive, and the events this run's tee wrote, none unless it
- * exited 0.
+ * A new, uniquely named folder for one run, `<callerRoot>/<label>-XXXXXX`,
+ * created here and checked to be strictly inside `callerRoot` by real location
+ * (links, junctions and short names followed). The run works only there, so a
+ * reused caller's root keeps every earlier run in its own folder and nothing
+ * the caller placed is emptied or read. The caller removes old run folders.
+ *
+ * @param {string} callerRoot
+ * @param {string} label
+ */
+export function freshRunFolder(callerRoot, label) {
+  mkdirSync(callerRoot, { recursive: true });
+  const real = realpathSync.native(callerRoot);
+  const run = mkdtempSync(join(real, `${label}-`));
+  const rest = relative(real, realpathSync.native(run));
+  if (rest === "" || rest.startsWith("..") || isAbsolute(rest)) throw new Error(`${run} is not inside ${callerRoot}`);
+  return run;
+}
+
+/**
+ * The run root `.capture/opencode-v2/drive.mjs` printed (`{"root": ...}`), if
+ * it is a folder strictly inside `callerRoot` by real location (links,
+ * junctions and short names followed); otherwise undefined.
+ *
+ * @param {string} stdout
+ * @param {string} callerRoot
+ */
+export function v2RunRoot(stdout, callerRoot) {
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith('{"root"')) continue;
+    let root;
+    try {
+      root = JSON.parse(line).root;
+    } catch {
+      continue;
+    }
+    if (typeof root !== "string" || !existsSync(root)) return undefined;
+    const rest = relative(realpathSync.native(callerRoot), realpathSync.native(root));
+    return rest !== "" && !rest.startsWith("..") && !isAbsolute(rest) ? root : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * One v2 drive as the driver runs it: the caller's root and the working folder
+ * made, `start` called with the drive, and the events this run's tee wrote. The
+ * drive makes a fresh run folder under the caller's root and prints it
+ * (drive.mjs); only that folder's records are read, and none unless the drive
+ * exited 0 and printed a root inside the caller's. Nothing in the caller's root
+ * is emptied or read: an earlier run's records stay in their own run folder.
  *
  * @param {ReturnType<typeof openCodeV2Drive>} drive
- * @param {(drive: ReturnType<typeof openCodeV2Drive>) => Promise<{ code: number | null }>} start
+ * @param {(drive: ReturnType<typeof openCodeV2Drive>) => Promise<{ code: number | null, stdout?: string }>} start
  */
 export async function runV2Drive(drive, start) {
   mkdirSync(drive.scratch, { recursive: true });
   mkdirSync(drive.cwd, { recursive: true });
-  const sink = captureSink("opencode-v2", drive.scratch);
-  resetCaptureDir(sink);
   const result = await start(drive);
-  return { result, events: result.code === 0 ? readV2Events(sink) : [] };
+  const root = result.code === 0 ? v2RunRoot(result.stdout ?? "", drive.scratch) : undefined;
+  return { result, root, events: root === undefined ? [] : readV2Events(captureSink("opencode-v2", root)) };
 }
 
 /**
@@ -86,13 +130,15 @@ const RECORD_SELECTORS = /^(?:HKN_CAPTURE_DIR|HKN_CAPTURE_ROOT|HKN_PLAYBACK_ARTI
 /**
  * How the drift driver's OpenCode v2 lane launches `.capture/opencode-v2/drive.mjs`
  * with Node: its arguments (the script by absolute path), its working folder,
- * and its environment. The working folder is `<root>/driver`, inside the
- * folder the drive records in, never the checkout. The environment is `env`
+ * and its environment. The root is the caller's: `scratch` resolved against
+ * `cwd`, where the driver started, returned as `scratch`. The drive makes a
+ * fresh run folder under it for each run and records there (runV2Drive reads
+ * it), so a reused root keeps earlier runs in their own folders. The working
+ * folder is `<root>/driver`, never the checkout. The environment is `env`
  * without any inherited record selector in any letter case, then
- * HKN_CAPTURE_ROOT set to that root, and a relative HKN_RIPGREP_DIR made
- * absolute, since the drive no longer starts where the driver did. The root is
- * `scratch` resolved against `cwd`, where the driver started, and is returned
- * as well. Creates nothing; the driver makes both folders and starts the drive.
+ * HKN_CAPTURE_ROOT set to the caller's root, and a relative HKN_RIPGREP_DIR made
+ * absolute, since the drive no longer starts where the driver did. Creates
+ * nothing; runV2Drive makes both folders and starts the drive.
  *
  * @param {string} repo
  * @param {string} scratch

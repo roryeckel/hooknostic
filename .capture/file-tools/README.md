@@ -36,7 +36,8 @@ PATH=<scratch>/opencode-v1/node_modules/.bin:$PATH HOOKNOSTIC_PLAYBACK_VERSION=1
   node --experimental-strip-types .capture/file-tools/drive.mjs opencode-v1
 HKN_CAPTURE_ROOT=<dir> HKN_MODEL_ID=gpt-5-playback \
   node --experimental-strip-types .capture/opencode-v2/drive.mjs tools-patch
-node --experimental-strip-types .capture/file-tools/promote.mjs <dir>
+# The drive works in a fresh folder under <dir> and prints it: {"root": "<run>", ...}
+node --experimental-strip-types .capture/file-tools/promote.mjs <run>
 ```
 
 **Provenance.** The hook payloads are captured: the harness produced them at its

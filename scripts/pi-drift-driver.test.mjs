@@ -216,6 +216,13 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
   }
 });
 
+/** The folder a drift run worked in, from the driver's "[drift] ... scratch=" line. */
+function ranIn(stdout) {
+  const ran = /\[drift\] harness=\S+ transport=\S+ scratch=(.+)$/m.exec(stdout)?.[1]?.trim();
+  if (!ran) throw new Error("the driver printed no scratch folder");
+  return ran;
+}
+
 it("reports an unavailable Pi proxy path as inconclusive", () => {
   // The driver keeps its scratch for inspection; given none, it makes an
   // hkn-drift-* directory the test could not remove. This one is the test's.
@@ -267,7 +274,8 @@ it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi")(
       expect(result.stdout).toContain("Verdict: clean");
       expect(server.urls).toContain("POST /v1/chat/completions");
       expect(server.requests.some((request) => request.model === "hooknostic-drift-test")).toBe(true);
-      const provider = readFileSync(join(scratch, "playback-provider.js"), "utf8");
+      // The run's own folder under --scratch, as the driver printed it.
+      const provider = readFileSync(join(ranIn(result.stdout), "playback-provider.js"), "utf8");
       expect(provider).toContain('pi.registerProvider("hooknostic-drift"');
       expect(provider).not.toContain("never-pass-to-pi");
     } finally {
@@ -301,12 +309,14 @@ it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi").each(["ancestor", "home"])(
       );
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain("Verdict: clean");
-      const prompt = JSON.parse(readFileSync(join(scratch, "captured/before_agent_start.jsonl"), "utf8").trim());
+      // The run's own folder under --scratch, as the driver printed it.
+      const ran = ranIn(result.stdout);
+      const prompt = JSON.parse(readFileSync(join(ran, "captured/before_agent_start.jsonl"), "utf8").trim());
       expect(prompt.payload.event.systemPromptOptions.skills).toEqual([]);
-      const call = JSON.parse(readFileSync(join(scratch, "captured/tool_call.jsonl"), "utf8").trim());
+      const call = JSON.parse(readFileSync(join(ran, "captured/tool_call.jsonl"), "utf8").trim());
       expect(call.payload.event.toolName).toBe("bash");
       expect(call.payload.event.input.command).toContain("hooknostic-original");
-      expect(readFileSync(join(scratch, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-original");
+      expect(readFileSync(join(ran, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-original");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

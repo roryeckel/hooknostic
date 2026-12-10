@@ -14,12 +14,16 @@ extension inside that session that writes the records.
 
 A runner's `--scratch` option names the folder its harness process runs in.
 
-- `scripts/drive-capture-session.mjs` copies the tees into the scratch folder
-  and runs the Claude, Codex, Copilot, OpenCode v1, and Pi sessions there.
-  Without the option, the driver makes a new temporary folder. One lane
-  differs. For OpenCode v2 the driver hands the folder to
-  `opencode-v2/drive.mjs` as its `HKN_CAPTURE_ROOT`. That session runs in
-  `<scratch>/project`, and its records go to `<scratch>/captured`.
+- `scripts/drive-capture-session.mjs` treats the folder as the caller's: each
+  run makes a fresh folder under it, `<scratch>/<harness>-XXXXXX`, copies the
+  tees there and runs the Claude, Codex, Copilot, OpenCode v1 or Pi session
+  there, and prints it (`[drift] ... scratch=<folder>`). Without the option,
+  the driver makes a new temporary folder. For OpenCode v2 the driver hands
+  the folder to `opencode-v2/drive.mjs` as its `HKN_CAPTURE_ROOT`, under which
+  the drive makes its own run folder, `hooknostic-v2-XXXXXX`, and prints it
+  (`{"root": ...}`). That session runs in `<run>/project`, and its records go
+  to `<run>/captured`. Nothing the caller placed in the folder is emptied or
+  read, and no earlier run's records are.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs in a new folder in the run's temporary root, never the
   checkout. It reads `--scratch` as the other Pi runners do (`scratchOption` in
@@ -85,9 +89,10 @@ runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
     was. Setting a value would add a variable the harness has never run with.
     On Windows, where names are case-insensitive, every spelling is cleared.
   - The drift driver's Pi and OpenCode v2 lanes set it, like other runners,
-    both to `<scratch>/captured`. For v2, `opencode-v2/drive.mjs` sets it to
-    `captured/` in its `HKN_CAPTURE_ROOT`, which is the scratch folder. That
-    is not the `<scratch>/project` folder the session runs in.
+    both to `<run>/captured` in the run's own folder. For v2,
+    `opencode-v2/drive.mjs` sets it to `captured/` in the fresh run folder it
+    makes under its `HKN_CAPTURE_ROOT`. That is not the `<run>/project` folder
+    the session runs in.
   - `pi/run-capture.mjs` treats its caller's `HKN_CAPTURE_DIR` as its own
     choice and passes it on as an absolute path. Without one, it uses
     `pi/captured-<probe>/`.
@@ -147,6 +152,13 @@ Two kinds of folder outlive a run, and only one of them is meant to.
   still held a file: Windows refuses to remove a folder a process has open,
   and the cleanup's retries end. It is safe to delete once no test, lane or
   capture is running; it is no record, and nothing reads it again.
+- **Run folders under a folder you named.** A drift run given `--scratch`
+  leaves `<scratch>/<harness>-XXXXXX` (and `<scratch>/<harness>-XXXXXX.homes`
+  beside it) for every run, and `opencode-v2/drive.mjs` leaves
+  `hooknostic-v2-XXXXXX` under its `HKN_CAPTURE_ROOT` (or
+  `HKN_PLAYBACK_ARTIFACT_DIR`). Each run reads only its own, so reusing the
+  folder is harmless, but they accumulate there until you delete them: remove
+  those run folders, or the whole folder, when no drive is running.
 
 ## Older runners' own folder options
 

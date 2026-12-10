@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -203,7 +204,9 @@ process.exit(result.code ?? 1);
    * account's, in `account`: never the real ones, which a drive that failed to
    * isolate its harness would otherwise reach.
    */
-  const driveStandIn = (harness, inherited, { expectFailure = false, root: reused } = {}) => {
+  // `cli` runs the driver's own command line (main) with `--scratch`, as a
+  // caller does, rather than the drive function; its verdict is not checked.
+  const driveStandIn = (harness, inherited, { expectFailure = false, root: reused, cli = false } = {}) => {
     // A reused root runs the drive again in the same scratch folder.
     const root = reused ?? tempDir("hooknostic-drift-records-");
     const account = join(root, "account");
@@ -239,7 +242,10 @@ process.exit(result.code ?? 1);
       }
     }
     const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", drive, driver, repo, harness, scratch], {
+    const args = cli
+      ? ["--experimental-strip-types", join(repo, "scripts/drive-capture-session.mjs"), harness, "--scratch", scratch]
+      : ["--experimental-strip-types", drive, driver, repo, harness, scratch];
+    const result = spawnSync(process.execPath, args, {
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
@@ -249,10 +255,32 @@ process.exit(result.code ?? 1);
         ...inherited,
       }),
     });
-    if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    if (cli) {
+      // main exits with the comparator's verdict: 0, 4 or 5, never a drive failure.
+      expect([0, 4, 5], result.stdout + result.stderr).toContain(result.status);
+    } else if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
     else expect(result.status, result.stdout + result.stderr).toBe(0);
     return { root, scratch, account, result };
   };
+
+  // A --scratch is the caller's: main runs each drive in a fresh folder under
+  // it, so the caller's own files, and an earlier run's records, stay as they were.
+  it.each(["claude", "codex", "copilot"])(
+    "leave the caller's files in a --scratch a %s drift run is given",
+    (harness) => {
+      const root = tempDir("hooknostic-drift-caller-");
+      const caller = join(root, "scratch");
+      mkdirSync(join(caller, "captured"), { recursive: true });
+      writeFileSync(join(caller, "captured", "caller.txt"), "the caller's\n");
+      const { result } = driveStandIn(harness, {}, { root, cli: true });
+      expect(readFileSync(join(caller, "captured", "caller.txt"), "utf8")).toBe("the caller's\n");
+      const ran = /\[drift\] harness=\S+ transport=\S+ scratch=(.+)$/m.exec(result.stdout)?.[1]?.trim();
+      expect(ran, result.stdout).toBeTypeOf("string");
+      expect(dirname(ran)).toBe(realpathSync.native(caller));
+      // This run's records, in its own folder.
+      expect(readdirSync(join(ran, "captured")).filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(0);
+    },
+  );
 
   const standIns = ["claude", "codex", "copilot", "opencode"];
   // A drive's check is against this run's session, as its hooks reported it: an

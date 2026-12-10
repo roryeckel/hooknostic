@@ -36,6 +36,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   captureSink,
   flattenCaptured,
+  freshRunFolder,
   isEntrypoint,
   listCaptured,
   openCodeV2Drive,
@@ -816,7 +817,13 @@ async function main() {
     process.stderr.write("--pi-tool currently supports only pi playback with powershell\n");
     process.exit(2);
   }
-  const scratch = prepareScratch(REPO, opts.harness, opts.scratch);
+  // A given --scratch is the caller's: each run works in a fresh folder under it
+  // (freshRunFolder), printed below, so nothing the caller placed is emptied.
+  const scratch = prepareScratch(
+    REPO,
+    opts.harness,
+    opts.scratch === undefined ? undefined : freshRunFolder(opts.scratch, opts.harness),
+  );
   console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${scratch}`);
   if (opts.harness === "opencode") {
     const harnessVersion = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
