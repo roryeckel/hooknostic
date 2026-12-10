@@ -69,9 +69,20 @@ const within = (root, path) => {
   const rel = relative(root, path);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
+// No overlap either way, before the profile is walked: a profile inside the
+// account's ~/.pi is the account's, and one that holds it (the home folder, or
+// any folder above it) would copy it.
 const accountPi = join(homedir(), ".pi");
-if (within(accountPi, given) || within(realLocation(accountPi), profile)) {
-  throw new Error(`HKN_PI_CAPTURE_PROFILE ${given} is the account's own Pi folder; prepare a profile elsewhere`);
+const realAccountPi = realLocation(accountPi);
+if (
+  within(accountPi, given) ||
+  within(given, accountPi) ||
+  within(realAccountPi, profile) ||
+  within(profile, realAccountPi)
+) {
+  throw new Error(
+    `HKN_PI_CAPTURE_PROFILE ${given} overlaps the account's own Pi folder ${accountPi}; prepare a profile elsewhere`,
+  );
 }
 const profileEntries = profileCopyPlan(profile);
 if (existsSync(dir) && readdirSync(dir).length > 0) {

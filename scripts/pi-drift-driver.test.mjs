@@ -13,8 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { expect, it } from "vitest";
 
@@ -61,7 +61,7 @@ function piStandIn(root) {
   const stub = join(bin, "record-argv.mjs");
   writeFileSync(
     stub,
-    'import { lstatSync, writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); writeFileSync(process.env.HKN_CAPTURE_DIR + "/cwd.txt", process.cwd()); writeFileSync(process.env.HKN_CAPTURE_DIR + "/env.json", JSON.stringify({ agent: process.env.PI_CODING_AGENT_DIR, home: process.env.HOME, userprofile: process.env.USERPROFILE, modelsLink: lstatSync(process.env.PI_CODING_AGENT_DIR + "/models.json").isSymbolicLink() })); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
+    'import { lstatSync, readdirSync, writeFileSync } from "node:fs"; writeFileSync(process.env.HKN_CAPTURE_DIR + "/argv.json", JSON.stringify(process.argv.slice(2))); writeFileSync(process.env.HKN_CAPTURE_DIR + "/cwd.txt", process.cwd()); writeFileSync(process.env.HKN_CAPTURE_DIR + "/env.json", JSON.stringify({ agent: process.env.PI_CODING_AGENT_DIR, home: process.env.HOME, userprofile: process.env.USERPROFILE, modelsLink: lstatSync(process.env.PI_CODING_AGENT_DIR + "/models.json").isSymbolicLink(), agentFiles: readdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true }).map((name) => name.replaceAll("\\\\", "/")).sort() })); process.exit(Number(process.env.HKN_FAKE_EXIT ?? 0));\n',
   );
   // `bin` is the whole PATH: Node and the recorder by absolute path, and
   // shell builtins only (no `dirname`).
@@ -226,7 +226,7 @@ it.for(folderLinks)("refuses a profile that is a %s link into the account's Pi f
     const result = compactionRun(root, { ...env, HKN_PI_CAPTURE_PROFILE: profile });
     expect(existsSync(join(records, "argv.json")), "Pi ran on the account's own folder").toBe(false);
     expect(result.status, result.stdout + result.stderr).not.toBe(0);
-    expect(result.stderr).toContain("is the account's own Pi folder");
+    expect(result.stderr).toContain("overlaps the account's own Pi folder");
     expect(contents(account)).toEqual(before);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -250,6 +250,107 @@ it.for(folderLinks)("refuses a profile folder that is a %s link out of the profi
     expect(contents(outside)).toEqual({
       "auth.json": Buffer.from('{"token":"not-the-profile-s"}\n').toString("base64"),
     });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A preload for the capture runner that writes each path it lists, reads,
+ * stats or copies from to `<dir>/access.log` (fs's own functions, so named
+ * imports see them too), and the reader of that log.
+ */
+function accessRecorder(dir) {
+  const log = join(dir, "access.log");
+  const preload = join(dir, "record-access.mjs");
+  writeFileSync(
+    preload,
+    `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { resolve } from "node:path";
+const fd = fs.openSync(${JSON.stringify(log)}, "a");
+for (const name of ["readdirSync", "readFileSync", "copyFileSync", "cpSync", "statSync", "lstatSync", "opendirSync"]) {
+  const original = fs[name];
+  fs[name] = function (path, ...rest) {
+    if (typeof path === "string") fs.writeSync(fd, resolve(path) + "\\n");
+    return original.call(this, path, ...rest);
+  };
+}
+syncBuiltinESMExports();
+`,
+  );
+  return {
+    preload: pathToFileURL(preload).href,
+    read: () => (existsSync(log) ? readFileSync(log, "utf8").split(/\r?\n/).filter(Boolean) : []),
+  };
+}
+
+const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
+
+// A profile that holds the account's ~/.pi would copy it: refused before the
+// profile is walked, so nothing under it is even listed. The home is a
+// stand-in's, in the test's own folder.
+it.each([
+  ["the home folder", (root) => join(root, "account")],
+  ["a folder above the home", (root) => root],
+])("refuses a profile that holds the account's Pi folder: %s", (_, choose) => {
+  const base = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-holds-account-"));
+  try {
+    const root = join(base, "fixture");
+    const out = join(base, "out");
+    const temp = join(out, "temp");
+    mkdirSync(root);
+    mkdirSync(temp, { recursive: true });
+    const records = join(out, "records");
+    const env = piStandIn(root);
+    const profile = choose(root);
+    // A models.json of its own, so a runner that walked it would reach the copy and Pi.
+    writeFileSync(join(profile, "models.json"), readFileSync(join(root, "pi-home", "models.json")));
+    const recorder = accessRecorder(out);
+    const result = spawnSync(
+      process.execPath,
+      ["--import", recorder.preload, ...nodeArgs, captureDriver, "compact-cancel", "--scratch", join(out, "scratch")],
+      {
+        cwd: out,
+        encoding: "utf8",
+        timeout: 10_000,
+        env: { ...env, HKN_PI_CAPTURE_PROFILE: profile, HKN_CAPTURE_DIR: records, TMPDIR: temp, TEMP: temp, TMP: temp },
+      },
+    );
+    const ran = existsSync(join(records, "env.json"))
+      ? JSON.parse(readFileSync(join(records, "env.json"), "utf8")).agentFiles
+      : undefined;
+    expect(ran, "Pi ran on a copy of the profile holding these").toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(result.stderr).toContain("overlaps the account's own Pi folder");
+    expect(readdirSync(temp), "a run folder was made").toEqual([]);
+    const pi = join(root, "account", ".pi");
+    const tops = [resolve(pi), realpathSync.native(pi)].map(fold);
+    // The folder itself too: listing it is reading it. (Its location is found
+    // with existsSync and realpath, which the recorder leaves alone.)
+    const touched = recorder
+      .read()
+      .filter((path) => tops.some((top) => fold(path) === top || fold(path).startsWith(top + sep)));
+    expect(touched, "the runner read under the account's Pi folder").toEqual([]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+it.for(folderLinks)("accepts a profile that is a %s link to a folder apart from the account's", (type, ctx) => {
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-pi-capture-disjoint-link-"));
+  try {
+    const records = join(root, "records");
+    const env = piStandIn(root);
+    const profile = join(root, "profile-link");
+    const unavailable = link(join(root, "pi-home"), profile, type);
+    if (unavailable) ctx.skip(unavailable);
+    const result = compactionRun(root, { ...env, HKN_CAPTURE_DIR: records, HKN_PI_CAPTURE_PROFILE: profile });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(records, "env.json"), "utf8")).agentFiles).toEqual([
+      "models.json",
+      "settings.json",
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
