@@ -5,7 +5,7 @@
     "claude": {
       "status": "success",
       "adapter": "claude@0.14.2",
-      "requestedVersion": ">=2.1 <3",
+      "requestedVersion": ">=2.1.139 <3",
       "output": "./dist/claude",
       "capabilities": {
         "exact": 4,
@@ -15,7 +15,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:6ded8eb37413018a4e272101f51901273b92b3517014f92e979224d66d9e0936",
+        "contentDigest": "sha256:f2c2ab83ed4f092bb22ea3764b430809ae12000fbf307f5a652f523d5449f3f9",
         "copiedFileCount": 3,
         "components": {
           "agent-plugin.manifest": {
@@ -63,7 +63,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:1a3ef84d7cef1d2820ab7e63820467c044e98f69eaa3c3edf5787aebe4f08a17",
+        "contentDigest": "sha256:267cc0d57659d415746b2360b066f16119f0f8b43f6ab6e56a08eb1a51779fd6",
         "copiedFileCount": 3,
         "directories": [
           ".agents",
@@ -118,7 +118,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:e09b4bfb94c1b7e920e7abae604b2113c04d7087b95af467870e6e0b24e4ec90",
+        "contentDigest": "sha256:247811650fbe964fdbb48cc406983645b188fa3cd25898ed2aa0f34319672703",
         "copiedFileCount": 4,
         "directories": [
           ".agents",
@@ -282,7 +282,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:c8a839493b1526550f57f27decb0bbae118d6a29af5c982ee8da127d06e28da9",
+        "contentDigest": "sha256:a78cd2ae652d6289772a5fd87b0af7913778e841034ae23beb61514fe1196dca",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",

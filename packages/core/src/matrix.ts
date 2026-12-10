@@ -171,12 +171,28 @@ export function rangeCoversVersion(range: string, version: string): boolean {
   return semver.satisfies(version, range, { includePrerelease: true });
 }
 
+export interface CapabilityResolutionOptions {
+  /**
+   * What the adapter adds to the remediation of an HN203 for a requested
+   * range its capability data does not fully cover: why the data starts or
+   * ends where it does, and what a user changes. Called with the requested
+   * range; its text is appended after the generic remediation. An adapter that
+   * sets nothing, or returns nothing for a range, keeps that text unchanged.
+   */
+  rangeRemediation?: (requestedRange: string) => string | undefined;
+}
+
 export function resolveCapabilityMatrix(
   adapterId: string,
   profiles: readonly CapabilityProfile[],
   requestedRange: string,
+  options: CapabilityResolutionOptions = {},
 ): CapabilityResolutionResult {
   const diagnostics: Diagnostic[] = [];
+  const withRangeRemediation = (generic: string) => {
+    const extra = options.rangeRemediation?.(requestedRange);
+    return extra === undefined ? generic : `${generic} ${extra}`;
+  };
 
   if (!semver.validRange(requestedRange)) {
     diagnostics.push({
@@ -197,8 +213,9 @@ export function resolveCapabilityMatrix(
       severity: "error",
       target: adapterId,
       message: `requested version range "${requestedRange}" is outside the adapter's validated capability data (${profiles.map((p) => p.range).join(", ") || "none"}).`,
-      remediation:
+      remediation: withRangeRemediation(
         "narrow the target's version range to a validated range, or update the adapter's capability profiles.",
+      ),
     });
     return { profilesUsed: [], diagnostics };
   }
@@ -214,8 +231,9 @@ export function resolveCapabilityMatrix(
       severity: "error",
       target: adapterId,
       message: `requested version range "${requestedRange}" is not fully covered by the adapter's validated capability data (${profiles.map((p) => p.range).join(", ") || "none"}).`,
-      remediation:
+      remediation: withRangeRemediation(
         "add explicit lower and upper bounds that stay within validated profiles, or update the adapter's capability data.",
+      ),
     });
     return { profilesUsed: [...used], diagnostics };
   }
