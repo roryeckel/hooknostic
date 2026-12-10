@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { access, appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import semver from "semver";
@@ -164,12 +164,18 @@ function v2DriveEnv(
   env: NodeJS.ProcessEnv,
   artifactDir: string,
   platform: NodeJS.Platform = process.platform,
+  cwd: string = process.cwd(),
 ): NodeJS.ProcessEnv {
-  return {
-    ...withoutNames(env, ["HKN_CAPTURE_ROOT", "HKN_PLAYBACK_ARTIFACT_DIR"], { platform }),
-    HKN_PLAYBACK_ARTIFACT_DIR: artifactDir,
-  };
+  const kept = withoutNames(env, ["HKN_CAPTURE_ROOT", "HKN_PLAYBACK_ARTIFACT_DIR"], { platform });
+  // drive.mjs starts in the suite's folder, not here: a relative ripgrep folder
+  // is resolved where this suite runs, as it was read before.
+  const ripgrep = Object.keys(kept).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
+  if (ripgrep !== undefined && kept[ripgrep]) kept[ripgrep] = resolve(cwd, kept[ripgrep]!);
+  return { ...kept, HKN_PLAYBACK_ARTIFACT_DIR: artifactDir };
 }
+
+/** drive.mjs by absolute path: it starts in the suite's folder, where a relative name would name nothing. */
+const V2_DRIVER = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
 
 async function toolModelDelta(baseUrl: string, messages: unknown[]) {
   const response = await fetch(baseUrl + "/chat/completions", {
@@ -743,6 +749,15 @@ describe("OpenCode v2 playback scratch", () => {
     });
   });
 
+  it("names a relative ripgrep folder where the suite runs, since drive.mjs starts elsewhere", () => {
+    const here = join(tmpdir(), "hooknostic-v2-suite-cwd");
+    expect(v2DriveEnv({ HKN_RIPGREP_DIR: "ripgrep" }, "/suite", "linux", here)["HKN_RIPGREP_DIR"]).toBe(
+      join(here, "ripgrep"),
+    );
+    // The script itself is named by absolute path, so its working folder is free.
+    expect(isAbsolute(V2_DRIVER)).toBe(true);
+  });
+
   it("releases a root the suite made, in a parent kept for CI too", async () => {
     const keep = await mkdtemp(join(tmpdir(), "hooknostic-v2-scratch-keep-"));
     try {
@@ -761,6 +776,15 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   afterAll(() => scratch.remove(), 60000);
   /** drive.mjs makes its root in HKN_PLAYBACK_ARTIFACT_DIR. */
   const driveEnv = (): NodeJS.ProcessEnv => v2DriveEnv(process.env, scratch.dir());
+  /**
+   * Where drive.mjs starts: a folder in the suite's own, never the checkout.
+   * Every call names the script by absolute path (V2_DRIVER or `driver`).
+   */
+  const driveCwd = (): string => {
+    const dir = join(scratch.dir(), "driver");
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
   /** The root drive.mjs printed, which must be in the parent this suite removes. */
   const driveRoot = (stdout: string): string => {
     const { root } = JSON.parse(stdout.split("\n").find((line) => line.startsWith('{"root"'))!) as { root: string };
@@ -774,15 +798,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   /** The shell calls' dialects from the tools drive's trace, once it has run. */
   let toolsShellDialects: unknown[] | undefined;
   it("renders a native companion TUI notification from server RPC and cleans up", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "notifications"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: driveEnv(),
-        timeoutMs: 25000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "notifications"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 25000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
     const root = driveRoot(result.stdout);
     const trace = (await readFile(join(root, "notifications.jsonl"), "utf8"))
@@ -798,15 +818,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it.each(["project-oauth", "package-oauth"])(
     "%s discovers OAuth, validates PKCE and refreshes before MCP execution",
     async (mode) => {
-      const result = await runProcess(
-        process.execPath,
-        ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode],
-        {
-          cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-          env: driveEnv(),
-          timeoutMs: 60000,
-        },
-      );
+      const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, mode], {
+        cwd: driveCwd(),
+        env: driveEnv(),
+        timeoutMs: 60000,
+      });
       expect(result.code, result.stdout + result.stderr).toBe(0);
       const root = driveRoot(result.stdout);
       const capture = JSON.parse(await readFile(join(root, "oauth.json"), "utf8"));
@@ -841,15 +857,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     70000,
   );
   it("returns a subagent result to its parent with distinct session context", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "subagent"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: driveEnv(),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "subagent"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
     const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
@@ -930,15 +942,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     instance?: string;
   };
   async function driveSubagent(mode: string) {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: driveEnv(),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, mode], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
     const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
@@ -1035,15 +1043,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(trace.filter((entry) => entry.event === "agent.start").map(({ agentId }) => agentId)).toEqual([child]);
   }, 70000);
   it("reports each parent execution a late background child starts as its own turn stop", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "subagent-late"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: driveEnv(),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "subagent-late"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
     const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
@@ -1120,8 +1124,8 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   }, 70000);
   // Children this plugin instance never saw created (#232), over `serve`.
   const runReload = (mode: string) =>
-    runProcess(process.execPath, ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+    runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, mode], {
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 90000,
     });
@@ -1417,15 +1421,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(new Set(stops).size).toBe(stops.length);
   }, 200000);
   it("observes typed tool failures and replaces rich output in recorded requests", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "results"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: driveEnv(),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "results"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
     const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
@@ -1490,7 +1490,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     for (const mode of ["mcp-allow", "mcp-block"]) {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -1550,7 +1550,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     await ensureRipgrep();
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "tools"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 60000,
     });
@@ -1631,7 +1631,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("loads a scoped npm coordinate from a read-only registry", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "package-registry"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 60000,
     });
@@ -1663,7 +1663,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -1729,7 +1729,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -1779,7 +1779,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 100000,
       });
@@ -1859,7 +1859,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("reports a backgrounded shell command's launch notice, not its output", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "shell-background"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 60000,
     });
@@ -1958,7 +1958,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("keeps a Code Mode prompt on the program's call id, whatever ids its inner calls carry", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "codemode-ask"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 90000,
     });
@@ -2011,7 +2011,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 120000,
     });
@@ -2033,7 +2033,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("prevents and notifies only after a succeeded top-level execution", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "stop"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 120000,
     });
@@ -2101,7 +2101,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -2144,7 +2144,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -2171,7 +2171,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("loads a hooks-only package installed from a local tarball", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "package-hooks"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: driveCwd(),
       env: driveEnv(),
       timeoutMs: 60000,
     });
@@ -2188,7 +2188,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -2247,7 +2247,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       });
@@ -2292,7 +2292,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       process.execPath,
       ["--experimental-strip-types", driver, "project-components-host-disabled"],
       {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       },
@@ -2321,7 +2321,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       process.execPath,
       ["--experimental-strip-types", driver, "project-components-host-enabled"],
       {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        cwd: driveCwd(),
         env: driveEnv(),
         timeoutMs: 60000,
       },

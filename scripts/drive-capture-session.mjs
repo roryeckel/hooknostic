@@ -768,6 +768,8 @@ async function main() {
       withoutCredentials(),
     );
     mkdirSync(drive.scratch, { recursive: true });
+    // The drive starts in a folder inside its own root, not the checkout.
+    mkdirSync(drive.cwd, { recursive: true });
     const result = await runProcess(process.execPath, drive.args, {
       cwd: drive.cwd,
       env: drive.env,

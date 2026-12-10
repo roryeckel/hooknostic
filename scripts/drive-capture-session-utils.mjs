@@ -30,13 +30,23 @@ export function resetCaptureDir(dir) {
 }
 
 /**
+ * The names that say where a run records (scripts/isolated-launch.mjs
+ * RECORD_LOCATIONS), matched in any letter case: a Windows child reads any
+ * spelling, and a POSIX drive started from a Windows-made environment can carry
+ * one too, so no inherited spelling may sit beside the root the driver owns.
+ */
+const RECORD_SELECTORS = /^(?:HKN_CAPTURE_DIR|HKN_CAPTURE_ROOT|HKN_PLAYBACK_ARTIFACT_DIR)$/i;
+
+/**
  * How the drift driver's OpenCode v2 lane launches `.capture/opencode-v2/drive.mjs`
- * with Node: its arguments, its working folder (`repo`), and its environment,
- * `env` plus HKN_CAPTURE_ROOT, the folder it records in. That folder is
+ * with Node: its arguments (the script by absolute path), its working folder,
+ * and its environment. The working folder is `<root>/driver`, inside the
+ * folder the drive records in, never the checkout. The environment is `env`
+ * without any inherited record selector in any letter case, then
+ * HKN_CAPTURE_ROOT set to that root, and a relative HKN_RIPGREP_DIR made
+ * absolute, since the drive no longer starts where the driver did. The root is
  * `scratch` resolved against `cwd`, where the driver started, and is returned
- * as well: absolute, as prepareScratch makes it for the other lanes, because
- * the drive runs in the checkout, where a relative path would name another
- * folder. Creates nothing; the driver makes the folder and starts the drive.
+ * as well. Creates nothing; the driver makes both folders and starts the drive.
  *
  * @param {string} repo
  * @param {string} scratch
@@ -45,11 +55,14 @@ export function resetCaptureDir(dir) {
  */
 export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
   const root = resolve(cwd, scratch);
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !RECORD_SELECTORS.test(name)));
+  const ripgrep = Object.keys(kept).find((name) => name.toUpperCase() === "HKN_RIPGREP_DIR");
+  if (ripgrep !== undefined && kept[ripgrep]) kept[ripgrep] = resolve(cwd, kept[ripgrep]);
   return {
     scratch: root,
-    args: ["--experimental-strip-types", join(repo, ".capture/opencode-v2/drive.mjs"), "observe"],
-    cwd: repo,
-    env: { ...env, HKN_CAPTURE_ROOT: root },
+    args: ["--experimental-strip-types", resolve(repo, ".capture/opencode-v2/drive.mjs"), "observe"],
+    cwd: join(root, "driver"),
+    env: { ...kept, HKN_CAPTURE_ROOT: root },
   };
 }
 
