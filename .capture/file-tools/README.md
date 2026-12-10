@@ -27,6 +27,11 @@ per-harness drives in fresh scratch directories.
 5. `promote.mjs` writes the reviewed payloads to `fixtures/` with the account
    name redacted, together with today's decoder output.
 
+`--out <dir>` sends the records to `<dir>/<harness>/` instead of the
+git-ignored `captured/`. That folder is the caller's, so it must be new or
+empty: one an earlier run filled is refused before anything runs. In
+`captured/`, a rerun (`--only <case>`) still replaces its own case folders.
+
 ```text
 node --experimental-strip-types .capture/file-tools/drive.mjs claude
 node --experimental-strip-types .capture/file-tools/drive.mjs codex

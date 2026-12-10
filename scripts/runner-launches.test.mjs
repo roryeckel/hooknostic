@@ -32,6 +32,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { codexHarness } from "../packages/adapter-codex/src/harness.ts";
 import { opencodeV2Harness } from "../packages/adapter-opencode/src/v2/harness.ts";
 import { piHarness } from "../packages/adapter-pi/src/harness.ts";
+import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { REQUIRED_VALUES, runnerEnvironment } from "./isolated-launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -500,4 +501,95 @@ describe("what a capture runner does to a location its caller names", () => {
     expect(run.starts).toEqual([]);
     expect(readFileSync(output, "utf8")).toBe("an earlier run's\n");
   }, 150_000);
+});
+
+// .capture/file-tools/drive.mjs drives the harness through the drift driver's
+// own drives, so a stand-in claude (and git, for its git init) on a PATH of
+// their own is what it starts: the run proves the runner imports and reaches
+// its first launch, and writes only under --out.
+describe("file-tools", () => {
+  it("imports, reaches its first launch (a stand-in claude), and writes only under --out", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hooknostic-file-tools-")));
+    temp.push(dir);
+    const log = join(dir, "starts.jsonl");
+    const standIn = join(dir, "stand-in.mjs");
+    writeFileSync(
+      standIn,
+      `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({ name: process.argv[2], cwd: process.cwd() }) + "\\n");\n`,
+    );
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    for (const name of ["claude", "git"]) {
+      if (process.platform === "win32") {
+        writeFileSync(
+          join(bin, `${name}.cmd`),
+          batchFile(`@${batchWord(process.execPath)} ${batchWord(standIn)} ${name} %*`),
+        );
+      } else {
+        writeFileSync(
+          join(bin, name),
+          `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(standIn)} ${name} "$@"\n`,
+        );
+        chmodSync(join(bin, name), 0o755);
+      }
+    }
+    const work = join(dir, "temp");
+    mkdirSync(work);
+    const checkout = join(repo, ".capture", "file-tools", "captured");
+    const before = existsSync(checkout) ? readdirSync(checkout, { recursive: true }).map(String).sort() : [];
+    const out = join(dir, "out");
+    const result = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", join(repo, ".capture", "file-tools", "drive.mjs"), "claude", "--out", out],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 120_000,
+        env: withCommandLookupIn(bin, { ...process.env, TEMP: work, TMP: work, TMPDIR: work }),
+      },
+    );
+    const output = `${result.stdout}\n${result.stderr}`.slice(-3000);
+    const starts = existsSync(log)
+      ? readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : [];
+    const claude = starts.filter((start) => start.name === "claude");
+    expect(claude.length, output).toBeGreaterThan(0);
+    // In a scratch folder of its own, never the checkout or where it was started.
+    for (const start of claude) {
+      expect(relative(work, start.cwd).startsWith(".."), start.cwd).toBe(false);
+    }
+    // Nothing written into the checkout's captured/; what it wrote is under --out.
+    expect(existsSync(checkout) ? readdirSync(checkout, { recursive: true }).map(String).sort() : []).toEqual(before);
+    if (existsSync(out)) expect(readdirSync(out)).toEqual(["claude"]);
+  }, 150_000);
+
+  it("refuses an --out whose harness folder an earlier run filled, before anything starts", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hooknostic-file-tools-out-")));
+    temp.push(dir);
+    const earlier = join(dir, "out", "claude");
+    mkdirSync(earlier, { recursive: true });
+    writeFileSync(join(earlier, "discovery.json"), "an earlier run's\n");
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        join(repo, ".capture", "file-tools", "drive.mjs"),
+        "claude",
+        "--out",
+        join(dir, "out"),
+      ],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: withCommandLookupIn(join(dir, "no-bin"), { ...process.env }),
+      },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("is not empty");
+    expect(readFileSync(join(earlier, "discovery.json"), "utf8")).toBe("an earlier run's\n");
+  }, 90_000);
 });
