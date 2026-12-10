@@ -43,7 +43,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
-import { copilotCaptureEnv, copilotVersion as isolatedVersion } from "./isolation.mjs";
+import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -208,12 +208,10 @@ export function prepareProject(label, { hooks = {}, files = {} } = {}) {
   if (Object.keys(hookDoc).length > 0) {
     writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks: hookDoc }, null, 2));
   }
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: project });
-  execFileSync("git", ["add", "-A"], { cwd: project });
-  execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-    cwd: project,
-  });
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
+  runHelper("git", ["config", "core.autocrlf", "false"], { scratch: root, cwd: project });
+  runHelper("git", ["add", "-A"], { scratch: root, cwd: project });
+  runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: root, cwd: project });
   return { root, project, home, captured };
 }
 

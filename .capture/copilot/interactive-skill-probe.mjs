@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+import { copilotCaptureEnv, helperScratch, runHelper, takePass } from "./isolation.mjs";
 
 // --pass names the provider variables this shell passes on (isolation.mjs);
 // each session runs under a scratch account and gets nothing else.
@@ -49,7 +49,7 @@ function copilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    roots.push(execFileSync("npm", ["root", "-g"], { encoding: "utf8", shell: true }).trim());
+    roots.push(runHelper("npm", ["root", "-g"], { scratch: helperScratch(), encoding: "utf8", shell: true }).trim());
   } catch {
     // The platform root above covers an npm install without a spawnable shell.
   }
@@ -134,11 +134,9 @@ function prepare(mode) {
       writeFileSync(join(plugin, "skills", name, "SKILL.md"), skillText(name, gate));
     }
   }
-  execFileSync("git", ["init", "-q"], { cwd: scratch });
-  execFileSync("git", ["add", "-A"], { cwd: scratch });
-  execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-    cwd: scratch,
-  });
+  runHelper("git", ["init", "-q"], { scratch: scratch, cwd: scratch });
+  runHelper("git", ["add", "-A"], { scratch: scratch, cwd: scratch });
+  runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: scratch, cwd: scratch });
   return scratch;
 }
 

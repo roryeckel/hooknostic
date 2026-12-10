@@ -25,7 +25,7 @@ const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
-const { copilotCaptureEnv, copilotVersion } = await import(
+const { copilotCaptureEnv, copilotVersion, runHelper } = await import(
   pathToFileURL(join(REPO, ".capture/copilot/isolation.mjs")).href
 );
 
@@ -117,7 +117,9 @@ for (const c of CASES) {
   const home = join(root, "home");
   mkdirSync(project);
   mkdirSync(home);
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  // A Copilot case's Git setup under a helper's checked environment.
+  if (HARNESS === "copilot") runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
+  else execFileSync("git", ["init", "-q"], { cwd: project });
   const probe = join(root, "probe.mjs");
   writeFileSync(probe, probeSource(c.reply), "utf8");
   if (HARNESS === "claude") {

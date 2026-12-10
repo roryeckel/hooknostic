@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { copilotCaptureEnv, helperScratch, runHelper } from "./isolation.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEE = join(HERE, "tee.mjs");
 const ROOT = resolve(HERE, "../..");
@@ -1125,7 +1127,7 @@ function resolveCopilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    roots.push(execFileSync("npm", ["root", "-g"], { encoding: "utf8", shell: true }).trim());
+    roots.push(runHelper("npm", ["root", "-g"], { scratch: helperScratch(), encoding: "utf8", shell: true }).trim());
   } catch {
     // npm may not be spawnable without a shell; the platform root above covers it.
   }
@@ -1148,9 +1150,6 @@ function parseArgs(argv) {
 }
 
 async function main() {
-  // Loaded here, so a module importing this one for resolveCopilotBinary does
-  // not load the playback helpers.
-  const { copilotCaptureEnv } = await import("./isolation.mjs");
   const options = parseArgs(process.argv.slice(2));
   const probe = PROBES[options.probe];
   if (probe === undefined) {
@@ -1178,11 +1177,9 @@ async function main() {
     writeFileSync(join(scratch, path), contents);
   }
 
-  execFileSync("git", ["init", "-q"], { cwd: scratch });
-  execFileSync("git", ["add", "-A"], { cwd: scratch });
-  execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-    cwd: scratch,
-  });
+  runHelper("git", ["init", "-q"], { scratch: scratch, cwd: scratch });
+  runHelper("git", ["add", "-A"], { scratch: scratch, cwd: scratch });
+  runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: scratch, cwd: scratch });
 
   const prompt = options.prompt ?? probe.prompt;
   const cliArgs = typeof probe.cliArgs === "function" ? probe.cliArgs(scratch) : (probe.cliArgs ?? []);

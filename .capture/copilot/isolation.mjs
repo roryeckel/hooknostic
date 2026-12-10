@@ -14,17 +14,59 @@
 // `--pass COPILOT_GITHUB_TOKEN`. The scratch home holds no login, so without
 // one such a session has no provider. Nothing else the shell holds reaches the
 // harness.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { register } from "node:module";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { assertScratchEnv, copilotAccountEnv } = await import(
+const { assertScratchEnv, copilotAccountEnv, helperProcessEnv } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
+
+/**
+ * A helper process's checked environment (helperProcessEnv): Git setup, a
+ * package lookup, a loopback server. Nothing of the shell's Git, Node, proxy
+ * or cloud settings, and a scratch home in `scratch` that is never created.
+ *
+ * @param {string | string[]} scratch
+ */
+export function helperEnv(scratch, extra = {}) {
+  return helperProcessEnv({ scratch, extra });
+}
+
+/**
+ * execFileSync for a helper under its checked environment.
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ scratch: string | string[], extra?: Record<string, string> } & import("node:child_process").ExecFileSyncOptions} options
+ */
+export function runHelper(command, args, { scratch, extra, ...options }) {
+  return execFileSync(command, args, { ...options, env: helperEnv(scratch, extra) });
+}
+
+/**
+ * spawn for a helper under its checked environment.
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ scratch: string | string[], extra?: Record<string, string> } & import("node:child_process").SpawnOptions} options
+ */
+export function spawnHelper(command, args, { scratch, extra, ...options }) {
+  return spawn(command, args, { ...options, env: helperEnv(scratch, extra) });
+}
+
+/**
+ * A scratch folder of its own for a helper that belongs to no case, such as
+ * the package lookup that finds the Copilot binary.
+ */
+export function helperScratch() {
+  return mkdtempSync(join(tmpdir(), "hkn-copilot-helper-"));
+}
 
 /**
  * `--pass NAME` and `--pass A,B` taken out of `argv`: the names, and the other

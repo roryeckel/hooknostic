@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+import { copilotCaptureEnv, runHelper, spawnHelper, takePass } from "./isolation.mjs";
 
 const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
@@ -37,7 +37,11 @@ function resolveCopilotBinary() {
 
 async function startRunner(logPath) {
   rmSync(logPath, { force: true });
-  const child = spawn(process.execPath, [RUNNER, logPath], { stdio: ["ignore", "pipe", "inherit"] });
+  // The loopback MCP server, under a helper's checked environment in its run's folder.
+  const child = spawnHelper(process.execPath, [RUNNER, logPath], {
+    scratch: dirname(logPath),
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   const port = await new Promise((resolvePort, reject) => {
     let buffered = "";
     const timer = setTimeout(() => reject(new Error("transport runner did not start")), 10_000);
@@ -98,11 +102,9 @@ async function main() {
       )}\n`,
     );
     writeFileSync(join(scratch, "README.md"), "# copilot project transport probe\n");
-    execFileSync("git", ["init", "-q"], { cwd: scratch });
-    execFileSync("git", ["add", "-A"], { cwd: scratch });
-    execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-      cwd: scratch,
-    });
+    runHelper("git", ["init", "-q"], { scratch: scratch, cwd: scratch });
+    runHelper("git", ["add", "-A"], { scratch: scratch, cwd: scratch });
+    runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: scratch, cwd: scratch });
 
     const result = spawnSync(
       resolveCopilotBinary(),

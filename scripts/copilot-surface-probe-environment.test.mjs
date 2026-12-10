@@ -114,7 +114,12 @@ it("gives a probe session a scratch account: no inherited home, application data
     expect(values.length, name).toBe(1);
     expect(values[0][1].startsWith(loaded.root), `${name}=${values[0][1]}`).toBe(true);
   }
-  for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) expect(named(name), name).toEqual([]);
+  // Redirected into the case's scratch account, one spelling each.
+  for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) {
+    const values = named(name);
+    expect(values.length, name).toBe(1);
+    expect(values[0][1].startsWith(loaded.root), `${name}=${values[0][1]}`).toBe(true);
+  }
   // Nothing in the session's environment names the account's home.
   expect(Object.entries(loaded.env).filter(([, value]) => value.startsWith(home))).toEqual([]);
 }, 150_000);

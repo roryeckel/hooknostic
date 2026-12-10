@@ -1,11 +1,21 @@
 import { execSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { Terminal } from "@xterm/headless";
@@ -37,6 +47,7 @@ import { defaultAdapterRegistry } from "../src/registry.js";
 import {
   assertScratchEnv,
   buildPlaybackArtifact,
+  canonicalLocation,
   codexFailedHooks,
   codexHookTimeouts,
   codexPlaybackEnv,
@@ -44,6 +55,7 @@ import {
   copilotPlaybackEnv,
   expectOpenCodeShellDialect,
   freePort,
+  helperProcessEnv,
   hookProcessRecorderEnv,
   hookProcessReport,
   openCodeShellDialectExpectation,
@@ -2163,6 +2175,136 @@ describe("harness process environment", () => {
     });
   });
 
+  describe("what a Copilot child inherits", () => {
+    const account = () => {
+      const dir = mkdtempSync(join(home("inherit"), "account-"));
+      mkdirSync(join(dir, ".config", "git"), { recursive: true });
+      writeFileSync(join(dir, ".gitconfig"), "[user]\n\tname = leaked-global\n");
+      writeFileSync(join(dir, ".config", "git", "config"), "[user]\n\tname = leaked-xdg\n");
+      return dir;
+    };
+    beforeAll(() => mkdirSync(home("inherit"), { recursive: true }));
+    const build = (base: NodeJS.ProcessEnv) => {
+      const scratch = mkdtempSync(join(home("inherit"), "scratch-"));
+      return {
+        scratch,
+        env: copilotAccountEnv({
+          scratch,
+          home: join(scratch, "copilot-home"),
+          accountHome: join(scratch, "account-home"),
+          base,
+        }),
+      };
+    };
+
+    it("keeps no Git, Node, proxy or cloud-credential selector, and redirects XDG into scratch", () => {
+      const dir = account();
+      const inherited = {
+        PATH: process.env["PATH"],
+        SystemRoot: process.env["SystemRoot"],
+        GIT_DIR: join(dir, ".git"),
+        Git_Config_Parameters: "'core.fsmonitor=evil'",
+        GIT_CONFIG_GLOBAL: join(dir, ".gitconfig"),
+        GIT_EXEC_PATH: dir,
+        NODE_OPTIONS: "--require evil.cjs",
+        Node_Extra_Ca_Certs: join(dir, "ca.pem"),
+        NODE_PATH: dir,
+        http_proxy: "http://proxy.invalid",
+        HTTPS_PROXY: "http://proxy.invalid",
+        https_proxy: "http://proxy.invalid",
+        ALL_PROXY: "socks5://proxy.invalid",
+        no_proxy: "*",
+        FTP_PROXY: "http://proxy.invalid",
+        AWS_PROFILE: "account",
+        AWS_DEFAULT_PROFILE: "account",
+        Aws_Config_File: join(dir, "aws-config"),
+        AWS_SHARED_CREDENTIALS_FILE: join(dir, "aws-credentials"),
+        AWS_ROLE_ARN: "arn:aws:iam::1:role/account",
+        AWS_WEB_IDENTITY_TOKEN_FILE: join(dir, "token"),
+        AWS_CONTAINER_CREDENTIALS_FULL_URI: "http://169.254.170.2/creds",
+        AWS_EC2_METADATA_SERVICE_ENDPOINT: "http://169.254.169.254",
+        GOOGLE_APPLICATION_CREDENTIALS: join(dir, "gcloud.json"),
+        CLOUDSDK_CONFIG: join(dir, "gcloud"),
+        GOOGLE_CLOUD_PROJECT: "account",
+        AZURE_CONFIG_DIR: join(dir, "azure"),
+        GH_HOST: "github.invalid",
+        GH_CONFIG_DIR: join(dir, "gh"),
+        XDG_CONFIG_HOME: join(dir, ".config"),
+        XDG_DATA_HOME: join(dir, ".local", "share"),
+      };
+      const { scratch, env } = build(inherited);
+      const removed = Object.keys(inherited).filter((name) => !["PATH", "SystemRoot"].includes(name));
+      const spellings = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
+      const own = new Set(["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]);
+      for (const name of removed) {
+        // Gone in every spelling (proxies in both cases on every platform), or replaced by the builder's own.
+        if (own.has(name)) expect(env[name], name).not.toBe(inherited[name as keyof typeof inherited]);
+        else expect(spellings(name), name).toEqual([]);
+      }
+      expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+      for (const name of [
+        "GIT_CONFIG_GLOBAL",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+      ]) {
+        expect(canonicalLocation(env[name]!).startsWith(canonicalLocation(scratch)), `${name}=${env[name]}`).toBe(true);
+      }
+      // The exact key, held empty, so Node's spawn does not copy a parent's in.
+      expect(Object.hasOwn(env, "NODE_V8_COVERAGE")).toBe(true);
+      expect(env["NODE_V8_COVERAGE"]).toBe("");
+    });
+
+    it("gives a Git child none of the account's Git configuration", () => {
+      const dir = account();
+      const { scratch, env } = build({
+        PATH: process.env["PATH"],
+        SystemRoot: process.env["SystemRoot"],
+        GIT_CONFIG_GLOBAL: join(dir, ".gitconfig"),
+        XDG_CONFIG_HOME: join(dir, ".config"),
+      });
+      const result = spawnSync("git", ["config", "--show-origin", "--get-all", "user.name"], {
+        cwd: scratch,
+        env,
+        encoding: "utf8",
+      });
+      expect(result.stdout, result.stderr).not.toMatch(/leaked/);
+    });
+
+    it("keeps Node's coverage from a child whose parent collects it", () => {
+      const coverage = mkdtempSync(join(home("inherit"), "coverage-"));
+      const parent = join(home("inherit"), "coverage-parent.mjs");
+      const helpers = pathToFileURL(fileURLToPath(new URL("./harness-playback.ts", import.meta.url))).href;
+      const hook = pathToFileURL(fileURLToPath(new URL("../../../scripts/ts-resolve-hook.mjs", import.meta.url))).href;
+      writeFileSync(
+        parent,
+        `import { register } from "node:module";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+register(${JSON.stringify(hook)});
+const { copilotAccountEnv } = await import(${JSON.stringify(helpers)});
+const scratch = mkdtempSync(join(process.argv[2], "scratch-"));
+const env = copilotAccountEnv({ scratch, home: join(scratch, "copilot-home"), accountHome: join(scratch, "account-home") });
+const child = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { cwd: scratch, env, encoding: "utf8" });
+process.stdout.write(child.stdout);
+`,
+      );
+      const result = spawnSync(process.execPath, ["--experimental-strip-types", parent, home("inherit")], {
+        cwd: home("inherit"),
+        env: { ...process.env, NODE_V8_COVERAGE: coverage },
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const childPid = result.stdout.trim();
+      expect(childPid).toMatch(/^\d+$/);
+      // The parent writes its own coverage there; the child must write none.
+      expect(readdirSync(coverage).filter((name) => name.includes(`-${childPid}-`))).toEqual([]);
+    }, 150_000);
+  });
+
   it("passes on only the variables a caller names, and refuses one that is not set", () => {
     vi.stubEnv("COPILOT_GITHUB_TOKEN", "named-token");
     vi.stubEnv("GH_TOKEN", "unnamed-token");
@@ -2255,8 +2397,9 @@ describe("harness process environment", () => {
       expect(process.platform === "win32" ? spellings(name) : [name], name).toEqual([name]);
       expect(env[name]?.startsWith(accountHome), name).toBe(true);
     }
+    // Redirected into the scratch account home, never the account's.
     for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
-      expect(env[name], name).toBeUndefined();
+      expect(env[name]?.startsWith(accountHome), name).toBe(true);
     }
     // And what the spawned process receives: nothing under the account's home.
     const child = await runProcess(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], {
@@ -5025,7 +5168,7 @@ async function copilotSubagentStopBlockWatch(build: Awaited<ReturnType<typeof bu
         hooks: { agentStop: [{ type: "command", exec: process.execPath, args: [hook, log, answer], timeoutSec: 30 }] },
       }),
     );
-    execSync("git init -q", { cwd: project });
+    execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch: dir }) });
     let requests: readonly unknown[] = [];
     let turns = 0;
     await runInstalledHarness(build, "rewrite", {
@@ -5231,7 +5374,7 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
       join(project, ".github", "hooks", "stop-watch.json"),
       JSON.stringify({ version: 1, hooks: { [event]: entries } }),
     );
-    execSync("git init -q", { cwd: project });
+    execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch: dir }) });
     let output = "";
     let requests: readonly unknown[] = [];
     let turns = 0;

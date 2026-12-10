@@ -39,7 +39,7 @@ const { describeTools, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
-const { copilotCaptureEnv, copilotVersion } = await import(
+const { copilotCaptureEnv, copilotVersion, runHelper } = await import(
   pathToFileURL(join(REPO, ".capture/copilot/isolation.mjs")).href
 );
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
@@ -86,7 +86,7 @@ function prepare(label) {
   // camelCase payloads carry no event name, so each entry passes its own.
   const hooks = Object.fromEntries(EVENTS.map((event) => [event, [{ type: "command", exec: "node", args: [probe, event], timeoutSec: 10 }]]));
   writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
   return { root, project, home, captureDir };
 }
 

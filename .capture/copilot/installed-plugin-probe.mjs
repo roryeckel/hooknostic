@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+import { copilotCaptureEnv, runHelper, spawnHelper, takePass } from "./isolation.mjs";
 
 // --pass names variables this shell passes on (isolation.mjs). The sessions
 // here need none: the provider is a closed loopback port.
@@ -84,7 +84,7 @@ for (const [path, contents] of Object.entries(files)) {
   mkdirSync(join(SOURCE, path, ".."), { recursive: true });
   writeFileSync(join(SOURCE, path), typeof contents === "string" ? contents : `${JSON.stringify(contents, null, 2)}\n`);
 }
-const git = (args, cwd = SOURCE) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const git = (args, cwd = SOURCE) => runHelper("git", args, { scratch: ROOT, cwd, encoding: "utf8" });
 git(["init", "-q"]);
 git(["add", "-A"]);
 git(["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"]);
@@ -121,9 +121,10 @@ git(["clone", "-q", "--bare", MARKET, join(ROOT, "market.git")], ROOT);
 // --depth 1, which the dumb protocol cannot serve.
 const server = createServer((request, response) => {
   const target = new URL(request.url, "http://x");
-  const cgi = spawn("git", ["http-backend"], {
-    env: {
-      ...process.env,
+  // Under a helper's checked environment, the CGI's own variables set on it.
+  const cgi = spawnHelper("git", ["http-backend"], {
+    scratch: ROOT,
+    extra: {
       GIT_PROJECT_ROOT: ROOT,
       GIT_HTTP_EXPORT_ALL: "1",
       PATH_INFO: decodeURIComponent(target.pathname),

@@ -1,5 +1,14 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
@@ -875,6 +884,68 @@ export function passedSettings(
  * caller's `extra`. Every name set here replaces each inherited spelling of it
  * (withOwnSettings), and `null` in `extra` unsets one.
  */
+/**
+ * What a Copilot child, and every helper a Copilot run starts (Git included),
+ * inherits nothing of, in every spelling a Windows child reads:
+ * - the whole GIT_* family, which can name another repository, config or
+ *   hooks (GIT_DIR, GIT_CONFIG_GLOBAL, GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH);
+ * - the whole NODE_* family, which can preload code (NODE_OPTIONS), trust
+ *   other certificates or resolve other modules;
+ * - proxy variables, lowercase and uppercase on every platform;
+ * - cloud credential selectors and locators, which pick an account's
+ *   credentials without being credentials themselves;
+ * - GitHub host and gh configuration (GH_*), and the Azure OpenAI and GitHub
+ *   endpoint settings a provider reads.
+ * The test process keeps all of them: this applies only to the environment
+ * built for the harness child and its helpers.
+ */
+const HARNESS_CHILD_REMOVED: readonly (string | RegExp)[] = [
+  /^GIT_/,
+  /^NODE_/,
+  ...["http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy"].flatMap((name) => [name, name.toUpperCase()]),
+  "AWS_PROFILE",
+  "AWS_DEFAULT_PROFILE",
+  "AWS_CONFIG_FILE",
+  "AWS_SHARED_CREDENTIALS_FILE",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  /^AWS_CONTAINER_/,
+  /^AWS_EC2_METADATA_/,
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "CLOUDSDK_CONFIG",
+  "GOOGLE_CLOUD_PROJECT",
+  "AZURE_CONFIG_DIR",
+  /^AZURE_OPENAI_/,
+  /^GH_/,
+  "GITHUB_SERVER_URL",
+  "GITHUB_API_URL",
+];
+
+/**
+ * The settings every Copilot child, and its helpers, get in place of what
+ * HARNESS_CHILD_REMOVED takes away, under the scratch account home
+ * `accountHome`:
+ * - Git reads no system configuration (GIT_CONFIG_NOSYSTEM) and a global one
+ *   of its own (GIT_CONFIG_GLOBAL);
+ * - the XDG base directories are the account home's own, so Git's
+ *   $XDG_CONFIG_HOME/git/config and git/ignore, and anything else that
+ *   follows XDG, are scratch ones;
+ * - NODE_V8_COVERAGE is held empty. Node's spawn copies this process's value
+ *   into a child whose environment lacks that exact key
+ *   (packages/core/src/mcp-launcher.ts), and an empty one turns coverage off.
+ */
+function harnessChildSettings(accountHome: string): Record<string, string> {
+  return {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(accountHome, ".gitconfig"),
+    XDG_CONFIG_HOME: join(accountHome, ".config"),
+    XDG_DATA_HOME: join(accountHome, ".local", "share"),
+    XDG_CACHE_HOME: join(accountHome, ".cache"),
+    XDG_STATE_HOME: join(accountHome, ".local", "state"),
+    NODE_V8_COVERAGE: "",
+  };
+}
+
 export function copilotAccountEnv(options: {
   /** The run's scratch folder, or folders: every home and state location must lie in one (assertScratchEnv). */
   scratch: string | readonly string[];
@@ -887,16 +958,68 @@ export function copilotAccountEnv(options: {
   const env = withOwnSettings(
     // No inherited account location: XDG_*, and a CODEX_HOME, CLAUDE_CONFIG_DIR
     // or the like another harness's run left set.
-    withoutNames(options.base ?? withoutCredentials(), [/^XDG_/, ...ACCOUNT_LOCATIONS]) as NodeJS.ProcessEnv,
+    withoutNames(options.base ?? withoutCredentials(), [
+      /^XDG_/,
+      ...ACCOUNT_LOCATIONS,
+      ...HARNESS_CHILD_REMOVED,
+    ]) as NodeJS.ProcessEnv,
     scratchHomeEnv(options.accountHome, { create: false }),
     copilotCacheEnv(options.accountHome, { create: false }),
+    harnessChildSettings(options.accountHome),
     { COPILOT_HOME: options.home },
     passedSettings(options.pass ?? []),
     options.extra ?? {},
   );
   // Checked before anything is created (assertScratchEnv).
   assertScratchEnv(env, options.scratch, { required: ["COPILOT_HOME"] });
-  createCheckedLocations(env, ["HOME", "APPDATA", "LOCALAPPDATA", "COPILOT_HOME"]);
+  createCheckedLocations(env, [
+    "HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "COPILOT_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+  ]);
+  // An empty global Git configuration of the run's own.
+  const gitConfig = env["GIT_CONFIG_GLOBAL"];
+  if (gitConfig !== undefined && !existsSync(gitConfig)) writeFileSync(gitConfig, "");
+  return env;
+}
+
+/**
+ * The environment of a helper process a run starts beside its harness: Git
+ * setup, a `--version` probe, a package lookup, a loopback server. It is
+ * checked as a harness's is (assertScratchEnv). It is the stripped inheritance
+ * without HARNESS_CHILD_REMOVED, under a scratch account home `home` (by
+ * default `.hooknostic-helper-home` in the first scratch folder) with the
+ * Windows application data, XDG base directories, Git's global configuration
+ * and an empty NODE_V8_COVERAGE all in it. Nothing is created. A helper needs
+ * none of these folders to exist, and Git reads a missing global
+ * configuration as empty. So a helper run inside a project before its first
+ * commit adds nothing to the project.
+ */
+export function helperProcessEnv(options: {
+  scratch: string | readonly string[];
+  home?: string;
+  base?: NodeJS.ProcessEnv;
+  extra?: OwnSettings;
+}): NodeJS.ProcessEnv {
+  const first = typeof options.scratch === "string" ? options.scratch : options.scratch[0]!;
+  const home = options.home ?? join(first, ".hooknostic-helper-home");
+  const env = withOwnSettings(
+    withoutNames(options.base ?? withoutCredentials(), [
+      /^XDG_/,
+      ...ACCOUNT_LOCATIONS,
+      ...HARNESS_CHILD_REMOVED,
+    ]) as NodeJS.ProcessEnv,
+    scratchHomeEnv(home, { create: false }),
+    copilotCacheEnv(home, { create: false }),
+    harnessChildSettings(home),
+    options.extra ?? {},
+  );
+  assertScratchEnv(env, options.scratch);
   return env;
 }
 
@@ -920,6 +1043,7 @@ const ACCOUNT_LOCATIONS = [
   "CODEX_SQLITE_HOME",
   "CLAUDE_CONFIG_DIR",
   "PI_CODING_AGENT_DIR",
+  "GIT_CONFIG_GLOBAL",
 ] as const;
 
 /**

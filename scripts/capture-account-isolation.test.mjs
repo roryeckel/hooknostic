@@ -20,8 +20,7 @@ afterAll(() => {
 
 /**
  * Every runner that starts a Copilot process, and how many raw `...process.env`
- * spreads each may keep: none, but for installed-plugin-probe's git HTTP
- * server, which is no harness.
+ * spreads each may keep: none.
  */
 const COPILOT_RUNNERS = {
   ".capture/copilot/surface-probe.mjs": 0,
@@ -35,7 +34,7 @@ const COPILOT_RUNNERS = {
   ".capture/copilot/interactive-skill-probe.mjs": 0,
   ".capture/copilot/interactive-compact-probe.mjs": 0,
   ".capture/copilot/interactive-approval-probe.mjs": 0,
-  ".capture/copilot/installed-plugin-probe.mjs": 1,
+  ".capture/copilot/installed-plugin-probe.mjs": 0,
   ".capture/interrupt/copilot-pty.mjs": 0,
   ".capture/reply-surrogates/drive.mjs": 0,
 };
@@ -50,6 +49,11 @@ describe("the Copilot capture runners", () => {
       expect(source.match(/\.\.\.process\.env\b/g) ?? [], file).toHaveLength(spreads);
       // Nor this process's whole environment handed over as is, or as a fallback.
       expect(source, file).not.toMatch(/env:\s*process\.env\s*[,}]|:\s*process\.env\s*\)/);
+      // Git setup and the binary lookup's npm run as helpers, under a checked
+      // environment (isolation.mjs runHelper); the surrogate driver's one raw
+      // Git call is on its Claude Code branch.
+      const helpers = source.match(/exec(?:File)?Sync\("(?:git|npm)"/g) ?? [];
+      expect(helpers, file).toHaveLength(file === ".capture/reply-surrogates/drive.mjs" ? 1 : 0);
       // No raw --version: it too runs under a session's isolation. The surrogate
       // driver's one raw call is on its Claude Code branch, which starts no Copilot.
       const raw = source.match(/execFileSync\(BIN, \["--version"\]/g) ?? [];

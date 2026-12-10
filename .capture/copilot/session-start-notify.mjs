@@ -38,7 +38,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
-import { copilotCaptureEnv, copilotVersion as isolatedVersion } from "./isolation.mjs";
+import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -132,7 +132,7 @@ export function prepareProject(variant, label) {
   mkdirSync(join(project, ".github", "hooks"), { recursive: true });
   mkdirSync(home, { recursive: true });
   writeFileSync(join(project, "README.md"), "# session start notice probe\n");
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
   const hookPath = join(root, "notify-hook.mjs");
   writeFileSync(hookPath, HOOK, "utf8");
   writeFileSync(join(project, ".github", "hooks", "notify.json"), JSON.stringify(hookFile(variant, hookPath, NONCE), null, 2));

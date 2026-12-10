@@ -456,7 +456,17 @@ every home and state location is a scratch one before Copilot starts
 (`realpathSync.native`, so links, junctions and 8.3 short names are followed,
 and case is ignored on Windows), and it refuses a location containing `..`.
 The Copilot and Codex playback lanes and drift drives run the same check
-before they create a folder. The runner passes on only the provider variables a caller
+before they create a folder. A Copilot child, and every helper a Copilot run
+starts (Git setup, `--version`, the binary lookup's npm, a loopback server),
+also inherits none of these, in every spelling on Windows: the `GIT_*` and
+`NODE_*` families, proxy variables in both cases, cloud-credential selectors
+and locators, and `GH_*`. Git reads no system configuration and a scratch
+global one, the XDG base directories are the scratch account's, and
+`NODE_V8_COVERAGE` is held empty, so that Node's spawn copies no coverage
+setting in (`copilotAccountEnv`, `helperProcessEnv`). This applies to the
+harness child and its helpers only. The test process keeps its own
+environment, and neither the suite nor CI runs under `NODE_V8_COVERAGE` or a
+`NODE_OPTIONS` loader. The runner passes on only the provider variables a caller
 names with `--pass`. The Codex account-skills control
 (`.capture/harness-playback/codex-account-skills.mjs`) runs under a disposable
 profile, and it refuses to run on Windows, where Codex would read the real
