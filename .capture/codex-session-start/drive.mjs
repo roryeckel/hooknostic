@@ -30,6 +30,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
@@ -134,11 +136,8 @@ function writeConfig(scratch, baseUrl) {
 }
 
 function environment(scratch, variant) {
-  const env = {};
   // A drive started from inside an agent session must not look like a child of it.
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^(?:CLAUDE|CODEX_)/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
+  const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
   return {
     ...env,
     CODEX_HOME: scratch.home,

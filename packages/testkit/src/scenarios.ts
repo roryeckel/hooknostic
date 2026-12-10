@@ -178,7 +178,8 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     // permission ask surfaces as the permission.asked bus event whether or
     // not a terminal is attached, and the deny is delivered via the client
     // reply API -- so the serve lane drives it headlessly (the dedicated
-    // permission.ask callback never fires; upstream anomalyco/opencode #9229).
+    // permission.ask callback never fires; upstream anomalyco/opencode #7006,
+    // closed for 1.x as "The 1.x permission.ask hook still doesn't fire").
     driverByHarness: { opencode: "opencode-serve" },
     // Codex permission prompts need their own interactive drive. The Claude
     // pty recipe cannot establish Codex behavior, so scheduled playback must

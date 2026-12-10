@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { projectSkillText, RELATIVE_SKILL_TEXT } from "../../packages/agent-plugin/dist/index.js";
 import { codexSkillDirectoryValidation } from "../../packages/adapter-codex/src/skill-text.ts";
+import { withoutNames } from "../../scripts/environment-names.mjs";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const option = (name, fallback) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
@@ -34,7 +35,7 @@ const require = createRequire(entry);
 const binary = process.env.HKN_CODEX_BINARY ?? join(dirname(require.resolve("@openai/codex-win32-x64/package.json")), "vendor/x86_64-pc-windows-msvc/bin/codex.exe");
 const authSource = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
 if (!existsSync(authSource)) throw new Error("A logged-in Codex auth.json is required; its contents are never printed or saved as evidence.");
-const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|PASSWORD|API_KEY|^OPENAI_|^CODEX_|^HKN_/i.test(key)));
+const baseEnv = withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|^OPENAI_|^CODEX_|^HKN_/i]);
 Object.assign(baseEnv, { CODEX_MANAGED_PACKAGE_ROOT: dirname(entry), CODEX_MANAGED_BY_NPM: "1" });
 // Pin one Windows-compatible Bash for both arms; bare system Bash is WSL here.
 const bashDirectory = "C:/Program Files/Git/bin";

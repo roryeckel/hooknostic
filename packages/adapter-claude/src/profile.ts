@@ -62,6 +62,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "hook payload fixtures for every observable event, captured on Windows",
         },
         {
+          id: "claude-output-stop-2.1.250",
           version: "2.1.250",
           date: "2026-08-29",
           method: "live-probe",
@@ -180,6 +181,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "A -p run's first model request preceded a plugin stdio MCP server's connection: it listed WaitForMcpServers and the plugin's HTTP and SSE tools, and not the stdio tool. After a WaitForMcpServers call with no arguments the next request listed it, and the server had started with the projected root, working directory and data directory. The Claude playback lane passes on this build once its model makes that call.",
         },
         {
+          id: "claude-output-session-start-2.1.312",
           version: "2.1.312",
           date: "2026-10-29",
           method: "live-probe",
@@ -187,6 +189,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "SessionStart output over the loopback model: hookSpecificOutput.additionalContext reached the model's request for source startup, resume and compact; systemMessage reached no request, rendered under the input line of the interactive TUI at startup, and in headless -p streamed as a system informational notice only for source compact. The same held on 2.1.296 (2026-10-12).",
         },
         {
+          id: "claude-output-session-start-tui-2.1.238",
           version: "2.1.238",
           date: "2026-10-30",
           method: "live-probe",
@@ -236,17 +239,26 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
+      // ADR-0043 worked examples: what establishes a rating, here
+      // and on prompt.before.block and turn.stop.prevent below.
+      "session.start.context.add": {
+        level: "exact",
+        evidence: [{ record: "claude-output-session-start-2.1.312" }, { scenario: "session-start-context-add" }],
+      },
       "session.start.notify": {
         level: "approximate",
         rationale:
           "systemMessage on SessionStart is user-only: it reached no model request on any source, and the interactive TUI shows it for startup, clear, compact and resume. Headless -p streams it only for source compact, so a startup or resume notice is lost to a -p or SDK consumer. The TUI redraws earlier notices when a session is resumed (.capture/claude-output).",
+        evidence: [
+          { record: "claude-output-session-start-2.1.312" },
+          { record: "claude-output-session-start-tui-2.1.238" },
+        ],
       },
 
       "session.end.observe": { level: "exact" },
 
       "prompt.before.observe": { level: "exact" },
-      "prompt.before.block": { level: "exact" },
+      "prompt.before.block": { level: "exact", evidence: [{ scenario: "prompt-before-block" }] },
       "prompt.before.context.add": { level: "exact" },
 
       // Claude Code exposes no per-model-request lifecycle point: no hook sits
@@ -291,11 +303,16 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.start.observe": { level: "exact" },
 
       "agent.stop.observe": { level: "exact" },
-      "agent.stop.prevent": { level: "exact" },
-      "agent.stop.notify": { level: "exact" },
+      // SubagentStop was driven on its own, with a forced subagent: a block
+      // gave two dispatches, and systemMessage the same user-only notice.
+      "agent.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
+      "agent.stop.notify": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
+      // Not the stop-prevent scenario: on Claude Code its drive accepts the two
+      // model requests its script produces without any prevention. The probe
+      // counts Stop dispatches against an exit-2 control.
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
       "turn.stop.notify": { level: "exact" },
     },
   },

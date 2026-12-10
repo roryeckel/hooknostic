@@ -4,6 +4,8 @@ import { basename, join, resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { withoutNames } from "../../../scripts/environment-names.mjs";
 import { runBuild } from "../src/build.js";
 import { defaultAdapterRegistry } from "../src/registry.js";
 import { freePort, playbackQuiet, runProcess, startModelPlayback } from "./harness-playback.js";
@@ -98,9 +100,7 @@ describe("marketplace example", () => {
         join(metadata, "marketplace.json"),
       );
       const env = {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(([key]) => !/(API_KEY|AUTH_TOKEN|OAUTH_TOKEN)$/.test(key)),
-        ),
+        ...withoutNames(process.env, [/(API_KEY|AUTH_TOKEN|OAUTH_TOKEN)$/]),
         CODEX_HOME: configHome,
         HOME: configHome,
         USERPROFILE: configHome,
