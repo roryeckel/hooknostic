@@ -64,7 +64,8 @@ the project, and the payload's keys. Summarized for the shell call:
   the same behaviour and add two cases not driven here: the value is rendered in
   the tool's own path convention, and a remote command keeps the host's cwd.
   Without a `workdir`, `exec_command` resolves to the turn's directory, so the
-  field equals the session's (source-read, not driven).
+  field equals the session's (source-read; driven on 0.175.0 on 2026-12-10,
+  below).
 
 The intercepted patch (`--call patch`, `workdir` = `sub/`):
 
@@ -132,3 +133,82 @@ fields stay in `raw`, and the profile records the change.
 - macOS and Linux; MCP calls and direct `apply_patch` tool calls with a
   `workdir` (the freeform tool has none); a remote executor; a `review_only`
   review; builds between 0.148.0 and 0.174.0 for the intercepted patch.
+
+## 2026-12-10: no `workdir`, and a background command's completion (0.175.0)
+
+ADR-0045 lets `tool.cwd` land on 0.175.0's `Bash` PreToolUse and PostToolUse
+only after two captures: an unmarked call without a `workdir` (or with an
+empty one), and a background command whose completion a `write_stdin` poll
+observes. Both were run on Windows, codex-cli 0.175.0 (a scratch
+`npm install --prefix <dir> @openai/codex@0.175.0`, run from its `codex.exe`),
+over the loopback playback model. No model credits were spent.
+
+### Method
+
+The same drive gained two options:
+
+- `--workdir sub|omit|empty` (default `sub`, the runs above): `omit` sends no
+  `workdir` key, `empty` sends `workdir: ""`. The command is the same `node -e`
+  writing `process.cwd()` to the marker.
+- `--call background` (exec surface only): the command waits 15 s before
+  writing the marker, with `yield_time_ms: 1000` and `workdir` = `sub/`.
+  0.175.0 floors an exec call's first yield at 10 s on Windows
+  (`WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS` in `core/src/unified_exec/mod.rs`),
+  so the call returns a running session. The scripted model then sends empty
+  `write_stdin` polls (`chars: ""`, `yield_time_ms: 30000`) until the output
+  reports the process exited. The poll's `session_id` is read from the
+  previous call's output, because 0.175.0 draws it at random
+  (`allocate_process_id`). Each call has its own `call_id` (`call_exec`,
+  `call_poll_1`, ...), so the payload's `tool_use_id` names the call it
+  reports. The keys of both tools were read from the build's discovery turn:
+  `exec_command {cmd, workdir, yield_time_ms, ...}`,
+  `write_stdin {session_id, chars, yield_time_ms, ...}`.
+
+The playback model gained the two things the poll needs, `TurnAction.callId`
+and `TurnAction.resolve` (a step built from the request it answers), in
+`packages/cli/test/harness-playback.ts`.
+
+```bash
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
+  --bin <path to codex.exe> --out <dir> --surface exec --workdir omit none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
+  --bin <path to codex.exe> --out <dir> --surface exec --workdir empty none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
+  --bin <path to codex.exe> --out <dir> --surface exec --call background none
+```
+
+### Observed
+
+`observations.json` holds the three runs under `0.175.0`
+(`exec-none-workdir-omit`, `exec-none-workdir-empty`, `exec-none-background`),
+with each tool event's `tool_use_id` added.
+
+| Run | Calls the model made | `Bash` PreToolUse `cwd` | `Bash` PostToolUse `cwd` | Marker |
+| --- | --- | --- | --- | --- |
+| no `workdir` | `exec_command {cmd}` | project | project | project, holding project |
+| `workdir: ""` | `exec_command {cmd, workdir: ""}` | project | project | project, holding project |
+| background | `exec_command {cmd, yield_time_ms, workdir: sub/}` (output: "Process running with session ID …" after 10.0 s), then one `write_stdin` poll (output: "Process exited with code 0" after 5.0 s) | project\sub, `tool_use_id` `call_exec` | project\sub, `tool_use_id` **`call_exec`**, fired once, about 15.8 s after the first hook | sub, holding project\sub |
+
+- In all three, the tool events carry the same keys as the foreground runs
+  above: no `tool_target_is_remote`, no `review_only`, no `workspace_cwd`, no
+  `parent_tool_use_id`. `tool_input` is `{command}` in each; it does not say
+  whether a `workdir` was given, or that the command ran in the background.
+  `tool_response` was `""` (the commands print nothing).
+- No `workdir` and an empty one are indistinguishable at the hook boundary:
+  both report the project, the selected environment's directory (here also
+  the turn's), and the call ran there.
+- The background command's `exec_command` call fired no PostToolUse when it
+  returned a running session. The one `Bash` PostToolUse fired after the
+  `write_stdin` poll that saw the process exit. It carries the original
+  call's `tool_use_id` and `tool_input`, and the `cwd` the process ran in
+  (`sub/`), not the turn's. The poll itself fired no PreToolUse, and no event
+  named `write_stdin` reached a hook.
+
+### What this settles
+
+Both captures ADR-0045 names for the 0.175.0 `Bash` rating now exist, and both
+agree with its source read (`resolve_cwd`, and `write_stdin.rs`
+`post_tool_use_payload` reading the stored `tool_cwd`). Still not
+established: macOS and Linux, a background command without a `workdir`, a
+poll that sends input (`chars` not empty), and a command that is still
+running when the session ends.
