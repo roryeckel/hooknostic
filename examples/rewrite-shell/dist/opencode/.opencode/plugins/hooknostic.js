@@ -214,8 +214,214 @@ function hook(event, spec) {
   return def;
 }
 
+// ../../packages/sdk/dist/slots.js
+import * as util from "node:util";
+var UTIL_SLOT_PREDICATES = [
+  "isAnyArrayBuffer",
+  "isBoxedPrimitive",
+  "isDate",
+  "isRegExp",
+  "isMap",
+  "isSet",
+  "isWeakMap",
+  "isWeakSet",
+  "isMapIterator",
+  "isSetIterator",
+  "isGeneratorObject",
+  "isPromise",
+  "isNativeError",
+  "isModuleNamespaceObject"
+];
+var REFUSED_ENGINE_CLASSES_BY_BUN = Object.freeze({
+  "1.3.14": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "BigInt",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "Symbol",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ]),
+  "1.4.2": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ]),
+  "1.4.4": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ])
+});
+var ORDINARY_ENGINE_CLASS_NAMES = Object.freeze(["Object", "ProxyObject", "Array"]);
+var REFUSED_ENGINE_CLASSES = Object.freeze([...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort());
+var refusedName = /* @__PURE__ */ Object.create(null);
+for (const name of REFUSED_ENGINE_CLASSES)
+  refusedName[name] = true;
+var regExpExec = RegExp.prototype.exec;
+var { call } = Function.prototype;
+var JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+var ORDINARY_CONTROLS = [
+  [() => ({ command: "x" }), "Object"],
+  [() => Object.assign(/* @__PURE__ */ Object.create(null), { command: "x" }), "Object"],
+  [() => JSON.parse('{"command":"x"}'), "Object"],
+  [() => Object.freeze({ command: "x" }), "Object"],
+  [() => new Proxy({}, {}), "ProxyObject"]
+];
+function engineClassCheck(runtime) {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe2 = jsc?.jscDescribe;
+    if (typeof describe2 !== "function" || typeof Blob !== "function")
+      return void 0;
+    const strictClassOf = (value) => {
+      const line = call.call(describe2, jsc, value);
+      if (typeof line !== "string")
+        return void 0;
+      return call.call(regExpExec, JSC_CLASS, line)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS)
+      if (strictClassOf(make()) !== expected)
+        return void 0;
+    const special = [
+      () => Object(1n),
+      () => Object(/* @__PURE__ */ Symbol("slot")),
+      () => new Blob(["x"])
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === void 0 || refusedName[name] !== true)
+          return void 0;
+      }
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== void 0 && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function slotChecksFor(runtime) {
+  const { isView: isView2 } = runtime;
+  const checks = [(value) => isView2(value)];
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function")
+        checks.push(predicate);
+    }
+  } catch {
+  }
+  const engine = engineClassCheck(runtime);
+  if (engine !== void 0)
+    checks.push(engine);
+  return checks;
+}
+function loadJsc() {
+  try {
+    const host = globalThis;
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function")
+      return void 0;
+    return call.call(getBuiltinModule, host.process, "bun:jsc");
+  } catch {
+    return void 0;
+  }
+}
+var RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
+  isView: ArrayBuffer.isView,
+  types: util.types,
+  jsc: loadJsc(),
+  Blob: globalThis.Blob
+}));
+
 // ../../packages/sdk/dist/json.js
 var STOP = new Error("not a canonical JSON value");
+function hasSlot(current, checks) {
+  for (let index = 0; index < checks.length; index += 1)
+    if (checks[index](current))
+      return true;
+  return false;
+}
 function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
@@ -233,11 +439,13 @@ function inheritsToJson(prototype, origin) {
 function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function inspect(current, path, stop) {
+function inspect(current, path, stop, checks) {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current);
   const array2 = Array.isArray(current);
   if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (!array2 && hasSlot(current, checks))
     return stop(path);
   if (inheritsToJson(prototype, current))
     return stop(path);
@@ -281,7 +489,7 @@ function inspect(current, path, stop) {
   }
   return { array: false, prototype, children };
 }
-function walk(value, copy, state) {
+function walk(value, copy, state, checks) {
   const stop = (path) => {
     state.stoppedAt = path;
     throw STOP;
@@ -304,7 +512,7 @@ function walk(value, copy, state) {
     if (ancestors.has(current))
       return stop(path);
     try {
-      const inspected = inspect(current, path, stop);
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
       const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
       let result;
@@ -336,9 +544,12 @@ function walk(value, copy, state) {
   return visit(value, "$");
 }
 function findNonJsonPath(value) {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+function findNonJsonPathWithSlotChecks(value, checks) {
   const state = {};
   try {
-    walk(value, void 0, state);
+    walk(value, void 0, state, checks);
     return void 0;
   } catch {
     return state.stoppedAt ?? "$";
@@ -347,7 +558,7 @@ function findNonJsonPath(value) {
 function copyJsonValue(value, options) {
   const state = {};
   try {
-    return walk(value, options, state);
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
   } catch {
     throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
@@ -4972,7 +5183,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types = [];
+  const types2 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -4984,12 +5195,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types.includes(member))
-        types.push(member);
+      if (!types2.includes(member))
+        types2.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types.length === 1 ? types[0] : types;
+  schema.type = types2.length === 1 ? types2[0] : types2;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -5653,8 +5864,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const types2 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -5667,7 +5878,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types2.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();
@@ -7814,18 +8025,77 @@ function classifyOpenCodeTool(nativeName, input, reported) {
   }
   return { kind: "other", nativeName, input };
 }
+var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, isExtensible } = Object;
+var objectPrototype = Object.prototype;
+var { ownKeys } = Reflect;
+var { isArray } = Array;
+var { isView } = ArrayBuffer;
+var clone2 = structuredClone.bind(globalThis);
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || isArray(value) || isView(value)) return false;
+  const prototype = getPrototypeOf(value);
+  return prototype === objectPrototype || prototype === null;
+}
+function validateOpenCodeEffect(effect) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
+    return "OpenCode cannot apply a replacement that is not a plain object";
+  }
+  return void 0;
+}
+function validateOpenCodeRewrite(effect, input) {
+  if (effect.kind !== "replaceInput") return void 0;
+  if (!isPlainRecord(input)) {
+    return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
+  }
+  return validateOpenCodeEffect(effect);
+}
+function writeRewrite(entry, readSlot, replacement, readHooksInput, copy) {
+  const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
+  const snapshot = copy(replacement);
+  const current = readSlot();
+  const held = readHooksInput();
+  if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
+  const names = ownKeys(snapshot);
+  const descriptors = create(null);
+  for (let index = 0; index < names.length; index += 1) {
+    const own2 = getOwnPropertyDescriptor(snapshot, names[index]);
+    if (own2 === void 0 || !hasOwn(own2, "value"))
+      throw new Error("the rewritten tool input could not be written in place");
+    const descriptor = create(null);
+    descriptor.value = own2.value;
+    descriptor.writable = true;
+    descriptor.enumerable = true;
+    descriptor.configurable = true;
+    descriptors[names[index]] = descriptor;
+  }
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (held !== replacement) throw new Error("the hooks' tool input was replaced after the rewrite was accepted");
+  if (!isPlainRecord(entry)) throw new Error("the rewritten tool input could not be written in place");
+  if (!isExtensible(entry)) throw unwritable("it takes no new keys, or a key cannot be removed");
+  const old = ownKeys(entry);
+  for (let index = 0; index < old.length; index += 1) {
+    const own2 = getOwnPropertyDescriptor(entry, old[index]);
+    if (own2 === void 0 || own2.configurable !== true)
+      throw unwritable("it takes no new keys, or a key cannot be removed");
+    if (!hasOwn(own2, "value")) throw unwritable("a key is not a data property");
+  }
+  for (let index = 0; index < old.length; index += 1) delete entry[old[index]];
+  for (let index = 0; index < names.length; index += 1)
+    defineProperty(entry, names[index], descriptors[names[index]]);
+}
+var { isArray: isArray2 } = Array;
 var OpenCodeDecodeError = class extends Error {
 };
 function snapshotOpenCodeArgs(args) {
   try {
-    return structuredClone(args);
+    return clone2(args);
   } catch {
     throw new OpenCodeDecodeError("tool.execute.before arguments cannot be cloned");
   }
 }
-var record2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+var record2 = (value) => value !== null && typeof value === "object" && !isArray2(value) ? value : {};
 function turnFields(messages) {
-  if (!Array.isArray(messages)) return {};
+  if (!isArray2(messages)) return {};
   let lastMessage;
   let turnId;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -7834,7 +8104,7 @@ function turnFields(messages) {
     if (info["role"] !== "assistant") break;
     if (turnId === void 0 && typeof info["parentID"] === "string") turnId = info["parentID"];
     if (lastMessage === void 0) {
-      const parts = Array.isArray(entry["parts"]) ? entry["parts"] : [];
+      const parts = isArray2(entry["parts"]) ? entry["parts"] : [];
       const text = parts.map(record2).filter((part) => part["type"] === "text" && part["synthetic"] !== true && part["ignored"] !== true).map((part) => part["text"]).filter((value) => typeof value === "string" && value !== "").join("\n");
       if (text !== "") lastMessage = text;
     }
@@ -7881,7 +8151,11 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       return {
         ...base,
         event: "tool.before",
-        tool: classifyOpenCodeTool(input.tool, snapshotOpenCodeArgs(output["args"]), reported)
+        tool: classifyOpenCodeTool(
+          input.tool,
+          snapshotOpenCodeArgs(enrichment.toolInput !== void 0 ? enrichment.toolInput.value : output["args"]),
+          reported
+        )
       };
     }
     case "tool.execute.after": {
@@ -7911,7 +8185,7 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       };
     }
     case "chat.message": {
-      const parts = Array.isArray(output["parts"]) ? output["parts"] : [];
+      const parts = isArray2(output["parts"]) ? output["parts"] : [];
       const prompt = parts.map((p) => typeof p.text === "string" ? p.text : "").filter(Boolean).join("\n");
       const messageId = record2(output["message"])["id"];
       return {
@@ -7976,6 +8250,13 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       throw new OpenCodeDecodeError(`unmapped native callback "${native.hook}"`);
   }
 }
+function reportHandlerErrors(result) {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
+  } catch {
+  }
+}
 var OPENCODE_V2_SHELL_SHAPES = { shell: { commandKey: "command", cwdKey: "workdir" } };
 var opencodeV2ShellCodec = shellCodec(OPENCODE_V2_SHELL_SHAPES);
 var OPENCODE_V2_FILE_SHAPES = {
@@ -7985,6 +8266,7 @@ var OPENCODE_V2_FILE_SHAPES = {
   patch: { patchKey: "patchText" }
 };
 var opencodeV2FileCodec = fileCodec(OPENCODE_V2_FILE_SHAPES);
+var { isArray: isArray3 } = Array;
 var TOAST_DURATION_MS = 15e3;
 var DISPOSE_CAP_MS = 15e3;
 function createHooknosticHooks(plugin, options, pluginInput) {
@@ -8021,9 +8303,12 @@ function createHooknosticHooks(plugin, options, pluginInput) {
   class HooknosticBlock2 extends Error {
   }
   const run = async (native) => {
+    const toolCall = native.hook === "tool.execute.before";
+    const handedArgs = toolCall ? native.output?.["args"] : void 0;
     const enrichment = {
       ...await enrich(native),
-      ...statedShell !== void 0 ? { shell: statedShell } : {}
+      ...statedShell !== void 0 ? { shell: statedShell } : {},
+      ...toolCall ? { toolInput: { value: handedArgs } } : {}
     };
     const shellDialect = dialectOfStatedShell(enrichment.shell);
     let event;
@@ -8033,6 +8318,7 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       if (isInstance(error2, OpenCodeDecodeError)) return;
       throw error2;
     }
+    const output = native.output ?? {};
     const result = await dispatch(plugin.hooks, event, {
       targetId,
       harness: event.harness,
@@ -8042,22 +8328,25 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       shellCodec: opencodeShellCodec,
       ...shellDialect !== void 0 ? { shellDialect } : {},
       fileCodec: opencodeFileCodec,
+      // A rewrite is written into the host's args object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedArgs),
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planOpenCodeApplication(result);
-    const output = native.output ?? {};
+    reportHandlerErrors(result);
     if (application.mutations?.args !== void 0) {
-      const existing = output["args"];
-      const replacement = application.mutations.args;
-      if (existing !== null && typeof existing === "object" && replacement !== null && typeof replacement === "object" && !Array.isArray(existing)) {
-        const replacementSnapshot = copyJsonValue(replacement, { freeze: false });
-        for (const key of Object.keys(existing)) {
-          delete existing[key];
-        }
-        Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
-      } else {
-        output["args"] = copyJsonValue(replacement, { freeze: false });
-      }
+      writeRewrite(
+        handedArgs,
+        () => output["args"],
+        application.mutations.args,
+        () => event.tool?.input,
+        // A deep copy that keeps every value as the hook wrote it (-0, null
+        // prototypes): dispatch's copy is frozen all the way down, and OpenCode
+        // may write into the live JavaScript arguments it runs.
+        (value) => copyJsonValue(value, { freeze: false })
+      );
     }
     if (application.mutations?.output !== void 0) {
       output["output"] = application.mutations.output;
@@ -8072,8 +8361,6 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       if (Array.isArray(system)) system.push(...application.mutations.system);
       else output["system"] = [...application.mutations.system];
     }
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) console.error(diagnostics);
     await postPrompts(event, application);
     await showToast(application);
     await replyPermission(event, native, application);

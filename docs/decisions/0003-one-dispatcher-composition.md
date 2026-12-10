@@ -112,3 +112,85 @@ Consequences:
   receives every value as the hook wrote it. OpenCode v2 already handed over a
   `structuredClone`, which keeps `-0` but not a null prototype; it is unchanged here.
 - `copyJsonValue` is a new SDK export, beside `findNonJsonPath` and `isJsonValue`.
+
+## Note — 2026-12-10: an object with an internal slot is not a JSON value
+
+The 2026-12-09 amendment's walk judged an object by its own keys, its prototype and its
+own descriptors. An object whose meaning lives in an internal slot (a typed array, a
+`Date`, a `Map`, a boxed primitive), given `Object.prototype` by `Object.setPrototypeOf`,
+passed all of those, and its copy was a plain record of what its slot does not hold: a
+typed array's elements became keys, and a `Date` or `Map` an empty record. A target's
+validator, which judges the copy, could not tell; OpenCode's, which refuses anything
+but a plain record, accepted such a rewrite and wrote it.
+
+The walk now also asks, once per object, whether the engine or the host made it with
+state no own property shows, with checks taken when the SDK loads that read no property,
+run no Proxy trap and throw nothing (`packages/sdk/src/slots.ts`): `ArrayBuffer.isView`
+and `node:util`'s `types` predicates everywhere, and on Bun an engine-class check. That
+check reads the engine's own class for the object from `bun:jsc`'s `jscDescribe` and
+refuses only the class names on a committed list, built per Bun build from the
+observations below for kinds nothing else refuses, and checked against them by a test.
+Any other name refuses nothing and leaves the object to the walk's own rules, so a Bun
+build that names some valid record differently cannot block a call. Such an object is
+refused as HN401 whatever its prototype. The check and the copy are still one walk, so
+they cannot disagree, and every adapter gets the refusal.
+
+`jscDescribe` is a debugging aid, so the engine-class check is used only after showing,
+when the SDK loads, that it names plain, null-prototype, parsed and frozen records
+`Object` and a Proxy `ProxyObject`, and a boxed BigInt, a boxed Symbol and a `Blob`,
+each with either prototype, by a listed name. Anything missing during that check (no
+`bun:jsc`, no `Blob`), any throw, and any other answer disables the engine-class check
+and nothing else: the SDK still loads and plain records are still accepted.
+
+What is refused depends on the runtime, and how. Each kind was observed on 2026-12-10,
+with `Object.prototype` and with null, on Node 22.22.2 and 24.23.0 and on Bun 1.3.14,
+1.4.2 and 1.4.4, the Bun builds OpenCode 1.18.18, 2.0.17 and 1.19.6 to 2.5.0 name in
+their `packageManager` (`.capture/sdk-slot-checks`, which has the table):
+
+- **Refused on every one of those runtimes by checks that do not depend on Bun's
+  self-check:** a typed array (a `Buffer` too) or `DataView`, an `ArrayBuffer` or
+  `SharedArrayBuffer`, a Boolean, Number or String wrapper, a `Date`, `RegExp`, `Map`,
+  `Set`, `WeakMap` or `WeakSet`, a `Map` or `Set` iterator, a generator or async
+  generator, a `Promise`, an `Error`, and an `Event` (on Bun its own `isTrusted`
+  accessor, which rule (e) refuses). A BigInt or Symbol wrapper is refused this way
+  everywhere but Bun 1.3.14.
+- **Refused on Node by those checks, and on Bun only while the self-check passes:** a
+  `Blob`, `File`, `ReadableStream`, `WritableStream` or `TransformStream`, an
+  `AbortSignal`, `EventTarget`, `TextEncoder`, `TextDecoder`, `DOMException`,
+  `MessageChannel`, `MessagePort` or `BroadcastChannel`. Node refuses most of them by
+  the symbol-keyed own properties it gives them, and a `DOMException` as a native
+  error. A `Request`, `Response` or `FormData` falls here on Node 22.22.2, and is not
+  detected on Node 24.23.0, whose undici keeps their state in private fields.
+- **Refused on Bun only while the self-check passes, and not detected on Node:** a
+  `URL`, `URLSearchParams`, `Headers`, `AbortController`, `WeakRef`,
+  `FinalizationRegistry`, an array or string iterator, and `WebAssembly` objects; and
+  on Bun 1.3.14 a BigInt or Symbol wrapper, which its `node:util` cannot tell once the
+  prototype changed. Node keeps these kinds' state in private fields or internal slots
+  that only a throwing brand check or a property read could see.
+- **Not detected on any runtime where tested:** the `Intl` kinds tested
+  (`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`, `Intl.PluralRules`,
+  `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.Locale`, `Intl.Segmenter` and
+  `Intl.DisplayNames`), which Bun names `Object`. `Temporal.Instant` was tested only
+  where the runtime has it, on Bun 1.4.2 and 1.4.4, and is not detected there.
+
+A refusal on Bun by the engine-class check holds only while it passes its load-time
+check and for the names on its list. If the check is disabled, or a Bun build names one
+of these kinds differently, the kind is accepted on that build as below. On a Bun build
+nobody has observed, the check uses the union of the observed builds' lists, and only
+after passing its load-time check there; a class name on no list refuses nothing, so a
+kind that build names differently is accepted until it is observed and listed.
+For anything not refused, the copy, and so what an adapter writes, is only the object's
+own enumerable data properties, each a JSON value by the walk's rules.
+
+Before the walk refused these, OpenCode's validator ran a `structuredClone` of the value
+it judged, and refused one that did not clone as a plain record. Some host objects throw
+or clone as their own kind there, so that check caught some of them on some runtimes.
+Since the 2026-12-09 amendment, though, the validator judges dispatch's copy, made of
+plain records and arrays, so that clone caught nothing more. Running it on the hook's own
+value instead would read that value a second time, which the amendment forbids. So the
+refusals live in the walk, at the one read.
+
+A runtime that lacks a check, or whose `bun:jsc` cannot pass the load-time check, leaves
+the kinds only that check tells undetected, and the SDK still loads; a shim that failed
+to load would run no hook. `node:util` itself is imported statically, so a runtime
+without that module does fail to load: every supported runtime has it.

@@ -259,7 +259,219 @@ var init_hook = __esm({
   }
 });
 
+// ../../packages/sdk/dist/slots.js
+import * as util from "node:util";
+function engineClassCheck(runtime) {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe2 = jsc?.jscDescribe;
+    if (typeof describe2 !== "function" || typeof Blob !== "function")
+      return void 0;
+    const strictClassOf = (value) => {
+      const line = call.call(describe2, jsc, value);
+      if (typeof line !== "string")
+        return void 0;
+      return call.call(regExpExec, JSC_CLASS, line)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS)
+      if (strictClassOf(make()) !== expected)
+        return void 0;
+    const special = [
+      () => Object(1n),
+      () => Object(/* @__PURE__ */ Symbol("slot")),
+      () => new Blob(["x"])
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === void 0 || refusedName[name] !== true)
+          return void 0;
+      }
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== void 0 && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function slotChecksFor(runtime) {
+  const { isView } = runtime;
+  const checks = [(value) => isView(value)];
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function")
+        checks.push(predicate);
+    }
+  } catch {
+  }
+  const engine = engineClassCheck(runtime);
+  if (engine !== void 0)
+    checks.push(engine);
+  return checks;
+}
+function loadJsc() {
+  try {
+    const host = globalThis;
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function")
+      return void 0;
+    return call.call(getBuiltinModule, host.process, "bun:jsc");
+  } catch {
+    return void 0;
+  }
+}
+var UTIL_SLOT_PREDICATES, REFUSED_ENGINE_CLASSES_BY_BUN, ORDINARY_ENGINE_CLASS_NAMES, REFUSED_ENGINE_CLASSES, refusedName, regExpExec, call, JSC_CLASS, ORDINARY_CONTROLS, RUNTIME_SLOT_CHECKS;
+var init_slots = __esm({
+  "../../packages/sdk/dist/slots.js"() {
+    "use strict";
+    UTIL_SLOT_PREDICATES = [
+      "isAnyArrayBuffer",
+      "isBoxedPrimitive",
+      "isDate",
+      "isRegExp",
+      "isMap",
+      "isSet",
+      "isWeakMap",
+      "isWeakSet",
+      "isMapIterator",
+      "isSetIterator",
+      "isGeneratorObject",
+      "isPromise",
+      "isNativeError",
+      "isModuleNamespaceObject"
+    ];
+    REFUSED_ENGINE_CLASSES_BY_BUN = Object.freeze({
+      "1.3.14": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "BigInt",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "Symbol",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ]),
+      "1.4.2": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ]),
+      "1.4.4": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ])
+    });
+    ORDINARY_ENGINE_CLASS_NAMES = Object.freeze(["Object", "ProxyObject", "Array"]);
+    REFUSED_ENGINE_CLASSES = Object.freeze([...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort());
+    refusedName = /* @__PURE__ */ Object.create(null);
+    for (const name of REFUSED_ENGINE_CLASSES)
+      refusedName[name] = true;
+    regExpExec = RegExp.prototype.exec;
+    ({ call } = Function.prototype);
+    JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+    ORDINARY_CONTROLS = [
+      [() => ({ command: "x" }), "Object"],
+      [() => Object.assign(/* @__PURE__ */ Object.create(null), { command: "x" }), "Object"],
+      [() => JSON.parse('{"command":"x"}'), "Object"],
+      [() => Object.freeze({ command: "x" }), "Object"],
+      [() => new Proxy({}, {}), "ProxyObject"]
+    ];
+    RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
+      isView: ArrayBuffer.isView,
+      types: util.types,
+      jsc: loadJsc(),
+      Blob: globalThis.Blob
+    }));
+  }
+});
+
 // ../../packages/sdk/dist/json.js
+function hasSlot(current, checks) {
+  for (let index = 0; index < checks.length; index += 1)
+    if (checks[index](current))
+      return true;
+  return false;
+}
 function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
@@ -277,11 +489,13 @@ function inheritsToJson(prototype, origin) {
 function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function inspect(current, path, stop) {
+function inspect(current, path, stop, checks) {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current);
   const array2 = Array.isArray(current);
   if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (!array2 && hasSlot(current, checks))
     return stop(path);
   if (inheritsToJson(prototype, current))
     return stop(path);
@@ -325,7 +539,7 @@ function inspect(current, path, stop) {
   }
   return { array: false, prototype, children };
 }
-function walk(value, copy, state) {
+function walk(value, copy, state, checks) {
   const stop = (path) => {
     state.stoppedAt = path;
     throw STOP;
@@ -348,7 +562,7 @@ function walk(value, copy, state) {
     if (ancestors.has(current))
       return stop(path);
     try {
-      const inspected = inspect(current, path, stop);
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
       const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
       let result;
@@ -380,9 +594,12 @@ function walk(value, copy, state) {
   return visit(value, "$");
 }
 function findNonJsonPath(value) {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+function findNonJsonPathWithSlotChecks(value, checks) {
   const state = {};
   try {
-    walk(value, void 0, state);
+    walk(value, void 0, state, checks);
     return void 0;
   } catch {
     return state.stoppedAt ?? "$";
@@ -391,7 +608,7 @@ function findNonJsonPath(value) {
 function copyJsonValue(value, options) {
   const state = {};
   try {
-    return walk(value, options, state);
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
   } catch {
     throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
@@ -400,6 +617,7 @@ var STOP;
 var init_json = __esm({
   "../../packages/sdk/dist/json.js"() {
     "use strict";
+    init_slots();
     STOP = new Error("not a canonical JSON value");
   }
 });
@@ -5077,7 +5295,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types = [];
+  const types2 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -5089,12 +5307,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types.includes(member))
-        types.push(member);
+      if (!types2.includes(member))
+        types2.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types.length === 1 ? types[0] : types;
+  schema.type = types2.length === 1 ? types2[0] : types2;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -5758,8 +5976,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const types2 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -5772,7 +5990,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types2.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();

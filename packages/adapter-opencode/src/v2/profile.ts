@@ -359,11 +359,25 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           what: "Linux isolated harness-watch playback capture (run 45213265898, #303), compared with the 2.0.17 fixtures; which build changed each field is not established. Shell execute.before adds top-level codemode and info; the advertised shell input keys (command, workdir) are unchanged, so tool.shell decodes as before. Shell execute.after's result.output drops exit, truncated and status and adds exitCode and wallTimeSeconds; result.metadata still carries status, truncated and exit, and tool.after reads result.content, which is unchanged. The context callback's messages drop metadata and its tools add generate_image and generate_video (tool-after-watch-linux, context-watch-linux). Raw forms are preserved; no capability changes.",
         },
         {
+          version: "2.0.17",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/opencode-v2-playback.test.ts",
+          what: "Windows loopback playback, isolated state: an execute.before hook answered the shell call with replaceInput(null). Before the shim refused such a rewrite it skipped it, and the original command ran unreported, under onHookError block too. Refused at dispatch as HN401: under continue the original command ran and the HN401 line reached run's stderr with --print-logs; under block the command did not run.",
+        },
+        {
           version: "2.4.6",
           date: "2026-12-08",
           method: "live-probe",
           artifact: ".capture/opencode-v2",
           what: "MCP 2026-07-28 discovery re-probe, Windows loopback remote and project-remote drives. With server/discover answered by JSON-RPC error -32601 in a 200 response (tolerated by OpenCode; the Streamable HTTP binding prescribes a 400, see the next record), OpenCode fell back to initialize, negotiated 2024-11-05 and listed and called the tool, as it did after the earlier empty result. With a valid DiscoverResult (HKN_REMOTE_MCP_ERA=modern) it sent no initialize, no notifications/initialized and no GET: tools/list and tools/call carried MCP-Protocol-Version 2026-07-28, Mcp-Method, Mcp-Name on the call, and _meta protocol version, client info and capabilities. Either way the call returned hooknostic-remote-output and the capture plugin's execute.before and execute.after saw it; in project-remote the compiled tool.before and tool.after hooks traced it (bare remote installs the capture plugin alone and builds no compiled hooks). The legacy SSE endpoint still failed with no fallback GET.",
+        },
+        {
+          version: "2.4.6",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: "packages/cli/test/opencode-v2-playback.test.ts",
+          what: "The 2.0.17 replaceInput(null) playback repeated, with the same results before and after the shim refused the rewrite.",
         },
         {
           version: "2.4.6",
@@ -576,7 +590,8 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
       },
       "tool.before.input.replace": {
         level: "exact",
-        rationale: "Mutating event.input before execution changes the executed command.",
+        rationale:
+          "Mutating event.input before execution changes the executed command. The replacement is written into that object in place, so only a plain object replacing a plain-object input can be: null, a string, a number or an array, or any replacement for an input that is not a plain object, is refused at dispatch as HN401 under onHookError, before any later hook sees it. Under continue the call goes on with the last input accepted; under block it is blocked. A write that cannot complete (an input that takes no new keys, has a key that cannot be removed, or was replaced in the slot by a hook) is checked before anything changes and reported as an internal error, with the input left whole.",
       },
       "tool.after.observe": {
         level: "exact",
