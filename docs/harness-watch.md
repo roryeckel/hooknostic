@@ -26,6 +26,9 @@ check that v1 remains unchanged.
 | Playback verify | `verify` | Free, secret-free | The newer build passes model-free playback (artifact discovery, rewrite/block markers, lifecycle events) |
 | Record | `record` | PAT job; never runs harness code | Pass → rolling `live-probe` record + PR; range exit → deduped issue |
 | Report | `report-failure` | `GITHUB_TOKEN` only | Deduped failure issue with a runbook |
+| Surface detect | `surface-detect` | Free, secret-free | npm dist-tag `latest` vs each lane's committed surface snapshot (not the playback baseline) |
+| Surface | `surface` | Free, secret-free, read-only | That build's published hook/plugin surface (declarations, schemas) vs the committed snapshot; never a gate |
+| Report surface | `report-surface` | `GITHUB_TOKEN` (issues) only | One issue per lane, commented when findings change; a lane-level incident for persistent extraction failure, closed on recovery |
 | Drift | `drift` | Free (playback transport) / paid (`force_llm`) | Capture-compare of a real harness session's native hook payloads against committed fixtures |
 | Publish | `publish-verdict` | `GITHUB_TOKEN` only | Verdict writer: step summary + PR/issue comment + reconciliation |
 | Merge | `automerge` | PAT; opt-in, never runs PR code | Validation-only diff gate, branch updates, required checks, serial squash merges |
@@ -84,6 +87,9 @@ Automation writes exactly two things on a pass:
 2. **`docs/harness-support.md`** — regenerated (`scripts/
    generate-harness-support.mjs`); it is generated, never hand-edited
    (ADR-0008).
+
+The surface lane writes nothing to the repository: its committed snapshots
+are refreshed only by reviewed human PRs.
 
 Automation never moves `referenceVersion`, `fixtureDir`, `recommendedRange`,
 or profile `range`. A build outside every profile range exits the record
@@ -360,6 +366,81 @@ on 1.18.33, promoted from a reviewed drift artifact
 (`.capture/harness-drift/promote-opencode-v1.mjs`); other 1.18 variants the
 session does not exercise keep their recorded provenance.
 
+## The surface lane, in detail
+
+Playback and drift replay what the adapters already use, so neither sees an
+upstream **addition**: a new hook event, output field, decision value, tool,
+or plugin context member. The surface lane reads a build's published hook
+surface and diffs it against a committed snapshot in
+`.capture/harness-surface/<lane>.json`. Sources, provenance classes,
+normalization, limits and measured cost are recorded in
+[that directory's README](../.capture/harness-surface/README.md).
+
+1. `surface-detect` plans the checks on its own, beside `detect`. It runs
+   `node scripts/harness-surface.mjs --matrix`, and a lane is included while
+   npm's `latest` is newer than the version of its committed snapshot. The
+   playback baseline is not consulted. A build that playback has already
+   recorded stays eligible until a human refreshes the snapshot, so a failed
+   surface check is retried on the next run. Dispatch inputs reach the step
+   as environment variables.
+2. `surface` runs once per planned lane with `contents: read`, no secrets, no
+   job token in its environment, and `persist-credentials: false`. Lane and
+   version arrive as environment variables and are checked before use.
+   The extractor fetches exact registry coordinates (`npm pack`, or a
+   lockfile checked registry-only and then `npm ci --ignore-scripts`) and the
+   Codex release tag's schema directory (one sparse Git fetch). It streams
+   every archive through bounded, validated readers into a fresh run
+   directory, and never runs the harness.
+3. `node scripts/harness-surface.mjs <lane> --version <latest> --compare
+   .capture/harness-surface/<lane>.json`: exit 0 `unchanged`, 4 `changed`,
+   anything else `extraction-failure`. Fetches retry three times inside the
+   extractor, and a failed extraction is attempted once more a minute later.
+   For 0, 4 and 6 the extractor writes `surface-verdict-<lane>.json` itself.
+   This small file holds the verdict, its exit code and, for a change, the
+   baseline, the entry count, the findings' fingerprint and a bounded
+   plain-data preview of the first findings. A verdict left by
+   an earlier attempt is removed before the next one. Any other exit, or no
+   verdict file, gets a failure verdict from the step. No outcome fails the
+   job. The extractor's output and the verdict, which hold package-derived
+   text, go to a log printed between `::stop-commands::` markers. The bounded
+   diff goes to the step summary. The fresh snapshot, the complete diff
+   entries (`surface-entries-<lane>.json`, for inspection only, never read by
+   the reporter), the rendered diff, the verdict and the log are uploaded as
+   `surface-<lane>`, kept for seven days.
+4. `report-surface` (`contents: read` to check out this run's reporter,
+   `issues: write`; the job token reaches the reporting step alone) runs one
+   leg per planned lane, each running `scripts/report-harness-surface.mjs`. It
+   skips cancelled runs and dry runs. Each leg downloads its own lane's
+   artifact with the exact name as the pattern, which matches that artifact or
+   nothing. download-artifact v8 extracts a single match directly into the
+   path given, so the files land in `surface-evidence/surface-<lane>/`
+   whatever the number of lanes in the run. No match means the leg uploaded
+   nothing, which counts as a missing verdict. A failed download reports
+   nothing and fails that leg. The reporter
+   treats every artifact value as untrusted and checks it. It posts no
+   Markdown from the artifact: it renders the checked preview itself, with
+   every package-derived string inside a code span, so links and mentions
+   in package text stay inert. Per lane it keeps
+   one `harness-watch: <lane> hook surface changed` issue, which a newer build
+   comments on only when its findings' fingerprint changes. It also keeps one
+   `… hook surface extraction failing` incident, for an extraction that still
+   failed after its retries or a leg that left no verdict; the next run that
+   extracts the lane closes it. Each body stays under GitHub's limit and
+   carries a triage checklist that points at the harness-capture skill.
+
+**Never a gate.** No playback, record or merge job needs `surface-detect`,
+`surface`, or `report-surface`. A changed surface or a failed extraction
+cannot hold a record PR, `publish-verdict`, or `automerge`.
+
+**What it establishes, and what it does not.** A surface change says what the
+published declarations or schemas of that build declare. It is a lead for a
+capture, never evidence of behaviour. A declared field may not be emitted,
+and a declared output may be accepted and then ignored. Copilot's SDK
+callback types are not its command-hook wire shape. Automation never writes a
+snapshot, a fixture, a range, or a `ValidationRecord`. After triage, a human
+refreshes the snapshot in a reviewed PR with `--out
+.capture/harness-surface/<lane>.json`, and closes the lane's issue.
+
 ## The publish leg, in detail
 
 `publish-verdict` is the single final writer (`needs: [detect, record,
@@ -401,6 +482,14 @@ empty, so the guards exclude the fork no-op and detect failure). Per harness:
 - **Range extension** → same convention with its own title; it re-fires every
   week until resolved (out-of-range releases never advance the baseline), so
   the comment-or-create dedupe is what keeps it to one thread.
+- **Surface change** → `harness-watch: <lane> hook surface changed`: one
+  issue per lane, matched by exact title, filed by `report-surface` with the
+  diff against the committed snapshot. A newer build comments only when the
+  fingerprint of its findings differs from the last one recorded.
+- **Surface extraction failing** → `harness-watch: <lane> hook surface
+  extraction failing`: one incident per lane, opened only after the retries
+  failed (or a leg left no verdict), and closed by the next run that
+  extracts the lane.
 
 ## Repository configuration (ops, not commits)
 
@@ -511,6 +600,15 @@ before trusting a paid Claude run on a new Claude Code release.
      record and `docs/harness-support.md`) and its required checks, then
      merge it by hand. That advances the baseline without a clean verdict,
      so the rationale on the PR is the record of why.
+8. A surface issue: read the diff. Then download `surface-<lane>` for the
+   full snapshot and the complete `surface-entries-<lane>.json`. Capture each
+   change that touches an adapter claim before implementing it
+   (harness-capture skill). Then refresh the committed snapshot in a reviewed
+   PR that closes the issue. For an extraction incident, reproduce with
+   `node scripts/harness-surface.mjs <lane> --version <version> --work
+   <dir>`. The artifact's `surface-log-<lane>.txt` has the error. Check
+   whether a source moved or a limit was reached
+   (`.capture/harness-surface/README.md`).
 
 
 ## OpenCode families
