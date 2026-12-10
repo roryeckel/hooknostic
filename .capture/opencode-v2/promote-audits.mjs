@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promoteFiles } from "./promote-files.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { decodeOpenCodeV2 } = await import("../../packages/adapter-opencode/src/v2/decode.ts");
 const { opencodeV2Harness } = await import("../../packages/adapter-opencode/src/v2/harness.ts");
@@ -10,6 +12,10 @@ const destination = new URL("../../fixtures/opencode/2.0/", import.meta.url);
 const redact = text => text.replaceAll(`Users\\\\${userInfo().username}\\\\`, "Users\\\\user\\\\").replaceAll(`Users/${userInfo().username}/`, "Users/user/");
 const read = async (root, name) => JSON.parse(await readFile(join(root, name), "utf8"));
 const write = (name, data) => writeFile(new URL(name, destination), redact(JSON.stringify(data, null, 2)) + "\n");
+// All of one promotion's files or none, under a lock, never replacing another
+// record (promote-files.mjs). The approval and prompt-context modes use it.
+const promote = files =>
+  promoteFiles(fileURLToPath(destination), files.map(([name, data]) => [name, redact(JSON.stringify(data, null, 2)) + "\n"]));
 const events = async root => (await readFile(join(root, "captured/events.jsonl"), "utf8")).trim().split("\n").map(JSON.parse);
 // `promote-audits.mjs subagent-background <subagent-root>`: only the 2.3.0
 // background launch and the child's inbox item from one `subagent` drive. The
@@ -218,6 +224,56 @@ if (process.argv[2] === "decline") {
     await write(`${name}.input.json`, input);
     await write(`${name}.canonical.json`, canonical);
   }
+  process.exit(0);
+}
+// `promote-audits.mjs approval <approval-root> <version>`: from one
+// `drive.mjs approval` run, the evaluation the host hands a permission hook for
+// the shim's own approval request (before the shim's hook turns its allow into
+// ask) and the permission.asked event the request raised. Not decode cases:
+// the shim reads them, and decodes neither.
+if (process.argv[2] === "approval") {
+  const rows = JSON.parse(redact(JSON.stringify(await events(process.argv[3]))));
+  const version = process.argv[4];
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("give the build's version");
+  const evaluation = rows.find(row => row.hook === "evaluate" && row.event.action === "hooknostic-approval");
+  if (evaluation?.event.metadata?.hooknostic !== "approval" || evaluation.event.effect !== "allow")
+    throw new Error("no allowed evaluation of the shim's approval request");
+  const asked = rows.find(row => row.hook === "event" && row.event.type === "permission.asked" &&
+    row.event.data?.action === "hooknostic-approval" && row.event.data.sessionID === evaluation.event.sessionID);
+  if (asked === undefined) throw new Error("the approval request raised no permission.asked");
+  await promote([[`approval/evaluate-${version}.json`, evaluation], [`approval/asked-${version}.json`, asked]]);
+  process.exit(0);
+}
+// `promote-audits.mjs prompt-context <prompt-context-root> <version>`: from one
+// `drive.mjs prompt-context` run, the session.instructions.updated event the
+// second prompt's context entry raised (its key and rendered text), and, per
+// turn, where the context fragments sat in that turn's first agent request.
+// The extraction keeps each message's role and its <context> and
+// <system-update> fragments, not the system prompt, which holds local paths.
+if (process.argv[2] === "prompt-context") {
+  const root = process.argv[3];
+  const version = process.argv[4];
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("give the build's version");
+  const capture = JSON.parse(redact(await readFile(join(root, "prompt-context.json"), "utf8")));
+  const second = capture.turns[1];
+  const updated = second?.instructionEvents.find(event => Object.keys(event.data?.delta ?? {}).some(key => key.startsWith("api/hooknostic-prompt-")));
+  if (updated === undefined) throw new Error("the second prompt's entry raised no session.instructions.updated");
+  const fragments = text => [...text.matchAll(/<context key=[^]*?<\/context>|<system-update>[^]*?<\/system-update>/g)].map(match => match[0]);
+  const turns = capture.turns.map(turn => ({
+    text: turn.text,
+    messageID: turn.messageID,
+    firstAgentRequest: capture.requests.slice(turn.requestsFrom, turn.requestsTo).find(request => request.tools?.length)?.messages.map((message, at) => ({
+      at,
+      role: message.role,
+      fragments: fragments(typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")),
+    })),
+  }));
+  await promote([
+    [`instructions/updated-${version}.json`, { hook: "event", event: updated }],
+    // And the prompts posted while an execution ran (steered, queued), as the
+    // drive extracted them: their timeline and every agent request's fragments.
+    [`instructions/prompt-context-${version}.json`, { sessionID: capture.sessionID, turns, concurrent: capture.concurrent }],
+  ]);
   process.exit(0);
 }
 // `promote-audits.mjs subagent-stop <foreground-root> <background-root>`: two

@@ -5,7 +5,12 @@ range. New configurations recommend v2. An existing explicit v1 target keeps
 the v1 implementation even if your installed CLI is v2.
 
 Use `hooknostic inspect opencode --version <range>` to inspect a specific
-family. Supported ranges and exact capture baselines are generated in
+family. V2 has several profiles, split at the builds that added a plugin
+route. On a range that spans them, such as the recommended `>=2.0.17 <3`, a
+capability they rate differently prints as the least capable level, with a
+`by profile:` line (`byProfile` in `--json`) naming each profile's level. That
+line shows which range to target to get the capability. Supported ranges and
+exact capture baselines are generated in
 [Harness support](harness-support.md). V2's npm package is `@opencode/cli`;
 v1's is `opencode-ai`.
 
@@ -104,6 +109,94 @@ result also started another parent execution, reporting `turn.stop` without
 `correlation.turnId`. Notice and
 prevention timing with such a child were not probed there.
 [Capture](../.capture/opencode-v2-audit/README.md).
+
+From OpenCode 2.0.29, a `tool.before` hook can return `requestApproval`
+(approximate). Under `opencode run --auto` this is not a human approval gate:
+OpenCode replies `once` to the request itself, with no one asked, as it does
+for any ask. Under plain `opencode run` no one can be asked, so OpenCode
+rejects the request and the call does not run. Only an interactive client (the
+TUI, or one that answers through the API) puts the request to a person. The
+target's range must start at 2.0.29 or later, such as
+`>=2.0.29 <3`. A range that also covers older builds, such as the recommended
+`>=2.0.17 <3`, leaves it unsupported, because 2.0.28 and earlier have no way to
+ask. The shim asks through OpenCode's own permission prompt
+(`ctx.permission.assert`) under its own action, `hooknostic-approval`, with the
+tool's name as the resource and the hook's reason in the request's metadata.
+It asks even where the session's rules allow everything, as a hook's ask
+overrides an allow rule on Claude. The TUI shows "Permission required, Call
+tool hooknostic-approval" under the pending call, with Allow once and Reject.
+The hook's reason is not shown there; clients that read the request through
+the API get it in `metadata.reason`.
+
+- **Allow once:** the call goes on to the tool's own permission rules, as any
+  call does. It ran where they allowed it, and was asked about again where
+  they ask for the tool (below).
+- **Reject:** the call does not run, and the execution ends interrupted, as
+  when you reject a tool's own prompt.
+- **Reject with a message:** only the call ends, and the model reads your
+  message as the tool's error.
+- **A deny rule** for `hooknostic-approval`, or for every action, denies the
+  call without asking, and the model reads "Permission denied:
+  hooknostic-approval".
+- **Rules that already ask for the tool:** you are asked twice, first for the
+  hook's request, then by the tool's own prompt.
+- **Remembering:** nothing is; every request asks again.
+- **When OpenCode did not ask**, the call is blocked. OpenCode's `assert`
+  also resolves without asking where the final evaluation is allow, for
+  example when another plugin's permission hook turned the shim's ask back
+  into allow. So the call goes on only after OpenCode published
+  `permission.asked` for that very request: matched by the request id the shim
+  puts in its metadata, the same session and action, and the same tool call
+  (the event's `source`: message id and call id). A call without those ids is
+  blocked without asking. On 2.0.29 and 2.4.6 that event came before `assert`
+  settled whenever OpenCode asked; the shim waits at most 2 s more for it.
+  The request id correlates a request with its event. It is a random prefix
+  per loaded plugin bundle and a counter, not a guarantee of uniqueness: two
+  Hooknostic plugins' ids coinciding for the same call is negligible but
+  possible.
+- **When an earlier hook's rewrite could not be written**, the call is blocked
+  too, since the original call would run. A rewrite the shim cannot write in
+  place is refused before that, with HN401: only an object replacing an object
+  input is written, and `replaceInput(null)`, a string or an array is refused.
+  The user is then asked about the call as it stands, which is the call that
+  runs.
+
+No `permission.request` hook sees the request. Validated on 2.0.29 and 2.4.6.
+[Capture](../.capture/opencode-v2-routes/README.md).
+
+From OpenCode 2.2.0, a `prompt.before` hook can return `addContext`
+(approximate). The target's range must start at 2.2.0 or later; 2.1.4 and
+earlier have no way to do it. The shim puts the context as one of the
+session's instruction entries, one per prompt per plugin, when the prompt is
+posted. The entry's key names the plugin (a digest of the id OpenCode loads it
+by) and the prompt, so two Hooknostic plugins that add context to one prompt
+each keep their own entry. That rests on the captured behaviour that distinct
+keys coexist, and on a shim test; no capture ran two plugins. The plugin's part
+is a 48-bit prefix of a hash, so two plugins installed together sharing it is
+negligible but possible; then the later plugin's context replaces the
+earlier's for that prompt, as it always did before. An entry is
+session state, which OpenCode announces at the session's next model request,
+not a part of the prompt. Where it appears:
+
+- **The session's first prompt:** in the system message, as
+  `<context key="hooknostic-prompt-<plugin>-<prompt>">`.
+- **A later prompt:** just before that prompt, as a user-role
+  `<system-update>` around the same tag. `<`, `>` and `&` in your context are
+  written as HTML entities there. This holds for a prompt that starts an
+  execution, and for one steered into a running execution.
+- **A prompt queued behind a running execution** (`delivery: "queue"`): its
+  context is announced in that execution's next request, a step before the
+  queued prompt arrives, so the model reads it in the earlier prompt's turn.
+- **Later turns:** every entry stays in force for the rest of the session.
+  After a compaction OpenCode puts every entry into the system message, so
+  contexts accumulate instead of passing with the transcript. Removing an
+  entry would not make context turn-local either: OpenCode announces a removal
+  as "no longer applies. Disregard it." while the old block stays in the
+  system message. So the shim removes none.
+
+If OpenCode refuses the entry, the prompt goes ahead without the context, and
+the refusal is reported as an internal error. Validated on 2.2.0 and 2.4.6.
+[Capture](../.capture/opencode-v2-routes/README.md).
 
 V2 reports a subagent's start as `agent.start` and its finish as `agent.stop`
 (validated on 2.0.17, 2.2.6 and 2.3.0). Both are reported under the parent:

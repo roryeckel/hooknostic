@@ -8,7 +8,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeCapabilityProfiles, claudeHarness } from "@hooknostic/adapter-claude";
 import { codexAdapter, codexHarness } from "@hooknostic/adapter-codex";
-import { opencodeAdapter, opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
+import {
+  opencodeAdapter,
+  opencodeHarness,
+  opencodeV2CapabilityProfiles,
+  opencodeV2Harness,
+} from "@hooknostic/adapter-opencode";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA } from "@hooknostic/agent-plugin";
 import { type HarnessAdapter, HOOKNOSTIC_VERSION, resolveTargetAdapter, runProject } from "@hooknostic/core";
 import { makeFakeAdapter } from "@hooknostic/testkit";
@@ -156,7 +161,8 @@ describe("doctor version comparison", () => {
       const report = JSON.parse(out.join(""));
       expect(report.harnesses).toHaveLength(1);
       expect(report.harnesses[0].recommendedRange).toBe(opencodeV2Harness.recommendedRange);
-      expect(report.harnesses[0].validatedRanges).toEqual([opencodeV2Harness.recommendedRange]);
+      // Every v2 profile's range; v2 splits at the build that added an API.
+      expect(report.harnesses[0].validatedRanges).toEqual(opencodeV2CapabilityProfiles.map((profile) => profile.range));
       expect(detect).toHaveBeenCalledOnce();
     }
   });

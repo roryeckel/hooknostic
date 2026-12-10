@@ -286,6 +286,43 @@ commands".
 | tool-shell-timeout-background-after | captured | 2.3.1: the same call moved to the background instead: a launch notice as its content, `result.output` with the `shellID` and a null `exitCode` |
 | shell-background/inbox-&lt;version&gt;.json | captured | Each build's synthetic `session.inbox.enqueued` item carrying a background command's result: `<shell …>` on 2.3.0 and 2.3.1, `<background-result kind="shell" …>` on 2.4.6 |
 
+## Approval from a tool.before hook (2.0.29 and 2.4.6)
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| approval/evaluate-2.0.29.json, approval/evaluate-2.4.6.json | captured | Windows, `drive.mjs approval`, isolated state: the evaluation a permission hook received for the shim's own approval request (action `hooknostic-approval`, resource `shell`, `metadata.hooknostic` and `metadata.reason`, `source` naming the call), with effect `allow` under the session's allow-everything rules. The shim's hook turns that into `ask`. Promoted with `promote-audits.mjs approval` |
+| approval/asked-2.0.29.json, approval/asked-2.4.6.json | captured | The same drives: the `permission.asked` bus event the request raised, carrying the same action, resource, metadata and source |
+
+Not decode cases: the shim reads the evaluation and decodes neither, so they
+sit in a subdirectory without the `*.input.json` name. The loopback model's
+replies and the playback hook's reason are constructed. Windows paths are
+redacted as above. Procedure and limits: `.capture/opencode-v2`, "Approval
+from a tool.before hook", and `.capture/opencode-v2-routes`.
+
+## Prompt context as an instruction entry (2.2.0 and 2.4.6)
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| instructions/updated-2.2.0.json, instructions/updated-2.4.6.json | captured | Windows, `drive.mjs prompt-context`, isolated state: the `session.instructions.updated` bus event the second prompt's context entry raised. Its `delta` names the entry `api/hooknostic-prompt-<message id with capitals as . and lower case>`, and `text` is the rendered `<context key=...>` block. Promoted with `promote-audits.mjs prompt-context` |
+| instructions/prompt-context-2.2.0.json, instructions/prompt-context-2.4.6.json | extracted from captured requests | The same drives: for each turn (two prompts, a compaction, a third prompt), the prompt's message id and, for every message of that turn's first agent request, its role and its `<context>` and `<system-update>` fragments. The rest of each request, including the system prompt with its local paths, is left out. `concurrent` holds two more sessions, whose second prompt was posted, steered or queued, while the first prompt's 4 s shell call ran: each prompt hook call and execution event in order, and every agent request's roles, user prompt texts and fragments |
+
+The playback hook's context text and the loopback model's replies are
+constructed. Windows paths are redacted as above. Procedure and limits:
+`.capture/opencode-v2`, "Prompt context as an instruction entry", and
+`.capture/opencode-v2-routes`.
+
+## 2.4.6 harness-watch drift
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| context-watch-linux-246 | captured | 2.4.6, Linux, harness-watch dry run 48231874915, artifact `drift-verdict-opencode-v2`, `captured-opencode-v2/events.jsonl` (SHA-256 `e06d43e3309e4ff5181f3aa25bc4e1066b2d2b1aeeb5a9ee7d364f66ead1cd83`): the first `context` snapshot, the run's only new shape. Against context-watch-linux it lacks the `generate_image` and `generate_video` tools; nothing else differs. The shell tool still states `Commands run on Linux using bash.` Promoted with `promote-audits.mjs watch-variants` |
+
+The run's shell `execute.before` and `execute.after` matched committed shapes,
+so only the context variant was promoted. The container paths contain no
+capturing account. As elsewhere in this directory, the canonical
+`harness.version` is the adapter's reference build. Procedure and limits:
+`.capture/opencode-v2`, "2.4.6 harness-watch drift".
+
 ## 2.5.0
 
 | Case | Provenance | Observation |

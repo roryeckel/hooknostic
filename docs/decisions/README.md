@@ -51,6 +51,8 @@ Read these when you want to know *why* something works the way it does, not just
 | [0043 — Every capability rating names its evidence](0043-capability-evidence.md) | What establishes that a harness supports a capability at the level its profile claims, and how is that checked? |
 | [0044 — A portable `turn.interrupt` event (proposed)](0044-interrupt-event.md) | Should hooks see a turn that was interrupted, and should `turn.stop` still fire for one? |
 | [0045 — How a tool event names its working directory](0045-tool-working-directory.md) | Which directory does `session.cwd` name on each harness, and how should an event name a call's base directory apart from the session's? |
+| [0046 — OpenCode v2 stop prevention at the idle boundary (proposed)](0046-opencode-v2-idle-stop.md) | Should OpenCode v2's stop come from its idle hook, and what would that change? |
+| [0047 — OpenCode v2 permission requests could carry an MCP call's input (proposed)](0047-opencode-v2-permission-mcp-input.md) | Can a v2 permission hook see what an MCP call is about to send? |
 | [0048 — A `nativeName` selection covers its harness's captured aliases (proposed)](0048-native-name-aliases.md) | Why can a Bash-only guard on Claude Code miss Monitor commands, and how should a hook say "this tool and its aliases"? |
 
 Each record is immutable once accepted; a change of course gets a new record that

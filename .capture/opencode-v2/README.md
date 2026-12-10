@@ -1290,6 +1290,129 @@ deterministically (`docs/testing.md`). It is recorded as inconclusive, in the
 rationales and in the `context-compact` scenario's OpenCode reason
 (`packages/testkit/src/scenarios.ts`), which the scheduled lanes report.
 
+## Approval from a tool.before hook
+
+`drive.mjs approval` checks `tool.before.requestApproval` (2.0.29 and later)
+end to end through the generated shim. The probes that established the route
+are in `.capture/opencode-v2-routes`. Set `HKN_TARGET_VERSION` to the build
+under test: the artifact is built for that version, because the cell is not
+claimed below 2.0.29. The playback hook returns `requestApproval` for the
+session model's `approval` call, whose command writes the marker. The drive
+runs over `serve` (`approval-audit.mjs`), one session per case, all under
+allow-everything rules:
+
+- `once`: Allow once through the reply API.
+- `reject`: Reject.
+- `feedback`: Reject with a message.
+- `deny-rule`: a deny rule for `hooknostic-approval`, with nothing to answer.
+
+Each case keeps the pending request, how many times the command ran, the
+execution's end, the permission evaluations and what the model read about
+the call.
+
+On 2.0.29 and 2.4.6 every case asked under `hooknostic-approval`, with
+resource `shell` and the hook's reason in `metadata`. A permission hook
+received the request with effect `allow`, and the shim's hook made it ask.
+
+- **Allow once:** the command ran once and the execution succeeded.
+- **Reject:** the command did not run, and the execution ended interrupted
+  (reason `shutdown` on 2.0.29, `user` on 2.4.6).
+- **Reject with a message:** the command did not run, and the model read
+  `{"error":{"type":"permission.rejected","message":...}}`. The execution
+  succeeded.
+- **Deny rule:** nothing asked, the command did not run, and the model read
+  `Permission denied: hooknostic-approval`.
+
+`promote-audits.mjs approval <root> <version>` promoted each build's
+evaluation and `permission.asked` event to `fixtures/opencode/2.0/approval/`.
+`opencode-v2-playback.test.ts` runs the drive on builds from the 2.0.29
+record onward. On an earlier build it asserts that the cell is not claimed.
+Checked on 2.0.17 (not claimed), 2.0.29 and 2.4.6. On this machine, 2.4.6
+first hit the known first-prompt stall over `serve` once, then passed with
+`HKN_API_TIMEOUT_MS=120000`.
+
+## Prompt context as an instruction entry
+
+`drive.mjs prompt-context` checks `prompt.before.context.add` (2.2.0 and
+later) end to end through the generated shim, with the artifact built for
+`HKN_TARGET_VERSION`. The playback hook adds
+`hooknostic-context [prompt.before]` to every prompt
+(`prompt-context-audit.mjs`). One `serve` session takes two prompts, a
+compaction (summary mode) and a third prompt. Each turn records its prompt's
+message id, the span of its model requests, and its
+`session.instructions.updated` events.
+
+On 2.2.0 and 2.4.6:
+
+- The first turn's first agent request had the context in the system message
+  under its prompt's key.
+- The second turn's had it in a user-role `<system-update>` just before the
+  prompt, escaped, with the first entry still in the system message.
+- After the compaction, the third turn's system message held both earlier
+  entries, and its own context was announced before its prompt.
+
+Two more sessions post a second prompt while the first prompt's execution
+runs. The session model's `slow` mode makes the first prompt call a 4 s shell
+command, and the second prompt goes in once `execute.before` has fired:
+steered in one session, queued (`delivery: "queue"`) in the other. On both
+builds, both second prompts' hooks ran when they were posted, during the
+shell call, and the entries were announced at the execution's next request,
+after the tool result:
+
+- **Steered:** that request also carried the steered prompt, and the
+  announcement was the message just before it.
+- **Queued:** that request carried no queued prompt. The queued prompt arrived
+  in the request after, so its context had come a step early, in the first
+  prompt's turn.
+
+Both ended in one execution. The playback test asserts both placements.
+
+Each put raised `session.instructions.updated`, with `api/<key>` in `delta`
+and the rendered text. An earlier attempt keyed by the raw message id was
+refused (the key pattern rejects capitals), and the shim reported it and let
+the prompt through. That is why the key writes each capital as `.` and its
+lower case.
+
+These drives ran with the key `hooknostic-prompt-<prompt>`. The key now also
+names the plugin, `hooknostic-prompt-<plugin>-<prompt>`
+(`.capture/opencode-v2-routes/README.md`, "Outcome"), so two plugins adding
+context to one prompt keep one entry each instead of the second superseding
+the first, unless their 48-bit plugin parts coincide, which is negligible but
+possible. The drives were not run again with it; the playback test expects
+the new key, so a host refusing it would fail the test.
+
+`promote-audits.mjs prompt-context <root> <version>` promoted each build's
+second-prompt event, an extraction of each turn's fragments, and the two
+concurrent sessions' timelines and fragments to
+`fixtures/opencode/2.0/instructions/`. `opencode-v2-playback.test.ts` runs
+the drive on builds from the 2.2.0 record onward. Checked on 2.1.4 (not
+claimed), 2.2.0 and 2.4.6.
+
+`harness-playback.ts`'s `contextAddEvents` now follows the build's version
+override, as the shim's capabilities already did. Before, it resolved at the
+reference build, so a context cell claimed only above that build was never
+driven.
+
+## 2.4.6 harness-watch drift
+
+The harness-watch dry run 48231874915 (Linux, free playback transport) passed
+its lane and reported drift in the `context` callback only. Against the 2.4.1
+`context-watch-linux` snapshot the one difference is that the tools no longer
+include `generate_image` and `generate_video`. The report's other context lines
+(`messages` without `metadata`, the subagent tool without `background`,
+`read.offset` without `minimum`) compare against the 2.0.17 fixtures and were
+already true of 2.4.1. Which build dropped the two tools is not established:
+the local Windows captures on 2.0.17 to 2.4.6 never listed them, and 2.3.1
+listed `experimental_image_generate` instead, so the list depends on more than
+the build. No decoder reads the tool list. The shell tool's description still
+states `Commands run on Linux using bash.`, which `statedShellV2` reads as
+`bash` and the shim turns into the `posix` dialect (unit-tested on the
+promoted payload). `promote-audits.mjs watch-variants <events.jsonl>
+watch-linux-246` promoted the first snapshot (artifact SHA-256
+`e06d43e3309e4ff5181f3aa25bc4e1066b2d2b1aeeb5a9ee7d364f66ead1cd83`). The shell
+`execute.before` and `execute.after` matched committed shapes and were not
+promoted. No normalized view, effect or capability cell changed.
+
 ## 2.5.0
 
 Question: a harness-watch dry run of master against 2.5.0 (run 48244350624)
@@ -1331,3 +1454,35 @@ Consequence: no decoder, shim or capability change; 2.5.0 stays inside the
 sequence from the 2.4.0 discovery record and the 2.5.0 record: one attempt
 before 2.5.0, two from it under default protocol selection, one with
 `protocol: "legacy"`. It still asserts that no GET reaches the endpoint.
+
+## Runner changes after these observations (2026-12)
+
+This branch changed the drive after the observations above were recorded,
+through "Compaction on 2.4.6" and "2.5.0", and they were not captured again.
+The approval, prompt-context and route drives ("Approval from a tool.before
+hook", "Prompt context as an instruction entry", and
+`.capture/opencode-v2-routes`) ran with these changes. What the earlier
+drives ask the harness is unchanged:
+
+- Every drive's environment now carries `HKN_ROUTE_CONTROL`, a path in the
+  drive's root. Only the routes probe plugin reads it, and only the `route-*`
+  drives install that plugin.
+- `HKN_TARGET_VERSION`, when set, builds the generated artifact for that
+  build instead of the reference build. Unset, the artifact is as before.
+- `session-model.mjs` has more reply modes (`text`, `summary`,
+  `tool-each-turn`, `slow`, `approval`). Its default replies are unchanged.
+- `lifecycle.mjs` gives the `approval` drive the `request-approval` playback
+  effect. Every other drive's effects are unchanged.
+- Every mode now runs through the drive's launch (`scripts/isolated-launch.mjs`,
+  `playbackLaunch`), from a fresh run folder under the caller's root, which
+  replaced this branch's own `isolation.mjs` when the two were merged. The modes
+  added for plugin routes (`approval`, `prompt-context` and every `route-*`
+  mode) also drop an enclosing session's `AGENT` and npm's settings, and check
+  each child against the launch, with what that start adds, before it starts.
+  Their committed observations were recorded before this, with the drive's
+  earlier environment: `HOME`, `USERPROFILE` and the XDG folders redirected,
+  everything else inherited.
+- `promote-audits.mjs approval` and `prompt-context` write through
+  `promote-files.mjs`: all of a promotion's files or none, under a lock, each
+  by rename, never replacing another record. The files they promoted were
+  written before that, by plain writes, with the same content.
