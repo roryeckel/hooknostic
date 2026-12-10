@@ -581,10 +581,19 @@ describe("pi capability evidence (ADR-0043)", () => {
     expect(legacy.rationale).toContain("Print mode (-p) does not continue");
     expect(legacy.rationale).toContain(piLegacyStopPreventValidation.artifact);
     // What 0.84.4 cannot attribute, and what the shim refuses (abort-prevent and settle-delivery).
-    expect(legacy.rationale).toContain("held-both");
-    expect(legacy.rationale).toContain("held-triggered");
+    // Each case is cited for what its record shows (settle-delivery-evidence):
+    // held-both delivered the held stop late, after run 2's reply, and still
+    // before run 2's; late-settle and held-triggered delivered it after the
+    // later run's stop.
+    expect(legacy.rationale).toContain("the held stop arrives late: after that run's reply (held-both)");
+    expect(legacy.rationale).toContain("after that run's own stop, in reverse order (late-settle)");
+    expect(legacy.rationale).toContain("its stop arrives before the held one (held-triggered)");
+    expect(legacy.rationale).not.toContain("out of order (held-both)");
     expect(legacy.rationale).toContain("preventStop is refused in dispatch with an HN401");
-    expect(legacy.rationale).toContain("a prompt, tree navigation or new_session arrived while the stop hooks ran");
+    expect(legacy.rationale).toContain("as when two runs were open (held-settles)");
+    expect(legacy.rationale).toContain(
+      "a prompt (stale-prompt), tree navigation (stale-tree) or new_session (stale-session) arrived while the stop hooks ran",
+    );
     expect(legacy.rationale).not.toContain("awaits");
     const current = rating(PI_RANGE);
     expect(current.level).toBe("approximate");
@@ -732,7 +741,7 @@ describe("pi stop prevention fidelity", () => {
 
   // pi 0.84.4 continued over RPC and in the TUI and not in print mode, and
   // cannot always tie a stop to its run (.capture/pi/README.md, "Stop
-  // prevention on 0.84.4", held-both, held-triggered).
+  // prevention on 0.84.4", held-both, late-settle, held-triggered).
   it("requires an explicit approximate minimum for a required preventStop on 0.84", () => {
     const version = piLegacyStopPreventValidation.version;
     const strict = analyzeCapabilities(plugin(), configFor(version), { pi: piAdapter() });
