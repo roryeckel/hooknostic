@@ -343,17 +343,27 @@ describe("Codex native onFailure", () => {
     }
   });
 
-  it("names exactly the native events whose block capability the profile rates", () => {
+  it("names exactly the native events whose block capability the profile rates, but PreCompact", () => {
     // The dispatcher blocks a failing handler only where `<event>.block` is
     // available; the native switch must cover the same events, no more.
-    const matrix = codexAdapter().capabilities(TARGET).matrix!;
-    const blockable = HOOK_EVENT_NAMES.filter((event) => {
-      const level = matrix[`${event}.block` as keyof typeof matrix]?.level;
-      return level !== undefined && level !== "unsupported";
-    })
-      .map((event) => CODEX_NATIVE_EVENT[event])
-      .sort();
-    expect([...CODEX_ON_FAILURE_BLOCK_EVENTS].sort()).toEqual(blockable);
+    // PreCompact's block is rated from continue:false; how it treats a failing
+    // process under onFailure "block" is uncaptured (.capture/hook-on-failure
+    // drove no PreCompact), so the switch leaves it out. The exception must
+    // stay a rated one: if PreCompact's block is no longer rated, drop it here.
+    const uncaptured = ["PreCompact"];
+    for (const target of [TARGET, { ...TARGET, version: CODEX_MODEL_REQUEST_RANGE }]) {
+      const matrix = codexAdapter().capabilities(target).matrix!;
+      const blockable = HOOK_EVENT_NAMES.filter((event) => {
+        const level = matrix[`${event}.block` as keyof typeof matrix]?.level;
+        return level !== undefined && level !== "unsupported";
+      })
+        .map((event) => CODEX_NATIVE_EVENT[event])
+        .sort();
+      expect(blockable, target.version).toEqual(expect.arrayContaining(uncaptured));
+      expect([...CODEX_ON_FAILURE_BLOCK_EVENTS].sort(), target.version).toEqual(
+        blockable.filter((event) => !uncaptured.includes(event!)),
+      );
+    }
   });
 });
 
