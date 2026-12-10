@@ -7426,6 +7426,7 @@ var hookResultSchema = object({
 // ../../packages/cli/dist/shims/opencode.mjs
 import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
+import { createHash } from "node:crypto";
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {
@@ -8170,9 +8171,22 @@ var approvalPrefix;
 var approvalRequestId = () => `${approvalPrefix ??= Math.random().toString(36).slice(2, 10)}-${(approvalRequests += 1).toString(36)}`;
 var APPROVAL_CONFIRM_MS = 2e3;
 var PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
-function promptContextKey(messageID) {
-  const key = PROMPT_CONTEXT_KEY + messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
-  return /^[a-z0-9][a-z0-9._-]*$/.test(key) && !/[^A-Za-z0-9_]/.test(messageID) ? key : void 0;
+var INSTRUCTION_KEY = /^[a-z0-9][a-z0-9._-]*$/;
+function openCodeV2PluginId(name, targetId) {
+  return `hooknostic.${name}.${targetId}`;
+}
+function promptContextPlugin(pluginId) {
+  return createHash("sha256").update(pluginId).digest("hex").slice(0, 12);
+}
+function promptMessageKey(messageID) {
+  if (/[^A-Za-z0-9_]/.test(messageID) || messageID === "") return void 0;
+  return messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
+}
+function promptContextKey(messageID, plugin) {
+  const prompt = promptMessageKey(messageID);
+  if (prompt === void 0 || !/^[0-9a-f]+$/.test(plugin)) return void 0;
+  const key = `${PROMPT_CONTEXT_KEY}${plugin}-${prompt}`;
+  return INSTRUCTION_KEY.test(key) ? key : void 0;
 }
 var HooknosticBlock = class extends Error {
 };
@@ -8216,6 +8230,7 @@ function boundInherited(inherited, limit) {
 var guarded = (hook2, callback) => (event) => failingOpen(hook2, () => callback(event));
 async function setupOpenCodeV2(plugin, options2, ctx) {
   const targetId = options2.targetId ?? "opencode";
+  const contextPlugin = promptContextPlugin(openCodeV2PluginId(plugin.name, targetId));
   const events = new Set(plugin.hooks.filter((h) => hookAppliesToTarget(h, targetId)).map((h) => h.event));
   const registrations = [];
   const controller = new AbortController();
@@ -8471,7 +8486,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
     if (hook2 === "prompt" && application.system) {
       const put = ctx.session.instructions?.entry?.put;
       const { sessionID, messageID } = native;
-      const key = typeof messageID === "string" ? promptContextKey(messageID) : void 0;
+      const key = typeof messageID === "string" ? promptContextKey(messageID, contextPlugin) : void 0;
       if (typeof put === "function" && typeof sessionID === "string" && key !== void 0)
         await put.call(ctx.session.instructions?.entry, {
           sessionID,
