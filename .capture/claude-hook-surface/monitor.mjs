@@ -33,6 +33,12 @@ import {
   startModelPlayback,
   writeJson,
 } from "./common.mjs";
+import { parseRunnerArgs } from "./args.mjs";
+
+// Read before anything starts Claude: the version probe and the discovery run
+// below come first, and the case table is built from what discovery finds.
+const CASE_NAMES = ["observe", "deny-shell-matcher", "rewrite-shell-matcher", "rewrite-allow-shell-matcher", "rewrite-no-matcher", "deny-no-matcher", "permission-observe", "permission-allow-shell-matcher", "permission-deny-shell-matcher", "observe-monitor-matcher", "rewrite-monitor-matcher", "deny-monitor-matcher", "permission-observe-monitor-matcher", "permission-deny-monitor-matcher", "bash-rewrite-monitor-matcher", "observe-bash-matcher", "rewrite-bash-matcher", "deny-bash-matcher", "ws-observe"];
+const { scratch, cases } = parseRunnerArgs(process.argv.slice(2), CASE_NAMES);
 
 const binary = claudeBinary();
 const version = claudeVersion(binary);
@@ -46,7 +52,7 @@ const BYPASS = ["--dangerously-skip-permissions"];
 const MANUAL = ["--permission-mode", "manual"];
 
 async function session(name, hooks, answers, script, modeArgs) {
-  const r = prepareRun(scratchRoot(), `monitor-${name}`, hooks, answers);
+  const r = prepareRun(scratchRoot(scratch), `monitor-${name}`, hooks, answers);
   const server = await startModelPlayback("anthropic-messages", "rewrite", script);
   let result;
   try {
@@ -315,8 +321,7 @@ const CASES = {
     script: WS_SCRIPT,
   },
 };
-const selected = process.argv.slice(2).filter((arg) => arg in CASES);
-const cases = selected.length > 0 ? selected : Object.keys(CASES);
+if (JSON.stringify(Object.keys(CASES)) !== JSON.stringify(CASE_NAMES)) throw new Error("CASE_NAMES must list CASES");
 
 const brief = (record) => ({
   hook_event_name: record.received?.hook_event_name,

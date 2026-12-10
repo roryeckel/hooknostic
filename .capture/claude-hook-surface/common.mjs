@@ -186,8 +186,9 @@ export function outDir(...parts) {
   return path;
 }
 
-export function scratchRoot() {
-  const root = process.env["HKN_PROBE_SCRATCH"] ?? tmpdir();
+/** `scratch`, a runner's `--scratch` (args.mjs), before HKN_PROBE_SCRATCH. */
+export function scratchRoot(scratch) {
+  const root = scratch ?? process.env["HKN_PROBE_SCRATCH"] ?? tmpdir();
   mkdirSync(root, { recursive: true });
   return root;
 }

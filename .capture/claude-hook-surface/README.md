@@ -54,6 +54,13 @@ node --experimental-strip-types .capture/claude-hook-surface/mcp.mjs
 node --experimental-strip-types .capture/claude-hook-surface/promote.mjs [--fixtures]
 ```
 
+`permission-context-pty.mjs`, `permission-headless.mjs` and `monitor.mjs` take
+`[--scratch <dir>] [case ...]` (`args.mjs`). `--scratch` names the runs folder
+and wins over `HKN_PROBE_SCRATCH`; it and its operand are read before the case
+names, so a folder named like a case is never run as one. A runner refuses an
+argument that is neither, before it starts Claude
+(`scripts/claude-hook-surface-args.test.mjs`).
+
 - **`permission-context-pty.mjs`** starts the interactive TUI under node-pty
   with `--permission-mode manual` (as the playback pty lane does), walks the
   first-run dialogs, and sends a prompt whose scripted Bash call trips a
