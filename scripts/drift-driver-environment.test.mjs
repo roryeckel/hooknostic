@@ -223,6 +223,92 @@ it("gives the Copilot drive a scratch home beside its COPILOT_HOME", async () =>
   }
 }, 120_000);
 
+/**
+ * Calls the driver's Claude drive alone with a case's own settings, as
+ * .capture/shell-dialects/drive.mjs does: `null` unsets a variable.
+ */
+async function driveClaudeWithSettings(settings) {
+  const scratch = join(root, "claude-settings-scratch");
+  mkdirSync(scratch, { recursive: true });
+  const call = join(root, "drive-claude-settings.mjs");
+  writeFileSync(
+    call,
+    "const { driveClaude } = await import(process.argv[2]); " +
+      'const result = await driveClaude(process.argv[3], { url: "http://127.0.0.1:9" }, "Reply.", { settings: JSON.parse(process.argv[4]) }); process.stdout.write(result.stdout); process.stderr.write(result.stderr);\n',
+  );
+  return recordDrive("claude", ["settings"], { SHELL: "/bin/inherited-shell" }, scratch, [
+    call,
+    pathToFileURL(driver).href,
+    scratch,
+    JSON.stringify(settings),
+  ]);
+}
+
+it("applies a case's own Claude settings after the strip, and unsets what it names as null", async () => {
+  const { env } = await driveClaudeWithSettings({
+    CLAUDE_CODE_SHELL: "/usr/bin/zsh",
+    CLAUDE_CODE_USE_POWERSHELL_TOOL: "1",
+    SHELL: null,
+  });
+  // The case's settings, which the strip's /^CLAUDE/ rule would otherwise remove.
+  expect(env.get("CLAUDE_CODE_SHELL")).toBe("/usr/bin/zsh");
+  expect(env.get("CLAUDE_CODE_USE_POWERSHELL_TOOL")).toBe("1");
+  // Unset by the case, though the shell held one.
+  expect(env.has("SHELL")).toBe(false);
+  // The strip still applies to everything the case does not name.
+  expect(env.has("CLAUDE_CODE_SHELL_PREFIX")).toBe(false);
+  expect(env.get("CLAUDE_CONFIG_DIR")).not.toBe(inherited.CLAUDE_CONFIG_DIR);
+}, 120_000);
+
+it.runIf(process.platform === "win32")(
+  "runs the shell-dialect discovery under the configuration it records",
+  async () => {
+    // A stand-in Claude Code that reports a version and records each start.
+    const standIn = join(root, "dialect-bin");
+    mkdirSync(standIn, { recursive: true });
+    writeFileSync(
+      join(standIn, "record-claude.mjs"),
+      'import { writeFileSync } from "node:fs"; if (process.argv.includes("--version")) { process.stdout.write("2.1.337 (Claude Code)\\n"); } else { writeFileSync(process.env.HKN_ENV_RECORD, JSON.stringify({ env: process.env, argv: process.argv.slice(2) })); }\n',
+    );
+    writeFileSync(join(standIn, "claude.cmd"), '@node "%~dp0\\record-claude.mjs" %*\r\n');
+    const record = join(root, "dialect-discovery.json");
+    const temp = join(root, "dialect-temp");
+    mkdirSync(temp, { recursive: true });
+    const result = await runProcess(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        fileURLToPath(new URL("../.capture/shell-dialects/drive.mjs", import.meta.url)),
+        "claude",
+        "configured",
+      ],
+      {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        timeoutMs: 120_000,
+        env: {
+          ...process.env,
+          // An inherited choice the configured discovery must not keep.
+          CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
+          PATH: `${standIn};${process.env.PATH ?? ""}`,
+          HKN_ENV_RECORD: record,
+          HKN_CAPTURE_ROOT: join(root, "dialect-captured"),
+          TEMP: temp,
+          TMP: temp,
+        },
+      },
+    );
+    // The stand-in advertises no tools, so the run stops after discovery; the
+    // discovery session is the one under test.
+    expect(existsSync(record), `discovery never started Claude: ${result.stdout}\n${result.stderr}`).toBe(true);
+    const env = new Map(
+      Object.entries(JSON.parse(readFileSync(record, "utf8")).env).map(([name, value]) => [name.toUpperCase(), value]),
+    );
+    expect(env.get("CLAUDE_CODE_USE_POWERSHELL_TOOL")).toBe("1");
+    expect(env.has("SHELL")).toBe(false);
+  },
+  150_000,
+);
+
 it("keeps the account's skills off a Codex drive's command line, however many there are", async () => {
   // A simulated profile with 100 skills. As command-line rules they ran past
   // what a Windows .cmd launcher accepts ("The command line is too long"), so

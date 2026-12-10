@@ -747,11 +747,16 @@ export function withoutCredentials(
  * `base` with `own` set over it: every spelling of an `own` name that a child
  * reads as that name is removed first (deleteNames, scripts/environment-names.mjs),
  * so an inherited `LocalAppData` or `Home` on Windows cannot stand beside the
- * drive's value and leave the child to pick one.
+ * drive's value and leave the child to pick one. A setting whose value is
+ * `null` or `undefined` unsets the name: every spelling goes and nothing is
+ * set, as a capture case that runs without a variable needs.
  */
-export function withOwnSettings(base: NodeJS.ProcessEnv, ...own: NodeJS.ProcessEnv[]): NodeJS.ProcessEnv {
-  const settings = Object.assign({}, ...own) as NodeJS.ProcessEnv;
-  return { ...(deleteNames({ ...base }, Object.keys(settings)) as NodeJS.ProcessEnv), ...settings };
+export type OwnSettings = Record<string, string | null | undefined>;
+export function withOwnSettings(base: NodeJS.ProcessEnv, ...own: OwnSettings[]): NodeJS.ProcessEnv {
+  const settings: OwnSettings = Object.assign({}, ...own);
+  const env = deleteNames({ ...base }, Object.keys(settings)) as NodeJS.ProcessEnv;
+  for (const [name, value] of Object.entries(settings)) if (typeof value === "string") env[name] = value;
+  return env;
 }
 
 /**
@@ -832,7 +837,8 @@ export function copilotPlaybackEnv(options: {
   apiKey?: string;
   /** The wire model's name; the loopback's own by default. */
   model?: string;
-  extra?: NodeJS.ProcessEnv;
+  /** The caller's own settings, last; `null` unsets a name (withOwnSettings). */
+  extra?: OwnSettings;
 }): NodeJS.ProcessEnv {
   const model = options.model ?? "hooknostic-playback";
   return withOwnSettings(

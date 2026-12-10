@@ -151,14 +151,18 @@ async function session(label, script, configuration = {}) {
     if (!version) throw new Error("HOOKNOSTIC_PLAYBACK_VERSION is required for v1");
     await prepareOpenCodePluginDependency(scratch, version);
   }
-  // The drives copy process.env, so a case's host configuration is applied there
-  // for one session and restored afterwards. `null` unsets a variable.
+  // A case's host configuration is applied to process.env for one session and
+  // restored afterwards, for what this driver reads itself and the v2 session it
+  // starts. The drives strip inherited harness settings (every CLAUDE* name
+  // among them), so each also gets the case's settings to apply after its strip.
+  // `null` unsets a variable.
   // Claude Code's own interpreter variables are host configuration as well: a
   // session that does not set one runs without it, whatever this process inherited.
   const unset = harness === "claude"
     ? { CLAUDE_CODE_SHELL: null, CLAUDE_CODE_GIT_BASH_PATH: null, CLAUDE_CODE_USE_POWERSHELL_TOOL: null } : {};
   const overrides = Object.entries({ ...unset, ...(configuration.env ?? {}) });
   const inherited = overrides.map(([name]) => [name, process.env[name]]);
+  const settings = Object.fromEntries(overrides);
   for (const [name, value] of overrides) {
     if (value === null) delete process.env[name];
     else process.env[name] = value;
@@ -167,21 +171,21 @@ async function session(label, script, configuration = {}) {
   const server = await startModelPlayback(protocols[harness], "rewrite", script);
   let result;
   try {
-    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt);
-    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { codexHome: process.env.CODEX_HOME });
+    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, prompt, { settings });
+    else if (harness === "codex") result = await driveCodex(scratch, { baseUrl: server.baseUrl + "/v1", name: "hooknostic-playback" }, prompt, { codexHome: process.env.CODEX_HOME, settings });
     else if (harness === "copilot") {
       result = await driveCopilot(scratch, {
         baseUrl: server.baseUrl,
         name: "hooknostic-playback",
         key: "playback",
-      }, prompt);
+      }, prompt, { settings });
     } else if (harness === "opencode-v1") {
       writeOpencodeConfig(scratch, server.baseUrl, "local-playback", "hooknostic-playback");
       if (configuration.opencodeShell) {
         const file = join(scratch, "opencode.json");
         writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), shell: configuration.opencodeShell }));
       }
-      result = await driveOpencode(scratch, "hooknostic-playback", prompt);
+      result = await driveOpencode(scratch, "hooknostic-playback", prompt, { settings });
     } else {
       writeFileSync(join(scratch, "opencode.json"), JSON.stringify({
         model: "playback/hooknostic-playback",

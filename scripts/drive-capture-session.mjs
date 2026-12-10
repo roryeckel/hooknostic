@@ -302,7 +302,15 @@ async function probeLlmPath(harness, config) {
 // (the capture-skill traps: codex trust + responses wire, opencode PWD).
 // ---------------------------------------------------------------------------
 
-export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
+/**
+ * `settings` in each drive's options are the caller's own variables for this
+ * session, such as a capture case's host configuration
+ * (.capture/shell-dialects/drive.mjs): they apply after the strip and after the
+ * drive's own settings, replacing every inherited spelling, and `null` unsets a
+ * name (withOwnSettings). A case that sets CLAUDE_CODE_SHELL runs with it,
+ * though the strip removes every inherited CLAUDE* name.
+ */
+export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
   // Its own config directory: the strip drops an inherited CLAUDE_CONFIG_DIR,
   // and without one Claude would load the account's settings and hooks.
   const configDir = await prepareClaudeConfigDir(join(scratch, ".hkn-drift"), model.key ?? "hooknostic-drift");
@@ -324,19 +332,22 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
     {
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: {
-        ...driveEnvironment(),
-        CLAUDE_CONFIG_DIR: configDir,
-        // Claude always needs a nonempty proxy-facing key (playback parity:
-        // harness-playback.test.ts:84). This is only the disposable local
-        // LiteLLM credential, never the upstream API key.
-        ANTHROPIC_API_KEY: model.key ?? "hooknostic-drift",
-        ANTHROPIC_BASE_URL: model.url,
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-        DISABLE_AUTOUPDATER: "1",
-        DISABLE_TELEMETRY: "1",
-      },
+      env: withOwnSettings(
+        driveEnvironment(),
+        {
+          CLAUDE_CONFIG_DIR: configDir,
+          // Claude always needs a nonempty proxy-facing key (playback parity:
+          // harness-playback.test.ts:84). This is only the disposable local
+          // LiteLLM credential, never the upstream API key.
+          ANTHROPIC_API_KEY: model.key ?? "hooknostic-drift",
+          ANTHROPIC_BASE_URL: model.url,
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+          CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+          DISABLE_AUTOUPDATER: "1",
+          DISABLE_TELEMETRY: "1",
+        },
+        settings,
+      ),
     },
   );
 }
@@ -384,9 +395,15 @@ async function drivePi(scratch, model, toolName) {
  * config.toml); without one the drive makes its own. An inherited CODEX_HOME,
  * which may be the developer's, is never used. `accountProfile` names the
  * profile whose ~/.agents skills the drive disables (writeCodexAccountSkillRules):
- * the operating system's by default, a simulated one in a test.
+ * the operating system's by default, a simulated one in a test. `settings` as
+ * for driveClaude.
  */
-export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexHome, accountProfile } = {}) {
+export async function driveCodex(
+  scratch,
+  model,
+  prompt = DRIVE_PROMPT,
+  { codexHome, accountProfile, settings = {} } = {},
+) {
   const q = tomlLiteral;
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
@@ -437,15 +454,19 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
       cwd: scratch,
       input: prompt,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: codexPlaybackEnv(
-        { codexHome: codexHomeDir, home: join(home, "home"), base: driveEnvironment() },
-        model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
+      env: withOwnSettings(
+        codexPlaybackEnv(
+          { codexHome: codexHomeDir, home: join(home, "home"), base: driveEnvironment() },
+          model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
+        ),
+        settings,
       ),
     },
   );
 }
 
-export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) {
+/** `settings` as for driveClaude. */
+export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
   // The PWD-precedence trap: OpenCode trusts inherited PWD over the spawn cwd,
   // so plugins/config resolve against the scratch dir only if PWD says so.
   await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
@@ -457,12 +478,13 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
       timeoutMs: DRIVE_TIMEOUT_MS,
       // PWD, a scratch home, and XDG directories of its own (openCodeV1HomeEnv),
       // each replacing every inherited spelling of its name.
-      env: withOwnSettings(driveEnvironment(), openCodeV1HomeEnv(scratch, driveHome("opencode"))),
+      env: withOwnSettings(driveEnvironment(), openCodeV1HomeEnv(scratch, driveHome("opencode")), settings),
     },
   );
 }
 
-export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
+/** `settings` as for driveClaude. */
+export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT, { settings = {} } = {}) {
   // Without --no-auto-update a run can download a newer build into the shared
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
@@ -481,6 +503,7 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
       accountHome: driveHome("copilot"),
       apiKey: model.key ?? "hooknostic-drift",
       model: model.name,
+      extra: settings,
     }),
   });
 }
