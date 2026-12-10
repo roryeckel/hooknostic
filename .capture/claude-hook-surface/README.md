@@ -192,14 +192,20 @@ not list. 2.1.238 sends no `mcp_server`, and, as above, no PermissionRequest in
 
 ### 5. A bare `updatedInput` in auto mode (doc-derived only)
 
-**Superseded in part 2026-12-09.** A paid live probe
-(`.capture/claude-auto-mode-rewrite`) contradicts the exemption below: in an
-interactive terminal session on a direct connection (2.1.337, Haiku 5.5,
-feature-flag fetching off, project settings only), a project-settings command
-hook's bare `updatedInput` on Bash was refused with the documented text and
-never ran. Whether either setting removed the exemption is not established.
-The probe confirmed the denial itself and that a refused call does not run.
-The text below is kept as read from the reference on 2026-12-08.
+**Superseded in part 2026-12-09.** Two paid live probes
+(`.capture/claude-auto-mode-rewrite`) qualify the exemption below. Both ran
+in interactive terminal sessions on a direct connection (2.1.337, Haiku 5.5,
+project settings only). With `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set, a
+project-settings command hook's bare `updatedInput` on Bash was refused with
+the documented text and never ran. With it unset, the same Bash rewrite ran,
+and the hook's rewrite of an MCP tool call was refused. So the exemption did
+not hold in every session the reference names, and project-only settings did
+not stop the Bash rewrite from running. Whether the exemption or Claude Code's
+own classifier let it through is not established, and neither is feature-flag
+fetching as what made the runs differ: they were not otherwise identical, no
+flag fetch was confirmed, and Bash is the only exempt tool tried. The probes
+confirmed the denial itself and that a refused call does not run. The text below is kept as read from the reference
+on 2026-12-08.
 
 The loopback cannot observe this: auto mode's server-side review needs a
 direct Anthropic API connection, and over the loopback 2.1.337 refused every
@@ -270,7 +276,8 @@ and [errors, `a hook changed this call's input after auto mode reviewed it`](htt
   emit a `permissionDecision` beside `updatedInput` is an open owner decision.
   *Superseded 2026-12-08:* by owner decision the capability is `approximate`,
   still a bare `updatedInput`; from 2026-12-09 its rationale also carries the
-  live probe's refused Bash rewrite.
+  live probes: a refused MCP rewrite, and a Bash rewrite refused with
+  `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set and run with it unset.
 - **`mcp_server` stays raw**: fixtures `pre-tool-mcp` and
   `permission-request-mcp` carry it; the decoder is unchanged and `tool.mcp`
   is still read from the name.
@@ -285,5 +292,6 @@ and [errors, `a hook changed this call's input after auto mode reviewed it`](htt
   carry it, so a bare `updatedInput` in auto mode is documented from the hooks
   reference only (see the `tool.before.input.replace` rationale).
   *Superseded in part 2026-12-09:* `.capture/claude-auto-mode-rewrite` observed
-  it once on the real API.
+  it on the real API, once with `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set and once
+  with it unset.
 - What a WebSocket watch does with a hook's answer; macOS and Linux.

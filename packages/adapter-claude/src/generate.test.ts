@@ -341,9 +341,10 @@ describe("claudeAdapter capability data", () => {
   describe("a required input rewrite", () => {
     // Owner decision 2026-12-08: approximate, on the documented auto-mode review
     // of rewritten calls (.capture/claude-hook-surface), which the 2026-12-09
-    // paid live probe saw refuse even a Bash rewrite
-    // (.capture/claude-auto-mode-rewrite). Under the default floor a hook that
-    // requires it no longer builds for Claude until the target accepts the level.
+    // paid live probes saw refuse an MCP rewrite, and a Bash rewrite in one of
+    // two runs (.capture/claude-auto-mode-rewrite). Under
+    // the default floor a hook that requires it no longer builds for Claude
+    // until the target accepts the level.
     const rewrite = () => {
       const { ir, diagnostics } = buildPluginIR(
         definePlugin({
@@ -397,14 +398,27 @@ describe("claudeAdapter capability data", () => {
       expect(reported?.rationale).toContain("name Monitor too");
     });
 
-    it("tells the author an exempt-tool rewrite can be refused too, as the live probe saw", () => {
-      // The doc-derived rationale called Bash rewrites exempt from the denial;
-      // the paid run refused one. The diagnostic must not promise the exemption.
+    it("tells the author an exempt-tool rewrite can be refused, claiming no more about why than the live probes show", () => {
+      // The doc-derived rationale called Bash rewrites exempt from the denial.
+      // The first paid run refused one with CLAUDE_CODE_DISABLE_FEATURE_FLAGS
+      // set; the second, with it unset, ran it and refused an MCP rewrite.
+      // Claude Code's own classifier may have let that Bash rewrite through,
+      // the runs were not otherwise identical, and no fetch was confirmed. So
+      // the diagnostic must neither promise the exemption, nor credit it with
+      // the rewrite that ran, nor name flag fetching as the cause.
       const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
       const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
       expect(reported?.rationale).toContain("including documented-exempt tools");
-      expect(reported?.rationale).toContain("a Bash rewrite was refused in one paid run");
+      expect(reported?.rationale).toContain(
+        "a Bash rewrite was refused with CLAUDE_CODE_DISABLE_FEATURE_FLAGS set and ran with it unset, in the run that also refused an MCP tool rewrite",
+      );
+      expect(reported?.rationale).toContain(
+        "Whether the documented exemption or Claude Code's own classifier let that rewrite through is not established",
+      );
+      expect(reported?.rationale).toContain("no flag fetch was confirmed");
       expect(reported?.rationale).not.toContain("are exempt from that denial");
+      expect(reported?.rationale).not.toContain("ran with feature flags fetched");
+      expect(reported?.rationale).not.toContain("the exempt Bash rewrite");
     });
 
     it("builds once the target accepts approximate, and still says so", () => {
@@ -434,6 +448,28 @@ describe("claudeAdapter capability data", () => {
     const live = records.find((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
     expect(live?.what).toMatch(/^Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record/);
     expect(live?.what).toContain("exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit");
+  });
+
+  it("records what the second live auto-mode run shows about the exemption, and only that", () => {
+    // The first paid run left open whether flags off or project-only settings
+    // removed the exemption. The second, with CLAUDE_CODE_DISABLE_FEATURE_FLAGS
+    // unset, shows project-only settings did not stop the Bash rewrite from
+    // running. It does not show the exemption let it through (Claude Code's own
+    // classifier may have), nor that flag fetching made the difference: the
+    // runs were not otherwise identical and no fetch was confirmed.
+    const live = claudeAdapter()
+      .capabilities(TARGET)
+      .profilesUsed.flatMap((profile) => profile.source.validatedOn)
+      .filter((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
+    expect(live.map((record) => record.method)).toEqual(["live-probe", "live-probe"]);
+    expect(live[1]?.what).toContain("project-only settings did not stop the Bash rewrite from running");
+    expect(live[1]?.what).toContain(
+      "whether the documented exemption or Claude Code's own classifier let it through is not established",
+    );
+    expect(live[1]?.what).toContain("no flag fetch by the session was confirmed");
+    expect(live[1]?.what).toContain("Its rewrite of an MCP tool call was refused");
+    expect(live[1]?.what).not.toContain("removed the documented exemption");
+    expect(live[1]?.what).not.toContain("the exempt Bash rewrite");
   });
 
   it("reports HN203 outside validated ranges", () => {

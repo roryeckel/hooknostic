@@ -5,6 +5,7 @@
 //
 //   node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --dry-run
 //   HKN_AUTO_MODE_PAID=1 node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --paid
+//   HKN_AUTO_MODE_PAID=1 node --experimental-strip-types .capture/claude-auto-mode-rewrite/probe.mjs --paid --flags-on
 //
 // --dry-run: the loopback playback model in an isolated config dir, scripted
 //   to make the two calls, with bypassPermissions (auto mode is not available
@@ -14,7 +15,26 @@
 //   strict MCP config, auto mode, feature-flag fetching off (so the server
 //   reviews, with no fallback classifier). It stops before sending the prompt
 //   if the session is not in auto mode or shows a dialog it does not know.
-// Writes <out>/<version>/<mode>/ (HKN_PROBE_OUT, default ./captured).
+// --paid --flags-on: the same session with feature-flag fetching left on.
+//   It refuses to start, before running any claude binary, if the inherited
+//   environment sets a variable that turns fetching off (flag-fetch.mjs),
+//   including the CLAUDE_CODE_* ones the session's environment would drop
+//   anyway. Before the prompt it reads the "Auto mode server" row of /status
+//   and stops there, with no model request, unless the row reads Enabled.
+//   Enabled is necessary, not sufficient: it also reads Enabled with fetching
+//   off, and it does not rule out a later fall-back to Claude Code's own
+//   billed classifier requests (Sonnet 5 by default). So after the turn the
+//   probe reads the row again and lists the models /cost bills. It records
+//   whether fetching was enabled, and a shared flag-cache update only as
+//   indirect evidence of a fetch: it cannot confirm that the session fetched
+//   (featureFlagRecord). Those after-the-turn records and the refusal were
+//   added after the 2026-12-09 run and have not been exercised by a run.
+// HOOKNOSTIC_CLAUDE_BIN picks the build (a versioned file under
+// ~/.local/share/claude/versions runs as is).
+// Writes the run's own records, screens included, to its scratch directory
+// (promote.mjs reads them there), and a redacted copy to <out>/<version>/<mode>/
+// (HKN_PROBE_OUT, default ./captured), which a later run of the same mode
+// overwrites.
 import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,12 +43,37 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { claudeBinary, claudeVersion, cleanEnv, prepareRun, probeEnv, redact, scratchRoot, startModelPlayback, writeJson } from "../claude-hook-surface/common.mjs";
-import { createScreen, select, SETTLE_MS, sleep, spawnTui, until, walk } from "./pty.mjs";
+import { claudeProcessCount, costModels, FLAG_FETCH_OFF, featureFlagRecord, flagFetchOffVariables, statusRow } from "./flag-fetch.mjs";
 
 const HERE = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const paid = process.argv.includes("--paid");
+const flagsOn = process.argv.includes("--flags-on");
 if (!paid && !process.argv.includes("--dry-run")) throw new Error("pass --dry-run or --paid");
 if (paid && process.env["HKN_AUTO_MODE_PAID"] !== "1") throw new Error("--paid spends model credits: set HKN_AUTO_MODE_PAID=1");
+if (flagsOn && !paid) throw new Error("--flags-on goes with --paid");
+const MODE = paid ? (flagsOn ? "paid-flags-on" : "paid") : "dry-run";
+
+// --flags-on needs feature-flag fetching, so a variable that turns it off is
+// refused here, before any claude binary runs (claudeBinary() below already
+// runs one, for --version). The check reads the inherited environment, before
+// cleanEnv() strips anything: cleanEnv() would silently drop
+// CLAUDE_CODE_DISABLE_FEATURE_FLAGS and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,
+// so a caller who set them would get a run that differs from what they asked for.
+if (flagsOn) {
+  const conflicting = flagFetchOffVariables(process.env);
+  if (conflicting.length > 0) {
+    throw new Error(
+      `--flags-on needs feature-flag fetching, but the environment sets ${conflicting.join(", ")}, which turns it off: unset ${conflicting.length === 1 ? "it" : "them"} and run again`,
+    );
+  }
+}
+// Loaded only past the refusal: node-pty is a native module that not every
+// platform builds, and a refused run needs none of it.
+const { createScreen, select, SETTLE_MS, sleep, spawnTui, until, walk } = await import("./pty.mjs");
+
+// The user's own sign-in and config dir; no enclosing session's variables, no
+// ANTHROPIC_* (so no base URL or key override: a direct connection).
+const paidEnv = !paid ? undefined : flagsOn ? cleanEnv() : { ...cleanEnv(), CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1" };
 
 const binary = claudeBinary();
 const version = claudeVersion(binary);
@@ -50,7 +95,7 @@ const rows = (path) =>
 const sha = (path) => (existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null);
 
 // --- the scratch project -----------------------------------------------------
-const root = mkdtempSync(join(scratchRoot(), `auto-mode-rewrite-${paid ? "paid" : "dry"}-`));
+const root = mkdtempSync(join(scratchRoot(), `auto-mode-rewrite-${paid ? MODE : "dry"}-`));
 const project = join(root, "project");
 const tee = join(root, "captured");
 for (const path of [project, tee, join(project, ".claude")]) mkdirSync(path, { recursive: true });
@@ -72,9 +117,7 @@ let env;
 let server;
 let configFiles = [];
 if (paid) {
-  // The user's own sign-in and config dir; no enclosing session's variables,
-  // no ANTHROPIC_* (so no base URL or key override: a direct connection).
-  env = { ...cleanEnv(), CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1" };
+  env = paidEnv;
   configFiles = [join(homedir(), ".claude.json"), join(homedir(), ".claude/settings.json")];
 } else {
   const isolated = prepareRun(root, "config", {});
@@ -101,6 +144,10 @@ const argv = [
 ];
 
 // --- the drive ------------------------------------------------------------------
+// Other Claude Code processes can rewrite ~/.claude.json's flag cache too, so
+// they are counted before the session starts and after it exits.
+const othersAtStart = paid ? claudeProcessCount() : 0;
+const startedAt = Date.now();
 const screen = createScreen();
 const term = spawnTui(binary, argv, { cwd: project, env });
 let exited = false;
@@ -110,8 +157,24 @@ term.onExit(() => {
 term.onData((data) => void screen.write(data));
 const snapshots = {};
 let promptSent = false;
+let autoModeServerBeforePrompt;
+let autoModeServerAfterTurn;
+let statusLabels;
 let exitedOnItsOwn = false;
 let error;
+// /status sends no model request. Only the one row is kept, and the labels for
+// diagnosing a missing row; the rest of that screen shows account details.
+const readAutoModeServer = async () => {
+  term.write("/status");
+  await sleep(SETTLE_MS * 2);
+  term.write("\r");
+  await sleep(4_000);
+  const shown = screen.read();
+  statusLabels = shown.split("\n").flatMap((line) => /^([A-Z][\w ()/-]{1,40}):/.exec(line.trim())?.[1] ?? []);
+  term.write("\u001b");
+  await sleep(1_500);
+  return statusRow(shown, "Auto mode server");
+};
 try {
   if (paid) {
     // Only the folder-trust question is answered, by choosing its Yes option
@@ -136,6 +199,17 @@ try {
   }
   await sleep(2_000);
   snapshots.ready = screen.read();
+  if (flagsOn) {
+    // The server-review guard. Necessary, not sufficient: see the header.
+    autoModeServerBeforePrompt = await readAutoModeServer();
+    if (autoModeServerBeforePrompt !== "Enabled") {
+      term.write("/exit");
+      await sleep(SETTLE_MS * 2);
+      term.write("\r");
+      await until(() => exited, 30_000);
+      throw new Error(`/status Auto mode server reads ${JSON.stringify(autoModeServerBeforePrompt)}, not Enabled: stopped before the prompt`);
+    }
+  }
   term.write(PROMPT);
   await sleep(SETTLE_MS * 2);
   term.write("\r");
@@ -151,6 +225,9 @@ try {
   // The cost view stays open until Esc closes it.
   term.write("\u001b");
   await sleep(1_500);
+  // Disabled here would mean the session fell back to its own classifier
+  // requests during the turn.
+  if (flagsOn) autoModeServerAfterTurn = await readAutoModeServer();
   term.write("/exit");
   await sleep(SETTLE_MS * 2);
   term.write("\r");
@@ -165,9 +242,12 @@ try {
     } catch {
       // already gone
     }
+    await until(() => exited, 5_000);
   }
   await server?.close();
 }
+const endedAt = Date.now();
+const othersAtEnd = paid ? claudeProcessCount() : 0;
 snapshots.final = screen.read();
 screen.dispose();
 
@@ -207,8 +287,10 @@ const DENIAL = "a hook changed this call's input after auto mode reviewed it";
 
 const after = Object.fromEntries(configFiles.map((path) => [path, sha(path)]));
 let configChanges = null;
+let featureFlags = null;
 if (paid) {
   const afterJson = JSON.parse(readFileSync(configFiles[0], "utf8"));
+  featureFlags = featureFlagRecord({ env, before: beforeJson, after: afterJson, startedAt, endedAt, othersAtStart, othersAtEnd });
   const keys = new Set([...Object.keys(beforeJson), ...Object.keys(afterJson)]);
   configChanges = {
     settingsJsonUnchanged: before[configFiles[1]] === after[configFiles[1]],
@@ -219,11 +301,26 @@ if (paid) {
   };
 }
 
+const REMOVED = "ANTHROPIC_*, CLAUDE_* (except CLAUDE_CODE_GIT_BASH_PATH), CLAUDECODE, AI_AGENT, TRACEPARENT";
+const billedModels = costModels(snapshots.cost ?? "");
 const observation = {
-  mode: paid ? "paid" : "dry-run",
+  mode: MODE,
+  version,
+  binary,
   command: [binary.replace(/.*[\\/]/, ""), ...argv.map((arg) => (arg === mcpConfig ? "<scratch>/mcp.json" : arg))].join(" "),
-  env: paid ? { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1", removed: "ANTHROPIC_*, CLAUDE_* (except CLAUDE_CODE_GIT_BASH_PATH), CLAUDECODE, AI_AGENT, TRACEPARENT" } : "loopback",
+  env: !paid
+    ? "loopback"
+    : flagsOn
+      ? { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "unset", checkedUnset: FLAG_FETCH_OFF, removed: REMOVED }
+      : { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1", removed: REMOVED },
+  // Fetching enabled (the environment), and only indirect evidence of a fetch (see flag-fetch.mjs).
+  featureFlags,
   prompt: PROMPT,
+  ...(flagsOn ? { autoModeServerBeforePrompt, autoModeServerAfterTurn, statusLabels } : {}),
+  // A model besides the session's would be classifier requests billed on the
+  // fallback path, if /cost counts them (not established).
+  billedModels,
+  otherBilledModels: billedModels.filter((model) => model !== argv[1]),
   promptSent,
   exitedOnItsOwn,
   ...(error ? { error } : {}),
@@ -242,9 +339,13 @@ const observation = {
   configChanges,
 };
 // Kept locally first, unredacted, so a redaction refusal cannot lose a run.
+// The run's own directory holds everything promote.mjs reads, screens
+// included, so a promotion cannot pair this run's transcript with another
+// run's screens.
 writeFileSync(join(root, "summary.raw.json"), JSON.stringify(observation, null, 2), "utf8");
 if (transcriptPath && existsSync(transcriptPath)) cpSync(transcriptPath, join(root, "transcript.jsonl"));
-const dest = join(process.env["HKN_PROBE_OUT"] ?? join(HERE, "captured"), version, paid ? "paid" : "dry-run");
+for (const [name, text] of Object.entries(snapshots)) writeFileSync(join(root, `screen-${name}.txt`), text, "utf8");
+const dest = join(process.env["HKN_PROBE_OUT"] ?? join(HERE, "captured"), version, MODE);
 mkdirSync(dest, { recursive: true });
 try {
   writeJson(join(dest, "summary.json"), { harness: "claude", version, platform: process.platform, observation });
@@ -265,7 +366,7 @@ try {
 }
 console.log(
   JSON.stringify(
-    { promptSent, error, pre: pre.map((p) => `${p.tool}:${p.rewrote ? "rewrote" : "-"}`), post: post.map((p) => p.tool), denied: observation.permissionDenied.length, mcpRan: observation.mcpServerRan, denialTextSeen: observation.denialTextSeen, totals, configChanges },
+    { promptSent, autoModeServerBeforePrompt, autoModeServerAfterTurn, featureFlags, otherBilledModels: observation.otherBilledModels, error, pre: pre.map((p) => `${p.tool}:${p.rewrote ? "rewrote" : "-"}`), post: post.map((p) => p.tool), denied: observation.permissionDenied.length, mcpRan: observation.mcpServerRan, denialTextSeen: observation.denialTextSeen, totals, configChanges },
     null,
     1,
   ),
