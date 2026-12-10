@@ -4,8 +4,9 @@
 //
 //   HOOKNOSTIC_CLAUDE_BIN=<claude> node --experimental-strip-types .capture/claude-hook-outputs/precompact.mjs [--scratch <dir>] [variant...]
 //
-// Every child runs with HOME, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP and TMP
-// inside the scratch folder, asserted before Claude Code starts.
+// Every child (binary discovery, --version, git init, the CLI build, Claude
+// Code and its hooks) runs with HOME, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP
+// and TMP inside the scratch folder, asserted before Claude Code starts.
 //
 // Per variant, one project and five headless -p runs: a prompt, three more
 // with --resume, then `/compact` (or `/compact <instructions>`) with --resume,
@@ -41,7 +42,6 @@ import {
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
 
-const binary = claudeBinary();
 const PROMPTS = 4;
 
 const { applyClaude } = await import("../../packages/adapter-claude/src/apply.ts");
@@ -85,12 +85,14 @@ const VARIANTS = {
 const { cases: variants, scratch } = runnerArgs(Object.keys(VARIANTS));
 
 // One home for this invocation, inside the scratch folder. Every child of this
-// runner (--version, the CLI build, Claude Code and its hooks) gets it, so
-// none writes the real home, its application data or its temp folder.
+// runner gets it: binary discovery, --version, each project's git init, the
+// CLI build, and Claude Code with its hooks. So none reads or writes the real
+// home, its application data or its temp folder.
 const HOME_ENV = isolatedHome(mkdtempSync(join(scratchRoot(scratch), "home-")));
 for (const folder of new Set(Object.values(HOME_ENV))) mkdirSync(folder, { recursive: true });
 const childEnv = withValues(cleanEnv(), { ...HOME_ENV, DISABLE_AUTOUPDATER: "1" });
 assertInsideScratch(childEnv, scratch, Object.keys(HOME_ENV));
+const binary = claudeBinary(childEnv);
 const version = claudeVersion(binary, childEnv);
 
 /** The portable hook the generated cases build: one context addition, marked. */
@@ -179,7 +181,7 @@ for (const variant of variants) {
   // A generated case's PreCompact hook is the built entry, not the tee; the tee
   // still records PostCompact.
   const hooks = spec.generated === undefined ? { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] } : { PostCompact: [{ label: "PostCompact" }] };
-  const r = prepareRun(scratchRoot(scratch), `precompact-${variant}`, hooks, { PreCompact: answer });
+  const r = prepareRun(scratchRoot(scratch), `precompact-${variant}`, hooks, { PreCompact: answer }, {}, { env: childEnv });
   const generated = spec.generated === undefined ? undefined : buildGenerated(r, `HKN-PRECOMPACT-${nonce}`, spec.generated === "exit1");
   const argv = generated === undefined ? [] : ["--plugin-dir", generated.pluginDir];
   // 2.1.238 refuses to compact a session this short ("Not enough messages to

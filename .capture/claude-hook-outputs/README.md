@@ -56,11 +56,28 @@ settings spread over whatever spelling was inherited, `session-end.mjs`'s
 cold-start runs given the whole inherited environment, and the scratch folder
 from `HKN_PROBE_SCRATCH` alone. They were not re-run after the change.
 
-From 2026-12-10 `precompact.mjs` also gives every child (`--version`, the
-CLI build, Claude Code and its hooks) a home inside the scratch folder:
-`HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, asserted
-before Claude Code starts (`isolatedHome`, `assertInsideScratch`). The earlier
-`precompact` observations ran with the real ones; section 2a's ran isolated.
+From 2026-12-10 `precompact.mjs` also gives a home inside the scratch folder
+(`HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, asserted
+before Claude Code starts: `isolatedHome`, `assertInsideScratch`) to every
+child it starts: binary discovery, `--version`, each project's `git init`, the
+CLI build, and Claude Code with its hooks. The earlier `precompact`
+observations ran with the real ones. Section 2a's ran isolated, except that
+its `git init` (and discovery, which a pinned `HOOKNOSTIC_CLAUDE_BIN` skips)
+still ran in the inherited environment: `run.mjs` passed those children the
+runner's environment only afterwards, without a re-run.
+
+`git init` now names its initial branch, `master`, so it reads no global git
+config and needs none. The projects Claude Code saw are unchanged by that:
+every run so far was on a host whose global and system `init.defaultBranch`
+were both `master`.
+
+The other three runners (`tool-output`, `precompact-pty`, `session-end`)
+isolate no home. From 2026-12-10 their children before Claude Code
+(discovery, `--version`, `git init`, and `session-end`'s CLI build) get the
+runner's environment explicitly, the inherited one without credentials and
+session variables (`cleanEnv`). Before that, discovery, `git init` and the CLI
+build inherited it whole, and `--version` too. Claude Code itself already ran
+in `probeEnv` in all four runners.
 `promote.mjs` merges into the committed `observations-<version>.json`,
 replacing only the entries it has fresh output for.
 
@@ -253,9 +270,11 @@ the switch, or as a failure that blocks the compaction?
 CLI (`hooknostic build`, package delivery, `runtime: { onHookError: "block" }`,
 the SDK linked from this workspace) and loads it with `--plugin-dir`, then
 compacts as above; the tee records PostCompact only. The runner refuses an
-entry without `onFailure: "block"`. Every child ran with `HOME`, `USERPROFILE`,
-`APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` inside the scratch folder (asserted
-before Claude Code started), `CLAUDE_CONFIG_DIR` per run, and no credentials.
+entry without `onFailure: "block"`. `--version`, the CLI build, and Claude
+Code with its hooks ran with `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
+`TEMP` and `TMP` inside the scratch folder (asserted before Claude Code
+started), `CLAUDE_CONFIG_DIR` per run, and no credentials. Each project's `git
+init` still ran in the inherited environment then (the note above).
 
 - `generated-block-context`: the portable hook returns
   `addContext("HKN-PRECOMPACT-<nonce>")` from `context.compact.before`.

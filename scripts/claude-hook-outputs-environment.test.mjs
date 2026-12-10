@@ -1,6 +1,7 @@
 // The environment the .capture/claude-hook-outputs probes hand Claude Code
 // (.capture/README.md, "Removing variables from a harness's environment"): on
 // Windows a child reads a name in any case, so every spelling has to go.
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -14,6 +15,7 @@ import {
   runnerArgs,
   withValues,
 } from "../.capture/claude-hook-outputs/environment.mjs";
+import { claudeBinary, claudeVersion, prepareRun } from "../.capture/claude-hook-outputs/run.mjs";
 
 const inherited = {
   Path: "C:\\bin",
@@ -109,6 +111,69 @@ describe("claude-hook-outputs home isolation", () => {
       "HOME must be set once, found 2",
     );
     expect(() => assertInsideScratch({ ...home, HOME: scratch }, scratch, HOME_NAMES)).toThrow("HOME points outside");
+  });
+});
+
+describe("claude-hook-outputs children before Claude Code", () => {
+  // Review finding: prepareRun ran `git init`, and binary discovery ran
+  // `where claude`, in the inherited environment, so a runner that isolated
+  // its home still let them read the real one.
+  const recorder = (stdout = "") => {
+    const calls = [];
+    const exec = (file, args, options) => {
+      calls.push({ file, args, options });
+      return stdout;
+    };
+    return { calls, exec };
+  };
+  const scratch = () => mkdtempSync(join(tmpdir(), "hkn-run-children-"));
+
+  it("gives the project's git init the environment the runner built, and a fixed initial branch", () => {
+    const root = scratch();
+    try {
+      const env = withValues(cleanEnv({ PATH: "/bin" }), isolatedHome(join(root, "home-1")));
+      const { calls, exec } = recorder();
+      const run = prepareRun(root, "case", {}, {}, {}, { env, exec });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].file).toBe("git");
+      // No global config is needed, and none decides the branch Claude Code sees.
+      expect(calls[0].args).toEqual(["init", "-q", "--initial-branch=master"]);
+      expect(calls[0].options.cwd).toBe(run.project);
+      expect(calls[0].options.env).toBe(env);
+      expect(() => assertInsideScratch(calls[0].options.env, root, HOME_NAMES)).not.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to start git init without an environment chosen for it", () => {
+    const root = scratch();
+    try {
+      expect(() => prepareRun(root, "case", {}, {}, {}, { exec: recorder().exec })).toThrow("prepareRun needs an env");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("discovers the binary in the environment it is given, and reads the override from it", () => {
+    const env = { PATH: "C:\\bin", HOME: "x" };
+    const { calls, exec } = recorder("C:\\bin\\claude.exe\r\n");
+    expect(claudeBinary(env, { exec, platform: "win32" })).toBe("C:\\bin\\claude.exe");
+    expect(calls).toEqual([{ file: "where", args: ["claude"], options: { encoding: "utf8", env } }]);
+    const none = recorder();
+    expect(claudeBinary({ ...env, HOOKNOSTIC_CLAUDE_BIN: "C:\\pinned\\claude.exe" }, { exec: none.exec })).toBe(
+      "C:\\pinned\\claude.exe",
+    );
+    expect(none.calls).toEqual([]);
+    expect(() => claudeBinary(undefined, { exec })).toThrow("claudeBinary needs an env");
+  });
+
+  it("runs --version in the environment it is given, and only that one", () => {
+    const env = { PATH: "C:\\bin" };
+    const { calls, exec } = recorder("2.1.337 (Claude Code)\n");
+    expect(claudeVersion("C:\\bin\\claude.exe", env, { exec, platform: "win32" })).toBe("2.1.337");
+    expect(calls[0].options.env).toBe(env);
+    expect(() => claudeVersion("C:\\bin\\claude.exe", undefined, { exec })).toThrow("claudeVersion needs an env");
   });
 });
 

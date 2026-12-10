@@ -15,14 +15,18 @@ import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-import { claudeBinary, claudeVersion, outDir, prepareRun, probeEnv, readLabel, redact, REPO, runnerArgs, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
+import { claudeBinary, claudeVersion, cleanEnv, outDir, prepareRun, probeEnv, readLabel, redact, REPO, runnerArgs, scratchRoot, startModelPlayback, writeJson } from "./common.mjs";
 
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 const pty = requireCli("node-pty");
 const { Terminal } = requireCli("@xterm/headless");
 
-const binary = claudeBinary();
-const version = claudeVersion(binary);
+// The children before Claude Code (discovery, --version, git init) run in the
+// inherited environment minus credentials and session variables, not an
+// isolated home: this runner does not isolate one (README.md).
+const childEnv = cleanEnv();
+const binary = claudeBinary(childEnv);
+const version = claudeVersion(binary, childEnv);
 const SETTLE_MS = 600;
 
 const { applyClaude } = await import("../../packages/adapter-claude/src/apply.ts");
@@ -125,7 +129,7 @@ for (const variant of variants) {
   const spec = VARIANTS[variant];
   const nonce = randomBytes(4).toString("hex");
   const answer = await spec.answer(nonce);
-  const r = prepareRun(scratchRoot(scratch), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer });
+  const r = prepareRun(scratchRoot(scratch), `precompact-pty-${variant}`, { PreCompact: [{ label: "PreCompact" }], PostCompact: [{ label: "PostCompact" }] }, { PreCompact: answer }, {}, { env: childEnv });
   const server = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const screen = createScreen();
   const argv = ["--model", "hooknostic-playback"];

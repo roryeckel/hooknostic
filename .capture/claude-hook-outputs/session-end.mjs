@@ -24,8 +24,12 @@ import { createScreen, SETTLE_MS, sleep, spawnTui, until, walk } from "./pty.mjs
 
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
 
-const binary = claudeBinary();
-const version = claudeVersion(binary);
+// The children before Claude Code (discovery, --version, git init, the CLI
+// build) run in the inherited environment minus credentials and session
+// variables, not an isolated home: this runner does not isolate one (README.md).
+const childEnv = cleanEnv();
+const binary = claudeBinary(childEnv);
+const version = claudeVersion(binary, childEnv);
 const HOOK_BUDGET_MS = 15_000;
 
 const VARIANTS = {
@@ -93,7 +97,7 @@ function writeSource(dir, target) {
   // A package is built; a project is synced, which builds and wires
   // .claude/settings.json (and refuses files an earlier build left unowned).
   const command = target.delivery === "project" ? "sync" : "build";
-  execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), command, "--config", join(dir, "hooknostic.config.mjs")], { cwd: dir, stdio: "pipe" });
+  execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), command, "--config", join(dir, "hooknostic.config.mjs")], { cwd: dir, env: childEnv, stdio: "pipe" });
 }
 
 const markers = (path) =>
@@ -176,7 +180,7 @@ for (const variant of variants) {
   let generated;
   let baseline;
   for (let attempt = 0; attempt < (spec.repeat ?? 1); attempt += 1) {
-    const r = prepareRun(scratchRoot(scratch), `session-end-${variant}`, {});
+    const r = prepareRun(scratchRoot(scratch), `session-end-${variant}`, {}, {}, {}, { env: childEnv });
     let runtime;
     const argv = [];
     if (spec.delivery === "package") {
