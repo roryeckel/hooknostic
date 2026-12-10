@@ -2,9 +2,11 @@
 // Which account skills does a Codex `exec` list from a scratch CODEX_HOME, and
 // what keeps them out? No model spend: the loopback playback model answers.
 //
-//   node --experimental-strip-types .capture/harness-playback/codex-account-skills.mjs [codex binary]
+//   node --experimental-strip-types .capture/harness-playback/codex-account-skills.mjs [codex binary] [--scratch <dir>]
 //
-// The binary defaults to `codex` on PATH. Every run has a fresh project holding
+// The binary defaults to `codex` on PATH. --scratch names the folder the runs
+// go in, as a new folder of their own with one per case inside it; without it
+// that folder is made in the temporary folder (.capture/README.md). Every run has a fresh project holding
 // one project skill and a scratch CODEX_HOME, and starts from this shell's own
 // environment minus credentials; each variant changes only what its name says.
 // The account's own ~/.codex is never used: its config.toml can start MCP
@@ -24,15 +26,29 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { codexSkillDocuments, runProcess, startModelPlayback, withoutCredentials, writeCodexAccountSkillRules } = await import(
-  "../../packages/cli/test/harness-playback.ts"
-);
+const {
+  codexSkillDocuments,
+  runProcess,
+  startModelPlayback,
+  withOwnSettings,
+  withoutCredentials,
+  writeCodexAccountSkillRules,
+} = await import("../../packages/cli/test/harness-playback.ts");
 
-const binary = process.argv[2] ?? "codex";
-const root = mkdtempSync(join(tmpdir(), "hooknostic-codex-account-skills-"));
+const args = process.argv.slice(2);
+const scratchAt = args.indexOf("--scratch");
+if (scratchAt !== -1 && (args[scratchAt + 1] === undefined || args[scratchAt + 1].startsWith("--"))) {
+  throw new Error("--scratch needs a folder");
+}
+// Resolved against this process's working folder (.capture/README.md).
+const scratch = scratchAt === -1 ? tmpdir() : resolve(args[scratchAt + 1]);
+if (scratchAt !== -1) args.splice(scratchAt, 2);
+mkdirSync(scratch, { recursive: true });
+const binary = args[0] ?? "codex";
+const root = mkdtempSync(join(scratch, "hooknostic-codex-account-skills-"));
 const scratchHome = join(root, "home");
 mkdirSync(scratchHome);
 const skill = (dir, name) => {
@@ -72,7 +88,8 @@ async function drive(name, { moved = {}, prepare = () => {}, check = () => "" } 
         cwd: project,
         input: "Reply with ready.",
         timeoutMs: 120_000,
-        env: { ...withoutCredentials(), CODEX_HOME: codexHome, ...moved },
+        // Each name set here replaces every inherited spelling of it.
+        env: withOwnSettings(withoutCredentials(), { CODEX_HOME: codexHome }, moved),
       },
     );
     const text = JSON.stringify(server.requests).replaceAll("\\\\", "/").toLowerCase();

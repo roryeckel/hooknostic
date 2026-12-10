@@ -386,7 +386,8 @@ Three driver facts, each found by a run that went wrong first:
   `COPILOT_MODEL` and all reported its model id and one tool set; every drive
   and probe now starts from `withoutCredentials()` in
   `packages/cli/test/harness-playback.ts`, which drops every inherited
-  `COPILOT_*` variable, case-insensitively, before setting its own. The
+  `COPILOT_*` variable, in every spelling a child reads (any case on Windows),
+  before setting its own. The
   exceptions are deliberate: `probe.mjs`, `interactive-skill-probe.mjs`,
   `interactive-compact-probe.mjs`, `transport-probe.mjs`,
   `project-transport-probe.mjs` and `interactive-approval-probe.mjs` without
@@ -401,6 +402,22 @@ Three driver facts, each found by a run that went wrong first:
   `response.output` of `response.completed`, which that stream leaves out. The
   probe has its own small Responses server that states each item in both
   places.
+
+**Changed after the 1.0.123 observations.** To follow the shared capture
+conventions (`.capture/README.md`), `surface-probe.mjs`,
+`surface-probe-pty.mjs` and `claude-settings-probe.mjs` changed after the runs
+recorded here, which were not repeated. They take `--scratch <dir>`, and each
+case's folder and the scratch `LOCALAPPDATA` go there; the recorded runs used
+the temporary folder, as a run without `--scratch` still does. An enclosing
+Claude Code session's variables are now removed with `deleteClaudeNames`,
+which on Windows also removes a mixed-case spelling such as
+`Claude_Code_Entrypoint`. The probe's `LOCALAPPDATA` and `TERM` now replace
+every inherited spelling of those names. The case rule of
+`withoutCredentials()` is the same one: any spelling on Windows, the exact name
+elsewhere. Earlier, the rule ignored case on every platform. On the Windows
+host that captured these runs, a child reads a name in any case, so the
+session environment differs only where the host held a second spelling of a
+name.
 
 ### Tool sets per model id (`discover`)
 

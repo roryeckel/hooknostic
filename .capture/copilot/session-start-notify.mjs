@@ -91,7 +91,7 @@ export function hookFile(variant, hookPath, nonce) {
 
 export function copilotEnv(baseUrl, home, extra = {}) {
   return {
-    // No inherited COPILOT_* (case-insensitive), key, token or other harness
+    // No inherited COPILOT_* (in every spelling a child reads), key, token or other harness
     // setting: the loopback variables below are the whole configuration.
     ...withoutCredentials(),
     COPILOT_HOME: home,

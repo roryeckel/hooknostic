@@ -5,6 +5,9 @@
 //   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs progress [exec|exec-crlf|exec-noprogress|shell]
 //   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs session-end
 //
+// --scratch <dir> names where the sessions run, each in its own new folder
+// (surface-probe.mjs).
+//
 // progress: sessionStart, preToolUse, subagentStop and agentStop hooks each
 // print a kept and a temporary {"type":"progress"} line, hold their final
 // answer back for a moment, then answer {}. The first prompt runs an explore
@@ -26,6 +29,7 @@ import {
   copilotEnv,
   NONCE,
   prepareProject,
+  PROBE_ARGS,
   PROGRESS_LABELS,
   progressLines,
   save,
@@ -101,7 +105,7 @@ export async function ptySession(paths, { script, prompt, modelId = "claude-sonn
     cols: COLS,
     rows: ROWS,
     cwd: paths.project,
-    env: { ...copilotEnv(playback.baseUrl, paths.home, { modelId }), TERM: "xterm-256color" },
+    env: copilotEnv(playback.baseUrl, paths.home, { modelId, extra: { TERM: "xterm-256color" } }),
   });
   child.onData((data) => {
     chunks.push(data);
@@ -249,7 +253,7 @@ async function sessionEnd() {
       cols: COLS,
       rows: ROWS,
       cwd: paths.project,
-      env: { ...copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5" }), TERM: "xterm-256color" },
+      env: copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5", extra: { TERM: "xterm-256color" } }),
     });
     child.onData((data) => void terminal.write(data));
     child.onExit(() => {
@@ -296,7 +300,7 @@ async function sessionEnd() {
 const MODES = { progress, "session-end": sessionEnd };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [mode, ...rest] = process.argv.slice(2);
+  const [mode, ...rest] = PROBE_ARGS;
   console.log(`${BUILD} (${BIN}) nonce ${NONCE}`);
   if (!(mode in MODES)) {
     console.error(`unknown mode ${mode}; known: ${Object.keys(MODES).join(", ")}`);

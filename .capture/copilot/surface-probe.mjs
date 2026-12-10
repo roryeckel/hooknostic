@@ -25,6 +25,11 @@
 //   trust                   repository and --plugin-dir hooks in an untrusted folder
 //   promote                 reviewed captures -> fixtures/copilot/1.0
 //
+// --scratch <dir> (any mode, and in surface-probe-pty.mjs and
+// claude-settings-probe.mjs) names where the sessions run: each case gets its
+// own new folder in it, and the scratch LOCALAPPDATA goes there too. Without
+// it they go in the temporary folder (.capture/README.md).
+//
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
 // sets COPILOT_AUTO_UPDATE=false and records `--version` under it.
 import { randomBytes } from "node:crypto";
@@ -36,22 +41,43 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, runProcess, startModelPlayback } = await import(
+const { describeTools, runProcess, startModelPlayback, withOwnSettings } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+// An enclosing Claude Code session's variables, in every spelling a child
+// reads (.capture/README.md); the Git Bash locator stays on Windows.
+deleteClaudeNames(process.env, ["AI_AGENT"]);
+
+/**
+ * `--scratch <dir>` taken out of `argv`, resolved against this process's
+ * working folder; the other arguments in order.
+ */
+export function takeScratch(argv) {
+  const at = argv.indexOf("--scratch");
+  if (at === -1) return { scratch: undefined, rest: argv };
+  if (argv[at + 1] === undefined || argv[at + 1].startsWith("--")) throw new Error("--scratch needs a folder");
+  return { scratch: resolve(argv[at + 1]), rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
+}
+
+const { scratch: SCRATCH, rest } = takeScratch(process.argv.slice(2));
+/** This process's arguments without `--scratch <dir>`, for every runner that imports this module. */
+export const PROBE_ARGS = rest;
+/** Where each case's own folder is made: `--scratch`, or the temporary folder. */
+const SCRATCH_ROOT = SCRATCH ?? tmpdir();
+mkdirSync(SCRATCH_ROOT, { recursive: true });
 
 export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");
 const TEE = join(HERE, "tee.mjs");
-const PROBE_LOCALAPPDATA = join(tmpdir(), "hkn-copilot-surface-localappdata");
+const PROBE_LOCALAPPDATA = join(SCRATCH_ROOT, "hkn-copilot-surface-localappdata");
 mkdirSync(PROBE_LOCALAPPDATA, { recursive: true });
 
 export function copilotVersion() {
@@ -67,26 +93,29 @@ export function copilotEnv(baseUrl, home, { modelId = "gpt-5.4", wire = "complet
   // An account's own BYOK configuration (a COPILOT_MODEL that replaces the wire
   // model and catalog id; COPILOT_PROVIDER_API_KEY_COMMAND, which Copilot runs
   // per request) must not reach a probe: withoutCredentials() drops every
-  // inherited COPILOT_* variable, case-insensitively.
-  return {
-    ...withoutCredentials(),
+  // inherited COPILOT_* variable, in every spelling a child reads. Each name
+  // set here replaces every inherited spelling of it (withOwnSettings).
+  return withOwnSettings(
+    withoutCredentials(),
     // The binary keeps search-index and experiment caches under
     // %LOCALAPPDATA%\copilot whatever COPILOT_HOME says; a probe must not write
     // the account's own copy.
-    ...(process.platform === "win32" ? { LOCALAPPDATA: PROBE_LOCALAPPDATA } : {}),
-    COPILOT_HOME: home,
-    COPILOT_AUTO_UPDATE: "false",
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: wire,
-    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: modelId,
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-    ...extra,
-  };
+    process.platform === "win32" ? { LOCALAPPDATA: PROBE_LOCALAPPDATA } : {},
+    {
+      COPILOT_HOME: home,
+      COPILOT_AUTO_UPDATE: "false",
+      COPILOT_ALLOW_ALL: "true",
+      COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_WIRE_API: wire,
+      COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+      COPILOT_PROVIDER_MODEL_ID: modelId,
+      COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+    },
+    extra,
+  );
 }
 
 /** A tee entry: appends stdin to <captured>/<label>.jsonl, prints `output`, exits `exitCode`. */
@@ -161,7 +190,8 @@ export function answering(root, specs) {
 
 /** A disposable git project with a hook file, a private COPILOT_HOME and a capture directory. */
 export function prepareProject(label, { hooks = {}, files = {} } = {}) {
-  const root = mkdtempSync(join(tmpdir(), `hkn-copilot-surface-${label}-`));
+  // Each case its own new folder, in --scratch when given.
+  const root = mkdtempSync(join(SCRATCH_ROOT, `hkn-copilot-surface-${label}-`));
   const project = join(root, "project");
   const home = join(root, "copilot-home");
   const captured = join(root, "captured");
@@ -1036,7 +1066,7 @@ const MODES = {
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [mode, ...rest] = process.argv.slice(2);
+  const [mode, ...rest] = PROBE_ARGS;
   console.log(`${BUILD} (${BIN}) nonce ${NONCE}`);
   if (!(mode in MODES)) {
     console.error(`unknown mode ${mode}; known: ${Object.keys(MODES).join(", ")}`);

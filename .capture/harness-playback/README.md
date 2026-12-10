@@ -483,6 +483,13 @@ The project skill was listed in all six runs. An earlier ad hoc run on both
 builds got the same result whether the rules' paths used native separators or
 forward slashes.
 
+The probe changed after these runs, which were not repeated, to follow the
+shared capture conventions (`.capture/README.md`). It takes `--scratch <dir>`,
+and its run folder goes there instead of the temporary folder. Its `CODEX_HOME`,
+`HOME` and `USERPROFILE` now replace every inherited spelling of those names
+(`withOwnSettings`). The strip it starts from changed too. It removes a name in
+any case on Windows, as before, and only the exact name elsewhere.
+
 OpenCode 1.18.18 on Windows ran with HOME, USERPROFILE, APPDATA and
 LOCALAPPDATA all moved to fresh directories and no XDG directory set. It
 wrote its data (`.local/share/opencode`: log, repos, snapshot), state
