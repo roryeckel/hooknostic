@@ -146,11 +146,17 @@ async function drive(id: string, spec: Drive) {
         "",
       ].join("\n"),
     );
+    // The tee records beside itself, where this probe reads; an inherited
+    // HKN_CAPTURE_DIR, in any spelling on Windows, would move them
+    // (.capture/README.md).
+    const env: NodeJS.ProcessEnv = { ...withoutCredentials(), CODEX_HOME: home };
+    for (const name of Object.keys(env))
+      if ((process.platform === "win32" ? name.toUpperCase() : name) === "HKN_CAPTURE_DIR") delete env[name];
     const result = await runProcess("codex", ["exec", "-", "--dangerously-bypass-hook-trust", "--color", "never"], {
       cwd: project,
       input: "Use the shell once to create the marker file, then stop.",
       timeoutMs: 120_000,
-      env: { ...withoutCredentials(), CODEX_HOME: home },
+      env,
     });
     const captured: Record<string, Record<string, unknown>[]> = {};
     for (const name of await readdir(join(captureDir, "captured"))) {

@@ -35,7 +35,8 @@ describe("drive capture-session helpers", () => {
 
   it("keeps OpenCode plugin-load diagnostics out of comparator input", () => {
     const captured = mkdtempSync(join(tmpdir(), "hooknostic-drive-capture-"));
-    tempDirs.push(captured);
+    // flattenCaptured writes its output beside the capture, as `<captured>-json`.
+    tempDirs.push(captured, `${captured}-json`);
     writeFileSync(join(captured, "plugin-load.jsonl"), '{"hook":"plugin-load"}\n', "utf8");
     writeFileSync(join(captured, "chat.message.jsonl"), '{"hook":"chat.message","input":{}}\n', "utf8");
 

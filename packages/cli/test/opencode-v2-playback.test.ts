@@ -82,6 +82,30 @@ const subagentResultTag = () => {
     ? { open: '<background-result kind="subagent"', close: "</background-result>" }
     : { open: "<subagent", close: "</subagent>" };
 };
+// The first builds captured probing a remote MCP server with `server/discover`
+// before `initialize` (2.4.0), and attempting a legacy SSE server that refuses
+// POST twice (2.5.0), likewise read from their validation records. 2.3.2 sent
+// `initialize` alone; 2.4.6 made one attempt.
+const remoteFixture = (file: string) =>
+  opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((record) => record.artifact === `fixtures/opencode/2.0/remote/${file}`);
+const discoverCapture = remoteFixture("observations-server-discover.json");
+const sseRetryCapture = remoteFixture("observations-sse-retry.json");
+/** The POSTs this build sends the legacy SSE endpoint, which answers each 405. */
+const legacySsePosts = (mode: "remote" | "remote-legacy") => {
+  expect(discoverCapture).toBeDefined();
+  expect(sseRetryCapture).toBeDefined();
+  // `protocol: "legacy"` skips discovery, and every captured build made one attempt.
+  if (mode === "remote-legacy") return [["POST", "initialize"]];
+  const attempt = semver.gte(version, discoverCapture!.version)
+    ? [
+        ["POST", "server/discover"],
+        ["POST", "initialize"],
+      ]
+    : [["POST", "initialize"]];
+  return semver.gte(version, sseRetryCapture!.version) ? [...attempt, ...attempt] : attempt;
+};
 
 async function toolModelDelta(baseUrl: string, messages: unknown[]) {
   const response = await fetch(baseUrl + "/chat/completions", {
@@ -1687,7 +1711,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     },
     70000,
   );
-  it.each(["remote", "remote-legacy"])(
+  it.each(["remote", "remote-legacy"] as const)(
     "%s records the missing legacy SSE fallback",
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
@@ -1699,13 +1723,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       expect(result.code, result.stdout + result.stderr).toBe(0);
       const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
       const requests = JSON.parse(await readFile(join(root, "remote.json"), "utf8"));
-      // One failed initialize POST and no fallback GET. From 2.4.0 an MCP
-      // server/discover POST precedes it (remote/observations-server-discover.json).
+      // The build's captured POSTs, each refused, and never the fallback GET
+      // that would open the event stream (legacySsePosts).
       const sse = requests.filter((row: { path: string }) => row.path.startsWith("/sse"));
-      expect(sse.map((row: { method: string; body: { method?: string } }) => [row.method, row.body.method])).toEqual([
-        ...sse.slice(0, -1).map(() => ["POST", "server/discover"]),
-        ["POST", "initialize"],
-      ]);
+      expect(sse.filter((row: { method: string }) => row.method === "GET")).toEqual([]);
+      expect(sse.map((row: { method: string; body: { method?: string } }) => [row.method, row.body.method])).toEqual(
+        legacySsePosts(mode),
+      );
       const records = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
         .trim()
         .split("\n")

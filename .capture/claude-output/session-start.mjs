@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { prepareScratch, withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { driveEnvironment, prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 // A drive started from inside a Claude Code session inherits that session's
 // CLAUDE*/CLAUDECODE variables, which make the probe a child session.
@@ -58,7 +58,7 @@ process.stdout.write(JSON.stringify(body));
 
 function claudeEnv(baseUrl, variant) {
   return {
-    ...withoutCredentials(),
+    ...driveEnvironment(),
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
