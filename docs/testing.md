@@ -220,6 +220,11 @@ Windows and Linux. CI's macOS job therefore does not exercise node-pty. On a
 Mac, `chmod +x` the helper the message names to run those tests, or a capture
 that needs a terminal.
 
+The Copilot capture runners' host (`scripts/pty-host.mjs`) does the same with
+`scripts/pty-helper.mjs`. A terminal that cannot start rejects the runner's
+`ready` with that report. The tests in `scripts/pty-host.test.mjs` that open
+a real terminal skip with the reason in the same way.
+
 ## Version pinning
 
 CI does not copy harness patch versions into workflow YAML.

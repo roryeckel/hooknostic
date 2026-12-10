@@ -46,7 +46,10 @@ skill probes) own none themselves. A host process of its own
 its folder, owns the terminal and talks to the runner over IPC. So node-pty's
 Windows teardown helper, which node-pty forks with no options, inherits
 those, not the runner's. The recorded runs created their terminals in the
-runner.
+runner. On macOS the host first checks node-pty's `spawn-helper`, which
+node-pty 1.1.0 ships without the execute bit. If it can't run, the host
+refuses the session and names the fix (`docs/testing.md`, "node-pty on
+macOS").
 
 The observations committed here came from the probes as they were before this
 isolation, and none was re-run. Those runs inherited the shell's environment,

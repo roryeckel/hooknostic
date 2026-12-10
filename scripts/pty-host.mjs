@@ -23,10 +23,19 @@
 // node-pty's spawn options and returns the part of its IPty the runners use:
 // onData, onExit, write, resize and kill. `options.cwd` and `options.env` are
 // required; they are the host's, and so the terminal's.
+//
+// A terminal that cannot start rejects `ready` with what it had to work with
+// (scripts/pty-helper.mjs): the file, the working folder, whether each exists,
+// and on macOS node-pty's spawn-helper and its mode. Never an environment
+// value. On macOS the helper is checked first: node-pty 1.1.0 ships it without
+// the execute bit, and then every spawn fails with only "posix_spawnp failed."
+// (docs/testing.md, "node-pty on macOS").
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
 import { setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
+
+import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
 
 const HOST = fileURLToPath(import.meta.url);
 /** How long a killed terminal may take to report its exit before the host leaves anyway. */
@@ -38,15 +47,22 @@ const KILL_GRACE_MS = 5000;
  *
  * @param {string} file
  * @param {string[]} args
- * @param {{ cwd: string, env: Record<string, string | undefined>, name?: string, cols?: number, rows?: number }} options
+ * @param {{ cwd: string, env: Record<string, string | undefined>, name?: string, cols?: number, rows?: number, hostExecArgv?: string[] }} options
+ *   `hostExecArgv`: Node flags for the host, none by default; a test uses it to
+ *   preload a node-pty whose spawn fails.
  */
 export function spawnHostedPty(file, args, options) {
-  const { cwd, env, ...terminal } = options ?? {};
+  const { cwd, env, hostExecArgv = [], ...terminal } = options ?? {};
   if (typeof cwd !== "string" || cwd === "") throw new Error("A hosted terminal needs a working folder (options.cwd).");
   if (env === undefined || env === null) throw new Error("A hosted terminal needs an environment (options.env).");
-  // execArgv empty: the host is plain JavaScript and inherits none of the
-  // runner's own Node flags.
-  const host = fork(HOST, ["--host"], { cwd, env, execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  // execArgv empty by default: the host is plain JavaScript and inherits none
+  // of the runner's own Node flags.
+  const host = fork(HOST, ["--host"], {
+    cwd,
+    env,
+    execArgv: hostExecArgv,
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
   const dataListeners = new Set();
   const exitListeners = new Set();
   let exit;
@@ -71,6 +87,7 @@ export function spawnHostedPty(file, args, options) {
   });
   host.on("message", (message) => {
     if (message?.type === "ready") resolveReady(message);
+    else if (message?.type === "error") rejectReady(new Error(`pty host: ${message.message}`));
     else if (message?.type === "data") for (const listener of dataListeners) listener(message.data);
     else if (message?.type === "exit") reportExit({ exitCode: message.exitCode, signal: message.signal });
   });
@@ -85,7 +102,10 @@ export function spawnHostedPty(file, args, options) {
     get hostPid() {
       return host.pid;
     },
-    /** Resolves with { pid, cwd } once the terminal's program has started. */
+    /**
+     * Resolves with { pid, cwd } once the terminal's program has started, and
+     * rejects with the host's report if it cannot start.
+     */
     ready,
     /** Resolves when the host process has ended. */
     hostExited,
@@ -152,12 +172,27 @@ function runHost() {
     switch (message?.type) {
       case "spawn": {
         if (terminal !== undefined) return;
-        // The terminal gets exactly the host's environment and folder.
-        terminal = pty.spawn(message.file, message.args ?? [], {
-          ...message.options,
-          cwd: process.cwd(),
-          env: process.env,
-        });
+        const refuse = (reason) => {
+          const report = `${reason}\n${spawnFailureDetails({ command: message.file, cwd: process.cwd() })}`;
+          if (process.connected) process.send({ type: "error", message: report }, () => leave(1));
+          else leave(1);
+        };
+        const problem = spawnHelperCheck();
+        if (problem !== undefined) {
+          refuse(problem);
+          return;
+        }
+        try {
+          // The terminal gets exactly the host's environment and folder.
+          terminal = pty.spawn(message.file, message.args ?? [], {
+            ...message.options,
+            cwd: process.cwd(),
+            env: process.env,
+          });
+        } catch (error) {
+          refuse(String(error));
+          return;
+        }
         terminal.onData((data) => {
           if (process.connected) process.send({ type: "data", data }, () => {});
         });
