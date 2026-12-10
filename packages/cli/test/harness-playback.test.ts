@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Terminal } from "@xterm/headless";
 import type { IPty, spawn as ptySpawn } from "node-pty";
 import semver from "semver";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { applyCodex, CODEX_MODEL_REQUEST_RANGE, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
@@ -25,7 +25,7 @@ import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { deleteNames, withoutClaudeSession, withoutNames } from "../../../scripts/environment-names.mjs";
+import { withoutClaudeSession, withoutNames } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error Repository lane metadata is plain JavaScript.
 import { isKnownLane } from "../../../scripts/harness-lanes.mjs";
 // @ts-expect-error Repository release tooling is plain JavaScript.
@@ -56,6 +56,7 @@ import {
   scriptedTool,
   startModelPlayback,
   traceEvents,
+  withoutOpenCodeHostConfig,
   writePiProviderExtension,
 } from "./harness-playback.js";
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
@@ -476,6 +477,37 @@ describe("OpenCode playback homes", () => {
         inside: true,
       });
     }
+  });
+});
+
+describe("OpenCode host configuration", () => {
+  // What an OpenChamber session passed to the lane, and names a drive keeps.
+  const host = {
+    PATH: "/usr/bin",
+    HKN_OPENCODE_BINARY: "/opt/opencode",
+    HOOKNOSTIC_PLAYBACK: "opencode-v1",
+    OPENCODE: "1",
+    OPENCODE_CONFIG: "/host/opencode.managed.json",
+    OPENCODE_CONFIG_CONTENT: "{}",
+    OPENCODE_SESSION_ID: "ses_host",
+    opencode_config_dir: "/host/config",
+  };
+
+  it("leaves a drive none of the host's OpenCode variables, in any spelling on Windows", () => {
+    expect(Object.keys(withoutOpenCodeHostConfig(host, "win32")).sort()).toEqual([
+      "HKN_OPENCODE_BINARY",
+      "HOOKNOSTIC_PLAYBACK",
+      "PATH",
+    ]);
+  });
+
+  it("keeps a differently spelled name where names are case-sensitive", () => {
+    expect(Object.keys(withoutOpenCodeHostConfig(host, "linux")).sort()).toEqual([
+      "HKN_OPENCODE_BINARY",
+      "HOOKNOSTIC_PLAYBACK",
+      "PATH",
+      "opencode_config_dir",
+    ]);
   });
 });
 
@@ -948,12 +980,13 @@ async function runOpenCodePlayback(
           cwd: build.artifactDir,
           timeoutMs: 90_000,
           env: {
-            ...withoutCredentials(),
+            ...withoutOpenCodeHostConfig(withoutCredentials()),
             ...playbackQuiet.opencodeV1Env,
             PWD: build.artifactDir,
             ...openCodePlaybackHomes(build.artifactDir),
             HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
             ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
+            // A drive's own host layer (OPENCODE_CONFIG_CONTENT), after the strip.
             ...options.extraEnv,
           },
         },
@@ -1274,13 +1307,14 @@ async function runOpenCodeServePlayback(
   // own `opencode serve`); anything left set links this child to that daemon
   // instead of starting fresh — and the daemon's credential is enforced on its
   // port, so a reachability-only probe can silently interrogate the wrong
-  // server. Strip the linkage, pin a known Basic credential for the drive's
+  // server. Strip the linkage with every other host OpenCode variable
+  // (withoutOpenCodeHostConfig), pin a known Basic credential for the drive's
   // own server (OPENCODE_SERVER_PASSWORD is otherwise inherited from whatever
   // host launched us), and verify identity via the session API below.
   const port = await freePort();
   const servePassword = "hooknostic-playback-serve";
   const serveEnv: Record<string, string | undefined> = {
-    ...withoutCredentials(),
+    ...withoutOpenCodeHostConfig(withoutCredentials()),
     ...playbackQuiet.opencodeV1Env,
     PWD: build.artifactDir,
     ...openCodePlaybackHomes(build.artifactDir),
@@ -1291,7 +1325,6 @@ async function runOpenCodeServePlayback(
     OPENCODE_SERVER_PASSWORD: servePassword,
     OPENCODE_SERVER_USERNAME: "hooknostic",
   };
-  deleteNames(serveEnv, ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"]);
   const authHeaders = {
     authorization: `Basic ${Buffer.from(`hooknostic:${servePassword}`).toString("base64")}`,
   };
@@ -1467,6 +1500,23 @@ function scenarioSkipReason(scenario: (typeof SCENARIOS)[number], entry: { skip:
   if (declared !== undefined) return declared;
   return entry.skip() ? "the scenario driver is unavailable in this environment" : undefined;
 }
+
+// The v1 lane runs as it would inside an OpenCode host. OpenChamber passes down
+// OPENCODE_CONFIG naming its own configuration, whose `skills` list OpenCode
+// 1.18.18 rejects ("Configuration is invalid ... skills: Expected object |
+// undefined"): every v1 drive that inherited it failed. Each now starts from
+// withoutOpenCodeHostConfig, and this host configuration fails any that does not.
+beforeAll(async () => {
+  if (selected !== "opencode" && selected !== "opencode-v1") return;
+  const host = await mkdtemp(join(tmpdir(), "hooknostic-opencode-host-"));
+  tempDirs.push(host);
+  const config = join(host, "opencode.managed.json");
+  await writeFile(config, JSON.stringify({ skills: [join(host, "skills")] }));
+  vi.stubEnv("OPENCODE_CONFIG", config);
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 afterAll(async () => {
   // Windows: a pty-killed harness releases its CWD asynchronously, so an
@@ -2846,10 +2896,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           // launcher derives PLUGIN_DATA from it, and a test must not leave a
           // directory in the contributor's real home.
           // The isolation every other OpenCode drive uses: real credentials
-          // stripped, and every XDG home inside the project. Without it the
-          // run links to whatever OpenCode launched the test.
+          // and the host's OpenCode variables stripped, and every XDG home
+          // inside the project. Without it the run links to whatever OpenCode
+          // launched the test.
           env: {
-            ...withoutCredentials(),
+            ...withoutOpenCodeHostConfig(withoutCredentials()),
             ...playbackQuiet.opencodeV1Env,
             PWD: projectDir,
             ...openCodePlaybackHomes(projectDir),

@@ -90,6 +90,9 @@ if (name === "opencode") {
     mkdirSync(join(process.env.XDG_DATA_HOME, "opencode"), { recursive: true });
     writeFileSync(join(process.env.XDG_DATA_HOME, "opencode", "opencode.db"), "");
   }
+  // What reached the harness: the OpenCode variables, and its data home.
+  const opencode = Object.keys(process.env).filter((key) => /^opencode/i.test(key));
+  writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify({ opencode, data: process.env.XDG_DATA_HOME }));
 } else if (name !== "git") {
   const tee = spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "Stop"], { input: "{}" });
   process.exit(tee.status ?? 1);
@@ -117,13 +120,12 @@ process.exit(result.code ?? 1);
   const spellings = process.platform === "win32" ? ["HKN_CAPTURE_DIR", "hkn_capture_dir"] : ["HKN_CAPTURE_DIR"];
   const cases = spellings.flatMap((spelling) => harnesses.map((harness) => [spelling, ...harness]));
 
-  it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
+  /** Drives `harness`, whose binary is the stand-in, with `inherited` added to the driver's environment. */
+  const driveStandIn = (harness, inherited) => {
     const root = tempDir("hooknostic-drift-records-");
     const bin = join(root, "bin");
     const scratch = join(root, "scratch");
-    const inherited = join(root, "inherited");
     mkdirSync(bin);
-    mkdirSync(inherited);
     const standIn = join(root, "stand-in.mjs");
     writeFileSync(standIn, STAND_IN);
     const drive = join(root, "drive.mjs");
@@ -146,12 +148,35 @@ process.exit(result.code ?? 1);
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
-      env: withCommandLookupIn(bin, { ...withoutCaptureDir(), [spelling]: inherited }),
+      env: withCommandLookupIn(bin, { ...withoutCaptureDir(), ...inherited }),
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
+    return { root, scratch };
+  };
+
+  it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
+    const inherited = tempDir("hooknostic-drift-inherited-");
+    const { scratch } = driveStandIn(harness, { [spelling]: inherited });
     // Where the driver reads them, not where the inherited value pointed.
     expect(readdirSync(join(scratch, ...folder))).toContain(record);
     expect(readdirSync(inherited)).toEqual([]);
+  });
+
+  it("give OpenCode none of the host's OpenCode variables, and homes in the scratch folder", () => {
+    // What an OpenCode host such as OpenChamber passes down. OPENCODE_CONFIG
+    // names its own configuration, which OpenCode v1 rejects. On Windows a
+    // child reads any spelling, so one goes in lower case there.
+    const host = {
+      OPENCODE: "1",
+      OPENCODE_CONFIG: join(tempDir("hooknostic-drift-host-"), "opencode.managed.json"),
+      OPENCODE_SESSION_ID: "ses_host",
+      ...(process.platform === "win32" ? { opencode_config_content: "{}" } : {}),
+    };
+    const { scratch } = driveStandIn("opencode", host);
+    expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual({
+      opencode: [],
+      data: join(scratch, ".opencode-home", "data"),
+    });
   });
 });
 

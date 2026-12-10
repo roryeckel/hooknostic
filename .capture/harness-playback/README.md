@@ -79,6 +79,18 @@ store. Each drive fails unless OpenCode kept its session store
 config home, every v1 drive's session went into the store of whoever ran the
 lane, with a session-snapshot repository for each scratch project.
 
+Every OpenCode drive, v1 and v2, and the drift driver's also starts without any
+inherited `OPENCODE*` variable, in any spelling on Windows (the v1 drives and
+the drift driver through `withoutOpenCodeHostConfig`, the v2 drives through
+their own strip; both use `scripts/environment-names.mjs`), then sets only its
+own: `playbackQuiet`'s switches, the serve drive's credential, and a drive's
+deliberate host layer.
+An OpenCode host exports such variables to everything it runs: an OpenChamber
+session's `OPENCODE_CONFIG` names a configuration whose `skills` list OpenCode
+1.18.18 rejects, which failed 13 v1 drives run from one. The v1 lane sets a
+configuration of that shape as `OPENCODE_CONFIG`, so a drive that inherits it
+fails in CI too.
+
 OpenCode's serve-backed scenarios start the main turn through the documented
 `POST /session/:id/prompt_async` endpoint and require its `204` acceptance
 response within a finite timeout. Because acceptance precedes completion, the

@@ -56,6 +56,7 @@ register(hookUrl);
 
 const {
   openCodePlaybackHomes,
+  withoutOpenCodeHostConfig,
   prepareOpenCodePluginDependency,
   startModelPlayback,
   runProcess,
@@ -416,7 +417,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...driveEnvironment(),
+        ...withoutOpenCodeHostConfig(driveEnvironment()),
         PWD: scratch,
         ...homes,
       },

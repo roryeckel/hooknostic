@@ -20,6 +20,9 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 // module under plain Node, where the contract suite's vitest import fails.
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { withoutNames } from "../../../scripts/environment-names.mjs";
+
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
 // ADR-0039 removed. Each native deadline is the hooks' budgets plus the process
@@ -825,6 +828,25 @@ export const playbackQuiet = {
   /** OpenCode v2's model catalog fetch, and the TUI's update check (opencode.ai). */
   opencodeV2Env: { OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1" },
 } as const;
+
+/**
+ * `env` without the variables a host passes down to configure OpenCode: every
+ * name that starts with OPENCODE, and on Windows every spelling of one, since a
+ * child there reads `opencode_config` as OPENCODE_CONFIG. An OpenCode host
+ * exports them to whatever runs inside it. OpenChamber sets OPENCODE_CONFIG to
+ * its own managed configuration, which OpenCode v1 rejects, along with
+ * OPENCODE=1, OPENCODE_SESSION_ID and paths to its own binaries
+ * (OPENCODE_PTY_BIN and others). A drive removes them all, then sets the
+ * OpenCode variables it means to (playbackQuiet, the serve drive's credential),
+ * so the harness runs on the drive's settings alone. Anchored: HKN_OPENCODE_BINARY
+ * and other names of the drive's own stay.
+ */
+export function withoutOpenCodeHostConfig(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  return withoutNames(env, [/^OPENCODE/], { platform });
+}
 
 /** A free TCP port the OS is not holding (bind-and-close race is acceptable here). */
 export async function freePort(): Promise<number> {
