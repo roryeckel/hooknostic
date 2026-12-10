@@ -1,10 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -818,6 +819,17 @@ export function openCodePlaybackConfigHome(projectDir: string): string {
  */
 export function playbackHomesRoot(projectDir: string): string {
   return join(dirname(projectDir), `${basename(projectDir)}.homes`);
+}
+
+/**
+ * A new project folder under the system temporary folder, registered in
+ * `registry` for removal together with its {@link playbackHomesRoot}, which
+ * any launch in it (a replay's included) makes beside it.
+ */
+export async function playbackProjectDir(prefix: string, registry: string[]): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  registry.push(dir, playbackHomesRoot(dir));
+  return dir;
 }
 
 /** OpenCode's homes' root: the shared {@link playbackHomesRoot}. */

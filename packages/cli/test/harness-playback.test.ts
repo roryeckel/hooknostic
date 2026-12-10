@@ -1,5 +1,5 @@
 import { execSync, spawn } from "node:child_process";
-import { readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
@@ -61,6 +61,7 @@ import {
   type PlaybackLaunch,
   playbackLaunch,
   playbackModelInfo,
+  playbackProjectDir,
   playbackQuiet,
   type PlaybackScenario,
   prepareOpenCodePluginDependency,
@@ -557,6 +558,20 @@ describe("playback scratch cleanup", () => {
     expect(left).toEqual([{ dir: "/held", error: busy }]);
     expect(tries).toBe(3);
   });
+
+  it("removes a command-fixture replay's project and the launch folder it makes beside it", async () => {
+    // The replay starts its hook runtime in a checked launch, whose folders go
+    // in <project>.homes; registered with the project alone, that stayed.
+    const claude = defaultAdapterRegistry()["claude"]!;
+    const registered: string[] = [];
+    const dir = await playbackProjectDir("hooknostic-playback-replay-", registered);
+    tempDirs.push(...registered);
+    const build = await buildPlaybackArtifact(claude, dir);
+    await replayCommandFixtures(build, adapterFixturesDir(claude));
+    expect(existsSync(playbackHomesRoot(dir)), "the replay made no launch folder").toBe(true);
+    expect(await removeScratchDirs(registered)).toEqual([]);
+    expect([dir, playbackHomesRoot(dir)].filter((path) => existsSync(path))).toEqual([]);
+  }, 120_000);
 });
 
 describe("OpenCode host configuration", () => {
@@ -3013,8 +3028,8 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   }, 180_000);
 
   it("replays every captured hook payload through the generated production artifact", async () => {
-    const dir = await mkdtemp(join(tmpdir(), `hooknostic-playback-${adapter!.id}-`));
-    tempDirs.push(dir);
+    // The replay's launch makes <dir>.homes beside the project; both are removed.
+    const dir = await playbackProjectDir(`hooknostic-playback-${adapter!.id}-`, tempDirs);
     const build = await buildPlaybackArtifact(adapter!, dir);
     const fixturesDir = adapterFixturesDir(adapter!);
     if (adapter!.shimExecution === "command") {
