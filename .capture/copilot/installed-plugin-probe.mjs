@@ -135,6 +135,11 @@ const server = createServer((request, response) => {
       ...(request.headers["git-protocol"] === undefined ? {} : { GIT_PROTOCOL: request.headers["git-protocol"] }),
     },
   });
+  // A CGI that cannot start answers the request with the reason, not an unhandled error.
+  cgi.on("error", (error) => {
+    if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain" });
+    response.end(`git http-backend did not start: ${error.message}\n`);
+  });
   request.pipe(cgi.stdin);
   const chunks = [];
   cgi.stdout.on("data", (chunk) => chunks.push(chunk));

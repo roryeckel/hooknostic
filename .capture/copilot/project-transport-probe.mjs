@@ -59,6 +59,11 @@ export async function startRunner(logPath, scratch, runner = RUNNER) {
       resolvePort(JSON.parse(line).port);
     });
     child.on("exit", (code) => reject(new Error(`transport runner exited early (${code})`)));
+    // A spawn that fails (a missing working folder, say) is reported, not left unhandled.
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`transport runner did not start: ${error.message}`));
+    });
   });
   return { child, port };
 }

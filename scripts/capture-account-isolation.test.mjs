@@ -194,6 +194,34 @@ child.kill();
       expect(started.home?.toLowerCase().startsWith(scratch.toLowerCase()), started.home).toBe(true);
     },
   );
+
+  it.each([".capture/copilot/transport-probe.mjs", ".capture/copilot/project-transport-probe.mjs"])(
+    "%s reports a server that cannot start, rather than an unhandled error",
+    (probe) => {
+      const folder = realpathSync.native(mkdtempSync(join(root, "transport-missing-")));
+      // A scratch folder that is not there yet: the spawn itself fails (ENOENT).
+      const scratch = join(folder, "missing");
+      const runner = join(folder, "stand-in-runner.cjs");
+      writeFileSync(runner, STAND_IN);
+      const start = join(folder, "start.mjs");
+      writeFileSync(start, START);
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--experimental-strip-types",
+          start,
+          pathToFileURL(join(ROOT, probe)).href,
+          join(folder, "requests.jsonl"),
+          scratch,
+          runner,
+        ],
+        { cwd: folder, encoding: "utf8", timeout: 120_000 },
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/transport runner did not start: spawn/);
+      expect(result.stderr).not.toMatch(/Unhandled 'error' event/);
+    },
+  );
 });
 
 /** The Copilot runners that drive a terminal. */
