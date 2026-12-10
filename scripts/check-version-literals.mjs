@@ -50,31 +50,42 @@ function meets(upper, lower) {
 export function matchesDeclaredRanges(range, declared) {
   if (declared.has(range)) return true;
   if (semver.validRange(range) === null) return false;
-  const authored = [...declared].flatMap((value) => new semver.Range(value).set);
-  const clauses = [...authored];
   // A capability threshold can partition one authored profile into <v and
   // >=v, and profiles can split a build line at v. Rejoin complementary
   // clauses with identical remaining bounds, and two-sided clauses whose
   // bounds meet; neither a gap nor an arbitrary new boundary becomes declared
-  // coverage.
-  for (let merged = true; merged;) {
-    merged = false;
-    for (let i = 0; i < clauses.length && !merged; i++) {
-      for (let j = 0; j < clauses.length && !merged; j++) {
-        if (i === j) continue;
-        const first = twoSided(clauses[i]);
-        const second = twoSided(clauses[j]);
-        if (first === null || second === null || !meets(first.upper, second.lower)) continue;
-        const joined = [first.lower, second.upper];
-        clauses.splice(Math.max(i, j), 1);
-        clauses.splice(Math.min(i, j), 1, joined);
-        merged = true;
-      }
-    }
-    for (let i = 0; i < clauses.length && !merged; i++) {
-      for (let j = i + 1; j < clauses.length && !merged; j++) {
-        const left = clauses[i].filter((a) => !clauses[j].some((b) => a.value === b.value));
-        const right = clauses[j].filter((b) => !clauses[i].some((a) => a.value === b.value));
+  // coverage. Every join is added beside the clauses it came from, never in
+  // their place, until no new one appears: each clause stays available to
+  // every join it can take part in, so the answer does not depend on the order
+  // the ranges were declared in. Every candidate is declared coverage, so
+  // keeping them all admits nothing undeclared.
+  const key = (clause) =>
+    clause
+      .map((c) => c.value)
+      .sort()
+      .join(" ");
+  const clauses = [];
+  const seen = new Set();
+  const add = (clause) => {
+    if (seen.has(key(clause))) return false;
+    seen.add(key(clause));
+    clauses.push(clause);
+    return true;
+  };
+  for (const value of declared) for (const clause of new semver.Range(value).set) add(clause);
+  for (let grew = true; grew;) {
+    grew = false;
+    const current = [...clauses];
+    for (const one of current) {
+      for (const other of current) {
+        if (one === other) continue;
+        const first = twoSided(one);
+        const second = twoSided(other);
+        if (first !== null && second !== null && meets(first.upper, second.lower)) {
+          grew = add([first.lower, second.upper]) || grew;
+        }
+        const left = one.filter((a) => !other.some((b) => a.value === b.value));
+        const right = other.filter((b) => !one.some((a) => a.value === b.value));
         if (left.length !== 1 || right.length !== 1) continue;
         const a = left[0],
           b = right[0];
@@ -88,16 +99,11 @@ export function matchesDeclaredRanges(range, declared) {
           ].some(([x, y]) => a.operator === x && b.operator === y)
         )
           continue;
-        const common = clauses[i].filter((c) => c.value !== a.value);
-        clauses.splice(j, 1);
-        clauses.splice(i, 1, common);
-        merged = true;
+        grew = add(one.filter((c) => c.value !== a.value)) || grew;
       }
     }
   }
-  // Authored clauses stay candidates, so a profile spelled out in full still
-  // matches after it has been joined to a neighbour.
-  const contained = [...authored, ...clauses]
+  const contained = clauses
     .map((clause) => clause.map((c) => c.value).join(" ") || "*")
     .filter((candidate) => semver.subset(candidate, range));
   return contained.length > 0 && semver.subset(range, contained.join(" || "));

@@ -79,6 +79,35 @@ describe("documented version ranges", () => {
       expect(matchesDeclaredRanges(">=1.2 <2", new Set([">=1.2 <1.5", ">1.5.0 <2"]))).toBe(false);
     });
 
+    it.each([[[">=1.2 <1.5", ">=1.5 <2", ">=1.5 <1.8"]], [[">=1.2 <1.5", ">=1.5 <1.8", ">=1.5 <2"]]])(
+      "finds the union whichever profile sharing a bound comes first: %j",
+      (ranges) => {
+        // Joining >=1.2 <1.5 to >=1.5 <1.8 first must leave it free to join >=1.5 <2.
+        expect(matchesDeclaredRanges(">=1.2 <2", new Set(ranges))).toBe(true);
+      },
+    );
+
+    /** Every order of `items`. */
+    const orders = (items) =>
+      items.length <= 1
+        ? [items]
+        : items.flatMap((item, index) =>
+            orders([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]),
+          );
+
+    it.each([
+      [">=1.2 <2", [">=1.2 <1.5", ">=1.5 <2", ">=1.5 <1.8"], true],
+      [">=1.2 <2", [">=1.2 <1.5", ">=1.5 <1.8", ">=1.8 <2", ">=1.5 <2"], true],
+      [">=1.2 <2", [">=1.2 <1.5", ">=1.6 <2", ">=1.5 <1.6", ">=1.5 <1.55"], true],
+      [">=1.2 <2", [">=1.2 <1.5", ">=1.6 <2", ">=1.5 <1.55"], false],
+      [">=1.2 <2", [">=1.2 <2 <1.3.4", ">=1.2 <2 >=1.3.4", ">=1.5 <3"], true],
+      [">=1.3 <2", [">=1.2 <1.5", ">=1.5 <2", ">=1.5 <1.8"], false],
+    ])("gives %s the same answer for every order of %j", (range, ranges, expected) => {
+      for (const order of orders(ranges)) {
+        expect(matchesDeclaredRanges(range, new Set(order)), JSON.stringify(order)).toBe(expected);
+      }
+    });
+
     it("joins only at the tight prerelease bound a partial version is written in", () => {
       // `<1.5.0-beta` leaves 1.5.0-beta.x out: a boundary no profile wrote as `<1.5`.
       expect(matchesDeclaredRanges(">=1.2 <2", new Set([">=1.2 <1.5.0-beta", ">=1.5 <2"]))).toBe(false);
