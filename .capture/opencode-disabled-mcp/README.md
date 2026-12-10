@@ -31,6 +31,16 @@ variables before adding its own layer. **No model is contacted**: the v2 path
 uses `serve` plus `/api/mcp`, the v1 path uses `debug config`, and neither
 starts a session or a TUI.
 
+### v1 needs a 1.x build
+
+On OpenCode 2.x, `debug config` without `--standalone` does not answer from
+the process it starts: it starts a detached `serve --service` and asks that.
+The service outlives the command, with the run's homes and session store
+open, until it is stopped by hand. `v1` therefore refuses any build whose
+`--version` is not 1.x, before it runs anything else
+(`scripts/opencode-disabled-mcp-family.test.mjs`). The `shape` path starts its
+own `serve` and stops that process tree itself.
+
 Two method notes that make a from-scratch run readable:
 
 - **A v2 server plugin's domain boots asynchronously.** The first `/api/mcp`

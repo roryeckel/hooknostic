@@ -17,7 +17,14 @@ const binary = process.env.HKN_OPENCODE_BINARY ?? "opencode";
 const artifactDir = process.env.HKN_CAPTURE_ARTIFACT_DIR ?? tmpdir();
 const root = await mkdtemp(join(await realpath(artifactDir), "hooknostic-disabled-mcp-"));
 await mkdir(root, { recursive: true });
-console.log(JSON.stringify({ root, what, layer, binary, version: await version() }));
+const harnessVersion = await version();
+console.log(JSON.stringify({ root, what, layer, binary, version: harnessVersion }));
+// `v1` reads `debug config`, which on OpenCode 2.x starts a detached
+// `serve --service` that outlives the probe and keeps its session store open
+// (README, "v1 needs a 1.x build"). Refused before anything but `--version` runs.
+if (what === "v1" && !/^(?:opencode\s+)?v?1\.\d/.test(harnessVersion)) {
+  throw new Error(`v1 runs \`debug config\` on OpenCode 1.x only; ${binary} reports ${harnessVersion}`);
+}
 
 /** In homes of its own, as each run's are: `--version` alone makes OpenCode's folders in the homes it is given. */
 async function version() {
