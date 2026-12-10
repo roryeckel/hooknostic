@@ -5,7 +5,12 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import { applyEdits, modify, type Node as JsonNode, type ParseError, parseTree } from "jsonc-parser/lib/esm/main.js";
 
-import type { AgentPluginComponentId, AgentPluginDegradation, AgentPluginDeviation } from "@hooknostic/agent-plugin";
+import type {
+  AgentPluginComponentId,
+  AgentPluginDegradation,
+  AgentPluginDeviation,
+  AgentPluginLauncherServer,
+} from "@hooknostic/agent-plugin";
 
 import { recordsFileModes } from "./file-modes.js";
 import { editProjectToml, readProjectToml } from "./project-toml.js";
@@ -94,7 +99,19 @@ export interface ProjectIntegration {
   relinquishFiles?: string[];
   /** Preserve every previously owned whole file below these directories while removing ownership. */
   relinquishPrefixes?: string[];
+  /**
+   * Every server the integration's generated self-resolving launcher starts,
+   * exactly as `projectMcpLauncher` wrote them into its document. Core reads
+   * declared env from here, never from the files.
+   */
+  launcherServers?: AgentPluginLauncherServer[];
 }
+/**
+ * What `HarnessAdapter.projectIntegration` returns: hook wiring only. It never
+ * sees an MCP server, so it may not carry `launcherServers`, which core reads
+ * from `projectComponents` alone.
+ */
+export type HookProjectIntegration = Omit<ProjectIntegration, "launcherServers"> & { launcherServers?: never };
 interface Owned {
   format?: "jsonc" | "toml";
   path: string;
