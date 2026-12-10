@@ -53,6 +53,66 @@ export function probeEnvironment(env, extra, { platform = process.platform } = {
 }
 
 /**
+ * `value` as a TOML basic string, valid for any path: a backslash, a double
+ * quote and every control character are escaped. A literal string cannot hold
+ * an apostrophe at all, so `O'Brien` needs this form.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function tomlString(value) {
+  const escaped = String(value).replace(/[\\"\u0000-\u001f\u007f]/g, (char) => {
+    if (char === "\\") return "\\\\";
+    if (char === '"') return '\\"';
+    return `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+  });
+  return `"${escaped}"`;
+}
+
+/**
+ * The config.toml both runners write into their CODEX_HOME: the loopback
+ * playback provider at `baseUrl`, trust for `project`, and the unelevated
+ * Windows sandbox. `settings` are extra top-level lines, `provider` the
+ * provider table's retry lines.
+ *
+ * @param {{ model: string, baseUrl: string, project: string, settings?: string[], provider?: string[] }} options
+ * @returns {string}
+ */
+export function codexConfig({
+  model,
+  baseUrl,
+  project,
+  settings = [],
+  provider = ["request_max_retries = 0", "stream_max_retries = 0"],
+}) {
+  return [
+    `model = ${tomlString(model)}`,
+    'model_provider = "hooknostic_playback"',
+    'approval_policy = "never"',
+    'sandbox_mode = "danger-full-access"',
+    "check_for_update_on_startup = false",
+    ...settings,
+    "",
+    "[analytics]",
+    "enabled = false",
+    "",
+    "[model_providers.hooknostic_playback]",
+    'name = "Hooknostic Playback"',
+    `base_url = ${tomlString(`${baseUrl}/v1`)}`,
+    'wire_api = "responses"',
+    "requires_openai_auth = false",
+    ...provider,
+    "",
+    `[projects.${tomlString(project)}]`,
+    'trust_level = "trusted"',
+    "",
+    "[windows]",
+    'sandbox = "unelevated"',
+    "",
+  ].join("\n");
+}
+
+/**
  * Splits `--scratch <dir>` off a runner's arguments. `scratch` is the folder,
  * resolved against `cwd`, that each run's scratch project is made in; it is
  * undefined without the option, and the runner uses the OS temp folder.

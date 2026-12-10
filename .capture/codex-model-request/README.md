@@ -54,7 +54,10 @@ The captures recorded here were taken before the drive took `--scratch` and
 tee appended to a file named by `HKN_TEE_LOG` (the same `tee.jsonl` in the same
 scratch folder). So Codex and its hooks ran with `HKN_TEE_LOG` where they now get
 `HKN_CAPTURE_DIR`. The environment's other names and the records' contents are
-unchanged. The captures were not rerun after this change.
+unchanged. `config.toml` now quotes its paths as TOML basic strings
+(`runner.mjs`); the captures' temporary paths held no apostrophe, so the
+configuration Codex read is the same. The captures were not rerun after these
+changes.
 
 ## Results
 

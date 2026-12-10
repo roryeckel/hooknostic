@@ -105,5 +105,7 @@ This probe did not test `SubagentStart`, and nothing here changes the
 hook appended to a file named by `HKN_PROBE_LOG` (the same
 `notice-probe.jsonl` in the same scratch folder). So Codex and its hooks ran
 with `HKN_PROBE_LOG` where they now get `HKN_CAPTURE_DIR`. The environment's
-other names and the records' contents are unchanged. The captures were not
-rerun after this change.
+other names and the records' contents are unchanged. `config.toml` now quotes
+its paths as TOML basic strings (`../codex-model-request/runner.mjs`); the
+captures' temporary paths held no apostrophe, so the configuration Codex read
+is the same. The captures were not rerun after these changes.

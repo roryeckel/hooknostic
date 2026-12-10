@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { probeEnvironment, scratchOption } from "./runner.mjs";
+import { codexConfig, probeEnvironment, scratchOption } from "./runner.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -168,36 +168,16 @@ function prepare(name, scenario) {
   return { root, project, home, log: join(root, "tee.jsonl"), answers: join(root, "answers.json") };
 }
 
-const toml = (value) => `'${String(value).replaceAll("'", "''")}'`;
-
 function writeConfig(scratch, baseUrl, scenario) {
   writeFileSync(
     join(scratch.home, "config.toml"),
-    [
-      `model = "${MODEL}"`,
-      'model_provider = "hooknostic_playback"',
-      'approval_policy = "never"',
-      'sandbox_mode = "danger-full-access"',
-      "check_for_update_on_startup = false",
-      ...(scenario.config ?? []),
-      "",
-      "[analytics]",
-      "enabled = false",
-      "",
-      "[model_providers.hooknostic_playback]",
-      'name = "Hooknostic Playback"',
-      `base_url = ${toml(`${baseUrl}/v1`)}`,
-      'wire_api = "responses"',
-      "requires_openai_auth = false",
-      ...(scenario.provider ?? ["request_max_retries = 0", "stream_max_retries = 0"]),
-      "",
-      `[projects.${toml(scratch.project)}]`,
-      'trust_level = "trusted"',
-      "",
-      "[windows]",
-      'sandbox = "unelevated"',
-      "",
-    ].join("\n"),
+    codexConfig({
+      model: MODEL,
+      baseUrl,
+      project: scratch.project,
+      settings: scenario.config,
+      provider: scenario.provider,
+    }),
   );
 }
 

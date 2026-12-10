@@ -34,7 +34,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { probeEnvironment, scratchOption } from "../codex-model-request/runner.mjs";
+import { codexConfig, probeEnvironment, scratchOption } from "../codex-model-request/runner.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -87,8 +87,6 @@ appendFileSync(join(process.env.HKN_CAPTURE_DIR, "notice-probe.jsonl"), JSON.str
 process.stdout.write(JSON.stringify(body));
 `;
 
-const toml = (value) => `'${String(value).replaceAll("'", "''")}'`;
-
 function prepare(label) {
   const parent = SCRATCH ?? tmpdir();
   mkdirSync(parent, { recursive: true });
@@ -110,34 +108,7 @@ function prepare(label) {
 }
 
 function writeConfig(scratch, baseUrl) {
-  writeFileSync(
-    join(scratch.home, "config.toml"),
-    [
-      `model = "${MODEL}"`,
-      'model_provider = "hooknostic_playback"',
-      'approval_policy = "never"',
-      'sandbox_mode = "danger-full-access"',
-      "check_for_update_on_startup = false",
-      "",
-      "[analytics]",
-      "enabled = false",
-      "",
-      "[model_providers.hooknostic_playback]",
-      'name = "Hooknostic Playback"',
-      `base_url = ${toml(`${baseUrl}/v1`)}`,
-      'wire_api = "responses"',
-      "requires_openai_auth = false",
-      "request_max_retries = 0",
-      "stream_max_retries = 0",
-      "",
-      `[projects.${toml(scratch.project)}]`,
-      'trust_level = "trusted"',
-      "",
-      "[windows]",
-      'sandbox = "unelevated"',
-      "",
-    ].join("\n"),
-  );
+  writeFileSync(join(scratch.home, "config.toml"), codexConfig({ model: MODEL, baseUrl, project: scratch.project }));
 }
 
 const environment = (scratch, variant) =>

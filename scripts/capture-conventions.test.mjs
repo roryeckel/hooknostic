@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { readProjectToml } from "../packages/core/src/project-toml.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { withoutNames } from "./environment-names.mjs";
 
@@ -199,6 +200,33 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(
       probeEnvironment({ HKN_CAPTURE_DIR: "inherited" }, { HKN_CAPTURE_DIR: "scratch" }, { platform: "linux" }),
     ).toEqual({ HKN_CAPTURE_DIR: "scratch" });
+  });
+
+  it("writes a config.toml that names any scratch path exactly", async () => {
+    const { codexConfig, tomlString } = await runner();
+    // A --scratch under a folder named O'Brien, as Windows writes it, and a
+    // folder name with a double quote, which POSIX allows.
+    const project = 'C:\\Users\\O\'Brien\\scratch "one"\\project';
+    const text = codexConfig({
+      model: "hooknostic-playback",
+      baseUrl: "http://127.0.0.1:4000",
+      project,
+      settings: ["model_auto_compact_token_limit = 10000"],
+      provider: ["request_max_retries = 0", "stream_max_retries = 2"],
+    });
+    const config = readProjectToml(text);
+    expect(config).toMatchObject({
+      model: "hooknostic-playback",
+      model_auto_compact_token_limit: 10000,
+      model_providers: {
+        hooknostic_playback: { base_url: "http://127.0.0.1:4000/v1", request_max_retries: 0, stream_max_retries: 2 },
+      },
+      windows: { sandbox: "unelevated" },
+    });
+    expect(config.projects).toEqual({ [project]: { trust_level: "trusted" } });
+    // Control characters too, in the one form a basic string allows.
+    const odd = "tab\there\nline\u007fdel";
+    expect(readProjectToml(`value = ${tomlString(odd)}`)).toEqual({ value: odd });
   });
 
   it("splits --scratch off the arguments, resolved against the working folder", async () => {
