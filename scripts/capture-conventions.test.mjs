@@ -78,43 +78,75 @@ describe("drift driver sessions", () => {
   // the way the real harness does, in the environment the driver gave it.
   const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
+// ok: this run's session, kept as the harness keeps it. stale: an earlier
+// session's record there, and none of this run's. empty: this run's record,
+// empty. outer: ok, and a file written into the home the harness inherited.
+const mode = process.env.HKN_STAND_IN_MODE ?? "ok";
+const id = "stand-in-" + process.pid;
+const put = (path, text) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const keep = (path, earlier) => (mode === "stale" ? put(earlier, "{}\\n") : put(path, mode === "empty" ? "" : "{}\\n"));
+// APPDATA: a home no drive names as its harness's own, on any platform.
+if (mode === "outer" && name !== "git" && process.env.APPDATA)
+  put(join(process.env.APPDATA, "stand-in-account-state"), "written outside\\n");
 if (name === "opencode") {
   const plugin = await import(pathToFileURL(join(process.cwd(), ".opencode", "plugins", "hooknostic-capture.js")).href);
   const hooks = await plugin.default({ directory: process.cwd() });
-  await hooks["chat.message"]({}, {});
+  await hooks["chat.message"]({ sessionID: id }, { message: { sessionID: id } });
   // The session store, where OpenCode keeps it and the driver looks for it.
   if (process.env.XDG_DATA_HOME) {
-    mkdirSync(join(process.env.XDG_DATA_HOME, "opencode"), { recursive: true });
-    writeFileSync(join(process.env.XDG_DATA_HOME, "opencode", "opencode.db"), "");
+    const store = join(process.env.XDG_DATA_HOME, "opencode", "opencode.db");
+    mkdirSync(dirname(store), { recursive: true });
+    if (mode === "empty") writeFileSync(store, "");
+    else {
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(store);
+      db.exec("CREATE TABLE session (id TEXT PRIMARY KEY)");
+      db.prepare("INSERT INTO session (id) VALUES (?)").run(mode === "stale" ? "ses_earlier" : id);
+      db.close();
+    }
   }
   // What reached the harness: the OpenCode variables, and its data home.
   const opencode = Object.keys(process.env).filter((key) => /^opencode/i.test(key));
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify({ opencode, data: process.env.XDG_DATA_HOME }));
 } else if (name !== "git") {
-  // Where the drive told the harness to keep its account state, with a session
-  // there as the harness keeps it, which the driver looks for.
-  const at = (...parts) => mkdirSync(join(...parts), { recursive: true });
+  // Where the drive told the harness to keep its account state, with this
+  // run's session there as the harness keeps it, which the driver looks for.
   let homes;
+  let payload;
   if (name === "claude") {
     homes = { home: process.env.CLAUDE_CONFIG_DIR };
-    if (homes.home) at(homes.home, "projects", "stand-in");
+    const transcript = join(homes.home ?? process.cwd(), "projects", "stand-in", id + ".jsonl");
+    if (homes.home) keep(transcript, join(homes.home, "projects", "stand-in", "earlier.jsonl"));
+    payload = { session_id: id, transcript_path: transcript };
   } else if (name === "codex") {
     homes = { home: process.env.CODEX_HOME };
-    if (homes.home) {
-      at(homes.home, "sessions", "2026", "01", "01");
-      writeFileSync(join(homes.home, "sessions", "2026", "01", "01", "rollout-stand-in.jsonl"), "");
-    }
+    const day = join(homes.home ?? process.cwd(), "sessions", "2026", "01", "01");
+    const transcript = join(day, "rollout-" + id + ".jsonl");
+    if (homes.home) keep(transcript, join(day, "rollout-earlier.jsonl"));
+    payload = { session_id: id, transcript_path: transcript };
   } else {
     homes = { home: process.env.COPILOT_HOME, localAppData: process.env.LOCALAPPDATA };
-    if (homes.home) at(homes.home, "session-state", "stand-in");
-    if (homes.localAppData) at(homes.localAppData, "copilot");
+    if (homes.home) {
+      const state = join(homes.home, "session-state");
+      keep(join(state, id, "events.jsonl"), join(state, "earlier", "events.jsonl"));
+    }
+    if (homes.localAppData) put(join(homes.localAppData, "copilot", "stand-in-cache.json"), "{}\\n");
+    payload = { sessionId: id };
   }
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
-  if (name === "copilot") process.exit(0);
-  const tee = spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "Stop"], { input: "{}" });
+  // The hook the harness fires, through the tee the drive installed.
+  const tee =
+    name === "copilot"
+      ? spawnSync(process.execPath, [join(process.cwd(), "capture-tee.mjs"), join(process.cwd(), "captured"), "sessionStart", "", "0"], {
+          input: JSON.stringify(payload),
+        })
+      : spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "SessionStart"], { input: JSON.stringify(payload) });
   process.exit(tee.status ?? 1);
 }
 `;
@@ -133,8 +165,8 @@ process.exit(result.code ?? 1);
 `;
 
   const harnesses = [
-    ["claude", ["captured"], "Stop.jsonl"],
-    ["codex", ["captured"], "Stop.jsonl"],
+    ["claude", ["captured"], "SessionStart.jsonl"],
+    ["codex", ["captured"], "SessionStart.jsonl"],
     ["opencode", [".opencode", "plugins", "captured"], "chat.message.jsonl"],
   ];
   // A child on Windows reads any spelling as HKN_CAPTURE_DIR; elsewhere another
@@ -142,9 +174,26 @@ process.exit(result.code ?? 1);
   const spellings = process.platform === "win32" ? ["HKN_CAPTURE_DIR", "hkn_capture_dir"] : ["HKN_CAPTURE_DIR"];
   const cases = spellings.flatMap((spelling) => harnesses.map((harness) => [spelling, ...harness]));
 
-  /** Drives `harness`, whose binary is the stand-in, with `inherited` added to the driver's environment. */
-  const driveStandIn = (harness, inherited) => {
+  /**
+   * Drives `harness`, whose binary is the stand-in, with `inherited` added to
+   * the driver's environment. The homes the driver inherits stand for the
+   * account's, in `account`: never the real ones, which a drive that failed to
+   * isolate its harness would otherwise reach.
+   */
+  const driveStandIn = (harness, inherited, { expectFailure = false } = {}) => {
     const root = tempDir("hooknostic-drift-records-");
+    const account = join(root, "account");
+    const accountHomes = {
+      HOME: join(account, "home"),
+      USERPROFILE: join(account, "home"),
+      APPDATA: join(account, "appdata"),
+      LOCALAPPDATA: join(account, "localappdata"),
+      XDG_CONFIG_HOME: join(account, "xdg-config"),
+      XDG_DATA_HOME: join(account, "xdg-data"),
+      XDG_STATE_HOME: join(account, "xdg-state"),
+      XDG_CACHE_HOME: join(account, "xdg-cache"),
+    };
+    for (const dir of Object.values(accountHomes)) mkdirSync(dir, { recursive: true });
     const bin = join(root, "bin");
     const scratch = join(root, "scratch");
     mkdirSync(bin);
@@ -170,11 +219,37 @@ process.exit(result.code ?? 1);
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
-      env: withCommandLookupIn(bin, { ...withoutCaptureDir(), ...inherited }),
+      env: withCommandLookupIn(bin, {
+        ...withoutNames(withoutCaptureDir(), Object.keys(accountHomes)),
+        ...accountHomes,
+        ...inherited,
+      }),
     });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-    return { root, scratch };
+    if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    else expect(result.status, result.stdout + result.stderr).toBe(0);
+    return { root, scratch, account, result };
   };
+
+  const standIns = ["claude", "codex", "copilot", "opencode"];
+  // A drive's check is against this run's session, as its hooks reported it: an
+  // earlier session left in the drive's home, or this run's left empty, is no
+  // evidence the run kept its state there.
+  it.each(
+    standIns.flatMap((harness) => [
+      [harness, "stale"],
+      [harness, "empty"],
+    ]),
+  )("fail a %s drive whose own home holds only a %s session", (harness, mode) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: mode }, { expectFailure: true });
+    expect(result.stderr).toMatch(/this run|holds no session|left it empty|kept nothing|no session store/);
+  });
+
+  it.each(standIns)("fail a %s drive whose harness wrote into a home the drive stood in for", (harness) => {
+    const { result, account } = driveStandIn(harness, { HKN_STAND_IN_MODE: "outer" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    // The write went to the drive's sentinel, never to the home it inherited.
+    expect(readdirSync(join(account, "appdata"))).toEqual([]);
+  });
 
   it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
     const inherited = tempDir("hooknostic-drift-inherited-");

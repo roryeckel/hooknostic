@@ -26,11 +26,11 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -86,11 +86,162 @@ export function withoutCredentials() {
  * its name is cleared: a harness otherwise keeps its account state, sessions
  * included, in the home of the user running the drive.
  */
-export function driveEnvironment(homes = {}) {
+export function driveEnvironment(homes = {}, outer = undefined) {
+  // Every home the drive does not name points into `outer`, its sentinel.
+  const all = outer === undefined ? homes : { ...outerHomes(outer), ...homes };
   // Every spelling on Windows, whose names are case-insensitive: a child would
   // read `hkn_capture_dir` as HKN_CAPTURE_DIR, and an inherited
   // `claude_config_dir` could shadow the drive's own CLAUDE_CONFIG_DIR.
-  return { ...deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR", ...Object.keys(homes)]), ...homes };
+  return { ...deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR", ...Object.keys(all)]), ...all };
+}
+
+/**
+ * The sentinel that stands in for the account during a drive: beside the
+ * scratch folder, `<scratch>.outer-home`. A drive names its harness's own homes;
+ * every other home (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, each XDG home)
+ * points in here, and a file the harness writes here fails the drive
+ * (expectNoOuterWrites): without it, such a write lands in the account.
+ */
+export function outerHome(scratch) {
+  return join(dirname(scratch), `${basename(scratch)}.outer-home`);
+}
+
+function outerHomes(outer, platform = process.platform) {
+  const home = join(outer, "home");
+  const homes = {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(outer, "appdata"),
+    LOCALAPPDATA: join(outer, "localappdata"),
+    XDG_CONFIG_HOME: join(outer, "xdg-config"),
+    XDG_DATA_HOME: join(outer, "xdg-data"),
+    XDG_STATE_HOME: join(outer, "xdg-state"),
+    XDG_CACHE_HOME: join(outer, "xdg-cache"),
+  };
+  for (const dir of Object.values(homes)) mkdirSync(dir, { recursive: true });
+  return platform === "win32" ? { ...homes, HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : homes;
+}
+
+/** Every file under `root`, relative to it. */
+function filesUnder(root) {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+/**
+ * Throws if `harness` wrote a file into the drive's sentinel (outerHome), that
+ * is somewhere the account would have received it. A folder it only made, such
+ * as the empty AppData\Roaming Codex and Copilot make in HOME, holds no state.
+ */
+export function expectNoOuterWrites(harness, outer) {
+  const written = filesUnder(outer);
+  if (written.length > 0) {
+    throw new Error(`${harness} wrote outside its own homes, into ${outer}: ${written.slice(0, 10).join(", ")}`);
+  }
+}
+
+/**
+ * The sessions this run's own hooks reported: each session id, and the
+ * transcript path where the harness names one, from the records its tee wrote
+ * in `capturedDir`. Claude and Codex report `session_id` and
+ * `transcript_path` (fixtures/claude/2.1, fixtures/codex/0.148), Copilot
+ * `sessionId` (fixtures/copilot/1.0/session-start.input.json), and OpenCode's
+ * plugin `input.sessionID` (fixtures/opencode). Copilot's tee keeps each
+ * payload as a string in `input`.
+ */
+export function reportedSessions(capturedDir) {
+  const sessions = [];
+  if (!existsSync(capturedDir)) return sessions;
+  for (const file of readdirSync(capturedDir).filter((name) => name.endsWith(".jsonl"))) {
+    for (const line of readFileSync(join(capturedDir, file), "utf8").split("\n")) {
+      if (line.trim() === "") continue;
+      let payload;
+      try {
+        payload = JSON.parse(line);
+        if (typeof payload.input === "string") payload = JSON.parse(payload.input);
+      } catch {
+        continue;
+      }
+      const id = payload.session_id ?? payload.sessionId ?? payload.input?.sessionID;
+      if (typeof id !== "string" || id === "") continue;
+      sessions.push({
+        id,
+        transcript: typeof payload.transcript_path === "string" ? payload.transcript_path : undefined,
+      });
+    }
+  }
+  return sessions;
+}
+
+const within = (dir, path) => {
+  const inside = relative(dir, path);
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+};
+const nonEmptyFile = (path) => {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+};
+
+/** The ids this run's hooks reported, or a throw: a run that reported none cannot be found anywhere. */
+function reportedIds(harness, capturedDir) {
+  const ids = [...new Set(reportedSessions(capturedDir).map((session) => session.id))];
+  if (ids.length === 0) throw new Error(`${harness}'s hooks reported no session in ${capturedDir}`);
+  return ids;
+}
+
+/**
+ * Throws unless every transcript this run's hooks named is a non-empty file in
+ * `home`, the drive's own: a transcript elsewhere went to another home, and an
+ * earlier session's file there says nothing about this run.
+ */
+export function expectTranscriptsIn(harness, capturedDir, home) {
+  reportedIds(harness, capturedDir);
+  const transcripts = [
+    ...new Set(
+      reportedSessions(capturedDir)
+        .map((session) => session.transcript)
+        .filter(Boolean),
+    ),
+  ];
+  if (transcripts.length === 0) throw new Error(`${harness}'s hooks named no transcript in ${capturedDir}`);
+  for (const transcript of transcripts) {
+    if (!within(home, resolve(transcript)) || !nonEmptyFile(transcript)) {
+      throw new Error(`${harness} kept this run's transcript ${transcript} outside ${home}, or left it empty`);
+    }
+  }
+}
+
+/** Throws unless OpenCode's store at `store` holds a session row for every id this run's hooks reported. */
+export async function expectOpenCodeSessionsIn(capturedDir, store) {
+  const ids = reportedIds("OpenCode", capturedDir);
+  if (!nonEmptyFile(store)) throw new Error(`OpenCode kept no session store at ${store}`);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    // Whichever table keeps sessions: one with an `id` column holding the id.
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name))
+      .filter((table) =>
+        db.prepare(`SELECT 1 FROM pragma_table_info('${table.replaceAll("'", "''")}') WHERE name = 'id'`).get(),
+      );
+    for (const id of ids) {
+      const found = tables.some((table) =>
+        db.prepare(`SELECT 1 FROM "${table.replaceAll('"', '""')}" WHERE id = ?`).get(id),
+      );
+      if (!found) throw new Error(`OpenCode's store at ${store} holds no session ${id}, so this run kept it elsewhere`);
+    }
+  } finally {
+    db.close();
+  }
 }
 
 function tomlLiteral(value) {
@@ -299,6 +450,7 @@ export async function driveClaude(
   // each session's transcript in ~/.claude, and loads the account's settings
   // and hooks from there. An empty one is enough for `-p` with a key.
   mkdirSync(configDir, { recursive: true });
+  const outer = outerHome(scratch);
   const result = await runProcess(
     "claude",
     [
@@ -318,7 +470,7 @@ export async function driveClaude(
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...driveEnvironment({ CLAUDE_CONFIG_DIR: configDir }),
+        ...driveEnvironment({ CLAUDE_CONFIG_DIR: configDir }, outer),
         // Claude always needs a nonempty proxy-facing key (playback parity:
         // harness-playback.test.ts:84). This is only the disposable local
         // LiteLLM credential, never the upstream API key.
@@ -331,11 +483,12 @@ export async function driveClaude(
       },
     },
   );
-  // Claude keeps a session's transcript under its config directory's projects/;
-  // without one there after a session that ran, it used another config directory.
-  const projects = join(configDir, "projects");
-  if (result.code === 0 && (!existsSync(projects) || readdirSync(projects).length === 0))
-    throw new Error(`Claude kept no session under ${projects}, so it used another config directory`);
+  // After a session that ran: the transcript its hooks named is in the drive's
+  // own config directory, and nothing went to the homes it stood in for.
+  if (result.code === 0) {
+    expectTranscriptsIn("Claude", join(scratch, "captured"), configDir);
+    expectNoOuterWrites("Claude", outer);
+  }
   return result;
 }
 
@@ -397,6 +550,7 @@ export async function driveCodex(
   // rollouts and state databases included, in ~/.codex, and loads the account's
   // config from there.
   mkdirSync(codexHome, { recursive: true });
+  const outer = outerHome(scratch);
   const result = await runProcess(
     "codex",
     [
@@ -437,19 +591,18 @@ export async function driveCodex(
       input: prompt,
       timeoutMs: DRIVE_TIMEOUT_MS,
       env: {
-        ...driveEnvironment({ CODEX_HOME: codexHome }),
+        ...driveEnvironment({ CODEX_HOME: codexHome }, outer),
         ...(model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {}),
       },
     },
   );
-  // Codex keeps each session as sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl under
-  // CODEX_HOME (fixtures/codex/0.148); without one there, it used another home.
-  const sessions = join(codexHome, "sessions");
-  const rollouts = existsSync(sessions)
-    ? readdirSync(sessions, { recursive: true }).filter((path) => /rollout-.*\.jsonl$/.test(String(path)))
-    : [];
-  if (result.code === 0 && rollouts.length === 0)
-    throw new Error(`Codex kept no session under ${sessions}, so it used another CODEX_HOME`);
+  // After a session that ran: the rollout its hooks named as the transcript
+  // (sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl, fixtures/codex/0.148) is in the
+  // drive's own CODEX_HOME, and nothing went to the homes it stood in for.
+  if (result.code === 0) {
+    expectTranscriptsIn("Codex", join(scratch, "captured"), codexHome);
+    expectNoOuterWrites("Codex", outer);
+  }
   return result;
 }
 
@@ -458,20 +611,26 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) 
   // so plugins/config resolve against the scratch dir only if PWD says so.
   await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
   const homes = openCodePlaybackHomes(scratch);
+  const outer = outerHome(scratch);
   const result = await runProcess(
     "opencode",
     ["run", prompt, "--model", `drift/${modelLabel}`, "--print-logs", "--log-level", "DEBUG"],
     {
       cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: withoutOpenCodeHostConfig(driveEnvironment({ PWD: scratch, ...homes })),
+      env: withoutOpenCodeHostConfig(driveEnvironment({ PWD: scratch, ...homes }, outer)),
     },
   );
-  // After a session that ran, the store is here; otherwise the session went
-  // into another store, by default the user's own.
-  const store = join(homes.XDG_DATA_HOME, "opencode", "opencode.db");
-  if (result.code === 0 && !existsSync(store))
-    throw new Error(`OpenCode kept no session store at ${store}, so it used another data home`);
+  // After a session that ran: the store in the drive's own data home holds the
+  // session its plugin reported (otherwise the session went into another store,
+  // by default the user's own), and nothing went to the homes it stood in for.
+  if (result.code === 0) {
+    await expectOpenCodeSessionsIn(
+      join(scratch, ".opencode", "plugins", "captured"),
+      join(homes.XDG_DATA_HOME, "opencode", "opencode.db"),
+    );
+    expectNoOuterWrites("OpenCode", outer);
+  }
   return result;
 }
 
@@ -486,11 +645,15 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
   const copilotHome = join(scratch, ".copilot-home");
   const localAppData = process.platform === "win32" ? join(scratch, ".localappdata") : undefined;
   if (localAppData) mkdirSync(localAppData, { recursive: true });
+  const outer = outerHome(scratch);
   const result = await runProcess("copilot", args, {
     cwd: scratch,
     timeoutMs: DRIVE_TIMEOUT_MS,
     env: {
-      ...driveEnvironment({ COPILOT_HOME: copilotHome, ...(localAppData ? { LOCALAPPDATA: localAppData } : {}) }),
+      ...driveEnvironment(
+        { COPILOT_HOME: copilotHome, ...(localAppData ? { LOCALAPPDATA: localAppData } : {}) },
+        outer,
+      ),
       // BYOK: no GitHub login; chat completions against the loopback or proxy.
       COPILOT_PROVIDER_BASE_URL: `${model.baseUrl.replace(/\/$/, "")}/v1`,
       COPILOT_PROVIDER_TYPE: "openai",
@@ -503,15 +666,22 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
     },
   });
-  // After a session that ran, Copilot keeps it under COPILOT_HOME's
-  // session-state/, and on Windows its cache under LOCALAPPDATA's copilot/;
-  // without them there, it used other homes.
-  const sessions = join(copilotHome, "session-state");
-  const kept = existsSync(sessions) && readdirSync(sessions).some((name) => !name.startsWith("."));
-  if (result.code === 0 && !kept)
-    throw new Error(`Copilot kept no session under ${sessions}, so it used another COPILOT_HOME`);
-  if (result.code === 0 && localAppData && !existsSync(join(localAppData, "copilot")))
-    throw new Error(`Copilot kept no cache under ${join(localAppData, "copilot")}, so it used another LOCALAPPDATA`);
+  // After a session that ran: Copilot keeps each session its hooks reported in
+  // COPILOT_HOME's session-state/<id>/, and on Windows its cache in
+  // LOCALAPPDATA's copilot/; nothing went to the homes the drive stood in for.
+  if (result.code === 0) {
+    for (const id of reportedIds("Copilot", join(scratch, "captured"))) {
+      const session = join(copilotHome, "session-state", id);
+      if (!filesUnder(session).some((file) => nonEmptyFile(join(session, file))))
+        throw new Error(
+          `Copilot kept nothing of this run's session ${id} in ${session}, so it used another COPILOT_HOME`,
+        );
+    }
+    const cache = localAppData && join(localAppData, "copilot");
+    if (cache && filesUnder(cache).length === 0)
+      throw new Error(`Copilot kept no cache in ${cache}, so it used another LOCALAPPDATA`);
+    expectNoOuterWrites("Copilot", outer);
+  }
   return result;
 }
 
