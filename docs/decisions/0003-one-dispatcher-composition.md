@@ -125,13 +125,24 @@ but a plain record, accepted such a rewrite and wrote it.
 
 The walk now also asks, once per object, which internal slots it has: engine type checks
 taken when the SDK loads (`ArrayBuffer.isView`, and `node:util`'s `types`), which read no
-property and run no Proxy trap. An object with a slot is refused as HN401 whatever its
-prototype: a typed array or `DataView`, an `ArrayBuffer` or `SharedArrayBuffer`, a boxed
-primitive, a `Date`, `RegExp`, `Map`, `Set`, `WeakMap` or `WeakSet`, a `Map` or `Set`
-iterator, a generator, a `Promise`, a native error or a module namespace. A `WeakRef`, a
-`FinalizationRegistry`, an array or string iterator, and an instance of a class defined
-in JavaScript cannot be told this way without calling into it; their copy holds only
-their own enumerable data properties, as before. A check a runtime lacks is left out, so
-that kind goes undetected there rather than every object being refused. The check and
-the copy are still one walk, so they cannot disagree, and every adapter gets the
-refusal.
+property, run no Proxy trap and throw nothing. An object with a slot is refused as HN401
+whatever its prototype: a typed array or `DataView`, an `ArrayBuffer` or
+`SharedArrayBuffer`, a boxed primitive, a `Date`, `RegExp`, `Map`, `Set`, `WeakMap` or
+`WeakSet`, a `Map` or `Set` iterator, a generator, a `Promise`, a native error or a
+module namespace. A `WeakRef`, a `FinalizationRegistry`, an array or string iterator,
+and an instance of a class defined in JavaScript cannot be told this way without calling
+into it; their copy holds only their own enumerable data properties, as before. The
+check and the copy are still one walk, so they cannot disagree, and every adapter gets
+the refusal.
+
+Each kind was observed, with `Object.prototype` and with null, on Node 22.22.2 and
+24.23.0 and on Bun 1.3.14, 1.4.2 and 1.4.4, the Bun builds OpenCode 1.18.18, 2.0.17
+and 2.4.6 to 2.5.0 name in their `packageManager` (`.capture/sdk-slot-checks`). Bun
+1.3.14's `node:util` misses a boxed BigInt or Symbol whose prototype changed. There the
+engine's own description of the object, from Bun's `bun:jsc`, still names its class,
+and is asked for those two kinds only, once it has shown when the SDK loads that it
+tells them from a plain object, a null-prototype one and a Proxy. A runtime that lacks a
+check, or whose `bun:jsc` cannot show that, leaves the kinds only that check tells
+undetected, and the SDK still loads; a shim that failed to load would run no hook.
+`node:util` itself is imported statically, so a runtime without that module does fail
+to load: every supported runtime has it.

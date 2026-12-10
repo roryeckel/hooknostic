@@ -214,31 +214,96 @@ function hook(event, spec) {
   return def;
 }
 
-// ../../packages/sdk/dist/json.js
-import { types } from "node:util";
-var STOP = new Error("not a canonical JSON value");
-var slotChecks = [
-  (value) => ArrayBuffer.isView(value),
-  ...[
-    types.isAnyArrayBuffer,
-    types.isBoxedPrimitive,
-    types.isDate,
-    types.isRegExp,
-    types.isMap,
-    types.isSet,
-    types.isWeakMap,
-    types.isWeakSet,
-    types.isMapIterator,
-    types.isSetIterator,
-    types.isGeneratorObject,
-    types.isPromise,
-    types.isNativeError,
-    types.isModuleNamespaceObject
-  ].filter((check) => typeof check === "function")
+// ../../packages/sdk/dist/slots.js
+import * as util from "node:util";
+var UTIL_SLOT_PREDICATES = [
+  "isAnyArrayBuffer",
+  "isBoxedPrimitive",
+  "isDate",
+  "isRegExp",
+  "isMap",
+  "isSet",
+  "isWeakMap",
+  "isWeakSet",
+  "isMapIterator",
+  "isSetIterator",
+  "isGeneratorObject",
+  "isPromise",
+  "isNativeError",
+  "isModuleNamespaceObject"
 ];
+var { setPrototypeOf } = Object;
+var regExpExec = RegExp.prototype.exec;
+var { call } = Function.prototype;
+var JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([A-Za-z]+),/;
+function boxedBigIntAndSymbol(prototype) {
+  return [setPrototypeOf(Object(1n), prototype), setPrototypeOf(Object(/* @__PURE__ */ Symbol("slot")), prototype)];
+}
+function jscBoxedCheck(jsc) {
+  const describe2 = jsc?.jscDescribe;
+  if (typeof describe2 !== "function")
+    return void 0;
+  const classOf = (value) => {
+    try {
+      const line = call.call(describe2, jsc, value);
+      if (typeof line !== "string")
+        return void 0;
+      const match = call.call(regExpExec, JSC_CLASS, line);
+      return match?.[1];
+    } catch {
+      return void 0;
+    }
+  };
+  const check = (value) => {
+    const name = classOf(value);
+    return name === "BigInt" || name === "Symbol";
+  };
+  const plain = [{ command: "x" }, setPrototypeOf({ command: "x" }, null), new Proxy({}, {})];
+  if (plain.some(check))
+    return void 0;
+  if (![...boxedBigIntAndSymbol(Object.prototype), ...boxedBigIntAndSymbol(null)].every(check))
+    return void 0;
+  return check;
+}
+function slotChecksFor(runtime) {
+  const { isView: isView2 } = runtime;
+  const checks = [(value) => isView2(value)];
+  for (const name of UTIL_SLOT_PREDICATES) {
+    const predicate = runtime.types?.[name];
+    if (typeof predicate === "function")
+      checks.push(predicate);
+  }
+  const told = (value) => checks.some((check) => check(value));
+  const boxed = [...boxedBigIntAndSymbol(Object.prototype), ...boxedBigIntAndSymbol(null)];
+  if (!boxed.every(told)) {
+    const fallback = jscBoxedCheck(runtime.jsc);
+    if (fallback !== void 0)
+      checks.push(fallback);
+  }
+  return checks;
+}
+function loadJsc() {
+  const host = globalThis;
+  const getBuiltinModule = host.process?.getBuiltinModule;
+  if (typeof getBuiltinModule !== "function")
+    return void 0;
+  try {
+    return call.call(getBuiltinModule, host.process, "bun:jsc");
+  } catch {
+    return void 0;
+  }
+}
+var RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
+  isView: ArrayBuffer.isView,
+  types: util.types,
+  jsc: loadJsc()
+}));
+
+// ../../packages/sdk/dist/json.js
+var STOP = new Error("not a canonical JSON value");
 function hasSlot(current) {
-  for (const check of slotChecks)
-    if (check(current))
+  for (let index = 0; index < RUNTIME_SLOT_CHECKS.length; index += 1)
+    if (RUNTIME_SLOT_CHECKS[index](current))
       return true;
   return false;
 }

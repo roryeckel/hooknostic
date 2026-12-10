@@ -275,8 +275,8 @@ describe("objects with an internal slot", () => {
   // slot no property shows: a copy as a record would change its type, and a
   // typed array's elements would become keys. Each kind here was accepted
   // before the walk asked for slots.
-  const posing = (make: () => object): object =>
-    Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "x" });
+  const posing = (make: () => object, prototype: object | null = Object.prototype): object =>
+    Object.assign(Object.setPrototypeOf(make(), prototype) as object, { command: "x" });
   const kinds: [string, () => object][] = [
     ["a typed array", () => new Uint8Array(2)],
     ["a DataView", () => new DataView(new ArrayBuffer(1))],
@@ -295,6 +295,10 @@ describe("objects with an internal slot", () => {
     ["a Map iterator", () => new Map().keys()],
     ["a Set iterator", () => new Set().values()],
     ["a generator", () => (function* () {})()],
+    // Refused before the slot checks too, by a non-enumerable or symbol own key.
+    ["a String wrapper", () => Object("ab") as object],
+    ["a RegExp", () => /x/],
+    ["an Error", () => new Error("x")],
   ];
 
   it.each(kinds)("refuses %s whatever its prototype, and never copies it", (_name, make) => {
@@ -303,6 +307,20 @@ describe("objects with an internal slot", () => {
     expect(isJsonValue(posing(make))).toBe(false);
     expect(() => copyJsonValue(posing(make), { freeze: true })).toThrow("not a JSON value at $:");
     expect(() => copyJsonValue({ a: posing(make) }, { freeze: false })).toThrow("not a JSON value at $.a:");
+    // A null prototype is as plain as Object.prototype to rule (a).
+    expect(findNonJsonPath(posing(make, null))).toBe("$");
+    expect(() => copyJsonValue(posing(make, null), { freeze: true })).toThrow("not a JSON value at $:");
+  });
+
+  it("asks the ArrayBuffer.isView it took when the SDK loaded, whatever replaces it later", () => {
+    const isView = ArrayBuffer.isView;
+    try {
+      ArrayBuffer.isView = (() => false) as unknown as typeof ArrayBuffer.isView;
+      expect(findNonJsonPath(posing(() => new Uint8Array(2)))).toBe("$");
+      expect(findNonJsonPath(posing(() => new DataView(new ArrayBuffer(1))))).toBe("$");
+    } finally {
+      ArrayBuffer.isView = isView;
+    }
   });
 
   it("accepts a Proxy of a plain record, asking it nothing more", () => {

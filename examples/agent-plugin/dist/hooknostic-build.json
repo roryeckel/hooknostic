@@ -15,7 +15,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:a3c9b74cf080518a45463da4469a3e1f3f21f80f22e107c35f4b9603696cf8fc",
+        "contentDigest": "sha256:0954288a75357f806e5664cdcf9e72885baff9a55afc373a2e9f47fe7ee37df7",
         "copiedFileCount": 3,
         "components": {
           "agent-plugin.manifest": {
@@ -63,7 +63,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:554494e2bd6f917033ad20e124390410fd9768c479484b2c72c8c927d43be03c",
+        "contentDigest": "sha256:3fefb4142d6f7df74f2dab20bcff2f409b2c7a24c65a1c86df9339bddcbca11c",
         "copiedFileCount": 3,
         "directories": [
           ".agents",
@@ -118,7 +118,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:20aeeca281b9cbcbb0eb49c2a5ed6eaf7c31c14b50149a67cb8603b46059a862",
+        "contentDigest": "sha256:11acdafb6224b8feefce2ca66a29b44207cdfad37a5b6332be4e514943f6efd7",
         "copiedFileCount": 4,
         "directories": [
           ".agents",
@@ -171,7 +171,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:e7aea3b77b814cb78f1fb7d0eaa73abde421e3a1443a0c54b1b1bf5f7092820c",
+        "contentDigest": "sha256:3a8d4e4f61088e4b320bc4dad62ca4b0b5f470a91d405c06f0fc23cdbf2b51d5",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
@@ -226,7 +226,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:c282dbaa49f713706fd826de5860e18357f9750b8598e069e96c51320f6f95c8",
+        "contentDigest": "sha256:e33f56a82279fd7e7b851454824c5e27922f997e10581e8a67a0659d6c5526af",
         "copiedFileCount": 5,
         "directories": [
           "package/.agents",
@@ -282,7 +282,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:bf83e6a57b4868160b69c0ed1777fb053875b8ddecfcba04c6413fb9af78935d",
+        "contentDigest": "sha256:022b7059303a191501410faab1c346c2cac7c54e6e39eb4d30274db0aabc08cc",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",

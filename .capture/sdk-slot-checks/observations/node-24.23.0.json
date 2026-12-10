@@ -1,0 +1,172 @@
+{
+  "runtime": "node 24.23.0",
+  "utilPredicatesMissing": [],
+  "jscCheckInUse": false,
+  "walkAcceptsControls": {
+    "plain record": true,
+    "null-prototype record": true,
+    "Proxy of a record": true
+  },
+  "rows": [
+    {
+      "kind": "typed array",
+      "utilOwnPrototype": "isView",
+      "utilObjectPrototype": "isView",
+      "utilNullPrototype": "isView",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "DataView",
+      "utilOwnPrototype": "isView",
+      "utilObjectPrototype": "isView",
+      "utilNullPrototype": "isView",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "ArrayBuffer",
+      "utilOwnPrototype": "isAnyArrayBuffer",
+      "utilObjectPrototype": "isAnyArrayBuffer",
+      "utilNullPrototype": "isAnyArrayBuffer",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "SharedArrayBuffer",
+      "utilOwnPrototype": "isAnyArrayBuffer",
+      "utilObjectPrototype": "isAnyArrayBuffer",
+      "utilNullPrototype": "isAnyArrayBuffer",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Boolean wrapper",
+      "utilOwnPrototype": "isBoxedPrimitive",
+      "utilObjectPrototype": "isBoxedPrimitive",
+      "utilNullPrototype": "isBoxedPrimitive",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Number wrapper",
+      "utilOwnPrototype": "isBoxedPrimitive",
+      "utilObjectPrototype": "isBoxedPrimitive",
+      "utilNullPrototype": "isBoxedPrimitive",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "String wrapper",
+      "utilOwnPrototype": "isBoxedPrimitive",
+      "utilObjectPrototype": "isBoxedPrimitive",
+      "utilNullPrototype": "isBoxedPrimitive",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "BigInt wrapper",
+      "utilOwnPrototype": "isBoxedPrimitive+isBigIntObject",
+      "utilObjectPrototype": "isBoxedPrimitive+isBigIntObject",
+      "utilNullPrototype": "isBoxedPrimitive+isBigIntObject",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Symbol wrapper",
+      "utilOwnPrototype": "isBoxedPrimitive+isSymbolObject",
+      "utilObjectPrototype": "isBoxedPrimitive+isSymbolObject",
+      "utilNullPrototype": "isBoxedPrimitive+isSymbolObject",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Date",
+      "utilOwnPrototype": "isDate",
+      "utilObjectPrototype": "isDate",
+      "utilNullPrototype": "isDate",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "RegExp",
+      "utilOwnPrototype": "isRegExp",
+      "utilObjectPrototype": "isRegExp",
+      "utilNullPrototype": "isRegExp",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Map",
+      "utilOwnPrototype": "isMap",
+      "utilObjectPrototype": "isMap",
+      "utilNullPrototype": "isMap",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Set",
+      "utilOwnPrototype": "isSet",
+      "utilObjectPrototype": "isSet",
+      "utilNullPrototype": "isSet",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "WeakMap",
+      "utilOwnPrototype": "isWeakMap",
+      "utilObjectPrototype": "isWeakMap",
+      "utilNullPrototype": "isWeakMap",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "WeakSet",
+      "utilOwnPrototype": "isWeakSet",
+      "utilObjectPrototype": "isWeakSet",
+      "utilNullPrototype": "isWeakSet",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Map iterator",
+      "utilOwnPrototype": "isMapIterator",
+      "utilObjectPrototype": "isMapIterator",
+      "utilNullPrototype": "isMapIterator",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Set iterator",
+      "utilOwnPrototype": "isSetIterator",
+      "utilObjectPrototype": "isSetIterator",
+      "utilNullPrototype": "isSetIterator",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "generator",
+      "utilOwnPrototype": "isGeneratorObject",
+      "utilObjectPrototype": "isGeneratorObject",
+      "utilNullPrototype": "isGeneratorObject",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Promise",
+      "utilOwnPrototype": "isPromise",
+      "utilObjectPrototype": "isPromise",
+      "utilNullPrototype": "isPromise",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    },
+    {
+      "kind": "Error",
+      "utilOwnPrototype": "isNativeError",
+      "utilObjectPrototype": "isNativeError",
+      "utilNullPrototype": "isNativeError",
+      "walkRefusesObjectPrototype": true,
+      "walkRefusesNullPrototype": true
+    }
+  ]
+}

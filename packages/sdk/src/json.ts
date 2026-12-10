@@ -7,7 +7,7 @@
  * (`bigint`, cycles), or changes type (`Date`, `Map`, class instances) on the
  * way out. The dispatcher rejects non-JSON payloads as HN401 instead.
  */
-import { types } from "node:util";
+import { RUNTIME_SLOT_CHECKS } from "./slots.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -23,42 +23,10 @@ const STOP = new Error("not a canonical JSON value");
 /** Ends the walk at `path`: records it, then throws `STOP`. */
 type Stop = (path: string) => never;
 
-/*
- * Slot checks: whether an object carries an internal slot that gives it a
- * meaning no own property shows (a typed array's elements, a Date's time, a
- * Map's entries, a boxed primitive's value). Taken when this module loads.
- * Each asks the engine what kind of object it is: no property is read, no
- * Proxy trap runs (a Proxy has no such slot, and answers false), and nothing
- * a hook defines is called. `ArrayBuffer.isView` is the language's own; the
- * rest are `node:util`'s `types`, which both Node and Bun provide. One a
- * runtime lacks is left out, so that kind goes undetected there instead of
- * every object being refused.
- */
-const slotChecks: ((value: object) => boolean)[] = [
-  (value) => ArrayBuffer.isView(value),
-  ...(
-    [
-      types.isAnyArrayBuffer,
-      types.isBoxedPrimitive,
-      types.isDate,
-      types.isRegExp,
-      types.isMap,
-      types.isSet,
-      types.isWeakMap,
-      types.isWeakSet,
-      types.isMapIterator,
-      types.isSetIterator,
-      types.isGeneratorObject,
-      types.isPromise,
-      types.isNativeError,
-      types.isModuleNamespaceObject,
-    ] as unknown[]
-  ).filter((check): check is (value: object) => boolean => typeof check === "function"),
-];
-
-/** Whether `current` has one of the internal slots `slotChecks` can tell. */
+/** Whether `current` has an internal slot one of this runtime's slot checks tells (slots.ts). */
 function hasSlot(current: object): boolean {
-  for (const check of slotChecks) if (check(current)) return true;
+  for (let index = 0; index < RUNTIME_SLOT_CHECKS.length; index += 1)
+    if (RUNTIME_SLOT_CHECKS[index]!(current)) return true;
   return false;
 }
 
@@ -111,7 +79,8 @@ interface Inspected {
  *    each link's `toJSON` descriptor and prototype, once (`inheritsToJson`,
  *    which never observes `current` again).
  * 6. For an object, which internal slots it has (`hasSlot`): engine type
- *    checks taken at load, which read no property and run no trap.
+ *    checks taken at load (slots.ts), which read no property, run no trap
+ *    and throw nothing.
  * Everything below is derived from those observations, and the copy is
  * built only from them: its prototype is the validated prototype from 2,
  * whose chain 5 checked, and its values come from the data descriptors of 4.
@@ -135,10 +104,15 @@ interface Inspected {
  *     generator, a Promise, a native error or a module namespace. Behind a
  *     plain prototype each would pass (a) to (e), and its copy would be a
  *     record of what its slot does not hold: a typed array's elements as
- *     keys, a Date or Map as an empty record. A WeakRef, a FinalizationRegistry,
- *     an array or string iterator, and an instance of a class defined in
- *     JavaScript (a host's URL or AbortController) cannot be told this way;
- *     their copy holds only their own enumerable data properties.
+ *     keys, a Date or Map as an empty record. Observed for every kind listed,
+ *     with Object.prototype and with null, on Node 22.22.2 and 24.23.0 and on
+ *     Bun 1.3.14, 1.4.2 and 1.4.4 (.capture/sdk-slot-checks, 2026-12-10); on
+ *     Bun 1.3.14 a boxed BigInt or Symbol is told by `bun:jsc` (slots.ts). A
+ *     runtime lacking a check leaves the kinds only it tells undetected. A
+ *     WeakRef, a FinalizationRegistry, an array or string iterator, and an
+ *     instance of a class defined in JavaScript (a host's URL or
+ *     AbortController) cannot be told this way on any of them; their copy
+ *     holds only their own enumerable data properties.
  */
 function inspect(current: object, path: string, stop: Stop): Inspected {
   const keys = Reflect.ownKeys(current);
