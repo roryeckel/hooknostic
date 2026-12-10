@@ -107,12 +107,22 @@ function runRunner(
   const preload = join(dir, "record-starts.mjs");
   writeFileSync(preload, RECORDER);
   const standIn = join(dir, "stand-in", process.platform === "win32" ? "opencode.exe" : "opencode");
-  // A file there, so cross-spawn resolves it as the executable it names; the preload starts Node instead.
+  // A file there, so cross-spawn resolves it as the executable it names; the
+  // preload starts Node instead, so it never runs. On Windows cross-spawn wants
+  // an .exe it can find (a hard link to Node, or a copy across volumes). On
+  // POSIX it passes the command through unchanged, so a small script will do:
+  // linking Node there fails across file systems (EXDEV) and copying it costs
+  // a whole binary per test.
   mkdirSync(dirname(standIn));
-  try {
-    linkSync(process.execPath, standIn);
-  } catch {
-    copyFileSync(process.execPath, standIn);
+  if (process.platform === "win32") {
+    try {
+      linkSync(process.execPath, standIn);
+    } catch {
+      copyFileSync(process.execPath, standIn);
+    }
+  } else {
+    writeFileSync(standIn, "#!/bin/sh\nexit 0\n");
+    chmodSync(standIn, 0o755);
   }
   const log = join(dir, "starts.jsonl");
   const work = join(dir, "temp");
