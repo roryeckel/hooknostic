@@ -1,0 +1,23 @@
+{
+  "hook": "evaluate",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-qVoqZA\\project",
+  "event": {
+    "sessionID": "ses_da5128dd6ffeSolIRihTeUmFAd",
+    "agent": "build",
+    "action": "hooknostic-approval",
+    "resources": [
+      "shell"
+    ],
+    "metadata": {
+      "hooknostic": "approval",
+      "request": "k5a6e6ft-1",
+      "reason": "approval requested by harness playback"
+    },
+    "source": {
+      "type": "tool",
+      "messageID": "msg_25aed85bc001MZGVgf2Vn35uny",
+      "id": "call_session_probe"
+    },
+    "effect": "allow"
+  }
+}

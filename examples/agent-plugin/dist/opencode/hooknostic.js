@@ -7426,6 +7426,7 @@ var hookResultSchema = object({
 // ../../packages/cli/dist/shims/opencode.mjs
 import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
+import { createHash } from "node:crypto";
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {
@@ -8002,6 +8003,8 @@ function planOpenCodeV2Application(result) {
   const application = {};
   const terminal = result.terminatedBy ? result.effects.at(-1)?.effect : void 0;
   if (terminal?.kind === "block") return { throwMessage: terminal.reason };
+  if (terminal?.kind === "requestApproval" && result.event === "tool.before")
+    application.approval = terminal.reason === void 0 ? {} : { reason: terminal.reason };
   for (const { effect } of result.effects) {
     if (effect.kind === "replaceInput") application.input = effect.input;
     if (effect.kind === "replaceOutput")
@@ -8161,14 +8164,40 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
   }
   throw new OpenCodeV2DecodeError(`unmapped v2 callback ${native.hook}`);
 }
+var APPROVAL_ACTION = "hooknostic-approval";
+var APPROVAL_METADATA = { hooknostic: "approval" };
+var approvalRequests = 0;
+var approvalPrefix;
+var approvalRequestId = () => `${approvalPrefix ??= Math.random().toString(36).slice(2, 10)}-${(approvalRequests += 1).toString(36)}`;
+var APPROVAL_CONFIRM_MS = 2e3;
+var PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
+var INSTRUCTION_KEY = /^[a-z0-9][a-z0-9._-]*$/;
+function openCodeV2PluginId(name, targetId) {
+  return `hooknostic.${name}.${targetId}`;
+}
+function promptContextPlugin(pluginId) {
+  return createHash("sha256").update(pluginId, "utf16le").digest("hex").slice(0, 12);
+}
+function promptMessageKey(messageID) {
+  if (/[^A-Za-z0-9_]/.test(messageID) || messageID === "") return void 0;
+  return messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
+}
+function promptContextKey(messageID, plugin) {
+  const prompt = promptMessageKey(messageID);
+  if (prompt === void 0 || !/^[0-9a-f]+$/.test(plugin)) return void 0;
+  const key = `${PROMPT_CONTEXT_KEY}${plugin}-${prompt}`;
+  return INSTRUCTION_KEY.test(key) ? key : void 0;
+}
 var HooknosticBlock = class extends Error {
 };
 var isBlock = (error2) => isInstance(error2, HooknosticBlock);
+var hostAnswers = /* @__PURE__ */ new WeakSet();
+var isHostAnswer = (error2) => typeof error2 === "object" && error2 !== null && hostAnswers.has(error2);
 async function failingOpen(hook2, work) {
   try {
     await work();
   } catch (error2) {
-    if (isBlock(error2)) throw error2;
+    if (isBlock(error2) || isHostAnswer(error2)) throw error2;
     reportInternalError(error2, hook2);
   }
 }
@@ -8201,6 +8230,7 @@ function boundInherited(inherited, limit) {
 var guarded = (hook2, callback) => (event) => failingOpen(hook2, () => callback(event));
 async function setupOpenCodeV2(plugin, options2, ctx) {
   const targetId = options2.targetId ?? "opencode";
+  const contextPlugin = promptContextPlugin(openCodeV2PluginId(plugin.name, targetId));
   const events = new Set(plugin.hooks.filter((h) => hookAppliesToTarget(h, targetId)).map((h) => h.event));
   const registrations = [];
   const controller = new AbortController();
@@ -8291,6 +8321,73 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
     }
   };
+  const approvals = /* @__PURE__ */ new Map();
+  const pendingFor = (payload) => {
+    const metadata = record2(payload.metadata);
+    if (payload.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return void 0;
+    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : void 0;
+    const source = record2(payload.source);
+    if (pending === void 0 || payload.sessionID !== pending.sessionID || source.type !== "tool" || source.messageID !== pending.messageID || source.id !== pending.callID)
+      return void 0;
+    return pending;
+  };
+  const noteAsked = (event) => {
+    if (event.type !== "permission.asked" || approvals.size === 0) return;
+    const pending = pendingFor(record2(event.data));
+    if (pending === void 0) return;
+    pending.admitted = true;
+    pending.admit();
+  };
+  const approve = async (native, reason) => {
+    const because = reason === void 0 ? "" : `: ${reason}`;
+    const request = approvalRequestId();
+    let assert2;
+    let input;
+    try {
+      const found = ctx.permission?.assert;
+      const sessionID = native.sessionID;
+      if (typeof found !== "function" || typeof sessionID !== "string")
+        throw new HooknosticBlock(`approval was requested, but this OpenCode build cannot ask for it${because}`);
+      assert2 = found;
+      const { agent, messageID, id } = native;
+      if (typeof messageID !== "string" || typeof id !== "string")
+        throw new HooknosticBlock(`approval was requested, but the call carries no id to ask for it by${because}`);
+      input = {
+        sessionID,
+        ...typeof agent === "string" ? { agent } : {},
+        action: APPROVAL_ACTION,
+        resources: [String(native.tool)],
+        source: { type: "tool", messageID, id },
+        metadata: { ...APPROVAL_METADATA, request, ...reason === void 0 ? {} : { reason } }
+      };
+    } catch (error2) {
+      if (isBlock(error2)) throw error2;
+      reportInternalError(error2, "execute.before");
+      throw new HooknosticBlock(`approval was requested, but it could not be asked for${because}`);
+    }
+    let admit;
+    const heard = new Promise((resolve) => admit = () => resolve(true));
+    const pending = {
+      sessionID: input.sessionID,
+      messageID: input.source.messageID,
+      callID: input.source.id,
+      admitted: false,
+      admit
+    };
+    approvals.set(request, pending);
+    let admitted = false;
+    try {
+      await assert2.call(ctx.permission, input);
+      admitted = pending.admitted || await withTimeout(heard, APPROVAL_CONFIRM_MS, controller.signal) === true;
+    } catch (error2) {
+      if (typeof error2 !== "object" || error2 === null) throw new HooknosticBlock(String(error2));
+      hostAnswers.add(error2);
+      throw error2;
+    } finally {
+      approvals.delete(request);
+    }
+    if (!admitted) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
+  };
   const enqueue = (key, work) => {
     const next = (queues.get(key) ?? Promise.resolve()).then(() => controller.signal.aborted ? void 0 : work()).catch((error2) => {
       if (!isBlock(error2)) reportInternalError(error2, "event");
@@ -8365,14 +8462,38 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (application.input !== void 0)
-      writeRewrite(
-        handedInput,
-        () => native.input,
-        application.input,
-        () => event.tool?.input,
-        clone2
-      );
+    const approvalDue = application.approval !== void 0 && hook2 === "execute.before";
+    const unapplied = () => new HooknosticBlock(
+      `approval was requested, but the call's rewritten input could not be applied${application.approval?.reason === void 0 ? "" : `: ${application.approval.reason}`}`
+    );
+    if (application.input !== void 0) {
+      try {
+        writeRewrite(
+          handedInput,
+          () => native.input,
+          application.input,
+          () => event.tool?.input,
+          clone2
+        );
+      } catch (error2) {
+        if (!approvalDue) throw error2;
+        reportInternalError(error2, hook2);
+        throw unapplied();
+      }
+    }
+    if (application.approval !== void 0 && hook2 === "execute.before")
+      await approve(native, application.approval.reason);
+    if (hook2 === "prompt" && application.system) {
+      const put = ctx.session.instructions?.entry?.put;
+      const { sessionID, messageID } = native;
+      const key = typeof messageID === "string" ? promptContextKey(messageID, contextPlugin) : void 0;
+      if (typeof put === "function" && typeof sessionID === "string" && key !== void 0)
+        await put.call(ctx.session.instructions?.entry, {
+          sessionID,
+          key,
+          value: application.system.map((part) => part.text).join("\n\n")
+        });
+    }
     if (application.content !== void 0 && native.result && typeof native.result === "object")
       native.result.content = application.content;
     if (application.system && Array.isArray(native.system)) native.system.push(...application.system);
@@ -8521,23 +8642,38 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
           })
         )
       );
-    if (events.has("permission.request")) {
+    const approvalLevel = options2.capabilities["tool.before.requestApproval"];
+    const approves = approvalLevel !== void 0 && approvalLevel !== "unsupported" && typeof ctx.permission?.assert === "function" && plugin.hooks.some(
+      (h) => h.event === "tool.before" && hookAppliesToTarget(h, targetId) && h.capabilities["tool.before.requestApproval"] !== void 0
+    );
+    if (events.has("permission.request") || approves) {
       if (!ctx.permission) throw new Error("OpenCode v2 permission domain is unavailable");
       registrations.push(
         await ctx.permission.hook(
           "evaluate",
-          guarded("evaluate", (e) => run("evaluate", e))
+          guarded("evaluate", async (e) => {
+            const metadata = record2(e.metadata);
+            if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
+              if (approves && pendingFor(e) !== void 0 && e.effect === "allow") e.effect = "ask";
+              return;
+            }
+            if (events.has("permission.request")) await run("evaluate", e);
+          })
         )
       );
     }
-    if (subscribes) {
-      group.live.add(peer);
-      joined = true;
+    if (subscribes || approves) {
+      if (subscribes) {
+        group.live.add(peer);
+        joined = true;
+      }
       task = (async () => {
         try {
           for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
             if (controller.signal.aborted) break;
             try {
+              noteAsked(event);
+              if (!subscribes) continue;
               const data = event.data !== null && typeof event.data === "object" ? event.data : {};
               const sessionID = typeof data.sessionID === "string" ? data.sessionID : "";
               const type = String(event.type);
@@ -8609,7 +8745,7 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
 }
 
 // hooknostic-shim-entry.ts
-var options = { "targetId": "opencode", "capabilities": { "session.start.observe": "approximate", "session.start.notify": "unsupported", "prompt.before.observe": "exact", "prompt.before.block": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.error.observe": "approximate", "tool.after.output.replace": "approximate", "model.request.before.observe": "approximate", "model.request.before.context.add": "approximate", "turn.stop.observe": "approximate", "turn.stop.prevent": "approximate", "turn.stop.notify": "approximate", "agent.start.observe": "approximate", "agent.stop.observe": "approximate", "agent.stop.prevent": "unsupported", "agent.stop.notify": "unsupported", "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact", "context.compact.after.observe": "emulated", "permission.request.observe": "approximate", "permission.request.block": "approximate" }, "policy": { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }, "minimumCapabilityLevel": "emulated" };
+var options = { "targetId": "opencode", "capabilities": { "session.start.observe": "approximate", "session.start.notify": "unsupported", "prompt.before.observe": "exact", "prompt.before.block": "exact", "model.request.before.observe": "approximate", "model.request.before.context.add": "approximate", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "approximate", "permission.request.observe": "approximate", "permission.request.block": "approximate", "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact", "context.compact.after.observe": "emulated", "agent.start.observe": "approximate", "agent.stop.observe": "approximate", "agent.stop.prevent": "unsupported", "agent.stop.notify": "unsupported", "turn.stop.observe": "approximate", "turn.stop.prevent": "approximate", "turn.stop.notify": "approximate" }, "policy": { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }, "minimumCapabilityLevel": "emulated" };
 options.pluginRoot = pluginRootFrom(import.meta.url, "package");
 var HooknosticPlugin = { id: "hooknostic." + hooks_default.name + ".opencode", setup: (ctx) => setupOpenCodeV2(hooks_default, options, ctx) };
 var hooknostic_shim_entry_default = HooknosticPlugin;

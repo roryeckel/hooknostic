@@ -174,7 +174,7 @@ const INVENTORY = {
   "packages/cli/test/opencode-v2-playback.test.ts": [
     [/^execFileSync\($/, 1, ARCHIVE],
     ['else execFileSync("tar"', 1, ARCHIVE],
-    [/runProcess\(process\.execPath, \["--experimental-strip-types", (?:V2_DRIVER|driver), /, 22, V2_RUNNER],
+    [/runProcess\(process\.execPath, \["--experimental-strip-types", (?:V2_DRIVER|driver), /, 24, V2_RUNNER],
     [
       /^const result = await runProcess\($/,
       3,

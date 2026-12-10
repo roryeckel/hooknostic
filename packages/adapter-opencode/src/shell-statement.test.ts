@@ -72,6 +72,14 @@ describe("the shell OpenCode states", () => {
       "context.input.json",
     );
     expect(statedShellV2(context.event.tools.shell.description)).toBe("powershell");
+    // 2.4.6 on Linux, as a harness-watch run captured it: the statement still
+    // stands as a sentence of its own inside the longer description.
+    const watched = loadFixture<{ event: { tools: { shell: { description: string } } } }>(
+      "opencode",
+      "2.0",
+      "context-watch-linux-246.input.json",
+    );
+    expect(statedShellV2(watched.event.tools.shell.description)).toBe("bash");
     expect(
       statedShellV1("Executes a given cmd.exe command.\n\nBe aware: OS: win32, Shell: cmd\n\nAll commands run"),
     ).toBe("cmd");

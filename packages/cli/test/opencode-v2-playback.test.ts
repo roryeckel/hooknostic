@@ -9,7 +9,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { opencodeAdapter, opencodeV2CapabilityProfiles, opencodeV2Harness } from "@hooknostic/adapter-opencode";
+import {
+  opencodeAdapter,
+  opencodeV2CapabilityProfiles,
+  opencodeV2Harness,
+  openCodeV2PluginId,
+  promptContextKey,
+  promptContextPlugin,
+} from "@hooknostic/adapter-opencode";
 import { resolveTargetAdapter } from "@hooknostic/core";
 
 // @ts-expect-error The capture event reader is plain JavaScript.
@@ -37,6 +44,7 @@ import {
   toolOptions,
   traceEvents,
 } from "./harness-playback.js";
+import { announce, parsePhases, routeLine, routePlan } from "./opencode-v2-routes.js";
 import { report } from "./report.js";
 
 const {
@@ -2053,6 +2061,171 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     ]);
     expect(onlyId("permission.request", "unknown")).toBe(program);
   }, 100000);
+  // tool.before.requestApproval rests on ctx.permission.assert, which the build
+  // this record names was the first to have (2.0.28 had none): read from the
+  // record, as above, rather than written here.
+  const approvalCapture = opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((record) => record.artifact === "fixtures/opencode/2.0/approval/evaluate-2.0.29.json");
+  it("asks the user to approve a call a tool.before hook holds, and runs it only when allowed", async () => {
+    expect(approvalCapture).toBeDefined();
+    const level = adapter.capabilities({ id: "opencode", version, delivery: "project", output: "." }).matrix?.[
+      "tool.before.requestApproval"
+    ]?.level;
+    const plan = routePlan("approval", version, approvalCapture!.version);
+    if (!plan.drive) {
+      // Not claimed below that build, so there is no request to drive.
+      expect(level).toBeUndefined();
+      announce(plan.line);
+      return;
+    }
+    expect(level).toBe("approximate");
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "approval"], {
+      cwd: driveCwd(),
+      // The artifact is built for this build, where the cell is claimed.
+      env: { ...driveEnv(), HKN_TARGET_VERSION: version },
+      timeoutMs: 90000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const root = driveRoot(result.stdout);
+    const capture = JSON.parse(await readFile(join(root, "approval.json"), "utf8"));
+    expect(capture.errors).toEqual([]);
+    type Outcome = { asked: unknown[]; executions: number; terminal: string; toolMessages: string[] };
+    const outcome = Object.fromEntries(
+      capture.outcomes.map((row: Outcome & { mode: string }) => [row.mode, row]),
+    ) as Record<string, Outcome>;
+    // Allowed by the session's rules, each request still asked, as the shim's own.
+    for (const mode of ["once", "reject", "feedback"])
+      expect(outcome[mode]!.asked, mode).toEqual([
+        expect.objectContaining({
+          action: "hooknostic-approval",
+          resources: ["shell"],
+          // The request id the shim correlates its own evaluation by: the
+          // host passed it on, or the call would have been blocked unasked.
+          metadata: {
+            hooknostic: "approval",
+            request: expect.any(String),
+            reason: "approval requested by harness playback",
+          },
+        }),
+      ]);
+    expect(outcome["once"]).toMatchObject({ executions: 1, terminal: "session.execution.succeeded" });
+    expect(outcome["reject"]).toMatchObject({ executions: 0, terminal: "session.execution.interrupted" });
+    expect(outcome["feedback"]!.executions).toBe(0);
+    expect(outcome["feedback"]!.toolMessages.join("\n")).toContain("hooknostic-approval-feedback");
+    // A deny rule for the action denies without asking.
+    expect(outcome["deny-rule"]).toMatchObject({ asked: [], executions: 0 });
+    expect(outcome["deny-rule"]!.toolMessages.join("\n")).toContain("Permission denied: hooknostic-approval");
+    const events = await traceEvents(join(root, "trace.jsonl"));
+    expect(events.filter((event) => event === "tool.before")).toHaveLength(4);
+    announce(
+      routeLine("approval", {
+        pinned: process.env["HOOKNOSTIC_PLAYBACK_VERSION"],
+        version,
+        reported: await readFile(join(root, "native-version.stdout.log"), "utf8").catch(() => ""),
+        phases: parsePhases(await readFile(join(root, "phases.jsonl"), "utf8")),
+      }),
+    );
+  }, 120000);
+  // prompt.before.context.add rests on session instruction entries, which the
+  // build this record names was the first to have (2.1.4 had none).
+  const promptContextCapture = opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((record) => record.artifact === "fixtures/opencode/2.0/instructions/updated-2.2.0.json");
+  it("puts each prompt's context where that turn's first request reads it", async () => {
+    expect(promptContextCapture).toBeDefined();
+    const level = adapter.capabilities({ id: "opencode", version, delivery: "project", output: "." }).matrix?.[
+      "prompt.before.context.add"
+    ]?.level;
+    const plan = routePlan("prompt-context", version, promptContextCapture!.version);
+    if (!plan.drive) {
+      expect(level).toBeUndefined();
+      announce(plan.line);
+      return;
+    }
+    expect(level).toBe("approximate");
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "prompt-context"], {
+      cwd: driveCwd(),
+      env: { ...driveEnv(), HKN_TARGET_VERSION: version },
+      timeoutMs: 90000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const root = driveRoot(result.stdout);
+    const capture = JSON.parse(await readFile(join(root, "prompt-context.json"), "utf8"));
+    expect(capture.errors).toEqual([]);
+    type Message = { role: string; content: unknown };
+    const marker = "hooknostic-context [prompt.before]";
+    // The key the shim gives this plugin's entry for a prompt: the playback
+    // artifact is plugin harness-playback, target opencode. A key the host
+    // refused would leave no block under it, and the checks below would fail.
+    const keyOf = (messageID: string) => {
+      const key = promptContextKey(messageID, promptContextPlugin(openCodeV2PluginId("harness-playback", "opencode")));
+      expect(key, messageID).toBeDefined();
+      return key!;
+    };
+    const text = (message: Message) =>
+      typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+    const [first, second, third] = (
+      capture.turns as { requestsFrom: number; requestsTo: number; messageID: string }[]
+    ).map((turn) => ({
+      key: keyOf(turn.messageID),
+      messages: (
+        capture.requests.slice(turn.requestsFrom, turn.requestsTo) as { tools?: unknown[]; messages: Message[] }[]
+      ).find((request) => request.tools?.length)!.messages,
+    }));
+    const inSystem = (turn: typeof first, key: string) =>
+      text(turn!.messages.find((message) => message.role === "system")!).includes(
+        `<context key="${key}">\n${marker}\n</context>`,
+      );
+    // Announced just before the turn's own prompt, escaped.
+    const announced = (turn: typeof first) => {
+      const update = text(turn!.messages.at(-2)!);
+      return (
+        turn!.messages.at(-2)!.role === "user" &&
+        update.includes("<system-update>") &&
+        update.includes(`&lt;context key="${turn!.key}"&gt;\n${marker}\n&lt;/context&gt;`)
+      );
+    };
+    expect(inSystem(first, first!.key), "the first prompt's context in the system message").toBe(true);
+    expect(announced(second), "the second prompt's context announced before it").toBe(true);
+    expect(inSystem(second, first!.key), "the first context kept").toBe(true);
+    // After the compaction both earlier entries are in the system message.
+    expect(inSystem(third, first!.key) && inSystem(third, second!.key), "entries after compaction").toBe(true);
+    expect(announced(third), "the third prompt's context announced before it").toBe(true);
+    // A second prompt posted while the session's execution runs. Its prompt
+    // hook runs when it is posted, so its entry is announced at the running
+    // execution's next step: just before a steered prompt, which joins that
+    // step, but ahead of a queued one, which the model reads a step later.
+    type Concurrent = {
+      timeline: { hook: string; messageID?: string }[];
+      requests: { role: string; text?: string; fragments: string[] }[][];
+    };
+    const [steer, queue] = capture.concurrent as Concurrent[];
+    const laterKey = (c: Concurrent) => keyOf(c.timeline.filter((row) => row.hook === "prompt")[1]!.messageID!);
+    const announces = (message: { fragments: string[] } | undefined, key: string) =>
+      message?.fragments.some((f) => f.includes("<system-update>") && f.includes(`&lt;context key="${key}"&gt;`)) ===
+      true;
+    const steered = steer!.requests.find((messages) => messages.some((m) => m.text === "Second prompt, steer."))!;
+    const at = steered.findIndex((m) => m.text === "Second prompt, steer.");
+    expect(announces(steered[at - 1], laterKey(steer!)), "a steered prompt's context just before it").toBe(true);
+    const early = queue!.requests.find((messages) => messages.some((m) => announces(m, laterKey(queue!))));
+    expect(early, "a queued prompt's context announced").toBeDefined();
+    expect(
+      early!.some((m) => m.text === "Second prompt, queue."),
+      "a queued prompt's context announced before the prompt arrives",
+    ).toBe(false);
+    expect(queue!.requests.some((messages) => messages.some((m) => m.text === "Second prompt, queue."))).toBe(true);
+    announce(
+      routeLine("prompt-context", {
+        pinned: process.env["HOOKNOSTIC_PLAYBACK_VERSION"],
+        version,
+        reported: await readFile(join(root, "native-version.stdout.log"), "utf8").catch(() => ""),
+        phases: parsePhases(await readFile(join(root, "phases.jsonl"), "utf8")),
+      }),
+    );
+  }, 120000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {
