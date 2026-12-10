@@ -19,7 +19,7 @@ import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { deleteNames } from "../../../scripts/environment-names.mjs";
+import { deleteNames, withoutNames } from "../../../scripts/environment-names.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -147,6 +147,24 @@ function scratchParent(prefix: string, keep: string | undefined) {
     async release(root: string): Promise<void> {
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
+  };
+}
+
+/**
+ * drive.mjs's environment from this suite: its root made in `artifactDir`. An
+ * inherited HKN_CAPTURE_ROOT, in any spelling on Windows, would otherwise name
+ * the root itself, so every drive would share one folder outside the suite's,
+ * and an inherited HKN_PLAYBACK_ARTIFACT_DIR spelled otherwise could shadow
+ * the suite's own.
+ */
+function v2DriveEnv(
+  env: NodeJS.ProcessEnv,
+  artifactDir: string,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  return {
+    ...withoutNames(env, ["HKN_CAPTURE_ROOT", "HKN_PLAYBACK_ARTIFACT_DIR"], { platform }),
+    HKN_PLAYBACK_ARTIFACT_DIR: artifactDir,
   };
 }
 
@@ -714,6 +732,14 @@ describe("OpenCode v2 playback scratch", () => {
     }
   });
 
+  it("gives drive.mjs the suite's folder, never an inherited capture root", () => {
+    const inherited = { PATH: "/usr/bin", HKN_CAPTURE_ROOT: "/elsewhere", hkn_playback_artifact_dir: "/other" };
+    expect(v2DriveEnv(inherited, "/suite", "win32")).toEqual({ PATH: "/usr/bin", HKN_PLAYBACK_ARTIFACT_DIR: "/suite" });
+    expect(v2DriveEnv({ hkn_capture_root: "/elsewhere" }, "/suite", "win32")).toEqual({
+      HKN_PLAYBACK_ARTIFACT_DIR: "/suite",
+    });
+  });
+
   it("releases a root the suite made, in a parent kept for CI too", async () => {
     const keep = await mkdtemp(join(tmpdir(), "hooknostic-v2-scratch-keep-"));
     try {
@@ -731,7 +757,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   const scratch = scratchParent("hooknostic-v2-suite-", process.env["HKN_PLAYBACK_ARTIFACT_DIR"]);
   afterAll(() => scratch.remove(), 60000);
   /** drive.mjs makes its root in HKN_PLAYBACK_ARTIFACT_DIR. */
-  const driveEnv = (): NodeJS.ProcessEnv => ({ ...process.env, HKN_PLAYBACK_ARTIFACT_DIR: scratch.dir() });
+  const driveEnv = (): NodeJS.ProcessEnv => v2DriveEnv(process.env, scratch.dir());
   /** The root drive.mjs printed, which must be in the parent this suite removes. */
   const driveRoot = (stdout: string): string => {
     const { root } = JSON.parse(stdout.split("\n").find((line) => line.startsWith('{"root"'))!) as { root: string };
@@ -1751,11 +1777,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: driveEnv(),
         timeoutMs: 100000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const capture = JSON.parse(await readFile(join(root, "decline.json"), "utf8"));
       expect(capture.errors).toEqual([]);
       type Outcome = {
@@ -1831,11 +1857,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "shell-background"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: driveEnv(),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
     const captured = await readEventRecords(join(root, "captured/events.jsonl"));
     const after = (id: string) =>
@@ -1930,11 +1956,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "codemode-ask"], {
       cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: process.env,
+      env: driveEnv(),
       timeoutMs: 90000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const capture = JSON.parse(await readFile(join(root, "codemode.json"), "utf8"));
     expect(capture.errors).toEqual([]);
     expect(capture.terminals.map((terminal: { type: string }) => terminal.type)).toEqual([
@@ -2160,11 +2186,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
         cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: process.env,
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
       const captured = await readEventRecords(join(root, "captured/events.jsonl"));
       const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
