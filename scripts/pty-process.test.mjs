@@ -353,7 +353,8 @@ describe("startPtyHost's private-environment handshake", () => {
       module: "stand-in-node-pty",
       startProcess: () => child,
       onError: (message) => errors.push(message),
-      ...(privateEnv === undefined ? {} : { privateEnv }),
+      // null: a host started without a private environment.
+      ...(privateEnv === null ? {} : { privateEnv }),
     });
   const delivered = (child) => child.sent.filter((message) => message?.type === "private-env");
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -411,17 +412,32 @@ describe("startPtyHost's private-environment handshake", () => {
       expect(delivered(child)).toEqual([]);
       expect(errors.join("\n").includes(SECRET)).toBe(false);
       expect(errors.at(-1)).toBe("pty host: asked for the private environment after it had gone; nothing sent");
-      // The handshake's own listeners are off again: none of the three is left.
-      expect(["disconnect", "error"].map((name) => child.listenerCount(name))).toEqual([0, 0]);
+      // The handshake's own listeners are off again: the host is back to what
+      // a host started without a private environment carries.
+      expect(listenerCounts(child)).toEqual(baseline());
     },
   );
 
-  it("leaves no listener of its own on the host once the values are sent", async () => {
+  // Counted against a host started without privateEnv, not against zero, so
+  // listeners startPtyHost keeps for every caller don't count.
+  const LISTENED = ["error", "exit", "disconnect", "message"];
+  const listenerCounts = (child) => Object.fromEntries(LISTENED.map((name) => [name, child.listenerCount(name)]));
+  const baseline = () => {
+    const plain = standInHost();
+    start(plain, [], null);
+    return listenerCounts(plain);
+  };
+
+  it("adds listeners of its own while the values wait, and leaves none once they are sent", async () => {
+    const expected = baseline();
     const child = standInHost();
     start(child, []);
+    // While pending, the handshake's own listeners are on (so this test sees them come off).
+    expect(listenerCounts(child)).not.toEqual(expected);
     child.emit("message", { type: "private-env-request" });
     await settle();
-    expect(["disconnect", "error"].map((name) => child.listenerCount(name))).toEqual([0, 0]);
+    expect(delivered(child)).toHaveLength(1);
+    expect(listenerCounts(child)).toEqual(expected);
   });
 
   it.each(["closed before the send", "callback", "throw"])(
