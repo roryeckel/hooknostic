@@ -8,7 +8,8 @@
 // (configuration such as .npmrc, an archive, notes), is left alone.
 // scripts/opencode-v2-containment.test.mjs pins the literal names against the
 // drive's code, and covers the computed ones by behaviour.
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 
 import { DIAGNOSTIC_FILES, outputLog } from "../../packages/cli/test/playback-diagnostics.ts";
@@ -84,54 +85,176 @@ export function outputFiles() {
   ];
 }
 
-/** Whether `entry` (relative to the root) names something this drive can create. */
+/** `entry` as a relative path with forward slashes, or undefined if it climbs out or is absolute. */
+function relativeEntry(entry) {
+  if (typeof entry !== "string" || entry === "" || isAbsolute(entry)) return undefined;
+  const name = normalize(entry).replaceAll("\\", "/");
+  if (name.split("/").includes("..")) return undefined;
+  return name;
+}
+
+/**
+ * Whether `entry` (relative to the root) names something this drive can
+ * create: an output name, a name it creates when needed, the pack folder, or
+ * anything inside a folder it creates.
+ */
 export function claimable(entry) {
-  if (typeof entry !== "string" || entry === "" || isAbsolute(entry)) return false;
-  const name = normalize(entry);
-  if (name.split(/[\\/]/).includes("..")) return false;
-  return (
-    outputFiles().map(normalize).includes(name) || CREATED_WHEN_NEEDED.includes(name) || PACKED.test(name)
-  );
+  const name = relativeEntry(entry);
+  if (name === undefined) return false;
+  if (outputFiles().map((file) => file.replaceAll("\\", "/")).includes(name)) return true;
+  const [first, ...rest] = name.split("/");
+  if (rest.length === 0) return CREATED_WHEN_NEEDED.includes(first) || PACKED.test(first);
+  return (CREATED_WHEN_NEEDED.includes(first) && first !== ".npmrc") || PACKED.test(first);
+}
+
+const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
+const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+/** Every file and folder under `folder` (relative to `root`), folders included. */
+function walk(root, folder) {
+  const files = [];
+  const folders = [folder];
+  for (const name of readdirSync(join(root, folder))) {
+    const entry = `${folder}/${name}`;
+    if (lstatSync(join(root, entry)).isDirectory()) {
+      const inner = walk(root, entry);
+      files.push(...inner.files);
+      folders.push(...inner.folders);
+    } else files.push(entry);
+  }
+  return { files, folders };
+}
+
+/**
+ * The previous run's manifest, as a cleanup plan: the recorded files still
+ * present and unchanged (to remove), the recorded folders (to remove if then
+ * empty), and what makes it ambiguous. A missing manifest is an empty plan.
+ */
+function planCleanup(root, realRoot) {
+  const plan = { files: [], folders: [], recorded: new Set(), problems: [] };
+  const path = join(root, MANIFEST);
+  if (!existsSync(path)) return plan;
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    plan.problems.push(`${MANIFEST} is not readable JSON`);
+    return plan;
+  }
+  const shaped =
+    manifest !== null &&
+    typeof manifest === "object" &&
+    manifest.version === 1 &&
+    typeof manifest.runId === "string" &&
+    typeof manifest.root === "string" &&
+    Array.isArray(manifest.files) &&
+    Array.isArray(manifest.folders);
+  if (!shaped) {
+    plan.problems.push(`${MANIFEST} is not a manifest this drive writes`);
+    return plan;
+  }
+  if (fold(manifest.root) !== fold(realRoot)) {
+    plan.problems.push(`${MANIFEST} describes another root, ${manifest.root}`);
+    return plan;
+  }
+  for (const file of manifest.files) {
+    const name = relativeEntry(file?.path);
+    if (name === undefined || !claimable(name) || typeof file.size !== "number" || typeof file.sha256 !== "string") {
+      plan.problems.push(`${MANIFEST} records ${JSON.stringify(file?.path)}, which is not a file this drive creates`);
+      continue;
+    }
+    plan.recorded.add(name);
+    const full = join(root, name);
+    if (!existsSync(full)) continue;
+    const stat = lstatSync(full);
+    if (!stat.isFile() || stat.size !== file.size || digest(full) !== file.sha256) {
+      plan.problems.push(`${name} has changed since the run that recorded it`);
+    } else plan.files.push(full);
+  }
+  for (const folder of manifest.folders) {
+    const name = relativeEntry(folder);
+    if (name === undefined || !claimable(name)) {
+      plan.problems.push(`${MANIFEST} records the folder ${JSON.stringify(folder)}, which this drive does not create`);
+      continue;
+    }
+    plan.folders.push(join(root, name));
+  }
+  return plan;
 }
 
 /**
  * Starts a run in `root` (already checked for links: outward-links.mjs).
- * Removes what the previous run's manifest names, where claimable; refuses if
- * a file is left at an output name; and records, when this process exits,
- * every output and claimed entry present, as this run's manifest. Returns
- * `own(entry)`, which claims a name the run is about to create: its path in the
- * root, refused if something is already there.
+ *
+ * First the whole cleanup is decided: the previous run's manifest must be one
+ * this drive wrote for this root (its real location), and each file it records
+ * must be absent or unchanged (size and digest), and no file may sit at one of
+ * this run's output names unless the manifest recorded it. Anything else is
+ * ambiguous, and the run refuses before deleting anything. Only then are the
+ * recorded files removed, one by one, and each recorded folder if it is then
+ * empty: anything else in it stays.
+ *
+ * When this process exits, the run records what it created: every output and
+ * every file under what it claimed, with size and digest, and the folders it
+ * claimed, with the root's real location and a run id. Returns `own(entry)`,
+ * which claims a name the run is about to create: its path in the root,
+ * refused if something is already there.
  */
 export function startRun(root) {
-  let previous = [];
-  try {
-    previous = JSON.parse(readFileSync(join(root, MANIFEST), "utf8"));
-  } catch {
-    previous = [];
-  }
-  for (const entry of Array.isArray(previous) ? previous : []) {
-    if (claimable(entry)) rmSync(join(root, entry), { recursive: true, force: true });
-  }
-  rmSync(join(root, MANIFEST), { force: true });
+  const realRoot = realpathSync.native(root);
+  const plan = planCleanup(root, realRoot);
   for (const file of outputFiles()) {
-    if (existsSync(join(root, file))) {
-      throw new Error(
-        `Refusing to run in ${root}: ${file} is there, and no earlier run of this drive recorded creating it (${MANIFEST}). ` +
-          "Remove it, or use a fresh case root.",
-      );
+    const name = file.replaceAll("\\", "/");
+    if (existsSync(join(root, file)) && !plan.recorded.has(name)) {
+      plan.problems.push(`${name} is there, and no earlier run of this drive recorded creating it`);
     }
   }
+  if (plan.problems.length > 0) {
+    throw new Error(
+      `Refusing to reuse the case root ${root}: ${plan.problems.join("; ")}. Nothing was deleted: use a fresh case root.`,
+    );
+  }
+  for (const file of plan.files) rmSync(file);
+  for (const folder of plan.folders.sort((left, right) => right.length - left.length)) {
+    try {
+      rmdirSync(folder);
+    } catch {
+      // Not empty: something not recorded is in it, and stays.
+    }
+  }
+  rmSync(join(root, MANIFEST), { force: true });
   const claimed = new Set();
+  const runId = randomUUID();
   process.on("exit", () => {
-    const present = [...outputFiles(), ...claimed].filter((entry) => existsSync(join(root, entry)));
-    writeFileSync(join(root, MANIFEST), `${JSON.stringify(present, null, 2)}\n`);
+    const files = new Set();
+    const folders = new Set();
+    for (const file of outputFiles()) {
+      const name = file.replaceAll("\\", "/");
+      if (existsSync(join(root, name)) && lstatSync(join(root, name)).isFile()) files.add(name);
+    }
+    for (const entry of claimed) {
+      if (!existsSync(join(root, entry))) continue;
+      if (lstatSync(join(root, entry)).isDirectory()) {
+        const inner = walk(root, entry);
+        for (const file of inner.files) files.add(file);
+        for (const folder of inner.folders) folders.add(folder);
+      } else files.add(entry);
+    }
+    const manifest = {
+      version: 1,
+      runId,
+      root: realRoot,
+      files: [...files].map((name) => ({ path: name, size: statSync(join(root, name)).size, sha256: digest(join(root, name)) })),
+      folders: [...folders],
+    };
+    writeFileSync(join(root, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   });
   return {
     own(entry) {
       if (!claimable(entry)) throw new Error(`${entry} is not a name this drive creates (run-files.mjs)`);
       if (existsSync(join(root, entry))) {
         throw new Error(
-          `Refusing to create ${entry} in ${root}: something is already there that no run of this drive recorded creating.`,
+          `Refusing to create ${entry} in ${root}: something is already there that no run of this drive recorded creating. ` +
+            "Use a fresh case root.",
         );
       }
       claimed.add(entry);

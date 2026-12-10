@@ -2,7 +2,16 @@
 // a file it writes, in place or by append, that is a link out of the root or
 // a hard link to a file outside it is refused before anything is written or
 // started, and the records an earlier run appended do not carry into a new one.
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -146,7 +155,8 @@ describe("OpenCode v2's drive in a reused case root", () => {
     const caseRoot = join(root, "case-rerun");
     await runDrive("rerun-first", caseRoot);
     const manifest = JSON.parse(readFileSync(join(caseRoot, MANIFEST), "utf8"));
-    expect(manifest).toContain("phases.jsonl");
+    expect(manifest.files.map((file) => file.path)).toContain("phases.jsonl");
+    expect(manifest.root).toBe(realpathSync.native(caseRoot));
     // An earlier record the next run must not read: the tee's.
     mkdirSync(join(caseRoot, "captured"), { recursive: true });
     await runDrive("rerun-second", caseRoot);
@@ -185,5 +195,81 @@ describe("OpenCode v2's drive in a reused case root", () => {
     expect(archive).not.toMatch(/aaa-stale/);
     expect(archive).toMatch(/packed-[0-9a-f-]{36}[\\/][^\\/]+\.tgz$/);
     expect(readFileSync(join(caseRoot, "aaa-stale.tgz"), "utf8")).toBe("not a package\n");
+  }, 400_000);
+
+  // A manifest is evidence only of what it recorded, in the root it names, as
+  // the files were then. Anything else is ambiguous: the run refuses, and
+  // leaves every byte in place.
+  const refusedLeavingAll = (result) => {
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toMatch(/Refusing to reuse the case root .*Nothing was deleted: use a fresh case root/);
+    expect(result.started, "OpenCode was started").toBe(false);
+  };
+
+  it("refuses a manifest copied in that names a caller's .npmrc, and keeps the file", async () => {
+    for (const [label, manifest] of [
+      ["list", JSON.stringify([".npmrc"])],
+      [
+        "other-root",
+        JSON.stringify({
+          version: 1,
+          runId: "copied",
+          root: join(root, "somewhere-else"),
+          files: [{ path: ".npmrc", size: 1, sha256: "0".repeat(64) }],
+          dirs: [],
+        }),
+      ],
+    ]) {
+      const caseRoot = join(root, `case-copied-${label}`);
+      mkdirSync(caseRoot, { recursive: true });
+      writeFileSync(join(caseRoot, ".npmrc"), "registry=https://registry.example.invalid/\n");
+      writeFileSync(join(caseRoot, MANIFEST), manifest);
+      const result = await runDrive(`copied-${label}`, caseRoot);
+      refusedLeavingAll(result);
+      expect(readFileSync(join(caseRoot, ".npmrc"), "utf8"), label).toBe(
+        "registry=https://registry.example.invalid/\n",
+      );
+    }
+  }, 400_000);
+
+  it("refuses a recorded file that has changed since, and keeps it", async () => {
+    const caseRoot = join(root, "case-changed");
+    await runDrive("changed-first", caseRoot);
+    const phases = join(caseRoot, "phases.jsonl");
+    writeFileSync(phases, `${readFileSync(phases, "utf8")}a caller's line\n`);
+    const before = readFileSync(phases, "utf8");
+    const result = await runDrive("changed-second", caseRoot);
+    refusedLeavingAll(result);
+    expect(result.output).toMatch(/phases\.jsonl has changed/);
+    expect(readFileSync(phases, "utf8")).toBe(before);
+  }, 400_000);
+
+  it("refuses a truncated manifest and one that is not JSON, deleting nothing", async () => {
+    for (const [label, manifest] of [
+      ["truncated", '{"version":1,"runId":"x","root":'],
+      ["not-json", "not a manifest\n"],
+    ]) {
+      const caseRoot = join(root, `case-${label}`);
+      mkdirSync(join(caseRoot, "relocated"), { recursive: true });
+      writeFileSync(join(caseRoot, "relocated", "kept.txt"), "kept\n");
+      writeFileSync(join(caseRoot, MANIFEST), manifest);
+      const result = await runDrive(label, caseRoot);
+      refusedLeavingAll(result);
+      expect(readFileSync(join(caseRoot, MANIFEST), "utf8"), label).toBe(manifest);
+      expect(readFileSync(join(caseRoot, "relocated", "kept.txt"), "utf8"), label).toBe("kept\n");
+    }
+  }, 400_000);
+
+  it("keeps a note a caller added under relocated/ after a run, and refuses the package run that needs it empty", async () => {
+    const caseRoot = join(root, "case-relocated-note");
+    await runDrive("relocated-first", caseRoot, "package");
+    expect(existsSync(join(caseRoot, "relocated"))).toBe(true);
+    writeFileSync(join(caseRoot, "relocated", "caller-note.txt"), "the caller's\n");
+    const result = await runDrive("relocated-second", caseRoot, "package");
+    // The recorded files go, the folder stays for the note, and package mode,
+    // which installs into relocated/ and needs it new, refuses.
+    expect(readFileSync(join(caseRoot, "relocated", "caller-note.txt"), "utf8")).toBe("the caller's\n");
+    expect(result.code).not.toBe(0);
+    expect(result.output).toMatch(/Refusing to create relocated/);
   }, 400_000);
 });
