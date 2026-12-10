@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, copyFile, writeFile, readdir, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, copyFile, writeFile, readdir, realpath, rm } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { assertNoOutwardLinks } from "./outward-links.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
@@ -15,6 +17,20 @@ const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
 const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
 await mkdir(root, { recursive: true });
+// A reused root may hold links an earlier run or anyone left, or a file with a
+// second name outside it: refused before anything is written, and again
+// before each phase that starts a child (outward-links.mjs, #355's rule).
+assertNoOutwardLinks(root);
+// Then the records a run appends to, so an earlier run's lines never join this
+// one's: the tee's, the diagnostics', the MCP server's, the notification
+// trace, and the permission probe's in the project. Everything else the drive
+// writes replaces its file whole.
+for (const record of ["captured", "phases.jsonl", "mcp-calls.jsonl", "notifications.jsonl", join("project", "permission-executed.txt")]) {
+  await rm(join(root, record), { recursive: true, force: true });
+}
+for (const name of await readdir(root)) {
+  if (/\.(?:stdout|stderr)\.log$/.test(name)) await rm(join(root, name), { force: true });
+}
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
 const diagnostics = createPlaybackDiagnostics(root, effect);
@@ -23,6 +39,7 @@ const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExec
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
 );
 async function runCaptureProcess(phase, command, args, options) {
+  assertNoOutwardLinks(root);
   return diagnostics.run(phase, async () => {
     const result = await runProcess(command, args, {
       ...options,
@@ -383,11 +400,13 @@ if (effect === "nested") {
   const target = { id: "opencode", version: opencodeV2Harness.referenceVersion, delivery: "project", output: "." };
   const adapter = resolveTargetAdapter(opencodeAdapter(), target).adapter;
   const build = (dir, label) => buildPlaybackArtifact(adapter, dir, { delivery: "project", project: true, label });
+  assertNoOutwardLinks(root);
   try { await diagnostics.run("native-nested", async () => (await import("./nested.mjs")).driveNested({ executable, root, project, env, build })); }
   finally { clearInterval(snapshotTimer); snapshotRequests(); await model.close(); }
   process.exit(0);
 }
 if (effect === "notifications") {
+  assertNoOutwardLinks(root);
   try { await diagnostics.run("native-notifications", async () => (await import("./notification-drive.mjs")).driveNotifications({ executable, root, project, env })); }
   finally { clearInterval(snapshotTimer); snapshotRequests(); await model.close(); }
   if (model.requests.length) throw new Error("Notification probe made a model request");
@@ -395,6 +414,7 @@ if (effect === "notifications") {
 }
 if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith("decline") || codemode || effect === "stop" || effect.startsWith("provider-") || effect.endsWith("-oauth") || effect.startsWith("subagent-reload") || effect === "subagent-api-child") {
   const { driveLifecycle } = await import("./lifecycle.mjs");
+  assertNoOutwardLinks(root);
   try {
     await diagnostics.run("native-lifecycle", () => driveLifecycle({ executable, root, project, env, model, remote }));
   } finally {
@@ -406,6 +426,7 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
   }
   process.exit(0);
 }
+assertNoOutwardLinks(root);
 diagnostics.start("native-run", { command: executable, cwd: project });
 const child = spawn(
   executable,
