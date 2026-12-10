@@ -268,3 +268,46 @@ describe("copyJsonValue", () => {
     expect(copy.a).not.toBe(copy.b);
   });
 });
+
+describe("objects with an internal slot", () => {
+  // Behind Object.prototype, each passes a prototype check, and its own keys
+  // and descriptors look like a plain record's, but what it holds lives in a
+  // slot no property shows: a copy as a record would change its type, and a
+  // typed array's elements would become keys. Each kind here was accepted
+  // before the walk asked for slots.
+  const posing = (make: () => object): object =>
+    Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "x" });
+  const kinds: [string, () => object][] = [
+    ["a typed array", () => new Uint8Array(2)],
+    ["a DataView", () => new DataView(new ArrayBuffer(1))],
+    ["an ArrayBuffer", () => new ArrayBuffer(1)],
+    ["a SharedArrayBuffer", () => new SharedArrayBuffer(1)],
+    ["a Date", () => new Date(0)],
+    ["a Map", () => new Map()],
+    ["a Set", () => new Set()],
+    ["a WeakMap", () => new WeakMap()],
+    ["a WeakSet", () => new WeakSet()],
+    ["a Boolean wrapper", () => Object(false) as object],
+    ["a Number wrapper", () => Object(1) as object],
+    ["a BigInt wrapper", () => Object(1n) as object],
+    ["a Symbol wrapper", () => Object(Symbol("x")) as object],
+    ["a Promise", () => Promise.resolve(1)],
+    ["a Map iterator", () => new Map().keys()],
+    ["a Set iterator", () => new Set().values()],
+    ["a generator", () => (function* () {})()],
+  ];
+
+  it.each(kinds)("refuses %s whatever its prototype, and never copies it", (_name, make) => {
+    expect(findNonJsonPath(posing(make))).toBe("$");
+    expect(findNonJsonPath({ nested: [posing(make)] })).toBe("$.nested[0]");
+    expect(isJsonValue(posing(make))).toBe(false);
+    expect(() => copyJsonValue(posing(make), { freeze: true })).toThrow("not a JSON value at $:");
+    expect(() => copyJsonValue({ a: posing(make) }, { freeze: false })).toThrow("not a JSON value at $.a:");
+  });
+
+  it("accepts a Proxy of a plain record, asking it nothing more", () => {
+    // A Proxy has no slot of its own: what it is, is what its traps answer,
+    // each asked once (see "observes each trap of an object at most once").
+    expect(copyJsonValue(new Proxy({ command: "x" }, {}), { freeze: true })).toEqual({ command: "x" });
+  });
+});

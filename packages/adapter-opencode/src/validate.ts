@@ -8,7 +8,11 @@ import type { Effect, HookEvent } from "@hooknostic/sdk";
  * verified on 1.18.18). The write defends against:
  *
  * - any value a hook returns as a replacement, of any type or shape: refused
- *   at dispatch with HN401 unless it is, and copies as, a plain record;
+ *   at dispatch with HN401 unless it is a plain record. Dispatch reads it
+ *   once, by the shared JSON walk, which refuses anything else that is not
+ *   a JSON value (an object with an internal slot behind a plain prototype
+ *   included); this validator then refuses a JSON value that is not a
+ *   record;
  * - a host input that is not the plain JSON-shaped record OpenCode produces
  *   for a tool call: refused at dispatch with HN401. This is a guarantee
  *   about the top-level record only, and needs no more: the write deletes
@@ -77,27 +81,18 @@ export function isPlainRecord(value: unknown): value is Record<PropertyKey, unkn
 }
 
 /**
- * A replacement a hook returned, refused unless it is a plain record that
- * copies as one: the copy is what gets written, and a value with a brand
- * behind Object.prototype (a Date, an Error) copies as its brand. Copying
- * runs only getters the hook put on its own value.
- */
-function plainReplacement(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  try {
-    return isPlainRecord(clone(value));
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Payload constraints that apply with or without a live call, in both
  * families: only a plain record can be written in place. An array would
  * leave the input "0" keys, and anything else has no keys to write.
+ *
+ * `effect.input` is dispatch's frozen copy, never the hook's own value: the
+ * shared JSON walk has already refused, as HN401, anything that is not a JSON
+ * value, an object with an internal slot (a typed array, a Date, a Map) behind
+ * a plain prototype included. So the copy is made of plain records and arrays
+ * all the way down, and this needs only its top-level shape.
  */
 export function validateOpenCodeEffect(effect: Effect): string | undefined {
-  if (effect.kind === "replaceInput" && !plainReplacement(effect.input)) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
     return "OpenCode cannot apply a replacement that is not a plain object";
   }
   return undefined;

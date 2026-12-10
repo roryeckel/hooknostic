@@ -112,3 +112,26 @@ Consequences:
   receives every value as the hook wrote it. OpenCode v2 already handed over a
   `structuredClone`, which keeps `-0` but not a null prototype; it is unchanged here.
 - `copyJsonValue` is a new SDK export, beside `findNonJsonPath` and `isJsonValue`.
+
+## Note — 2026-12-10: an object with an internal slot is not a JSON value
+
+The 2026-12-09 amendment's walk judged an object by its own keys, its prototype and its
+own descriptors. An object whose meaning lives in an internal slot (a typed array, a
+`Date`, a `Map`, a boxed primitive), given `Object.prototype` by `Object.setPrototypeOf`,
+passed all of those, and its copy was a plain record of what its slot does not hold: a
+typed array's elements became keys, and a `Date` or `Map` an empty record. A target's
+validator, which judges the copy, could not tell; OpenCode's, which refuses anything
+but a plain record, accepted such a rewrite and wrote it.
+
+The walk now also asks, once per object, which internal slots it has: engine type checks
+taken when the SDK loads (`ArrayBuffer.isView`, and `node:util`'s `types`), which read no
+property and run no Proxy trap. An object with a slot is refused as HN401 whatever its
+prototype: a typed array or `DataView`, an `ArrayBuffer` or `SharedArrayBuffer`, a boxed
+primitive, a `Date`, `RegExp`, `Map`, `Set`, `WeakMap` or `WeakSet`, a `Map` or `Set`
+iterator, a generator, a `Promise`, a native error or a module namespace. A `WeakRef`, a
+`FinalizationRegistry`, an array or string iterator, and an instance of a class defined
+in JavaScript cannot be told this way without calling into it; their copy holds only
+their own enumerable data properties, as before. A check a runtime lacks is left out, so
+that kind goes undetected there rather than every object being refused. The check and
+the copy are still one walk, so they cannot disagree, and every adapter gets the
+refusal.

@@ -7,6 +7,8 @@
  * (`bigint`, cycles), or changes type (`Date`, `Map`, class instances) on the
  * way out. The dispatcher rejects non-JSON payloads as HN401 instead.
  */
+import { types } from "node:util";
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
@@ -20,6 +22,45 @@ const STOP = new Error("not a canonical JSON value");
 
 /** Ends the walk at `path`: records it, then throws `STOP`. */
 type Stop = (path: string) => never;
+
+/*
+ * Slot checks: whether an object carries an internal slot that gives it a
+ * meaning no own property shows (a typed array's elements, a Date's time, a
+ * Map's entries, a boxed primitive's value). Taken when this module loads.
+ * Each asks the engine what kind of object it is: no property is read, no
+ * Proxy trap runs (a Proxy has no such slot, and answers false), and nothing
+ * a hook defines is called. `ArrayBuffer.isView` is the language's own; the
+ * rest are `node:util`'s `types`, which both Node and Bun provide. One a
+ * runtime lacks is left out, so that kind goes undetected there instead of
+ * every object being refused.
+ */
+const slotChecks: ((value: object) => boolean)[] = [
+  (value) => ArrayBuffer.isView(value),
+  ...(
+    [
+      types.isAnyArrayBuffer,
+      types.isBoxedPrimitive,
+      types.isDate,
+      types.isRegExp,
+      types.isMap,
+      types.isSet,
+      types.isWeakMap,
+      types.isWeakSet,
+      types.isMapIterator,
+      types.isSetIterator,
+      types.isGeneratorObject,
+      types.isPromise,
+      types.isNativeError,
+      types.isModuleNamespaceObject,
+    ] as unknown[]
+  ).filter((check): check is (value: object) => boolean => typeof check === "function"),
+];
+
+/** Whether `current` has one of the internal slots `slotChecks` can tell. */
+function hasSlot(current: object): boolean {
+  for (const check of slotChecks) if (check(current)) return true;
+  return false;
+}
 
 function isPlainPrototype(prototype: unknown): prototype is object | null {
   return prototype === Object.prototype || prototype === null;
@@ -69,6 +110,8 @@ interface Inspected {
  * 5. Above `current`, the chain of the prototype from 2, once validated:
  *    each link's `toJSON` descriptor and prototype, once (`inheritsToJson`,
  *    which never observes `current` again).
+ * 6. For an object, which internal slots it has (`hasSlot`): engine type
+ *    checks taken at load, which read no property and run no trap.
  * Everything below is derived from those observations, and the copy is
  * built only from them: its prototype is the validated prototype from 2,
  * whose chain 5 checked, and its values come from the data descriptors of 4.
@@ -84,13 +127,25 @@ interface Inspected {
  *     and no own `toJSON`, refused by its key without a lookup;
  * (d) nothing on the validated prototype's chain has a `toJSON`;
  * (e) every element and property is a data property: an accessor is refused
- *     without being called, and no getter or `get` trap ever runs.
+ *     without being called, and no getter or `get` trap ever runs;
+ * (f) an object has no internal slot that gives it a meaning its own
+ *     properties do not show, whatever its prototype: a typed array or
+ *     DataView, an ArrayBuffer or SharedArrayBuffer, a boxed primitive, a
+ *     Date, RegExp, Map, Set, WeakMap or WeakSet, a Map or Set iterator, a
+ *     generator, a Promise, a native error or a module namespace. Behind a
+ *     plain prototype each would pass (a) to (e), and its copy would be a
+ *     record of what its slot does not hold: a typed array's elements as
+ *     keys, a Date or Map as an empty record. A WeakRef, a FinalizationRegistry,
+ *     an array or string iterator, and an instance of a class defined in
+ *     JavaScript (a host's URL or AbortController) cannot be told this way;
+ *     their copy holds only their own enumerable data properties.
  */
 function inspect(current: object, path: string, stop: Stop): Inspected {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current) as object | null;
   const array = Array.isArray(current);
   if (array ? prototype !== Array.prototype : !isPlainPrototype(prototype)) return stop(path);
+  if (!array && hasSlot(current)) return stop(path);
   if (inheritsToJson(prototype, current)) return stop(path);
   if (array) {
     // "length" is one of the keys, so this is its one look.
@@ -194,7 +249,7 @@ function walk(value: unknown, copy: { freeze: boolean } | undefined, state: { st
 
 /**
  * Locate the first value that is not a canonical JSON value (null, boolean,
- * finite number, string, array, plain object — acyclic, data properties only).
+ * finite number, string, array, plain object â€” acyclic, data properties only).
  * Returns a path such as `$`, `$.tool.args[2]` or `undefined` when the whole
  * value is JSON. Observes each object's keys, prototype and own descriptors
  * once: no getter runs. Never throws, whatever a Proxy trap does.

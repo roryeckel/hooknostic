@@ -368,7 +368,15 @@ describe("v2 captured boundary", () => {
               hook("tool.before", {
                 id: "rewrite",
                 capabilities: { "tool.before.input.replace": "required", "tool.before.block": "optional" },
-                run: () => (replacement === undefined ? undefined : replaceInput(structuredClone(replacement))),
+                // A function makes the replacement, for a value a clone would change.
+                run: () =>
+                  replacement === undefined
+                    ? undefined
+                    : replaceInput(
+                        typeof replacement === "function"
+                          ? (replacement as () => unknown)()
+                          : structuredClone(replacement),
+                      ),
               }),
               // A later guard, which must judge the input that will run.
               hook("tool.before", {
@@ -449,6 +457,46 @@ describe("v2 captured boundary", () => {
       expect(seen).toEqual([]);
       expect(reports.filter((line) => refusal.test(line))).toHaveLength(1);
     });
+
+    // A hook's own value with an internal slot, behind Object.prototype. Read
+    // as a plain record, a typed array's elements would be written as keys,
+    // and every other kind would lose what its slot held. Dispatch refuses it
+    // as HN401 when it first reads the value (its effect check, by the shared
+    // JSON walk), so no later check sees a record it would have refused.
+    const slotted = (make: () => object) => (): object =>
+      Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, { command: "echo rewritten" });
+    const slottedValues = [
+      ["a typed array", slotted(() => new Uint8Array(2))],
+      ["a DataView", slotted(() => new DataView(new ArrayBuffer(1)))],
+      ["an ArrayBuffer", slotted(() => new ArrayBuffer(1))],
+      ["a Date", slotted(() => new Date(0))],
+      ["a Map", slotted(() => new Map())],
+      ["a Number wrapper", slotted(() => Object(1) as object)],
+    ] as const;
+    const unreadable = /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned a value that is not a valid effect: /m;
+
+    it.each(slottedValues)(
+      "refuses %s behind Object.prototype as HN401: the original call goes on",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original);
+        expect(outcome).toBe("ran");
+        expect(live).toEqual(original);
+        expect(seen).toEqual([original]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+        expect(reports.filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      },
+    );
+
+    it.each(slottedValues)(
+      "blocks the call when %s behind Object.prototype is refused under onHookError: block",
+      async (_name, make) => {
+        const { outcome, live, seen, reports } = await drive(make, original, { onHookError: "block" });
+        expect(outcome).toMatch(/^hook "rewrite" failed: hook "rewrite" returned a value that is not a valid effect/);
+        expect(live).toEqual(original);
+        expect(seen).toEqual([]);
+        expect(reports.filter((line) => unreadable.test(line))).toHaveLength(1);
+      },
+    );
 
     const internal = (message: string) => (line: string) =>
       line.startsWith(`hooknostic internal [execute.before]: ${message}`);

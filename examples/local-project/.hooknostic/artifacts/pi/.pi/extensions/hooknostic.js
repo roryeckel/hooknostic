@@ -212,7 +212,33 @@ function hook(event, spec) {
 }
 
 // ../../packages/sdk/dist/json.js
+import { types } from "node:util";
 var STOP = new Error("not a canonical JSON value");
+var slotChecks = [
+  (value) => ArrayBuffer.isView(value),
+  ...[
+    types.isAnyArrayBuffer,
+    types.isBoxedPrimitive,
+    types.isDate,
+    types.isRegExp,
+    types.isMap,
+    types.isSet,
+    types.isWeakMap,
+    types.isWeakSet,
+    types.isMapIterator,
+    types.isSetIterator,
+    types.isGeneratorObject,
+    types.isPromise,
+    types.isNativeError,
+    types.isModuleNamespaceObject
+  ].filter((check) => typeof check === "function")
+];
+function hasSlot(current) {
+  for (const check of slotChecks)
+    if (check(current))
+      return true;
+  return false;
+}
 function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
@@ -235,6 +261,8 @@ function inspect(current, path, stop) {
   const prototype = Object.getPrototypeOf(current);
   const array2 = Array.isArray(current);
   if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (!array2 && hasSlot(current))
     return stop(path);
   if (inheritsToJson(prototype, current))
     return stop(path);
@@ -4960,7 +4988,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types = [];
+  const types2 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -4972,12 +5000,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types.includes(member))
-        types.push(member);
+      if (!types2.includes(member))
+        types2.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types.length === 1 ? types[0] : types;
+  schema.type = types2.length === 1 ? types2[0] : types2;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -5641,8 +5669,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const types2 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -5655,7 +5683,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types2.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();
