@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { checkHarnessLaunch, resolveExecutable } from "./harness-launch.mjs";
+import { checkHarnessLaunch, launchArgs, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
 import { processStartTime, registerStandIn, startStandInRun } from "./stand-in-run.mjs";
 
@@ -337,5 +337,25 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(() => checkHarnessLaunch("codex", file, { cwd: root, self: { VITEST: "true", ...env } })).toThrow(
       /no Windows PowerShell at C:\\nowhere/,
     );
+  });
+
+  it("puts a registered stand-in's prefix before a launch's arguments, and nothing before anything else's", () => {
+    const run = liveRunFolder("prefix-run");
+    const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
+    const folder = join(run, "bin");
+    mkdirSync(folder, { recursive: true });
+    const withPrefix = join(folder, cmd("opencode"));
+    const without = join(folder, cmd("claude"));
+    for (const file of [withPrefix, without]) writeFileSync(file, "stand-in\n", { mode: 0o755 });
+    registerStandIn(withPrefix, self, { prefix: ["recorder.mjs"] });
+    registerStandIn(without, self);
+    // A real harness: a path the run never registered, outside its folder.
+    const real = mentioningLauncher(join(root, "installed"), "opencode");
+    const args = ["run", "--format", "json"];
+    expect(launchArgs(withPrefix, args, { self })).toEqual(["recorder.mjs", ...args]);
+    expect(launchArgs(without, args, { self })).toBe(args);
+    expect(launchArgs(real, args, { self })).toBe(args);
+    // Outside the test runner no registry is read: every launch is as given.
+    expect(launchArgs(withPrefix, args, { self: { HKN_STAND_IN_RUN: run } })).toBe(args);
   });
 });

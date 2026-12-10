@@ -24,8 +24,8 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { OUTPUT_PHASES, outputFiles, RUN_FOLDERS } from "../.capture/opencode-v2/run-files.mjs";
 import { runProcess } from "../packages/cli/test/harness-playback.js";
-import { registerStandIns, writeStandIns } from "./harness-stand-ins.mjs";
-import { standInTemp } from "./stand-in-run.mjs";
+import { writeStandIns } from "./harness-stand-ins.mjs";
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const drive = join(REPO, ".capture/opencode-v2/drive.mjs");
@@ -33,11 +33,10 @@ const drive = join(REPO, ".capture/opencode-v2/drive.mjs");
 const root = standInTemp("v2-containment-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// A stand-in OpenCode that records each start. It is one module with two ways
-// in: run as a script (a POSIX launcher runs `node recorder.mjs`), or
-// preloaded into the Windows stand-in below. Preloaded, it also loads into
-// every other Node process the drive starts (the drive itself, pnpm, npm), and
-// does nothing there: it acts only in the process it stands in for.
+// A stand-in OpenCode that records each start, with the NODE_OPTIONS it was
+// given (none: runDrive strips it). Node runs it as a script: a POSIX launcher
+// runs `node recorder.mjs`, and the Windows stand-in below is Node itself,
+// registered with recorder.mjs as its argument prefix.
 //
 // After a package install, it does what the package's MCP server does when
 // OpenCode starts it: writes package/src/startup.json in the installed
@@ -47,13 +46,12 @@ writeFileSync(
   recorder,
   [
     'import { appendFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";',
-    'import { basename, dirname, join } from "node:path";',
+    'import { dirname, join } from "node:path";',
     'import { fileURLToPath } from "node:url";',
     "const real = (file) => { try { return realpathSync(file); } catch { return undefined; } };",
-    "const asScript = process.argv[1] !== undefined && real(process.argv[1]) === real(fileURLToPath(import.meta.url));",
-    "const asOpenCode = /^opencode(\\.exe)?$/i.test(basename(process.execPath));",
-    "if (asScript || asOpenCode) {",
-    '  appendFileSync(process.env.HKN_LAUNCH_RECORD, "started\\n");',
+    "if (process.argv[1] !== undefined && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {",
+    '  const options = Object.entries(process.env).filter(([name]) => name.toUpperCase() === "NODE_OPTIONS");',
+    "  appendFileSync(process.env.HKN_LAUNCH_RECORD, `started; NODE_OPTIONS: ${JSON.stringify(options)}\\n`);",
     "  // OpenCode starts in the project, in the case root.",
     '  const server = join(dirname(process.cwd()), "relocated", "node_modules", "@hooknostic-probe", "v2", "package", "src");',
     "  if (existsSync(server)) {",
@@ -68,19 +66,15 @@ writeFileSync(
 // The stand-in the drive starts, directly, as it starts OpenCode. On POSIX a
 // launcher script. On Windows a .cmd cannot be spawned without a shell (Node
 // refuses it, EINVAL), so the stand-in is native: a copy of this Node,
-// registered as opencode.exe, told to run the recorder by a NODE_OPTIONS
-// preload in the drive's environment (runDrive), which the drive passes on.
+// registered as opencode.exe with an argument prefix, [recorder.mjs], which
+// the launch check hands the drive (launchArgs), so Node runs the recorder.
 let opencode;
-let preloadRecorder = {};
 if (process.platform === "win32") {
   const folder = join(root, "native-stand-ins");
   mkdirSync(folder);
   opencode = join(folder, "opencode.exe");
   copyFileSync(process.execPath, opencode);
-  registerStandIns(opencode);
-  const inherited = process.env.NODE_OPTIONS;
-  const preload = `--import=${pathToFileURL(recorder).href}`;
-  preloadRecorder = { NODE_OPTIONS: inherited ? `${inherited} ${preload}` : preload };
+  registerStandIn(opencode, process.env, { prefix: [recorder] });
 } else {
   opencode = join(writeStandIns(join(root, "stand-ins"), recorder, { names: ["opencode"] }), "opencode");
 }
@@ -122,12 +116,12 @@ async function runDrive(name, caseRoot, effect = "observe", { preload } = {}) {
     cwd: REPO,
     timeoutMs: 180_000,
     env: {
-      ...process.env,
+      // No NODE_OPTIONS, in any spelling: nothing reaches the stand-in through it.
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
       HKN_CAPTURE_ROOT: caseRoot,
       HKN_PLAYBACK_ARTIFACT_DIR: join(root, "artifacts"),
       HKN_OPENCODE_BINARY: opencode,
       HKN_LAUNCH_RECORD: record,
-      ...preloadRecorder,
     },
   });
   return { ...result, output: result.stdout + result.stderr, started: existsSync(record) };
@@ -204,9 +198,10 @@ describe("OpenCode v2's drive and its case root", () => {
   // The positive control for every "OpenCode was started" check below: from a
   // clean root the drive reaches the stand-in, on every platform, so a refusal
   // that reports no start is evidence, not a stand-in that could never start.
-  it("starts the stand-in from a clean root", async () => {
+  it("starts the stand-in from a clean root, with no NODE_OPTIONS", async () => {
     const result = await runDrive("clean", join(root, "case-clean"));
     expect(result.started, result.output).toBe(true);
+    expect(readFileSync(join(root, "clean.record"), "utf8")).toBe("started; NODE_OPTIONS: []\n");
   }, 200_000);
 
   it.for(OCCUPIED)(

@@ -19,7 +19,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
-import { liveStandInRun, registeredStandIn } from "./stand-in-run.mjs";
+import { liveStandInRun, registeredPrefix, registeredStandIn } from "./stand-in-run.mjs";
 
 /**
  * A stand-in is a file the live run registered (scripts/stand-in-run.mjs), by
@@ -154,6 +154,19 @@ export function checkHarnessLaunch(
         ? `, and HOOKNOSTIC_PLAYBACK does not select the ${harness} lane, though the case granted it.`
         : `, and no case granted the real ${harness} (${REAL_HARNESS_GRANT}, grantRealHarness).`),
   );
+}
+
+/**
+ * The arguments to start `file` (as checkHarnessLaunch returned it) with,
+ * for a launch whose own are `args`. Under the test runner, a registered
+ * stand-in's prefix goes first (stand-in-run.mjs's registerStandIn): how a
+ * native stand-in, a copy of Node, reaches its script. Anything else, a real
+ * harness above all, gets `args` itself, unchanged.
+ */
+export function launchArgs(file, args, { self = process.env, platform = process.platform } = {}) {
+  if (!underTestRunner(self, platform)) return args;
+  const prefix = registeredPrefix(file, self, { platform });
+  return prefix.length > 0 ? [...prefix, ...args] : args;
 }
 
 /**

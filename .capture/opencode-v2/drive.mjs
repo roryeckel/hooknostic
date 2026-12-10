@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { assertNoOutwardLinks } from "./outward-links.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { checkHarnessLaunch } = await import("../../scripts/harness-launch.mjs");
+const { checkHarnessLaunch, launchArgs } = await import("../../scripts/harness-launch.mjs");
 const effect = process.argv[2] ?? "observe";
 // An override is a file to start: checked as every harness launch is
 // (scripts/harness-launch.mjs) before anything is written or started.
@@ -433,9 +433,11 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
 }
 assertNoOutwardLinks(root);
 diagnostics.start("native-run", { command: executable, cwd: project });
+// A real harness starts with these arguments as given; a registered test
+// stand-in with its prefix before them (scripts/harness-launch.mjs).
 const child = spawn(
   executable,
-  ["run", "--standalone", "--auto", "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."],
+  launchArgs(executable, ["run", "--standalone", "--auto", "--format", "json", "Use the shell once to create hooknostic-tool.txt, then stop."]),
   {
     cwd: project,
     env,
