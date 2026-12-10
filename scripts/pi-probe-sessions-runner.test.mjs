@@ -645,6 +645,8 @@ describe("credential selectors", () => {
   });
 
   it("leaves the drift driver's credential list as it was", () => {
+    // AI_PAT, last, came back with the shared launch: a replaced runner's own
+    // strip list removed it (scripts/isolated-launch.test.mjs, REPLACED_RULES).
     expect([...CREDENTIAL_NAMES]).toEqual([
       "ANTHROPIC_API_KEY",
       "ANTHROPIC_AUTH_TOKEN",
@@ -659,6 +661,7 @@ describe("credential selectors", () => {
       "OPENAI_API_KEY",
       "OPENROUTER_API_KEY",
       "HARNESS_LLM_API_KEY",
+      "AI_PAT",
     ]);
   });
 });
