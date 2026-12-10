@@ -297,7 +297,11 @@ replacing any inherited `HKN_STAND_IN_RUN`, with a registry and the main
 process's pid. The helper writes each launcher inside it and registers its real
 path. The check accepts only a resolved file whose real location
 (`realpathSync.native`) is registered there, inside that folder, while that
-process lives, and the launch starts that real path. A link, or a folder
+process lives, and only while the file there is still the one registered: its
+device and inode, size and SHA-256 are recorded at registration and compared at
+every launch, so another executable later put at that path is refused, and
+never handed the stand-in's argument prefix (`launchArgs`). The launch starts
+that real path. A link, or a folder
 reached through a junction, that leads to an installed harness is not
 registered. A child without a live run, and a leftover run from a crashed
 process, have no stand-ins. A run removes its own folder when it ends normally,

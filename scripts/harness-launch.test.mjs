@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { runProcess } from "../packages/cli/test/harness-playback.js";
-import { DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
+import { DRIFT_HARNESS_BINARIES, registerStandIns, writeStandIns } from "./harness-stand-ins.mjs";
 import { standInTemp } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
@@ -33,7 +33,8 @@ writeFileSync(
  * installed harness would be, unmarked.
  */
 function launchersIn(folder, label, { marked, names = DRIFT_HARNESS_BINARIES }) {
-  writeStandIns(folder, recorder, { names, withName: false, register: marked });
+  // Registered below, once written in full: a registration is of the file as it is then.
+  writeStandIns(folder, recorder, { names, withName: false, register: false });
   // The label, as the launcher's first argument.
   for (const name of names) {
     const file = join(folder, process.platform === "win32" ? `${name}.cmd` : name);
@@ -45,6 +46,7 @@ function launchersIn(folder, label, { marked, names = DRIFT_HARNESS_BINARIES }) 
         process.platform === "win32" ? ` ${label} %*` : ` ${label} "$@"`,
       ),
     );
+    if (marked) registerStandIns(file);
   }
   return folder;
 }

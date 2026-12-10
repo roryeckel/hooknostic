@@ -19,7 +19,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { harnessLaneId, isKnownLane } from "./harness-lanes.mjs";
-import { liveStandInRun, registeredPrefix, registeredStandIn } from "./stand-in-run.mjs";
+import { liveStandInRun, registeredPrefix, registeredStandIn, replacedStandIn } from "./stand-in-run.mjs";
 
 /**
  * A stand-in is a file the live run registered (scripts/stand-in-run.mjs), by
@@ -143,6 +143,14 @@ export function checkHarnessLaunch(
   if (!underTestRunner(self, platform)) return file;
   const standIn = registeredStandIn(file, self, { platform });
   if (standIn !== undefined) return standIn;
+  // Registered by path, but another file is there now: never started, as the
+  // stand-in or with its prefix.
+  if (replacedStandIn(file, self, { platform })) {
+    throw new Error(
+      `Refusing to start ${file} for ${harness}: it is registered as a stand-in, but it is not the file that was ` +
+        "registered (its file id, size or bytes have changed since).",
+    );
+  }
   const granted = valueOf(self, REAL_HARNESS_GRANT, platform) === harness;
   if (granted && laneSelects(harness, self, platform)) return file;
   const { problem } = liveStandInRun(self, { platform });

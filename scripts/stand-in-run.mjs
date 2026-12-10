@@ -25,6 +25,7 @@
 //
 // Plain JavaScript with no side effects on import.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -244,25 +245,52 @@ export function standInTemp(prefix, env = process.env) {
 }
 
 /**
+ * What a registered stand-in is, beyond its path: its device and inode, its
+ * size, and the SHA-256 of its bytes. A launch reads the file again to check
+ * it (a few milliseconds for a script; about 60 ms for a copy of node.exe).
+ */
+function fileIdentity(path) {
+  const { dev, ino, size } = statSync(path, { bigint: true });
+  return {
+    dev: String(dev),
+    ino: String(ino),
+    size: String(size),
+    sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),
+  };
+}
+
+/**
+ * The registry line for `file`, by its real path: its identity
+ * (fileIdentity) and its `prefix`, arguments every launch of it puts before
+ * its own. A test that builds a registry by hand writes these.
+ */
+export function registryLine(file, { prefix = [] } = {}) {
+  if (!Array.isArray(prefix) || prefix.some((word) => typeof word !== "string")) {
+    throw new Error(`A stand-in's prefix is a list of arguments: ${JSON.stringify(prefix)}`);
+  }
+  const real = realpathSync.native(file);
+  return `${real}\t${JSON.stringify({ prefix, ...fileIdentity(real) })}\n`;
+}
+
+/**
  * Registers `file`, a launcher a test just wrote, as a stand-in of the live
- * run: by its real path, which must lie inside the run's folder. `prefix`,
- * arguments every launch of it puts before its own, lets a native executable
- * stand in by itself: a copy of Node with a script as its prefix
- * (harness-launch.mjs's launchArgs). Only a registered stand-in has one.
+ * run: by its real path, which must lie inside the run's folder, and its
+ * identity then (fileIdentity), so that another file later put at that path
+ * is not it. `prefix`, arguments every launch of it puts before its own, lets
+ * a native executable stand in by itself: a copy of Node with a script as its
+ * prefix (harness-launch.mjs's launchArgs). Only a registered stand-in, still
+ * the file that was registered, has one.
  */
 export function registerStandIn(file, env = process.env, { platform = process.platform, prefix = [] } = {}) {
   const { folder: run, problem } = liveStandInRun(env, { platform });
   if (run === undefined) throw new Error(`No live stand-in run (${STAND_IN_RUN}): ${problem}.`);
   const real = realpathSync.native(file);
   if (!inside(real, run, platform)) throw new Error(`A stand-in must lie inside the run's folder ${run}: ${real}`);
-  if (!Array.isArray(prefix) || prefix.some((word) => typeof word !== "string")) {
-    throw new Error(`A stand-in's prefix is a list of arguments: ${JSON.stringify(prefix)}`);
-  }
-  appendFileSync(join(run, REGISTRY), prefix.length > 0 ? `${real}\t${JSON.stringify(prefix)}\n` : `${real}\n`);
+  appendFileSync(join(run, REGISTRY), registryLine(real, { prefix }));
   return real;
 }
 
-/** The live run's registry, as [real path, prefix] pairs inside its folder. */
+/** The live run's registry, as { path, prefix, identity } entries inside its folder. A line with no identity has none. */
 function registryEntries(env, platform) {
   const run = standInRun(env, { platform });
   if (run === undefined) return [];
@@ -271,44 +299,67 @@ function registryEntries(env, platform) {
     .filter(Boolean)
     .map((line) => {
       const tab = line.indexOf("\t");
-      return tab === -1 ? [line, []] : [line.slice(0, tab), JSON.parse(line.slice(tab + 1))];
+      if (tab === -1) return { path: line, prefix: [], identity: undefined };
+      const recorded = JSON.parse(line.slice(tab + 1));
+      const { prefix = [], ...identity } = Array.isArray(recorded) ? { prefix: recorded } : recorded;
+      return { path: line.slice(0, tab), prefix, identity: identity.sha256 === undefined ? undefined : identity };
     })
-    .filter(([path]) => inside(path, run, platform));
+    .filter(({ path }) => inside(path, run, platform));
 }
 
 /** Every file the live run registered, by real path. */
 export function registeredStandIns(env = process.env, { platform = process.platform } = {}) {
-  return registryEntries(env, platform).map(([path]) => path);
+  return registryEntries(env, platform).map(({ path }) => path);
 }
 
 /**
- * The arguments the live run registered to go before a launch's own for
- * `file`: its prefix if `file` is a registered stand-in, otherwise none.
+ * `file`'s entry in the live run's registry, by real path (the latest), with
+ * whether the file there now is the one registered (same identity), or
+ * undefined if the run never registered that path.
  */
-export function registeredPrefix(file, env = process.env, { platform = process.platform } = {}) {
-  let real;
-  try {
-    real = realpathSync.native(file);
-  } catch {
-    return [];
-  }
-  const entry = registryEntries(env, platform).findLast(([path]) => fold(path, platform) === fold(real, platform));
-  return entry === undefined ? [] : entry[1];
-}
-
-/**
- * The real path of `file` if the live run registered it there, inside the
- * run's folder; otherwise undefined.
- */
-export function registeredStandIn(file, env = process.env, { platform = process.platform } = {}) {
+function standInEntry(file, env, platform) {
   let real;
   try {
     real = realpathSync.native(file);
   } catch {
     return undefined;
   }
-  const registered = registeredStandIns(env, { platform }).map((path) => fold(path, platform));
-  return registered.includes(fold(real, platform)) ? real : undefined;
+  const entry = registryEntries(env, platform).findLast(({ path }) => fold(path, platform) === fold(real, platform));
+  if (entry === undefined) return undefined;
+  const now = fileIdentity(real);
+  const same =
+    entry.identity !== undefined && ["dev", "ino", "size", "sha256"].every((key) => entry.identity[key] === now[key]);
+  return { real, prefix: entry.prefix, same };
+}
+
+/**
+ * The arguments the live run registered to go before a launch's own for
+ * `file`: its prefix if `file` is a registered stand-in and still the file
+ * that was registered, otherwise none.
+ */
+export function registeredPrefix(file, env = process.env, { platform = process.platform } = {}) {
+  const entry = standInEntry(file, env, platform);
+  return entry?.same ? entry.prefix : [];
+}
+
+/**
+ * Whether the live run registered `file`'s path as a stand-in, but the file
+ * there now is not the one registered: another file took the path, or its
+ * size or bytes changed.
+ */
+export function replacedStandIn(file, env = process.env, { platform = process.platform } = {}) {
+  const entry = standInEntry(file, env, platform);
+  return entry !== undefined && !entry.same;
+}
+
+/**
+ * The real path of `file` if the live run registered it there, inside the
+ * run's folder, and it is still the file that was registered; otherwise
+ * undefined.
+ */
+export function registeredStandIn(file, env = process.env, { platform = process.platform } = {}) {
+  const entry = standInEntry(file, env, platform);
+  return entry?.same ? entry.real : undefined;
 }
 
 /** The folders that hold the live run's registered stand-ins. */

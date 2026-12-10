@@ -22,7 +22,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { checkHarnessLaunch, launchArgs, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
-import { processStartTime, registerStandIn, startStandInRun } from "./stand-in-run.mjs";
+import { processStartTime, registerStandIn, registryLine, startStandInRun } from "./stand-in-run.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-registry-")));
@@ -112,7 +112,7 @@ describe("the stand-in registry", () => {
   it("refuses a leftover run's registry, whose process is gone", () => {
     const leftover = join(root, "leftover-run");
     const file = mentioningLauncher(join(leftover, "bin"), "claude");
-    writeFileSync(join(leftover, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
+    writeFileSync(join(leftover, "stand-ins.txt"), registryLine(file));
     // A well-formed identity whose process is gone: that is its one fault.
     writeFileSync(
       join(leftover, "run.json"),
@@ -136,7 +136,7 @@ describe("the stand-in registry", () => {
     // A live run: its one fault is the registered path, outside its folder.
     const run = liveRunFolder("live-run");
     const outside = mentioningLauncher(join(root, "outside-run"), "claude");
-    writeFileSync(join(run, "stand-ins.txt"), `${realpathSync.native(outside)}\n`);
+    writeFileSync(join(run, "stand-ins.txt"), registryLine(outside));
     const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
     let message = "";
     try {
@@ -204,7 +204,7 @@ describe("the stand-in registry", () => {
     try {
       const run = join(root, "recycled-run");
       const file = mentioningLauncher(join(run, "bin"), "claude");
-      writeFileSync(join(run, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
+      writeFileSync(join(run, "stand-ins.txt"), registryLine(file));
       // The run's own start time, which the process now holding the pid does not share.
       writeFileSync(join(run, "run.json"), JSON.stringify({ pid: other.pid, started: "the recorded run's start" }));
       const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
@@ -333,7 +333,7 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     // Neither registered, nor started, with the reason.
     expect(() => registerStandIn(file, env)).toThrow(/no Windows PowerShell at C:\\nowhere/);
-    writeFileSync(join(env.HKN_STAND_IN_RUN, "stand-ins.txt"), `${realpathSync.native(file)}\n`);
+    writeFileSync(join(env.HKN_STAND_IN_RUN, "stand-ins.txt"), registryLine(file));
     expect(() => checkHarnessLaunch("codex", file, { cwd: root, self: { VITEST: "true", ...env } })).toThrow(
       /no Windows PowerShell at C:\\nowhere/,
     );
@@ -357,5 +357,26 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(launchArgs(real, args, { self })).toBe(args);
     // Outside the test runner no registry is read: every launch is as given.
     expect(launchArgs(withPrefix, args, { self: { HKN_STAND_IN_RUN: run } })).toBe(args);
+  });
+
+  it("refuses a registered stand-in that another executable replaced at the same path, and hands it no prefix", () => {
+    const run = liveRunFolder("replaced-run");
+    const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
+    const folder = join(run, "bin");
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, cmd("opencode"));
+    writeFileSync(file, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    registerStandIn(file, self, { prefix: ["recorder.mjs"] });
+    expect(checkHarnessLaunch("opencode", file, { cwd: root, self })).toBe(realpathSync.native(file));
+    // Another executable takes its path: a new file, other bytes.
+    rmSync(file);
+    writeFileSync(file, process.platform === "win32" ? "@echo real harness\r\n" : "#!/bin/sh\necho real harness\n", {
+      mode: 0o755,
+    });
+    expect(() => checkHarnessLaunch("opencode", file, { cwd: root, self })).toThrow(
+      /registered as a stand-in, but it is not the file that was registered/,
+    );
+    const args = ["run"];
+    expect(launchArgs(file, args, { self })).toBe(args);
   });
 });
