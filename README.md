@@ -77,7 +77,7 @@ export default defineConfig({
   entry: "./src/hooks.ts",
   components: { root: "./portable" },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "package", output: "./dist/claude" },
+    claude: { version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude" },
     codex: { version: ">=0.153 <1", delivery: "package", output: "./dist/codex" },
     copilot: { version: ">=1.0.101 <2", delivery: "package", output: "./dist/copilot" },
     opencode: { version: ">=2.0.17 <3", delivery: "package", output: "./dist/opencode" },
@@ -256,6 +256,10 @@ harness behavior is established on Windows and Linux.
 
 Known limits worth reading before you rely on a harness:
 
+- **Claude Code**: generated hooks run only on 2.1.139 and later. Earlier builds drop
+  the hook entry's arguments, so the hooks never ran there, and a target range reaching
+  below 2.1.139 fails the build with HN203
+  ([what to change](docs/getting-started.md#claude-code-before-21139)).
 - **Codex CLI**: installed-plugin (package) hooks need a newer Codex than repository
   hooks, so package support has a narrower version range.
 - **GitHub Copilot CLI**: repository hooks load only in a trusted folder and from the

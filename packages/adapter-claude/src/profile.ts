@@ -1,6 +1,13 @@
 import type { CapabilityProfile } from "@hooknostic/core";
 
 /**
+ * The first Claude Code build that runs this adapter's exec-form entries
+ * (`command` plus `args`): the version of the `.capture/claude-exec-form`
+ * record below. Earlier builds drop the `args`, so no generated hook runs.
+ */
+export const CLAUDE_EXEC_FORM_FLOOR = "2.1.139";
+
+/**
  * Claude Code capability data. Non-exact levels carry rationale; per-fixture
  * provenance (captured vs doc-derived cells) lives in
  * fixtures/claude/2.1/README.md. Version facts live in `source.validatedOn`,
@@ -8,10 +15,19 @@ import type { CapabilityProfile } from "@hooknostic/core";
  */
 export const claudeCapabilityProfiles: CapabilityProfile[] = [
   {
-    range: ">=2.0 <3",
+    // From the first build that runs this adapter's exec-form entries: the
+    // 2.1.139 record below. Below it no hook runs, so no capability holds.
+    range: ">=2.1.139 <3",
     source: {
       date: "2026-08-29",
       validatedOn: [
+        {
+          version: CLAUDE_EXEC_FORM_FLOOR,
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-exec-form",
+          what: 'Exec-form entries ({command: "node", args: [...]}, the form this adapter generates) ran on SessionStart, UserPromptSubmit and PreToolUse from project .claude/settings.json and from plugin hooks/hooks.json, with their args. On 2.1.138 and 2.1.100 the same entries never ran on either route: the args were dropped and node read the hook payload as a script ([stdin]:1 syntax error, a non-blocking hook failure), while a shell-form entry beside them ran. On 2.0.0 no exec-form entry ran while the shell form did, but its stream reported no hook error, and it has no --plugin-dir, so only the project route was tried. 2.1.200 and 2.1.238 ran them. The adapter\'s generated entries, args through ${CLAUDE_PROJECT_DIR} with the non-numeric timeoutSec in project settings and through ${CLAUDE_PLUGIN_ROOT} in a plugin, ran on SessionStart and PreToolUse on 2.1.139 and failed the same way on 2.1.138 (drive.mjs --generated, the runtime replaced by a probe). The CHANGELOG adds the args field in 2.1.139.',
+        },
         {
           version: "2.1.306",
           date: "2026-10-21",
