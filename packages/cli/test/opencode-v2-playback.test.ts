@@ -44,6 +44,7 @@ import {
   startModelPlayback,
   traceEvents,
 } from "./harness-playback.js";
+import { announce, parsePhases, routeLine, routePlan } from "./opencode-v2-routes.js";
 import { report } from "./report.js";
 
 const {
@@ -1918,9 +1919,11 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const level = adapter.capabilities({ id: "opencode", version, delivery: "project", output: "." }).matrix?.[
       "tool.before.requestApproval"
     ]?.level;
-    if (semver.lt(version, approvalCapture!.version)) {
+    const plan = routePlan("approval", version, approvalCapture!.version);
+    if (!plan.drive) {
       // Not claimed below that build, so there is no request to drive.
       expect(level).toBeUndefined();
+      announce(plan.line);
       return;
     }
     expect(level).toBe("approximate");
@@ -1963,6 +1966,14 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(outcome["deny-rule"]!.toolMessages.join("\n")).toContain("Permission denied: hooknostic-approval");
     const events = await traceEvents(join(root, "trace.jsonl"));
     expect(events.filter((event) => event === "tool.before")).toHaveLength(4);
+    announce(
+      routeLine("approval", {
+        pinned: process.env["HOOKNOSTIC_PLAYBACK_VERSION"],
+        version,
+        reported: await readFile(join(root, "native-version.stdout.log"), "utf8").catch(() => ""),
+        phases: parsePhases(await readFile(join(root, "phases.jsonl"), "utf8")),
+      }),
+    );
   }, 120000);
   // prompt.before.context.add rests on session instruction entries, which the
   // build this record names was the first to have (2.1.4 had none).
@@ -1974,8 +1985,10 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const level = adapter.capabilities({ id: "opencode", version, delivery: "project", output: "." }).matrix?.[
       "prompt.before.context.add"
     ]?.level;
-    if (semver.lt(version, promptContextCapture!.version)) {
+    const plan = routePlan("prompt-context", version, promptContextCapture!.version);
+    if (!plan.drive) {
       expect(level).toBeUndefined();
+      announce(plan.line);
       return;
     }
     expect(level).toBe("approximate");
@@ -2045,6 +2058,14 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       "a queued prompt's context announced before the prompt arrives",
     ).toBe(false);
     expect(queue!.requests.some((messages) => messages.some((m) => m.text === "Second prompt, queue."))).toBe(true);
+    announce(
+      routeLine("prompt-context", {
+        pinned: process.env["HOOKNOSTIC_PLAYBACK_VERSION"],
+        version,
+        reported: await readFile(join(root, "native-version.stdout.log"), "utf8").catch(() => ""),
+        phases: parsePhases(await readFile(join(root, "phases.jsonl"), "utf8")),
+      }),
+    );
   }, 120000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
