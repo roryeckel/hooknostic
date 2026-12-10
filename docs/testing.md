@@ -232,12 +232,14 @@ terminal, and node-pty's own children inherit both from it.
 48569691458) failed `pty-process.test.mjs` on Windows: 15 s after a caller
 exited without killing or disconnecting, the terminal's program was still
 running. The cause is how Node starts children on Windows. libuv
-(`src/win/process.c`) puts every child it does not start detached into a job
-object of its own, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and
-`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`. Only the parent holds that job, so
-when the caller exits, Windows ends the host outright. That child's own
-children break away from the job silently, so the terminal's program and the
-ConPTY's conhost are not in it and survive the host.
+(`src/win/process.c`) assigns every child it does not start detached to a
+caller-held libuv job: a job object, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+and `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, whose only handle the parent
+process holds. When the caller exits, that handle closes and Windows ends the
+host outright. The host's own children break away from the job silently, so
+the terminal's program and the ConPTY's conhost are not in it and survive the
+host. A detached child skips the assignment, though it stays in any job that
+already encloses the caller.
 
 What was established, locally and without a harness, with Node as the
 terminal's program:
@@ -268,8 +270,8 @@ node-pty does not keep a handle to the program open for the host. Once the
 program exits, its exit thread waits on the process handle, reads the exit
 code and closes the handle, and only then calls JavaScript (node-pty 1.1.0,
 `src/win/conpty.cc`, `SetupExitCallback`). So neither `onExit` nor a check
-that the process is alive keeps its pid from being reused, and the host does
-not kill by pid later.
+that the process is alive keeps its pid from being reused. The host adds no
+kill by pid of its own; node-pty keeps its retry by pid after five seconds.
 
 **What the host does now.**
 
@@ -278,7 +280,12 @@ not kill by pid later.
   POSIX is unchanged: there the host already outlives its caller and handles
   the loss of IPC, and closing the pty master can send `SIGHUP` to the
   terminal's foreground group.
-- The host arms its `disconnect` handling before it starts the terminal. On
+- The host arms its `disconnect` handling before it starts the terminal,
+  then checks `process.connected`. Node reads the IPC channel before the
+  host's module evaluates and does not replay a `disconnect` that fired
+  meanwhile, so a caller that died while the host was loading is seen only by
+  that check: the host exits without starting anything. Anything that can
+  start a terminal or wait on the caller stays behind it. On
   `disconnect` it calls node-pty's kill once (a terminal that has already
   exited is left alone), then exits 6 s after that kill, or 250 ms after the
   `disconnect` if there was nothing to kill. 6 s is node-pty's 5 s
@@ -289,15 +296,28 @@ not kill by pid later.
   operating-system deadline: a wedged host is no longer ended with its
   caller.
 - A message sent to a caller that has gone is dropped, not thrown.
-- `pty-process.test.mjs` pins this. A caller that exits the instant the host
-  reports `ready`, and one that exits as soon as the host process exists:
-  the host records `disconnect` and `exit`, the program is gone within 10 s,
-  and the host within 15 s. With the detachment reverted, both tests failed
-  10 of 10, and in 9 of those runs the program outlived the host.
+- `pty-process.test.mjs` pins this from outside the host. A test-only
+  `--import` preload, carried in the environment the test's caller hands
+  `startPtyHost` (`NODE_OPTIONS`), records every Node process the host starts.
+  - A caller that exits the instant the host reports `ready`: the program is
+    gone within 10 s, and the host within 15 s. With the detachment
+    reverted, this failed 10 of 10, with the program outliving the host
+    every time.
+  - A caller that exits as soon as the host process exists: the host is gone
+    within 15 s, and so is any program it started. It passed with the
+    detachment reverted, because the job then ends the host before it starts
+    anything, so it covers the path rather than pinning the defect.
+  - A caller that dies while the host is loading: the preload holds the
+    host's module until the `disconnect` has fired. No program is started,
+    and the host ends. Without the `process.connected` check it failed 5 of
+    5: the host started a terminal and never ended.
 
 **What a detached host changes on a desktop.** A detached host has no
 console, so node-pty's console-list agent, which node-pty forks without
-`windowsHide`, gets a console of its own on every kill.
+`windowsHide`, gets a console of its own on every kill. `startPtyHost`
+already starts the host with `windowsHide`, which does not prevent this:
+detachment gives the host no console, hidden or otherwise, for the agent to
+inherit.
 
 - Where Windows Terminal is the default terminal, each teardown started a
   Windows Terminal process. With the agent held alive for 2.5 s, its window
