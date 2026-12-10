@@ -110,11 +110,15 @@ engine rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
 the `tool-before-approval` drive runs on Codex's loopback lane with a raw
 native PreToolUse hook beside the artifact that answers with the adapter's
 `ask` wire. Codex must report that hook `Failed`, the artifact's own hook
-`Completed`, and the call must run. The watch is headless: it runs `codex exec`,
-overriding the lane's `approval_policy = "never"` with `"on-request"`, a
-policy under which Codex can ask, and asserts the override took. It fails if
-the hook engine stops rejecting `ask`, or if the call no longer runs
-unprompted under that policy. A change that honours `ask` only in the
+`Completed`, and the call must run. The watch is headless: it runs `codex exec`
+and asks for `approval_policy = "on-request"` over the lane's `"never"`. That
+takes effect only from 0.174.0: below it `codex exec` forces `never` whatever
+is configured (`.capture/codex-hook-ask/exec-approval.json`). So the watch
+asserts the effective policy per build, `on-request` from 0.174.0 and `never`
+below it. The session header is evidence of that policy, not that Codex
+prompts. On every build the watch fails if the hook engine stops rejecting
+`ask` or the call no longer runs; below 0.174.0 it cannot detect behaviour
+that only a policy other than `never` would show. A change that honours `ask` only in the
 interactive TUI would leave it green; that surface is covered only by rerunning
 the manual `.capture/codex-hook-ask` drive with `--surface tui`.
 

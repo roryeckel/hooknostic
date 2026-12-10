@@ -108,8 +108,12 @@ would notice.
   that sends the adapter's own wire (`ask`, `updatedMCPToolOutput`). Each
   requires Codex to report that hook `Failed` while the artifact's own hook
   `Completed`, and the documented inertness to hold.
-- **The approval watch is headless.** It runs `codex exec` under
-  `approval_policy = "on-request"`, a policy under which Codex can ask, and
-  asserts the override took. A change that honoured `ask` only in the
+- **The approval watch is headless.** It runs `codex exec` and asks for
+  `approval_policy = "on-request"`. Below 0.174.0 `codex exec` forces `never`
+  whatever is configured (`.capture/codex-hook-ask/exec-approval.json`), so the
+  watch asserts the effective policy per build: `on-request` from 0.174.0,
+  `never` below it. The session header shows that policy, not that Codex
+  prompts, and below 0.174.0 the watch cannot detect behaviour that only
+  another policy would show. A change that honoured `ask` only in the
   interactive TUI would leave it green; that surface is covered by rerunning
   the manual `.capture/codex-hook-ask` drive.
