@@ -55,9 +55,15 @@ describe("the scoped Stop agent file", () => {
   it.each([
     ["an apostrophe", "C:\\scratch\\it's here"],
     ["a backslash and a double quote", '/tmp/scr"atch\\dir'],
-    ["all three, a colon and a hash", "/tmp/it's \\ \"q\": #x"],
+    ["all three, a colon and a hash", '/tmp/it\'s \\ "q": #x'],
   ])("parses with %s in the scratch path", (_label, root) => {
-    const parts = ["node", `${root}/answer.mjs`, `${root}/answer-log.jsonl`, "scoped-Stop", `${root}/answer-specs.json`];
+    const parts = [
+      "node",
+      `${root}/answer.mjs`,
+      `${root}/answer-log.jsonl`,
+      "scoped-Stop",
+      `${root}/answer-specs.json`,
+    ];
     const file = scopedStopAgentFile(parts);
     const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(file)?.[1];
     expect(frontmatter).toBeTypeOf("string");
