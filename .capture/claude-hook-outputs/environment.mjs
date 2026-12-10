@@ -178,6 +178,15 @@ export const REDIRECT_NAMES = ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HO
 export const GIT_FAMILY = /^GIT_/;
 export const GIT_CHILD_ENV = { GIT_CONFIG_NOSYSTEM: "1" };
 
+/**
+ * The values a launcher sets for every child besides its home and config
+ * paths, each required before a child starts, under its exact key, with
+ * exactly that value and no other spelling: Git reads no system config,
+ * coverage is off (the exact key is what stops Node's spawn copying a
+ * parent's value in), and Claude Code does not update itself.
+ */
+export const REQUIRED_CHILD_ENV = { ...GIT_CHILD_ENV, ...NODE_CHILD_ENV, DISABLE_AUTOUPDATER: "1" };
+
 /** The one value a child reads for `name`, in any spelling on Windows; throws on none or several. */
 function readOnce(env, name, fold) {
   const spellings = Object.keys(env).filter((key) => fold(key) === fold(name));
@@ -278,6 +287,12 @@ export function assertIsolatedEnvironment(env, scratch, { platform = process.pla
   if (env === null || typeof env !== "object") throw new Error("a child needs the environment its runner built");
   assertInsideScratch(env, scratch, HOME_NAMES, { platform });
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
+  for (const [name, value] of Object.entries(REQUIRED_CHILD_ENV)) {
+    const spellings = Object.keys(env).filter((key) => fold(key) === fold(name));
+    if (spellings.length !== 1 || spellings[0] !== name || env[name] !== value) {
+      throw new Error(`${name} must be set to ${JSON.stringify(value)} for a child, under that exact name and no other spelling`);
+    }
+  }
   for (const name of REDIRECT_NAMES) {
     if (Object.keys(env).some((key) => fold(key) === fold(name))) inside(readOnce(env, name, fold), name, scratch, fold);
   }

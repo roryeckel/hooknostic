@@ -28,6 +28,7 @@ import {
   cleanEnv,
   HOME_NAMES,
   isolatedHome,
+  REQUIRED_CHILD_ENV,
   runnerArgs,
   withValues,
 } from "../.capture/claude-hook-outputs/environment.mjs";
@@ -123,7 +124,7 @@ describe("claude-hook-outputs lowercase conventions under POSIX rules", () => {
 
   it("refuses them in a child's environment", () => {
     const scratch = resolve(tmpdir(), "hkn-scratch");
-    const home = isolatedHome(join(scratch, "home-1"), { platform: "linux" });
+    const home = { ...isolatedHome(join(scratch, "home-1"), { platform: "linux" }), ...REQUIRED_CHILD_ENV };
     expect(() => assertIsolatedEnvironment(home, scratch, { platform: "linux" })).not.toThrow();
     for (const [name, value] of Object.entries(lowercase)) {
       expect(() => assertIsolatedEnvironment({ ...home, [name]: value }, scratch, { platform: "linux" }), name).toThrow(
@@ -161,7 +162,7 @@ describe("claude-hook-outputs home isolation", () => {
   });
 
   it.runIf(process.platform === "win32")("names the same home through HOMEDRIVE and HOMEPATH on Windows", () => {
-    const home = isolatedHome(join(scratch, "home-1"), { platform: "win32" });
+    const home = { ...isolatedHome(join(scratch, "home-1"), { platform: "win32" }), ...REQUIRED_CHILD_ENV };
     expect(`${home.HOMEDRIVE}${home.HOMEPATH}`).toBe(home.HOME);
     expect(() => assertIsolatedEnvironment(home, scratch, { platform: "win32" })).not.toThrow();
     // Git for Windows and others build the home from these two when HOME is unset.
@@ -352,6 +353,42 @@ describe("claude-hook-outputs launcher", () => {
     expect(() => launch.childEnv({ NODE_OPTIONS: "--require=x" })).toThrow("NODE_OPTIONS may not be set for a child");
   });
 
+  // Review finding: the check accepted an environment that lacked a value the
+  // launcher sets, so a child could start without it. Every one is required:
+  // missing, or set otherwise, nothing starts.
+  it.each([
+    ["GIT_CONFIG_NOSYSTEM", "0"],
+    ["NODE_V8_COVERAGE", "x"],
+    ["DISABLE_AUTOUPDATER", "0"],
+    ["HOME", undefined],
+    ["USERPROFILE", undefined],
+    ["APPDATA", undefined],
+    ["LOCALAPPDATA", undefined],
+    ["TEMP", undefined],
+    ["TMP", undefined],
+    ["TMPDIR", undefined],
+    ["CLAUDE_CONFIG_DIR", undefined],
+  ])("starts no child whose environment lacks %s", (name, other) => {
+    const context = launcherIn();
+    const { [name]: _, ...missing } = context.launch.env;
+    expect(() => context.launch.exec(process.execPath, ["-e", "1"], { env: missing })).toThrow(name);
+    if (other !== undefined) {
+      expect(() =>
+        context.launch.exec(process.execPath, ["-e", "1"], { env: { ...context.launch.env, [name]: other } }),
+      ).toThrow(name);
+    }
+    expect(context.recorders.exec.calls).toEqual([]);
+  });
+
+  it.runIf(process.platform === "win32")("starts no child whose environment lacks HOMEDRIVE or HOMEPATH", () => {
+    for (const name of ["HOMEDRIVE", "HOMEPATH"]) {
+      const context = launcherIn();
+      const { [name]: _, ...missing } = context.launch.env;
+      expect(() => context.launch.exec(process.execPath, [], { env: missing }), name).toThrow(name);
+      expect(context.recorders.exec.calls).toEqual([]);
+    }
+  });
+
   it("disables coverage for every child, so Node cannot copy NODE_V8_COVERAGE back in", () => {
     // Review ruling: deleting NODE_V8_COVERAGE is not enough. Node's spawn
     // copies the parent's value into a child's environment that lacks that
@@ -361,7 +398,7 @@ describe("claude-hook-outputs launcher", () => {
     expect(context.launch.env.NODE_V8_COVERAGE).toBe("");
     expect(() => context.launch.childEnv({ NODE_V8_COVERAGE: "" })).not.toThrow();
     expect(() => context.launch.childEnv({ NODE_V8_COVERAGE: join(context.scratch, "coverage") })).toThrow(
-      "NODE_V8_COVERAGE may not be set for a child",
+      'NODE_V8_COVERAGE must be set to ""',
     );
   });
 
@@ -491,9 +528,7 @@ describe("claude-hook-outputs launcher", () => {
     expect(() => launch.childEnv({ GIT_DIR: join(scratch, "x", ".git") })).toThrow(
       "GIT_DIR may not be set for a child",
     );
-    expect(() => launch.childEnv({ GIT_CONFIG_NOSYSTEM: "0" })).toThrow(
-      "GIT_CONFIG_NOSYSTEM may not be set for a child",
-    );
+    expect(() => launch.childEnv({ GIT_CONFIG_NOSYSTEM: "0" })).toThrow('GIT_CONFIG_NOSYSTEM must be set to "1"');
     if (process.platform === "win32") {
       expect(() => launch.childEnv({ git_index_file: join(scratch, "i") })).toThrow(
         "git_index_file may not be set for a child",
