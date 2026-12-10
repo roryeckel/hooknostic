@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { onFailureEnvironment } from "./environment.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
@@ -181,27 +183,9 @@ function prepare(c) {
   return { root, project, home, log: join(root, "probe.jsonl"), plugin: join(root, "plugin") };
 }
 
+/** The case's environment, without any spelling of an inherited session name (environment.mjs). */
 function environment(scratch, baseUrl) {
-  const env = {};
-  // A drive started from inside an agent session must not look like a child of it.
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if ((!/^(?:CLAUDE|CODEX_)/.test(name) || name === "CLAUDE_CODE_GIT_BASH_PATH") && name !== "AI_AGENT") env[name] = value;
-  }
-  env.HKN_ONFAIL_LOG = scratch.log;
-  if (HARNESS === "claude") {
-    Object.assign(env, {
-      CLAUDE_CONFIG_DIR: scratch.home,
-      ANTHROPIC_API_KEY: "hkn-onfail",
-      ANTHROPIC_BASE_URL: baseUrl,
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_TELEMETRY: "1",
-    });
-  } else {
-    env.CODEX_HOME = scratch.home;
-  }
-  return env;
+  return onFailureEnvironment(withoutCredentials(), { harness: HARNESS, home: scratch.home, log: scratch.log, baseUrl });
 }
 
 function writeCodexConfig(scratch, baseUrl, c) {

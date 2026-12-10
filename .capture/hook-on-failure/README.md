@@ -66,7 +66,12 @@ them, unless `--claude-form shell` writes one command string. A `--bin` ending
 in `.js` runs under Node.
 
 Each case gets a fresh scratch project and an isolated home (`CLAUDE_CONFIG_DIR`
-or `CODEX_HOME`). It registers probe hooks on the events under test and scripts
+or `CODEX_HOME`), and an environment without inherited `CLAUDE*` (bar Claude
+Code's Git Bash locator), `CODEX_*`, `AI_AGENT` or `HKN_CAPTURE_DIR` variables
+or model credentials (`environment.mjs`). On Windows every spelling of those
+names, and of each name the case sets, is removed
+(`scripts/environment-names.mjs`). The recorded runs removed the session
+names only as spelled in upper case, and did not remove `HKN_CAPTURE_DIR`. It registers probe hooks on the events under test and scripts
 one shell call that writes a marker file; the marker is the observation. Each
 probe hook logs that it started, then fails in its mode:
 

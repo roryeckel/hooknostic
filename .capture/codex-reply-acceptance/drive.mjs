@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { replyEnvironment } from "./environment.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
@@ -134,12 +136,9 @@ function prepare(c) {
   return { root, project, home, spec, log: join(root, "probe.jsonl") };
 }
 
+/** The case's environment, without any spelling of an inherited session name (environment.mjs). */
 function environment(scratch) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^(?:CLAUDE|CODEX_)/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
-  return { ...env, CODEX_HOME: scratch.home, HKN_REPLY_LOG: scratch.log, HKN_REPLY_SPEC: scratch.spec };
+  return replyEnvironment(withoutCredentials(), { home: scratch.home, log: scratch.log, spec: scratch.spec });
 }
 
 function writeConfig(scratch, baseUrl, c) {

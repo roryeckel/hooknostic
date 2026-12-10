@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { surrogateEnvironment } from "./environment.mjs";
+
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -82,38 +84,9 @@ function seenAs(requests, marker) {
   return [...found];
 }
 
+/** The case's environment, without any spelling of an inherited session name (environment.mjs). */
 function environment(root, home, baseUrl) {
-  const env = {};
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    const inherited = /^(?:CLAUDE|CODEX_|COPILOT_|GH_|GITHUB_)/.test(name) || name === "AI_AGENT";
-    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") env[name] = value;
-  }
-  env.HKN_SURROGATE_LOG = join(root, "probe.log");
-  if (HARNESS === "claude") {
-    return {
-      ...env,
-      CLAUDE_CONFIG_DIR: home,
-      ANTHROPIC_API_KEY: "hkn-surrogate",
-      ANTHROPIC_BASE_URL: baseUrl,
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_TELEMETRY: "1",
-    };
-  }
-  return {
-    ...env,
-    COPILOT_HOME: home,
-    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: "completions",
-    COPILOT_PROVIDER_API_KEY: "hkn-surrogate",
-    COPILOT_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-  };
+  return surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });
 }
 
 const results = [];

@@ -10,8 +10,12 @@ whether the repair belongs in the shared runtime or in the Codex encoder.
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
 Claude Code 2.1.337 and GitHub Copilot CLI 1.0.123, scratch installs run from
 their native binaries. Each case had a disposable home (`CLAUDE_CONFIG_DIR`,
-`COPILOT_HOME`) and project, and no inherited `CLAUDE*`, `COPILOT_*`, `GH_*` or
-`GITHUB_*` variables. No model credits.
+`COPILOT_HOME`) and project, and no inherited `CLAUDE*`, `CODEX_*`,
+`COPILOT_*`, `GH_*` or `GITHUB_*` variables, or `AI_AGENT`. No model credits.
+The 2026-12-09 runs removed those names only as spelled in upper case. The
+driver now removes every spelling on Windows, and every inherited spelling of a
+name a case sets, and it removes an inherited `HKN_CAPTURE_DIR` too
+(`environment.mjs`, `scripts/environment-names.mjs`).
 
 ## Method
 
