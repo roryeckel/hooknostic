@@ -77,22 +77,28 @@ in any spelling on Windows:
 
 - credentials, what selects or locates them, and what routes requests
   (`withoutSecrets`, `SECRET_NAMES`, local here until it folds into the
-  `withoutSecrets` a sibling branch adds to `scripts/environment-names.mjs`):
-  every `ANTHROPIC_*` (Bedrock, Vertex and Foundry settings included),
-  `OPENAI_*`, `OPENROUTER_*`, `HARNESS_LLM_*`; the clouds' families `AWS_*`
-  (`AWS_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`,
-  `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, ...), `GOOGLE_*`, `GCLOUD_*`,
-  `CLOUDSDK_*`, `CLOUD_ML_*`, `VERTEX_*` and `AZURE_*`; Claude Code's provider
-  switches (`CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`,
+  `withoutSecrets` a sibling branch adds to `scripts/environment-names.mjs`),
+  each pattern ignoring case on every platform: every `ANTHROPIC_*` (Bedrock,
+  Vertex and Foundry settings included), `OPENAI_*`, `OPENROUTER_*`,
+  `HARNESS_LLM_*`; the clouds' families `AWS_*` (`AWS_PROFILE`,
+  `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_ROLE_ARN`,
+  `AWS_WEB_IDENTITY_TOKEN_FILE`, ...), `GOOGLE_*`, `GCLOUD_*`, `CLOUDSDK_*`,
+  `CLOUD_ML_*`, `VERTEX_*` and `AZURE_*`; Claude Code's provider switches
+  (`CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`,
   `CLAUDE_CODE_SKIP_*_AUTH`); proxies (`HTTP_PROXY`, `HTTPS_PROXY`,
-  `ALL_PROXY`, `NO_PROXY`); telemetry exporters (`OTEL_*`); and any name
-  ending `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `APIKEY`,
-  `ACCESS_KEY`, `PRIVATE_KEY` or `CREDENTIAL(S)`. Before 2026-12-10 only the
-  provider families, `AWS_*`, `GOOGLE_APPLICATION_*` and `AZURE_OPENAI_*` went,
-  so other secret-named variables on the capturing host reached Claude Code
-  and its hooks;
+  `FTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and the lowercase `http_proxy`,
+  `https_proxy`, `ftp_proxy`, `all_proxy` and `no_proxy` POSIX tools read);
+  telemetry exporters (`OTEL_*`); npm's settings (`npm_config_*`, which npm
+  reads in any case and which locate token-holding config files or hold tokens);
+  and any name ending `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`,
+  `APIKEY`, `ACCESS_KEY`, `PRIVATE_KEY` or `CREDENTIAL(S)`;
 - an enclosing Claude Code session's variables (`withoutClaudeSession`);
-- every Git variable (above) and the XDG base folders;
+- every Git variable (above) and the XDG base folders. Git reads
+  `$XDG_CONFIG_HOME/git/config`, `git/ignore` and `git/attributes`; with the
+  variable removed it reads them under the scratch home's `.config`. A test
+  puts a real `git/ignore` under an inherited `XDG_CONFIG_HOME` that would hide
+  a file from `git status`, and the file still shows; with the variable passed
+  through, it was hidden;
 - Node's preloads and paths (`NODE_RUNTIME_NAMES`): `NODE_OPTIONS`,
   `NODE_PATH`, `NODE_EXTRA_CA_CERTS`, `NODE_REPL_EXTERNAL_MODULE`,
   `NODE_REPL_HISTORY`, `NODE_V8_COVERAGE`, `NODE_COMPILE_CACHE`,
@@ -100,10 +106,35 @@ in any spelling on Windows:
   CLI builds and the generated runtime's cold starts included, then starts
   without a preload. None was set on the capturing host, so neither
   `session-end.mjs`'s cold-start times nor Claude Code's start-up measured one.
+  Coverage is then set off explicitly, `NODE_V8_COVERAGE` empty under that
+  exact key (`NODE_CHILD_ENV`): Node's spawn copies the parent's value into a
+  child's environment that lacks the key (`lib/child_process.js`,
+  `copyProcessEnvToEnv`, the same in 22.22.2, 24.15.0, 24.23.0 and 26.0.0), and
+  an empty value is the one that turns coverage off. A test runs a real child,
+  directly and through the pty host, under a parent collecting coverage: it
+  writes none. No other removed name is written back by spawn on these
+  platforms; it adds to `NODE_OPTIONS` only under `--permission`, which these
+  runners never use.
 
-Its check then refuses any of these in a child's environment, except the two
-settings a loopback run makes itself: `ANTHROPIC_API_KEY` set to the
-placeholder key, and an `ANTHROPIC_BASE_URL` on 127.0.0.1, localhost or ::1.
+**Which runs had secret-named variables.** Every run made with a runner from
+before commit `9a989b26` (2026-12-10) removed only the provider families,
+`AWS_*`, `GOOGLE_APPLICATION_*` and `AZURE_OPENAI_*`, so the other
+secret-named variables set on the capturing host reached Claude Code and its
+hooks. That covers every observation committed here and every re-run on
+2026-12-10 before that commit: section 2a's capture and the fresh-home re-runs
+of `tool-output`, `precompact-pty` and `session-end`. The commit message of
+`9a989b26` dates this "before 2026-12-10", which is wrong; this paragraph
+corrects it. What was checked, on 2026-12-10: the values of the secret-named
+variables then set on the capturing host appear in neither committed
+observation file, nor in any other capture output these runners left on disk,
+committed or git-ignored (`captured*/` and the scratch folders of that day's
+runs). That cannot rule out values that were set during an earlier run and
+have since changed.
+
+Its check then refuses any of these in a child's environment, except the
+settings a run makes itself: `ANTHROPIC_API_KEY` set to the placeholder key, an
+`ANTHROPIC_BASE_URL` on 127.0.0.1, localhost or ::1, `GIT_CONFIG_NOSYSTEM=1`,
+and `NODE_V8_COVERAGE` empty.
 Every child also gets a working folder inside the scratch folder: the
 caller's, checked, or the launcher's own `work` folder beside the home. None
 runs in the runner's folder, the checkout: no Git call or other child of these
@@ -125,6 +156,16 @@ process that inherits the host's environment: the host, the terminal's
 program and the console-list agent all ran in the chosen environment and
 folder. Opened in the runner's own process instead, the agent ran in the
 runner's folder and environment (checked once by hand, 2026-12-10).
+
+The host ends with its terminal, however the session ends: after the
+terminal's program exits by itself (it reports the exit, closes the channel
+and exits, so a runner that never kills, as `session-end.mjs` after `/exit`,
+is not held), after a kill (once node-pty's cleanup can have finished, at most
+6 s), when its caller disconnects or dies first (it kills the terminal), and
+when the program cannot start. The same test file covers each ending with a
+real terminal and finds no host and no terminal program left. Before
+2026-12-10's fix, a host whose program exited by itself stayed alive until its
+caller ended.
 
 **Git.** `git init` reads no config outside the scratch folder:
 
