@@ -250,27 +250,98 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
     expect(alive(term.pid)).toBe(false);
   }, 40_000);
 
-  it("ends the terminal's program and the host when the caller dies first", async () => {
+  // A caller that starts a long-running terminal and exits, without killing or
+  // disconnecting, at `when`: "ready" (the instant the host reports the
+  // program's pid) or "start" (as soon as the host process exists). A preload
+  // in the environment it hands the host records the host's disconnect and
+  // exit and every Node process's pid; its stderr, and so the host's, goes to
+  // a file. CI finding (job 149233997275): on Windows Node put the host in a
+  // job that ended it with the caller, before it could stop the terminal, and
+  // a program the host had just started outlived both. The caller exits from
+  // the host's own `ready` message, not by polling, to land in that window.
+  const orphan = async (when) => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-orphan-"));
     made.push(scratch);
+    const log = join(scratch, "events.jsonl");
+    const probe = join(scratch, "probe.cjs");
+    writeFileSync(
+      probe,
+      `const fs = require("node:fs");
+const record = (event) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, script: process.argv[1] ?? null, event }) + "\\n");
+record("start");
+if (/pty-host\\.mjs$/.test(process.argv[1] ?? "")) {
+  process.on("disconnect", () => record("disconnect"));
+  process.on("exit", () => record("exit"));
+}
+`,
+    );
     const caller = join(scratch, "caller.mjs");
-    // A caller that starts a long-running terminal, says which processes it
-    // started, then exits without killing or disconnecting.
     writeFileSync(
       caller,
-      `const { startPtyHost } = await import(${JSON.stringify(new URL("./pty-process.mjs", import.meta.url).href)});
-const term = startPtyHost(process.execPath, ${JSON.stringify(LONG)}, { env: process.env, cwd: ${JSON.stringify(scratch)} });
-const wait = () => (term.pid === undefined ? setTimeout(wait, 50) : (console.log(JSON.stringify({ host: term.hostPid, program: term.pid })), process.exit(0)));
-wait();
+      `import { spawn } from "node:child_process";
+import { writeSync } from "node:fs";
+const { startPtyHost } = await import(${JSON.stringify(new URL("./pty-process.mjs", import.meta.url).href)});
+const say = (pids) => (writeSync(1, JSON.stringify(pids) + "\\n"), process.exit(0));
+const startProcess = (...args) => {
+  const host = spawn(...args);
+  host.on("message", (message) => message?.type === "ready" && say({ host: host.pid, program: message.pid }));
+  return host;
+};
+const env = { ...process.env, HKN_PTY_SECRET: "hkn-secret-value", NODE_OPTIONS: "--require=" + ${JSON.stringify(probe)} };
+const term = startPtyHost(process.execPath, ${JSON.stringify(LONG)}, { env, cwd: ${JSON.stringify(scratch)}, startProcess });
+if (${JSON.stringify(when)} === "start") say({ host: term.hostPid });
 `,
     );
     const { execFileSync } = await import("node:child_process");
-    const pids = JSON.parse(
-      execFileSync(process.execPath, [caller], { encoding: "utf8", timeout: 30_000 }).trim().split("\n").at(-1),
-    );
+    const { openSync, closeSync } = await import("node:fs");
+    const stderr = join(scratch, "stderr.txt");
+    const fd = openSync(stderr, "w");
+    let pids;
+    try {
+      pids = JSON.parse(
+        execFileSync(process.execPath, [caller], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", fd] })
+          .trim()
+          .split("\n")
+          .at(-1),
+      );
+    } finally {
+      closeSync(fd);
+    }
     started.push(pids.host, pids.program);
-    await until(() => !alive(pids.program), 15_000, "the terminal's program to be stopped");
+    const events = () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line))
+        : [];
+    return { pids, events, stderr };
+  };
+
+  it("ends the terminal's program and the host when the caller dies at ready", async () => {
+    const { pids, events, stderr } = await orphan("ready");
+    // The host sees the caller go, stops the terminal, and ends by itself
+    // (6 s after the kill, docs/testing.md "The shared PTY host").
+    await until(() => !alive(pids.program), 10_000, "the terminal's program to be stopped");
     await until(() => !alive(pids.host), 15_000, "the host to end");
+    const host = events().filter((record) => record.pid === pids.host);
+    // node-pty's worker thread in the host runs the preload too: one more "start".
+    expect(host.map((record) => record.event).filter((event) => event !== "start")).toEqual(["disconnect", "exit"]);
+    expect(readFileSync(stderr, "utf8")).not.toContain("hkn-secret-value");
+  }, 60_000);
+
+  it("ends the terminal's program and the host when the caller dies before ready", async () => {
+    const { pids, events, stderr } = await orphan("start");
+    await until(() => !alive(pids.host), 15_000, "the host to end");
+    const seen = events();
+    const host = seen.filter((record) => record.pid === pids.host);
+    // node-pty's worker thread in the host runs the preload too: one more "start".
+    expect(host.map((record) => record.event).filter((event) => event !== "start")).toEqual(["disconnect", "exit"]);
+    // The program, if the host started one: the one Node process with no script.
+    const programs = seen.filter((record) => record.pid !== pids.host && record.script === null);
+    started.push(...programs.map((record) => record.pid));
+    for (const { pid } of programs) await until(() => !alive(pid), 10_000, "the terminal's program to be stopped");
+    expect(readFileSync(stderr, "utf8")).not.toContain("hkn-secret-value");
   }, 60_000);
 
   it("ends the host when the terminal's program cannot start, and says why without environment values", async () => {

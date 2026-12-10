@@ -36,8 +36,10 @@ import { setTimeout } from "node:timers";
 import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
 
 const spec = JSON.parse(process.argv[2] ?? "{}");
+// A send to a caller that has gone fails asynchronously; the callback takes
+// the error, so it is dropped rather than thrown as an unhandled "error".
 const send = (message) => {
-  if (process.connected) process.send(message);
+  if (process.connected) process.send(message, () => {});
 };
 const refuse = (message) => {
   send({ type: "error", message });
@@ -53,6 +55,37 @@ const root = dirname(dirname(spec.module));
 const platform = spec.platform ?? process.platform;
 
 let term;
+let killedAt;
+let ended = false;
+const kill = () => {
+  if (term === undefined || killedAt !== undefined || ended) return;
+  killedAt = Date.now();
+  try {
+    term.kill();
+  } catch (error) {
+    // A terminal that has already exited may refuse; there is nothing left to stop.
+    send({ type: "error", message: `kill: ${error instanceof Error ? error.message : String(error)}` });
+  }
+};
+// This process ends once its terminal has: shortly, for output still in
+// flight, or, after a kill, once node-pty's own cleanup can have finished
+// (on Windows its console-list agent takes up to 5 s). A timer, so it holds
+// whether or not node-pty ever reports the program's exit.
+const endSoon = () => {
+  const wait = killedAt === undefined ? 250 : Math.max(250, killedAt + 6_000 - Date.now());
+  setTimeout(() => process.exit(), wait);
+};
+// The caller is done (or gone) first: a terminal still running is killed,
+// from here, and this process ends after node-pty's cleanup. Armed before the
+// terminal starts, so a caller gone before `ready` is handled too. On Windows
+// this is what runs when the caller dies: startPtyHost starts this process
+// detached, outside the kill-on-close job Node gives its other children
+// (docs/testing.md, "The shared PTY host").
+process.on("disconnect", () => {
+  if (!ended) kill();
+  endSoon();
+});
+
 const problem = spawnHelperCheck({ platform, root });
 if (problem !== undefined) {
   // Before node-pty runs: it would fail with no more than "posix_spawnp failed.".
@@ -73,25 +106,6 @@ if (problem !== undefined) {
 }
 
 if (term !== undefined) {
-  let killedAt;
-  let ended = false;
-  const kill = () => {
-    if (killedAt !== undefined || ended) return;
-    killedAt = Date.now();
-    try {
-      term.kill();
-    } catch (error) {
-      // A terminal that has already exited may refuse; there is nothing left to stop.
-      send({ type: "error", message: `kill: ${error instanceof Error ? error.message : String(error)}` });
-    }
-  };
-  // This process ends once its terminal has: shortly, for output still in
-  // flight, or, after a kill, once node-pty's own cleanup can have finished
-  // (on Windows its console-list agent takes up to 5 s).
-  const endSoon = () => {
-    const wait = killedAt === undefined ? 250 : Math.max(250, killedAt + 6_000 - Date.now());
-    setTimeout(() => process.exit(0), wait);
-  };
   send({ type: "ready", pid: term.pid });
   term.onData((data) => send({ type: "data", data }));
   // However the terminal ends (its program exited by itself, or was killed),
@@ -110,11 +124,5 @@ if (term !== undefined) {
     if (message?.type === "write") term.write(message.data);
     else if (message?.type === "resize") term.resize(message.cols, message.rows);
     else if (message?.type === "kill") kill();
-  });
-  // The caller is done (or gone) first: a terminal still running is killed,
-  // from here, and this process ends after node-pty's cleanup.
-  process.on("disconnect", () => {
-    if (!ended) kill();
-    endSoon();
   });
 }
