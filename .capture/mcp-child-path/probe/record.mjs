@@ -4,14 +4,24 @@
 //
 // The record is written before anything else: if the handshake is what fails,
 // the measurement has already survived.
-import { appendFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { delimiter, resolve } from "node:path";
 
-// Deliberately not taken from a declared `env` value: what the harness puts in
-// the child's environment is the thing being measured, so the recorder must not
-// depend on having been given anything.
-const OUT = process.env["PATH_RECORDER_OUT"] ?? join(tmpdir(), "hooknostic-path-recorder.jsonl");
+// Where to write: PATH_RECORDER_OUT when a caller that starts this directly
+// sets it (mcp-peers.test.ts), else the record-destination.json the probe put
+// beside this file (../recording.mjs). Never from a declared `env` value, nor
+// from the temporary folder: what the harness puts in the child's environment
+// is the thing being measured, and the launch redirects the temporary folder,
+// so a path computed from it is not the one the probe reads. With neither,
+// nothing is written.
+function destination() {
+  if (process.env["PATH_RECORDER_OUT"]) return process.env["PATH_RECORDER_OUT"];
+  const named = new URL("./record-destination.json", import.meta.url);
+  if (existsSync(named)) return JSON.parse(readFileSync(named, "utf8")).path;
+  process.stderr.write("path-recorder: no destination: set PATH_RECORDER_OUT or place record-destination.json\n");
+  process.exit(1);
+}
+const OUT = destination();
 
 /** PATH-only approximation: PATH order plus PATHEXT, without launcher-cwd precedence. */
 function resolveOnPath(command, env) {

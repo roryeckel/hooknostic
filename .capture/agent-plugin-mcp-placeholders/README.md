@@ -155,6 +155,15 @@ proxies, and sets `NODE_V8_COVERAGE` empty and `GIT_CONFIG_NOSYSTEM`.
 unchanged. A re-capture may differ in values derived from the home, which the
 committed records do not assert.
 
+Because each launch has a temporary folder of its own, the stdio recorder no
+longer writes to the temporary folder: a path it computed there was not the one
+the probe read, so every case failed with "MCP child wrote no record". The
+server's own env block now declares `PLACEHOLDER_RECORDER_OUT`, a file in the
+run's folder, and the probe reads that file back. A literal declared value
+reaches the child under all three harnesses (`SIBLING_BOTH` below), and the
+recorder records only the names it lists, so the observations are unaffected.
+Two runs at once no longer share a file.
+
 ## `opencode mcp list` hangs with the projected plugin (2026-12, unresolved)
 
 Measured against OpenCode 1.18.18 on Windows 11 through the opt-in runner

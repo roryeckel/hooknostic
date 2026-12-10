@@ -31,9 +31,14 @@ and `PATHEXT` — and then answers `initialize` so the harness completes its
 handshake rather than reporting a failed connection. The record is written
 first, so a failed handshake still leaves the measurement.
 
-It deliberately depends on nothing being given to it: the output path defaults
-to the system temp directory rather than a declared `env` value, because what
-the harness puts in the environment is the thing under test.
+It deliberately takes nothing from its environment: what the harness puts there
+is the thing under test. Its output path is in `record-destination.json`,
+which `probe.mjs` writes beside each copy of the recorder in the case's own copy
+of the plugin (`recording.mjs`), naming `<case>/records/path-recorder.jsonl`;
+the probe reads that file back. Not the temporary folder: each harness call's
+launch has its own, so a path the recorder computed from it was not the one the
+probe read, and every case failed with "MCP child wrote no record". Run alone,
+it writes where `PATH_RECORDER_OUT` says, and with neither it writes nothing.
 
 Four spawns, all from the same Git Bash parent so the comparison is like for
 like:

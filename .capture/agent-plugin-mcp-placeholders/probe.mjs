@@ -25,7 +25,13 @@ if (outIndex !== -1 && !process.argv[outIndex + 1]) throw new Error("--out needs
 const outDir = outIndex === -1 ? captureRoot : resolve(process.argv[outIndex + 1]);
 const repoRoot = resolve(captureRoot, "../..");
 const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
-const recordPath = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
+// The run's own folder, and in it the file the stdio recorder writes: declared
+// in the server's own env block (PLACEHOLDER_RECORDER_OUT, record-server.mjs),
+// so the recorder and this probe name the same file whatever temporary folder
+// each launch gives the child, and two runs at once share nothing.
+const scratch = mkdtempSync(join(tmpdir(), "hooknostic-mcp-placeholders-"));
+const recordPath = join(scratch, "records", "child.jsonl");
+mkdirSync(dirname(recordPath), { recursive: true });
 
 const ambient = {
   SYNTHETIC_COMMAND: "expanded-command",
@@ -217,6 +223,7 @@ function writeProbeSource(root, remoteBase) {
               SIBLING_ONLY: "declared-only",
               BOTH_REFERENCE: "${SIBLING_BOTH}",
               ONLY_REFERENCE: "${SIBLING_ONLY}",
+              PLACEHOLDER_RECORDER_OUT: recordPath,
             },
             cwd: "./${SYNTHETIC_CWD}",
           },
@@ -318,6 +325,7 @@ function nativeClaudeControl(projected, scratch, remoteBase) {
               SIBLING_ONLY: "declared-only",
               BOTH_REFERENCE: "${SIBLING_BOTH}",
               ONLY_REFERENCE: "${SIBLING_ONLY}",
+              PLACEHOLDER_RECORDER_OUT: recordPath,
             },
             cwd: "${CLAUDE_PLUGIN_ROOT}/${SYNTHETIC_CWD}",
           },
@@ -345,10 +353,11 @@ function nativeClaudeControl(projected, scratch, remoteBase) {
   return control;
 }
 
-function readChildRecord() {
+function readChildRecord(label) {
   assert.ok(existsSync(recordPath), `MCP child wrote no record to ${recordPath}`);
   const lines = readFileSync(recordPath, "utf8").trim().split(/\r?\n/);
   const record = JSON.parse(lines.at(-1));
+  console.error(`agent-plugin-mcp-placeholders: ${label}: record read from ${recordPath}`);
   delete record.at;
   const pluginRoot = record.env.PLUGIN_ROOT;
   const pluginData = record.env.PLUGIN_DATA;
@@ -397,7 +406,7 @@ function captureClaude(results, requests, scratch, plugin, label) {
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hooknostic-playback"], rejected: [] } }),
   );
   checked("claude", ["--plugin-dir", plugin, "mcp", "list"], { cwd: launch.cwd, env: launch.env, timeout: 90_000 });
-  results.push({ harness: label, version: version("claude", launch), child: readChildRecord(), remote: summarizeRequests(requests) });
+  results.push({ harness: label, version: version("claude", launch), child: readChildRecord(label), remote: summarizeRequests(requests) });
 }
 
 function captureOpenCode(results, requests, scratch, plugin, modelBase) {
@@ -447,7 +456,7 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
   results.push({
     harness: "opencode-projected",
     version: version("opencode", launch),
-    child: readChildRecord(),
+    child: readChildRecord("opencode-projected"),
     remote: summarizeRequests(requests),
   });
 }
@@ -494,12 +503,11 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
   results.push({
     harness: "codex-projected",
     version: version("codex", launch),
-    child: readChildRecord(),
+    child: readChildRecord("codex-projected"),
     remote: summarizeRequests(requests),
   });
 }
 
-const scratch = mkdtempSync(join(tmpdir(), "hooknostic-mcp-placeholders-"));
 const requests = [];
 const server = createServer(async (request, response) => {
   let body = "";
@@ -646,7 +654,6 @@ try {
 } finally {
   server.closeAllConnections();
   await new Promise((resolvePromise) => server.close(resolvePromise));
-  rmSync(recordPath, { force: true });
   // Retried: a harness that just exited can hold a file in it a moment longer,
   // which rmSync gives up on at once (EPERM on Windows).
   await rm(scratch, { recursive: true, force: true, maxRetries: 30, retryDelay: 250 });

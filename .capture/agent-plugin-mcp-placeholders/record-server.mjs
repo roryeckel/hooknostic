@@ -1,7 +1,15 @@
 import { appendFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-const OUT = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
+import { basename } from "node:path";
+// Where to write: PLACEHOLDER_RECORDER_OUT, which probe.mjs declares in this
+// server's own env block with a file in its run folder (a declared literal
+// reaches the child under Claude, OpenCode and Codex: SIBLING_BOTH in
+// observations.json). Never the temporary folder: the launch redirects it, so a
+// path computed from it is not the one the probe reads. Unset, nothing is written.
+const OUT = process.env.PLACEHOLDER_RECORDER_OUT;
+if (!OUT) {
+  process.stderr.write("placeholder-recorder: no destination: PLACEHOLDER_RECORDER_OUT is not set\n");
+  process.exit(1);
+}
 appendFileSync(OUT, JSON.stringify({
   at: new Date().toISOString(),
   commandLabel: process.argv[2],
