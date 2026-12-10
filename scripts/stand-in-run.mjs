@@ -15,9 +15,11 @@
 // the developer's shell is replaced when the run starts; a child given no run,
 // or one whose folder or registry is missing, has no stand-ins; and a leftover
 // folder from a crashed run is refused, since its process instance is gone.
-// A run removes its folder when it ends normally. A killed run's folder stays
-// until the next run starts in the same place, which removes it if, and only
-// if, its recorded instance is shown dead by the same rule.
+// A run removes its own folder when it ends normally, and nothing else: this
+// code never removes another folder, whatever it is called or records. A
+// killed run's folder stays where it was made, in the test temp folder
+// (vitest.config.ts: the real os.tmpdir() of the run), refused by the identity
+// check; removing such folders is the developer's to do (docs/testing.md).
 //
 // Plain JavaScript with no side effects on import.
 import { execFileSync } from "node:child_process";
@@ -26,7 +28,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -115,39 +116,13 @@ export function processStartTime(pid, platform = process.platform) {
 }
 
 /**
- * Whether `folder`'s run is shown to be over: its owner record names a pid
- * that no process holds, or one whose start time differs from the one
- * recorded. A folder without a readable owner record is not shown either way.
- */
-function provablyDead(folder) {
-  let owner;
-  try {
-    owner = JSON.parse(readFileSync(join(folder, OWNER), "utf8"));
-  } catch {
-    return false;
-  }
-  if (!Number.isInteger(owner?.pid)) return false;
-  // No process holds the pid: over, whatever else it recorded.
-  if (!alive(owner.pid)) return true;
-  if (typeof owner.started !== "string") return false;
-  const started = processStartTime(owner.pid);
-  return started !== undefined && started !== owner.started;
-}
-
-/**
  * Starts a run in `env` (vitest.config.ts passes process.env): removes every
- * inherited spelling of STAND_IN_RUN; removes each run folder in `base` shown
- * to be a dead run's, and nothing else; creates a fresh folder there with an
+ * inherited spelling of STAND_IN_RUN; creates a fresh folder in `base` with an
  * empty registry and this process's pid and start time; names it in `env`;
- * and removes it when this process exits. Returns it.
+ * and removes that folder, and only it, when this process exits. Returns it.
  */
 export function startStandInRun(env = process.env, { base = tmpdir(), platform = process.platform } = {}) {
   for (const name of Object.keys(env)) if (sameName(name, STAND_IN_RUN, platform)) delete env[name];
-  for (const name of existsSync(base) ? readdirSync(base) : []) {
-    if (!name.startsWith(PREFIX)) continue;
-    const leftover = join(base, name);
-    if (provablyDead(leftover)) rmSync(leftover, { recursive: true, force: true });
-  }
   const folder = realpathSync.native(mkdtempSync(join(base, PREFIX)));
   writeFileSync(join(folder, REGISTRY), "");
   writeFileSync(
@@ -159,7 +134,7 @@ export function startStandInRun(env = process.env, { base = tmpdir(), platform =
     try {
       rmSync(folder, { recursive: true, force: true });
     } catch {
-      // Held open (Windows can, briefly): the next run removes it, being a dead run's.
+      // Held open (Windows can, briefly): it stays, as a killed run's would.
     }
   });
   return folder;

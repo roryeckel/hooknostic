@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -198,21 +199,29 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(runFolders(base)).toEqual([]);
   }, 60_000);
 
-  it("removes a killed run's folder when the next run starts, and keeps a live run's", async () => {
-    const base = join(root, "killed-run");
+  it("removes nothing but its own folder: a dead run's, a live run's and an unrelated folder all stay", async () => {
+    const base = join(root, "neighbours");
     mkdirSync(base);
+    // A killed run's folder, which the identity check refuses but no run removes.
     const killed = runChild(base, "wait");
-    const leftover = await folderOf(killed);
+    const dead = await folderOf(killed);
     killed.kill("SIGKILL");
     await ended(killed);
-    expect(existsSync(leftover), "a killed run's folder stays until the next run").toBe(true);
+    // A live run's folder (another worktree's, a container's, another session's).
     const live = runChild(base, "wait");
     const liveFolder = await folderOf(live);
+    // An unrelated folder that happens to share the prefix.
+    const unrelated = join(base, "hooknostic-stand-in-run-unrelated");
+    mkdirSync(unrelated);
+    writeFileSync(join(unrelated, "run.json"), '{"pid":1}');
+    writeFileSync(join(unrelated, "notes.txt"), "not a run\n");
+    const snapshot = (folder) =>
+      Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
+    const before = [dead, liveFolder, unrelated].map(snapshot);
     try {
       const env = {};
       const fresh = startStandInRun(env, { base });
-      expect(existsSync(leftover), "the dead run's folder").toBe(false);
-      expect(existsSync(liveFolder), "the live run's folder").toBe(true);
+      expect([dead, liveFolder, unrelated].map(snapshot)).toEqual(before);
       expect(existsSync(fresh)).toBe(true);
     } finally {
       live.kill();

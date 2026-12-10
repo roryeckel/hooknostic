@@ -300,7 +300,11 @@ path. The check accepts only a resolved file whose real location
 process lives, and the launch starts that real path. A link, or a folder
 reached through a junction, that leads to an installed harness is not
 registered. A child without a live run, and a leftover run from a crashed
-process, have no stand-ins. A Windows `.cmd` shim is itself the file started,
+process, have no stand-ins. A run removes its own folder when it ends normally,
+and this code never removes any other. A killed run's folder
+(`hooknostic-stand-in-run-*`) stays in the test temp folder, the real
+`os.tmpdir()` of the vitest run (`TMPDIR`, `TMP` or `TEMP`), refused by the
+identity check; removing such folders is the developer's to do. A Windows `.cmd` shim is itself the file started,
 so a shim must be registered, and what a registered shim starts in turn is
 outside the check. A `.ps1` override is refused, since `cmd` does not run one.
 On POSIX a candidate without an execute bit is passed over, as the shell does.
