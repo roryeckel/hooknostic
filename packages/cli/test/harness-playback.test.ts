@@ -1,17 +1,17 @@
 import { execSync, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, normalize } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { Terminal } from "@xterm/headless";
 import type { IPty, spawn as ptySpawn } from "node-pty";
 import semver from "semver";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { applyCodex, CODEX_MODEL_REQUEST_RANGE, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
@@ -20,12 +20,19 @@ import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { rangeCoversVersion, resolveAgentPluginProjection, runProject } from "@hooknostic/core";
 import type { HookEventName, HookResult } from "@hooknostic/sdk";
-import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
+import {
+  adapterFixturesDir,
+  batchFile,
+  batchWord,
+  SCENARIOS,
+  shellWord,
+  stubCommandLookupIn,
+} from "@hooknostic/testkit";
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { deleteNames, withoutClaudeSession, withoutNames } from "../../../scripts/environment-names.mjs";
+import { withoutClaudeSession } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error Repository lane metadata is plain JavaScript.
 import { isKnownLane } from "../../../scripts/harness-lanes.mjs";
 // @ts-expect-error Repository release tooling is plain JavaScript.
@@ -34,6 +41,7 @@ import { codeModeReferenceVersion } from "../../../scripts/verify-code-mode.mjs"
 import { requirePackageSupport } from "../../../scripts/verify-marketplaces.mjs";
 import { defaultAdapterRegistry } from "../src/registry.js";
 import {
+  assertPlaybackLaunch,
   buildPlaybackArtifact,
   codexFailedHooks,
   codexHookTimeouts,
@@ -42,23 +50,38 @@ import {
   hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
-  openCodePlaybackConfigHome,
+  launchEnvironment,
+  openCodeLaunch,
+  openCodePlaybackHomeRoot,
+  openCodePlaybackHomes,
   openCodeShellDialectExpectation,
+  packageToolLaunch,
+  packageToolSettings,
+  playbackHomesRoot,
+  type PlaybackLaunch,
+  playbackLaunch,
   playbackModelInfo,
+  playbackProjectDir,
   playbackQuiet,
   type PlaybackScenario,
   prepareOpenCodePluginDependency,
+  profileReadLimit,
+  removeScratchDirs,
   replayCommandFixtures,
   replayOpenCodeFixtures,
   replayPiFixtures,
   resolveNativeExecutable,
+  runLaunched,
   runProcess,
   scriptedTool,
   startModelPlayback,
+  toolOptions,
   traceEvents,
+  withoutOpenCodeHostConfig,
   writePiProviderExtension,
 } from "./harness-playback.js";
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
+import { report } from "./report.js";
 
 const selected = process.env["HOOKNOSTIC_PLAYBACK"] ?? "";
 const adapter =
@@ -462,23 +485,125 @@ describe("model playback cleanup", () => {
   });
 });
 
-/** This environment without model credentials: on Windows, in any spelling a child reads. */
-function withoutCredentials(): NodeJS.ProcessEnv {
-  return withoutNames(process.env, [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AZURE_OPENAI_API_KEY",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_VERTEX",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-  ]);
-}
+describe("OpenCode playback homes", () => {
+  const within = (dir: string, path: string): boolean => {
+    const inside = relative(dir, path);
+    return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+  };
+
+  it("give a drive every XDG root OpenCode keeps state under, none the user's", () => {
+    // A drive that set only the config home left the data home at the user's
+    // own, so every v1 playback session went into their OpenCode session store.
+    const project = join(tmpdir(), "hooknostic-opencode-homes", "project");
+    const homes = openCodePlaybackHomes(project, "linux");
+    expect(Object.keys(homes).sort()).toEqual([
+      "HOME",
+      "USERPROFILE",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+    ]);
+    expect(within(project, homes.XDG_CONFIG_HOME)).toBe(true);
+  });
+
+  it("give a drive a home folder of its own, where OpenCode reads account skills and Bun caches", () => {
+    // Inherited, the account's: its ~/.claude and ~/.agents skills and
+    // instructions reached the model, and Bun's ~/.bun cache was written there.
+    const project = join("C:\\", "scratch", "hooknostic-opencode-homes", "project");
+    const homes = openCodePlaybackHomes(project, "win32");
+    const root = openCodePlaybackHomeRoot(project);
+    expect(homes.HOME).toBe(homes.USERPROFILE);
+    expect({ inRoot: within(root, homes.HOME), inProject: within(project, homes.HOME) }).toEqual({
+      inRoot: true,
+      inProject: false,
+    });
+    expect(`${homes.HOMEDRIVE}${homes.HOMEPATH}`).toBe(homes.HOME);
+  });
+
+  it("keep the data, state and cache homes beside the project, out of its work tree", () => {
+    // OpenCode snapshots the project's work tree into a git repository in its
+    // data home. With that home inside the project, one drift drive's snapshot
+    // held 943 paths, 936 of them OpenCode's own state, the snapshot
+    // repository included (1.18.18).
+    const project = join(tmpdir(), "hooknostic-opencode-homes", "project");
+    const homes = openCodePlaybackHomes(project);
+    const root = openCodePlaybackHomeRoot(project);
+    expect(within(project, root)).toBe(false);
+    expect(within(dirname(project), root)).toBe(true);
+    for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const) {
+      expect({ name, inProject: within(project, homes[name]), inRoot: within(root, homes[name]) }).toEqual({
+        name,
+        inProject: false,
+        inRoot: true,
+      });
+    }
+  });
+});
+
+describe("playback scratch cleanup", () => {
+  it("names a folder it could not remove, with the error that kept it", async () => {
+    const busy = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    let tries = 0;
+    const left = await removeScratchDirs(["/held", "/free"], {
+      attempts: 3,
+      delayMs: 0,
+      remove: async (dir) => {
+        if (dir === "/held") {
+          tries += 1;
+          throw busy;
+        }
+      },
+    });
+    expect(left).toEqual([{ dir: "/held", error: busy }]);
+    expect(tries).toBe(3);
+  });
+
+  it("removes a command-fixture replay's project and the launch folder it makes beside it", async () => {
+    // The replay starts its hook runtime in a checked launch, whose folders go
+    // in <project>.homes; registered with the project alone, that stayed.
+    const claude = defaultAdapterRegistry()["claude"]!;
+    const registered: string[] = [];
+    const dir = await playbackProjectDir("hooknostic-playback-replay-", registered);
+    tempDirs.push(...registered);
+    const build = await buildPlaybackArtifact(claude, dir);
+    await replayCommandFixtures(build, adapterFixturesDir(claude));
+    expect(existsSync(playbackHomesRoot(dir)), "the replay made no launch folder").toBe(true);
+    expect(await removeScratchDirs(registered)).toEqual([]);
+    expect([dir, playbackHomesRoot(dir)].filter((path) => existsSync(path))).toEqual([]);
+  }, 120_000);
+});
+
+describe("OpenCode host configuration", () => {
+  // What an OpenChamber session passed to the lane, and names a drive keeps.
+  const host = {
+    PATH: "/usr/bin",
+    HKN_OPENCODE_BINARY: "/opt/opencode",
+    HOOKNOSTIC_PLAYBACK: "opencode-v1",
+    OPENCODE: "1",
+    OPENCODE_CONFIG: "/host/opencode.managed.json",
+    OPENCODE_CONFIG_CONTENT: "{}",
+    OPENCODE_SESSION_ID: "ses_host",
+    opencode_config_dir: "/host/config",
+  };
+
+  it("leaves a drive none of the host's OpenCode variables, in any spelling on Windows", () => {
+    expect(Object.keys(withoutOpenCodeHostConfig(host, "win32")).sort()).toEqual([
+      "HKN_OPENCODE_BINARY",
+      "HOOKNOSTIC_PLAYBACK",
+      "PATH",
+    ]);
+  });
+
+  it("keeps a differently spelled name where names are case-sensitive", () => {
+    expect(Object.keys(withoutOpenCodeHostConfig(host, "linux")).sort()).toEqual([
+      "HKN_OPENCODE_BINARY",
+      "HOOKNOSTIC_PLAYBACK",
+      "PATH",
+      "opencode_config_dir",
+    ]);
+  });
+});
 
 function tomlLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
@@ -612,7 +737,7 @@ async function runClaudePlayback(
   scenario: PlaybackScenario,
   options: DriveOptions = {},
 ): Promise<void> {
-  const isolatedConfig = await prepareClaudePtyConfig(build.artifactDir);
+  const launch = await claudeLaunch(build.artifactDir);
   const server = await startModelPlayback("anthropic-messages", scenario, options.script);
   try {
     const mcpConfigPath = join(build.artifactDir, "mcp-playback.json");
@@ -631,7 +756,8 @@ async function runClaudePlayback(
         "utf8",
       );
     }
-    const result = await runProcess(
+    const result = await runLaunched(
+      launch,
       "claude",
       [
         "-p",
@@ -648,9 +774,8 @@ async function runClaudePlayback(
       {
         cwd: options.harnessCwd ?? build.artifactDir,
         timeoutMs: 90_000,
-        env: claudePlaybackEnv({
+        extra: claudeSettings({
           baseUrl: server.baseUrl,
-          configDir: isolatedConfig,
           skillListingBudget: true,
           tracePath: build.tracePath,
           extra: options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {},
@@ -678,22 +803,63 @@ async function runClaudePlayback(
 }
 
 /**
- * The environment of every Claude invocation in this file: the loopback model,
- * a dummy key, and the settings that keep Claude off the network apart from
- * the model (.capture/network-egress). `base` replaces the inherited
- * environment; the pty drives first drop an enclosing session's variables.
+ * A launch's folders, `<project>.homes/<harness>` (playbackLaunch), removed
+ * with this file's other temporary folders.
  */
-function claudePlaybackEnv(options: {
+function laneLaunch(
+  projectDir: string,
+  harness: string,
+  options: Parameters<typeof playbackLaunch>[2] = {},
+): PlaybackLaunch {
+  tempDirs.push(playbackHomesRoot(projectDir));
+  return playbackLaunch(projectDir, harness, options);
+}
+
+/** Whether `path` is `root` or inside it, by path segments rather than by text. */
+function isInsidePath(root: string, path: string): boolean {
+  const rest = relative(root, path);
+  return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+}
+
+/** The environment for a child this file starts itself (a pty), built and checked as runLaunched does. */
+function launchedEnv(
+  launch: PlaybackLaunch,
+  cwd: string,
+  extra: Record<string, string | undefined> = {},
+): NodeJS.ProcessEnv {
+  const { env, expected } = launchEnvironment(launch, extra);
+  assertPlaybackLaunch(launch, cwd, env, expected);
+  return env;
+}
+
+/**
+ * A Claude launch: its own CLAUDE_CONFIG_DIR, holding the constructed state
+ * that skips first-run dialogs (prepareClaudePtyConfig), and the Windows shell
+ * locator kept (CLAUDE_CODE_GIT_BASH_PATH locates the shell, not a session).
+ * Every other inherited CLAUDE* name goes, as from an enclosing session
+ * (scripts/isolated-launch.mjs).
+ */
+async function claudeLaunch(projectDir: string, harness = "claude"): Promise<PlaybackLaunch> {
+  const launch = laneLaunch(projectDir, harness, {
+    own: { CLAUDE_CONFIG_DIR: "claude-config" },
+    keep: ["CLAUDE_CODE_GIT_BASH_PATH"],
+  });
+  await prepareClaudePtyConfig(launch.values["CLAUDE_CONFIG_DIR"]!);
+  return launch;
+}
+
+/**
+ * The settings of every Claude invocation in this file, over its launch's
+ * environment: the loopback model, a dummy key, and the settings that keep
+ * Claude off the network apart from the model (.capture/network-egress).
+ */
+function claudeSettings(options: {
   baseUrl: string;
-  base?: NodeJS.ProcessEnv;
-  configDir?: string;
   tracePath?: string;
   skillListingBudget?: boolean;
-  extra?: NodeJS.ProcessEnv;
-}): NodeJS.ProcessEnv {
+  extra?: Record<string, string | undefined>;
+}): Record<string, string | undefined> {
   return {
-    ...(options.base ?? withoutCredentials()),
-    ...(options.configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: options.configDir }),
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: options.baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -791,14 +957,33 @@ function codexPlaybackOptions(
   ];
 }
 
+/**
+ * A Codex launch: its own CODEX_HOME and CODEX_SQLITE_HOME, so neither the
+ * account's ~/.codex (its config, MCP servers, sessions and state databases)
+ * nor an inherited CODEX_SQLITE_HOME is read or written. The same project
+ * always gets the same folders, so `exec resume` finds the first run's session.
+ * On Windows Codex still reads ~/.agents/skills from the real profile folder,
+ * whatever HOME says (docs/testing.md, "What a launch cannot redirect").
+ */
+function codexLaunch(projectDir: string): PlaybackLaunch {
+  const launch = laneLaunch(projectDir, "codex", {
+    own: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
+  });
+  recordProfileLimit("codex", projectDir);
+  return launch;
+}
+
+/** The settings of a Codex playback drive, over its launch's environment. */
 function codexPlaybackEnv(
   build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
   hookLog: string,
   options: DriveOptions,
-): NodeJS.ProcessEnv {
+): Record<string, string | undefined> {
   return {
-    ...withoutCredentials(),
-    ...hookProcessRecorderEnv(hookLog),
+    // An empty base: the launch removed the host's NODE_OPTIONS, and the
+    // recorder's default base (this process's environment) would put it back
+    // into every hook process Codex starts.
+    ...hookProcessRecorderEnv(hookLog, {}),
     HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
     ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
   };
@@ -819,14 +1004,15 @@ async function resumeCodexPlayback(
   const server = await startModelPlayback("openai-responses", "rewrite", [{ kind: "text", text: "playback resumed" }]);
   const hookLog = join(build.artifactDir, "hook-processes-resume.jsonl");
   try {
-    const result = await runProcess(
+    const result = await runLaunched(
+      codexLaunch(build.artifactDir),
       "codex",
       ["exec", ...codexPlaybackOptions(build, server, options), "resume", sessionId, "-"],
       {
         cwd: build.artifactDir,
         input: prompt,
         timeoutMs: 90_000,
-        env: codexPlaybackEnv(build, hookLog, options),
+        extra: codexPlaybackEnv(build, hookLog, options),
       },
     );
     expect(
@@ -848,16 +1034,13 @@ async function runCodexPlaybackDrive(
   options: DriveOptions,
   output: { text: string },
 ): Promise<void> {
-  await runProcess("git", ["init"], {
-    cwd: build.artifactDir,
-    env: process.env,
-    timeoutMs: 30_000,
-  });
-  const result = await runProcess("codex", ["exec", "-", ...codexPlaybackOptions(build, server, options)], {
+  const launch = codexLaunch(build.artifactDir);
+  await runLaunched(launch, "git", ["init"], { cwd: build.artifactDir, timeoutMs: 30_000 });
+  const result = await runLaunched(launch, "codex", ["exec", "-", ...codexPlaybackOptions(build, server, options)], {
     cwd: options.harnessCwd ?? build.artifactDir,
     input: options.prompt ?? playbackPrompt(scenario),
     timeoutMs: 90_000,
-    env: codexPlaybackEnv(build, hookLog, options),
+    extra: codexPlaybackEnv(build, hookLog, options),
   });
   // `hook:` status lines go to stderr; read both streams.
   output.text = `${result.stdout}\n${result.stderr}`;
@@ -882,18 +1065,95 @@ async function runCodexPlaybackDrive(
   await options.verify?.({ server, dir: build.artifactDir });
 }
 
+/**
+ * Runs `probe` as a child of `launch` would run: this process's environment
+ * replaced by the launch's (credentials, inherited families and every
+ * harness's settings removed, the launch's homes set) and its working folder
+ * the launch's project, both restored afterwards. For a probe the product
+ * makes itself, such as adapter detection, which spawns `<harness> --version`
+ * from process.env and process.cwd(). `opencode --version` alone creates
+ * OpenCode's folders (`log`, `repos`, `bin` and the rest) in the homes it is
+ * given: measured on 1.18.18, 2.0.17 and 2.5.0.
+ */
+async function inLaunch<T>(launch: PlaybackLaunch, probe: () => Promise<T>): Promise<T> {
+  const before = { ...process.env };
+  const cwd = process.cwd();
+  const drive = launchedEnv(launch, launch.project);
+  for (const name of Object.keys(process.env)) if (!(name in drive)) delete process.env[name];
+  Object.assign(process.env, drive);
+  process.chdir(launch.project);
+  try {
+    return await probe();
+  } finally {
+    process.chdir(cwd);
+    for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name];
+    Object.assign(process.env, before);
+  }
+}
+
+/** OpenCode's launch for a lane project, removed with this file's other temporary folders. */
+function laneOpenCodeLaunch(projectDir: string): PlaybackLaunch {
+  tempDirs.push(playbackHomesRoot(projectDir));
+  // A drive records its walk's limit once its project is a git repository or
+  // not (recordProfileLimit); a version probe loads no configuration.
+  return openCodeLaunch(projectDir);
+}
+
+/** The launch a harness's version probe runs in, in a project folder of its own under `dir`. */
+async function harnessLaunch(harness: string, dir: string): Promise<PlaybackLaunch> {
+  const project = join(dir, "project");
+  await mkdir(project, { recursive: true });
+  if (harness === "claude") return claudeLaunch(project);
+  if (harness === "codex") return codexLaunch(project);
+  if (harness === "copilot") return laneLaunch(project, "copilot", { own: { COPILOT_HOME: "copilot-home" } });
+  if (harness === "opencode") return laneOpenCodeLaunch(project);
+  if (harness === "pi") return laneLaunch(project, "pi", { own: { PI_CODING_AGENT_DIR: "agent" } });
+  return laneLaunch(project, harness);
+}
+
+/**
+ * `<harness> --version`, run as the harness's drives run (harnessLaunch) in a
+ * temporary folder of its own: never from the checkout or the test's working
+ * folder, and never with the account's homes.
+ */
+async function reportedVersion(harness: string): Promise<Awaited<ReturnType<typeof runProcess>>> {
+  const dir = await mkdtemp(join(tmpdir(), `hooknostic-${harness}-version-`));
+  tempDirs.push(dir);
+  return runLaunched(await harnessLaunch(harness, dir), harness, ["--version"], { timeoutMs: 30_000 });
+}
+
+/**
+ * The launch-level limits a harness cannot be isolated from by environment
+ * (harness-playback.ts profileReadLimit), printed once per drive that runs
+ * with one, so the run's own output says so.
+ */
+function recordProfileLimit(harness: string, project?: string): void {
+  const limit = profileReadLimit(harness, project);
+  if (limit !== undefined) report(`[playback] ${limit}`);
+}
+/**
+ * The drive's OpenCode kept its session store in the project's own data home
+ * (openCodePlaybackHomes), so not in the store of the user running the lane.
+ */
+async function expectIsolatedOpenCodeStore(projectDir: string): Promise<void> {
+  const store = join(openCodePlaybackHomes(projectDir).XDG_DATA_HOME, "opencode");
+  expect(
+    await readdir(store).catch(() => []),
+    `OpenCode kept no session store in ${store}, so it used another data home`,
+  ).toContain("opencode.db");
+}
+
 async function runOpenCodePlayback(
   build: Awaited<ReturnType<typeof buildPlaybackArtifact>>,
   scenario: PlaybackScenario,
   options: DriveOptions = {},
 ): Promise<void> {
+  // OpenCode's homes are beside the project, which is the test's own folder.
+  const launch = laneOpenCodeLaunch(build.artifactDir);
   const server = await startModelPlayback("openai-chat", scenario, options.script);
   try {
-    await runProcess("git", ["init"], {
-      cwd: build.artifactDir,
-      env: process.env,
-      timeoutMs: 30_000,
-    });
+    await runLaunched(launch, "git", ["init"], { cwd: build.artifactDir, timeoutMs: 30_000 });
+    recordProfileLimit(selected === "opencode-v2" ? "opencode-v2" : "opencode-v1", build.artifactDir);
     await prepareOpenCodePluginDependency(
       build.artifactDir,
       process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? adapter!.harness.referenceVersion,
@@ -904,7 +1164,8 @@ async function runOpenCodePlayback(
     });
     let result: Awaited<ReturnType<typeof runProcess>>;
     try {
-      result = await runProcess(
+      result = await runLaunched(
+        launch,
         "opencode",
         [
           "run",
@@ -918,13 +1179,12 @@ async function runOpenCodePlayback(
         {
           cwd: build.artifactDir,
           timeoutMs: 90_000,
-          env: {
-            ...withoutCredentials(),
+          extra: {
             ...playbackQuiet.opencodeV1Env,
             PWD: build.artifactDir,
-            XDG_CONFIG_HOME: openCodePlaybackConfigHome(build.artifactDir),
             HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
             ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
+            // A drive's own host layer (OPENCODE_CONFIG_CONTENT), after the strip.
             ...options.extraEnv,
           },
         },
@@ -941,6 +1201,8 @@ async function runOpenCodePlayback(
     ).toContain(result.code);
     options.capture?.({ stdout: result.stdout, stderr: result.stderr, code: result.code });
     expect(server.errors).toEqual([]);
+    await expectIsolatedOpenCodeStore(build.artifactDir);
+    expectNoAccountState(server);
     if (options.requireAgentRequest === false) {
       await options.verify?.({ server, dir: build.artifactDir });
       return;
@@ -974,15 +1236,29 @@ async function runInstalledHarness(
 const piManualSkill =
   '---\nname: manual-probe\ndescription: hooknostic-manual-skill-hidden\nmetadata:\n  hooknostic/allow-implicit-invocation: "false"\n---\n\nHOOKNOSTIC_MANUAL_BODY Run ${SKILL_DIR}/script.mjs.\n';
 
+/**
+ * A Pi launch for a lane project: Pi's home is `home`, a folder above the
+ * project, as before (Pi walks ancestor folders for skills, and its home stops
+ * the walk); its agent folder and everything else are the launch's.
+ */
+function piLaunch(projectDir: string, home: string): PlaybackLaunch {
+  return laneLaunch(projectDir, "pi", {
+    own: { PI_CODING_AGENT_DIR: "agent" },
+    set: { HOME: home, USERPROFILE: home },
+    roots: [home],
+  });
+}
+
 async function assertPiExplicitSkill(
-  projectDir: string,
+  launch: PlaybackLaunch,
   provider: string,
-  env: NodeJS.ProcessEnv,
+  extra: Record<string, string | undefined>,
   server: Awaited<ReturnType<typeof startModelPlayback>>,
 ) {
   expect(JSON.stringify(server.requests)).not.toContain("hooknostic-manual-skill-hidden");
   const offset = server.requests.length;
-  const explicit = await runProcess(
+  const explicit = await runLaunched(
+    launch,
     "pi",
     [
       "--provider",
@@ -996,7 +1272,7 @@ async function assertPiExplicitSkill(
       "-p",
       "/skill:manual-probe Report the body.",
     ],
-    { cwd: projectDir, env, timeoutMs: 90_000 },
+    { extra, timeoutMs: 90_000 },
   );
   expect(explicit.code, explicit.stdout + explicit.stderr).toBe(0);
   const delivered = JSON.stringify(server.requests.slice(offset));
@@ -1019,9 +1295,12 @@ async function runCopilotPlayback(
 ): Promise<void> {
   const server = await startModelPlayback("openai-chat", scenario, options.script);
   try {
-    const home = join(build.artifactDir, "copilot-playback-home");
-    await mkdir(home, { recursive: true });
-    const result = await runProcess(
+    // Its own COPILOT_HOME, and the launch's AppData: Copilot keeps a user
+    // cache, managed settings, marketplaces and its unpacked runtime under
+    // LOCALAPPDATA's copilot/ whatever COPILOT_HOME says.
+    const launch = laneLaunch(build.artifactDir, "copilot", { own: { COPILOT_HOME: "copilot-home" } });
+    const result = await runLaunched(
+      launch,
       "copilot",
       [
         "--trust-folder",
@@ -1047,9 +1326,7 @@ async function runCopilotPlayback(
       {
         cwd: options.harnessCwd ?? build.artifactDir,
         timeoutMs: 120_000,
-        env: {
-          ...withoutCredentials(),
-          COPILOT_HOME: home,
+        extra: {
           // BYOK: OpenAI-compatible chat completions against the loopback.
           COPILOT_PROVIDER_BASE_URL: `${server.baseUrl}/v1`,
           COPILOT_PROVIDER_TYPE: "openai",
@@ -1106,9 +1383,17 @@ async function runPiPlayback(
         JSON.stringify({ mcpServers: { hooknostic_fixture: { command: "node", args: [options.mcpServerPath] } } }),
       );
     }
+    // Pi's home is the project, as before: Pi walks ancestor folders for
+    // skills, and its home stops the walk. Everything else is the launch's.
+    const launch = laneLaunch(build.artifactDir, "pi", {
+      own: { PI_CODING_AGENT_DIR: "agent" },
+      set: { HOME: build.artifactDir, USERPROFILE: build.artifactDir },
+      roots: [build.artifactDir],
+    });
     let result: Awaited<ReturnType<typeof runProcess>>;
     try {
-      result = await runProcess(
+      result = await runLaunched(
+        launch,
         "pi",
         [
           "--provider",
@@ -1129,11 +1414,7 @@ async function runPiPlayback(
         {
           cwd: build.artifactDir,
           timeoutMs: 90_000,
-          env: {
-            ...withoutCredentials(),
-            HOME: build.artifactDir,
-            USERPROFILE: build.artifactDir,
-            PI_CODING_AGENT_DIR: join(build.artifactDir, "playback-agent-home"),
+          extra: {
             HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
             ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
           },
@@ -1238,22 +1519,23 @@ async function runOpenCodeServePlayback(
   scenario: PlaybackScenario,
   options: DriveOptions = {},
 ): Promise<void> {
+  // OpenCode's homes are beside the project, which is the test's own folder.
+  const launch = laneOpenCodeLaunch(build.artifactDir);
   const server = await startModelPlayback("openai-chat", scenario, options.script);
   // The serve lane must be an independent instance. The parent environment of
   // an opencode-hosted session carries OPENCODE=1 / OPENCODE_PID (the host's
   // own `opencode serve`); anything left set links this child to that daemon
   // instead of starting fresh — and the daemon's credential is enforced on its
   // port, so a reachability-only probe can silently interrogate the wrong
-  // server. Strip the linkage, pin a known Basic credential for the drive's
+  // server. Strip the linkage with every other host OpenCode variable
+  // (withoutOpenCodeHostConfig), pin a known Basic credential for the drive's
   // own server (OPENCODE_SERVER_PASSWORD is otherwise inherited from whatever
   // host launched us), and verify identity via the session API below.
   const port = await freePort();
   const servePassword = "hooknostic-playback-serve";
-  const serveEnv: Record<string, string | undefined> = {
-    ...withoutCredentials(),
+  const serveSettings: Record<string, string | undefined> = {
     ...playbackQuiet.opencodeV1Env,
     PWD: build.artifactDir,
-    XDG_CONFIG_HOME: openCodePlaybackConfigHome(build.artifactDir),
     // Same env contract as the `opencode run` drive: the generated plugin
     // traces to this file and gates its effects on this list.
     HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
@@ -1261,17 +1543,15 @@ async function runOpenCodeServePlayback(
     OPENCODE_SERVER_PASSWORD: servePassword,
     OPENCODE_SERVER_USERNAME: "hooknostic",
   };
-  deleteNames(serveEnv, ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"]);
   const authHeaders = {
     authorization: `Basic ${Buffer.from(`hooknostic:${servePassword}`).toString("base64")}`,
   };
   // git init + provider config must precede the server: the plugin resolves
   // from the project directory at server start.
-  await runProcess("git", ["init"], {
-    cwd: build.artifactDir,
-    env: process.env,
-    timeoutMs: 30_000,
-  });
+  await runLaunched(launch, "git", ["init"], { cwd: build.artifactDir, timeoutMs: 30_000 });
+  recordProfileLimit(selected === "opencode-v2" ? "opencode-v2" : "opencode-v1", build.artifactDir);
+  // The server's own environment, built and checked as runLaunched does.
+  const serveEnv = launchedEnv(launch, build.artifactDir, serveSettings);
   await prepareOpenCodePluginDependency(
     build.artifactDir,
     process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? adapter!.harness.referenceVersion,
@@ -1303,8 +1583,9 @@ async function runOpenCodeServePlayback(
     // With shell:true the handle is cmd.exe; kill() would orphan the real
     // server holding the port and scratch dir (same tree-kill the smoke uses).
     await new Promise<void>((resolvePromise) => {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("close", () =>
-        resolvePromise(),
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { ...toolOptions(), stdio: "ignore" }).on(
+        "close",
+        () => resolvePromise(),
       );
     });
   };
@@ -1348,6 +1629,8 @@ async function runOpenCodeServePlayback(
         signal: AbortSignal.timeout(10_000),
       })
     ).json()) as { id: string };
+    await expectIsolatedOpenCodeStore(build.artifactDir);
+    expectNoAccountState(server);
 
     // OpenCode's documented async endpoint acknowledges acceptance with 204;
     // completion is observed independently below. This avoids treating the
@@ -1437,23 +1720,101 @@ function scenarioSkipReason(scenario: (typeof SCENARIOS)[number], entry: { skip:
   return entry.skip() ? "the scenario driver is unavailable in this environment" : undefined;
 }
 
+// The v1 lane runs as it would inside an OpenCode host. OpenChamber passes down
+// OPENCODE_CONFIG naming its own configuration, whose `skills` list OpenCode
+// 1.18.18 rejects ("Configuration is invalid ... skills: Expected object |
+// undefined"): every v1 drive that inherited it failed. Each now starts from
+// withoutOpenCodeHostConfig, and this host configuration fails any that does not.
+// The host's XDG homes are a folder of the lane's too. The OpenCode the lane
+// starts, drive or probe, runs in homes of its own, so OpenCode makes nothing in
+// these: one that inherited them wrote its sessions or folders into the real
+// homes of whoever ran the lane.
+// The host's home is one too, holding account skills and instructions that
+// carry OPENCODE_ACCOUNT_MARKER where OpenCode looks for them: no drive's model
+// request may carry it, and no drive may write into that home (Bun's ~/.bun
+// cache among others). npm keeps the cache it had: the offline lanes install
+// the plugin dependency from it.
+let openCodeHost: string | undefined;
+const OPENCODE_ACCOUNT_MARKER = "HKN_OPENCODE_ACCOUNT_MARKER";
+const openCodeHostHomes = (host: string) => ({
+  XDG_CONFIG_HOME: join(host, "config"),
+  XDG_DATA_HOME: join(host, "data"),
+  XDG_STATE_HOME: join(host, "state"),
+  XDG_CACHE_HOME: join(host, "cache"),
+});
+const openCodeAccountFiles = [
+  [".claude/skills/hkn-account-claude/SKILL.md", "hkn-account-claude"],
+  [".agents/skills/hkn-account-agents/SKILL.md", "hkn-account-agents"],
+  [".opencode/skills/hkn-account-opencode/SKILL.md", "hkn-account-opencode"],
+  [".claude/CLAUDE.md", undefined],
+  [".config/opencode/AGENTS.md", undefined],
+] as const;
+beforeAll(async () => {
+  if (selected !== "opencode" && selected !== "opencode-v1") return;
+  openCodeHost = await mkdtemp(join(tmpdir(), "hooknostic-opencode-host-"));
+  const config = join(openCodeHost, "opencode.managed.json");
+  await writeFile(config, JSON.stringify({ skills: [join(openCodeHost, "skills")] }));
+  const home = join(openCodeHost, "home");
+  for (const [path, skill] of openCodeAccountFiles) {
+    await mkdir(dirname(join(home, path)), { recursive: true });
+    await writeFile(
+      join(home, path),
+      skill === undefined
+        ? `${OPENCODE_ACCOUNT_MARKER} account instructions.\n`
+        : `---\nname: ${skill}\ndescription: ${OPENCODE_ACCOUNT_MARKER} account skill.\n---\n${OPENCODE_ACCOUNT_MARKER}\n`,
+    );
+  }
+  // npm's cache as this environment names it, before the stubs below move the
+  // home it derives from (packageToolSettings); no npm process is started.
+  vi.stubEnv("npm_config_cache", packageToolSettings("npm").npm_config_cache);
+  vi.stubEnv("OPENCODE_CONFIG", config);
+  for (const [name, dir] of Object.entries(openCodeHostHomes(openCodeHost))) vi.stubEnv(name, dir);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  if (process.platform === "win32") {
+    vi.stubEnv("HOMEDRIVE", home.slice(0, 2));
+    vi.stubEnv("HOMEPATH", home.slice(2));
+  }
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  if (openCodeHost === undefined) return;
+  const made: string[] = [];
+  for (const home of Object.values(openCodeHostHomes(openCodeHost))) {
+    if ((await readdir(home).catch((): string[] => [])).includes("opencode")) made.push(join(home, "opencode"));
+  }
+  const home = join(openCodeHost, "home");
+  const planted = new Set(openCodeAccountFiles.map(([path]) => normalize(path)));
+  const written = (await readdir(home, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(home, join(entry.parentPath, entry.name)))
+    .filter((path) => !planted.has(normalize(path)));
+  await rm(openCodeHost, { recursive: true, force: true });
+  expect(made, "OpenCode folders the lane made in its host's own homes").toEqual([]);
+  expect(written, "files the lane's OpenCode wrote into its host's home").toEqual([]);
+});
+
+/** Throws if a request `server` received carries the host's account skills or instructions. */
+function expectNoAccountState(server: { requests: unknown[] }): void {
+  if (openCodeHost === undefined) return;
+  expect(JSON.stringify(server.requests), "the host's account skills or instructions reached the model").not.toContain(
+    OPENCODE_ACCOUNT_MARKER,
+  );
+}
+
 afterAll(async () => {
   // Windows: a pty-killed harness releases its CWD asynchronously, so an
   // immediate recursive rm can hit EBUSY while claude.exe is still tearing
   // down. Retry briefly before giving up — a leaked scratch dir must not turn
-  // a passing drive into a suite failure.
-  await Promise.all(
-    tempDirs.map(async (dir) => {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        try {
-          await rm(dir, { recursive: true, force: true });
-          return;
-        } catch {
-          await new Promise((r) => setTimeout(r, 1_000));
-        }
-      }
-    }),
-  );
+  // a passing drive into a suite failure. It is reported, though: a folder left
+  // behind is named with the error that kept it.
+  const left = await removeScratchDirs(tempDirs);
+  if (left.length > 0) {
+    console.warn(
+      `harness playback: ${left.length} scratch folder(s) could not be removed:\n` +
+        left.map(({ dir, error }) => `  ${dir}: ${String(error)}`).join("\n"),
+    );
+  }
   // The explicit budget is what makes the paragraph above true. Vitest's
   // default hook timeout is 10s, and this hook can legitimately need more: the
   // OpenCode drives leave a scratch directory per cell, each holding two full
@@ -1621,7 +1982,7 @@ function claudeBinaryPath(): string {
   if (override !== undefined && override !== "") return override;
   const probe = process.platform === "win32" ? "where claude" : "which claude";
   try {
-    const resolved = execSync(probe, { encoding: "utf8" })
+    const resolved = execSync(probe, { ...toolOptions(), encoding: "utf8" })
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd|bat)$/i.test(line) : line !== ""));
@@ -1651,9 +2012,8 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
 }
 
 /*
- * A pty drive inherits withoutClaudeSession(withoutCredentials()), from
- * scripts/environment-names.mjs: no credentials, and none of an
- * enclosing Claude session's variables, so the drive starts a fresh top-level
+ * A pty drive's environment is its launch's (claudeLaunch, launchedEnv): no
+ * credentials, and none of an enclosing Claude session's variables, so the drive starts a fresh top-level
  * session as CI does. Run from inside Claude, the child otherwise inherits the
  * parent's markers: the harness sets CLAUDECODE, CLAUDE_CODE_CHILD_SESSION,
  * CLAUDE_CODE_SESSION_ID and CLAUDE_PID on its child processes (2.1.283 adds
@@ -1684,12 +2044,327 @@ describe("Claude PTY environment", () => {
       }),
     ).toEqual({ PATH: "/bin", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
   });
+
+  it("gives a pty drive its launch's environment, without the session, credentials or inherited homes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-claude-launch-"));
+    tempDirs.push(dir);
+    const project = join(dir, "project");
+    await mkdir(project);
+    const outer = {
+      CLAUDECODE: "1",
+      CLAUDE_CODE_SESSION_ID: "outer",
+      CLAUDE_CONFIG_DIR: join(homedir(), ".claude"),
+      ANTHROPIC_API_KEY: "sk-ant-outer",
+      GIT_CONFIG_GLOBAL: join(homedir(), ".gitconfig"),
+      NODE_OPTIONS: "--require outer.js",
+      HKN_CAPTURE_ROOT: join(homedir(), "captures"),
+      CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe",
+    };
+    for (const [name, value] of Object.entries(outer)) vi.stubEnv(name, value);
+    try {
+      const launch = await claudeLaunch(project);
+      const env = launchedEnv(launch, project, { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" });
+      for (const name of [
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "ANTHROPIC_API_KEY",
+        "NODE_OPTIONS",
+        "HKN_CAPTURE_ROOT",
+      ]) {
+        expect(env[name], name).toBeUndefined();
+      }
+      expect(env["CLAUDE_CODE_GIT_BASH_PATH"]).toBe("C:\\Git\\bin\\bash.exe");
+      expect(env["CLAUDE_CONFIG_DIR"]).toBe(launch.values["CLAUDE_CONFIG_DIR"]);
+      expect(env["GIT_CONFIG_GLOBAL"]).toBe(launch.values["GIT_CONFIG_GLOBAL"]);
+      for (const name of ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "TEMP"]) {
+        expect(env[name]!.startsWith(playbackHomesRoot(project)), name).toBe(true);
+      }
+      expect(env["NODE_V8_COVERAGE"]).toBe("");
+      // A child started outside the project is refused before it starts.
+      expect(() => launchedEnv(launch, dir)).toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+/**
+ * Stand-ins for `names` in `bin`: each appends to `record` one JSON line with
+ * what it received (its name, arguments, working folder, HOME, and the npm,
+ * pnpm and git settings it was given; nothing else of its environment), then
+ * exits 0. Paired with stubCommandLookupIn(bin), `bin` is the whole PATH, so a
+ * name without a stand-in is not found rather than resolved to an installed
+ * harness or tool.
+ */
+async function writeStandIns(bin: string, names: string[], record: string): Promise<void> {
+  await mkdir(bin, { recursive: true });
+  const recorder = join(bin, "record-launch.mjs");
+  await writeFile(
+    recorder,
+    [
+      'import { appendFileSync } from "node:fs";',
+      "const [record, name, ...argv] = process.argv.slice(2);",
+      "const settings = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(npm_config_|pnpm_|npm_token$|corepack_|GIT_)/i.test(key)));",
+      "appendFileSync(record, JSON.stringify({ name, argv, cwd: process.cwd(), home: process.env.HOME ?? null, settings }) + '\\n');",
+      "",
+    ].join("\n"),
+  );
+  for (const name of names) {
+    if (process.platform === "win32") {
+      await writeFile(
+        join(bin, `${name}.cmd`),
+        batchFile(`@${batchWord(process.execPath)} ${batchWord(recorder)} ${batchWord(record)} ${name} %*`),
+      );
+    } else {
+      const launcher = join(bin, name);
+      await writeFile(
+        launcher,
+        `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(recorder)} ${shellWord(record)} ${name} "$@"\n`,
+      );
+      await chmod(launcher, 0o755);
+    }
+  }
+}
+
+/** The npm and pnpm settings among a stand-in's recorded ones. */
+function packageSettings(settings: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(settings).filter(([name]) => /^(npm_config_|pnpm_|npm_token$|corepack_)/i.test(name)),
+  );
+}
+
+/** The records writeStandIns' stand-ins appended to `record`. */
+async function standInRecords(
+  record: string,
+): Promise<{ name: string; argv: string[]; cwd: string; home: string | null; settings: Record<string, string> }[]> {
+  const text = await readFile(record, "utf8").catch(() => "");
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+describe("package steps", () => {
+  it("installs OpenCode's plugin dependency with npm's inherited settings dropped and only its cache set back", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-npm-step-"));
+    tempDirs.push(dir);
+    const project = join(dir, "project");
+    await mkdir(project);
+    const bin = join(dir, "bin");
+    const record = join(dir, "launches.jsonl");
+    await writeStandIns(bin, ["npm"], record);
+    const cache = join(dir, "outer-npm-cache");
+    vi.stubEnv("npm_config_cache", cache);
+    vi.stubEnv("npm_config_userconfig", join(dir, "account.npmrc"));
+    vi.stubEnv("NPM_CONFIG_REGISTRY", "https://registry.invalid/");
+    vi.stubEnv("pnpm_home", join(dir, "account-pnpm"));
+    stubCommandLookupIn(bin);
+    try {
+      await prepareOpenCodePluginDependency(project, "1.2.3");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const launches = await standInRecords(record);
+    expect(launches.map((entry) => entry.name)).toEqual(["npm", "npm"]);
+    for (const entry of launches) {
+      expect(packageSettings(entry.settings)).toEqual({ npm_config_cache: cache });
+      expect(isInsidePath(playbackHomesRoot(project), entry.home!)).toBe(true);
+      expect(await realpath(entry.cwd)).toBe(await realpath(project));
+    }
+  });
+
+  it("resolves npm's cache from the outer environment, without starting npm", () => {
+    expect(packageToolSettings("npm", { Npm_Config_Cache: "/ci/npm-cache", HOME: "/home/x" })).toEqual({
+      npm_config_cache: "/ci/npm-cache",
+    });
+    expect(packageToolSettings("pnpm", { npm_config_cache: "/ci/npm-cache" })).toEqual({});
+  });
+
+  it("packs with pnpm in a launch that passes on none of npm's or pnpm's settings", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-pnpm-step-"));
+    tempDirs.push(dir);
+    const packageDir = join(dir, "projected");
+    await mkdir(packageDir);
+    const bin = join(dir, "bin");
+    const record = join(dir, "launches.jsonl");
+    await writeStandIns(bin, ["pnpm"], record);
+    vi.stubEnv("npm_config_userconfig", join(dir, "account.npmrc"));
+    vi.stubEnv("PNPM_HOME", join(dir, "account-pnpm"));
+    stubCommandLookupIn(bin);
+    try {
+      const packed = await runLaunched(
+        packageToolLaunch(packageDir, "pnpm"),
+        "pnpm",
+        ["pack", "--pack-destination", dir],
+        {
+          timeoutMs: 30_000,
+          extra: packageToolSettings("pnpm"),
+        },
+      );
+      expect(packed.code, packed.stderr).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const [entry] = await standInRecords(record);
+    expect(packageSettings(entry!.settings)).toEqual({});
+    expect(isInsidePath(playbackHomesRoot(packageDir), entry!.home!)).toBe(true);
+  });
+});
+
+/**
+ * Why this host cannot make the link `error` came from, for a skip: Windows
+ * without the symlink privilege (EPERM), or a file system or platform without
+ * links. Any other error is the test's own failure, and is thrown.
+ */
+function noLinksHere(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === undefined || !["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(code)) throw error;
+  return `this host cannot create a link: ${code}`;
+}
+
+describe("playback launches", () => {
+  it("refuses a homes folder that is a link or junction leading elsewhere, creating nothing there", async (context) => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-launch-linked-"));
+    tempDirs.push(dir);
+    const outside = await mkdtemp(join(tmpdir(), "hooknostic-launch-elsewhere-"));
+    tempDirs.push(outside);
+    const project = join(dir, "project");
+    await mkdir(project);
+    try {
+      symlinkSync(outside, playbackHomesRoot(project), process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      context.skip(noLinksHere(error));
+    }
+    expect(() => playbackLaunch(project, "codex", { own: { CODEX_HOME: "codex-home" } })).toThrow(/link or junction/);
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it("gives a Codex hook process none of the host's NODE_OPTIONS, only the recorder's preload", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-codex-hook-env-"));
+    tempDirs.push(dir);
+    const project = join(dir, "project");
+    await mkdir(project);
+    // A host preload that leaves a file behind if any process loads it.
+    const marker = join(dir, "host-preload-ran");
+    const hostPreload = join(dir, "host-preload.cjs");
+    await writeFile(hostPreload, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+    // The hook process Codex starts inherits Codex's environment: this one
+    // records the NODE_OPTIONS it was started with.
+    const seen = join(dir, "hook-env.json");
+    const hook = join(dir, "hook.mjs");
+    await writeFile(
+      hook,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(seen)}, JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS ?? null }));\n`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--require ${hostPreload.replaceAll("\\", "/")}`);
+    let result: Awaited<ReturnType<typeof runProcess>>;
+    try {
+      result = await runLaunched(codexLaunch(project), process.execPath, [hook], {
+        extra: codexPlaybackEnv(
+          { tracePath: join(dir, "trace.jsonl") } as never,
+          join(dir, "hook-processes.jsonl"),
+          {},
+        ),
+        timeoutMs: 30_000,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(result.code, result.stderr).toBe(0);
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const { nodeOptions } = JSON.parse(await readFile(seen, "utf8")) as { nodeOptions: string | null };
+    expect(nodeOptions).not.toContain("host-preload");
+    expect(nodeOptions).toContain("hook-process-recorder");
+  });
+});
+
+/**
+ * The limit warning against fake folder trees: no harness runs. `top` stands
+ * for the filesystem root, so the real folders above the temporary one (the
+ * account's own ~/.claude and ~/.opencode among them) play no part.
+ */
+describe("the profile-read limit", () => {
+  /** Makes `paths` (folders, relative to a new temporary tree) and returns the tree's real root. */
+  async function tree(...paths: string[]): Promise<string> {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "hooknostic-limit-tree-")));
+    tempDirs.push(root);
+    for (const path of paths) await mkdir(join(root, path), { recursive: true });
+    return root;
+  }
+  const limit = (harness: string, project: string, top: string) => profileReadLimit(harness, project, { top });
+
+  it("fires for OpenCode 1.x on an ancestor's .opencode when no worktree stops the walk", async () => {
+    const top = await tree("a/.opencode", "a/b/project");
+    expect(limit("opencode-v1", join(top, "a/b/project"), top)).toContain(join(top, "a", ".opencode"));
+  });
+
+  it("stops OpenCode 1.x's walk at an enclosing repository's worktree, and reports what is inside it", async () => {
+    const outside = await tree(".opencode", "repo/.git", "repo/x/project");
+    expect(limit("opencode-v1", join(outside, "repo/x/project"), outside)).toBeUndefined();
+    const inside = await tree("repo/.git", "repo/x/.opencode", "repo/x/y/project");
+    expect(limit("opencode-v1", join(inside, "repo/x/y/project"), inside)).toContain(
+      join(inside, "repo", "x", ".opencode"),
+    );
+  });
+
+  it("stops OpenCode 1.x's walk at the project's own worktree, and never counts the project's own folders", async () => {
+    const top = await tree(".opencode", "project/.git", "project/.opencode");
+    expect(limit("opencode-v1", join(top, "project"), top)).toBeUndefined();
+    const bare = await tree("project/.opencode");
+    expect(limit("opencode-v1", join(bare, "project"), bare)).toBeUndefined();
+  });
+
+  it("fires for OpenCode 2.x on any ancestor's folder, worktree or not, and not otherwise", async () => {
+    const top = await tree("repo/.git", ".agents", "repo/project");
+    expect(limit("opencode-v2", join(top, "repo/project"), top)).toContain(join(top, ".agents"));
+    const clean = await tree("repo/.git", "repo/project/.claude");
+    expect(limit("opencode-v2", join(clean, "repo/project"), clean)).toBeUndefined();
+  });
+
+  it("walks the real tree, through a junction or symbolic link, not the path's text", async (context) => {
+    // real/held/.claude is an ancestor of the project's real location; the
+    // link path's own ancestors hold nothing. And the reverse: a link under a
+    // folder holding .claude, to a real location whose ancestors hold none.
+    const top = await tree(
+      "real/held/.claude",
+      "real/held/inner/project",
+      "links",
+      "decoy/.claude",
+      "clean/inner/project",
+    );
+    try {
+      symlinkSync(
+        join(top, "real/held/inner"),
+        join(top, "links/held"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      symlinkSync(
+        join(top, "clean/inner"),
+        join(top, "decoy/clean"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    } catch (error) {
+      context.skip(noLinksHere(error));
+    }
+    expect(limit("opencode-v2", join(top, "links/held/project"), top)).toContain(join(top, "real", "held", ".claude"));
+    expect(limit("opencode-v2", join(top, "decoy/clean/project"), top)).toBeUndefined();
+  });
+
+  it("fires for Codex on Windows when the account's profile holds .agents/skills, and only then", async () => {
+    const withSkills = await tree(".agents/skills");
+    const without = await tree(".agents");
+    const project = join(withSkills, "project");
+    expect(profileReadLimit("codex", project, { platform: "win32", profile: withSkills })).toContain(
+      join(withSkills, ".agents", "skills"),
+    );
+    expect(profileReadLimit("codex", project, { platform: "win32", profile: without })).toBeUndefined();
+    expect(profileReadLimit("codex", project, { platform: "linux", profile: withSkills })).toBeUndefined();
+  });
 });
 
 // Constructed playback-only state. See .capture/harness-playback/README.md.
-async function prepareClaudePtyConfig(dir: string): Promise<string> {
-  const configDir = join(dir, "claude-config");
-  await mkdir(configDir);
+async function prepareClaudePtyConfig(configDir: string): Promise<string> {
+  await mkdir(configDir, { recursive: true });
   await writeFile(
     join(configDir, ".claude.json"),
     JSON.stringify({
@@ -1942,14 +2617,12 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       tempDirs.push(dir);
       const build = await buildPlaybackArtifact(adapter!, dir);
       const output = join(dir, "completion.json");
-      const result = await runProcess(
+      // The probe runs Pi in its own process, so it gets a Pi launch.
+      const result = await runLaunched(
+        piLaunch(dir, dir),
         process.execPath,
         ["--experimental-strip-types", PiCompletionProbePath, "--project", dir, "--output", output],
-        {
-          cwd: dir,
-          env: { ...withoutCredentials(), HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath },
-          timeoutMs: 90_000,
-        },
+        { extra: { HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath }, timeoutMs: 90_000 },
       );
       expect(result.code, result.stdout + result.stderr).toBe(0);
       const captured = JSON.parse(await readFile(output, "utf8")) as {
@@ -2003,10 +2676,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       const dir = await mkdtemp(join(tmpdir(), "hooknostic-pi-abort-prevent-playback-"));
       tempDirs.push(dir);
       const output = join(dir, "abort-prevent.json");
-      const result = await runProcess(
+      const result = await runLaunched(
+        piLaunch(dir, dir),
         process.execPath,
         ["--experimental-strip-types", PiAbortPreventProbePath, "--playback", "--output", output],
-        { cwd: dir, env: withoutCredentials(), timeoutMs: 180_000 },
+        { timeoutMs: 180_000 },
       );
       expect(result.code, result.stdout + result.stderr).toBe(0);
       const { cases } = JSON.parse(await readFile(output, "utf8")) as {
@@ -2121,7 +2795,12 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   );
 
   it("uses exactly the captured reference harness version", async () => {
-    const detection = await adapter!.detect!();
+    // Every harness's probe runs as its drives do, in a launch of its own:
+    // `opencode --version` alone makes OpenCode's folders in whatever homes it
+    // is given, and no probe may start from the checkout or the account's homes.
+    const dir = await mkdtemp(join(tmpdir(), `hooknostic-${adapter!.id}-version-`));
+    tempDirs.push(dir);
+    const detection = await inLaunch(await harnessLaunch(adapter!.id, dir), () => adapter!.detect!());
     expect(detection.installed, detection.detail).toBe(true);
     // harness-watch installs a build newer than referenceVersion and names it
     // here so verification runs against the build under test; unset means
@@ -2360,8 +3039,8 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   }, 180_000);
 
   it("replays every captured hook payload through the generated production artifact", async () => {
-    const dir = await mkdtemp(join(tmpdir(), `hooknostic-playback-${adapter!.id}-`));
-    tempDirs.push(dir);
+    // The replay's launch makes <dir>.homes beside the project; both are removed.
+    const dir = await playbackProjectDir(`hooknostic-playback-${adapter!.id}-`, tempDirs);
     const build = await buildPlaybackArtifact(adapter!, dir);
     const fixturesDir = adapterFixturesDir(adapter!);
     if (adapter!.shimExecution === "command") {
@@ -2450,13 +3129,16 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // depends on (exit 0 in under a second on 2.1.238 and 2.1.329,
       // .capture/network-egress). The scripted model server is not used: it
       // would record the unscripted request as an error.
-      const validateConfig = join(dir, "validate-config");
-      await mkdir(validateConfig);
-      const validation = await runProcess("claude", ["plugin", "validate", "--strict", pluginDir], {
-        cwd: dir,
-        env: claudePlaybackEnv({ baseUrl: `http://127.0.0.1:${await freePort()}`, configDir: validateConfig }),
-        timeoutMs: 30_000,
-      });
+      const validation = await runLaunched(
+        await claudeLaunch(projectDir, "claude-validate"),
+        "claude",
+        ["plugin", "validate", "--strict", pluginDir],
+        {
+          cwd: projectDir,
+          extra: claudeSettings({ baseUrl: `http://127.0.0.1:${await freePort()}` }),
+          timeoutMs: 30_000,
+        },
+      );
       expect(validation.code, validation.stdout + validation.stderr).toBe(0);
 
       const server = await startModelPlayback("anthropic-messages", "rewrite", [
@@ -2464,7 +3146,10 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         { kind: "text", text: "projection complete" },
       ]);
       try {
-        const result = await runProcess(
+        // A config folder of its own: without one the projected plugin ran
+        // against the account's ~/.claude, its settings and plugins included.
+        const result = await runLaunched(
+          await claudeLaunch(projectDir),
           "claude",
           [
             "-p",
@@ -2482,7 +3167,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           {
             cwd: projectDir,
             timeoutMs: 90_000,
-            env: claudePlaybackEnv({ baseUrl: server.baseUrl, tracePath: hookBuild.tracePath }),
+            extra: claudeSettings({ baseUrl: server.baseUrl, tracePath: hookBuild.tracePath }),
           },
         );
         expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -2519,10 +3204,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       const portable = join(dir, "portable");
       const marketplace = join(dir, "marketplace");
       const pluginSource = join(marketplace, "plugins", "projection-playback");
-      const codexHome = join(dir, "codex-home");
       const projectDir = join(dir, "project");
       await mkdir(projectDir, { recursive: true });
-      await mkdir(codexHome, { recursive: true });
+      // Its own CODEX_HOME, HOME and the rest, beside the project (codexLaunch).
+      const launch = codexLaunch(projectDir);
+      const codexHome = launch.values["CODEX_HOME"]!;
       await mkdir(join(portable, "mcp-working-dir"), { recursive: true });
       await writeFile(join(portable, "mcp-working-dir/README.md"), "MCP working directory fixture.\n");
       await mkdir(join(portable, "skills/projection-probe"), { recursive: true });
@@ -2564,11 +3250,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // established only from 0.153.2 and the reference version predates it, so
       // this lane has to say what it actually ran against. Reading it also
       // keeps a version literal out of the test.
-      const reported = await runProcess("codex", ["--version"], {
-        cwd: dir,
-        env: process.env,
-        timeoutMs: 30_000,
-      });
+      const reported = await runLaunched(launch, "codex", ["--version"], { timeoutMs: 30_000 });
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       const target = {
@@ -2609,33 +3291,34 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         }),
       );
 
-      const codexEnv = { ...process.env, CODEX_HOME: codexHome };
-      const added = await runProcess(
+      const added = await runLaunched(
+        launch,
         "codex",
         ["plugin", "marketplace", "add", ...playbackQuiet.codexArgs, marketplace],
-        { cwd: dir, env: codexEnv, timeoutMs: 60_000 },
+        { timeoutMs: 60_000 },
       );
       expect(added.code, added.stdout + added.stderr).toBe(0);
       // The qualified form is mandatory: a bare name is rejected.
-      const installed = await runProcess(
+      const installed = await runLaunched(
+        launch,
         "codex",
         ["plugin", "add", ...playbackQuiet.codexArgs, "projection-playback@hooknostic-projection-playback"],
-        { cwd: dir, env: codexEnv, timeoutMs: 60_000 },
+        { timeoutMs: 60_000 },
       );
       expect(installed.code, installed.stdout + installed.stderr).toBe(0);
       const installRoot = join(codexHome, "plugins/cache/hooknostic-projection-playback/projection-playback/1.0.0");
 
-      // The launcher derives PLUGIN_DATA from the home directory, so the lane
-      // stubs one: otherwise every run leaves a directory in the contributor's
-      // real home, and the assertion below could only check "non-empty".
-      const homeDir = join(dir, "home");
-      await mkdir(homeDir, { recursive: true });
+      // The launcher derives PLUGIN_DATA from the home directory, the launch's
+      // own: otherwise every run leaves a directory in the contributor's real
+      // home, and the assertion below could only check "non-empty".
+      const homeDir = launch.values["HOME"]!;
       const pluginData = join(homeDir, ".hooknostic", "plugin-data", "projection-playback");
 
       const server = await startModelPlayback("openai-responses", "rewrite");
       try {
-        await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
-        const result = await runProcess(
+        await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
+        const result = await runLaunched(
+          launch,
           "codex",
           [
             "exec",
@@ -2667,11 +3350,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
             "-c",
             `projects={${tomlLiteral(projectDir)}={trust_level=${tomlLiteral("trusted")}}}`,
           ],
-          {
-            cwd: projectDir,
-            timeoutMs: 120_000,
-            env: { ...codexEnv, USERPROFILE: homeDir, HOME: homeDir },
-          },
+          { timeoutMs: 120_000 },
         );
         expect(result.code, result.stdout + result.stderr).toBe(0);
       } finally {
@@ -2792,13 +3471,17 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // enough to look like "the plugin just did not load".
       expect(entry).not.toContain("HooknosticPlugin");
 
-      const homeDir = join(dir, "home");
-      await mkdir(homeDir, { recursive: true });
+      // Its homes beside the project (openCodeLaunch). The launcher derives
+      // PLUGIN_DATA from HOME, as for the Codex lane, so a test must not leave
+      // a directory in the contributor's real home.
+      const launch = laneOpenCodeLaunch(projectDir);
+      const homeDir = launch.values["HOME"]!;
       const pluginData = join(homeDir, ".hooknostic", "plugin-data", "projection-playback");
 
       const server = await startModelPlayback("openai-chat", "rewrite");
       try {
-        await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
+        await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
+        recordProfileLimit(selected === "opencode-v2" ? "opencode-v2" : "opencode-v1", projectDir);
         await prepareOpenCodePluginDependency(
           projectDir,
           process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? adapter!.harness.referenceVersion,
@@ -2808,26 +3491,20 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         await writeOpenCodeProviderConfig(projectDir, server.baseUrl, {
           plugin: [packageDir.replaceAll("\\", "/")],
         });
-        const result = await runProcess("opencode", ["run", "hello", "--model", "playback/hooknostic-playback"], {
-          cwd: projectDir,
-          timeoutMs: 180_000,
-          // Home is stubbed for the same reason as the Codex lane: the
-          // launcher derives PLUGIN_DATA from it, and a test must not leave a
-          // directory in the contributor's real home.
-          // The isolation every other OpenCode drive uses: real credentials
-          // stripped, and an XDG config home inside the project. Without it
-          // the run links to whatever OpenCode launched the test.
-          env: {
-            ...withoutCredentials(),
-            ...playbackQuiet.opencodeV1Env,
-            PWD: projectDir,
-            XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
-            USERPROFILE: homeDir,
-            HOME: homeDir,
+        // The isolation every other OpenCode drive uses (runLaunched): without
+        // it the run links to whatever OpenCode launched the test.
+        const result = await runLaunched(
+          launch,
+          "opencode",
+          ["run", "hello", "--model", "playback/hooknostic-playback"],
+          {
+            timeoutMs: 180_000,
+            extra: { ...playbackQuiet.opencodeV1Env, PWD: projectDir },
           },
-        });
+        );
         expect(result.code, result.stdout + result.stderr).toBe(0);
         expect(server.errors).toEqual([]);
+        await expectIsolatedOpenCodeStore(projectDir);
       } finally {
         await server.close();
       }
@@ -2841,8 +3518,10 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // A user-level directory, so rebuilding the package output is not an
       // "update" that resets a server's state.
       expect(normalize(environment.pluginData)).toBe(normalize(pluginData));
-      expect(environment.pluginData.startsWith(packageDir)).toBe(false);
-      expect(environment.pluginData.startsWith(projectDir)).toBe(false);
+      // By path, not by text: the launch's homes are in `<project>.homes`, beside
+      // the project, whose name starts with the project's.
+      expect(isInsidePath(packageDir, environment.pluginData)).toBe(false);
+      expect(isInsidePath(projectDir, environment.pluginData)).toBe(false);
       expect(environment.argv).toEqual([environment.pluginData]);
       expect(normalize(environment.cwd)).toBe(normalize(join(packageRoot, "mcp-working-dir")));
     },
@@ -2899,18 +3578,14 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       tempDirs.push(dir);
       const marketplace = join(dir, "marketplace");
       const pluginSource = join(marketplace, "plugins", "harness-playback");
-      const codexHome = join(dir, "codex-home");
       const projectDir = join(dir, "project");
       await mkdir(projectDir, { recursive: true });
-      await mkdir(codexHome, { recursive: true });
+      // Its own CODEX_HOME, HOME and the rest, beside the project (codexLaunch).
+      const launch = codexLaunch(projectDir);
 
       // Plugin mode is established only from 0.153.2 and `referenceVersion`
       // predates it, so the build is targeted at the binary actually under test.
-      const reported = await runProcess("codex", ["--version"], {
-        cwd: dir,
-        env: process.env,
-        timeoutMs: 30_000,
-      });
+      const reported = await runLaunched(launch, "codex", ["--version"], { timeoutMs: 30_000 });
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       let build: Awaited<ReturnType<typeof buildPlaybackArtifact>>;
@@ -2936,24 +3611,26 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           plugins: [{ name: "harness-playback", version: "1.0.0", source: "./plugins/harness-playback" }],
         }),
       );
-      const codexEnv = { ...process.env, CODEX_HOME: codexHome };
-      const added = await runProcess(
+      const added = await runLaunched(
+        launch,
         "codex",
         ["plugin", "marketplace", "add", ...playbackQuiet.codexArgs, marketplace],
-        { cwd: dir, env: codexEnv, timeoutMs: 60_000 },
+        { timeoutMs: 60_000 },
       );
       expect(added.code, added.stdout + added.stderr).toBe(0);
-      const installed = await runProcess(
+      const installed = await runLaunched(
+        launch,
         "codex",
         ["plugin", "add", ...playbackQuiet.codexArgs, "harness-playback@hooknostic-effect-playback"],
-        { cwd: dir, env: codexEnv, timeoutMs: 60_000 },
+        { timeoutMs: 60_000 },
       );
       expect(installed.code, installed.stdout + installed.stderr).toBe(0);
 
       const server = await startModelPlayback("openai-responses", scenario);
       try {
-        await runProcess("git", ["init"], { cwd: projectDir, env: process.env, timeoutMs: 30_000 });
-        const result = await runProcess(
+        await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
+        const result = await runLaunched(
+          launch,
           "codex",
           [
             "exec",
@@ -2987,10 +3664,9 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
             `projects={${tomlLiteral(projectDir)}={trust_level=${tomlLiteral("trusted")}}}`,
           ],
           {
-            cwd: projectDir,
             input: playbackPrompt(scenario),
             timeoutMs: 120_000,
-            env: { ...codexEnv, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath },
+            extra: { HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath },
           },
         );
         expect(result.code, result.stdout + result.stderr).toBe(0);
@@ -3066,10 +3742,11 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
       expect((await runProject({ ...options, command: "verify" })).ok).toBe(true);
 
       const server = await startModelPlayback("openai-chat", "rewrite");
-      const env = { ...withoutCredentials(), HOME: dir, USERPROFILE: dir, PI_CODING_AGENT_DIR: join(dir, "pi-home") };
+      const launch = piLaunch(projectDir, dir);
       try {
         const provider = await writePiProviderExtension(projectDir, server.baseUrl);
-        const result = await runProcess(
+        const result = await runLaunched(
+          launch,
           "pi",
           [
             "--provider",
@@ -3083,17 +3760,13 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             "-p",
             "Write the requested marker with the shell tool.",
           ],
-          {
-            cwd: projectDir,
-            timeoutMs: 90_000,
-            env,
-          },
+          { timeoutMs: 90_000 },
         );
         expect(result.code, result.stdout + result.stderr).toBe(0);
         expect(server.errors).toEqual([]);
         expect(JSON.stringify(server.requests)).toContain("hooknostic-sync-skill-visible");
         expect(await readFile(join(projectDir, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
-        await assertPiExplicitSkill(projectDir, provider, env, server);
+        await assertPiExplicitSkill(launch, provider, {}, server);
       } finally {
         await server.close();
       }
@@ -3152,7 +3825,6 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
           await mkdir(join(dest, ".."), { recursive: true });
           await writeFile(dest, file.contents);
         }
-        const agentDir = join(dir, "pi-home");
         const manifest = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")) as {
           name: string;
           version: string;
@@ -3160,22 +3832,25 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         let registry: Awaited<ReturnType<typeof startRegistry>> | undefined;
         let installSource = packageDir;
         if (installRoute === "npm-coordinate") {
-          const packed = await runProcess("pnpm", ["pack", "--pack-destination", dir], {
-            cwd: packageDir,
-            env: process.env,
-            timeoutMs: 60_000,
-          });
+          // In a launch of its own, npm's and pnpm's inherited settings dropped:
+          // `pnpm pack` reads no cache, so none is set back (packageToolSettings).
+          const packed = await runLaunched(
+            packageToolLaunch(packageDir, "pnpm"),
+            "pnpm",
+            ["pack", "--pack-destination", dir],
+            {
+              timeoutMs: 60_000,
+              extra: packageToolSettings("pnpm"),
+            },
+          );
           expect(packed.code, packed.stdout + packed.stderr).toBe(0);
           const tarball = (await readdir(dir)).find((name) => name.endsWith(".tgz"));
           expect(tarball).toBeDefined();
           registry = await startRegistry(manifest, await readFile(join(dir, tarball!)));
           installSource = `npm:${manifest.name}@${manifest.version}`;
         }
-        const env = {
-          ...withoutCredentials(),
-          HOME: dir,
-          USERPROFILE: dir,
-          PI_CODING_AGENT_DIR: agentDir,
+        const launch = piLaunch(projectDir, dir);
+        const env: Record<string, string | undefined> = {
           ...(registry === undefined
             ? {}
             : {
@@ -3189,10 +3864,9 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         };
         const server = await startModelPlayback("openai-chat", "rewrite");
         try {
-          const install = await runProcess("pi", ["install", "-l", "--approve", installSource], {
-            cwd: projectDir,
+          const install = await runLaunched(launch, "pi", ["install", "-l", "--approve", installSource], {
             timeoutMs: 90_000,
-            env,
+            extra: env,
           });
           expect(install.code, install.stdout + install.stderr).toBe(0);
           if (registry !== undefined) {
@@ -3201,7 +3875,8 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             expect(registry.requests.every((request: { method: string }) => request.method === "GET")).toBe(true);
           }
           const provider = await writePiProviderExtension(projectDir, server.baseUrl);
-          const run = await runProcess(
+          const run = await runLaunched(
+            launch,
             "pi",
             [
               "--provider",
@@ -3216,9 +3891,8 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
               playbackPrompt("rewrite"),
             ],
             {
-              cwd: projectDir,
               timeoutMs: 90_000,
-              env: {
+              extra: {
                 ...env,
                 HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
                 HOOKNOSTIC_PLAYBACK_EFFECTS: "rewrite",
@@ -3230,12 +3904,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
           expect(JSON.stringify(server.requests)).toContain("hooknostic-package-skill-available");
           expect(await readFile(join(projectDir, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
           expect(await traceEvents(build.tracePath)).toContain("tool.before");
-          await assertPiExplicitSkill(
-            projectDir,
-            provider,
-            { ...env, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath },
-            server,
-          );
+          await assertPiExplicitSkill(launch, provider, { ...env, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath }, server);
         } finally {
           await server.close();
           await registry?.close();
@@ -3327,21 +3996,24 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         let registry: Awaited<ReturnType<typeof startRegistry>> | undefined;
         let installSource = packageDir;
         if (installRoute === "npm-coordinate") {
-          const packed = await runProcess("pnpm", ["pack", "--pack-destination", dir], {
-            cwd: packageDir,
-            env: process.env,
-            timeoutMs: 60_000,
-          });
+          // In a launch of its own, npm's and pnpm's inherited settings dropped:
+          // `pnpm pack` reads no cache, so none is set back (packageToolSettings).
+          const packed = await runLaunched(
+            packageToolLaunch(packageDir, "pnpm"),
+            "pnpm",
+            ["pack", "--pack-destination", dir],
+            {
+              timeoutMs: 60_000,
+              extra: packageToolSettings("pnpm"),
+            },
+          );
           expect(packed.code, packed.stdout + packed.stderr).toBe(0);
           const tarball = (await readdir(dir)).find((name) => name.endsWith(".tgz"));
           registry = await startRegistry(manifest, await readFile(join(dir, tarball!)));
           installSource = `npm:${manifest.name}@${manifest.version}`;
         }
-        const env = {
-          ...withoutCredentials(),
-          HOME: dir,
-          USERPROFILE: dir,
-          PI_CODING_AGENT_DIR: join(dir, "pi-home"),
+        const launch = piLaunch(projectDir, dir);
+        const env: Record<string, string | undefined> = {
           // Set, so a client that expanded the package's header would change it.
           HOOKNOSTIC_PLAYBACK_REMOTE_HEADER: "expanded-header",
           ...(registry === undefined
@@ -3365,14 +4037,14 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
           { kind: "text", text: "MCP servers reached; standing down now." },
         ]);
         try {
-          const install = await runProcess("pi", ["install", "-l", "--approve", installSource], {
-            cwd: projectDir,
+          const install = await runLaunched(launch, "pi", ["install", "-l", "--approve", installSource], {
             timeoutMs: 90_000,
-            env,
+            extra: env,
           });
           expect(install.code, install.stdout + install.stderr).toBe(0);
           const provider = await writePiProviderExtension(projectDir, server.baseUrl);
-          const run = await runProcess(
+          const run = await runLaunched(
+            launch,
             "pi",
             [
               "--provider",
@@ -3386,7 +4058,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
               "-p",
               "Reach the package's MCP servers through codemode, then reply.",
             ],
-            { cwd: projectDir, timeoutMs: 90_000, env: { ...env, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath } },
+            { timeoutMs: 90_000, extra: { ...env, HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath } },
           );
           expect(run.code, run.stdout + run.stderr).toBe(0);
           expect(server.errors).toEqual([]);
@@ -3440,7 +4112,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     { timeout: 240_000 },
     async ([, scenario], context) => {
       const baseline = codeModeReferenceVersion(adapter!) as string;
-      const reported = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: process.env, timeoutMs: 30_000 });
+      const reported = await reportedVersion("codex");
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline)) {
@@ -3508,11 +4180,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     "blocks a call whose hook process fails under onHookError block",
     { timeout: 240_000 },
     async () => {
-      const reported = await runProcess(adapter!.id, ["--version"], {
-        cwd: tmpdir(),
-        env: process.env,
-        timeoutMs: 30_000,
-      });
+      const reported = await reportedVersion(adapter!.id);
       const installed = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installed, reported.stdout + reported.stderr).toBeTypeOf("string");
       const marker = (dir: string, name: string) => readFile(join(dir, name), "utf8").catch(() => null);
@@ -3597,11 +4265,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             record.method === "captured" && record.artifact === "fixtures/claude/2.1/pre-tool-monitor.input.json",
         )?.version;
       expect(baseline, "the Monitor capture record").toBeTypeOf("string");
-      const reported = await runProcess("claude", ["--version"], {
-        cwd: tmpdir(),
-        env: process.env,
-        timeoutMs: 30_000,
-      });
+      const reported = await reportedVersion("claude");
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
       expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
       if (semver.lt(installedVersion!, baseline!)) {
@@ -4607,28 +5271,23 @@ scenarioDrive(
     );
     const terminal = createClaudePtyScreen();
     try {
-      await runProcess("git", ["init"], { cwd: dir, env: process.env, timeoutMs: 30_000 });
+      const launch = await claudeLaunch(dir);
+      await runLaunched(launch, "git", ["init"], { cwd: dir, timeoutMs: 30_000 });
       // The TUI drive: first-run dialogs (trust + API key), then the prompt,
       // then leave the denial to the hook. Terminal state matters only for
       // diagnostics; the trace is the assertion surface.
-      const configDir = await prepareClaudePtyConfig(dir);
       const pty = spawnClaudePty(["--plugin-dir", build.artifactDir], {
         name: "xterm-256color",
         cols: 110,
         rows: 34,
         cwd: dir,
-        env: {
-          ...claudePlaybackEnv({
-            baseUrl: server.baseUrl,
-            base: withoutClaudeSession(withoutCredentials()),
-            configDir,
-            tracePath: build.tracePath,
-          }),
+        env: launchedEnv(launch, dir, {
+          ...claudeSettings({ baseUrl: server.baseUrl, tracePath: build.tracePath }),
           // permission-deny only: context-add would return first and the
           // permission block branch would never run (the denial is the
           // assertion, so the effect must not be shadowed).
           HOOKNOSTIC_PLAYBACK_EFFECTS: "permission-deny",
-        } as NodeJS.ProcessEnv,
+        }),
       } as never);
       pty.onData((data: string) => {
         void terminal.write(data);
@@ -5032,22 +5691,17 @@ scenarioDrive(
     );
     const terminal = createClaudePtyScreen();
     try {
-      await runProcess("git", ["init"], { cwd: dir, env: process.env, timeoutMs: 30_000 });
-      const configDir = await prepareClaudePtyConfig(dir);
+      const launch = await claudeLaunch(dir);
+      await runLaunched(launch, "git", ["init"], { cwd: dir, timeoutMs: 30_000 });
       const pty = spawnClaudePty(["--plugin-dir", build.artifactDir, "--allowedTools", "Bash"], {
         name: "xterm-256color",
         cols: 110,
         rows: 34,
         cwd: dir,
-        env: {
-          ...claudePlaybackEnv({
-            baseUrl: server.baseUrl,
-            base: withoutClaudeSession(withoutCredentials()),
-            configDir,
-            tracePath: build.tracePath,
-          }),
+        env: launchedEnv(launch, dir, {
+          ...claudeSettings({ baseUrl: server.baseUrl, tracePath: build.tracePath }),
           HOOKNOSTIC_PLAYBACK_EFFECTS: "request-approval",
-        } as NodeJS.ProcessEnv,
+        }),
       } as never);
       let screen = "";
       pty.onData((data: string) => {

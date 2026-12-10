@@ -8,9 +8,15 @@ behind the file `runProcess("opencode")` launches, found by cross-spawn's PATH
 lookup (`resolveNativeExecutable` in `packages/cli/test/harness-playback.ts`): a
 native `.exe` runs directly, and an npm (`%dp0%`) or pnpm (`%~dp0`) `.cmd` shim
 runs the one `.exe` it names. Any other first match, such as a `.bat` or a
-Node-script shim, fails rather than being skipped. Only when PATH has no
-`opencode` does it fall back to the npm global root; `HKN_OPENCODE_BINARY`
-overrides all of this. Under
+Node-script shim, fails rather than being skipped. When PATH has no
+`opencode` the driver fails: it used to fall back to npm's global root, but
+inside the drive's launch npm names that root from the launch's own `APPDATA`.
+`HKN_OPENCODE_BINARY` overrides all of this. The drive's environment is a
+launch's (`playbackLaunch` in `packages/cli/test/harness-playback.ts`, over
+`scripts/isolated-launch.mjs`): HOME and the XDG folders in its root,
+application data, temp and git's global config in `<root>/project.homes`,
+and credentials, host and harness settings, `GIT_*`, `NODE_*`, `XDG_*` and
+proxies removed before its own settings go in. Under
 `HOOKNOSTIC_PLAYBACK=opencode-v2` the driver fails with "opencode-v2 playback
 binary mismatch" unless that binary reports the expected build
 (`HOOKNOSTIC_PLAYBACK_VERSION` or `referenceVersion`): a global 2.2.5 once
@@ -101,7 +107,10 @@ snapshotted once per second while the harness runs.
 Set `HKN_PLAYBACK_ARTIFACT_DIR` to collect each drive's fresh scratch directory
 under one parent. CI does this for playback and uploads phase logs, subprocess
 output, generated package inputs and capture observations when either OpenCode
-v2 lane fails. Dependency trees and isolated user homes are excluded. An
+v2 lane fails. Dependency trees and isolated user homes are excluded. Unset,
+the playback suite gives its drives and effect runs a parent of its own and
+removes it when the suite ends; set, the parent is left for collection. The
+driver run by hand keeps its root in the system temp directory. An
 unfinished `started` phase identifies where an externally killed driver stopped;
 an ordinary exception records `failure.json` with that phase and its stack.
 

@@ -24,12 +24,15 @@
 // .capture/codex-model-request/captured/ (git-ignored).
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 
 import {
   assertIsolated,
@@ -74,8 +77,10 @@ mkdirSync(PARENT, { recursive: true });
  * `expected`, which every launch from it is checked against.
  */
 function caseEnvironment(root, extra = {}) {
-  const expected = isolatedHome(root, PARENT);
-  const env = probeEnvironment(process.env, { ...expected, ...extra });
+  // What the launch sets, `extra` included (the tee's HKN_CAPTURE_DIR among
+  // them): a record location the case names itself is its own, not inherited.
+  const expected = { ...isolatedHome(root, PARENT), ...extra };
+  const env = probeEnvironment(process.env, expected);
   assertIsolated(env, PARENT, expected);
   return { env, expected };
 }
@@ -382,6 +387,8 @@ function teeLog(scratch) {
 async function run(name) {
   const scenario = SCENARIOS[name];
   if (scenario === undefined) throw new Error(`unknown scenario ${name}`);
+  // OUT is the caller's (--out) or the checkout's: an earlier run's records there are never replaced.
+  const dest = claimEmptyFolder(join(OUT, name), "move the earlier run's records first, or pass --out <dir>");
   const scratch = prepare(name, scenario);
   const playback = await startModelPlayback("openai-responses", "rewrite");
   const proxy = await startProxy(playback.baseUrl, scenario);
@@ -391,6 +398,7 @@ async function run(name) {
     // Refuse to start Codex unless each entry under test carries the
     // onFailure value its case names, and the home is still the scratch one.
     assertOnFailure(join(scratch.project, ".codex", "hooks.json"), scenario);
+    reportProfileLimit("codex", scratch.project);
     assertLaunch({ cwd: scratch.project, env: scratch.env, scratch: PARENT, expected: scratch.expected });
     result = await runProcess(
       BIN,
@@ -407,9 +415,6 @@ async function run(name) {
   const inRequests = [...JSON.stringify(playback.requests).matchAll(new RegExp(`HKN-${NONCE}-[\\w-]+`, "g"))].map(
     (match) => match[0],
   );
-  const dest = join(OUT, name);
-  rmSync(dest, { recursive: true, force: true });
-  mkdirSync(dest, { recursive: true });
   writeFileSync(join(dest, "hooks.json"), readFileSync(join(scratch.project, ".codex", "hooks.json")));
   writeFileSync(join(dest, "tee.json"), JSON.stringify(fired, null, 2) + "\n");
   writeFileSync(join(dest, "proxy.json"), JSON.stringify(proxy.log, null, 2) + "\n");

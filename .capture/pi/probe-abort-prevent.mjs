@@ -51,7 +51,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire, register } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -59,10 +59,31 @@ import { fileURLToPath } from "node:url";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { buildPlaybackArtifact, runProcess, spawnIntact, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
+const { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } = await import(
+  "../../scripts/isolated-launch.mjs"
+);
+
+/**
+ * The environment a Pi child of this probe starts from: a checked launch's in
+ * `root` (scripts/isolated-launch.mjs), with no credential, harness setting,
+ * GIT_*, NODE_* or proxy inherited, and its own application data, temp, git and
+ * XDG folders there. `set` holds the values isolatedPiEnvironment gives, so the
+ * result is that environment, built and checked by the launch.
+ */
+function piLaunchEnvironment(root, project, set = {}) {
+  const launch = caseLaunch({
+    scratch: root,
+    caseRoot: join(root, "launch"),
+    set: { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: join(root, "agent") },
+    roots: [root],
+  });
+  const { env, expected } = caseEnvironment(launch, { PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", ...set });
+  assertCaseLaunch(launch, project, env, expected, project);
+  return env;
+}
 const { piAdapter } = await import("../../packages/adapter-pi/src/index.ts");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
-const { caseRoot, isolatedPiEnvironment, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary } =
+const { caseRoot, isolatedPiVersion, removeCaseRoot, scratchOption, scratchPiBinary } =
   await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -73,12 +94,17 @@ const named = argv.filter((value, index) => !value.startsWith("--") && !VALUED.h
 const playback = argv.includes("--playback");
 const output = option("--output") === undefined ? undefined : resolve(option("--output"));
 if (playback && output === undefined) throw new Error("--playback needs --output <file>");
+// The caller's file: an earlier result there is never replaced.
+if (output !== undefined && existsSync(output)) throw new Error(`Refusing to replace ${output}`);
 const phase = option("--phase");
 if (!playback && !/^[a-z][a-z-]*$/.test(phase ?? "")) throw new Error("--phase <name> is required");
 
 /** The sources the generated extension is built from; tests excluded. */
 const SOURCES = [":(glob)packages/*/src/**", ":(exclude,glob)**/*.test.ts"];
-const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+// The checkout is read by `-C`, from a scratch folder, with only what git needs
+// to run: no inherited GIT_DIR or other setting can point it elsewhere.
+const git = (args) =>
+  execFileSync("git", ["-C", repo, ...args], { cwd: toolFolder(), env: toolEnvironment(), encoding: "utf8" }).trim();
 /** `rev` as a short commit, once the working tree's extension sources are shown to equal it. */
 function checkedRevision(rev) {
   const commit = git(["rev-parse", "--short", `${rev}^{commit}`]);
@@ -94,7 +120,14 @@ const revision = playback ? undefined : checkedRevision(option("--revision") ?? 
 // Playback drives the lane's own pi, as probe-completion does; a capture
 // drives only a scratch build (isolated-pi.mjs).
 const pi = playback ? { command: process.env.HKN_PI_BINARY ?? "pi", args: [] } : scratchPiBinary();
-const version = await isolatedPiVersion(runProcess, pi, withoutCredentials(), scratch);
+// The version probe's base, from a launch in a scratch folder; isolatedPiVersion adds its home.
+mkdirSync(join(toolFolder(), "pi-version"), { recursive: true });
+const version = await isolatedPiVersion(
+  runProcess,
+  pi,
+  caseEnvironment(caseLaunch({ scratch: toolFolder(), caseRoot: join(toolFolder(), "pi-version", "launch") })).env,
+  scratch,
+);
 const expected =
   (playback ? process.env.HOOKNOSTIC_PLAYBACK_VERSION : process.env.HKN_PI_EXPECTED_VERSION) ??
   piHarness.referenceVersion;
@@ -329,16 +362,14 @@ async function workspace(label, model, { settings = {}, effects = ["prevent-stop
   // The tee's folder and mode and every other name the probe sets go through
   // `set`, so no inherited spelling of one sits beside the probe's value
   // (.capture/README.md).
-  const env = isolatedPiEnvironment(withoutCredentials(), root, {
-    set: {
-      HKN_CAPTURE_DIR: capture,
-      HKN_PI_PROBE: "tee",
-      HKN_OBSERVE_FILE: join(root, "observed.jsonl"),
-      HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
-      HOOKNOSTIC_PLAYBACK_EFFECTS: effects.join(","),
-      HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS: String(STOP_DELAY_MS),
-      HKN_HOLDS: holds ?? "",
-    },
+  const env = piLaunchEnvironment(root, project, {
+    HKN_CAPTURE_DIR: capture,
+    HKN_PI_PROBE: "tee",
+    HKN_OBSERVE_FILE: join(root, "observed.jsonl"),
+    HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
+    HOOKNOSTIC_PLAYBACK_EFFECTS: effects.join(","),
+    HOOKNOSTIC_PLAYBACK_STOP_DELAY_MS: String(STOP_DELAY_MS),
+    HKN_HOLDS: holds ?? "",
   });
   const args = ["--provider", "hooknostic-playback", "--model", "hooknostic-playback", "-e", provider];
   for (const extension of ["capture.ts", "observer.js", "wait-tool.js"]) args.push("-e", join(project, extension));
@@ -430,8 +461,8 @@ function observe(label, ws, model, extra) {
 async function killTree(child) {
   if (process.platform === "win32" && child.pid) {
     await runProcess("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-      cwd: tmpdir(),
-      env: withoutCredentials(),
+      cwd: toolFolder(),
+      env: toolEnvironment(),
       timeoutMs: 5000,
     });
   } else child.kill("SIGKILL");

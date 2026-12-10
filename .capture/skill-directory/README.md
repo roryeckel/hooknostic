@@ -122,3 +122,10 @@ relative body projection and unsupported-reference diagnostics too.
   through `skills.paths`, OpenCode 2.x registers them with `skill.transform`
   from the file's own text, and Codex lists an installed plugin's skills beside
   project skills.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. OpenCode now starts without the host's `OPENCODE*` variables, and its
+version probe runs in the session's environment. The discovery cases are
+unchanged.

@@ -23,7 +23,10 @@ records completions in every case.
 (`packages/cli/test/harness-playback.ts`). The model scripts one shell call
 that writes `hooknostic-tool.txt` with `hooknostic-original`, then text. Each
 case gets a fresh OS-temp root for `HOME`, `USERPROFILE` and all four XDG
-homes. Credential-shaped, `OPENCODE*` and `HOOKNOSTIC*` variables are removed.
+homes. The harness starts in a checked launch (`scripts/isolated-launch.mjs`):
+no credential, `OPENCODE*`, `OPENCHAMBER*`, other harness, `GIT_*`, `NODE_*`,
+proxy or record-folder variable (`HKN_RAW_DIR` among them) reaches it, and,
+as before, no `HOOKNOSTIC*` one. It starts in the case's project folder.
 
 ```bash
 node --experimental-strip-types .capture/opencode-v2-plugin-throw/drive.mjs [case...]
@@ -46,8 +49,10 @@ whether the tool ran (the marker file), the model requests, whether the model
 saw the message, whether stdout or stderr carried it, the execution
 completions, the permission evaluations, the HTTP statuses, and every state
 file outside the project that contains the message. `HKN_RAW_DIR`, if set,
-receives each case's raw stdout, stderr, trace and model requests. Raw output
-is not committed.
+receives each case's raw stdout, stderr, trace and model requests, in a fresh
+`<HKN_RAW_DIR>/<version>/<case>-XXXXXX` folder per case, so an earlier run's
+is never replaced; they accumulate until you delete them. Raw output is not
+committed.
 
 2.2.7 is the global install. 2.0.17, the reference build, was installed with
 `npm install --prefix <temp> @opencode/cli@2.0.17`, never globally. Each was

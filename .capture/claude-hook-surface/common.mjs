@@ -7,23 +7,52 @@
 // the stdin payload of every dispatch and answers from answers.json, keyed by a
 // per-entry label, so a probe states exactly what each hook emitted.
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
 
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 export const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
+const { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } = await import(
+  pathToFileURL(join(REPO, "scripts/isolated-launch.mjs")).href
+);
+
+/**
+ * A Claude launch in `dir` (scripts/isolated-launch.mjs): its home, application
+ * data, temp, git config and XDG folders in `dir`'s launch folder, the given
+ * CLAUDE_CONFIG_DIR, and none of the host's credentials, other harness or
+ * Claude session settings (the Windows shell locator kept), GIT_*, NODE_* or
+ * proxies.
+ */
+function claudeLaunch(dir, configDir) {
+  return caseLaunch({
+    scratch: dir,
+    caseRoot: join(dir, "launch"),
+    set: { CLAUDE_CONFIG_DIR: configDir },
+    keep: ["CLAUDE_CODE_GIT_BASH_PATH"],
+  });
+}
+
+/** `launch`'s environment with `extra`, checked for a child started in `cwd`. */
+function checkedEnv(launch, cwd, extra = {}) {
+  const { env, expected } = caseEnvironment(launch, extra);
+  assertCaseLaunch(launch, cwd, env, expected);
+  return env;
+}
 
 /** The binary under probe: HOOKNOSTIC_CLAUDE_BIN, else `claude` on PATH. */
 export function claudeBinary() {
   const override = process.env["HOOKNOSTIC_CLAUDE_BIN"];
   if (override) return override;
-  const found = execSync(process.platform === "win32" ? "where claude" : "which claude", { encoding: "utf8" })
+  // A lookup on PATH alone: a scratch folder, and only what the tool needs.
+  const found = execSync(process.platform === "win32" ? "where claude" : "which claude", { cwd: toolFolder(), env: toolEnvironment(), encoding: "utf8" })
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd|bat)$/i.test(line) : line !== ""));
@@ -31,15 +60,30 @@ export function claudeBinary() {
   return found;
 }
 
+/** `<binary> --version`, in a launch and working folder of its own, removed afterwards. */
 export function claudeVersion(binary) {
-  const viaShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary);
-  const out = viaShell
-    ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], { encoding: "utf8" })
-    : execFileSync(binary, ["--version"], { encoding: "utf8" });
-  return out.trim().split(/\s/)[0];
+  const dir = mkdtempSync(join(tmpdir(), "hkn-claude-version-"));
+  try {
+    const work = join(dir, "work");
+    const configDir = join(dir, "claude-config");
+    mkdirSync(work);
+    mkdirSync(configDir);
+    const options = { cwd: work, env: checkedEnv(claudeLaunch(dir, configDir), work), encoding: "utf8" };
+    const viaShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary);
+    const out = viaShell
+      ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], options)
+      : execFileSync(binary, ["--version"], options);
+    return out.trim().split(/\s/)[0];
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 }
 
-/** The inherited environment minus model credentials and an enclosing Claude session's variables. */
+/**
+ * The inherited environment minus model credentials and an enclosing Claude
+ * session's variables. Kept for ../claude-auto-mode-rewrite, whose paid mode
+ * runs the account's Claude by design; this directory's probes use a launch.
+ */
 export function cleanEnv() {
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
@@ -52,14 +96,17 @@ export function cleanEnv() {
 }
 
 /**
- * The playback pty lane's environment rule (withoutClaudeSession in
- * harness-playback.test.ts): no model credentials, no enclosing Claude
- * session's variables except the Windows shell locator, then the loopback.
+ * A run's environment (`run` from prepareRun): its launch, checked for a child
+ * started in its project, then the loopback. The launch removes the model
+ * credentials, an enclosing Claude session's variables except the Windows
+ * shell locator, and GIT_*, NODE_*, XDG_* and proxies.
+ *
+ * A config folder in place of `run` is ../claude-auto-mode-rewrite's older
+ * form, which starts Claude in a folder of its own: it gets cleanEnv() with
+ * that folder, unchanged, until that probe moves to a run's launch.
  */
-export function probeEnv(baseUrl, configDir, extra = {}) {
-  return {
-    ...cleanEnv(),
-    CLAUDE_CONFIG_DIR: configDir,
+export function probeEnv(baseUrl, run, extra = {}) {
+  const settings = {
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -68,6 +115,8 @@ export function probeEnv(baseUrl, configDir, extra = {}) {
     DISABLE_TELEMETRY: "1",
     ...extra,
   };
+  if (typeof run === "string") return { ...cleanEnv(), CLAUDE_CONFIG_DIR: run, ...settings };
+  return checkedEnv(run.launch, run.project, settings);
 }
 
 const HOOK = `import { appendFileSync, readFileSync } from "node:fs";
@@ -108,7 +157,8 @@ export function prepareRun(root, name, hooks, answers = {}, settings = {}) {
   const configDir = join(dir, "claude-config");
   const captured = join(dir, "captured");
   for (const path of [project, configDir, captured]) mkdirSync(path, { recursive: true });
-  execSync("git init -q", { cwd: project });
+  const launch = claudeLaunch(dir, configDir);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: checkedEnv(launch, project) });
   const hookPath = join(dir, "hook.mjs");
   writeFileSync(hookPath, HOOK, "utf8");
   writeFileSync(join(captured, "answers.json"), JSON.stringify(answers, null, 2), "utf8");
@@ -135,7 +185,7 @@ export function prepareRun(root, name, hooks, answers = {}, settings = {}) {
       2,
     ),
   );
-  return { dir, project, configDir, captured };
+  return { dir, project, configDir, captured, launch };
 }
 
 export function readLabel(captured, label) {
@@ -179,15 +229,34 @@ export function redact(text) {
   return out;
 }
 
-export function outDir(...parts) {
-  const root = process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-surface/captured");
-  const path = join(root, ...parts);
-  mkdirSync(path, { recursive: true });
-  return path;
+/** Where the probes' output goes: HKN_PROBE_OUT, else this folder's captured/. */
+function probeOut() {
+  return process.env["HKN_PROBE_OUT"] ?? join(REPO, ".capture/claude-hook-surface/captured");
 }
 
-export function scratchRoot() {
-  const root = process.env["HKN_PROBE_SCRATCH"] ?? tmpdir();
+/**
+ * The probes' output, for a reader (promote.mjs): it must exist, and holds
+ * whatever runs left there. Nothing is made or claimed.
+ */
+export function outRoot() {
+  const root = probeOut();
+  if (!existsSync(root)) throw new Error(`${root} does not exist: run the probes first, or set HKN_PROBE_OUT`);
+  return root;
+}
+
+/**
+ * A case folder for a writer (a probe), `<output>/<parts...>`: claimed new or
+ * empty, never overwritten. HKN_PROBE_OUT is the caller's, so an earlier
+ * run's records there are the caller's to move.
+ */
+export function outDir(...parts) {
+  if (parts.length === 0) throw new Error("outDir claims a case folder: name one (a reader takes outRoot)");
+  return claimEmptyFolder(join(probeOut(), ...parts), "move the earlier run's records first, or set HKN_PROBE_OUT to a new folder");
+}
+
+/** `scratch`, a runner's `--scratch` (args.mjs), before HKN_PROBE_SCRATCH. */
+export function scratchRoot(scratch) {
+  const root = scratch ?? process.env["HKN_PROBE_SCRATCH"] ?? tmpdir();
   mkdirSync(root, { recursive: true });
   return root;
 }

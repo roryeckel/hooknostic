@@ -125,6 +125,17 @@ function fixture() {
 }
 
 describe("harness-watch merge evidence", () => {
+  // A drive that exited 0 without leaving records (harness-watch's drift step
+  // sets failed_phase=records) is published as records-missing with the
+  // drive's own exit code 0: the record PR is held all the same.
+  it("holds the record PR on records-missing, though the drive's exit code is 0", () => {
+    for (const jump of ["patch", "minor", "major"]) {
+      expect(() =>
+        assertEvidence({ ...entry, jump }, outcome, { ...drift, verdict: "records-missing", exitCode: "0" }),
+      ).toThrow(/drift/);
+    }
+  });
+
   // Drift runs for every completed playback, so a patch update needs a clean
   // verdict too: a drifted, inconclusive or missing one holds it.
   it("requires a matching clean drift verdict for every jump, patch included", () => {

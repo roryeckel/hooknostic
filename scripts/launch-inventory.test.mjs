@@ -1,0 +1,676 @@
+// Every raw process start in the files that run harnesses for the lanes, the
+// drift driver and the capture runners the suites start, each either through
+// a checked launch (scripts/isolated-launch.mjs: playbackLaunch, caseLaunch,
+// runLaunched, launchEnvironment with assertPlaybackLaunch) or excepted with
+// its reason. A new raw start fails here until it is listed: route it through
+// a launch, or say why it is not. Lines that hand this process's environment
+// to a child are pinned the same way.
+//
+// The scope is derived, not listed (SCOPE below): the playback suites and the
+// drift driver, which start harnesses themselves; every runner a suite names
+// (a .capture/ or scripts/ path in the source of any test under scripts/ or
+// packages/cli/test/ that names a .capture/ file); and, transitively, every
+// file those import by a relative path. A runner a suite starts is therefore
+// pinned as soon as a suite names it.
+//
+// The pin reads source text only; it starts nothing.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+
+/** A raw start: a child_process call, a pty start, or one of the repository's process helpers. */
+const RAW =
+  /(?:(?<![\w.$])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess|runCaptureProcess|runNode)|\b(?:crossSpawn(?:\.sync)?|pty\.spawn|ptyModule!?\.spawn))\s*\(/;
+/** A helper's own definition, not a start. */
+const DEFINITION = /\bfunction\s+(?:runProcess|runCaptureProcess|runNode|spawn\w*|exec\w*)\s*\(/;
+/** This process's environment handed on whole. */
+const WHOLE_ENV = /env:\s*process\.env\b|\.\.\.process\.env\b/;
+
+const CHECKED_RUN_PROCESS = "checked: runLaunched's own call, after assertPlaybackLaunch";
+const V2_RUNNER =
+  "runner: .capture/opencode-v2/drive.mjs, which builds and checks every harness launch itself; " +
+  "it starts in driveCwd(), the suite's folder, with v2DriveEnv's record selectors";
+const KILL_TREE =
+  "excepted: taskkill stops a child's process tree, from toolFolder() with toolEnvironment(); it starts nothing";
+const LOOKUP = "excepted: a PATH lookup, from toolFolder() with toolEnvironment(); it starts no harness";
+const ARCHIVE = "excepted: tar builds a test archive, with toolEnvironment(); it starts no harness";
+
+/** Suites that start harnesses themselves, and the drift driver: in the scope as files of their own. */
+const STARTING = [
+  "packages/cli/test/harness-playback.test.ts",
+  "packages/cli/test/opencode-v2-playback.test.ts",
+  "scripts/drive-capture-session.mjs",
+];
+/**
+ * Suites that start runners: every test under scripts/ or packages/cli/test/
+ * that names a .capture/ file. The runners they name are in the scope; the
+ * suites' own starts of them are not.
+ */
+const RUNNER_SUITES = ["scripts", "packages/cli/test"].flatMap((folder) =>
+  readdirSync(join(repo, folder))
+    .filter((name) => /\.test\.(?:mjs|ts)$/.test(name))
+    .map((name) => `${folder}/${name}`)
+    .filter(
+      (file) =>
+        file !== "scripts/launch-inventory.test.mjs" && readFileSync(join(repo, file), "utf8").includes(".capture"),
+    ),
+);
+/** Files pinned before the scope was derived that no suite names; kept. */
+const ALSO_PINNED = [
+  "packages/cli/test/hermetic-harnesses.ts",
+  ".capture/claude-hook-surface/common.mjs",
+  ".capture/claude-hook-surface/mcp.mjs",
+  ".capture/claude-hook-surface/monitor.mjs",
+  ".capture/claude-hook-surface/permission-headless.mjs",
+  ".capture/claude-hook-surface/permission-context-pty.mjs",
+  ".capture/codex-model-request/drive.mjs",
+  ".capture/file-tools/drive.mjs",
+];
+
+const NAMED = /["'`]((?:\.capture|scripts)\/[\w./-]+\.(?:mjs|js|ts))["'`]/g;
+const JOINED = /join\(\s*(?:repo|root|repoRoot)\s*,\s*((?:"[\w.-]+"\s*,\s*)+"[\w.-]+\.(?:mjs|js|ts)")\s*\)/g;
+const IMPORTED = /(?:from\s+|import\(\s*|new URL\(\s*)["'](\.\.?\/[\w./-]+\.(?:mjs|js|ts))["']/g;
+
+/** The files `file` names or imports, relative to the checkout. */
+function referenced(file) {
+  const text = readFileSync(join(repo, file), "utf8");
+  const found = [...text.matchAll(NAMED)].map((match) => match[1]);
+  for (const match of text.matchAll(JOINED)) {
+    found.push(
+      match[1]
+        .split(",")
+        .map((part) => part.trim().replaceAll('"', ""))
+        .join("/"),
+    );
+  }
+  for (const match of text.matchAll(IMPORTED)) {
+    // TypeScript imports name the emitted .js; the source is the .ts beside it.
+    const target = file.startsWith("packages/") ? match[1].replace(/\.js$/, ".ts") : match[1];
+    found.push(relative(repo, resolve(repo, dirname(file), target)).replaceAll("\\", "/"));
+  }
+  return found.filter(
+    (path) =>
+      /^(?:\.capture\/|scripts\/|packages\/cli\/test\/)/.test(path) &&
+      !/\.test\.(?:mjs|ts)$/.test(path) &&
+      existsSync(join(repo, path)),
+  );
+}
+
+/** STARTING, everything the suites name, and everything those import, transitively. */
+function deriveScope() {
+  const scope = new Set(STARTING);
+  const queue = [...STARTING];
+  for (const suite of RUNNER_SUITES)
+    queue.push(...referenced(suite).filter((path) => !scope.has(path) && scope.add(path)));
+  while (queue.length > 0) {
+    for (const path of referenced(queue.shift())) {
+      if (scope.has(path)) continue;
+      scope.add(path);
+      queue.push(path);
+    }
+  }
+  return [...scope].sort();
+}
+
+const SCOPE = deriveScope();
+
+/**
+ * file -> [pattern, count, route]. `pattern` is a substring of the trimmed
+ * line (or a RegExp); `count`, how many raw lines it must match.
+ */
+const INVENTORY = {
+  "packages/cli/test/harness-playback.ts": [
+    [
+      "const child = spawn(process.execPath, args, {",
+      1,
+      "checked: runNode, whose one caller passes a checked launch's env",
+    ],
+    [
+      "return spawn(parsed.command, parsed.args, parsed.options)",
+      1,
+      "excepted: runProcess's own spawn, which every checked launch calls",
+    ],
+    ["return runProcess(command, args, {", 1, CHECKED_RUN_PROCESS],
+    [
+      "const result = await runNode([build.runtimePath",
+      1,
+      "checked: replayCommandFixtures' launch (assertPlaybackLaunch)",
+    ],
+  ],
+  "packages/cli/test/harness-playback.test.ts": [
+    [
+      'const result = await runProcess("node", [script, ...ARGS]',
+      1,
+      "excepted: tests runProcess's own argument quoting with Node and a fixture script",
+    ],
+    [
+      'const result = await runProcess("echo-argv", ARGS',
+      1,
+      "excepted: tests runProcess's own lookup with a stand-in in a temp folder",
+    ],
+    [
+      'const result = await runProcess("node", [StdinEofFixturePath]',
+      1,
+      "excepted: tests runProcess's own stdin handling with a Node fixture",
+    ],
+    [
+      'const child = spawn("opencode", ["serve"',
+      1,
+      "checked: serveEnv is launchedEnv(launch, project), cwd the project",
+    ],
+    ['spawn("taskkill"', 1, KILL_TREE],
+    ["const resolved = execSync(probe, { ...toolOptions()", 1, LOOKUP],
+    ['? ptyModule!.spawn(process.env["ComSpec"]', 1, "checked: spawnClaudePty's callers pass launchedEnv(launch, dir)"],
+    [
+      ": ptyModule!.spawn(binary, argv, options);",
+      1,
+      "checked: spawnClaudePty's callers pass launchedEnv(launch, dir)",
+    ],
+  ],
+  "packages/cli/test/opencode-v2-playback.test.ts": [
+    [/^execFileSync\($/, 1, ARCHIVE],
+    ['else execFileSync("tar"', 1, ARCHIVE],
+    [/runProcess\(process\.execPath, \["--experimental-strip-types", (?:V2_DRIVER|driver), /, 22, V2_RUNNER],
+    [
+      /^const result = await runProcess\($/,
+      3,
+      V2_RUNNER + "; one is the runner-environment test's Node, standing in for drive.mjs",
+    ],
+  ],
+  "scripts/drive-capture-session.mjs": [
+    [
+      "runProcess(process.execPath, started.args,",
+      1,
+      "runner: the drift driver's v2 drive.mjs, started by runV2Drive in its own root's folder (openCodeV2Drive)",
+    ],
+  ],
+  ".capture/agent-plugin-mcp-placeholders/probe.mjs": [
+    [
+      "const result = crossSpawn.sync(command, args, {",
+      1,
+      "checked: checked() requires a named cwd and env; every harness call passes launchIn's",
+    ],
+    [
+      "const child = crossSpawn(command, args, {",
+      1,
+      "checked: asyncRun's one caller passes the Codex launch's env and project",
+    ],
+    ['spawnSync("taskkill"', 1, KILL_TREE],
+  ],
+  ".capture/mcp-child-path/probe.mjs": [
+    [
+      "const result = crossSpawn.sync(command, args, {",
+      1,
+      "checked: checked() requires a named cwd and env; every harness call passes launchIn's",
+    ],
+    [
+      "const child = crossSpawn(command, args, {",
+      1,
+      "checked: asyncRun's one caller passes the Codex launch's env and project",
+    ],
+    ['spawnSync("taskkill"', 1, KILL_TREE],
+  ],
+  ".capture/claude-hook-surface/common.mjs": [
+    ['const found = execSync(process.platform === "win32" ? "where claude"', 1, LOOKUP],
+    ['? execFileSync(process.env["ComSpec"]', 1, "checked: claudeVersion's launch (checkedEnv) and working folder"],
+    [
+      ': execFileSync(binary, ["--version"], options);',
+      1,
+      "checked: claudeVersion's launch (checkedEnv) and working folder",
+    ],
+    ['execFileSync("git", ["init", "-q"]', 1, "checked: prepareRun's launch (checkedEnv)"],
+  ],
+  ".capture/claude-hook-surface/mcp.mjs": [
+    ["result = await runProcess(", 1, "checked: probeEnv(baseUrl, r), the run's launch, cwd r.project"],
+  ],
+  ".capture/claude-hook-surface/monitor.mjs": [
+    ["result = await runProcess(", 1, "checked: probeEnv(baseUrl, r), the run's launch, cwd r.project"],
+  ],
+  ".capture/claude-hook-surface/permission-headless.mjs": [
+    ["result = await runProcess(", 1, "checked: probeEnv(baseUrl, r), the run's launch, cwd r.project"],
+  ],
+  ".capture/claude-hook-surface/permission-context-pty.mjs": [
+    ['? pty.spawn(process.env["ComSpec"]', 1, "checked: options.env is probeEnv(baseUrl, r), cwd r.project"],
+    [": pty.spawn(binary, argv, options);", 1, "checked: options.env is probeEnv(baseUrl, r), cwd r.project"],
+  ],
+  ".capture/codex-model-request/drive.mjs": [
+    ["return execFileSync(file, args, { ...options, cwd, env });", 1, "checked: runChecked, after assertLaunch (#352)"],
+    ["result = await runProcess(", 1, "checked: after assertLaunch on the case's env and project (#352)"],
+  ],
+  ".capture/opencode-disabled-mcp/drive.mjs": [
+    [
+      'const result = spawnSync(binary, ["--version"]',
+      1,
+      "checked: isolated()'s launch (assertCaseLaunch), cwd its work folder",
+    ],
+    ['spawnSync("taskkill"', 1, KILL_TREE],
+    ['const child = spawn(binary, ["serve"', 1, "checked: isolated()'s launch, cwd the project"],
+    ['const result = spawnSync(binary, ["debug", "config"]', 1, "checked: isolated()'s launch, cwd the project"],
+  ],
+  ".capture/opencode-notice/drive.mjs": [
+    [
+      'const VERSION = execFileSync(BINARY, ["--version"]',
+      1,
+      "checked: the drive's launch (assertPlaybackLaunch), cwd the project",
+    ],
+    ['execFileSync("git", ["init", "-q"], { cwd: project, env });', 1, "checked: the drive's launch, cwd the project"],
+    ['spawn("taskkill"', 1, KILL_TREE],
+    ["const child = pty.spawn(BINARY, args,", 1, "checked: the drive's launch, cwd the project"],
+    ["const child = spawn(BINARY, args, { cwd: project, env,", 1, "checked: the drive's launch, cwd the project"],
+    ['const child = spawn(BINARY, ["serve"', 1, "checked: the drive's launch, cwd the project"],
+  ],
+  ".capture/opencode-permission/process-tree.mjs": [
+    [
+      "const child = spawn(command, args, { ...options, detached:",
+      1,
+      "checked: spawnOwned's one caller passes the drive's launch env (assertPlaybackLaunch)",
+    ],
+    ['spawnSync("taskkill"', 1, KILL_TREE],
+  ],
+  ".capture/opencode-v2/drive.mjs": [
+    [
+      "const result = await runProcess(command, args, {",
+      1,
+      "checked: runCaptureProcess, whose callers pass the drive's launch env or packageStepEnv",
+    ],
+    ['await runCaptureProcess("pnpm-pack"', 1, 'checked: packageStepEnv("pnpm") (assertPlaybackLaunch)'],
+    [/^await runCaptureProcess\($/, 1, 'checked: packageStepEnv("npm") (assertPlaybackLaunch)'],
+    ['const reported = (await runCaptureProcess("native-version"', 1, "checked: the drive's launch, cwd the project"],
+    ["const child = spawn(", 1, "checked: the drive's launch, cwd the project"],
+  ],
+  ".capture/claude-hook-outputs/run.mjs": [
+    [
+      'const found = exec(platform === "win32" ? "where" : "which", ["claude"], { encoding: "utf8", env })',
+      1,
+      "checked: claudeBinary requires the env the runner built for its children (#348's launcher)",
+    ],
+    [
+      '? exec(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"]',
+      1,
+      "checked: claudeVersion requires the runner's built env (#348)",
+    ],
+    [
+      ': exec(binary, ["--version"], { encoding: "utf8", env });',
+      1,
+      "checked: claudeVersion requires the runner's built env (#348)",
+    ],
+    [
+      'exec("git", ["init", "-q", "--initial-branch=master"], { cwd: project, env });',
+      1,
+      "checked: prepareRun requires the runner's built env (#348)",
+    ],
+  ],
+  ".capture/pi/probe-sessions-runner.mjs": [
+    ["exec(process.execPath, [tsc,", 1, "checked: childEnvironment, assertInside the case root (#362)"],
+    [
+      'const git = (args) => String(exec("git", ["--no-optional-locks"',
+      1,
+      "checked: gitEnvironment, assertInside the case root (#362)",
+    ],
+    [
+      'const host = fork(fileURLToPath(new URL("./pty-host.mjs"',
+      1,
+      "checked: startPty's env is its caller's session environment (#362)",
+    ],
+    [
+      'return String(exec(pi.command, [...pi.args, "--version"], { cwd: root, env,',
+      1,
+      "checked: sessionEnvironment, assertInside the case root (#362)",
+    ],
+  ],
+  ".capture/pi/pty-host.mjs": [
+    [
+      "child = pty.spawn(message.command, message.args, {",
+      1,
+      "checked: the host's own env (the session environment startPty forked it with) and the cwd its caller sent (#362)",
+    ],
+  ],
+  "scripts/pty-host.mjs": [
+    [
+      "term = pty.spawn(spec.file, spec.args ?? [], {",
+      1,
+      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348)",
+    ],
+  ],
+  "scripts/harness-surface.mjs": [
+    [
+      '? execSync(["npm", ...args].join(" "), options)',
+      1,
+      "excepted: npm view/pack of a harness package's published surface; it starts no harness",
+    ],
+    [
+      ': execFileSync("npm", args, options);',
+      1,
+      "excepted: npm view/pack of a harness package's published surface; it starts no harness",
+    ],
+    [
+      'const git = (args) => execFileSync("git", args, { cwd: dir,',
+      1,
+      "excepted: a sparse git fetch of a harness's sources; it starts no harness",
+    ],
+  ],
+  "scripts/prepare-offline-playback.mjs": [
+    [
+      /^const control = spawnSync\($/,
+      1,
+      "excepted: lane preparation's network control (assert-no-network.mjs); it starts no harness",
+    ],
+    [
+      /^execFileSync\($/,
+      1,
+      "excepted: lane preparation reads the lane's version (harness-playback-version.mjs); it starts no harness",
+    ],
+  ],
+  ".capture/opencode-v2/ripgrep.mjs": [
+    ['execFile(executable, ["--version"]', 1, "excepted: the pinned ripgrep's --version, with toolEnvironment()"],
+    [
+      "const child = spawn(command, args, { cwd, env: toolEnvironment()",
+      1,
+      "excepted: run(), which unpacks the pinned ripgrep with tar, with toolEnvironment()",
+    ],
+  ],
+  ".capture/opencode-dispose/drive-v2.mjs": [
+    ["const child = spawn(executable, args, { cwd: project, env,", 1, "checked: the drive's launch, cwd the project"],
+    [/^const child = spawn\(executable, args, \{$/, 1, "checked: the drive's launch, cwd the project"],
+  ],
+  ".capture/opencode-v2-plugin-stderr/drive.mjs": [
+    ['runProcess(binary, ["--version"], { cwd: project, env })', 1, "checked: checked()'s launch, cwd the project"],
+    [
+      "const result = await runProcess(binary, args, { cwd: project, env,",
+      1,
+      "checked: checked()'s launch, cwd the project",
+    ],
+  ],
+  ".capture/opencode-v2-plugin-throw/drive.mjs": [
+    ['const server = spawn(binary, ["serve"', 1, "checked: env from the case's launch, cwd the project"],
+    ['runProcess(binary, ["--version"], { cwd: project, env })', 1, "checked: the case's launch, cwd the project"],
+    [/^const result = await runProcess\(binary, args, \{/, 1, "checked: the case's launch, cwd the project"],
+  ],
+  ".capture/opencode-v2-audit/session-get/probe.mjs": [
+    ['const server = spawn(executable, ["serve"', 1, "checked: the probe's caseLaunch (assertCaseLaunch)"],
+  ],
+  ".capture/pi/isolated-pi.mjs": [
+    [
+      'const prefix = exec("npm prefix -g", {',
+      1,
+      "excepted: a lookup of npm's global prefix, with npmPrefixEnvironment (no credentials, NODE_*); it starts no harness",
+    ],
+    [
+      'const result = await runProcess(pi.command, [...pi.args, "--version"], {',
+      1,
+      "checked: isolatedPiVersion's base comes from its caller; in this scope, a checked launch's (probe-abort-prevent)",
+    ],
+  ],
+  ".capture/pi/probe-completion.mjs": [
+    ['await runProcess("taskkill"', 1, KILL_TREE],
+    [
+      'const detected = await runProcess(executable, ["--version"], { cwd: project, env });',
+      1,
+      "checked: the probe's caseLaunch (assertCaseLaunch)",
+    ],
+  ],
+  ".capture/pi/probe-abort-prevent.mjs": [
+    [
+      'execFileSync("git", ["-C", repo, ...args], { cwd: toolFolder(), env: toolEnvironment()',
+      1,
+      "excepted: git reads the checkout by -C, with toolEnvironment(); it starts no harness",
+    ],
+    ['await runProcess("taskkill"', 1, KILL_TREE],
+    [
+      "const child = pty.spawn(pi.command, [...pi.args, ...ws.args], {",
+      1,
+      "checked: piLaunchEnvironment's caseLaunch, cwd the project",
+    ],
+  ],
+  "scripts/dist-output.mjs": [
+    [
+      'const result = spawnSync(process.execPath, ["--experimental-vm-modules"',
+      1,
+      "excepted: Node parses built scripts for syntax; it starts no harness",
+    ],
+  ],
+  "scripts/verify-code-mode.mjs": [
+    [
+      /^const result = spawnSync\($/,
+      1,
+      "excepted: runs vitest only as a CLI (isMainModule); the suites import its helpers",
+    ],
+  ],
+  "scripts/verify-marketplaces.mjs": [
+    [
+      /^const result = spawnSync\($/,
+      1,
+      "excepted: runs vitest only as a CLI (isMainModule); the suites import its helpers",
+    ],
+  ],
+  ".capture/opencode-v2/lifecycle.mjs": [
+    ['server = spawn(executable, ["serve"', 1, "checked: env and project from drive.mjs's launch"],
+  ],
+  ".capture/opencode-v2/nested.mjs": [
+    [
+      'const server = spawn(executable, ["serve"',
+      1,
+      "checked: env from drive.mjs's launch, cwd a folder in its project",
+    ],
+  ],
+  ".capture/opencode-v2/notification-drive.mjs": [
+    ['const child = spawn(executable, ["--standalone"', 1, "checked: env and project from drive.mjs's launch"],
+  ],
+  ".capture/pi/run-capture.mjs": [
+    ['const result = await runProcess("pi", args, { cwd, env,', 1, "checked: the run's caseLaunch (assertCaseLaunch)"],
+  ],
+  ".capture/shell-dialects/drive.mjs": [
+    [
+      'spawnSync("reg", ["query", key]',
+      1,
+      "excepted: reg query reads whether Git for Windows is registered; it starts no harness",
+    ],
+  ],
+  ".capture/skill-directory/drive.mjs": [
+    [
+      'const child = spawn(executable, ["run"',
+      1,
+      'checked: rootedLaunch("opencode") (assertPlaybackLaunch), cwd the project',
+    ],
+    [
+      'const version = (await runProcess("claude", ["--version"], { cwd: project, env: process.env })',
+      1,
+      "excepted: the claude mode runs the account's Claude Code against Sonnet on purpose (README); a launch would remove its login",
+    ],
+    [/^const result = await runProcess\($/, 1, "excepted: the claude mode's paid skill turns, as the account (README)"],
+    [
+      "const quoted = await runProcess(",
+      1,
+      "excepted: the claude mode's paid frontmatter turn, as the account (README)",
+    ],
+  ],
+};
+
+/** file -> [pattern, count, reason] for lines that hand this process's environment on whole. */
+const WHOLE_ENV_ALLOWED = {
+  "packages/cli/test/harness-playback.test.ts": [
+    ['await runProcess("node", [script, ...ARGS], { cwd: dir, env: process.env', 1, "runProcess's own quoting test"],
+    ["const env = { ...process.env, PATH:", 1, "runProcess's own lookup test, with a stand-in folder first on PATH"],
+    ["resolveNativeExecutable(name, { ...process.env, PATH:", 1, "a lookup; nothing starts"],
+    [/^env: process\.env,$/, 1, "runProcess's own stdin test with a Node fixture"],
+    [
+      "const before = { ...process.env };",
+      1,
+      "inLaunch saves this process's environment to restore it; no child gets it",
+    ],
+  ],
+  ".capture/agent-plugin-mcp-placeholders/probe.mjs": [
+    [
+      'checked("node", ["packages/cli/bin/hooknostic.mjs", "build"',
+      1,
+      "the repository's own build of the probe's artifacts; it starts no harness",
+    ],
+  ],
+  ".capture/mcp-child-path/probe.mjs": [
+    ["...process.env,", 1, "the repository's own build of the probe's artifacts; it starts no harness"],
+  ],
+  ".capture/pi/probe-sessions-runner.mjs": [
+    ["const saved = { ...process.env };", 1, "withProcessEnvironment saves this process's environment to restore it"],
+  ],
+  ".capture/pi/pty-host.mjs": [
+    ["env: process.env,", 1, "the host's own environment, the session environment startPty forked it with (#362)"],
+  ],
+  "scripts/pty-host.mjs": [
+    [
+      "const env = { ...process.env };",
+      1,
+      "the host's own environment, the checked one pty-process.mjs started it with (#348)",
+    ],
+  ],
+  "scripts/merge-harness-watch.mjs": [
+    [
+      "env: { ...process.env, GH_TOKEN: token }",
+      1,
+      "gh, merging a harness-watch pull request in CI; it starts no harness",
+    ],
+  ],
+  "packages/cli/test/opencode-v2-playback.test.ts": [
+    [
+      "{ ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, HKN_RAW_DIR: raw },",
+      1,
+      "the hostile host v2DriveEnv is tested against; the child gets v2DriveEnv's result",
+    ],
+  ],
+  "scripts/verify-code-mode.mjs": [
+    ["...process.env,", 1, "the CLI's vitest run of the playback suite, whose lanes build their own launches"],
+  ],
+  "scripts/verify-marketplaces.mjs": [
+    ["...process.env,", 1, "the CLI's vitest run of the playback suites, whose lanes build their own launches"],
+  ],
+  ".capture/skill-directory/drive.mjs": [
+    [
+      'runProcess("claude", ["--version"], { cwd: project, env: process.env })',
+      1,
+      "the claude mode, as the account on purpose",
+    ],
+    ["{ cwd: project, env: process.env, timeoutMs: 300_000 },", 2, "the claude mode, as the account on purpose"],
+  ],
+};
+
+/** Every file the pin reads: the derived scope and the files pinned before it. */
+const PINNED = [...new Set([...SCOPE, ...ALSO_PINNED])].sort();
+
+/** A file that builds a harness launch and names OpenCode or Codex starts one of them. */
+const BUILDS_LAUNCH = /\b(?:playbackLaunch|caseLaunch|rootedLaunch|isolated)\(/;
+const NAMES_OPENCODE_OR_CODEX = /["'`](?:opencode|codex)["'`]|HKN_OPENCODE_BINARY|"opencode-v[12]"/;
+const REPORTS_LIMIT = /\b(?:reportProfileLimit|recordProfileLimit|reportLimit|profileReadLimit)\(/;
+
+function lines(file) {
+  return readFileSync(join(repo, file), "utf8")
+    .split("\n")
+    .map((text, index) => ({ number: index + 1, text: text.trim() }))
+    .filter(({ text }) => !text.startsWith("//") && !text.startsWith("*") && !text.startsWith("/*"));
+}
+
+function matches(pattern, text) {
+  return typeof pattern === "string" ? text.includes(pattern) : pattern.test(text);
+}
+
+/** Each line `select` picks must match exactly one entry, and each entry its count of lines. */
+function audit(file, select, entries) {
+  const picked = lines(file).filter(({ text }) => select(text));
+  const problems = [];
+  const counts = entries.map(() => 0);
+  for (const line of picked) {
+    const hits = entries.flatMap(([pattern], index) => (matches(pattern, line.text) ? [index] : []));
+    if (hits.length !== 1) {
+      problems.push(`${file}:${line.number} matches ${hits.length} entries: ${line.text}`);
+      continue;
+    }
+    counts[hits[0]] += 1;
+  }
+  for (const [index, [pattern, count]] of entries.entries()) {
+    if (counts[index] !== count)
+      problems.push(`${file}: ${String(pattern)} matched ${counts[index]} lines, listed ${count}`);
+  }
+  return problems;
+}
+
+describe("the launch inventory", () => {
+  it("derives its scope from what the suites start", () => {
+    // A parser that found nothing would pass every check below vacuously.
+    for (const runner of [
+      ".capture/opencode-v2/drive.mjs",
+      ".capture/opencode-v2-plugin-throw/drive.mjs",
+      ".capture/opencode-v2-plugin-stderr/drive.mjs",
+      ".capture/opencode-dispose/drive-v2.mjs",
+      ".capture/opencode-v2-audit/session-get/probe.mjs",
+      ".capture/pi/probe-completion.mjs",
+      ".capture/pi/probe-abort-prevent.mjs",
+      ".capture/shell-dialects/drive.mjs",
+      ".capture/skill-directory/drive.mjs",
+      "packages/cli/test/harness-playback.ts",
+    ])
+      expect(SCOPE).toContain(runner);
+    // No entry outlives its file's place in the pin.
+    expect(Object.keys(INVENTORY).filter((file) => !PINNED.includes(file))).toEqual([]);
+  });
+
+  it.each(PINNED)("lists every raw process start in %s with its route", (file) => {
+    expect(audit(file, (text) => RAW.test(text) && !DEFINITION.test(text), INVENTORY[file] ?? [])).toEqual([]);
+  });
+
+  it.each(PINNED)("lists every line in %s that hands this process's environment on whole", (file) => {
+    expect(audit(file, (text) => WHOLE_ENV.test(text), WHOLE_ENV_ALLOWED[file] ?? [])).toEqual([]);
+  });
+
+  // Each file that starts an OpenCode or Codex session reports what its launch
+  // cannot redirect (docs/testing.md), before the session starts: every pinned
+  // file that builds a launch and names OpenCode or Codex.
+  const starters = PINNED.filter((file) => {
+    const code = lines(file).map(({ text }) => text);
+    return code.some((text) => BUILDS_LAUNCH.test(text)) && code.some((text) => NAMES_OPENCODE_OR_CODEX.test(text));
+  });
+
+  it("finds the files that start OpenCode or Codex", () => {
+    for (const file of [
+      ".capture/opencode-v2/drive.mjs",
+      ".capture/opencode-v2-plugin-throw/drive.mjs",
+      "scripts/drive-capture-session.mjs",
+    ])
+      expect(starters).toContain(file);
+  });
+
+  it.each(starters)("reports the profile-read limit in %s", (file) => {
+    const calls = lines(file).filter(({ text }) => REPORTS_LIMIT.test(text));
+    expect(calls.length, `${file} starts OpenCode or Codex without reporting its limit`).toBeGreaterThan(0);
+  });
+
+  // A runner's own import written inside a template literal (a tee or hook it
+  // writes out) is no import of the runner's: the name is undefined when the
+  // runner calls it, and the written file imports a path that does not exist
+  // where it lands. c6950f13 put reportProfileLimit's import in
+  // codex-model-request's TEE that way.
+  it.each(PINNED)("imports no repository module from inside a template literal in %s", (file) => {
+    const text = readFileSync(join(repo, file), "utf8");
+    const found = [];
+    let inTemplate = false;
+    let line = 1;
+    for (let index = 0; index < text.length; index += 1) {
+      const atLineStart = index === 0 || text[index - 1] === "\n";
+      if (atLineStart && inTemplate && /^import [^\n]*["'](?:\.\.?\/|[^"']*scripts\/)/.test(text.slice(index))) {
+        found.push(`${file}:${line}: ${text.slice(index, text.indexOf("\n", index)).trim()}`);
+      }
+      const char = text[index];
+      if (char === "\\") index += 1;
+      else if (char === "`") inTemplate = !inTemplate;
+      else if (char === "\n") line += 1;
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("names a route for every entry", () => {
+    for (const entries of Object.values(INVENTORY)) {
+      for (const [, , route] of entries) expect(route).toMatch(/^(?:checked|excepted|runner): /);
+    }
+  });
+});

@@ -5,19 +5,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { deleteNames } from "../../scripts/environment-names.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const effect = process.argv[2] ?? "observe";
-const artifactDir = process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
+const artifactDir = process.env.HKN_CAPTURE_ROOT ?? process.env.HKN_PLAYBACK_ARTIFACT_DIR ?? tmpdir();
 await mkdir(artifactDir, { recursive: true });
-const root = process.env.HKN_CAPTURE_ROOT ?? (await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-")));
+// A fresh run folder under the caller's root, every time: nothing an earlier run left is read, packed or installed, and nothing the caller placed is touched.
+const root = await mkdtemp(join(await realpath(artifactDir), "hooknostic-v2-"));
 await mkdir(root, { recursive: true });
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
 const diagnostics = createPlaybackDiagnostics(root, effect);
 process.on("uncaughtExceptionMonitor", error => diagnostics.fail(error));
-const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExecutable, playbackQuiet } = await diagnostics.run(
+const {
+  startModelPlayback,
+  buildPlaybackArtifact,
+  runProcess,
+  resolveNativeExecutable,
+  playbackQuiet,
+  playbackLaunch,
+  launchEnvironment,
+  assertPlaybackLaunch,
+  profileReadLimit,
+  packageToolLaunch,
+  packageToolSettings,
+} = await diagnostics.run(
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
 );
 async function runCaptureProcess(phase, command, args, options) {
@@ -29,6 +41,15 @@ async function runCaptureProcess(phase, command, args, options) {
     if (result.code !== 0) throw new Error(`${command} exited ${result.code}\n${result.stdout}${result.stderr}`);
     return result;
   }, { command, args, cwd: options.cwd });
+}
+// A package step's environment (npm, pnpm): a checked launch beside the project
+// with npm's and pnpm's inherited settings dropped and only what the step needs
+// set back (packageToolSettings: npm's cache for npm, nothing for pnpm).
+function packageStepEnv(tool, cwd) {
+  const launch = packageToolLaunch(project, tool, [root]);
+  const { env, expected } = launchEnvironment(launch, packageToolSettings(tool));
+  assertPlaybackLaunch(launch, cwd, env, expected, root);
+  return env;
 }
 // The native tool set can depend on the model id (a GPT-like id swaps edit/write
 // for apply_patch on v1), so a capture may ask for a different one.
@@ -208,7 +229,7 @@ if (
     diagnostics.complete("project-package");
   }
   if (effect.startsWith("package")) {
-    await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", root], { cwd: output, env: process.env });
+    await runCaptureProcess("pnpm-pack", "pnpm", ["pack", "--pack-destination", root], { cwd: output, env: packageStepEnv("pnpm", output) });
     const tarball = (await readdir(root)).find((name) => name.endsWith(".tgz"));
     const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
     if (effect === "package-registry") {
@@ -222,7 +243,7 @@ if (
         "npm-install",
         "npm",
         ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(root, tarball)],
-        { cwd: installed, env: process.env },
+        { cwd: installed, env: packageStepEnv("npm", installed) },
       );
       packagePath = join(installed, "node_modules", manifest.name);
     }
@@ -277,10 +298,9 @@ await writeFile(
     },
   }),
 );
-const env = {
-  ...process.env,
-  HOME: root,
-  USERPROFILE: root,
+// The drive's settings; its environment is a launch's (scripts/isolated-launch.mjs),
+// built from them below.
+const settings = {
   PWD: project,
   HKN_NODE_BINARY: process.execPath,
   HKN_CAPTURE_DIR: join(root, "captured"),
@@ -293,29 +313,20 @@ const env = {
   HKN_MCP_GUARD_TRACE: join(root, "guard.jsonl"),
   HKN_MCP_GUARD: effect === "mcp-block" ? "block" : "allow",
   ...(remote ? { HKN_REMOTE_ORIGIN: remote.url, HKN_REMOTE_HEADER: "remote-expanded" } : {}),
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
 };
 if (registry) {
   await writeFile(join(root, ".npmrc"), `registry=${registry.baseUrl}/\n`);
-  env.npm_config_registry = registry.baseUrl + "/";
-  env.NPM_CONFIG_REGISTRY = registry.baseUrl + "/";
-  env.npm_config_userconfig = join(root, ".npmrc");
-  env.npm_config_cache = join(root, "npm-cache");
+  settings.npm_config_registry = registry.baseUrl + "/";
+  settings.npm_config_userconfig = join(root, ".npmrc");
+  settings.npm_config_cache = join(root, "npm-cache");
 }
-// Every spelling on Windows, where a child reads `Openai_Api_Key` as OPENAI_API_KEY.
-deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/], { except: ["HKN_PLAYBACK_KEY"] });
-// The drive's own settings, after the strip that removes the host's: no model
-// catalog fetch and no update check (.capture/network-egress). Every harness
-// process below inherits this env: `run` here, `serve --stdio` in lifecycle.mjs
-// and nested.mjs, and the TUI in notification-drive.mjs.
-Object.assign(env, playbackQuiet.opencodeV2Env);
-// Applied after the strip, which removes every OPENCODE* name: a host layer that
-// switches one projected server off (or leaves it on at its own address).
+// The drive's own OpenCode settings, set after the launch removes the host's:
+// no model catalog fetch and no update check (.capture/network-egress).
+Object.assign(settings, playbackQuiet.opencodeV2Env);
+// A host layer that switches one projected server off (or leaves it on at its
+// own address).
 if (twoServers) {
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+  settings.OPENCODE_CONFIG_CONTENT = JSON.stringify({
     $schema: "https://opencode.ai/config.json",
     mcp: {
       greeter: {
@@ -326,6 +337,29 @@ if (twoServers) {
     },
   });
 }
+// The launch: HOME and the XDG folders in the root, where the checks below read
+// them, and application data, temp and git's global config in the project's
+// case folder beside it. Credentials, every harness's and host's settings
+// (OPENCODE*, in every spelling a Windows child reads), GIT_*, NODE_*, XDG_* and
+// proxies are removed before the settings go in. Every harness process below
+// inherits this env: `run` here, `serve --stdio` in lifecycle.mjs and
+// nested.mjs, and the TUI in notification-drive.mjs.
+const launch = playbackLaunch(project, "opencode", {
+  set: {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CONFIG_HOME: join(root, "config"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    XDG_STATE_HOME: join(root, "state"),
+  },
+  roots: [root],
+});
+const { env, expected: launchValues } = launchEnvironment(launch, settings);
+assertPlaybackLaunch(launch, project, env, launchValues);
+// What the launch cannot redirect (docs/testing.md), in this run's own output.
+const profileLimit = profileReadLimit("opencode-v2", project);
+if (profileLimit !== undefined) console.log(`[playback] ${profileLimit}`);
 // glob and grep run ripgrep, which the harness otherwise downloads into this
 // run's fresh cache every time; that bootstrap flaked on Windows (#264). Seed a
 // pinned, verified copy where it looks before downloading, and prove after the
@@ -359,11 +393,11 @@ if (process.platform === "win32" && !process.env.HKN_OPENCODE_BINARY) {
   // global root can hold a different build than an isolated install earlier
   // on PATH (#151); it is only the fallback when PATH has no opencode at all.
   const native = await diagnostics.run("native-lookup", () => resolveNativeExecutable("opencode", env, project));
-  if (native) executable = native;
-  else {
-    const npmRoot = await runCaptureProcess("npm-root", "npm", ["root", "--global"], { cwd: project, env });
-    executable = join(npmRoot.stdout.trim(), "@opencode/cli/bin/opencode.exe");
-  }
+  // No fallback to npm's global root: inside the launch, npm derives that root
+  // from the launch's own APPDATA, so it would name a folder the launch made,
+  // and asking it from outside would be a child with the account's settings.
+  if (!native) throw new Error("no opencode on PATH: set HKN_OPENCODE_BINARY to the native executable under test");
+  executable = native;
 }
 if (process.env.HOOKNOSTIC_PLAYBACK === "opencode-v2") {
   // Playback assertions are keyed to one build; a different binary must fail

@@ -29,6 +29,11 @@ import {
   startModelPlayback,
   writeJson,
 } from "./common.mjs";
+import { parseRunnerArgs } from "./args.mjs";
+
+// Read before anything starts Claude: the version probe below comes first.
+const MODE_NAMES = ["none", "manual", "default", "acceptEdits", "dontAsk", "auto", "bypass"];
+const { scratch, cases: modes } = parseRunnerArgs(process.argv.slice(2), MODE_NAMES);
 
 const binary = claudeBinary();
 const version = claudeVersion(binary);
@@ -42,15 +47,14 @@ const MODES = {
   auto: ["--permission-mode", "auto"],
   bypass: ["--dangerously-skip-permissions"],
 };
-const selected = process.argv.slice(2).filter((arg) => arg in MODES);
-const modes = selected.length > 0 ? selected : Object.keys(MODES);
+if (JSON.stringify(Object.keys(MODES)) !== JSON.stringify(MODE_NAMES)) throw new Error("MODE_NAMES must list MODES");
 
 async function run(name, modeArgs, permissionAnswer) {
   const nonce = randomBytes(4).toString("hex");
   const answer =
     typeof permissionAnswer === "function" ? permissionAnswer(nonce) : (permissionAnswer ?? null);
   const r = prepareRun(
-    scratchRoot(),
+    scratchRoot(scratch),
     `headless-${name}`,
     {
       PreToolUse: [{ label: "PreToolUse" }],
@@ -80,7 +84,7 @@ async function run(name, modeArgs, permissionAnswer) {
         "4",
         ...modeArgs,
       ],
-      { cwd: r.project, env: probeEnv(server.baseUrl, r.configDir), timeoutMs: 150_000 },
+      { cwd: r.project, env: probeEnv(server.baseUrl, r), timeoutMs: 150_000 },
     ).catch((error) => ({ code: "timeout", stdout: String(error.message), stderr: "" }));
   } finally {
     await server.close();

@@ -77,6 +77,21 @@ export async function harnessStandIns(dir: string): Promise<HarnessStandIns> {
 }
 
 /**
+ * Removes a test's scratch directories one at a time, last made first.
+ *
+ * They can nest: a test that points TEMP into its own scratch root makes every
+ * later `mkdtemp(tmpdir())` land inside it. Two recursive removals of one tree
+ * at once race on Windows: one finds a directory the other is deleting and
+ * fails with EPERM, though the tree goes either way.
+ */
+export async function removeScratchDirs(
+  dirs: readonly string[],
+  remove: (dir: string) => Promise<void> = (dir) => rm(dir, { recursive: true, force: true }),
+): Promise<void> {
+  for (const dir of [...dirs].reverse()) await remove(dir);
+}
+
+/**
  * For the rest of the current test (call it from the test or a `beforeEach`),
  * this process, and every child that inherits its environment, resolves a
  * harness binary to a stand-in or to nothing; the test then fails if any
