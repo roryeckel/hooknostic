@@ -120,15 +120,27 @@ function setToolInput(
 }
 
 /**
- * Clamp user-visible notification text to `limit` UTF-16 code units without
- * splitting a surrogate pair — a lone surrogate would render as a replacement
- * character in the middle of a message a person is meant to read.
+ * Clamp model- or user-visible text to `limit` UTF-16 code units without
+ * splitting a surrogate pair. Every budget that clips text goes through here.
+ *
+ * A lone surrogate is not merely a replacement character on screen: a JSON
+ * reply carrying one (`JSON.stringify` writes it as `\ud83d`) is rejected by a
+ * strict parser. Codex parses hook replies with serde_json, which refuses an
+ * unpaired surrogate escape, so the whole reply was dropped, and under native
+ * `onFailure: "block"` an ordinary clipped `addContext` denied the call
+ * (.capture/codex-reply-acceptance). The result can be shorter than `limit`,
+ * and empty when the first character alone does not fit.
+ *
+ * Text a hook wrote with half a pair already in it is not repaired here: Claude
+ * Code and Copilot accept it (.capture/reply-surrogates), so the Codex encoder
+ * repairs display text and its validator refuses such a rewrite.
  */
-function truncateNotification(message: string, limit: number): string {
-  if (message.length <= limit) return message;
-  const code = message.charCodeAt(limit - 1);
+function clipText(text: string, limit: number): string {
+  const units = Math.max(0, Math.floor(limit));
+  if (text.length <= units) return text;
+  const code = units > 0 ? text.charCodeAt(units - 1) : 0;
   const splitsPair = code >= 0xd800 && code <= 0xdbff; // high surrogate at the cut
-  return message.slice(0, splitsPair ? limit - 1 : limit);
+  return text.slice(0, splitsPair ? units - 1 : units);
 }
 
 /**
@@ -445,7 +457,19 @@ export async function dispatch(
           });
           break;
         }
-        const context = effect.context.length > contextBudget ? effect.context.slice(0, contextBudget) : effect.context;
+        const context = clipText(effect.context, contextBudget);
+        if (context.length === 0 && effect.context.length > 0) {
+          // The budget left cannot hold even the first character whole.
+          result.errors.push({
+            hookId: hook.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message:
+              `context addition dropped; the ${contextBudget} characters of context budget left ` +
+              `cannot hold its first character.`,
+          });
+          break;
+        }
         if (context.length < effect.context.length) {
           result.errors.push({
             hookId: hook.id,
@@ -485,7 +509,19 @@ export async function dispatch(
           });
           break;
         }
-        const message = truncateNotification(effect.message, remaining);
+        const message = clipText(effect.message, remaining);
+        if (message.length === 0) {
+          // An empty notification is not a valid effect (message: min(1)).
+          result.errors.push({
+            hookId: hook.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message:
+              `notification dropped; the ${remaining} characters of notification budget left ` +
+              `cannot hold its first character.`,
+          });
+          break;
+        }
         if (message.length < effect.message.length) {
           result.errors.push({
             hookId: hook.id,

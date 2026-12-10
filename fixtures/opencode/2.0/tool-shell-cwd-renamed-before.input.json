@@ -1,0 +1,24 @@
+{
+  "hook": "execute.before",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.4.5\\alias\\hooknostic-v2-1DrNcW\\project",
+  "event": {
+    "tool": "shell",
+    "info": {
+      "name": "shell",
+      "options": {
+        "codemode": false
+      },
+      "description": "Execute a shell command and return its output. Commands run on Windows using powershell. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
+      "id": "shell"
+    },
+    "codemode": false,
+    "sessionID": "ses_da78b8177ffeZXUyUPh15ZqEto",
+    "agent": "build",
+    "messageID": "msg_2587483d0001gsAml4aD3GwW0B",
+    "id": "call_probe_3",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())\"",
+      "workdir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.4.5\\alias\\hooknostic-v2-1DrNcW\\project\\working directory"
+    }
+  }
+}

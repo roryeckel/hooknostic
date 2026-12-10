@@ -35,7 +35,13 @@ export const DEFAULT_COMPATIBILITY: Required<CompatibilityPolicy> = {
 };
 
 export interface RuntimePolicy {
-  /** Fail-open by default: a general SDK must not block on hook bugs. */
+  /**
+   * Fail-open by default: a general SDK must not block on hook bugs. `"block"`
+   * blocks the event when a handler throws or times out, wherever the target
+   * can block it. On Claude Code (2.1.295+) and Codex (0.173.0+) it also asks
+   * the harness to block when the hook process itself fails: it cannot start,
+   * crashes, passes its native deadline, or prints an invalid reply.
+   */
   onHookError?: "continue" | "block";
   /**
    * Default per-*handler* timeout, overridable per hook with
