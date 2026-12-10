@@ -799,11 +799,21 @@ function renameOver(from, to) {
   }
 }
 
-/** Write `path` whole: a temporary file renamed over it. */
-function writeWhole(path, text) {
+/**
+ * Write `path` whole: a temporary file beside it, renamed over it. A write or
+ * rename that fails removes the temporary file and leaves `path` as it was.
+ * `writeFile` writes the temporary file (`writeFileSync` unless a test gives
+ * another).
+ */
+export function writeWhole(path, text, { writeFile = writeFileSync } = {}) {
   const temp = tempName(path);
-  writeFileSync(temp, text);
-  renameOver(temp, path);
+  try {
+    writeFile(temp, text);
+    renameOver(temp, path);
+  } catch (error) {
+    quietly(() => rmSync(temp, { force: true }));
+    throw error;
+  }
 }
 
 /**

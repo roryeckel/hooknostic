@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { outDir, redact, REPO } from "./common.mjs";
+import { updateRecord } from "./record.mjs";
 
 const { decodeClaude } = await import("../../packages/adapter-claude/src/decode.ts");
 const { claudeHarness } = await import("../../packages/adapter-claude/src/harness.ts");
@@ -58,14 +59,13 @@ const cutMarker = (path, nonce) => {
 };
 
 const PROBES = ["tool-output", "precompact", "precompact-pty", "session-end"];
-const versions = new Set(PROBES.flatMap((probe) => dirs(join(root, probe))));
-for (const version of [...versions].sort()) {
-  // Merged into the committed record: a later run of some cases replaces
-  // those entries and keeps every other one, rather than the file holding
-  // only what this checkout's ./captured happens to have.
-  const path = join(HERE, `observations-${version}.json`);
-  const record = existsSync(path) ? json(path) : { harness: "claude", version, platform: process.platform, probes: {} };
-  if (record.platform !== process.platform) throw new Error(`${path} was recorded on ${record.platform}, not ${process.platform}`);
+
+/**
+ * This checkout's output for `version` merged into `record`, the committed
+ * one: a later run of some cases replaces those entries and keeps every other
+ * one, rather than the file holding only what ./captured happens to have.
+ */
+function merge(record, version) {
 
   const toolOutput = join(root, "tool-output", version);
   for (const name of dirs(toolOutput)) {
@@ -94,8 +94,18 @@ for (const version of [...versions].sort()) {
       (record.probes[probe] ??= {})[name] = observation;
     }
   }
+  return record;
+}
 
-  writeFileSync(path, redact(JSON.stringify(record, null, 2)) + "\n", "utf8");
+const versions = new Set(PROBES.flatMap((probe) => dirs(join(root, probe))));
+for (const version of [...versions].sort()) {
+  const path = join(HERE, `observations-${version}.json`);
+  // Read, merged and replaced whole under the file's lock (record.mjs).
+  updateRecord(path, (committed) => {
+    const record = committed ?? { harness: "claude", version, platform: process.platform, probes: {} };
+    if (record.platform !== process.platform) throw new Error(`${path} was recorded on ${record.platform}, not ${process.platform}`);
+    return redact(JSON.stringify(merge(record, version), null, 2)) + "\n";
+  });
   console.log(path);
 }
 

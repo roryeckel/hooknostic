@@ -79,7 +79,12 @@ session variables (`cleanEnv`). Before that, discovery, `git init` and the CLI
 build inherited it whole, and `--version` too. Claude Code itself already ran
 in `probeEnv` in all four runners.
 `promote.mjs` merges into the committed `observations-<version>.json`,
-replacing only the entries it has fresh output for.
+replacing only the entries it has fresh output for. It reads, merges and
+writes each file under that file's lock (`record.mjs`, with the build lock of
+`scripts/dist-output.mjs`, in the git-ignored `captured-locks/`), so two
+promotions of one version run one after the other. It replaces the file
+whole, through a temporary file renamed over it (`writeWhole`), so an
+interrupted promotion leaves the previous file as it was.
 
 `pty.mjs` holds the interactive plumbing `session-end.mjs` uses (the walk
 `precompact-pty.mjs` carries inline).
