@@ -69,8 +69,10 @@ For one harness at a time, CI:
    the project; pointing the entry somewhere the package is not loads nothing
    while OpenCode still exits `0`, which is what the mutant check flips.
 
-For OpenCode, the driver also redirects every XDG home (config, data, state
-and cache) into the scratch project and preinstalls the harness-matched
+For OpenCode, the driver also redirects every XDG home: config into the scratch
+project, and data, state and cache into a folder beside it
+(`<project>.opencode-home`), outside the work tree that OpenCode snapshots into
+its data home. It preinstalls the harness-matched
 `@opencode-ai/plugin` dependency in both `.opencode/` and the redirected config
 directory. This is constructed playback bootstrap, not hook-payload evidence,
 and it never writes the user's global OpenCode installation, config or session

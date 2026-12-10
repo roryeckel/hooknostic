@@ -787,12 +787,26 @@ export function openCodePlaybackConfigHome(projectDir: string): string {
 }
 
 /**
- * Every XDG root an OpenCode drive runs under, all inside its throwaway
- * project. OpenCode reads them on every platform, Windows included, and falls
- * back to the user's own (`~/.local/share/opencode` and so on). The data root
- * holds the session store: a drive that set only the config home wrote each
- * playback session into the store of the user who ran the lane, and so into
- * the session lists of every OpenCode client they use.
+ * The folder beside a drive's project that holds OpenCode's data, state and
+ * cache homes (openCodePlaybackHomes): `<project>.opencode-home`. Beside the
+ * project, not in it: OpenCode snapshots the project's work tree into a git
+ * repository in its data home, and with that home inside the project one drift
+ * drive's snapshot held 943 paths, 936 of them OpenCode's own state, the
+ * snapshot repository included (1.18.18). A caller whose project is its own
+ * temporary folder removes this one with it.
+ */
+export function openCodePlaybackHomeRoot(projectDir: string): string {
+  return join(dirname(projectDir), `${basename(projectDir)}.opencode-home`);
+}
+
+/**
+ * Every XDG root an OpenCode drive runs under: the config home inside its
+ * throwaway project, the others beside it (openCodePlaybackHomeRoot). OpenCode
+ * reads them on every platform, Windows included, and falls back to the user's
+ * own (`~/.local/share/opencode` and so on). The data root holds the session
+ * store: a drive that set only the config home wrote each playback session into
+ * the store of the user who ran the lane, and so into the session lists of
+ * every OpenCode client they use.
  */
 export function openCodePlaybackHomes(projectDir: string): {
   XDG_CONFIG_HOME: string;
@@ -800,7 +814,7 @@ export function openCodePlaybackHomes(projectDir: string): {
   XDG_STATE_HOME: string;
   XDG_CACHE_HOME: string;
 } {
-  const home = join(projectDir, ".opencode-home");
+  const home = openCodePlaybackHomeRoot(projectDir);
   return {
     XDG_CONFIG_HOME: openCodePlaybackConfigHome(projectDir),
     XDG_DATA_HOME: join(home, "data"),

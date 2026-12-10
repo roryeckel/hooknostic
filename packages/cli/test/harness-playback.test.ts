@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } fr
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, normalize, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
@@ -42,6 +42,7 @@ import {
   hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
+  openCodePlaybackHomeRoot,
   openCodePlaybackHomes,
   openCodeShellDialectExpectation,
   playbackModelInfo,
@@ -464,17 +465,35 @@ describe("model playback cleanup", () => {
 });
 
 describe("OpenCode playback homes", () => {
-  it("put every XDG root OpenCode keeps state under inside the drive's project", () => {
+  const within = (dir: string, path: string): boolean => {
+    const inside = relative(dir, path);
+    return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+  };
+
+  it("give a drive every XDG root OpenCode keeps state under, none the user's", () => {
     // A drive that set only the config home left the data home at the user's
     // own, so every v1 playback session went into their OpenCode session store.
-    const project = join(tmpdir(), "hooknostic-opencode-homes");
+    const project = join(tmpdir(), "hooknostic-opencode-homes", "project");
     const homes = openCodePlaybackHomes(project);
     expect(Object.keys(homes).sort()).toEqual(["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]);
-    for (const [name, dir] of Object.entries(homes)) {
-      const inside = relative(project, dir);
-      expect({ name, inside: inside !== "" && !inside.startsWith("..") && !isAbsolute(inside) }).toEqual({
+    expect(within(project, homes.XDG_CONFIG_HOME)).toBe(true);
+  });
+
+  it("keep the data, state and cache homes beside the project, out of its work tree", () => {
+    // OpenCode snapshots the project's work tree into a git repository in its
+    // data home. With that home inside the project, one drift drive's snapshot
+    // held 943 paths, 936 of them OpenCode's own state, the snapshot
+    // repository included (1.18.18).
+    const project = join(tmpdir(), "hooknostic-opencode-homes", "project");
+    const homes = openCodePlaybackHomes(project);
+    const root = openCodePlaybackHomeRoot(project);
+    expect(within(project, root)).toBe(false);
+    expect(within(dirname(project), root)).toBe(true);
+    for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const) {
+      expect({ name, inProject: within(project, homes[name]), inRoot: within(root, homes[name]) }).toEqual({
         name,
-        inside: true,
+        inProject: false,
+        inRoot: true,
       });
     }
   });
@@ -942,7 +961,8 @@ async function runCodexPlaybackDrive(
 async function inOpenCodeDriveEnv<T>(dir: string, probe: () => Promise<T>): Promise<T> {
   tempDirs.push(dir);
   const before = { ...process.env };
-  const drive = { ...withoutOpenCodeHostConfig(process.env), ...openCodePlaybackHomes(dir) };
+  // A project folder in `dir`, so the homes beside it are in `dir` too.
+  const drive = { ...withoutOpenCodeHostConfig(process.env), ...openCodePlaybackHomes(join(dir, "project")) };
   for (const name of Object.keys(process.env)) if (!(name in drive)) delete process.env[name];
   Object.assign(process.env, drive);
   try {
@@ -970,6 +990,8 @@ async function runOpenCodePlayback(
   scenario: PlaybackScenario,
   options: DriveOptions = {},
 ): Promise<void> {
+  // OpenCode's homes are beside the project, which is the test's own folder.
+  tempDirs.push(openCodePlaybackHomeRoot(build.artifactDir));
   const server = await startModelPlayback("openai-chat", scenario, options.script);
   try {
     await runProcess("git", ["init"], {
@@ -1323,6 +1345,8 @@ async function runOpenCodeServePlayback(
   scenario: PlaybackScenario,
   options: DriveOptions = {},
 ): Promise<void> {
+  // OpenCode's homes are beside the project, which is the test's own folder.
+  tempDirs.push(openCodePlaybackHomeRoot(build.artifactDir));
   const server = await startModelPlayback("openai-chat", scenario, options.script);
   // The serve lane must be an independent instance. The parent environment of
   // an opencode-hosted session carries OPENCODE=1 / OPENCODE_PID (the host's

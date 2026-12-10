@@ -30,7 +30,7 @@ const versionResult = await runProcess(binary, ["--version"], {
     ...withoutOpenCodeHostConfig(withoutCredentials()),
     HOME: versionHome,
     USERPROFILE: versionHome,
-    ...openCodePlaybackHomes(versionHome),
+    ...openCodePlaybackHomes(join(versionHome, "project")),
   },
   timeoutMs: 30000,
 });

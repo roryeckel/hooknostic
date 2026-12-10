@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -206,7 +206,7 @@ process.exit(result.code ?? 1);
     for (const dir of Object.values(inherited)) expect(readdirSync(dir)).toEqual([]);
   });
 
-  it("give OpenCode none of the host's OpenCode variables, and homes in the scratch folder", () => {
+  it("give OpenCode none of the host's OpenCode variables, and homes of its own beside the scratch project", () => {
     // What an OpenCode host such as OpenChamber passes down. OPENCODE_CONFIG
     // names its own configuration, which OpenCode v1 rejects. On Windows a
     // child reads any spelling, so one goes in lower case there.
@@ -217,9 +217,11 @@ process.exit(result.code ?? 1);
       ...(process.platform === "win32" ? { opencode_config_content: "{}" } : {}),
     };
     const { scratch } = driveStandIn("opencode", host);
+    // Beside the project, in the run's folder: OpenCode snapshots the project's
+    // work tree into its data home.
     expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual({
       opencode: [],
-      data: join(scratch, ".opencode-home", "data"),
+      data: join(dirname(scratch), `${basename(scratch)}.opencode-home`, "data"),
     });
   });
 });

@@ -44,7 +44,7 @@ const versionResult = await runProcess(executable, ["--version"], {
     ...withoutOpenCodeHostConfig(withoutCredentials()),
     HOME: versionHome,
     USERPROFILE: versionHome,
-    ...openCodePlaybackHomes(versionHome),
+    ...openCodePlaybackHomes(join(versionHome, "project")),
     CODEX_HOME: versionHome,
   },
   timeoutMs: 120000,

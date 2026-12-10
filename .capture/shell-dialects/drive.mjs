@@ -64,7 +64,7 @@ const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINA
 const versionHome = harness.startsWith("opencode") ? mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-")) : undefined;
 const versionResult = await runProcess(versionCommand, ["--version"], {
   cwd: repo,
-  env: versionHome ? { ...withoutOpenCodeHostConfig(withoutCredentials()), ...openCodePlaybackHomes(versionHome) } : withoutCredentials(),
+  env: versionHome ? { ...withoutOpenCodeHostConfig(withoutCredentials()), ...openCodePlaybackHomes(join(versionHome, "project")) } : withoutCredentials(),
   timeoutMs: 30000,
 });
 if (versionHome) rmSync(versionHome, { recursive: true, force: true });

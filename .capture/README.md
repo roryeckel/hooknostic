@@ -38,7 +38,9 @@ the checkout, would name a different folder.
 A runner that starts OpenCode, a version probe included, also points its data,
 state and cache homes into the scratch folder, not just its config home
 (`openCodePlaybackHomes()` in `packages/cli/test/harness-playback.ts`), because
-OpenCode otherwise keeps each session in the store of the user running it. It
+OpenCode otherwise keeps each session in the store of the user running it. They
+go beside the project folder, not in it: OpenCode snapshots the project's work
+tree into its data home, and would take in its own state with it. It
 starts OpenCode without the host's `OPENCODE*` variables
 (`withoutOpenCodeHostConfig()`, or `^OPENCODE` in its own strip through
 `scripts/environment-names.mjs`, below), then sets only the ones it means to.
