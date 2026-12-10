@@ -172,13 +172,17 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   {
     id: "permission-request",
     title: "an interactive permission prompt is observable and deniable from a hook",
-    covers: ["permission.request.observe", "permission.request.block", "permission.request.context.add"],
+    // No adapter rates permission.request.context.add, and no drive asserted
+    // it: Claude's channel is captured as dropped (.capture/claude-hook-surface)
+    // and Copilot's likewise (.capture/copilot).
+    covers: ["permission.request.observe", "permission.request.block"],
     driver: "pty-approval",
     // Captured live on 1.18.25 (.capture/opencode-permission): OpenCode's
     // permission ask surfaces as the permission.asked bus event whether or
     // not a terminal is attached, and the deny is delivered via the client
     // reply API -- so the serve lane drives it headlessly (the dedicated
-    // permission.ask callback never fires; upstream anomalyco/opencode #9229).
+    // permission.ask callback never fires; upstream anomalyco/opencode #7006,
+    // closed for 1.x as "The 1.x permission.ask hook still doesn't fire").
     driverByHarness: { opencode: "opencode-serve" },
     // Codex permission prompts need their own interactive drive. The Claude
     // pty recipe cannot establish Codex behavior, so scheduled playback must

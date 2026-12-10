@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "21fa98e4-ac32-49f3-a6a7-0b2b5959000e",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\monitor-ws-observe-dv5nGV\\project"
+  },
+  "correlation": {
+    "turnId": "97ba000d-d00f-4a4c-9669-b929773a6ff9",
+    "toolCallId": "toolu_playback_2"
+  },
+  "event": "tool.before",
+  "tool": {
+    "kind": "other",
+    "nativeName": "Monitor",
+    "input": {
+      "description": "Playback socket watch",
+      "timeout_ms": 60000,
+      "ws": {
+        "url": "ws://127.0.0.1:65310"
+      }
+    }
+  }
+}

@@ -19,6 +19,8 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { buildPlaybackArtifact, PLAYBACK_HANDLER_ERROR, PLAYBACK_HANDLER_ERROR_LINE, runProcess, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -56,7 +58,7 @@ for (const mode of modes) {
     HKN_PLAYBACK_KEY: "loopback",
     HOOKNOSTIC_PLAYBACK_EFFECTS: "handler-error",
   };
-  for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
+  deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/]);
   const version = (await runProcess(binary, ["--version"], { cwd: root, env })).stdout.trim().replace(/^opencode v/, "");
   const adapter = resolveTargetAdapter(opencodeAdapter(), { id: "opencode", version, delivery: "project", output: "." })
     .adapter;

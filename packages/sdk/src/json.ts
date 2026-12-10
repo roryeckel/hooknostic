@@ -10,99 +10,238 @@
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
-function isPlainObject(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value) as unknown;
+/**
+ * The one value a walk throws, and only after recording where it stopped.
+ * A catch compares what was thrown to it by identity and asks nothing else:
+ * a Proxy, or a revoked one, can throw from any question asked of it,
+ * `instanceof` included.
+ */
+const STOP = new Error("not a canonical JSON value");
+
+/** Ends the walk at `path`: records it, then throws `STOP`. */
+type Stop = (path: string) => never;
+
+function isPlainPrototype(prototype: unknown): prototype is object | null {
   return prototype === Object.prototype || prototype === null;
 }
 
-/** JSON.stringify invokes toJSON before it visits an object's data fields. */
-function hasToJson(value: object): boolean {
-  let prototype: object | null = value;
-  while (prototype !== null) {
-    if (Object.getOwnPropertyDescriptor(prototype, "toJSON") !== undefined) return true;
-    prototype = Object.getPrototypeOf(prototype);
+/**
+ * Whether an object on the chain from `prototype` up has an own `toJSON`,
+ * which JSON.stringify would invoke instead of visiting the data fields.
+ * `prototype` is one `inspect` already validated (`Array.prototype`,
+ * `Object.prototype` or null), so this walks the chain the copy will have.
+ * Each link is observed once: its `toJSON` descriptor, then its prototype.
+ * `origin` seeds the visited set, so the object being inspected is never
+ * observed again, and a chain that comes back on itself is refused.
+ */
+function inheritsToJson(prototype: object | null, origin: object): boolean {
+  const seen = new Set<object>([origin]);
+  for (let link = prototype; link !== null; link = Object.getPrototypeOf(link) as object | null) {
+    if (seen.has(link)) return true;
+    seen.add(link);
+    if (Object.getOwnPropertyDescriptor(link, "toJSON") !== undefined) return true;
   }
   return false;
 }
 
-function dataProperty(value: object, key: PropertyKey): { value: unknown } | undefined {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
-  return descriptor !== undefined && "value" in descriptor ? { value: descriptor.value } : undefined;
+/** A data descriptor's value, or undefined for an accessor or a missing property. */
+function dataValue(descriptor: PropertyDescriptor | undefined): { value: unknown } | undefined {
+  return descriptor !== undefined && "value" in descriptor ? { value: descriptor.value as unknown } : undefined;
 }
 
-/** JSON ignores symbols, non-enumerable object fields, and non-index array fields. */
-function hasIgnoredOwnProperties(value: object): boolean {
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1) return true; // sparse or extra fields
-    return keys.some((key) => {
-      if (key === "length") return false;
-      if (typeof key !== "string") return true;
-      const index = Number(key);
-      return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key;
-    });
-  }
-  return Reflect.ownKeys(value).some((key) => {
-    if (typeof key !== "string") return true;
-    return Object.getOwnPropertyDescriptor(value, key)?.enumerable !== true;
-  });
+/** One object's children, read by the rules below: [key, value] in JSON order. */
+interface Inspected {
+  array: boolean;
+  prototype: object | null;
+  children: [string, unknown][];
 }
 
 /**
- * Locate the first value that is not a canonical JSON value (null, boolean,
- * finite number, string, array, plain object — acyclic). Returns a path such
- * as `$`, `$.tool.args[2]` or `undefined` when the whole value is JSON.
+ * Read one object by the JSON-value rules.
+ *
+ * Observations, each made at most once per object, and nothing else:
+ * 1. `Reflect.ownKeys(current)`: its own keys.
+ * 2. `Object.getPrototypeOf(current)`: its prototype.
+ * 3. `Array.isArray(current)`: not a trap (a Proxy answers from its target).
+ * 4. For an array, the descriptor of `length` and of each index below it,
+ *    which rule (b) makes exactly the other keys; for an object, the
+ *    descriptor of each key from 1. Each key is looked up once.
+ * 5. Above `current`, the chain of the prototype from 2, once validated:
+ *    each link's `toJSON` descriptor and prototype, once (`inheritsToJson`,
+ *    which never observes `current` again).
+ * Everything below is derived from those observations, and the copy is
+ * built only from them: its prototype is the validated prototype from 2,
+ * whose chain 5 checked, and its values come from the data descriptors of 4.
+ *
+ * The rules:
+ * (a) the prototype is exactly the one the copy gets: `Array.prototype` for
+ *     an array, `Object.prototype` or null for an object, so no subclass,
+ *     null-prototype or foreign-prototype array, and no class instance;
+ * (b) an array has exactly its indices and `length` as own keys: no hole
+ *     (which would read an inherited element) and no extra property, which
+ *     JSON drops;
+ * (c) an object has only enumerable string keys, which JSON drops otherwise,
+ *     and no own `toJSON`, refused by its key without a lookup;
+ * (d) nothing on the validated prototype's chain has a `toJSON`;
+ * (e) every element and property is a data property: an accessor is refused
+ *     without being called, and no getter or `get` trap ever runs.
  */
-export function findNonJsonPath(value: unknown): string | undefined {
+function inspect(current: object, path: string, stop: Stop): Inspected {
+  const keys = Reflect.ownKeys(current);
+  const prototype = Object.getPrototypeOf(current) as object | null;
+  const array = Array.isArray(current);
+  if (array ? prototype !== Array.prototype : !isPlainPrototype(prototype)) return stop(path);
+  if (inheritsToJson(prototype, current)) return stop(path);
+  if (array) {
+    // "length" is one of the keys, so this is its one look.
+    const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
+    if (typeof length !== "number" || keys.length !== length + 1) return stop(path); // sparse or extra fields
+    for (const key of keys) {
+      if (key === "length") continue;
+      if (typeof key !== "string") return stop(path);
+      const index = Number(key);
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key) return stop(path);
+    }
+    const children: [string, unknown][] = [];
+    for (let index = 0; index < length; index += 1) {
+      const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
+      if (item === undefined) return stop(`${path}[${index}]`);
+      children.push([String(index), item.value]);
+    }
+    return { array: true, prototype, children };
+  }
+  const descriptors: [string, PropertyDescriptor][] = [];
+  for (const key of keys) {
+    if (typeof key !== "string" || key === "toJSON") return stop(path);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor?.enumerable !== true) return stop(path);
+    descriptors.push([key, descriptor]);
+  }
+  const children: [string, unknown][] = [];
+  for (const [key, descriptor] of descriptors) {
+    const property = dataValue(descriptor);
+    if (property === undefined) return stop(`${path}.${key}`);
+    children.push([key, property.value]);
+  }
+  return { array: false, prototype, children };
+}
+
+/**
+ * Walk a value by the canonical JSON rules and, with `copy`, build a copy of
+ * exactly what was walked. The check and the copy are one walk, so a copy
+ * never holds a value the check did not see. The copy is built from what
+ * `inspect` observed and nothing else: an array's copy is a plain array,
+ * whose prototype is the `Array.prototype` that `inspect` required, and an
+ * object's copy is created from the prototype `inspect` validated, so the
+ * copy's prototype chain is the one whose `toJSON` was checked. Throws only
+ * `STOP`, after recording in `state` the path where the walk stopped.
+ */
+function walk(value: unknown, copy: { freeze: boolean } | undefined, state: { stoppedAt?: string }): unknown {
+  const stop: Stop = (path) => {
+    state.stoppedAt = path;
+    throw STOP;
+  };
   const ancestors = new Set<object>();
-  const visit = (current: unknown, path: string): string | undefined => {
+  const visit = (current: unknown, path: string): unknown => {
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        return Number.isFinite(current) ? current : stop(path);
+      case "object":
+        break;
+      default:
+        return stop(path); // undefined, function, symbol, bigint
+    }
+    if (current === null) return null;
+    if (ancestors.has(current)) return stop(path); // cycle
     try {
-      switch (typeof current) {
-        case "string":
-        case "boolean":
-          return undefined;
-        case "number":
-          return Number.isFinite(current) ? undefined : path;
-        case "object":
-          break;
-        default:
-          return path; // undefined, function, symbol, bigint
-      }
-      if (current === null) return undefined;
-      if (ancestors.has(current)) return path; // cycle
-      if (hasToJson(current)) return path;
-      if (hasIgnoredOwnProperties(current)) return path;
-      if (Array.isArray(current)) {
-        ancestors.add(current);
-        for (let index = 0; index < current.length; index += 1) {
-          const item = dataProperty(current, String(index));
-          if (item === undefined) return `${path}[${index}]`;
-          const found = visit(item.value, `${path}[${index}]`);
-          if (found !== undefined) return found;
-        }
-        ancestors.delete(current);
-        return undefined;
-      }
-      if (!isPlainObject(current)) return path;
+      const inspected = inspect(current, path, stop);
       ancestors.add(current);
-      for (const key of Object.keys(current)) {
-        const property = dataProperty(current, key);
-        if (property === undefined) return `${path}.${key}`;
-        const found = visit(property.value, `${path}.${key}`);
-        if (found !== undefined) return found;
+      const childPath = (key: string) => (inspected.array ? `${path}[${key}]` : `${path}.${key}`);
+      let result: unknown;
+      if (copy === undefined) {
+        for (const [key, child] of inspected.children) visit(child, childPath(key));
+      } else if (inspected.array) {
+        result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+      } else {
+        const record = Object.create(inspected.prototype) as Record<string, unknown>;
+        for (const [key, child] of inspected.children) {
+          // Defined, not assigned: an own "__proto__" key stays a data property.
+          Object.defineProperty(record, key, {
+            value: visit(child, childPath(key)),
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+        result = record;
       }
       ancestors.delete(current);
-      return undefined;
-    } catch {
-      // Proxies/accessors can throw during inspection. They cannot be proven
-      // JSON-safe, so reject them like any other non-JSON payload.
-      return path;
+      return copy?.freeze === true ? Object.freeze(result) : result;
+    } catch (error) {
+      // A walk that already stopped deeper keeps that path. Anything else
+      // thrown here, such as a Proxy trap throwing, cannot be proven JSON-safe
+      // either, so it stops the walk at this object. Only identity is tested:
+      // asking a thrown value anything could throw again.
+      if (error === STOP) throw STOP;
+      return stop(path);
     }
   };
   return visit(value, "$");
 }
 
+/**
+ * Locate the first value that is not a canonical JSON value (null, boolean,
+ * finite number, string, array, plain object — acyclic, data properties only).
+ * Returns a path such as `$`, `$.tool.args[2]` or `undefined` when the whole
+ * value is JSON. Observes each object's keys, prototype and own descriptors
+ * once: no getter runs. Never throws, whatever a Proxy trap does.
+ */
+export function findNonJsonPath(value: unknown): string | undefined {
+  const state: { stoppedAt?: string } = {};
+  try {
+    walk(value, undefined, state);
+    return undefined;
+  } catch {
+    // Only STOP leaves a walk; the thrown value is not inspected regardless.
+    return state.stoppedAt ?? "$";
+  }
+}
+
 /** True when `value` survives JSON serialization unchanged. */
 export function isJsonValue(value: unknown): value is JsonValue {
   return findNonJsonPath(value) === undefined;
+}
+
+/**
+ * A deep copy of a canonical JSON value, checked and copied in one walk by
+ * the rules `findNonJsonPath` applies, so the copy holds exactly the values
+ * the check saw, and `findNonJsonPath` accepts the copy. Each object's keys,
+ * prototype and own descriptors are observed once, and values come from the
+ * descriptors: no getter and no Proxy `get` trap runs, so a Proxy cannot pass
+ * the check with one answer and hand the copy another.
+ *
+ * Every value is kept as it is, which a JSON round trip would not do: -0
+ * stays -0, an object keeps its prototype (`Object.prototype` or null), and an
+ * own `__proto__` key stays a data property. An array must have
+ * `Array.prototype`, which its copy has too, so the copy's prototype chain is
+ * always the one validated. With `freeze`, the copy is immutable all the way
+ * down.
+ *
+ * Throws a TypeError naming the first path that is not a canonical JSON
+ * value, whatever a Proxy trap threw on the way.
+ */
+export function copyJsonValue(value: unknown, options: { freeze: boolean }): unknown {
+  const state: { stoppedAt?: string } = {};
+  try {
+    return walk(value, options, state);
+  } catch {
+    // Only STOP leaves a walk; the thrown value is not inspected regardless.
+    throw new TypeError(
+      `not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and ` +
+        `plain objects with enumerable data properties are allowed`,
+    );
+  }
 }

@@ -193,6 +193,11 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
   "agent.stop.prevent": { level: "exact" },
 
   "turn.stop.observe": { level: "exact" },
+  // The probe counts Stop dispatches: a JSON block gave two, the second
+  // with stop_hook_active, and the exit-2 control one. The stop-prevent
+  // drive cannot show it here: it accepts the two requests its script makes.
+  // The legacy profile cites that record (ADR-0043); a citation names a
+  // record of its own profile, so this shared cell carries none.
   "turn.stop.prevent": { level: "exact" },
 
   // The legacy profile's evidence, from 0.148.0; the model-request profile
@@ -257,6 +262,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           what: "wire JSON Schemas embedded in the binary (*.command.input/output)",
         },
         {
+          id: "codex-output-stop-0.148.0",
           version: "0.148.0",
           date: "2026-08-29",
           method: "live-probe",
@@ -266,6 +272,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "interactive TUI renders it (.capture/codex-stop-notice, the 2026-12-09 record).",
         },
         {
+          id: "codex-session-start-0.148.0",
           version: "0.148.0",
           date: "2026-10-30",
           method: "live-probe",
@@ -277,6 +284,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "The TUI dispatches SessionStart with the first submitted prompt, not when it opens.",
         },
         {
+          id: "codex-session-start-0.166.0",
           version: "0.166.0",
           date: "2026-10-30",
           method: "live-probe",
@@ -501,7 +509,15 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
       notes: CODEX_NOTES,
     },
     fields: CODEX_FIELDS,
-    matrix: CODEX_MATRIX,
+    matrix: {
+      ...CODEX_MATRIX,
+      // The shared cells, citing this profile's records (ADR-0043).
+      "session.start.notify": {
+        ...CODEX_MATRIX["session.start.notify"]!,
+        evidence: [{ record: "codex-session-start-0.148.0" }, { record: "codex-session-start-0.166.0" }],
+      },
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "codex-output-stop-0.148.0" }] },
+    },
   },
   {
     range: CODEX_MODEL_REQUEST_RANGE,
