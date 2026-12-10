@@ -136,6 +136,11 @@ worktree made by `git worktree add`. Codex reads project hooks from the root che
 even for a session in a linked worktree, so project wiring synchronized into a
 worktree is reported as HN107 (ADR-0015).
 
+**SessionEnd budget** — the time Claude Code gives its SessionEnd hooks together: by
+default 1.5 seconds, which a settings-file hook's timeout raises and a plugin's does not.
+A Claude package target whose `session.end` hooks declare more handler budget between
+them is reported as HN111, a warning (ADR-0039, amended 2026-12-10).
+
 **Skill** — an Agent Plugins portable component (`skills/<name>/SKILL.md`): reusable
 instructions a harness can invoke. Not something Hooknostic generates or modifies.
 

@@ -805,6 +805,33 @@ its shims beside the project's for the hooks, the mix #258 fixed elsewhere;
 capture's bundle table shows. With pnpm's `symlink: false` no build resolves
 the SDK at all, and pnpm 11's runtime, which is Yarn's, reads as another
 install's, so HN110 is silent there as under `yarn dlx`.
+**HN111** a hook budget exceeds the time the harness grants the target's
+delivery, whatever native timeout the artifact declares. Today one case:
+a Claude Code target with `delivery: "package"` whose `session.end` hooks
+have more than 1,500 ms of handler budget between them. Each hook counts its
+`timeoutMs`, or `runtime.timeoutMs` when it declares none. The hooks reference
+gives a plugin's SessionEnd hooks 1.5 s in all by default, and the plugin's own
+`timeout` does not raise it. In `.capture/claude-hook-outputs` (section 3) a
+package-delivered hook doing 3 s of work was cancelled under a generated
+`timeout` of 20 s; one doing none or 1 s finished. The generator decides it
+from the SessionEnd entry it emits and hands it back through the compile
+options' `warn`, never by reading `hooks.json` back. The budgets are summed
+because the target's SessionEnd hooks run in turn in one dispatch under one
+shared budget, so the warning is raised once per target, naming every hook and
+the emitted timeout. It compares handler budgets, not the emitted timeout:
+that always adds `runtime.processAllowanceMs`, which is plugin-wide, so lowering
+it to silence the warning would shrink every other event's start-up margin.
+The remediation names three ways out: lower `timeoutMs` to 1,500 ms or less in
+all, which silences it; deliver the project way, whose settings-file
+`timeout` raises the budget (to at most 60 s per the reference); or have users
+set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`. Silence is no guarantee: the
+capture measured 1 s of work finishing and 3 s being cut, nothing in between.
+It is always a warning: the build passes the generator a callback that stamps
+the severity, so no `components.*` or `compatibility` setting turns it into an
+error. The build report (`hooknostic-build.json`) records it with the other
+diagnostics; the target's generated artifacts are byte-identical to a build
+without it, and the build's exit status is unchanged. Project delivery,
+other harnesses and other events never raise it.
 **HN504** a build under a Yarn Plug'n'Play manifest needs a module from Yarn's
 install that this process cannot read, because Hooknostic is running without
 Yarn's PnP runtime: under plain `node`, `npx`, a global install or `pnpm dlx`.

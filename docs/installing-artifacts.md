@@ -189,6 +189,13 @@ plugin.** It is *not* defined for hooks declared in `.claude/settings.json`, so
 copying the generated `hooks.json` into settings produces a hook that cannot
 find its runtime. Pick one of the paths below instead.
 
+**A plugin's `SessionEnd` hooks get Claude Code's default budget**, 1.5 seconds
+for all of them, whatever `timeout` the generated `hooks.json` declares; a
+settings-file hook's timeout raises it, and so does
+`CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`. A package build whose `session.end`
+hooks have more budget than that between them warns HN111
+([writing hooks safely](writing-hooks-safely.md#budget-for-what-the-hook-waits-on)).
+
 ### Try it for one session
 
 ```bash

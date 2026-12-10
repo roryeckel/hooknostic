@@ -3,9 +3,16 @@ import { describe, expect, it } from "vitest";
 import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
 import { block, definePlugin, hook, HOOK_EVENT_NAMES, replaceInput } from "@hooknostic/sdk";
 
-import { CLAUDE_NATIVE_EVENT, CLAUDE_ON_FAILURE_BLOCK_EVENTS, generateClaudeArtifacts } from "./generate.js";
+import {
+  CLAUDE_NATIVE_EVENT,
+  CLAUDE_ON_FAILURE_BLOCK_EVENTS,
+  CLAUDE_PLUGIN_SESSION_END_BUDGET_MS,
+  claudeSessionEndBudgetBuilds,
+  generateClaudeArtifacts,
+} from "./generate.js";
 import { claudeHarness } from "./harness.js";
 import { claudeAdapter } from "./index.js";
+import { claudeCapabilityProfiles } from "./profile.js";
 import { projectIntegration } from "./project.js";
 
 const TARGET = {
@@ -527,6 +534,48 @@ describe("claudeAdapter capability data", () => {
     expect(cell?.level).toBe("exact");
     expect(cell?.rationale).toContain("a plugin's does not (package delivery)");
     expect(cell?.rationale).toContain("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS");
+  });
+
+  it("hands HN111 back from the SessionEnd entry it emits, for package delivery only", () => {
+    const withSessionEnd = (timeoutMs: number) => {
+      const ir = exampleIR();
+      ir.hooks.push({ index: ir.hooks.length, event: "session.end", id: "teardown", timeoutMs, capabilities: {} });
+      return ir;
+    };
+    const warnings = (timeoutMs: number, delivery: "package" | "project") => {
+      const seen: unknown[] = [];
+      const artifacts = generateClaudeArtifacts(withSessionEnd(timeoutMs), { ...TARGET, delivery }, BUNDLE, {
+        ...OPTIONS,
+        warn: (warning) => seen.push(warning),
+      });
+      const timeout = JSON.parse(artifacts.find((a) => a.path === "hooks/hooks.json")!.contents as string).hooks
+        .SessionEnd[0].hooks[0].timeout;
+      return { seen, timeout };
+    };
+    const over = warnings(CLAUDE_PLUGIN_SESSION_END_BUDGET_MS + 1, "package");
+    expect(over.seen).toEqual([
+      expect.objectContaining({
+        code: "HN111",
+        event: "session.end",
+        hookId: "teardown",
+        message: expect.stringContaining(`own timeout of ${over.timeout} s does not raise`),
+      }),
+    ]);
+    expect(warnings(CLAUDE_PLUGIN_SESSION_END_BUDGET_MS, "package").seen).toEqual([]);
+    expect(warnings(CLAUDE_PLUGIN_SESSION_END_BUDGET_MS + 1, "project").seen).toEqual([]);
+    // Warning changes nothing it emits.
+    expect(over.timeout).toBe(warnings(CLAUDE_PLUGIN_SESSION_END_BUDGET_MS + 1, "project").timeout);
+  });
+
+  it("cites the builds of the profile's SessionEnd budget records", () => {
+    const records = claudeCapabilityProfiles
+      .flatMap((profile) => profile.source.validatedOn)
+      .filter((record) => record.id?.startsWith("claude-session-end-budget-"));
+    expect(records.length).toBeGreaterThan(0);
+    for (const record of records) expect(record.artifact).toBe(".capture/claude-hook-outputs");
+    expect(claudeSessionEndBudgetBuilds()).toEqual(
+      [...new Set(records.map((record) => record.version))].sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
+    );
   });
 
   it("reports HN203 outside validated ranges", () => {

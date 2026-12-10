@@ -1481,7 +1481,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           }
           if (adapter.shimExecution === "command" && bundleHasMainModuleGuard(bundle.code)) mainGuardTargets.push(id);
           phase = "generation";
-          hookArtifacts.push(...(await adapter.compile(ir, spec, bundle, { runtime: runtimePolicy })));
+          const compileWarnings: Diagnostic[] = [];
+          hookArtifacts.push(
+            ...(await adapter.compile(ir, spec, bundle, {
+              runtime: runtimePolicy,
+              // Always a warning, whatever the configuration (HN111).
+              warn: (warning) => compileWarnings.push({ ...warning, severity: "warn", target: id }),
+            })),
+          );
+          // Only for a compile that emitted something: one that threw is HN301.
+          diagnostics.push(...compileWarnings);
         }
 
         let artifacts = hookArtifacts;
