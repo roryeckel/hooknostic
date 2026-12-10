@@ -54,6 +54,7 @@ import {
   assertScratchEnv,
   buildPlaybackArtifact,
   canonicalLocation,
+  claudePtyBase,
   codexFailedHooks,
   codexHookTimeouts,
   codexPlaybackEnv,
@@ -2790,8 +2791,8 @@ if (process.argv.includes("--version")) process.stdout.write(versions[process.ar
 });
 
 /*
- * A pty drive inherits withoutClaudeSession(withoutCredentials()), from
- * scripts/environment-names.mjs: no credentials, and none of an
+ * A pty drive inherits claudePtyBase(): withoutClaudeSession(withoutCredentials()),
+ * from scripts/environment-names.mjs, in every spelling on every platform: no credentials, and none of an
  * enclosing Claude session's variables, so the drive starts a fresh top-level
  * session as CI does. Run from inside Claude, the child otherwise inherits the
  * parent's markers: the harness sets CLAUDECODE, CLAUDE_CODE_CHILD_SESSION,
@@ -2844,6 +2845,28 @@ describe("Claude PTY environment", () => {
       ),
     ).toEqual({ PATH: "/bin", CLAUDE_Code_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
   });
+
+  // What the PTY drives start from, under each platform's name rules on any
+  // host: an enclosing session's markers go in every spelling on POSIX too.
+  it.for(["linux", "darwin", "win32"] as const)(
+    "starts a PTY drive without any spelling of an enclosing session's names, under %s name rules",
+    (platform) => {
+      expect(
+        claudePtyBase(
+          {
+            PATH: "/bin",
+            CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe",
+            ClaudeCode: "1",
+            Claude_Code_Entrypoint: "claude-desktop",
+            Ai_Agent: "agent",
+            TraceParent: "00-outer",
+            traceparent: "00-outer",
+          },
+          { platform },
+        ),
+      ).toEqual({ PATH: "/bin", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
+    },
+  );
 });
 
 // Constructed playback-only state. See .capture/harness-playback/README.md.
@@ -6258,7 +6281,7 @@ scenarioDrive(
         env: {
           ...claudePlaybackEnv({
             baseUrl: server.baseUrl,
-            base: withoutClaudeSession(withoutCredentials()),
+            base: claudePtyBase(),
             configDir,
             tracePath: build.tracePath,
           }),
@@ -6680,7 +6703,7 @@ scenarioDrive(
         env: {
           ...claudePlaybackEnv({
             baseUrl: server.baseUrl,
-            base: withoutClaudeSession(withoutCredentials()),
+            base: claudePtyBase(),
             configDir,
             tracePath: build.tracePath,
           }),

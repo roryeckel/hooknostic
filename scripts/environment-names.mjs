@@ -189,16 +189,19 @@ const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
  * processes it starts, so a harness started from inside one does not run as
  * its child: CLAUDECODE, AI_AGENT, TRACEPARENT, and every CLAUDE_* name but
  * the Git Bash locator, which stays on every platform (in any spelling on
- * Windows).
+ * Windows). `caseInsensitive` removes every spelling on POSIX too, as the
+ * playback lane's Claude PTY drives and the Copilot surface probe ask; by
+ * default POSIX names are exact, as the standalone capture runners have them.
  *
  * @param {Record<string, string | undefined>} env
- * @param {{ platform?: string }} [options]
+ * @param {{ platform?: string, caseInsensitive?: boolean }} [options]
  * @returns {Record<string, string | undefined>}
  */
-export function withoutClaudeSession(env, { platform = process.platform } = {}) {
+export function withoutClaudeSession(env, { platform = process.platform, caseInsensitive } = {}) {
   return withoutNames(env, ["CLAUDECODE", "AI_AGENT", "TRACEPARENT", /^CLAUDE_/], {
     except: [GIT_BASH_LOCATOR],
     platform,
+    caseInsensitive,
   });
 }
 
@@ -207,17 +210,19 @@ export function withoutClaudeSession(env, { platform = process.platform } = {}) 
  * every one `others` matches, and returns `env`: the wider filter some runners
  * apply for an enclosing Claude Code session. On Windows it keeps the Git Bash
  * locator, in any spelling. Elsewhere it deletes exactly what `/^CLAUDE/` and
- * `others` match, the locator included.
+ * `others` match, the locator included, or every spelling of each with
+ * `caseInsensitive`.
  *
  * @template {Record<string, string | undefined>} Env
  * @param {Env} env
  * @param {Iterable<string | RegExp>} [others]
- * @param {{ platform?: string }} [options]
+ * @param {{ platform?: string, caseInsensitive?: boolean }} [options]
  * @returns {Env}
  */
-export function deleteClaudeNames(env, others = [], { platform = process.platform } = {}) {
+export function deleteClaudeNames(env, others = [], { platform = process.platform, caseInsensitive } = {}) {
   return deleteNames(env, [/^CLAUDE/, ...others], {
     except: platform === "win32" ? [GIT_BASH_LOCATOR] : [],
     platform,
+    caseInsensitive,
   });
 }

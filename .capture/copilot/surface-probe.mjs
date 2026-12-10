@@ -53,9 +53,9 @@ const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
 
-// An enclosing Claude Code session's variables, in every spelling a child
-// reads (.capture/README.md); the Git Bash locator stays on Windows.
-deleteClaudeNames(process.env, ["AI_AGENT"]);
+// An enclosing Claude Code session's variables, in every spelling on every
+// platform (.capture/README.md); the Git Bash locator stays on Windows.
+deleteClaudeNames(process.env, ["AI_AGENT"], { caseInsensitive: true });
 
 /**
  * `--scratch <dir>` taken out of `argv`, resolved against this process's

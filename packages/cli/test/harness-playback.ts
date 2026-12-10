@@ -34,7 +34,7 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { deleteNames, withoutNames } from "../../../scripts/environment-names.mjs";
+import { deleteNames, withoutClaudeSession, withoutNames } from "../../../scripts/environment-names.mjs";
 
 // The product defaults, spread rather than copied: a lane that restated them
 // would drift the moment DEFAULT_RUNTIME changed, which is the divergence
@@ -821,6 +821,24 @@ export function withoutCredentials(
   });
   // Credentials last, with no exception, so a kept prefix never shelters one.
   return withoutNames(settings, INHERITED_CREDENTIALS, { platform, caseInsensitive }) as NodeJS.ProcessEnv;
+}
+
+/**
+ * What a Claude PTY drive starts from: `base` (default this process's)
+ * without credentials or inherited harness settings (withoutCredentials), and
+ * without an enclosing Claude session's CLAUDECODE, AI_AGENT, TRACEPARENT and
+ * CLAUDE_* names (withoutClaudeSession), which keeps only the Git Bash
+ * locator. Every spelling of each, on every platform (EVERY_SPELLING).
+ * `platform` is whose name rules apply otherwise.
+ */
+export function claudePtyBase(
+  base: NodeJS.ProcessEnv = process.env,
+  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+): NodeJS.ProcessEnv {
+  return withoutClaudeSession(withoutCredentials(base, { platform }), {
+    platform,
+    ...EVERY_SPELLING,
+  }) as NodeJS.ProcessEnv;
 }
 
 /**

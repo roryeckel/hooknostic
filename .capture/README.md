@@ -99,7 +99,9 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   removes every name that starts CLAUDE, plus `others`. Both keep Claude Code's
   Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
   because it is the host's shell configuration, not session state. Elsewhere,
-  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
+  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has. With
+  `caseInsensitive: true` both remove every spelling on POSIX as well, as the
+  playback lane's Claude PTY drives and the Copilot surface probe ask.
 - The drift driver's `withoutCredentials()` and `driveEnvironment()` use them
   with `caseInsensitive: true`, as the playback lane's strip
   (`packages/cli/test/harness-playback.ts`) does: every spelling of a stripped
