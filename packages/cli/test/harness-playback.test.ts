@@ -2130,6 +2130,7 @@ describe("harness process environment", () => {
       Gh_Token: "inherited-token",
       Opencode_Config_Content: "{}",
       harness_llm_proxy_key: "inherited-proxy-key",
+      Claude_Code_Git_Bash_Path: "C:\\bash.exe",
       CODEX_HOME: "codex-home",
       HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
     });
