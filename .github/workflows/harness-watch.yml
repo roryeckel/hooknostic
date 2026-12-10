@@ -1037,11 +1037,10 @@ jobs:
               CODE=$?
             fi
           fi
-          set -e
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
-          cat "drift-report-${{ matrix.harness }}.log"
-          # Copy capture + report next to the workspace for artifact upload.
+          # Copy capture + report next to the workspace for artifact upload,
+          # still under set +e and before the outputs, so the copy can only add
+          # to the verdict: an install or drive failure keeps its own code and
+          # phase whatever the copy does.
           # The driver runs each session in <scratch>/project, its homes beside it.
           if [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then
             cp -r "$SCRATCH_HOST/project/.opencode/plugins/captured" "./captured-${{ matrix.harness }}"
@@ -1049,18 +1048,29 @@ jobs:
             cp -r "$SCRATCH_HOST/project/captured" "./captured-${{ matrix.harness }}"
           elif [ "${{ matrix.harness }}" = "opencode-v2" ]; then
             # OpenCode v2's records are in the run's own case root, which the
-            # container made 0700 as its user: copied out by that user, to the
-            # mounted /drift, and required to be a non-empty events file.
+            # container made 0700 as its user. The driver names the run it
+            # reported in <scratch>/opencode-v2-run.txt; exactly that run's
+            # records are copied out, by that user, to the mounted /drift.
             docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec '
-              for dir in /drift/opencode-v2/opencode-v2-run-*/captured; do
-                if [ -d "$dir" ]; then cp -r "$dir" /drift/v2-captured; fi
-              done'
-            if [ ! -s "$SCRATCH_ROOT/v2-captured/events.jsonl" ]; then
-              echo "no non-empty OpenCode v2 records (captured/events.jsonl) in $SCRATCH_HOST" >&2
-              exit 1
+              name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"
+              case "$name" in
+                */* | *..* | "") exit 0 ;;
+                opencode-v2-run-*) ;;
+                *) exit 0 ;;
+              esac
+              if [ -d "/drift/opencode-v2/$name/captured" ]; then cp -r "/drift/opencode-v2/$name/captured" /drift/v2-captured; fi'
+            if [ -s "$SCRATCH_ROOT/v2-captured/events.jsonl" ] && cp -r "$SCRATCH_ROOT/v2-captured" "./captured-${{ matrix.harness }}"; then
+              :
+            elif [ "$CODE" = 0 ] && [ -z "${FAILED_PHASE:-}" ]; then
+              # The drive exited 0, but there is nothing to compare: never clean.
+              echo "::error::The OpenCode v2 drive exited 0, but the run it reported left no non-empty captured/events.jsonl"
+              FAILED_PHASE=records
             fi
-            cp -r "$SCRATCH_ROOT/v2-captured" "./captured-${{ matrix.harness }}"
           fi
+          set -e
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
+          cat "drift-report-${{ matrix.harness }}.log"
 
       - name: Write the verdict artifact
         if: always() && steps.gate.outputs.run == 'true'
@@ -1071,10 +1081,14 @@ jobs:
           # 6 (no capture or a failed harness process) is also non-clean.
           # The playback transport's phase 1 runs before any drive: a failed
           # install or bootstrap is install-failure, a failed prepare is
-          # prepare-failure (the labels verify uses), whatever the code.
+          # prepare-failure (the labels verify uses), whatever the code. A
+          # drive that exited 0 without the records to compare (OpenCode v2:
+          # its reported run's captured/events.jsonl missing or empty) is
+          # records-missing, never clean.
           CODE="${{ steps.drive.outputs.code }}"
           if [ "${{ steps.drive.outputs.failed_phase }}" = "install" ]; then VERDICT=install-failure
           elif [ "${{ steps.drive.outputs.failed_phase }}" = "prepare" ]; then VERDICT=prepare-failure
+          elif [ "${{ steps.drive.outputs.failed_phase }}" = "records" ]; then VERDICT=records-missing
           elif [ "$CODE" = "0" ]; then VERDICT=clean
           elif [ "$CODE" = "4" ]; then VERDICT=drift
           elif [ "$CODE" = "5" ]; then VERDICT=inconclusive

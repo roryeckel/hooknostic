@@ -134,6 +134,8 @@ describe("harness-watch merge evidence", () => {
         undefined,
         { ...drift, verdict: "drift" },
         { ...drift, verdict: "inconclusive" },
+        // The drive exited 0 but left no records to compare (OpenCode v2).
+        { ...drift, verdict: "records-missing", exitCode: "0" },
         { ...drift, latest: "8.0.0" },
         { ...drift, exitCode: "6" },
       ]) {

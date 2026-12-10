@@ -9,6 +9,7 @@ import {
   flattenCaptured,
   isEntrypoint,
   listCaptured,
+  OPENCODE_V2_RUN_FILE,
   openCodeV2Drive,
   openCodeV2Run,
   resetCaptureDir,
@@ -118,6 +119,8 @@ describe("the drift driver's OpenCode v2 lane", () => {
       }
       expect(second.root).not.toBe(first.root);
       expect(readdirSync(second.root)).toEqual([]);
+      // The scratch folder names the run reported last, by its name there.
+      expect(readFileSync(join(scratch, OPENCODE_V2_RUN_FILE), "utf8")).toBe(`${basename(second.root)}\n`);
       // The earlier root is left as it was.
       expect(readFileSync(join(first.root, "phases.jsonl"), "utf8")).toBe("an earlier run's\n");
     } finally {

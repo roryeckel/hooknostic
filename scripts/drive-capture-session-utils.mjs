@@ -2,7 +2,7 @@
 // these separate lets their filesystem and entrypoint behavior be tested
 // without loading the driver's TypeScript playback dependencies.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const SYNTHETIC_CAPTURE_FILES = {
   // The OpenCode tee records its own module initialization as a diagnostic.
@@ -53,18 +53,24 @@ export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
   };
 }
 
+/** The file under the lane's scratch folder that names the run it reported last. */
+export const OPENCODE_V2_RUN_FILE = "opencode-v2-run.txt";
+
 /**
  * A run of the lane `drive` (openCodeV2Drive) describes: a fresh, uniquely
  * named case root under its scratch folder (`opencode-v2-run-*`, created
  * here, empty), and the drive's environment naming it in HKN_CAPTURE_ROOT.
- * An earlier run's root is never reused or touched; old roots are the
- * developer's to remove.
+ * Its name, relative to the scratch folder, is written to
+ * OPENCODE_V2_RUN_FILE there, so a workflow copies exactly this run's records
+ * without reading a log. An earlier run's root is never reused or touched;
+ * old roots are the developer's to remove.
  *
  * @param {{ scratch: string, env: Record<string, string | undefined> }} drive
  */
 export function openCodeV2Run(drive) {
   mkdirSync(drive.scratch, { recursive: true });
   const root = mkdtempSync(join(drive.scratch, "opencode-v2-run-"));
+  writeFileSync(join(drive.scratch, OPENCODE_V2_RUN_FILE), `${basename(root)}\n`);
   return { root, env: { ...drive.env, HKN_CAPTURE_ROOT: root } };
 }
 

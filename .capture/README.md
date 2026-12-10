@@ -21,7 +21,7 @@ A runner's `--scratch` option names the folder its harness process runs in.
   scratch folder. Without the option, the driver makes a new temporary
   folder. For OpenCode v2 the driver makes a fresh case root for each run,
   `<scratch>/opencode-v2-run-*`, and hands it to `opencode-v2/drive.mjs` as
-  its `HKN_CAPTURE_ROOT` (a case root is single-use). That session runs in
+  its `HKN_CAPTURE_ROOT` (a case root is single-use), and names it in `<scratch>/opencode-v2-run.txt`. That session runs in
   `<scratch>/opencode-v2-run-*/project`, and its records go to
   `<scratch>/opencode-v2-run-*/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the

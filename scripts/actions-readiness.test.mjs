@@ -384,14 +384,20 @@ it("records which part of drift's phase 1 failed, as verify's labels do, and run
 });
 
 // OpenCode v2's records, in the run's own case root, which the container
-// creates 0700 as its own user: the step copies them out as that user, inside
-// a container, to the mounted output, and requires a non-empty events file.
-// docker is a stub; the copy container's own script is what it stands for.
-function runV2Copy(records) {
-  const writes =
-    records === undefined
-      ? ""
-      : `mkdir -p "$SCRATCH_ROOT/v2-captured" && printf '%s' ${JSON.stringify(records)} > "$SCRATCH_ROOT/v2-captured/events.jsonl";`;
+// creates 0700 as its own user. The driver names the run it reported in
+// <scratch>/opencode-v2-run.txt; the step copies exactly that run's records
+// out as the container's user, and a drive that exited 0 without non-empty
+// records is recorded as failed_phase=records, never as clean. docker is a
+// stub, but the copy container's own script runs, with /drift mapped to the
+// step's scratch root.
+function runV2Drift({ none = 0, runs = {}, reported }) {
+  const made = [
+    ...Object.entries(runs).map(
+      ([name, records]) =>
+        `mkdir -p "drift/opencode-v2/${name}/captured" && printf '%s' '${records}' > "drift/opencode-v2/${name}/captured/events.jsonl";`,
+    ),
+    ...(reported === undefined ? [] : [`printf '%s\\n' '${reported}' > drift/opencode-v2/opencode-v2-run.txt;`]),
+  ].join(" ");
   const result = runWatchStep(
     "Run the drift capture-compare",
     {
@@ -405,33 +411,60 @@ function runV2Copy(records) {
     GITHUB_WORKSPACE="$PWD"
     docker() {
       case "$*" in
-        *"opencode-v2-run-"*) echo "docker: copy" >> calls.txt; ${writes} return 0 ;;
+        *"opencode-v2-run.txt"*) echo "docker: copy" >> calls.txt; script="\${@: -1}"; sh -ec "\${script//\\/drift/$PWD/drift}"; return $? ;;
         *"--network bridge"*) echo "docker: bridge" >> calls.txt; return 0 ;;
-        *"--network none"*) echo "docker: none" >> calls.txt; return 0 ;;
+        *"--network none"*) echo "docker: none" >> calls.txt; mkdir -p drift/opencode-v2; ${made} return ${none} ;;
       esac
     }
-    trap 'code=$?; cat calls.txt; { ls captured-opencode-v2 2>/dev/null || true; } | sed "s/^/copied: /"; exit $code' EXIT`,
-    "harness-watch",
-    records ? 0 : 1,
+    trap 'code=$?; cat calls.txt "$GITHUB_OUTPUT"; if [ -d captured-opencode-v2 ]; then (cd captured-opencode-v2 && find . -type f | sort | while read -r f; do echo "copied: $f $(cat "$f")"; done); fi; exit $code' EXIT`,
   );
-  return {
-    lines: result.stdout.split(/\r?\n/).filter((line) => /^(docker: |copied: )/.test(line)),
-    stderr: result.stderr,
-  };
+  return result.stdout.split(/\r?\n/).filter((line) => /^(docker: |code=|failed_phase=|copied: )/.test(line));
 }
 
-it("copies OpenCode v2's records out as the container's user, and fails the step on none or an empty file", () => {
-  expect(runV2Copy('{"hook":"event"}\n').lines).toEqual([
+it("records OpenCode v2's drift as clean only with the reported run's non-empty records", () => {
+  // Drive 0, records present: clean, and exactly those records.
+  expect(runV2Drift({ runs: { "opencode-v2-run-a": '{"hook":"a"}' }, reported: "opencode-v2-run-a" })).toEqual([
     "docker: bridge",
     "docker: none",
     "docker: copy",
-    "copied: events.jsonl",
+    "code=0",
+    "failed_phase=",
+    'copied: ./events.jsonl {"hook":"a"}',
   ]);
-  for (const records of ["", undefined]) {
-    const { lines, stderr } = runV2Copy(records);
-    expect(lines).toEqual(["docker: bridge", "docker: none", "docker: copy"]);
-    expect(stderr).toMatch(/no non-empty OpenCode v2 records/);
+  // Drive 0, records empty or missing: not clean, the records phase.
+  for (const setup of [
+    { runs: { "opencode-v2-run-a": "" }, reported: "opencode-v2-run-a" },
+    { runs: { "opencode-v2-run-a": '{"hook":"a"}' } },
+    {},
+    { runs: { "opencode-v2-run-a": '{"hook":"a"}' }, reported: "../opencode-v2-run-a" },
+  ]) {
+    expect(runV2Drift(setup), JSON.stringify(setup)).toEqual([
+      "docker: bridge",
+      "docker: none",
+      "docker: copy",
+      "code=0",
+      "failed_phase=records",
+    ]);
   }
+});
+
+it("keeps a failed OpenCode v2 drive's own code and phase, whatever the copy finds", () => {
+  for (const runs of [{}, { "opencode-v2-run-a": '{"hook":"a"}' }]) {
+    const lines = runV2Drift({ none: 6, runs, reported: "opencode-v2-run-a" });
+    expect(
+      lines.filter((line) => /^(code|failed_phase)=/.test(line)),
+      JSON.stringify(runs),
+    ).toEqual(["code=6", "failed_phase="]);
+  }
+});
+
+it("copies the OpenCode v2 run the driver reported, and no other", () => {
+  const lines = runV2Drift({
+    runs: { "opencode-v2-run-a": '{"hook":"earlier"}', "opencode-v2-run-b": '{"hook":"reported"}' },
+    reported: "opencode-v2-run-b",
+  });
+  expect(lines.filter((line) => line.startsWith("copied: "))).toEqual(['copied: ./events.jsonl {"hook":"reported"}']);
+  expect(lines).toContain("failed_phase=");
 });
 
 it.each([
@@ -443,6 +476,8 @@ it.each([
   ["", "4", "drift"],
   ["", "5", "inconclusive"],
   ["", "6", "drive-failure"],
+  // The drive exited 0 but its records were missing or empty: never clean.
+  ["records", "0", "records-missing"],
 ])("writes drift's verdict (failed phase %j, code %s) as %s", (phase, code, verdict) => {
   const result = runWatchStep("Write the verdict artifact", {
     "steps.drive.outputs.code": code,

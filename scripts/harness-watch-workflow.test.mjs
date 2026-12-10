@@ -542,17 +542,24 @@ describe("harness-watch workflow structure", () => {
   // OpenCode v2's drive writes its records in a fresh case root under the
   // drift container's --scratch, which the container makes 0700 as its own
   // user (mkdtemp). The host runner's uid may differ, so the copy runs in a
-  // container as that user, to the mounted /drift, and a missing or empty
-  // records file fails the step instead of being skipped.
-  it("copies OpenCode v2's drift records out as the container's user, and requires them non-empty", () => {
+  // container as that user, to the mounted /drift, of the one run the driver
+  // reported; a drive that exited 0 without non-empty records is recorded as
+  // failed_phase=records, a records-missing verdict, never clean.
+  it("copies the reported OpenCode v2 run's records as the container's user, and never records their absence as clean", () => {
     const drift = jobSource("drift");
     expect(drift).toContain("COMMON=(--rm --init --user node");
     expect(drift).toContain('elif [ "${{ matrix.harness }}" = "opencode-v2" ]; then');
     expect(drift).toContain('docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec \'');
-    expect(drift).toContain("for dir in /drift/opencode-v2/opencode-v2-run-*/captured; do");
-    expect(drift).toContain('if [ ! -s "$SCRATCH_ROOT/v2-captured/events.jsonl" ]; then');
-    expect(drift).toContain('cp -r "$SCRATCH_ROOT/v2-captured" "./captured-${{ matrix.harness }}"');
-    // No host-side read of the container's 0700 run folder.
+    expect(drift).toContain('name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"');
+    expect(drift).toContain('cp -r "/drift/opencode-v2/$name/captured" /drift/v2-captured');
+    expect(drift).toContain("FAILED_PHASE=records");
+    expect(drift).toContain(
+      'elif [ "${{ steps.drive.outputs.failed_phase }}" = "records" ]; then VERDICT=records-missing',
+    );
+    // The outputs come after the copy, so it can set the phase.
+    expect(drift.indexOf("FAILED_PHASE=records")).toBeLessThan(drift.indexOf('echo "code=$CODE" >> "$GITHUB_OUTPUT"'));
+    // No host-side read of the container's 0700 run folder, and no loop over runs.
     expect(drift).not.toContain('"$SCRATCH_HOST"/opencode-v2-run-');
+    expect(drift).not.toContain("opencode-v2-run-*/captured");
   });
 });

@@ -329,6 +329,12 @@ job's steps:
    --scratch ...`; its exit code is captured, never propagated: 0 clean,
    **4 drift**, **5 inconclusive**, and 6 (drive failure) are all reportable
    outcomes, and so are phase 1's `install-failure` and `prepare-failure`.
+   So is `records-missing`: the drive exited 0, but there is nothing to
+   compare. For OpenCode v2 the driver names the run it reported in
+   `<scratch>/opencode-v2-run.txt`, the step copies exactly that run's
+   `captured/` out as the container's user, and a missing or empty
+   `events.jsonl` sets `failed_phase=records`. An install or drive failure
+   keeps its own code and phase, whatever the copy finds.
    Every consumer compares
    the verdict only with `clean`. Under `always()` the job uploads `drift-verdict-<harness>.json`,
    the complete driver report, and the raw captures.
