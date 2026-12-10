@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
-import { assertIsolatedEnvironment, cleanEnv, isolatedHome, REDIRECT_NAMES, withValues } from "./environment.mjs";
+import { assertIsolatedEnvironment, cleanEnv, GIT_CHILD_ENV, GIT_FAMILY, isolatedHome, REDIRECT_NAMES, withValues } from "./environment.mjs";
 import { claudeBinary, claudeVersion, prepareRun } from "./run.mjs";
 
 /**
@@ -30,10 +30,12 @@ import { claudeBinary, claudeVersion, prepareRun } from "./run.mjs";
 export function createLauncher(scratch, { base = process.env, platform = process.platform, execFile = execFileSync, runProcess, spawnPty } = {}) {
   const home = isolatedHome(mkdtempSync(join(scratch, "home-")), { platform });
   for (const name of ["HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "CLAUDE_CONFIG_DIR"]) mkdirSync(home[name], { recursive: true });
-  // Inherited redirections (Git's global config, the XDG folders) would lead
-  // lookups back to the real home: removed, so each derives from the new one.
-  const inherited = withoutNames(cleanEnv(base, { platform }), REDIRECT_NAMES, { platform });
-  const env = withValues(inherited, { ...home, DISABLE_AUTOUPDATER: "1" }, { platform });
+  // Inherited redirections would lead lookups back outside: every Git
+  // override (GIT_DIR, GIT_CONFIG_SYSTEM, ...) and the XDG folders are
+  // removed, so each derives from the new home; of Git's variables only
+  // GIT_CHILD_ENV is set.
+  const inherited = withoutNames(cleanEnv(base, { platform }), [GIT_FAMILY, ...REDIRECT_NAMES], { platform });
+  const env = withValues(inherited, { ...home, ...GIT_CHILD_ENV, DISABLE_AUTOUPDATER: "1" }, { platform });
 
   /** `childEnv` if a child may start with it; throws otherwise. */
   const check = (childEnv) => {

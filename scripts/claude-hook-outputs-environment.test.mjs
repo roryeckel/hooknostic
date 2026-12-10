@@ -2,7 +2,7 @@
 // (.capture/README.md, "Removing variables from a harness's environment"): on
 // Windows a child reads a name in any case, so every spelling has to go.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -219,6 +219,70 @@ describe("claude-hook-outputs launcher", () => {
     for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
+  it("removes every inherited Git variable, in any spelling on Windows, and sets only GIT_CONFIG_NOSYSTEM", () => {
+    // Review finding: GIT_DIR and GIT_CONFIG_SYSTEM survived the filter.
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    made.push(scratch);
+    const real = resolve(tmpdir(), "hkn-real-home");
+    const launch = createLauncher(scratch, {
+      base: {
+        PATH: "x",
+        GIT_DIR: join(real, "repo", ".git"),
+        GIT_WORK_TREE: join(real, "repo"),
+        GIT_CONFIG_SYSTEM: join(real, "gitconfig"),
+        GIT_INDEX_FILE: join(real, "index"),
+        GIT_ASKPASS: join(real, "askpass.exe"),
+        Git_Dir: join(real, "other", ".git"),
+      },
+      execFile: recorder().start,
+    });
+    const git = Object.keys(launch.env).filter((name) =>
+      (process.platform === "win32" ? /^git_/i : /^GIT_/).test(name),
+    );
+    expect(git).toEqual(["GIT_CONFIG_NOSYSTEM"]);
+    expect(launch.env.GIT_CONFIG_NOSYSTEM).toBe("1");
+    // One added for a child is refused, inside the scratch folder or not.
+    expect(() => launch.childEnv({ GIT_DIR: join(scratch, "x", ".git") })).toThrow(
+      "GIT_DIR may not be set for a child",
+    );
+    expect(() => launch.childEnv({ GIT_CONFIG_NOSYSTEM: "0" })).toThrow(
+      "GIT_CONFIG_NOSYSTEM may not be set for a child",
+    );
+    if (process.platform === "win32") {
+      expect(() => launch.childEnv({ git_index_file: join(scratch, "i") })).toThrow(
+        "git_index_file may not be set for a child",
+      );
+    }
+  });
+
+  it("runs git init in the scratch project, reading no config outside the scratch folder", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+    const outside = mkdtempSync(join(tmpdir(), "hkn-launch-outside-"));
+    made.push(scratch, outside);
+    writeFileSync(join(outside, "gitconfig"), "[user]\n\tname = hkn-outside-marker\n");
+    const launch = createLauncher(scratch, {
+      base: {
+        ...process.env,
+        GIT_DIR: join(outside, "repo.git"),
+        GIT_CONFIG_SYSTEM: join(outside, "gitconfig"),
+        GIT_CONFIG_GLOBAL: join(outside, "gitconfig"),
+      },
+    });
+    const run = launch.prepareRun(scratch, "case", {});
+    expect(existsSync(join(run.project, ".git"))).toBe(true);
+    expect(existsSync(join(outside, "repo.git"))).toBe(false);
+    const listed = execFileSync("git", ["config", "--list", "--show-origin"], {
+      cwd: run.project,
+      env: launch.env,
+      encoding: "utf8",
+    });
+    expect(listed).not.toContain("hkn-outside-marker");
+    for (const line of listed.split("\n").filter((entry) => entry.trim() !== "")) {
+      // Every origin is the new repository's own config.
+      expect(line, "a config origin outside the scratch project").toMatch(/^file:\.git\/config\t/);
+    }
+  });
+
   it("drops inherited variables that would point Git or XDG lookups back at the real home", () => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
     made.push(scratch);
@@ -250,7 +314,7 @@ describe("claude-hook-outputs launcher", () => {
       "XDG_CONFIG_HOME points outside the scratch folder",
     );
     expect(() => launch.childEnv({ GIT_CONFIG_GLOBAL: join(real, ".gitconfig") })).toThrow(
-      "GIT_CONFIG_GLOBAL points outside the scratch folder",
+      "GIT_CONFIG_GLOBAL may not be set for a child",
     );
   });
 

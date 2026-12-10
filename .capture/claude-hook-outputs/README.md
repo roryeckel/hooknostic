@@ -70,16 +70,27 @@ a path outside the scratch folder stops the launch, and nothing starts. A test
 holds each runner to starting children only through its launcher
 (`scripts/claude-hook-outputs-environment.test.mjs`).
 
-**Git.** `git init` runs under that scratch home, so Git's global config is
-looked up there (`<home>/.gitconfig`, `<home>/.config/git/config`), where none
-exists: the scratch home is what keeps it away from the real global config.
-The launcher also removes inherited variables that would send the lookup
-elsewhere (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG` and the XDG base folders,
-`REDIRECT_NAMES`), and refuses one a child is given outside the scratch
-folder. Git still reads the system-level config of its installation (on
-Windows, `etc/gitconfig` under the Git for Windows folder), including through
-`GIT_CONFIG_SYSTEM` if the runner was started with it. `--initial-branch=master`
-only fixes the branch name, whatever either config's `init.defaultBranch` says. The projects
+**Git.** `git init` reads no config outside the scratch folder:
+
+- Its global config is looked up in the scratch home (`<home>/.gitconfig`,
+  `<home>/.config/git/config`), where none exists. The launcher removes the
+  inherited XDG base folders (`REDIRECT_NAMES`) so that lookup cannot be sent
+  elsewhere.
+- The launcher removes every inherited Git variable (`GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_GLOBAL`,
+  `GIT_ASKPASS` and the rest of the `GIT_*` family, in any spelling on Windows)
+  and sets only `GIT_CONFIG_NOSYSTEM=1`, so the installation's system-level
+  config (on Windows, `etc/gitconfig` under the Git for Windows folder) is not
+  read either. Its check refuses any other Git variable a child would get.
+- A test runs a real `git init` this way, with an inherited `GIT_DIR` and
+  `GIT_CONFIG_SYSTEM` pointing outside, and finds the repository in the scratch
+  project and no config origin but its own `.git/config`.
+
+Claude Code inherits the same, so the Git it runs in a scratch project (its
+own status checks, or a Git command in Bash) reads no system config either:
+from 2026-12-10, for example, Git for Windows' system `core.autocrlf` no
+longer applies there. No case here depends on Git's behaviour.
+`--initial-branch=master` only fixes the branch name. The projects
 Claude Code saw keep that name: every run so far was on a host whose global
 and system `init.defaultBranch` were both `master`.
 

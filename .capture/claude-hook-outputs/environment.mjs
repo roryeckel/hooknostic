@@ -84,7 +84,19 @@ export function isolatedHome(root, { platform = process.platform } = {}) {
  * read or write under. Unset, each derives from HOME. A launcher removes the
  * inherited ones; one a child is given must be inside the scratch folder.
  */
-export const REDIRECT_NAMES = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+export const REDIRECT_NAMES = ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+
+/**
+ * Every Git override (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_CONFIG_*,
+ * GIT_ASKPASS and the rest) names a repository, config or program somewhere
+ * the runner did not choose. A launcher removes the whole inherited family
+ * (any spelling on Windows) and sets only GIT_CHILD_ENV, which keeps Git from
+ * reading the installation's system-level config: with the global config
+ * looked up in the scratch home, `git init` then reads no config outside the
+ * scratch folder.
+ */
+export const GIT_FAMILY = /^GIT_/;
+export const GIT_CHILD_ENV = { GIT_CONFIG_NOSYSTEM: "1" };
 
 /** The one value a child reads for `name`, in any spelling on Windows; throws on none or several. */
 function readOnce(env, name, fold) {
@@ -163,6 +175,13 @@ export function assertIsolatedEnvironment(env, scratch, { platform = process.pla
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
   for (const name of REDIRECT_NAMES) {
     if (Object.keys(env).some((key) => fold(key) === fold(name))) inside(readOnce(env, name, fold), name, scratch, fold);
+  }
+  const gitFamily = platform === "win32" ? new RegExp(GIT_FAMILY.source, "i") : GIT_FAMILY;
+  for (const key of Object.keys(env).filter((name) => gitFamily.test(name))) {
+    const allowed = Object.entries(GIT_CHILD_ENV).find(([name]) => fold(name) === fold(key));
+    if (allowed === undefined || env[key] !== allowed[1]) {
+      throw new Error(`${key} may not be set for a child: the launcher sets only ${Object.keys(GIT_CHILD_ENV).join(", ")} of Git's variables`);
+    }
   }
   if (platform === "win32") {
     const fold = (text) => text.toLowerCase();
