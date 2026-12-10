@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
@@ -15,6 +19,19 @@ const TARGET = {
   output: "./dist/claude",
 };
 const BUNDLE = { code: "// bundled runtime placeholder\n" };
+
+/**
+ * The build the paid auto-mode probes ran, from their committed observations
+ * (.capture/claude-auto-mode-rewrite/observations-<build>.json, whose
+ * `version` the promotion wrote), so the build is not repeated here.
+ */
+function autoModeProbeBuild(): string {
+  const dir = fileURLToPath(new URL("../../../.capture/claude-auto-mode-rewrite/", import.meta.url));
+  const files = readdirSync(dir).filter((name) => /^observations-.+\.json$/.test(name));
+  expect(files, "one observations file").toHaveLength(1);
+  const { version } = JSON.parse(readFileSync(join(dir, files[0]!), "utf8")) as { version: string };
+  return version;
+}
 const OPTIONS = {
   runtime: {
     onHookError: "continue" as const,
@@ -481,7 +498,7 @@ describe("claudeAdapter capability data", () => {
       const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
       const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
       expect(reported?.rationale).toContain("including documented-exempt tools");
-      expect(reported?.rationale).toContain("Observed on 2.1.337 in two paid interactive sessions");
+      expect(reported?.rationale).toContain(`Observed on ${autoModeProbeBuild()} in two paid interactive sessions`);
       expect(reported?.rationale).toContain(
         "in the first, with CLAUDE_CODE_DISABLE_FEATURE_FLAGS set, a command hook's rewrite of a Bash call was refused",
       );
@@ -539,7 +556,7 @@ describe("claudeAdapter capability data", () => {
       .profilesUsed.flatMap((profile) => profile.source.validatedOn)
       .filter((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
     expect(live.map((record) => record.method)).toEqual(["live-probe", "live-probe"]);
-    expect(live[1]?.version).toBe("2.1.337");
+    expect(live[1]?.version).toBe(autoModeProbeBuild());
     expect(live[1]?.what).toContain("with CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset");
     expect(live[1]?.what).toContain("The project-settings command hook's bare updatedInput on Bash ran");
     expect(live[1]?.what).toContain("Its rewrite of an MCP tool call was refused");
