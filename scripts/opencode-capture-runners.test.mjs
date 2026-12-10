@@ -25,7 +25,12 @@
 // test, which runners that start it without a shell need. The two MCP probes
 // also start Claude Code and Codex (no model request: `mcp list`, plugin
 // installs, and a Codex turn the loopback answers 503); they run only when
-// both are on PATH.
+// HKN_CAPTURE_MCP_PROBES=1 and both are on PATH, never because a developer
+// happens to have them installed. Even in homes of their own, Codex and
+// OpenCode 1.18.18 on Windows read folders they resolve from the OS profile
+// (~/.agents, ~/.opencode), which no environment variable redirects, and
+// OpenCode installs the probe's projected plugin's dependencies from the
+// network.
 // TEMP points into a folder each case removes, so the roots the runners keep
 // for inspection go with it.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -220,7 +225,7 @@ describe.skipIf(family !== "v1")("OpenCode v1 capture runners, run as an OpenCod
     runnerTimeout,
   );
 
-  it.skipIf(!onPath("claude") || !onPath("codex")).each([
+  it.skipIf(process.env["HKN_CAPTURE_MCP_PROBES"] !== "1" || !onPath("claude") || !onPath("codex")).each([
     ["mcp-child-path", [".capture/mcp-child-path/probe.mjs", "--out", out], "mcp-child-path"],
     [
       "agent-plugin-mcp-placeholders",
