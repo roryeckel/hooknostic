@@ -230,7 +230,8 @@ describe("the drift driver's OpenCode v2 lane", () => {
     const drive = openCodeV2Drive(repo, caller, {}, root);
     const recorded = await runV2Drive(drive, fakeDrive([{ hook: "this-run" }]));
     expect(recorded.events).toEqual([{ hook: "this-run" }]);
-    expect(dirname(recorded.root)).toBe(realpathSync.native(caller));
+    // By real location: on macOS the temp folder is reached through /var -> /private/var.
+    expect(realpathSync.native(dirname(recorded.root))).toBe(realpathSync.native(caller));
   });
 
   it("reads nothing from a printed root outside the caller's, or from a drive that failed", async () => {

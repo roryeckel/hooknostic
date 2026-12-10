@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -173,7 +174,10 @@ it("resolves a relative HKN_CAPTURE_DIR where the runner starts, not in --scratc
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     // Pi ran in the --scratch folder, and its tee wrote where the runner was asked to.
-    expect(readFileSync(join(root, "records", "cwd.txt"), "utf8")).toBe(join(root, "scratch"));
+    // By real location: Pi reports its cwd resolved, and on macOS the temp folder is a symlink's target.
+    expect(realpathSync.native(readFileSync(join(root, "records", "cwd.txt"), "utf8"))).toBe(
+      realpathSync.native(join(root, "scratch")),
+    );
     expect(existsSync(join(root, "scratch", "records"))).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -202,7 +206,7 @@ it("passes a quoted, multiword capture prompt to Pi as one argument", () => {
       "Create a file named hello.txt with the content 'hi from pi', then list the current directory using bash.",
     );
     // Resolved and run from the empty directory, never from the checkout.
-    expect(readFileSync(join(captured, "cwd.txt"), "utf8")).toBe(lookupCwd);
+    expect(realpathSync.native(readFileSync(join(captured, "cwd.txt"), "utf8"))).toBe(realpathSync.native(lookupCwd));
     const failed = spawnSync(process.execPath, capture, {
       cwd: scratch,
       encoding: "utf8",

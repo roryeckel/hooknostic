@@ -33,6 +33,7 @@ import { codexHarness } from "../packages/adapter-codex/src/harness.ts";
 import { opencodeV2Harness } from "../packages/adapter-opencode/src/v2/harness.ts";
 import { piHarness } from "../packages/adapter-pi/src/harness.ts";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { realLocation } from "./drive-capture-session-utils.mjs";
 import { REQUIRED_VALUES, runnerEnvironment } from "./isolated-launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -165,10 +166,14 @@ function expectIsolated({ dir, work, starts, output }) {
       expect(upper, `${name} reached ${start.args}`).not.toContain(name);
     expect(start.homes.HOME).toBeDefined();
     expect(start.homes.HOME).not.toBe(homedir());
-    expect(relative(work, start.homes.HOME).startsWith(".."), start.homes.HOME).toBe(false);
+    // By real location: the runner reports paths it may have resolved; on macOS /var is a symlink.
+    expect(relative(realLocation(work), realLocation(start.homes.HOME)).startsWith(".."), start.homes.HOME).toBe(false);
     if (start.homes.XDG_CONFIG_HOME !== undefined)
       expect(start.homes.XDG_CONFIG_HOME).not.toBe(join(dir, "host-config"));
-    expect(relative(work, start.cwd).startsWith(".."), `${start.args} started in ${start.cwd}`).toBe(false);
+    expect(
+      relative(realLocation(work), realLocation(start.cwd)).startsWith(".."),
+      `${start.args} started in ${start.cwd}`,
+    ).toBe(false);
     expect(start.cwd).not.toBe(dir);
   }
 }
@@ -559,7 +564,7 @@ describe("file-tools", () => {
     expect(claude.length, output).toBeGreaterThan(0);
     // In a scratch folder of its own, never the checkout or where it was started.
     for (const start of claude) {
-      expect(relative(work, start.cwd).startsWith(".."), start.cwd).toBe(false);
+      expect(relative(realLocation(work), realLocation(start.cwd)).startsWith(".."), start.cwd).toBe(false);
     }
     // Nothing written into the checkout's captured/; what it wrote is under --out.
     expect(existsSync(checkout) ? readdirSync(checkout, { recursive: true }).map(String).sort() : []).toEqual(before);

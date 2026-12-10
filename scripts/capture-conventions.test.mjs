@@ -24,7 +24,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readProjectToml } from "../packages/core/src/project-toml.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { recordEvidence } from "./collect-drift-capture.mjs";
-import { readCaptureManifest } from "./drive-capture-session-utils.mjs";
+import { readCaptureManifest, realLocation } from "./drive-capture-session-utils.mjs";
 import { withoutNames } from "./environment-names.mjs";
 import { stageDriftCapture } from "./stage-drift-capture.mjs";
 
@@ -340,7 +340,7 @@ process.exit(result.code ?? 1);
       const output = result.stdout + result.stderr;
       const entry = readCaptureManifest(manifest);
       expect(entry?.harness, output).toBe(harness === "opencode-v1" ? "opencode" : harness);
-      const run = relative(caller, entry.captured).split(sep);
+      const run = relative(realLocation(caller), realLocation(entry.captured)).split(sep);
       expect(run.slice(1), output).toEqual(sink);
       expect(run[0].startsWith(`${label}-`) && run[0] !== `${label}-older`).toBe(true);
       if (harness !== "opencode-v1" && harness !== "opencode-v2") {
@@ -461,6 +461,9 @@ process.exit(result.code ?? 1);
   // ~/.copilot and, on Windows, %LOCALAPPDATA%\copilot. The drive's launch
   // keeps them in its case folder beside the scratch project.
   const windows = process.platform === "win32";
+  // A path a child reported, or a launch made, compared by real location: on
+  // macOS the temp folder is reached through /var -> /private/var.
+  const real = (paths) => Object.fromEntries(Object.entries(paths).map(([name, path]) => [name, realLocation(path)]));
   const caseFolder = (scratch, harness) => join(dirname(scratch), `${basename(scratch)}.homes`, harness);
   it.each([
     ["claude", ["CLAUDE_CONFIG_DIR"], (scratch) => ({ home: join(caseFolder(scratch, "claude"), "claude-config") })],
@@ -481,7 +484,7 @@ process.exit(result.code ?? 1);
     const inherited = Object.fromEntries(names.map((name) => [name, tempDir("hooknostic-drift-account-")]));
     // The stand-in models this host's platform, as the drive does.
     const { scratch } = driveStandIn(harness, { ...inherited, HKN_STAND_IN_PLATFORM: process.platform });
-    expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual(own(scratch));
+    expect(real(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8")))).toEqual(real(own(scratch)));
     for (const dir of Object.values(inherited)) expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -495,11 +498,13 @@ process.exit(result.code ?? 1);
       HKN_STAND_IN_PLATFORM: platform,
       HKN_DRIVE_PLATFORM: platform,
     });
-    const homes = JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"));
-    expect(homes, result.stdout + result.stderr).toEqual({
-      home: join(caseFolder(scratch, "copilot"), "copilot-home"),
-      ...(platform === "win32" ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
-    });
+    const homes = real(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8")));
+    expect(homes, result.stdout + result.stderr).toEqual(
+      real({
+        home: join(caseFolder(scratch, "copilot"), "copilot-home"),
+        ...(platform === "win32" ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+      }),
+    );
   });
 
   it("fail a POSIX copilot drive whose harness wrote a cache under the launch's LOCALAPPDATA", () => {
@@ -521,7 +526,7 @@ process.exit(result.code ?? 1);
     const seen = JSON.parse(readFileSync(join(scratch, "git-env.json"), "utf8"));
     expect(seen.gitDir).toBeNull();
     expect(seen.nodeOptions).toBeNull();
-    expect(seen.globalConfig).toBe(join(caseFolder(scratch, harness), "gitconfig"));
+    expect(realLocation(seen.globalConfig)).toBe(realLocation(join(caseFolder(scratch, harness), "gitconfig")));
     expect(readdirSync(inherited)).toEqual([]);
   });
 

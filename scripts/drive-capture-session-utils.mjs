@@ -198,8 +198,8 @@ export function claimCaptureManifest(path) {
   return manifest;
 }
 
-/** `path` by real location, for a path whose tail may not exist yet. */
-function realLocation(path) {
+/** `path` by real location (links, junctions and short names followed), for a path whose tail may not exist (yet, or any more). */
+export function realLocation(path) {
   let base = path;
   const rest = [];
   while (!existsSync(base)) {
