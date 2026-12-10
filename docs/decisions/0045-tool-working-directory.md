@@ -2,15 +2,26 @@
 
 ## Status
 
-Proposed, 2026-12-08; revised twice on 2026-12-09 after review. Not accepted, and
-nothing in it is implemented. Builds on ADR-0007 (the shell view), ADR-0023
-(dispatching portable events), ADR-0026 (the file view, and the amendment PR
-#336 proposes), ADR-0027 (optional rated event fields), ADR-0029 and ADR-0032
-(a value the harness states outside the tool call). Constrained by ADR-0002: a
-command hook is one process per invocation and remembers nothing between
-events. Hooknostic is not a sandbox or a security boundary (`CONTRIBUTING.md`,
-"What Hooknostic is not"). This record is about which facts an event carries,
-not about making a path guard safe.
+Accepted, 2026-12-09, by owner decision: option (c), in the steps under
+"Decision". The owner also decided that source-read evidence of Codex's remote
+marker is enough to rate `tool.cwd` on Codex 0.175.0's unmarked `Bash`
+PreToolUse and PostToolUse events once the captures it names land, a named
+exception to ADR-0043 ([below](#the-exception-to-adr-0043)). Keeping
+`tool.cwd` after a hook rewrite needs a capture of that path, not source
+reading: on Codex it is omitted after a rewrite until one exists, and a
+rewritten `Bash` command's capture covers `Bash` events only. Field names,
+enrichment sources and migration timing stay open. Proposed 2026-12-08, and
+revised twice on 2026-12-09 after review. Nothing in it is implemented yet:
+the fields land in a later change.
+
+Builds on ADR-0007 (the shell view), ADR-0023 (dispatching portable events),
+ADR-0026 (the file view, and the amendment PR #336 proposes), ADR-0027
+(optional rated event fields), ADR-0029 and ADR-0032 (a value the harness
+states outside the tool call). Constrained by ADR-0002: a command hook is one
+process per invocation and remembers nothing between events. Rated under
+ADR-0043, with the one exception below. Hooknostic is not a sandbox or a
+security boundary (`CONTRIBUTING.md`, "What Hooknostic is not"). This record
+is about which facts an event carries, not about making a path guard safe.
 
 ## Context
 
@@ -319,10 +330,10 @@ until then the field is absent.
 | Claude Code, tool events | candidate: the payload's `cwd`, once a capture shows calls run there | candidate: `CLAUDE_PROJECT_DIR`, documented as where the session started (doc-derived), once a capture of a moved session confirms it and environment enrichment is accepted |
 | Codex before 0.166.0 | absent: `workdir` is dropped | absent: `cwd` is the turn's directory, and nothing states the session's start |
 | Codex 0.166.0 to 0.174.0, `Bash` Pre/PostToolUse | candidate: `cwd`, once locality can be established; a remote call reports the host's directory unmarked | absent: the host's directory follows the turn, which a client can override |
-| Codex 0.175.0, `Bash` Pre/PostToolUse | absent when `tool_target_is_remote` or `review_only` is `true`. Otherwise, candidate: `cwd`. Every route that fires these events resolves one environment first, Code Mode's nested calls included, so the call is local (source-read). It is rated once a remote-executor capture confirms the `true` marker, which is source-read only. | as above |
+| Codex 0.175.0, `Bash` Pre/PostToolUse | absent when `tool_target_is_remote` or `review_only` is `true`. Otherwise `cwd`, rated `exact` under [the exception to ADR-0043](#the-exception-to-adr-0043) once the two captures it names land, and omitted after a rewrite until a rewritten `Bash` command is captured. Every route that fires these events resolves one environment first, Code Mode's nested calls included, so the call is local (source-read). That a remote call carries `true` is source-read only, and by owner decision that suffices. | as above |
 | Codex from 0.166.0, `Bash` PermissionRequest | candidate: `cwd`, once approvals carry a locality marker. A capture of a local approval, as on 0.174.0 and 0.175.0, verifies that run only. | as above |
 | Codex from 0.166.0, other tools (a direct `apply_patch` included) and other approvals | absent: stdin carries the host's directory, not the call's. A direct `apply_patch`'s `false` marker does not change that. | as above |
-| Codex 0.175.0, intercepted `apply_patch` | `cwd` when the event carries both `parent_tool_use_id` and `tool_target_is_remote: false`, and not `review_only: true` (captured, live-probe); absent if any condition fails | absent: `workspace_cwd` is the host's directory, the current turn's |
+| Codex 0.175.0, intercepted `apply_patch` | `cwd` when the event carries both `parent_tool_use_id` and `tool_target_is_remote: false`, and not `review_only: true` (captured, live-probe); absent if any condition fails, and omitted after a rewrite until a rewritten intercepted patch is captured | absent: `workspace_cwd` is the host's directory, the current turn's |
 | Codex, events other than tool events | none (not tool-scoped) | as above |
 | Copilot | absent until a capture shows where a call runs | candidate: the payload's `cwd`, once evidence shows it means where the session started |
 | OpenCode 1.x | absent: whether `workdir` reaches the hook is not established | candidate: the plugin input's `directory`, plugin-scoped (captured at plugin load), once evidence shows it is the session's start |
@@ -371,9 +382,13 @@ Codex's profile would split at 0.166.0 and 0.175.0.
     rewrite, and removed when the rewrite removes or invalidates its source
     (ADR-0007 decision 6, ADR-0026 decision 6).
   - `updateShell` stays command-only (ADR-0007), so it never moves a call.
-  - An envelope-backed base (Codex) survives a rewrite only where the adapter
-    has established that a rewrite cannot change where the call runs. For
-    Codex that is source-read on two paths:
+  - An envelope-backed base (Codex) survives a rewrite only where a capture
+    of that path shows that the rewritten call still runs in the same
+    directory. By owner decision on 2026-12-09, source reading is not enough
+    here, and the exception below does not cover it. So after a rewrite,
+    `tool.cwd` is omitted on Codex until such a capture exists. The source
+    read below says what each capture should find; on its own it keeps no
+    base:
     - `exec_command`, at `rust-v0.166.0` and `rust-v0.175.0`:
       `with_updated_hook_input` takes only the rewritten command and
       replaces only the `cmd` argument, keeping the call's `workdir`.
@@ -383,12 +398,12 @@ Codex's profile would split at 0.166.0 and 0.175.0.
       `prepare_intercepted_patch`). The rewritten patch cannot carry a
       `workdir` of its own: `parse_patch` never yields one, and a patch's
       `workdir` comes only from a `cd` before the heredoc
-      (`apply-patch/src/parser.rs`, `invocation.rs`). So it resolves against
-      `patch_cwd`.
+      (`apply-patch/src/parser.rs`, `invocation.rs`).
 
-    There the base is kept. On a path not read, such as the builds between
-    the two tags, it is removed after a rewrite until that path is read or
-    captured.
+    Each capture covers its own path. A capture on 0.175.0 of a rewritten
+    `Bash` command establishes keeping the base on `Bash` events only. After
+    an intercepted patch is rewritten, `tool.cwd` stays omitted until a
+    rewritten intercepted patch is itself captured.
 - **Path namespace.** Upstream renders Codex's value in the executing tool's
   path convention (source-read). A remote call's directory is not in the
   hook host's namespace, which is why upstream drops it for a remote target.
@@ -415,7 +430,7 @@ Codex's profile would split at 0.166.0 and 0.175.0.
   becomes `tool.cwd` where present, with no stated base where absent. Under
   (a), PR #336's reading stands.
 
-## Recommendation (proposed)
+## Decision
 
 Adopt **(c)**, in steps.
 
@@ -427,15 +442,20 @@ Adopt **(c)**, in steps.
      `parent_tool_use_id` and `tool_target_is_remote: false`, and not
      `review_only: true`. Neither marker alone is enough: a local direct
      `apply_patch` is marked `false` too, and reports the host's directory. A
-     recorded review carries both, and runs nothing;
+     recorded review carries both, and runs nothing. Omitted after a rewrite
+     until a rewritten intercepted patch is captured (above);
+   - Codex 0.175.0's `Bash` (`exec_command`) PreToolUse and PostToolUse:
+     stdin's `cwd`, absent when `tool_target_is_remote` or `review_only` is
+     `true`. That an unmarked event is local rests on source-read evidence,
+     under the exception below. The field lands on these events after two
+     captures on 0.175.0: an unmarked call without a `workdir`, and a
+     background command's completion through `write_stdin`. Until a
+     rewritten `Bash` command is captured, it is omitted after a rewrite
+     (above);
    - OpenCode 2.x `shell` with an absolute `workdir`.
 
    Absent elsewhere, the candidates in the table included, until their
-   evidence lands. The nearest is Codex 0.175.0's `Bash` tool events with
-   neither `tool_target_is_remote` nor `review_only`. Source at the tag shows
-   every route that fires them resolves one environment, so all that remains
-   is a remote-executor capture confirming the `true` marker. Amend ADR-0026
-   decision 3 to name `tool.cwd` as the base.
+   evidence lands. Amend ADR-0026 decision 3 to name `tool.cwd` as the base.
 3. Add `session.root` only where evidence establishes that a value means
    where the session started. No mapping qualifies today. Claude Code's
    `CLAUDE_PROJECT_DIR` comes nearest: its meaning is documented, but not
@@ -453,8 +473,50 @@ Adopt **(c)**, in steps.
    - Hooknostic is not a security boundary.
 5. Leave any change to what `session.cwd` means to a later `schemaVersion`.
 
-(b) is not recommended. It changes a required field's values, and its promise
-is unproven on the Codex builds that motivated it.
+(b) is rejected. It changes a required field's values, and its promise is
+unproven on the Codex builds that motivated it.
+
+### The exception to ADR-0043
+
+ADR-0043 decision 1 says `exact` needs observed evidence. Step 2 rates Codex
+0.175.0's `Bash` mapping `exact` although part of it is only source-read. The
+owner approved that on 2026-12-09 as a named exception, scoped to exactly
+this:
+
+- **The rating:** `tool.cwd` on Codex 0.175.0's `Bash` (`exec_command`)
+  PreToolUse and PostToolUse events that carry neither
+  `tool_target_is_remote: true` nor `review_only: true`. No other field,
+  event, tool, build or harness, and not a value kept after a rewrite.
+- **Captured: the local value.** On a local call with a `workdir`, stdin's
+  `cwd` is the call's directory, and the call's marker landed there (captured
+  on 0.166.0, 0.174.0 and 0.175.0; the marker, live-probe).
+- **Source-read, and only this: that a remote call is marked.** Every route
+  that fires these events resolves one environment first, and a call whose
+  target resolves to a remote one carries `tool_target_is_remote: true`. That
+  was read at `rust-v0.175.0`, in the files listed under Context. No remote
+  executor was driven.
+- **The record keeps that provenance.** The rating cites the captured record
+  for the local value, and says that the marker guarantee was source-read at
+  `rust-v0.175.0`. Nothing records the guarantee as captured or live-probe.
+
+The exception reaches only the local value captured above. So the change that
+lands the field first captures two things on 0.175.0, through the
+harness-capture skill:
+
+- **An unmarked call without a `workdir`, or with an empty one.** What
+  stdin's `cwd` names then is source-read (`resolve_cwd`, under Context), and
+  the event cannot say which case it is: `tool_input` carries no `workdir`.
+- **A background command's completion through `write_stdin`.** At
+  `rust-v0.175.0`, a `write_stdin` poll that sees the original command finish
+  emits that command's `Bash` PostToolUse, with the `cwd` stored with the
+  process (`handlers/unified_exec/write_stdin.rs` `post_tool_use_payload`,
+  which reads `ExecCommandToolOutput.tool_cwd` in `tools/context.rs`).
+  A foreground capture does not exercise that path.
+
+A hook-rewritten `Bash` command is not among them. The field lands without
+it, and until it is captured, `tool.cwd` is omitted after a rewrite
+(Rewrites, above). A capture of a remote executor's `true` marker would retire
+the exception.
 
 ## Open decisions
 
@@ -475,11 +537,18 @@ is unproven on the Codex builds that motivated it.
 - **Evidence needed before ratings:**
   - Claude Code: `cwd` after a `cd` and in a worktree, `CLAUDE_PROJECT_DIR`
     beside it, and where a `Bash` call runs;
-  - Codex: a remote executor on 0.175.0 (the `true` marker on a shell call,
-    and the directory); a locality signal for approvals, which no capture of
-    a local approval supplies; MCP calls and a direct `apply_patch`, driven
-    to confirm the source read; a `cd` before an intercepted heredoc; and a
-    `workdir` outside the project;
+  - Codex: the two captures the exception needs on 0.175.0 (an unmarked
+    `Bash` call without a `workdir`, and a background command's completion
+    through `write_stdin`); a rewritten `Bash` command, before `tool.cwd` is
+    kept after a rewrite on `Bash` events, and a rewritten intercepted patch,
+    before it is kept there; a locality signal for approvals, which no
+    capture of a local approval supplies; MCP calls and a direct
+    `apply_patch`, driven to confirm the source read; a `cd` before an
+    intercepted heredoc; and a `workdir` outside the project. A remote
+    executor on 0.175.0 (the `true` marker on a shell call, and the
+    directory) is no longer needed before the `Bash` rating: by owner
+    decision the source read suffices, and a capture would retire the
+    exception;
   - Copilot and Pi: whether their directory follows a `cd` or means where the
     session started, and where their calls run;
   - OpenCode: v2 in nested checkouts and with a relative `workdir`; whether
@@ -492,11 +561,16 @@ intercepted patch.
 
 ## Consequences
 
-- Under (a): nothing changes, and a base, session metadata and a policy root
-  stay folded into one field.
-- Under (c):
+- Under (a), not chosen, nothing would change, and a base, session metadata
+  and a policy root would stay folded into one field.
+- Under (c), as decided:
   - The base and the session metadata each get a name, and a policy root
     stays the hook's own choice.
+  - One `exact` rating, Codex 0.175.0's unmarked `Bash` `tool.cwd`, rests in
+    part on source-read evidence, by the exception above. If that reading is
+    wrong, a remote call reaches a hook with the host's directory as its
+    `tool.cwd` and nothing in the event to tell. That is the cost the
+    exception accepts.
   - Absence is the documented "not established" signal (AGENTS.md:
     normalization is additive). HN108 reports targets that never produce a
     declared field, or produce it below the minimum.
