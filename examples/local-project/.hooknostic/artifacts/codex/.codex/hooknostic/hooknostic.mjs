@@ -7379,11 +7379,12 @@ function setToolInput(tool, input, options, established) {
   if (file !== void 0) tool.file = file;
   else delete tool.file;
 }
-function truncateNotification(message, limit) {
-  if (message.length <= limit) return message;
-  const code = message.charCodeAt(limit - 1);
+function clipText(text, limit) {
+  const units = Math.max(0, Math.floor(limit));
+  if (text.length <= units) return text;
+  const code = units > 0 ? text.charCodeAt(units - 1) : 0;
   const splitsPair = code >= 55296 && code <= 56319;
-  return message.slice(0, splitsPair ? limit - 1 : limit);
+  return text.slice(0, splitsPair ? units - 1 : units);
 }
 function detachPayload(value) {
   return copyJsonValue(value, { freeze: true });
@@ -7597,7 +7598,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const context = effect.context.length > contextBudget ? effect.context.slice(0, contextBudget) : effect.context;
+        const context = clipText(effect.context, contextBudget);
+        if (context.length === 0 && effect.context.length > 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `context addition dropped; the ${contextBudget} characters of context budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (context.length < effect.context.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7621,7 +7631,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const message = truncateNotification(effect.message, remaining);
+        const message = clipText(effect.message, remaining);
+        if (message.length === 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `notification dropped; the ${remaining} characters of notification budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (message.length < effect.message.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7990,6 +8009,28 @@ function describeHookResult(result) {
   const errors = `${result.errors.length} error${result.errors.length === 1 ? "" : "s"}`;
   return `effects [${effects}]${terminated}, ${errors}`;
 }
+var LONE_SURROGATE = "[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]";
+var EVERY_LONE_SURROGATE = new RegExp(LONE_SURROGATE, "g");
+var ANY_LONE_SURROGATE = new RegExp(LONE_SURROGATE);
+function wellFormed(text) {
+  return text.replace(EVERY_LONE_SURROGATE, "\uFFFD");
+}
+function hasLoneSurrogate(value) {
+  if (typeof value === "string") return ANY_LONE_SURROGATE.test(value);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      if (hasLoneSurrogate(value[index])) return true;
+    }
+    return false;
+  }
+  if (value !== null && typeof value === "object") {
+    const record2 = value;
+    for (const key of Object.keys(record2)) {
+      if (ANY_LONE_SURROGATE.test(key) || hasLoneSurrogate(record2[key])) return true;
+    }
+  }
+  return false;
+}
 var NATIVE_EVENT = {
   "session.start": "SessionStart",
   "session.end": "SessionEnd",
@@ -8004,6 +8045,11 @@ var NATIVE_EVENT = {
   "agent.stop": "SubagentStop",
   "turn.stop": "Stop"
 };
+var CODEX_DEFAULT_BLOCK_REASON = "hooknostic: blocked by a hook";
+var CODEX_DEFAULT_CONTINUE_REASON = "hooknostic: continue working";
+function nonEmptyReason(reason, fallback) {
+  return reason !== void 0 && !new RegExp("^\\p{White_Space}*$", "u").test(reason) ? wellFormed(reason) : fallback;
+}
 function applyCodex(result, _nativeEvent, _invocation) {
   if (result.event === "model.request.before") return Promise.resolve({ exitCode: 0 });
   const context = result.effects.filter((e) => e.effect.kind === "addContext").map((e) => e.effect.context);
@@ -8017,12 +8063,12 @@ function applyCodex(result, _nativeEvent, _invocation) {
   let hasHookSpecific = false;
   const stopFamily = result.event === "turn.stop" || result.event === "agent.stop";
   if (context.length > 0 && !stopFamily) {
-    hookSpecificOutput["additionalContext"] = context.join("\n");
+    hookSpecificOutput["additionalContext"] = wellFormed(context.join("\n"));
     hasHookSpecific = true;
   }
   if (result.event === "session.start" || result.event === "turn.stop") {
     const notices = result.effects.filter((e) => e.effect.kind === "notify").map((e) => e.effect.message);
-    if (notices.length > 0) body["systemMessage"] = notices.join("\n");
+    if (notices.length > 0) body["systemMessage"] = wellFormed(notices.join("\n"));
   }
   if (replacedInput !== void 0 && result.event === "tool.before") {
     hookSpecificOutput["permissionDecision"] = "allow";
@@ -8037,37 +8083,37 @@ function applyCodex(result, _nativeEvent, _invocation) {
     case "block": {
       if (result.event === "tool.before") {
         hookSpecificOutput["permissionDecision"] = "deny";
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
         delete hookSpecificOutput["updatedInput"];
         hasHookSpecific = true;
       } else if (result.event === "permission.request") {
-        hookSpecificOutput["decision"] = { behavior: "deny", message: terminal.reason };
+        hookSpecificOutput["decision"] = { behavior: "deny", message: wellFormed(terminal.reason) };
         hasHookSpecific = true;
       } else if (result.event === "context.compact.before") {
         body["continue"] = false;
         body["stopReason"] = terminal.reason;
       } else {
         body["decision"] = "block";
-        body["reason"] = terminal.reason;
+        body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       }
       break;
     }
     case "requestApproval": {
       hookSpecificOutput["permissionDecision"] = "ask";
       if (terminal.reason !== void 0) {
-        hookSpecificOutput["permissionDecisionReason"] = terminal.reason;
+        hookSpecificOutput["permissionDecisionReason"] = wellFormed(terminal.reason);
       }
       hasHookSpecific = true;
       break;
     }
     case "preventStop": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason ?? "hooknostic: continue working";
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_CONTINUE_REASON);
       break;
     }
     case "blockContinuation": {
       body["decision"] = "block";
-      body["reason"] = terminal.reason;
+      body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
       break;
     }
     default:
@@ -8231,6 +8277,22 @@ function decodeCodex(nativeEvent, invocation) {
       throw new CodexDecodeError(`unmapped native event "${nativeName}"`);
   }
 }
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function rewriteProblem(sent) {
+  if (!isPlainRecord(sent)) return "Codex applies a rewrite only as a JSON object of tool arguments";
+  if (hasLoneSurrogate(sent)) {
+    return "Codex refuses a reply whose rewrite holds an unpaired UTF-16 surrogate (half a character)";
+  }
+  return void 0;
+}
+function validateCodexEffect(effect) {
+  if (effect.kind !== "replaceInput") return void 0;
+  return rewriteProblem(effect.input);
+}
 async function readStdin() {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -8271,6 +8333,7 @@ async function runCodexCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: codexShellCodec,
       fileCodec: codexFileCodec,
+      validateEffect: validateCodexEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     trace?.(() => describeHookResult(result));

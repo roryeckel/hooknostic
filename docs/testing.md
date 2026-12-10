@@ -411,7 +411,11 @@ OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise
 download from GitHub into each run's fresh cache. The `tools` drive instead
 places a pinned ripgrep, checked against its SHA-256, in the harness's cache,
 where it looks after `PATH` and before downloading. It fails the run if the
-harness log shows a download (#264). That copy
+harness log shows a download (#264). From 2.4.5 the Windows build embeds its
+own ripgrep and no longer looks there, so the seed goes unused; it stays for
+the reference build and every build through 2.4.4. The check accepts such a
+build's own copy, and reports "no download" apart from which ripgrep ran,
+which stays unknown unless the log shows the spawn. That copy
 is itself fetched from GitHub once per machine into a per-user cache, and CI
 caches it. In CI the fetch happens in the prepare step, before the lane loses
 its network (see below), and the test's own `ensureRipgrep()` then finds the

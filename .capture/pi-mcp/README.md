@@ -28,8 +28,10 @@ probe tool.
 `recording-server.mjs` is a constructed stdio MCP server. It records its argv,
 cwd, the presence of `PATH`, the environment size, and a watched set of
 variables before serving its tools: `probe_echo`; `probe_structured`, which
-declares an output schema and returns structured content beside its text; and
-two failing tools. Its stdio declaration references a set
+declares an output schema and returns structured content beside its text;
+two failing tools; and `probe_typed`, with an integer `count` and a string
+array `tags`, required. It also records every `tools/call` it receives with
+its arguments. Its stdio declaration references a set
 parent variable as `${NAME}`, as `$NAME`, escaped as `$${NAME}` and `$!`, and
 as a literal, and puts `${…}`, `$NAME`, `~/`, and `${PLUGIN_ROOT}` in its
 args. The HTTP case serves a loopback streamable-HTTP endpoint that records
@@ -44,6 +46,9 @@ each request's headers.
 | `direct-replace` | the direct registration, and a `tool_result` handler that returns only `{content}` for `probe_structured`; the model calls it |
 | `codemode-structured` | default exposure; a codemode script returns `probe_structured`'s value, with no handler |
 | `codemode-replace` | the same script, with the `direct-replace` handler |
+| `direct-coerce` | the direct registration; the model calls `probe_typed` with `{count: "42", tags: "one"}` |
+| `direct-coerce-mutate` | the same call, with a `tool_call` handler that sets `event.input.count = 7` in place |
+| `codemode-coerce` | default exposure; a codemode script calls `probe_typed` with the same arguments |
 | `extension-unset-env` | the same, with one env value naming an unset variable |
 | `extension-default-exposure` | the same registration with pi's default exposure |
 | `codemode-nested` | default exposure; the model calls `codemode` with a script that calls the tool |
@@ -54,7 +59,10 @@ each request's headers.
 | `http-headers` | a streamable-HTTP registration with `${NAME}`, `$!…`, and `${NAME}` header values |
 
 Reproduce from the repository root, after `pnpm run bundle`, with
-`HKN_PI_BINARY` naming the build:
+`HKN_PI_SCRATCH_ROOT` and `HKN_PI_BINARY` naming a scratch install
+([scratch installs](../pi/README.md#scratch-installs); the probe refuses any
+other). The version check and every session run in disposable homes and agent
+directories with no inherited `PI_*` variable:
 
 ```sh
 node --experimental-strip-types .capture/pi-mcp/probe.mjs
@@ -127,6 +135,51 @@ platform's directory, or the one `HKN_PI_MCP_PLATFORM` names.
   identical to the Windows captures apart from `ctx.cwd`.
 - **SSE**: `pi.registerMcpServer` threw "legacy SSE transport is not
   supported; use the streamable HTTP URL", and nothing connected.
+
+### Argument coercion (1.3.0 and 1.8.0, Windows, 2026-12-08)
+
+Pi 1.5.0's changelog lists a breaking change: tool argument validation runs
+on `@earendil-works/pi-schema`, and plain JSON Schema tools, MCP tools
+included, get the same coercion as TypeBox tools, such as numeric strings
+to numbers and a single value into an array. In pi-agent-core the validated
+value is what `beforeToolCall` receives, and `AgentSession` hands it to
+`tool_call` as `input` (installed `dist`, schema-derived). The three coercion
+cases ran on both builds, with `HKN_PI_BINARY` naming a scratch install,
+`HKN_PI_EXPECTED_VERSION` the build, and `HKN_PI_MCP_OUTPUT` a per-build
+directory. The comparison is between 1.3.0 and 1.8.0 only: that the change
+arrived in 1.5.0 is the changelog's statement, and the builds between were
+not run.
+
+| Case | 1.3.0 | 1.8.0 |
+|---|---|---|
+| `direct-coerce` | Validation failed (`tags: must be array`); no `tool_call`, no `tool_result`, no server call | `tool_call` `input` `{count: 42, tags: ["one"]}`; the server received the same; `tool_result` `input` the same |
+| `direct-coerce-mutate` | as above | the handler set `count` to `"seven"`, which the integer schema rejects; the tee, loaded first, saw `count: 42`; the server received `{count: "seven", tags: ["one"]}`, and `tool_result` reported that `input` without an error |
+| `codemode-coerce` | the nested call failed validation, so the script failed | the nested call (`call_playback/1`) reached `tool_call` with the coerced input, and the server received it |
+
+The next model request kept what the model had sent: for a direct call, the
+tool call's own argument text, `{"count":"42","tags":"one"}`; for codemode,
+the `codemode` call's script, with the uncoerced object literal in its
+source. A nested call has no tool-call entry of its own in that request.
+pi coerces a copy.
+
+Consequences:
+
+- `tool.input` on `tool.before`, `tool.after`, and `tool.error` is the
+  coerced value pi hands the hook, not the text the model sent (1.8.0; the
+  changelog dates the change to 1.5.0). The decoder keeps pi's value
+  verbatim, as for any input.
+- A call that 1.3.0 rejected in validation, so that no hook saw it (see the
+  [tool failures](../pi/README.md#tool-failures-before-execution-0844-130-and-180-windows-2026-12-08)
+  section), now reaches the hooks once coerced.
+- `tool.before.input.replace` still holds, and the mutated input is not
+  validated again: a value the schema rejects, set in place from `tool_call`,
+  reached the server as written. pi 1.8.0's `ToolCallEvent` documentation
+  says the same ("No re-validation is performed after mutation").
+- These runs, unlike the 1.3.0 captures above, set `PI_OFFLINE`.
+- The 1.8.0 `extension-direct` and `codemode-nested` reruns produced the same
+  `tool_call` and `tool_result` payloads as the five fixtures `promote.mjs`
+  takes from those cases in `fixtures/pi/1.3`, apart from `ctx.cwd`. They
+  stay unpromoted: `promote.mjs` accepts only the reference build.
 
 ## Consequences
 

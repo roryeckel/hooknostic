@@ -14,7 +14,9 @@
 //   tui    the interactive TUI under node-pty, rendered by a headless xterm:
 //          startup, /new, /reload, /resume, /fork, then `--continue`
 //
-// Run with Node's type stripping, after `pnpm run bundle`, naming each build:
+// Run with Node's type stripping, after `pnpm run bundle`, with
+// HKN_PI_SCRATCH_ROOT set and each build installed under it with npm install
+// --prefix (isolated-pi.mjs), naming each build's <prefix>/node_modules/.bin/pi:
 //   node --experimental-strip-types .capture/pi/probe-session-start-notice.mjs <pi-binary>...
 // Writes .capture/pi/captured-session-start/<version>/ (git-ignored).
 import { randomBytes } from "node:crypto";
@@ -32,6 +34,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, spawnIntact, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
+const { isolatedPiEnvironment, isolatedPiVersion, scratchPi, scratchPiBinary } = await import("./isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const requireFromCli = createRequire(join(repo, "packages/cli/package.json"));
 const pty = requireFromCli("node-pty");
@@ -75,13 +78,10 @@ const found = (text) => [...new Set(text.match(FOUND) ?? [])].sort();
 function environment(root) {
   const env = deleteClaudeNames(withoutCredentials(), ["AI_AGENT"]);
   return {
-    ...env,
-    HOME: root,
-    USERPROFILE: root,
-    PI_CODING_AGENT_DIR: join(root, "agent"),
-    // No version check or tool download: the only traffic is the loopback model.
-    PI_OFFLINE: "1",
-    PI_SKIP_VERSION_CHECK: "1",
+    // A disposable home and agent directory, offline (no version check or tool
+    // download: the only traffic is the loopback model), and no inherited
+    // session directory, since this probe resumes and forks sessions.
+    ...isolatedPiEnvironment(env, root),
     HKN_NOTICE: NOTICE,
     HKN_MESSAGE: MESSAGE,
     HKN_NOTICE_LOG: join(root, "session-start.jsonl"),
@@ -145,13 +145,13 @@ function cleanup(root) {
 /** Which nonces each model request carries. */
 const requestNonces = (server) => server.requests.map((body) => found(JSON.stringify(body)));
 
-async function printSurface(executable) {
+async function printSurface(pi) {
   const ws = await workspace();
   const runs = [];
   try {
     const run = async (label, extra) => {
       const before = ws.server.requests.length;
-      const result = await runProcess(executable, [...ws.args, ...extra, "-p", `print ${label}`], {
+      const result = await runProcess(pi.command, [...pi.args, ...ws.args, ...extra, "-p", `print ${label}`], {
         cwd: ws.project, env: ws.env, timeoutMs: 60000,
       });
       runs.push({
@@ -170,8 +170,8 @@ async function printSurface(executable) {
   }
 }
 
-function rpcProcess(executable, ws, extra) {
-  const child = spawnIntact(executable, [...ws.args, ...extra, "--mode", "rpc"], {
+function rpcProcess(pi, ws, extra) {
+  const child = spawnIntact(pi.command, [...pi.args, ...ws.args, ...extra, "--mode", "rpc"], {
     cwd: ws.project, env: ws.env, stdio: ["pipe", "pipe", "pipe"],
   });
   const rows = [];
@@ -217,11 +217,11 @@ function rpcSightings(rows) {
   return Object.fromEntries(Object.entries(sightings).map(([hit, kinds]) => [hit, [...kinds].sort()]));
 }
 
-async function rpcSurface(executable) {
+async function rpcSurface(pi) {
   const ws = await workspace();
   const steps = [];
   try {
-    const rpc = rpcProcess(executable, ws, []);
+    const rpc = rpcProcess(pi, ws, []);
     const step = async (label, action) => {
       const count = starts(ws.root).length;
       if (action) await action();
@@ -240,7 +240,7 @@ async function rpcSurface(executable) {
     });
     await step("clone", () => rpc.command("clone"));
     const closed = await rpc.close();
-    const resumed = rpcProcess(executable, ws, ["--continue"]);
+    const resumed = rpcProcess(pi, ws, ["--continue"]);
     const count = starts(ws.root).length;
     await until(() => starts(ws.root).length > count, "continue session_start");
     await delay(500);
@@ -263,14 +263,12 @@ async function rpcSurface(executable) {
   }
 }
 
-function terminalSession(executable, ws, extra) {
+function terminalSession(pi, ws, extra) {
   const terminal = new Terminal({ cols: 160, rows: 48, allowProposedApi: true });
   const options = { name: "xterm-256color", cols: 160, rows: 48, cwd: ws.project, env: ws.env };
   const argv = [...ws.args, ...extra];
-  const child =
-    process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)
-      ? pty.spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", executable, ...argv], options)
-      : pty.spawn(executable, argv, options);
+  // Node and the package's own entry: no cmd.exe shim joins the console.
+  const child = pty.spawn(pi.command, [...pi.args, ...argv], options);
   let raw = "";
   child.onData((data) => {
     raw += data;
@@ -288,7 +286,7 @@ function terminalSession(executable, ws, extra) {
   return { child, screen, history, raw: () => raw, dispose: () => terminal.dispose() };
 }
 
-async function tuiSurface(executable) {
+async function tuiSurface(pi) {
   const ws = await workspace();
   const steps = [];
   const screens = {};
@@ -322,7 +320,7 @@ async function tuiSurface(executable) {
       }
       steps.push({ label, start: starts(ws.root).at(-1), screenAtStart: atStart, screenAfterPrompt: afterPrompt });
     };
-    const first = terminalSession(executable, ws, []);
+    const first = terminalSession(pi, ws, []);
     let firstRaw = "";
     try {
       await drive(first, "startup", []);
@@ -338,7 +336,7 @@ async function tuiSurface(executable) {
       first.child.kill();
       first.dispose();
     }
-    const resumed = terminalSession(executable, ws, ["--continue"]);
+    const resumed = terminalSession(pi, ws, ["--continue"]);
     try {
       await drive(resumed, "continue", []);
     } catch (error) {
@@ -364,19 +362,18 @@ async function tuiSurface(executable) {
   }
 }
 
-const binaries = process.argv.slice(2);
-if (binaries.length === 0) binaries.push(process.env.HKN_PI_BINARY ?? "pi");
-for (const executable of binaries) {
-  const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-  if (detected.code !== 0) throw new Error(detected.stderr);
-  const version = detected.stdout.trim();
+// Scratch installs only (isolated-pi.mjs): each named binary, or HKN_PI_BINARY.
+const builds = process.argv.slice(2).map((binary) => scratchPi(binary));
+if (builds.length === 0) builds.push(scratchPiBinary());
+for (const pi of builds) {
+  const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
   const out = join(repo, ".capture/pi/captured-session-start", version);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const summary = { version, platform: process.platform, date: new Date().toISOString(), nonce: NONCE };
   for (const [surface, probe] of Object.entries({ print: printSurface, rpc: rpcSurface, tui: tuiSurface })) {
     try {
-      summary[surface] = await probe(executable);
+      summary[surface] = await probe(pi);
     } catch (error) {
       summary[surface] = { error: String(error?.stack ?? error) };
     }

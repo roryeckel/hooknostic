@@ -70,12 +70,21 @@ V2 currently verifies prompt observation/blocking, shell observation/blocking
 and rewriting, model-visible tool output replacement, ordinary/title/generation/
 compaction context injection, compaction lifecycle, ask-only permission denial,
 successful/failed/interrupted execution completion, skills, local stdio MCP
-and remote Streamable HTTP. Context
+and remote Streamable HTTP. Compaction is verified for compaction requested
+through the API (manual), last on 2.4.6, where it runs as an execution of its
+own; automatic compaction, which upstream runs in the background by default
+from 2.3.1, was not driven, so the `context.compact.*` ratings rest on the
+manual route and the automatic one is inconclusive. Context
 coverage and output conversion are explicitly approximate; inspect shows the
 details. The first server-created session can precede plugin setup; session-start
 observation is approximate for this reason. Permission evaluation lacks tool
 identity/input: use `raw` for its action/resources, or `tool.before` for tool
-guards. Only pending ask decisions are intercepted. Stop prevention and
+guards. Only pending ask decisions are intercepted. A `permission.request` block
+fails only that call, as a `tool.error`: the turn goes on, succeeds, and can
+still be prevented. A user's decline of the same prompt ends the turn as
+interrupted instead, and from 2.4.5 also stops the step's other tool calls,
+which then report neither `tool.after` nor `tool.error`
+([capture](../.capture/opencode-v2/README.md)). Stop prevention and
 notification are approximate: both are admitted with `session.synthetic` after a
 succeeded execution of a top-level session, prevention with `resume` and a
 notice without it, and both become user-role messages the model reads. A notice
@@ -310,7 +319,25 @@ unaffected. A same-named entry the host left enabled is still replaced, which
 is the ADR-0015 default. [Capture](../.capture/opencode-disabled-mcp/README.md).
 
 Tool classification covers captured file read/write/edit/glob/grep, webfetch,
-websearch and subagent names; shell normalization includes `workdir`. Websearch
+websearch and subagent names; shell normalization includes `workdir`. OpenCode
+repairs some model calls to its built-in shell. From 2.2.5 a model call to
+`bash`, when no tool has that name, runs as the built-in `shell`; earlier
+builds refuse it unrun. In every configuration probed (Windows, 2.2.5 to
+2.4.6: project wiring, a packed hooks-only package, and a `kind: "shell"`
+matcher, with one other project plugin loaded) the repair ran before the
+generated hooks, which saw and guarded the call as `shell`. That was not
+established for every plugin ordering. A plugin that registers its own `bash`
+tool is not repaired: its calls run that tool, reach hooks as
+`kind: "other"`, and a `kind: "shell"` hook does not guard them. A shell
+call's `cwd` is renamed to `workdir` from 2.4.5, and dropped before that, when
+the command runs in the session directory. In the same configurations
+`tool.shell.cwd` named where the command ran, or was absent when that was the
+session directory. A shell command that runs in the
+background (the tool's `background` argument, or from 2.3.1 one that outlives
+its `timeout`, which earlier builds killed) reports its launch notice to
+`tool.after`; its output reaches the session later as a message no tool hook
+sees, and starts another execution, which reports its own `turn.stop`.
+[Capture](../.capture/opencode-v2/README.md). Websearch
 coverage is limited to admission. A subagent runs in a separate session. Up to
 2.2.7 it runs in the foreground by default, and `tool.after` carries its result.
 From 2.3.0 it always runs in the background, as it did on 2.0.17 and 2.2.6
@@ -320,7 +347,13 @@ child's result reaches the parent later as a user-role `<subagent>` message
 (`<background-result kind="subagent">` from 2.4.0) that no tool hook reports.
 In both cases the child's completion is reported as `agent.stop`, whose
 `lastMessage` carries the child's last text. Code Mode MCP
-calls emit both the outer `execute` and an inner native tool hook. Both remain
+calls emit both the outer `execute` and an inner native tool hook. From
+2.3.1 each inner call has a `correlation.toolCallId` of its own (up to 2.3.0
+all shared the outer call's), but a permission prompt an inner call raises
+still carries the outer `execute` call's id, so it joins to that call's
+`tool.before` and no inner one's. Do not infer the inner call from the
+prompt's `action` (the inner tool's name): nothing tells two concurrent calls
+of one tool apart. Both remain
 `kind: "other"` because reliable MCP identity normalization is not implemented;
 hooks matching `kind: "mcp"` do not cover those calls. Raw inputs and names
 remain available. Native and injected skill calls and a local MCP call have

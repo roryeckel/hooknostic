@@ -29,6 +29,7 @@ import {
   codexFileCodec,
   codexShellCodec,
 } from "./toolmap.js";
+import { validateCodexEffect } from "./validate.js";
 export { codexHarness } from "./harness.js";
 
 export { applyCodex } from "./apply.js";
@@ -198,6 +199,7 @@ export function codexAdapter(): HarnessAdapter {
         return decodeCodex(nativeEvent, invocation);
       },
       apply: applyCodex,
+      validateEffect: validateCodexEffect,
     },
   };
 }
