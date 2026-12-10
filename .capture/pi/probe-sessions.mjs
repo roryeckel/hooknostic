@@ -18,10 +18,9 @@
 // refuses a working tree whose extension sources differ from HEAD, because the
 // profile's rating is built into the extension.
 //
-// `HKN_PI_BINARY` names the build; without it, `pi` on PATH runs. Every pi
-// start, `--version` included, clears a quarantine folder in its own install's
-// node_modules on Windows, so a run that must leave the global install alone
-// names a scratch install (.capture/pi/README.md, "Stop prevention on 0.84.4").
+// `HKN_PI_BINARY` names a scratch install under `HKN_PI_SCRATCH_ROOT`
+// (isolated-pi.mjs): every pi start, `--version` included, clears a quarantine
+// folder in its own install's node_modules on Windows.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -40,7 +39,10 @@ const { withoutCredentials } = await import("../../scripts/drive-capture-session
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const { piAdapter } = await import("../../packages/adapter-pi/src/index.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+// A scratch install only, every pi started without inherited PI_* variables
+// and with a disposable home (isolated-pi.mjs).
+const { isolatedPiVersion, scratchPiBinary, withoutPiVariables } = await import("./isolated-pi.mjs");
+const pi = scratchPiBinary();
 const out = resolve(process.env.HKN_PI_SESSION_OUTPUT ?? join(repo, ".capture/pi/captured-sessions", process.platform));
 
 const bash = (command) => ({ kind: "tool", toolName: "bash", arguments: { command } });
@@ -164,36 +166,8 @@ function cleanRevision() {
 }
 const revision = writeEvidence ? cleanRevision() : undefined;
 
-/**
- * `pi --version`, isolated as a session is. Before it prints, pi 0.84.4 reads
- * global settings from its agent directory and project settings from its
- * working folder, and runs its install cleanup (installed `dist/main.js`,
- * schema-derived). So it gets its own disposable home, agent directory, and
- * project with a repository boundary, no inherited `PI_*` variable (the managed
- * install cleanup acts only when PI_MANAGED_INSTALL_ROOT is set), and no
- * network. A disposable working folder also keeps cross-spawn from finding a
- * `pi` in the checkout (.capture/README.md). The Windows quarantine cleanup
- * acts on the running install's own node_modules, which only a scratch install
- * (HKN_PI_BINARY, README) keeps away from the global one.
- */
-async function detectVersion() {
-  const root = mkdtempSync(join(tmpdir(), "hkn-pi-sessions-version-"));
-  try {
-    const project = join(root, "project");
-    for (const path of [join(root, "agent"), join(project, ".git"), join(project, ".pi")])
-      mkdirSync(path, { recursive: true });
-    writeFileSync(join(project, ".pi/settings.json"), "{}");
-    const env = { ...isolatedEnvironment(root), PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" };
-    const detected = await runProcess(executable, ["--version"], { cwd: project, env, timeoutMs: 60000 });
-    if (detected.code !== 0) throw new Error(`pi --version exited ${detected.code}: ${detected.stderr}`);
-    return detected.stdout.trim();
-  } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  }
-}
-
 mkdirSync(out, { recursive: true });
-const version = await detectVersion();
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 const evidencePath = join(repo, ".capture/pi/stop-prevent-evidence", `${version}.json`);
@@ -231,8 +205,8 @@ async function generatedExtension() {
 
 /** An environment with no inherited Pi or capture variable: the session sets its own. */
 function isolatedEnvironment(root) {
-  const env = withoutCredentials();
-  for (const name of Object.keys(env)) if (/^(?:PI_|HKN_|HOOKNOSTIC_)/i.test(name)) delete env[name];
+  const env = withoutPiVariables(withoutCredentials());
+  for (const name of Object.keys(env)) if (/^(?:HKN_|HOOKNOSTIC_)/i.test(name)) delete env[name];
   return { ...env, HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: join(root, "agent") };
 }
 
@@ -250,7 +224,10 @@ async function until(predicate, label, timeoutMs = 60000) {
 }
 
 async function runRpc(args, options) {
-  const child = spawnIntact(executable, ["--mode", "rpc", ...args], { ...options, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawnIntact(pi.command, [...pi.args, "--mode", "rpc", ...args], {
+    ...options,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   const rows = [];
   const times = [];
   const state = { stderr: "", closed: false, code: null };
@@ -312,12 +289,7 @@ async function runRpc(args, options) {
 async function runTui(args, options) {
   const pty = createRequire(join(repo, "packages/cli/package.json"))("node-pty");
   const spawnOptions = { name: "xterm-256color", cols: 120, rows: 40, cwd: options.cwd, env: options.env };
-  // A bare name or an npm .cmd shim needs cmd.exe to resolve it, as cross-spawn
-  // does for print and RPC sessions.
-  const child =
-    process.platform === "win32" && !/\.exe$/i.test(executable)
-      ? pty.spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", executable, ...args], spawnOptions)
-      : pty.spawn(executable, args, spawnOptions);
+  const child = pty.spawn(pi.command, [...pi.args, ...args], spawnOptions);
   let stderr = "";
   child.onData(() => {});
   try {
@@ -420,7 +392,7 @@ for (const [label, config] of selected) {
           ? await runRpc(args, { cwd: project, env, prompt: config.prompt, after: config.rpc })
           : config.tui
             ? await runTui(args, { cwd: project, env, prompt: config.prompt, capture })
-            : await runProcess(executable, [...args, "--no-session", "-p", config.prompt], {
+            : await runProcess(pi.command, [...pi.args, ...args, "--no-session", "-p", config.prompt], {
                 cwd: project,
                 env,
                 timeoutMs: 60000,

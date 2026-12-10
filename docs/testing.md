@@ -53,6 +53,24 @@ Scenarios declare the driver that produces the harness session (loopback,
 pty-approval, mcp-stdio, compaction, subagent, opencode-serve); adding a
 capability cell without a scenario fails CI.
 
+Coverage is attribution, not evidence. A scenario can cover a cell that its
+drive never asserts, or that is declared inconclusive on the harness that rates
+it. `node --experimental-strip-types scripts/audit-capability-evidence.mjs
+[--markdown <path>] [--json <path>]` reports what each rating rests on
+(ADR-0043):
+
+- the `evidence` it cites;
+- the drives that decide it on its own lane, as `scripts/capability-evidence-drives.mjs`
+  declares them. Nothing checks that declaration against the drive.
+- for an observe cell or a field, a captured fixture of the event.
+
+A record whose text or artifact merely names a cell is a lead to read, not
+evidence. The script loads the profiles from source, but Copilot's profile
+imports agent-plugin's built `dist`, so run `pnpm run bundle` first in a fresh
+checkout. Without it, the script exits with that instruction. It is report-only. CI publishes it to the
+step summary as an advisory step, and its own test, in `pnpm test`, is what
+fails when the script breaks.
+
 Some capability families cannot be decided by the scheduled free lanes today,
 and their tests record exactly why:
 
@@ -66,11 +84,10 @@ and their tests record exactly why:
   (shell results are capped ~30k chars, turn count is capped at 6 against a
   200k-token context). Decisive validation requires a separately captured
   live run.
-- **Codex interactive permission and approval** — the capability profile has
-  captured evidence, but this suite has no captured Codex interactive driver.
-  The Claude pty driver is never treated as evidence for Codex; these cells
-  remain explicitly inconclusive in scheduled playback until that driver is
-  added.
+- **Codex interactive permission** — this suite has no captured Codex
+  interactive driver. The Claude pty driver is never treated as evidence for
+  Codex; these cells remain explicitly inconclusive in scheduled playback
+  until that driver is added.
 
 Codex's `tool.after.output.replace` is rated `unsupported` (captured live on
 0.151.0: the hook engine strictly rejects `updatedMCPToolOutput` from a
@@ -79,8 +96,31 @@ updatedMCPToolOutput"). The mcp-stdio drive therefore runs as an inverted
 watch on the scheduled lane: the MCP tool call must dispatch end to end (the
 scripted namespace-pair emission resolves the router's exact
 `{namespace, name}` lookup), the model must see the fixture's *original*
-output, and the replaced marker must surface nowhere. If upstream starts
-honouring the field, the watch fails and the rating is revisited.
+output, and the replaced marker must surface nowhere. The generated artifact
+gates the effect off and never sends the field, so a raw native PostToolUse
+hook beside it answers the MCP call with exactly what the adapter's `apply()`
+encodes for a replacement. Codex must report that hook `Failed` and the
+artifact's own hook `Completed`. If upstream starts honouring the field, the
+watch fails and the rating is revisited.
+
+Codex's `tool.before.requestApproval` is rated `unsupported` too (live-probed
+on 0.148.0, 0.174.0 and 0.175.0, in `codex exec` and the interactive TUI: the
+engine rejects `permissionDecision: "ask"`, shows no prompt and runs the call;
+`.capture/codex-hook-ask`). The generated artifact no longer emits `ask`, so
+the `tool-before-approval` drive runs on Codex's loopback lane with a raw
+native PreToolUse hook beside the artifact that answers with the adapter's
+`ask` wire. Codex must report that hook `Failed`, the artifact's own hook
+`Completed`, and the call must run. The watch is headless: it runs `codex exec`
+and asks for `approval_policy = "on-request"` over the lane's `"never"`. That
+takes effect only from 0.174.0: below it `codex exec` forces `never` whatever
+is configured (`.capture/codex-hook-ask/exec-approval.json`). So the watch
+asserts the effective policy per build, `on-request` from 0.174.0 and `never`
+below it. The session header is evidence of that policy, not that Codex
+prompts. On every build the watch fails if the hook engine stops rejecting
+`ask` or the call no longer runs; below 0.174.0 it cannot detect behaviour
+that only a policy other than `never` would show. A change that honours `ask` only in the
+interactive TUI would leave it green; that surface is covered only by rerunning
+the manual `.capture/codex-hook-ask` drive with `--surface tui`.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires
@@ -133,9 +173,11 @@ HOOKNOSTIC_PLAYBACK=claude HOOKNOSTIC_PLAYBACK_VERSION=2.1.250 \
 
 ### The pty lane
 
-Claude's `permission.request.*` cells are interactive-only: headless `-p`
-sessions decide without prompting (that limit is why the PermissionRequest
-fixture carries doc-derived provenance). The pty-approval scenario starts the
+Claude's reference build fires PermissionRequest only in interactive
+sessions: its headless `-p` sessions decide without prompting. From 2.1.268
+`-p` fires it too in the prompting modes (`.capture/claude-hook-surface`), so a
+headless drive could replace this one once `referenceVersion` reaches that
+build; `tool.before.requestApproval` still needs the native prompt. The pty-approval scenario starts the
 interactive TUI under `node-pty`, walks the first-run dialogs by polling for
 their screen markers, sends a prompt whose scripted tool call trips the native
 approval prompt, and lets the generated hook deny it — asserted from the hook
@@ -366,7 +408,11 @@ OpenCode v2's `glob` and `grep` run ripgrep, which the harness would otherwise
 download from GitHub into each run's fresh cache. The `tools` drive instead
 places a pinned ripgrep, checked against its SHA-256, in the harness's cache,
 where it looks after `PATH` and before downloading. It fails the run if the
-harness log shows a download (#264). That copy
+harness log shows a download (#264). From 2.4.5 the Windows build embeds its
+own ripgrep and no longer looks there, so the seed goes unused; it stays for
+the reference build and every build through 2.4.4. The check accepts such a
+build's own copy, and reports "no download" apart from which ripgrep ran,
+which stays unknown unless the log shows the spawn. That copy
 is itself fetched from GitHub once per machine into a per-user cache, and CI
 caches it. In CI the fetch happens in the prepare step, before the lane loses
 its network (see below), and the test's own `ensureRipgrep()` then finds the

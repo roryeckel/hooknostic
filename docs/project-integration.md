@@ -34,13 +34,18 @@ export default defineConfig({
     },
   },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "project", output: ".hooknostic/artifacts/claude" },
+    claude: { version: ">=2.1.139 <3", delivery: "project", output: ".hooknostic/artifacts/claude" },
     codex: { version: ">=0.148 <1", delivery: "project", output: ".hooknostic/artifacts/codex" },
     copilot: { version: ">=1.0.101 <2", delivery: "project", output: ".hooknostic/artifacts/copilot" },
     opencode: { version: ">=1.18 <2", delivery: "project", output: ".hooknostic/artifacts/opencode" },
   },
 });
 ```
+
+The Claude range starts at 2.1.139, the first Claude Code build that runs the generated
+hook entries. If an existing project's range starts lower, change it, upgrade Claude
+Code where needed, and rerun `sync`; see
+[Claude Code before 2.1.139](getting-started.md#claude-code-before-21139).
 
 `entry` is optional when components are present. Direct components accept skill
 collection directories and an MCP declaration file (`mcp: "./mcp.json"`).

@@ -119,14 +119,17 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   },
   {
     id: "tool-before-approval",
-    title: "asking for approval surfaces the harness's native interactive prompt",
+    title:
+      "asking for approval surfaces the harness's native interactive prompt (or stays rejected where explicitly unsupported)",
     covers: ["tool.before.requestApproval"],
     driver: "pty-approval",
-    // Codex has the capability, but this suite has no captured interactive
-    // driver for its approval UI. Do not let a skipped Claude-only pty test
-    // masquerade as scheduled Codex coverage.
+    // Live-probed on 0.148.0, 0.174.0 and 0.175.0, exec and TUI
+    // (.capture/codex-hook-ask): Codex's hook engine rejects permissionDecision
+    // "ask" (the hook run fails, no prompt, the call runs), so the cell is
+    // unsupported. Its lane is a headless inverted watch over the native `ask`
+    // wire under approval_policy "on-request"; a TUI-only change is outside it.
+    driverByHarness: { codex: "loopback" },
     inconclusiveByHarness: {
-      codex: "the scheduled playback suite has no captured Codex interactive approval driver",
       copilot:
         "the scheduled playback suite has no captured Copilot interactive approval driver; a manual pty probe captured the prompt and both user choices",
     },
@@ -169,7 +172,10 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   {
     id: "permission-request",
     title: "an interactive permission prompt is observable and deniable from a hook",
-    covers: ["permission.request.observe", "permission.request.block", "permission.request.context.add"],
+    // No adapter rates permission.request.context.add, and no drive asserted
+    // it: Claude's channel is captured as dropped (.capture/claude-hook-surface)
+    // and Copilot's likewise (.capture/copilot).
+    covers: ["permission.request.observe", "permission.request.block"],
     driver: "pty-approval",
     // Captured live on 1.18.25 (.capture/opencode-permission): OpenCode's
     // permission ask surfaces as the permission.asked bus event whether or
@@ -203,7 +209,8 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
       codex: "loopback playback cannot deterministically fill Codex's context window",
       copilot:
         "loopback playback cannot deterministically fill Copilot's context window; a manual interactive /compact probe captured preCompact",
-      opencode: "loopback playback cannot deterministically fill OpenCode's context window",
+      opencode:
+        "loopback playback cannot deterministically fill OpenCode's context window, so automatic compaction (background by default from v2 2.3.1, by upstream's notes) is not driven; v2's lifecycle drive covers only compaction requested through the API",
       pi: "loopback playback cannot deterministically fill pi's context window (the compaction cells are live-verified: .capture/pi compact-cancel/compact-run probes)",
     },
   },

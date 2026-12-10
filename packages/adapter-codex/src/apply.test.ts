@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { HookResult } from "@hooknostic/sdk";
 import { loadFixture } from "@hooknostic/testkit";
 
-import { applyCodex } from "./apply.js";
+import { applyCodex, CODEX_DEFAULT_BLOCK_REASON, CODEX_DEFAULT_CONTINUE_REASON } from "./apply.js";
 import { codexHarness } from "./harness.js";
 
 const INVOCATION = { targetId: "codex", harnessVersion: codexHarness.referenceVersion };
@@ -48,7 +48,9 @@ describe("applyCodex", () => {
     expect(native).toEqual(loadFixture("codex", "0.148", "pre-tool-rewrite.output.json"));
   });
 
-  it("encodes requestApproval as permissionDecision ask", async () => {
+  // Defensive wire only: the engine rejects "ask" and the cell is unsupported
+  // (.capture/codex-hook-ask). The playback watch sends this same fixture.
+  it("encodes requestApproval as the schema's permissionDecision ask", async () => {
     const native = await applyCodex(
       result({
         event: "tool.before",
@@ -196,6 +198,90 @@ describe("applyCodex", () => {
   it("emits a clean exit 0 when there is nothing to say", async () => {
     expect(await applyCodex(result({ event: "session.end" }), {}, INVOCATION)).toEqual({
       exitCode: 0,
+    });
+  });
+
+  // Codex rejects a deny or decision:block whose reason is empty after
+  // trimming, and then lets the call, prompt or stop go ahead
+  // (.capture/codex-reply-acceptance, 0.148.0 and 0.175.0).
+  describe("a block with an empty reason", () => {
+    const terminal = (event: HookResult["event"], effect: HookResult["effects"][number]["effect"]) =>
+      applyCodex(result({ event, effects: [{ hookId: "h", effect }], terminatedBy: "h" }), {}, INVOCATION);
+
+    // U+0085 and U+3000 are whitespace to Rust's trim; U+0085 is not to JavaScript's.
+    it.each(["", "   ", "\n\t", "\u0085", " \u0085 ", "　"])("still denies tool.before (reason %j)", async (reason) => {
+      const native = await terminal("tool.before", { kind: "block", reason });
+      expect(native.body).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: CODEX_DEFAULT_BLOCK_REASON,
+        },
+      });
+    });
+
+    it("keeps context the same reply carries", async () => {
+      // A rejected deny drops its additionalContext too.
+      const native = await applyCodex(
+        result({
+          event: "tool.before",
+          effects: [
+            { hookId: "c", effect: { kind: "addContext", context: "why" } },
+            { hookId: "h", effect: { kind: "block", reason: "" } },
+          ],
+          terminatedBy: "h",
+        }),
+        {},
+        INVOCATION,
+      );
+      expect(native.body).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          additionalContext: "why",
+          permissionDecision: "deny",
+          permissionDecisionReason: CODEX_DEFAULT_BLOCK_REASON,
+        },
+      });
+    });
+
+    it("still blocks prompt.before", async () => {
+      expect((await terminal("prompt.before", { kind: "block", reason: " " })).body).toEqual({
+        decision: "block",
+        reason: CODEX_DEFAULT_BLOCK_REASON,
+      });
+    });
+
+    it("still blocks continuation after tool.after", async () => {
+      expect((await terminal("tool.after", { kind: "blockContinuation", reason: "" })).body).toEqual({
+        decision: "block",
+        reason: CODEX_DEFAULT_BLOCK_REASON,
+      });
+    });
+
+    it.each(["turn.stop", "agent.stop"] as const)("still prevents %s", async (event) => {
+      for (const reason of ["", "  "]) {
+        expect((await terminal(event, { kind: "preventStop", reason })).body).toEqual({
+          decision: "block",
+          reason: CODEX_DEFAULT_CONTINUE_REASON,
+        });
+      }
+    });
+
+    it("keeps a reason Rust's trim leaves non-empty, such as U+FEFF", async () => {
+      // JavaScript's trim() strips U+FEFF; Rust's does not, so Codex accepts it.
+      const native = await terminal("tool.before", { kind: "block", reason: "﻿" });
+      expect(native.body).toMatchObject({ hookSpecificOutput: { permissionDecisionReason: "﻿" } });
+    });
+
+    it("keeps a reason that has text, untrimmed", async () => {
+      const native = await terminal("tool.before", { kind: "block", reason: "  no  " });
+      expect(native.body).toMatchObject({ hookSpecificOutput: { permissionDecisionReason: "  no  " } });
+    });
+
+    it("leaves a permission.request deny message as it is, which Codex accepts empty", async () => {
+      expect((await terminal("permission.request", { kind: "block", reason: "" })).body).toEqual({
+        hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "" } },
+      });
     });
   });
 });

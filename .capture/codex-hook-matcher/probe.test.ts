@@ -3,11 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
+import { withoutNames } from "../../scripts/environment-names.mjs";
 
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of Object.keys(env)) if (/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i.test(name)) delete env[name];
-  return env;
+  return withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i]);
 }
 
 const toml = (value: string) => `'${value.replaceAll("'", "''")}'`;

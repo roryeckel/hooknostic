@@ -289,7 +289,147 @@ describe("MCP command descriptions", () => {
   });
 });
 
+describe("a Claude Bash-only guard beside a shell observer", () => {
+  it("fails the Claude target with HN301 and writes nothing, rather than ship a guard Monitor bypasses", async () => {
+    // The two hooks together widen PreToolUse's one matcher to name Monitor,
+    // which hands the guard Monitor's own input: its exact Bash selection
+    // misses it and the deny stops applying (.capture/claude-hook-surface).
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-bash-guard-monitor-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "mixed", hooks: [
+         hook("tool.before", { id: "bash-guard", match: { nativeName: "Bash" },
+           capabilities: { block: "required" }, async run() { return block("no"); } }),
+         hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} }),
+       ] });`,
+    );
+    await writeFile(
+      join(dir, "hooknostic.config.ts"),
+      `export default { entry: "./hooks.ts", targets: { claude: { version: ${JSON.stringify(
+        claudeHarness.recommendedRange,
+      )}, delivery: "package", output: "./dist/claude" } } };`,
+    );
+    const capture = captureIO();
+    expect(
+      await runBuild({
+        config: join(dir, "hooknostic.config.ts"),
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: capture.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      }),
+      capture.out(),
+    ).toBe(2);
+    const report = JSON.parse(capture.out());
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN301",
+        severity: "error",
+        target: "claude",
+        message: expect.stringMatching(/hook "bash-guard" select Bash by nativeName and can block on PreToolUse/),
+      }),
+    );
+    expect(report.targets.claude.status).toBe("failed");
+    expect(existsSync(join(dir, "dist/claude"))).toBe(false);
+  });
+
+  it("takes the configured onHookError into account: fail-closed makes any Bash hook a guard", async () => {
+    // Under onHookError "block" dispatch turns a failing hook into a deny
+    // whatever it declares; the config's policy has to reach the generator.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-bash-failclosed-monitor-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "mixed", hooks: [
+         hook("tool.before", { id: "bash-check", match: { nativeName: "Bash" }, async run() {} }),
+         hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} }),
+       ] });`,
+    );
+    const config = (onHookError: string) =>
+      `export default { entry: "./hooks.ts", runtime: { onHookError: "${onHookError}" }, targets: { claude: { version: ${JSON.stringify(
+        claudeHarness.recommendedRange,
+      )}, delivery: "package", output: "./dist/claude" } } };`;
+    const run = async (onHookError: string) => {
+      await writeFile(join(dir, "hooknostic.config.ts"), config(onHookError));
+      const capture = captureIO();
+      const code = await runBuild({
+        config: join(dir, "hooknostic.config.ts"),
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: capture.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      });
+      return { code, report: JSON.parse(capture.out()) };
+    };
+    const failClosed = await run("block");
+    expect(failClosed.code).toBe(2);
+    expect(failClosed.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN301", message: expect.stringMatching(/"bash-check".*onHookError "block"/) }),
+    );
+    const failOpen = await run("continue");
+    expect(failOpen.code, JSON.stringify(failOpen.report.diagnostics)).toBe(0);
+  });
+});
+
 describe("hooknostic build end-to-end", () => {
+  it("refuses a Claude target range that reaches below the exec-form floor", async () => {
+    // ">=2.1 <3" was the recommended range until the floor moved: builds below
+    // 2.1.139 never run the generated exec-form entries (.capture/claude-exec-form),
+    // so a range reaching them fails the build instead of shipping dead hooks.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-claude-floor-"));
+    cleanupDirs.push(dir);
+    await writeFile(
+      join(dir, "hooks.ts"),
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({ name: "floor", hooks: [hook("session.start", { id: "s", async run() {} })] });`,
+    );
+    const config = join(dir, "hooknostic.config.ts");
+    const write = (version: string) =>
+      writeFile(
+        config,
+        `export default {
+          entry: "./hooks.ts",
+          targets: { claude: { version: ${JSON.stringify(version)}, delivery: "package", output: "./dist/claude" } }
+        };`,
+      );
+    const build = async () => {
+      const capture = captureIO();
+      const code = await runBuild({
+        config,
+        json: true,
+        registry: defaultAdapterRegistry(),
+        io: capture.io,
+        evaluate: { alias: { "@hooknostic/sdk": join(REPO, "packages/sdk/src/index.ts") } },
+      });
+      return {
+        code,
+        report: JSON.parse(capture.out()) as { diagnostics: { code: string; severity: string; message: string }[] },
+      };
+    };
+
+    await write(">=2.1 <3");
+    const below = await build();
+    expect(below.code).toBe(2);
+    expect(below.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN203",
+        severity: "error",
+        message: expect.stringContaining(
+          `is not fully covered by the adapter's validated capability data (${claudeHarness.recommendedRange})`,
+        ),
+      }),
+    );
+    expect(existsSync(join(dir, "dist/claude"))).toBe(false);
+
+    await write(claudeHarness.recommendedRange);
+    const at = await build();
+    expect(at.code, JSON.stringify(at.report.diagnostics)).toBe(0);
+    expect(existsSync(join(dir, "dist/claude/hooks/hooks.json"))).toBe(true);
+  });
+
   it("rejects an invalid materialization destination before invoking its provider", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-materialize-destination-"));
     cleanupDirs.push(dir);
@@ -907,6 +1047,24 @@ describe("hooknostic build end-to-end", () => {
       expect(target.status).toBe("success");
     }
     expect(report.targets.claude.capabilities.unsupported).toBe(0);
+    // The example accepts Claude's approximate rewrite for an optional
+    // capability. Enabled is not exact: the build says so, with the rationale
+    // that names the auto-mode refusals and the Bash-only Monitor gap (review
+    // finding: the report counted one approximate capability and had no
+    // diagnostic for it).
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN101",
+        severity: "info",
+        target: "claude",
+        capability: "tool.before.input.replace",
+        requested: "optional",
+        support: "approximate",
+        rationale: expect.stringMatching(
+          /including documented-exempt tools[\s\S]*selecting Bash by nativeName without Monitor/,
+        ),
+      }),
+    );
 
     // Self-contained per-target outputs (design §8.4).
     const claudeRuntime = join(dir, "dist/claude/runtime/hooknostic.mjs");

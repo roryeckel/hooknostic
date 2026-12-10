@@ -57,6 +57,24 @@ export function matchesDeclaredRanges(range, declared) {
   return contained.length > 0 && semver.subset(range, contained.join(" || "));
 }
 
+// Lines that record what was true at a named commit, in a file that cannot be
+// rewritten: an accepted decision record is immutable, so a range it reports
+// from a past audit stays as written when the profile later changes. Each
+// entry names one line by its file and its opening text, so every other range
+// in that file is still checked.
+const DATED_RECORDS = [
+  {
+    // ADR-0043's audit, "Run against master at 1e2e250b": the Claude profile
+    // then started at 2.0.
+    file: "docs/decisions/0043-capability-evidence.md",
+    opening: "- Claude Code `>=2.0 <3`: `permission.request.context.add`",
+  },
+];
+
+export function isDatedRecord(file, line) {
+  return DATED_RECORDS.some((record) => record.file === file && line.startsWith(record.opening));
+}
+
 async function main() {
   const { defaultAdapterRegistry } = await import(new URL("../packages/cli/dist/index.js", import.meta.url).href);
 
@@ -109,6 +127,7 @@ async function main() {
     lines.forEach((line, index) => {
       const ids = [...allowed.keys()].filter((id) => line.toLowerCase().includes(id));
       if (ids.length === 0) return;
+      if (isDatedRecord(file, line)) return;
       for (const match of line.matchAll(RANGE)) {
         const range = match[1] ?? match[2];
         if (!ids.some((id) => matchesDeclaredRanges(range, allowed.get(id)))) {

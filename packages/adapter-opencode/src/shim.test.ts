@@ -300,6 +300,59 @@ All commands run in the cwd.`,
     expect(output.args).toEqual({ command: "pnpm install" });
   });
 
+  it.each([
+    ["an argument object", { command: "npm install" } as unknown],
+    ["no argument object", undefined],
+  ])("hands OpenCode arguments it can write into, all the way down, given %s", async (_label, args) => {
+    // Dispatch freezes the replacement it records; OpenCode runs, and may edit, the arguments.
+    const plugin = definePlugin({
+      name: "nested-replacement",
+      hooks: [
+        hook("tool.before", {
+          id: "replace",
+          capabilities: { "tool.before.input.replace": "required" },
+          async run() {
+            return replaceInput({ command: "pnpm install", options: { timeout: 5 } });
+          },
+        }),
+      ],
+    });
+    const h = createHooknosticHooks(plugin, { capabilities: LEVELS }, PLUGIN_INPUT);
+    const output: { args?: unknown } = { args };
+    await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output as { args: unknown });
+    const written = output.args as Record<string, Record<string, unknown>>;
+    expect(Object.isFrozen(written)).toBe(false);
+    expect(Object.isFrozen(written["options"])).toBe(false);
+    written["options"]!["timeout"] = 10;
+    expect(written).toEqual({ command: "pnpm install", options: { timeout: 10 } });
+  });
+
+  it("hands OpenCode every value of the replacement as the hook wrote it, -0 and null prototypes included", async () => {
+    // OpenCode runs live JavaScript arguments, not JSON: a JSON round trip would
+    // turn -0 into 0, and it or structuredClone would give a null-prototype
+    // object Object.prototype.
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { depth: -0 });
+    const plugin = definePlugin({
+      name: "negative-zero",
+      hooks: [
+        hook("tool.before", {
+          id: "replace",
+          capabilities: { "tool.before.input.replace": "required" },
+          async run() {
+            return replaceInput({ command: "pnpm install", offset: -0, bare });
+          },
+        }),
+      ],
+    });
+    const h = createHooknosticHooks(plugin, { capabilities: LEVELS }, PLUGIN_INPUT);
+    const output = { args: { command: "npm install" } as Record<string, unknown> };
+    await h["tool.execute.before"]!({ tool: "bash", sessionID: "s", callID: "c" }, output);
+    expect(1 / (output.args["offset"] as number)).toBe(-Infinity);
+    const delivered = output.args["bare"] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(delivered)).toBeNull();
+    expect(Object.is(delivered["depth"], -0)).toBe(true);
+  });
+
   it("preserves a replacement that aliases the live arguments object", async () => {
     const plugin = definePlugin({
       name: "aliased-replacement",

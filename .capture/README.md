@@ -22,6 +22,10 @@ A runner's `--scratch` option names the folder its harness process runs in.
   `<scratch>/project`, and its records go to `<scratch>/captured`.
 - `pi/run-capture.mjs [probe] [--scratch <dir>]` runs Pi there. Without the
   option, Pi runs from the checkout root.
+- `pi/probe-tool-failures.mjs`, `pi/probe-console-close.mjs`,
+  `pi/probe-abort-prevent.mjs`, and `pi/probe-settle-delivery.mjs` run each case
+  in a new subdirectory of their own under it, and leave it there. Without
+  the option, each case runs in a temporary folder that is then removed.
 
 A runner resolves a relative `--scratch` and a relative record folder against
 its own working folder, then passes absolute paths to anything that runs
@@ -65,6 +69,29 @@ runner never finds a `pi` in the checkout (`scripts/pi-drift-driver.test.mjs`).
 - Copilot's tee (`copilot/tee.mjs`) takes its folder as its first argument
   instead. The runner writes that folder into each hook entry.
 
+## Removing variables from a harness's environment
+
+Before it starts a harness, a runner removes the host's model credentials and
+the variables that would make the harness a child of another session. It
+removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
+
+- `withoutNames(env, names)` returns a copy without them, and
+  `deleteNames(env, names)` removes them in place, from `process.env` as well.
+  A name is a string, or a RegExp for a family such as `/^CLAUDE_/`. The
+  `except` option keeps a name that a pattern would remove.
+- On Windows a child reads a name in any case, so an inherited
+  `Openai_Api_Key` reaches it as `OPENAI_API_KEY`. There, both functions
+  remove every spelling, and a pattern ignores case. Elsewhere, names are exact.
+- For an enclosing Claude Code session's variables, use one of the two shared
+  filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
+  TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`
+  removes every name that starts CLAUDE, plus `others`. Both keep Claude Code's
+  Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
+  because it is the host's shell configuration, not session state. Elsewhere,
+  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
+- The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
+  so a runner that reuses either one follows the same rule.
+
 ## Older runners' own folder options
 
 Many runners predate these conventions. Most build a new temporary folder for
@@ -93,3 +120,36 @@ Options that name an input are not listed here: a harness binary, another
 checkout (`HKN_REPO`), or the ripgrep cache (`HKN_RIPGREP_DIR`). A later change
 can bring the options above onto `--scratch` and `HKN_CAPTURE_DIR`. New
 runners use those two from the start.
+
+## MCP servers changed after their observations
+
+Several runners start a hand-written MCP server for the harness to connect
+to. Those servers changed in two steps after the runners' committed
+observations were recorded, and the observations were not re-run:
+
+1. **Moved into files, unchanged.** Servers that a runner held as a string
+   or a function moved into their own files, so
+   `packages/cli/test/mcp-peers.test.ts` can start them. Their replies were
+   unchanged.
+2. **Replies changed.** Every server now answers the way a legacy (MCP
+   2025-11-25 or earlier) server must:
+   - A request it does not serve, `server/discover` included, gets JSON-RPC
+     error -32601. Before, most returned an empty success result.
+   - A Streamable HTTP server also answers a request whose
+     `MCP-Protocol-Version` it does not support with a plain 400.
+     `initialize` now answers the version asked for only when the server
+     supports it, else 2025-11-25 (`packages/cli/test/mcp-legacy-http.mjs`).
+
+Each runner's committed observations were recorded with the earlier replies,
+before step 2, and were not re-run against the changed servers. Which of
+those observations a harness would record differently today is not
+established. A re-run is a new capture, not a replay.
+
+| Runner | Server files | Moved in step 1 | What step 2 changed |
+| --- | --- | --- | --- |
+| `agent-plugin-mcp-placeholders` | `record-server.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `probe.mjs` and `package-remote.test.ts` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |
+| `claude-project-mcp-environment` | `recorder.mjs` (stdio), `mcp-answer.mjs` (HTTP) | both, from `stdio.test.ts` and `probe.test.ts` | as above |
+| `codex-project-mcp` | `mcp-answer.mjs` (HTTP) | from `startup.mjs` | -32601 instead of `{ tools: [] }` for every method but `initialize`; the 400 and version negotiation |
+| `copilot` | `probe-mcp-server.mjs` (stdio), `mcp-transport-server.mjs` (Streamable HTTP and HTTP+SSE) | the stdio server, from `probe.mjs` | stdio: -32601 instead of `{}`; Streamable HTTP: the 400, and `initialize` negotiates instead of always answering 2025-06-18 (its unserved methods already got -32601) |
+| `mcp-child-path` | `probe/record.mjs` (stdio) | no, it was already a file | -32601 instead of `{}` |
+| `pi-mcp` | `recording-server.mjs` (stdio), `http-endpoint.mjs` (HTTP) | the HTTP endpoint, from `probe.mjs` | stdio: -32601 instead of `{}`; HTTP: the same, plus the 400 and version negotiation |

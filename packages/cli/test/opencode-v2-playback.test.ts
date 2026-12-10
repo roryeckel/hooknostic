@@ -29,6 +29,8 @@ import { readEventRecords } from "../../../.capture/opencode-v2/lifecycle.mjs";
 import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { deleteNames } from "../../../scripts/environment-names.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
@@ -106,6 +108,23 @@ const legacySsePosts = (mode: "remote" | "remote-legacy") => {
     : [["POST", "initialize"]];
   return semver.gte(version, sseRetryCapture!.version) ? [...attempt, ...attempt] : attempt;
 };
+
+// The first builds captured repairing a model's call before the generated
+// hooks' execute.before, read from their validation records (ADR-0008): `bash`
+// runs as `shell` from 2.2.5 (2.2.4 refused it), and a shell call's `cwd` is
+// renamed to `workdir` from 2.4.5 (2.4.4 dropped it). README, "bash and cwd
+// repair".
+const validationRecord = (artifact: string) => {
+  const record = opencodeV2CapabilityProfiles
+    .flatMap((profile) => profile.source.validatedOn ?? [])
+    .find((candidate) => candidate.artifact === artifact);
+  expect(record, artifact).toBeDefined();
+  return record!;
+};
+const bashRepaired = () =>
+  semver.gte(version, validationRecord("fixtures/opencode/2.0/tool-bash-repaired-after.input.json").version);
+const cwdRenamed = () =>
+  semver.gte(version, validationRecord("fixtures/opencode/2.0/tool-shell-cwd-renamed-before.input.json").version);
 
 async function toolModelDelta(baseUrl: string, messages: unknown[]) {
   const response = await fetch(baseUrl + "/chat/completions", {
@@ -328,11 +347,19 @@ describe("OpenCode ripgrep pre-seed", () => {
       expect(Math.round((await stat(expected)).mtimeMs / 1000)).toBe(Date.UTC(2001, 0, 1) / 1000);
       await mkdir(join(root, "data", "opencode", "log"), { recursive: true });
       await writeFile(join(root, "data", "opencode", "log", "opencode.log"), serverLine + "\n");
-      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual({
-        expected,
+      // No download; the legacy lookup reaches the seed, but a log that names no
+      // spawn cannot say which rg ran, so that stays unknown, not "the seed".
+      const unlogged = {
+        downloaded: false,
+        lookup: "legacy",
+        accepted: [expected],
+        embedded: null,
+        executable: null,
+        usedSeed: null,
         spawned: [],
         coversTools: false,
-      });
+      };
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual(unlogged);
       // The drive passes the first glob/grep call's time. A log that reaches it and
       // records the server's processes must include rg; one that ends before it cannot.
       await writeFile(
@@ -342,15 +369,21 @@ describe("OpenCode ripgrep pre-seed", () => {
       await expect(
         verifyRipgrepSeed(seed, join(root, "data"), "", Date.parse("2026-11-20T01:13:28.000Z")),
       ).rejects.toThrow(/no ripgrep among them/);
-      expect(await verifyRipgrepSeed(seed, join(root, "data"), "", Date.parse("2026-11-20T03:00:00.000Z"))).toEqual({
-        expected,
-        spawned: [],
-        coversTools: false,
-      });
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "", Date.parse("2026-11-20T03:00:00.000Z"))).toEqual(
+        unlogged,
+      );
       const ran = (command: string) =>
         `timestamp=2026-11-20T01:13:27.785Z level=INFO run=496ad607 message="spawning process" command=${JSON.stringify(command)} args="[]" role=server`;
       const log = (...lines: string[]) =>
         writeFile(join(root, "data", "opencode", "log", "opencode.log"), lines.join("\n") + "\n");
+      // A build that logs its spawns (2.0.17) and ran the seed: now known.
+      await log(serverLine, ran(expected));
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual({
+        ...unlogged,
+        executable: expected,
+        usedSeed: true,
+        spawned: [expected],
+      });
       // Some other rg ran, although nothing was on the harness's PATH.
       const other = join(root, "elsewhere", basename(expected));
       await log(serverLine, ran(other));
@@ -364,19 +397,73 @@ describe("OpenCode ripgrep pre-seed", () => {
       if (process.platform !== "win32") {
         await chmod(join(onPath, basename(expected)), 0o644);
         await log(serverLine, ran(expected));
-        expect((await verifyRipgrepSeed(seed, join(root, "data"), searchPath)).expected).toBe(expected);
+        expect((await verifyRipgrepSeed(seed, join(root, "data"), searchPath)).accepted).toEqual([expected]);
         await chmod(join(onPath, basename(expected)), 0o755);
       }
       await log(serverLine, ran(join(onPath, basename(expected))));
       expect(await verifyRipgrepSeed(seed, join(root, "data"), searchPath)).toEqual({
-        expected: join(onPath, basename(expected)),
+        ...unlogged,
+        lookup: "path",
+        accepted: [join(onPath, basename(expected))],
+        executable: join(onPath, basename(expected)),
+        usedSeed: false,
         spawned: [join(onPath, basename(expected))],
-        coversTools: false,
       });
       // A harness that wrote its own ripgrep over the seed.
       await log(serverLine);
       await writeFile(expected, bytes);
       await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/was replaced/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("accepts a build's own embedded ripgrep instead of the seed, and still refuses a download", async () => {
+    // 2.4.5 and later write the ripgrep they embed under <bin>/ripgrep/<version>-<hash>/
+    // and never look up the seed (README, "ripgrep pre-seed"); 2.4.6 logs no spawns.
+    const root = await mkdtemp(join(tmpdir(), "hooknostic-ripgrep-embedded-"));
+    const dir = join(root, "shared");
+    try {
+      await mkdir(dir);
+      await writeFile(join(dir, fake.executable), bytes);
+      const seed = await seedRipgrep(join(root, "cache"), { dir, asset: fake, fetch: refuse });
+      const name = basename(seed.seeded);
+      const embedded = join(root, "cache", "opencode", "bin", "ripgrep", "16.0.0-73fbf84fb6190911", name);
+      await mkdir(join(embedded, ".."), { recursive: true });
+      await writeFile(embedded, "embedded");
+      const ran = (command: string) =>
+        `timestamp=2026-11-20T01:13:27.785Z level=INFO run=496ad607 message="spawning process" command=${JSON.stringify(command)} args="[]" role=server`;
+      const log = (...lines: string[]) =>
+        writeFile(join(root, "data", "opencode", "log", "opencode.log"), lines.join("\n") + "\n");
+      await mkdir(join(root, "data", "opencode", "log"), { recursive: true });
+      const found = {
+        downloaded: false,
+        lookup: "embedded",
+        accepted: [embedded],
+        embedded: [embedded],
+        executable: null,
+        usedSeed: null,
+        spawned: [],
+        coversTools: false,
+      };
+      // No spawn logged (2.4.6): the candidate is recorded, the executable unknown.
+      await log(serverLine);
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual(found);
+      // A later build that logs spawning the embedded copy is not rejected.
+      await log(serverLine, ran(embedded));
+      expect(await verifyRipgrepSeed(seed, join(root, "data"), "")).toEqual({
+        ...found,
+        executable: embedded,
+        usedSeed: false,
+        spawned: [embedded],
+      });
+      // The seed path is enforced only for the legacy lookup, which this build does not use.
+      await log(serverLine, ran(seed.seeded));
+      await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/not the expected ripgrep/);
+      await log(serverLine, ran(join(root, "elsewhere", name)));
+      await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/not the expected ripgrep/);
+      // "No download" holds whichever rg the lookup reaches.
+      await log(serverLine, download);
+      await expect(verifyRipgrepSeed(seed, join(root, "data"), "")).rejects.toThrow(/downloaded ripgrep/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1371,6 +1458,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     // on a machine where the harness's own download succeeds.
     expect(JSON.parse(await readFile(join(root, "ripgrep.json"), "utf8"))).toMatchObject({
       seeded: join(root, "cache", "opencode", "bin", process.platform === "win32" ? "rg.exe" : "rg"),
+      downloaded: false,
       verified: true,
     });
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
@@ -1580,6 +1668,244 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     },
     70000,
   );
+  // README, "Permission decline and siblings". `decline`: the generated hook's
+  // permission.request block denies the ask; `decline-reply`: the user rejects
+  // it through the API. Each alone, and beside a parallel call it allows that
+  // finishes 5 s later. Stop prevention and notices are on.
+  it.each(["decline", "decline-reply"])(
+    "%s: a denied ask fails only its call, a declined one stops the execution, and only success takes posts",
+    async (mode) => {
+      const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+      const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
+        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        env: process.env,
+        timeoutMs: 100000,
+      });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const capture = JSON.parse(await readFile(join(root, "decline.json"), "utf8"));
+      expect(capture.errors).toEqual([]);
+      type Outcome = {
+        scenario: string;
+        terminals: { type: string; data: { reason?: string } }[];
+        inbox: { type: string; data?: { item?: { type?: string; payload?: { text?: string } } } }[];
+        trace: { event: string; nativeId?: string }[];
+        files: Record<string, string | null>;
+      };
+      const outcomes: Outcome[] = capture.outcomes;
+      expect(outcomes.map((outcome) => outcome.scenario)).toEqual(["single", "siblings"]);
+      const posts = (outcome: Outcome) =>
+        outcome.inbox
+          .filter((event) => event.type === "session.inbox.enqueued" && event.data?.item?.type === "synthetic")
+          .map((event) => event.data?.item?.payload?.text);
+      const dispatched = (outcome: Outcome, event: string, nativeId?: string) =>
+        outcome.trace.filter((row) => row.event === event && (nativeId === undefined || row.nativeId === nativeId));
+      const [single, siblings] = outcomes as [Outcome, Outcome];
+      if (mode === "decline") {
+        // The deny is an ordinary tool error: the model continues, the
+        // execution succeeds, the stop is prevented once and the next one
+        // notified, and the parallel call runs to the end.
+        for (const outcome of outcomes) {
+          expect(
+            outcome.terminals.map((terminal) => terminal.type),
+            outcome.scenario,
+          ).toEqual(["session.execution.succeeded", "session.execution.succeeded"]);
+          expect(posts(outcome), outcome.scenario).toEqual([
+            "stop prevented once by harness playback",
+            "hooknostic-notify-marker",
+          ]);
+          expect(dispatched(outcome, "turn.stop"), outcome.scenario).toHaveLength(2);
+        }
+        expect(dispatched(single, "tool.error", "call_session_probe")).toHaveLength(1);
+        expect(dispatched(siblings, "tool.error", "call_decline")).toHaveLength(1);
+        expect(dispatched(siblings, "tool.after", "call_sibling")).toHaveLength(1);
+        expect(siblings.files["siblingFinished"]).toBe("finished");
+      } else {
+        // A decline ends the execution as interrupted, which takes no post.
+        // Neither the declined call nor, where the decline stops it, the
+        // parallel one reaches execute.after.
+        const userStop = semver.gte(
+          version,
+          validationRecord("fixtures/opencode/2.0/execution-interrupted-decline.input.json").version,
+        );
+        for (const outcome of outcomes) {
+          expect(outcome.terminals, outcome.scenario).toEqual([
+            expect.objectContaining({
+              type: "session.execution.interrupted",
+              data: expect.objectContaining({ reason: userStop ? "user" : "shutdown" }),
+            }),
+          ]);
+          expect(posts(outcome), outcome.scenario).toEqual([]);
+          expect(dispatched(outcome, "turn.stop"), outcome.scenario).toHaveLength(1);
+          expect(dispatched(outcome, "tool.error"), outcome.scenario).toEqual([]);
+        }
+        expect(dispatched(single, "tool.after")).toEqual([]);
+        expect(dispatched(siblings, "tool.after", "call_decline")).toEqual([]);
+        expect(dispatched(siblings, "tool.after", "call_sibling")).toHaveLength(userStop ? 0 : 1);
+        // A sibling the decline does not stop runs to the end before the
+        // execution does. Whether a stopped one's process is killed before it
+        // writes its marker was seen on Windows only, so it is not asserted.
+        if (!userStop) expect(siblings.files["siblingFinished"]).toBe("finished");
+      }
+      for (const outcome of outcomes) expect(outcome.files["executed"], outcome.scenario).toBeNull();
+    },
+    110000,
+  );
+  // README, "Shell timeouts and background commands". One command outlives its
+  // 1 s timeout; another is given the tool's background argument. Each writes
+  // its marker when it finishes.
+  it("reports a backgrounded shell command's launch notice, not its output", async () => {
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "shell-background"], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: process.env,
+      timeoutMs: 60000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
+    const captured = await readEventRecords(join(root, "captured/events.jsonl"));
+    const after = (id: string) =>
+      captured.find(
+        (row: any) => row.hook === "execute.after" && row.event.id === id && row.event.status === "completed",
+      );
+    const marker = (name: string) => readFile(join(root, "project", name), "utf8").catch(() => null);
+    type Row = { event: string; toolKind?: string; nativeId?: string; turnId?: unknown; output?: unknown };
+    const trace: Row[] = (await readFile(join(root, "trace.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    // The portable tool.after output, which must be exactly the content the
+    // model was given, as JSON text for the checks below.
+    const reported = (id: string) => {
+      const rows = trace.filter((row) => row.event === "tool.after" && row.nativeId === id);
+      expect(rows, id).toHaveLength(1);
+      expect(rows[0]!.toolKind, id).toBe("shell");
+      expect(rows[0]!.output, id).toEqual(after(id)?.event.result.content);
+      return JSON.stringify(rows[0]!.output);
+    };
+    const shellId = (id: string) => {
+      const shell = /shell ID: (sh_[A-Za-z0-9]+)/.exec(reported(id))?.[1];
+      expect(shell, id).toEqual(expect.any(String));
+      return shell!;
+    };
+    // The background argument: a launch notice at once, on every build probed.
+    expect(reported("call_probe_2")).toContain("Command moved to the background");
+    const launched = [shellId("call_probe_2")];
+    // Outliving the timeout killed the command up to 2.3.0 and moves it to
+    // the background from 2.3.1.
+    const moved = semver.gte(
+      version,
+      validationRecord("fixtures/opencode/2.0/tool-shell-timeout-background-after.input.json").version,
+    );
+    if (moved) {
+      expect(reported("call_probe_1")).toContain("was moved to the background");
+      expect(after("call_probe_1").event.result.output.exitCode).toBeNull();
+      launched.push(shellId("call_probe_1"));
+    } else {
+      expect(reported("call_probe_1")).toMatch(/timed out|exceeded timeout/i);
+      expect(await marker("timeout-finished.txt")).toBeNull();
+    }
+    // The prompt started the first execution, whose stop carries its id.
+    const prompts = trace.filter((row) => row.event === "prompt.before");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.turnId).toEqual(expect.any(String));
+    const stops = trace.filter((row) => row.event === "turn.stop");
+    expect(stops[0]?.turnId).toBe(prompts[0]!.turnId);
+    // From the first build seen waiting for them (2.0.17's run exited first),
+    // each background command finished, and its result, a message no tool
+    // hook saw, started an execution of its own, whose stop carries no turn id.
+    const waited = semver.gte(
+      version,
+      validationRecord("fixtures/opencode/2.0/tool-shell-timeout-after.input.json").version,
+    );
+    if (waited) {
+      expect(await marker("background-finished.txt")).toBe("finished");
+      if (moved) expect(await marker("timeout-finished.txt")).toBe("finished");
+      const events = captured.filter((row: any) => row.hook === "event");
+      const terminal = /^session\.execution\.(succeeded|failed|interrupted)$/;
+      const followOns = launched.map((shell) => {
+        const delivered = events.findIndex(
+          (row: any) =>
+            row.event.type === "session.inbox.enqueued" &&
+            row.event.data?.item?.type === "synthetic" &&
+            new RegExp(`^<(?:shell|background-result kind="shell") id="${shell}"`).test(
+              row.event.data.item.payload?.text ?? "",
+            ),
+        );
+        expect(delivered, shell).toBeGreaterThan(-1);
+        const later = events.slice(delivered + 1);
+        // A new execution, not one the result was steered into.
+        expect(later.find((row: any) => /^session\.execution\./.test(row.event.type))?.event.type, shell).toBe(
+          "session.execution.started",
+        );
+        const end = later.find((row: any) => terminal.test(row.event.type));
+        expect(end?.event.type, shell).toBe("session.execution.succeeded");
+        const stop = stops.filter((row) => row.nativeId === end.event.id);
+        expect(stop, shell).toHaveLength(1);
+        expect(stop[0]!.turnId, shell).toBeUndefined();
+        return end.event.id as string;
+      });
+      expect(new Set(followOns).size).toBe(launched.length);
+      expect(stops).toHaveLength(1 + launched.length);
+    }
+  }, 70000);
+  // README, "Code Mode call ids and permission prompts". One program calls the
+  // MCP fixture tool and a custom tool together; every permission asks and is
+  // answered once. Only the MCP call asks.
+  it("keeps a Code Mode prompt on the program's call id, whatever ids its inner calls carry", async () => {
+    const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "codemode-ask"], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: process.env,
+      timeoutMs: 90000,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const capture = JSON.parse(await readFile(join(root, "codemode.json"), "utf8"));
+    expect(capture.errors).toEqual([]);
+    expect(capture.terminals.map((terminal: { type: string }) => terminal.type)).toEqual([
+      "session.execution.succeeded",
+    ]);
+    type Row = { event: string; toolNativeName?: string; toolCallId?: unknown };
+    const trace: Row[] = capture.trace;
+    // Exactly one dispatch of the event for the tool, carrying a non-empty id:
+    // a call whose id went missing on both hooks must not pass as "equal".
+    const onlyId = (event: string, toolNativeName: string): string => {
+      const ids = trace
+        .filter((row) => row.event === event && row.toolNativeName === toolNativeName)
+        .map((row) => row.toolCallId);
+      expect(ids, `${event} ${toolNativeName}`).toHaveLength(1);
+      const [only] = ids;
+      expect(typeof only === "string" && only !== "", `${event} ${toolNativeName}: ${JSON.stringify(only)}`).toBe(true);
+      return only as string;
+    };
+    const program = onlyId("tool.before", "execute");
+    expect(onlyId("tool.after", "execute")).toBe(program);
+    const inner = ["hooknostic_hooknostic_echo", "hooknostic_custom_echo"].map((name) => {
+      const before = onlyId("tool.before", name);
+      expect(onlyId("tool.after", name), name).toBe(before);
+      return before;
+    });
+    const ownIds = semver.gte(
+      version,
+      validationRecord("fixtures/opencode/2.0/permission-ask-codemode.input.json").version,
+    );
+    if (ownIds) {
+      expect(new Set([program, ...inner]).size).toBe(3);
+    } else {
+      expect(inner).toEqual([program, program]);
+    }
+    // The prompt the MCP call raised carries the program's id either way.
+    expect(capture.evaluations).toEqual([
+      expect.objectContaining({
+        action: "hooknostic_hooknostic_echo",
+        effect: "ask",
+        source: expect.objectContaining({ id: program }),
+      }),
+    ]);
+    expect(onlyId("permission.request", "unknown")).toBe(program);
+  }, 100000);
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {
@@ -1751,6 +2077,69 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
     expect(await readFile(join(root, "project/hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
   }, 70000);
+  // README, "bash and cwd repair". A model that names `bash`, or passes `cwd`,
+  // must not run a command the shell guards never saw as one, or saw running
+  // somewhere else. Through project wiring, a `kind: "shell"` matcher and a
+  // packed hooks-only package, which load at different points.
+  it.each(["alias", "alias-match", "package-hooks-alias"])(
+    "%s: a model's bash call runs only as a shell call the hooks saw, and a cwd call where tool.shell.cwd says",
+    async (mode) => {
+      const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
+      const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
+        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        env: process.env,
+        timeoutMs: 60000,
+      });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
+      const captured = await readEventRecords(join(root, "captured/events.jsonl"));
+      const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const before = (id: string) => trace.filter((row) => row.event === "tool.before" && row.nativeId === id);
+      const failure = (id: string) =>
+        captured.find(
+          (row: any) => row.hook === "event" && row.event.type === "session.tool.failed" && row.event.data?.id === id,
+        )?.event.data.error?.message;
+      const exists = (path: string) =>
+        access(path).then(
+          () => true,
+          () => false,
+        );
+      const project = join(root, "project");
+      if (bashRepaired()) {
+        // The host's repair runs before the generated hooks' execute.before in
+        // each mode here, so they see the `shell` call the host runs: the
+        // rewrite and the block both apply, and the matcher runs.
+        for (const id of ["call_probe_1", "call_probe_2"])
+          expect(before(id), id).toEqual([expect.objectContaining({ toolNativeName: "shell", toolKind: "shell" })]);
+        expect(await readFile(join(project, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
+        expect(failure("call_probe_2")).toBe("blocked by harness playback");
+      } else {
+        // No repair: the hooks see `bash`, which no shape names, and the host
+        // refuses the call. A `kind: "shell"` matcher does not run for it.
+        for (const id of ["call_probe_1", "call_probe_2"]) {
+          expect(before(id), id).toEqual(
+            mode === "alias-match" ? [] : [expect.objectContaining({ toolNativeName: "bash", toolKind: "other" })],
+          );
+          expect(failure(id), id).toMatch(/^No tool named "bash"/);
+        }
+        expect(await exists(join(project, "hooknostic-tool.txt"))).toBe(false);
+      }
+      expect(await exists(join(project, "hooknostic-blocked.txt"))).toBe(false);
+      // The model passed `cwd`. The hooks never see it: dropped up to 2.4.4,
+      // renamed to `workdir` from 2.4.5. tool.shell.cwd says where it ran.
+      const [shell] = before("call_probe_3");
+      expect(shell).toMatchObject({ toolNativeName: "shell", toolKind: "shell" });
+      expect(Object.keys(shell.toolInput)).not.toContain("cwd");
+      const ranIn = cwdRenamed() ? join(project, "working directory") : project;
+      expect(shell.shellCwd).toBe(cwdRenamed() ? ranIn : undefined);
+      expect(await readFile(join(ranIn, "cwd-probe.txt"), "utf8")).toBe(ranIn);
+    },
+    70000,
+  );
   it.each(["project-components", "package", "package-components"])(
     "%s loads skills and connects MCP",
     async (mode) => {
@@ -1897,8 +2286,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
                       ? effect
                       : "",
           };
-          for (const key of Object.keys(env))
-            if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
+          deleteNames(env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/]);
           // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
           Object.assign(env, playbackQuiet.opencodeV2Env);
           const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";

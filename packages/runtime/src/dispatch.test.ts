@@ -242,6 +242,78 @@ describe("dispatch composition (ADR-0003)", () => {
     expect(contextAdditions(result)).toEqual(["alpha", "beta"]);
   });
 
+  /** True when `text` holds a UTF-16 surrogate that is not half of a pair. */
+  const hasLoneSurrogate = (text: string) =>
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+
+  it("never splits a surrogate pair when the context budget cuts inside one", async () => {
+    // A lone surrogate makes a JSON reply that serde_json (Codex) rejects, so
+    // the whole reply was dropped (.capture/codex-reply-acceptance). The
+    // reviewer's case: 15,999 ASCII characters and an emoji at the default cap.
+    const result = await dispatch(
+      [
+        hook("tool.before", {
+          id: "c",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("a".repeat(15_999) + "👋 and more");
+          },
+        }),
+      ],
+      toolBefore({}),
+      { ...OPTIONS, policy: { contextCharLimit: 16_000 } },
+    );
+    const [context] = contextAdditions(result);
+    expect(hasLoneSurrogate(context!)).toBe(false);
+    expect(context).toBe("a".repeat(15_999));
+    expect(result.errors).toContainEqual(expect.objectContaining({ hookId: "c", code: "HN103" }));
+  });
+
+  it("drops, with HN103, a context or notification whose first character does not fit", async () => {
+    const result = await dispatch(
+      [
+        hook("tool.before", {
+          id: "first",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("abcd");
+          },
+        }),
+        hook("tool.before", {
+          id: "emoji",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("👋");
+          },
+        }),
+      ],
+      toolBefore({}),
+      { ...OPTIONS, policy: { contextCharLimit: 5 } },
+    );
+    expect(contextAdditions(result)).toEqual(["abcd"]);
+    expect(result.errors).toContainEqual(
+      expect.objectContaining({ hookId: "emoji", code: "HN103", message: expect.stringContaining("dropped") }),
+    );
+
+    const notified = await dispatch(
+      [
+        hook("turn.stop", {
+          id: "n",
+          capabilities: { "turn.stop.notify": "required" },
+          async run() {
+            return notify("👋 hello");
+          },
+        }),
+      ],
+      turnStop(),
+      { ...OPTIONS, policy: { notifyCharLimit: 1 } },
+    );
+    expect(notified.effects.filter((entry) => entry.effect.kind === "notify")).toEqual([]);
+    expect(notified.errors).toContainEqual(
+      expect.objectContaining({ hookId: "n", code: "HN103", message: expect.stringContaining("dropped") }),
+    );
+  });
+
   it("accumulates notifications without terminating the dispatch", async () => {
     const ran: string[] = [];
     const result = await dispatch(
@@ -1695,5 +1767,259 @@ describe("plugin context (ADR-0020)", () => {
     seen.length = 0;
     await dispatch(hooks, turnStop(), OPTIONS);
     expect(seen).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a replacement payload is read once", () => {
+  // What later hooks check, what the target validates and what the adapter
+  // emits must be one value. A hook's own object is not that value: a Proxy
+  // can answer differently on each read, and the hook keeps a reference it
+  // can edit after returning it.
+  const codec = shellCodec({ Bash: { commandKey: "command" } });
+  const json = (value: unknown) => JSON.stringify(value);
+
+  /** A rewrite whose `command` reads "dir" the first time and "whoami" after. */
+  function changingCommand(): Record<string, unknown> {
+    let reads = 0;
+    return new Proxy(
+      { command: "dir" },
+      {
+        get(target, key, receiver) {
+          if (key === "command") return ++reads === 1 ? "dir" : "whoami";
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      },
+    );
+  }
+
+  const rewriter = (input: unknown) =>
+    hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return replaceInput(input);
+      },
+    });
+  function guard(seen: unknown[]) {
+    return hook("tool.before", {
+      id: "guard",
+      async run(event) {
+        seen.push([(event.tool.input as { command?: unknown }).command, event.tool.shell?.command]);
+      },
+    });
+  }
+
+  it("gives later hooks, the target's validator and the adapter the same copy of a Proxy's rewrite", async () => {
+    const seen: unknown[] = [];
+    const validated: string[] = [];
+    const event = toolBefore({ command: "ls" });
+    const result = await dispatch([rewriter(changingCommand()), guard(seen)], event, {
+      ...OPTIONS,
+      shellCodec: codec,
+      validateEffect: (effect) => {
+        if (effect.kind === "replaceInput") validated.push(json(effect.input));
+        return undefined;
+      },
+    });
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(validated).toEqual(['{"command":"dir"}']);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+    expect(replacedInput(result)?.value).toBe(event.tool.input);
+    expect(Object.isFrozen(event.tool.input)).toBe(true);
+  });
+
+  it("is not changed by the hook editing its own object after returning it", async () => {
+    const own = { command: "dir" };
+    const seen: unknown[] = [];
+    const editor = hook("tool.before", {
+      id: "editor",
+      async run() {
+        own.command = "whoami";
+      },
+    });
+    const result = await dispatch([rewriter(own), editor, guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+  });
+
+  it.each([
+    [
+      "at the top",
+      (input: Record<string, Record<string, unknown>>) => ((input as Record<string, unknown>)["command"] = "whoami"),
+    ],
+    ["nested", (input: Record<string, Record<string, unknown>>) => (input["options"]!["shell"] = "cmd")],
+  ])("cannot be edited in place by a later hook, %s; the later hook fails instead", async (_where, edit) => {
+    const seen: unknown[] = [];
+    const editor = hook("tool.before", {
+      id: "editor",
+      async run(event) {
+        edit(event.tool.input as Record<string, Record<string, unknown>>);
+      },
+    });
+    const rewrite = { command: "dir", options: { shell: "bash" } };
+    const result = await dispatch([rewriter(rewrite), editor, guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(result.errors.map((error) => error.hookId)).toEqual(["editor"]);
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir","options":{"shell":"bash"}}');
+  });
+
+  it("freezes the input an updateShell lowers to", async () => {
+    const editor = hook("tool.before", {
+      id: "editor",
+      async run(event) {
+        (event.tool.input as Record<string, unknown>)["command"] = "whoami";
+      },
+    });
+    const shellRewriter = hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return updateShell({ command: "pnpm install" });
+      },
+    });
+    const event = toolBefore({ command: "npm install" });
+    event.tool.shell = codec.classify("Bash", event.tool.input)!;
+    const result = await dispatch([shellRewriter, editor], event, { ...OPTIONS, shellCodec: codec });
+    expect(result.errors.map((error) => error.hookId)).toEqual(["editor"]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"pnpm install"}');
+  });
+
+  it("reads a replaced output once too", async () => {
+    const own = { text: "ok" };
+    const seen: unknown[] = [];
+    const hooks = [
+      hook("tool.after", {
+        id: "replacer",
+        capabilities: { "tool.after.output.replace": "required" },
+        async run() {
+          return replaceOutput(own);
+        },
+      }),
+      hook("tool.after", {
+        id: "editor",
+        async run() {
+          own.text = "changed";
+        },
+      }),
+      hook("tool.after", {
+        id: "reader",
+        async run(event) {
+          seen.push((event.output as { text?: unknown }).text);
+        },
+      }),
+    ];
+    const result = await dispatch(hooks, toolAfter("raw"), OPTIONS);
+    expect(seen).toEqual(["ok"]);
+    expect(json(replacedOutput(result)?.value)).toBe('{"text":"ok"}');
+  });
+
+  it.each([
+    ["throws", () => new Error("no reading this")],
+    ["returns NaN", () => Number.NaN],
+    ["returns another command", () => "whoami"],
+  ])("copies a Proxy's rewrite from its descriptors; a get trap that %s is never called", async (_label, answer) => {
+    // The SDK's JSON-value check reads property descriptors, and so does the
+    // single copy, so what is checked is what is copied: a get trap could
+    // answer anything, and is never asked.
+    let gets = 0;
+    const proxy = new Proxy(
+      { command: "dir" },
+      {
+        get(target, key, receiver) {
+          if (key !== "command") return Reflect.get(target, key, receiver) as unknown;
+          gets += 1;
+          const value = answer();
+          if (value instanceof Error) throw value;
+          return value;
+        },
+      },
+    );
+    const seen: unknown[] = [];
+    const result = await dispatch([rewriter(proxy), guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(result.errors).toEqual([]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(gets).toBe(0);
+  });
+
+  it("keeps every value the SDK accepts as the hook wrote it: -0, a null prototype, an own __proto__ key", async () => {
+    // pi and OpenCode hand the payload to their harness as live JavaScript
+    // arguments, so the snapshot must not be a JSON round trip.
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { depth: -0 });
+    const input = JSON.parse('{"command":"dir","__proto__":{"injected":"yes"}}') as Record<string, unknown>;
+    input["offset"] = -0;
+    input["bare"] = bare;
+    const seen: unknown[] = [];
+    const reader = hook("tool.before", {
+      id: "reader",
+      async run(event) {
+        seen.push((event.tool.input as Record<string, unknown>)["offset"]);
+      },
+    });
+    const result = await dispatch([rewriter(input), reader], toolBefore({ command: "ls" }), OPTIONS);
+    const snapshot = replacedInput(result)?.value as Record<string, unknown>;
+    expect(snapshot).not.toBe(input);
+    expect(Object.is(snapshot["offset"], -0)).toBe(true);
+    expect(Object.is(seen[0], -0)).toBe(true);
+    expect(Object.getPrototypeOf(snapshot["bare"])).toBeNull();
+    expect(Object.is((snapshot["bare"] as Record<string, unknown>)["depth"], -0)).toBe(true);
+    expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(snapshot, "__proto__")?.value).toEqual({ injected: "yes" });
+    expect(snapshot["injected"]).toBeUndefined();
+  });
+});
+
+describe("the input an updateShell lowers to is held to the JSON-value rules", () => {
+  // The lowering spreads the tool's input, so nested values reach the single
+  // copy without the SDK's effect check ever seeing them. The copy applies
+  // the same rules to every object it meets, before reading any value.
+  const codec = shellCodec({ Bash: { commandKey: "command" } });
+  let getterRuns = 0;
+  const holed = (): unknown[] => {
+    const list: unknown[] = ["a"];
+    list[2] = "c";
+    Object.setPrototypeOf(list, Object.assign(Object.create(Array.prototype) as object, { 1: "inherited" }));
+    return list;
+  };
+
+  it.each([
+    ["a symbol key", (): unknown => ({ [Symbol("hidden")]: "x", kept: 1 })],
+    ["an extra array property", (): unknown => Object.assign(["x"], { extra: "y" })],
+    ["a hole an inherited element would fill", holed],
+    [
+      "an accessor",
+      (): unknown => ({
+        get sneaky() {
+          getterRuns += 1;
+          return "x";
+        },
+      }),
+    ],
+  ])("refuses a tool input holding %s (HN401) without reading it", async (_label, make) => {
+    const original = { command: "npm install", meta: make() };
+    const event = toolBefore(original);
+    event.tool.shell = codec.classify("Bash", event.tool.input)!;
+    const rewriter = hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return updateShell({ command: "pnpm install" });
+      },
+    });
+    const result = await dispatch([rewriter], event, { ...OPTIONS, shellCodec: codec });
+    expect(result.errors.map((error) => error.code)).toEqual(["HN401"]);
+    expect(result.errors[0]?.message).toContain("not a JSON value at $.meta");
+    expect(replacedInput(result)).toBeUndefined();
+    expect(event.tool.input).toBe(original);
+    expect(getterRuns).toBe(0);
   });
 });

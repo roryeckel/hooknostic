@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "01a258ab-2d69-7db1-adc1-9519b529c8ed",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-TGjsA0\\project\\sub"
+  },
+  "correlation": {
+    "turnId": "01a258ab-2de7-7ec0-a10d-c77ba597de93",
+    "toolCallId": "01a258ab-3175-7bc3-8048-00cfa72ab57a"
+  },
+  "tool": {
+    "kind": "file.edit",
+    "nativeName": "apply_patch",
+    "input": {
+      "command": "*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch"
+    },
+    "file": {
+      "paths": [
+        "hkn-ask-marker.txt"
+      ],
+      "patchKey": "command"
+    }
+  }
+}

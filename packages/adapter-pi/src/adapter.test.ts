@@ -15,7 +15,14 @@ import { decodePi, PiDecodeError, type PiEnrichment, type PiNativeEvent } from "
 import { generatePiArtifacts } from "./generate.js";
 import { piHarness } from "./harness.js";
 import { piAdapter, piNativeMcp } from "./index.js";
-import { PI_LEGACY_RANGE, PI_RANGE, piCapabilityProfiles, piLegacyStopPreventValidation } from "./profile.js";
+import {
+  PI_LEGACY_RANGE,
+  PI_RANGE,
+  piCapabilityProfiles,
+  piFeatureValidation,
+  piLegacyFeatureValidation,
+  piLegacyStopPreventValidation,
+} from "./profile.js";
 import { classifyPiTool } from "./toolmap.js";
 
 const INVOCATION = { targetId: "pi", harnessVersion: piHarness.referenceVersion };
@@ -541,6 +548,79 @@ describe("generatePiArtifacts", () => {
   });
 });
 
+describe("pi capability evidence (ADR-0043)", () => {
+  it("cites no evidence for 0.84 stop prevention, whose rating waits for its scoped capture", () => {
+    // ADR-0043 gives this cell's rating to a scoped 0.84.4 capture of the
+    // continuation, in a separate change. Until then it cites nothing: the
+    // original probe split its prompt, and the abort-prevent and
+    // settle-delivery probes are recorded without being cited here.
+    const legacy = piCapabilityProfiles.find((profile) => profile.range === PI_LEGACY_RANGE)!;
+    expect(legacy.matrix["turn.stop.prevent"]).toBeDefined();
+    expect(legacy.matrix["turn.stop.prevent"]!.evidence).toBeUndefined();
+    const version = piLegacyFeatureValidation.version;
+    expect(legacy.source.validatedOn.map((record) => record.id)).toEqual(
+      expect.arrayContaining([`pi-abort-prevent-${version}`, `pi-settle-delivery-${version}`]),
+    );
+  });
+
+  it("tells inspect that 0.84 stop prevention awaits verification, and that 1.x's is approximate, and why", () => {
+    const rating = (range: string) =>
+      piCapabilityProfiles.find((profile) => profile.range === range)!.matrix["turn.stop.prevent"]!;
+    const legacy = rating(PI_LEGACY_RANGE);
+    expect(legacy.level).toBe("emulated");
+    expect(legacy.rationale).not.toContain("verified by effect");
+    expect(legacy.rationale).toContain("refuses prevention for recognized incomplete or unattributed runs");
+    expect(legacy.rationale).toContain("The RPC control continued; print mode exited after one request");
+    expect(legacy.rationale).toContain("awaits scoped verification");
+    const current = rating(PI_RANGE);
+    expect(current.level).toBe("approximate");
+    expect(current.rationale).toContain(`verified by effect on ${piFeatureValidation.version}`);
+    expect(current.rationale).toContain("Approximate because the continuation can run after another run");
+    expect(current.evidence).toContainEqual({ record: `pi-abort-prevent-${piFeatureValidation.version}` });
+  });
+});
+
+describe("pi 0.84 stop prevention (.capture/pi/stop-prevent-evidence)", () => {
+  const legacy = () => piCapabilityProfiles.find((profile) => profile.range === PI_LEGACY_RANGE)!;
+  const evidencePath = fileURLToPath(
+    new URL(
+      `../../../${piLegacyStopPreventValidation.artifact}/${piLegacyStopPreventValidation.version}.json`,
+      import.meta.url,
+    ),
+  );
+  interface Run {
+    modelRequests: number;
+    requests: { carriesMarker: boolean; markerRoles: string[] }[];
+  }
+
+  it("rests on 0.84.4 runs that continued over RPC and in the TUI, and not in print mode", () => {
+    expect(legacy().source.validatedOn).toContainEqual(piLegacyStopPreventValidation);
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
+      version: string;
+      sessions: Record<string, Run[]>;
+    };
+    expect(evidence.version).toBe(piLegacyStopPreventValidation.version);
+    for (const surface of ["stop-prevent-rpc", "stop-prevent-tui"]) {
+      const runs = evidence.sessions[surface]!;
+      expect(runs.length, surface).toBeGreaterThanOrEqual(3);
+      for (const run of runs) {
+        // The first request is the prompt's; a later one carries the reason.
+        expect(run.requests[0]!.carriesMarker, surface).toBe(false);
+        expect(
+          run.requests.slice(1).some((request) => request.markerRoles.includes("user")),
+          surface,
+        ).toBe(true);
+      }
+    }
+    const print = evidence.sessions["stop-prevent-print"]!;
+    expect(print.length).toBeGreaterThanOrEqual(3);
+    for (const run of print) {
+      expect(run.modelRequests).toBe(1);
+      expect(run.requests.some((request) => request.carriesMarker)).toBe(false);
+    }
+  });
+});
+
 describe("pi output replacement fidelity", () => {
   it("requires an explicit approximate minimum for a required output replacement", () => {
     const plugin = buildPluginIR(
@@ -589,55 +669,9 @@ describe("pi output replacement fidelity", () => {
   });
 });
 
-describe("pi 0.84 stop prevention (.capture/pi/stop-prevent-evidence)", () => {
-  const legacy = () => piCapabilityProfiles.find((profile) => profile.range === PI_LEGACY_RANGE)!;
-  const evidencePath = fileURLToPath(
-    new URL(
-      `../../../${piLegacyStopPreventValidation.artifact}/${piLegacyStopPreventValidation.version}.json`,
-      import.meta.url,
-    ),
-  );
-  interface Run {
-    modelRequests: number;
-    requests: { carriesMarker: boolean; markerRoles: string[] }[];
-  }
-
-  it("rests on 0.84.4 runs that continued over RPC and in the TUI, and not in print mode", () => {
-    expect(legacy().source.validatedOn).toContainEqual(piLegacyStopPreventValidation);
-    const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
-      version: string;
-      sessions: Record<string, Run[]>;
-    };
-    expect(evidence.version).toBe(piLegacyStopPreventValidation.version);
-    for (const surface of ["stop-prevent-rpc", "stop-prevent-tui"]) {
-      const runs = evidence.sessions[surface]!;
-      expect(runs.length, surface).toBeGreaterThanOrEqual(3);
-      for (const run of runs) {
-        // The first request is the prompt's; a later one carries the reason.
-        expect(run.requests[0]!.carriesMarker, surface).toBe(false);
-        expect(
-          run.requests.slice(1).some((request) => request.markerRoles.includes("user")),
-          surface,
-        ).toBe(true);
-      }
-    }
-    const print = evidence.sessions["stop-prevent-print"]!;
-    expect(print.length).toBeGreaterThanOrEqual(3);
-    for (const run of print) {
-      expect(run.modelRequests).toBe(1);
-      expect(run.requests.some((request) => request.carriesMarker)).toBe(false);
-    }
-  });
-
-  it("is approximate, because print mode does not continue", () => {
-    const entry = legacy().matrix["turn.stop.prevent"]!;
-    expect(entry.level).toBe("approximate");
-    expect(entry.rationale).toContain(piLegacyStopPreventValidation.artifact);
-    expect(entry.rationale).toContain("print mode (-p) does not continue");
-  });
-
-  it("requires an explicit approximate minimum for a required preventStop on 0.84", () => {
-    const plugin = buildPluginIR(
+describe("pi stop prevention fidelity", () => {
+  const plugin = () =>
+    buildPluginIR(
       definePlugin({
         name: "p",
         hooks: [
@@ -651,13 +685,23 @@ describe("pi 0.84 stop prevention (.capture/pi/stop-prevent-evidence)", () => {
         ],
       }),
     ).ir!;
-    const target = {
-      version: piLegacyStopPreventValidation.version,
-      delivery: "project" as const,
-      output: "./dist/pi",
-    };
-    const adapters = { pi: piAdapter() };
-    const strict = analyzeCapabilities(plugin, { entry: "./hooks.ts", targets: { pi: target } }, adapters);
+  const configFor = (version: string, minimum?: "approximate"): HooknosticConfig => ({
+    entry: "./hooks.ts",
+    targets: {
+      pi: {
+        version,
+        delivery: "project",
+        output: "./dist/pi",
+        ...(minimum === undefined ? {} : { compatibility: { minimum } }),
+      },
+    },
+  });
+
+  // pi 1.x runs a continuation it held behind a prompt sent during the stop
+  // hooks after that prompt's run, and no extension can withdraw it
+  // (.capture/pi/README.md, "Settle delivery and held continuations").
+  it("requires an explicit approximate minimum for a required preventStop on 1.x", () => {
+    const strict = analyzeCapabilities(plugin(), configFor(piHarness.referenceVersion), { pi: piAdapter() });
     expect(strict.ok).toBe(false);
     expect(strict.targets.pi?.diagnostics).toContainEqual(
       expect.objectContaining({
@@ -667,12 +711,9 @@ describe("pi 0.84 stop prevention (.capture/pi/stop-prevent-evidence)", () => {
         support: "approximate",
       }),
     );
-    const relaxed = analyzeCapabilities(
-      plugin,
-      { entry: "./hooks.ts", targets: { pi: { ...target, compatibility: { minimum: "approximate" } } } },
-      adapters,
-    );
-    expect(relaxed.ok).toBe(true);
+    expect(
+      analyzeCapabilities(plugin(), configFor(piHarness.referenceVersion, "approximate"), { pi: piAdapter() }).ok,
+    ).toBe(true);
   });
 });
 

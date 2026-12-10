@@ -1,0 +1,21 @@
+{
+  "hook": "evaluate",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-BMF6lB\\project",
+  "event": {
+    "sessionID": "ses_da75bd987ffe06ARHU3XcYLC7g",
+    "agent": "build",
+    "action": "hooknostic_hooknostic_echo",
+    "resources": [
+      "*"
+    ],
+    "metadata": {
+      "input": {}
+    },
+    "source": {
+      "type": "tool",
+      "messageID": "msg_258a42bdd001oNZeMr6Jq2ioar",
+      "id": "call_probe_1"
+    },
+    "effect": "ask"
+  }
+}

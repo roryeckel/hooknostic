@@ -7,6 +7,12 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// The Claude target range comes from the adapter's metadata, so a later floor
+// (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
+// reproducer's build with HN203. The captured build, 2.1.278, is inside it.
+import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
+import { answer } from "./mcp-answer.mjs";
+
 const captureRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(captureRoot, "../..");
 const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
@@ -201,36 +207,7 @@ function writeProbeSource(root, remoteBase) {
       2,
     )}\n`,
   );
-  const recorder = `import { appendFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-const OUT = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
-appendFileSync(OUT, JSON.stringify({
-  at: new Date().toISOString(),
-  commandLabel: process.argv[2],
-  args: process.argv.slice(3),
-  cwd: basename(process.cwd()),
-  env: Object.fromEntries(["PLUGIN_ROOT", "PLUGIN_DATA", "RESERVED_ROOT", "RESERVED_DATA", "KNOWN_REFERENCE", "UNKNOWN_REFERENCE", "DEFAULTED_KNOWN", "DEFAULTED_UNKNOWN", "SIBLING_BOTH", "SIBLING_ONLY", "BOTH_REFERENCE", "ONLY_REFERENCE"].map((name) => [name, process.env[name] ?? null])),
-}) + "\\n", "utf8");
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline;
-  while ((newline = buffer.indexOf("\\n")) !== -1) {
-    const line = buffer.slice(0, newline).trim();
-    buffer = buffer.slice(newline + 1);
-    if (line === "") continue;
-    let message;
-    try { message = JSON.parse(line); } catch { continue; }
-    if (message.id === undefined) continue;
-    const result = message.method === "initialize"
-      ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "placeholder-recorder", version: "1.0.0" } }
-      : message.method === "tools/list" ? { tools: [] } : {};
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
-  }
-});
-`;
+  const recorder = readFileSync(new URL("./record-server.mjs", import.meta.url), "utf8");
   writeFileSync(join(root, "record.mjs"), recorder);
   writeFileSync(
     join(root, "${SYNTHETIC_COMMAND}.cmd"),
@@ -252,7 +229,7 @@ function buildProjectedPackage(scratch, remoteBase) {
     `export default ${JSON.stringify(
       {
         targets: {
-          claude: { version: ">=2.1 <3", delivery: "package", output: join(output, "claude") },
+          claude: { version: claudeHarness.recommendedRange, delivery: "package", output: join(output, "claude") },
           codex: { version: ">=0.153 <1", delivery: "package", output: join(output, "codex") },
           opencode: { version: ">=1.18 <2", delivery: "package", output: join(output, "opencode") },
         },
@@ -554,23 +531,14 @@ const server = createServer(async (request, response) => {
   }
   requests.push({ url: request.url, authorization: request.headers.authorization });
   const rpc = body === "" ? {} : JSON.parse(body);
-  if (rpc.id === undefined) {
-    response.writeHead(202).end();
+  const reply = answer(rpc, request.headers, "placeholder-remote");
+  if (reply.message === undefined) {
+    response.writeHead(reply.status).end();
     return;
   }
-  const result =
-    rpc.method === "initialize"
-      ? {
-          protocolVersion: rpc.params?.protocolVersion ?? "2024-11-05",
-          capabilities: { tools: {} },
-          serverInfo: { name: "placeholder-remote", version: "1.0.0" },
-        }
-      : rpc.method === "tools/list"
-        ? { tools: [] }
-        : {};
   response
     .writeHead(200, { "content-type": "application/json", "mcp-session-id": "placeholder-probe" })
-    .end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+    .end(JSON.stringify(reply.message));
 });
 
 try {

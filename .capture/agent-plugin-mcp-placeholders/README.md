@@ -55,6 +55,14 @@ node .capture/agent-plugin-mcp-placeholders/probe.mjs
 pnpm exec vitest run --config .capture/agent-plugin-mcp-placeholders/vitest.config.ts
 ```
 
+The probe's servers have changed their replies since these observations were
+recorded. `record-server.mjs` (stdio) and `mcp-answer.mjs` (Streamable HTTP)
+now answer a method they do not serve with JSON-RPC error -32601 where they
+returned an empty success, and the HTTP server answers an unsupported
+`MCP-Protocol-Version` with a plain 400. The observations below predate that
+change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
 ## Observations
 
 - **Set references expand.** Claude expanded every set `${NAME}` it was given

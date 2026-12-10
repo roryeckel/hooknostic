@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { deleteNames } from "../../scripts/environment-names.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { describeTools, runProcess, startModelPlayback, prepareOpenCodePluginDependency, openCodePlaybackConfigHome } =
   await import("../../packages/cli/test/harness-playback.ts");
@@ -93,7 +95,7 @@ async function session(label, gated, prompt, action) {
     "CLAUDE_CONFIG_DIR",
   ])
     mkdirSync(env[key], { recursive: true });
-  for (const key of [
+  deleteNames(env, [
     "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_CONTENT",
     "OPENCODE_CONFIG_DIR",
@@ -101,8 +103,7 @@ async function session(label, gated, prompt, action) {
     "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
     "ANTHROPIC_BASE_URL",
     "OPENAI_BASE_URL",
-  ])
-    delete env[key];
+  ]);
   const git = await runProcess(process.env.HKN_SKILL_GIT_BINARY ?? "git", ["init"], { cwd: project, env, timeoutMs: 30000 });
   if (git.code !== 0) throw new Error(`Could not initialize isolated project: ${git.stderr}`);
   if (harness === "opencode-v1") await prepareOpenCodePluginDependency(project, version);
