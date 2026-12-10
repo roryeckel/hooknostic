@@ -197,7 +197,7 @@ for (const variant of variants) {
     compactResult: compact?.records.filter((record) => record.type === "result").map((record) => ({ subtype: record.subtype, result: String(record.result ?? "").slice(0, 200) })),
   };
   const dest = outDir("precompact", version, variant);
-  writeJson(join(dest, "summary.json"), { harness: "claude", version, platform: process.platform, variant, nonce, observation, excerpts: found });
+  writeJson(join(dest, "summary.json"), { harness: "claude", version, platform: process.platform, variant, nonce, observation, excerpts: found, realHome: launch.takeRealHomeChanges() });
   if (compact !== undefined) {
     writeFileSync(join(dest, "compact-stream.jsonl"), redact(compact.result.stdout), "utf8");
     writeJson(join(dest, "compact-requests.json"), compact.requests);

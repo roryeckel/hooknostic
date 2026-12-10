@@ -159,6 +159,8 @@ for (const name of cases) {
       .filter((line) => /"subtype":"(?:hook_response|informational)"|hook.{0,20}(?:error|invalid)/i.test(line))
       .map((line) => redact(line).slice(0, 600)),
     playbackErrors: server.errors,
+    // Changes to the real ~/.claude top level or ~/.claude.json during this run, writer unknown.
+    realHome: launch.takeRealHomeChanges(),
   };
   const dest = outDir("tool-output", version, name);
   writeJson(join(dest, "summary.json"), summary);

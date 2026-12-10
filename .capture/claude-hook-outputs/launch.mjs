@@ -8,7 +8,8 @@
 // real account home). Kept free of the playback harness, so a test can drive
 // it (scripts/claude-hook-outputs-environment.test.mjs).
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
@@ -41,7 +42,53 @@ import { claudeBinary, claudeVersion, prepareRun } from "./run.mjs";
  * @param {string} scratch the runner's scratch folder (runnerArgs), existing
  * @param {{ base?: Record<string, string | undefined>, platform?: string, execFile?: Function, runProcess?: Function, startProcess?: Function }} [options]
  */
-export function createLauncher(scratch, { base = process.env, platform = process.platform, execFile = execFileSync, runProcess, startProcess = spawn } = {}) {
+/**
+ * The real home's Claude files: ~/.claude itself, each entry at its top level,
+ * and ~/.claude.json, each with its size and modification time (null if
+ * absent). Read only. Deeper files show only as their top-level folder's
+ * time, and only where the filesystem updates it.
+ */
+export function listRealHome(realHome) {
+  const listing = new Map();
+  const add = (path) => {
+    try {
+      const stat = lstatSync(path);
+      listing.set(path, { size: stat.size, mtimeMs: stat.mtimeMs });
+    } catch {
+      listing.set(path, null);
+    }
+  };
+  const claude = join(realHome, ".claude");
+  add(claude);
+  add(join(realHome, ".claude.json"));
+  let names = [];
+  try {
+    names = readdirSync(claude);
+  } catch {
+    // no ~/.claude
+  }
+  for (const name of names) add(join(claude, name));
+  return listing;
+}
+
+/** What differs between two listRealHome listings: added, removed or changed paths. */
+export function compareListings(before, after) {
+  const changes = [];
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(path) ?? null;
+    const now = after.get(path) ?? null;
+    if (was === null && now === null) continue;
+    if (was === null) changes.push({ path, kind: "added", after: now });
+    else if (now === null) changes.push({ path, kind: "removed", before: was });
+    else if (was.size !== now.size || was.mtimeMs !== now.mtimeMs) changes.push({ path, kind: "changed", before: was, after: now });
+  }
+  return changes;
+}
+
+export function createLauncher(
+  scratch,
+  { base = process.env, platform = process.platform, execFile = execFileSync, runProcess, startProcess = spawn, realHome = homedir() } = {},
+) {
   const root = mkdtempSync(join(scratch, "home-"));
   const home = isolatedHome(root, { platform });
   for (const name of ["HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "CLAUDE_CONFIG_DIR"]) mkdirSync(home[name], { recursive: true });
@@ -79,6 +126,26 @@ export function createLauncher(scratch, { base = process.env, platform = process
     return start(file, args, effective);
   };
   const exec = guarded(execFile, "execFile");
+  const startHeadless = guarded(runProcess, "runProcess");
+
+  // The real home's Claude files around each Claude run. Scratch paths direct
+  // where Claude Code writes; they do not take away access to the real home.
+  // So each run lists the real ~/.claude top level and ~/.claude.json (path,
+  // size, modification time) before and after, and keeps what changed, without
+  // claiming who changed it: another Claude Code session on the host may have.
+  const realHomeChanges = [];
+  const watchRealHome = (launch) => {
+    const before = listRealHome(realHome);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const changes = compareListings(before, listRealHome(realHome));
+      if (changes.length === 0) return;
+      realHomeChanges.push({ launch, at: new Date().toISOString(), note: "changed during the run, writer unknown", changes });
+      process.stderr.write(`real home: ${changes.length} change(s) to ~/.claude or ~/.claude.json during a ${launch} run, writer unknown\n`);
+    };
+  };
 
   const launcher = {
     scratch,
@@ -102,8 +169,17 @@ export function createLauncher(scratch, { base = process.env, platform = process
       }),
     /** A synchronous child: a CLI build, the generated runtime on its own. */
     exec,
-    /** Claude Code headless (the runner's runProcess). */
-    runProcess: guarded(runProcess, "runProcess"),
+    /** Claude Code headless (the runner's runProcess), with the real home watched around it. */
+    runProcess: (file, args, options = {}) => {
+      const finish = watchRealHome("headless");
+      return Promise.resolve(startHeadless(file, args, options)).finally(finish);
+    },
+    /**
+     * What changed in the real ~/.claude top level or ~/.claude.json during
+     * each Claude run since the last call, each marked "changed during the
+     * run, writer unknown"; the runners put it in their summaries.
+     */
+    takeRealHomeChanges: () => realHomeChanges.splice(0),
     /**
      * Claude Code under a pty, opened by a separate host process
      * (scripts/pty-host.mjs) started in the checked environment and a working
@@ -117,7 +193,10 @@ export function createLauncher(scratch, { base = process.env, platform = process
         throw new Error("the pty host needs a working folder inside the scratch folder: without one it would inherit the runner's");
       }
       assertPathInside(options.cwd, "the pty host's working folder", scratch, { platform });
-      return startPtyHost(file, args, { ...options, platform, startProcess });
+      const finish = watchRealHome("pty");
+      const term = startPtyHost(file, args, { ...options, platform, startProcess });
+      term.onExit(finish);
+      return term;
     },
     binary: () => claudeBinary(launcher.env, { exec, platform }),
     version: (binary) => claudeVersion(binary, launcher.env, { exec, platform }),

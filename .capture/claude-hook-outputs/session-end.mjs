@@ -236,7 +236,7 @@ for (const variant of variants) {
     coldStart: baseline,
     runs,
   };
-  writeJson(join(outDir("session-end", version, variant), "summary.json"), { harness: "claude", version, platform: process.platform, variant, observation });
+  writeJson(join(outDir("session-end", version, variant), "summary.json"), { harness: "claude", version, platform: process.platform, variant, observation, realHome: launch.takeRealHomeChanges() });
   const brief = runs
     .map((run) => `${run.hookStarted ? "started" : "-"}/${run.hookFinished ? "finished" : "cut"} end=${run.sessionEndMs}ms exitAfter=${run.claudeExitedAfterProcessStartMs} doneAfter=${run.finishedAfterProcessStartMs} lastAlive=${run.lastAliveAfterProcessStartMs}${run.error ? ` error=${run.error}` : ""}`)
     .join("; ");

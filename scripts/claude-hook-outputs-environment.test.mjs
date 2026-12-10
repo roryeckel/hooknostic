@@ -389,6 +389,84 @@ describe("claude-hook-outputs launcher", () => {
     }
   });
 
+  // Review ruling: whatever stops a write, a run should say when the real
+  // ~/.claude or ~/.claude.json changed while it ran, without claiming a writer.
+  describe("the real home's Claude files around each Claude run", () => {
+    const realHomeIn = () => {
+      const realHome = mkdtempSync(join(tmpdir(), "hkn-launch-realhome-"));
+      made.push(realHome);
+      mkdirSync(join(realHome, ".claude"));
+      writeFileSync(join(realHome, ".claude", "settings.json"), "{}");
+      writeFileSync(join(realHome, ".claude.json"), "{}");
+      return realHome;
+    };
+    const launcherWith = (realHome, runProcess, startProcess) => {
+      const scratch = mkdtempSync(join(tmpdir(), "hkn-launch-"));
+      made.push(scratch);
+      return createLauncher(scratch, {
+        base: { PATH: "x" },
+        realHome,
+        execFile: recorder().start,
+        runProcess,
+        startProcess,
+      });
+    };
+
+    it("records what changed during a headless run, without naming a writer", async () => {
+      const realHome = realHomeIn();
+      const launch = launcherWith(realHome, async () => {
+        writeFileSync(join(realHome, ".claude.json"), '{"changed":true}');
+        writeFileSync(join(realHome, ".claude", "new.json"), "{}");
+        return { code: 0 };
+      });
+      await launch.runProcess("claude", [], {
+        env: launch.claudeEnv("http://127.0.0.1:1", join(launch.home.HOME, "c")),
+      });
+      const [record, ...more] = launch.takeRealHomeChanges();
+      expect(more).toEqual([]);
+      expect(record.note).toBe("changed during the run, writer unknown");
+      expect(record.changes.map((change) => [change.path, change.kind]).sort()).toEqual(
+        [
+          // The folder's own time changes with a new entry.
+          [join(realHome, ".claude"), "changed"],
+          [join(realHome, ".claude", "new.json"), "added"],
+          [join(realHome, ".claude.json"), "changed"],
+        ].sort(),
+      );
+      expect(launch.takeRealHomeChanges()).toEqual([]);
+    });
+
+    it("records nothing for a run during which nothing changed", async () => {
+      const launch = launcherWith(realHomeIn(), async () => ({ code: 0 }));
+      await launch.runProcess("claude", [], { env: launch.env });
+      expect(launch.takeRealHomeChanges()).toEqual([]);
+    });
+
+    it("records what changed during a pty run, once it exits", () => {
+      const realHome = realHomeIn();
+      const listeners = {};
+      const host = () => ({
+        pid: 1,
+        connected: true,
+        on(event, listener) {
+          listeners[event] = listener;
+        },
+        send() {},
+        disconnect() {},
+        unref() {},
+      });
+      const launch = launcherWith(realHome, undefined, host);
+      launch.spawnPty("claude", [], { env: launch.env, cwd: launch.home.HOME });
+      writeFileSync(join(realHome, ".claude", "settings.json"), '{"changed":true}');
+      expect(launch.takeRealHomeChanges()).toEqual([]);
+      listeners.message({ type: "exit", exitCode: 0 });
+      const [record] = launch.takeRealHomeChanges();
+      expect(record.changes).toEqual([
+        expect.objectContaining({ path: join(realHome, ".claude", "settings.json"), kind: "changed" }),
+      ]);
+    });
+  });
+
   it("disables coverage for every child, so Node cannot copy NODE_V8_COVERAGE back in", () => {
     // Review ruling: deleting NODE_V8_COVERAGE is not enough. Node's spawn
     // copies the parent's value into a child's environment that lacks that

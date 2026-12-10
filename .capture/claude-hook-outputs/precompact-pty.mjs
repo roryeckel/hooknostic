@@ -183,7 +183,7 @@ for (const variant of variants) {
     ...(error ? { error } : {}),
   };
   const dest = outDir("precompact-pty", version, variant);
-  writeJson(join(dest, "summary.json"), { harness: "claude", version, platform: process.platform, variant, nonce, observation });
+  writeJson(join(dest, "summary.json"), { harness: "claude", version, platform: process.platform, variant, nonce, observation, realHome: launch.takeRealHomeChanges() });
   try {
     writeJson(join(dest, "compact-requests.json"), compactRequests);
   } catch {
