@@ -322,7 +322,7 @@ describe("Codex model-request and Stop-notice runners", () => {
   it("isolates every home, temp and Codex state variable inside the scratch folder", async () => {
     const { ISOLATED_NAMES, REQUIRED_VALUES, assertIsolated, isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-isolated-");
-    const isolated = isolatedHome(join(scratch, "case"));
+    const isolated = isolatedHome(join(scratch, "case"), scratch);
     expect(Object.keys(isolated).sort()).toEqual([...ISOLATED_NAMES, ...Object.keys(REQUIRED_VALUES)].sort());
     for (const name of ISOLATED_NAMES) expect(existsSync(isolated[name]), name).toBe(true);
     // The real home, in another spelling, is replaced rather than kept beside it.
@@ -374,7 +374,7 @@ describe("Codex model-request and Stop-notice runners", () => {
   ])("removes the inherited %s family in any spelling, and sets the case's own", async (_family, inherited) => {
     const { isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-families-");
-    const isolated = isolatedHome(join(scratch, "case"));
+    const isolated = isolatedHome(join(scratch, "case"), scratch);
     for (const platform of ["win32", "linux"]) {
       expect(probeEnvironment({ ...inherited, PATH: "path" }, isolated, { platform }), platform).toEqual({
         PATH: "path",
@@ -392,7 +392,7 @@ describe("Codex model-request and Stop-notice runners", () => {
   it("refuses a launch missing a value the runner sets, or carrying an inherited one", async () => {
     const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-required-");
-    const expected = isolatedHome(join(scratch, "case"));
+    const expected = isolatedHome(join(scratch, "case"), scratch);
     const env = probeEnvironment({ PATH: "path" }, expected);
     expect(() => assertIsolated(env, scratch, expected)).not.toThrow();
     for (const name of ["NODE_V8_COVERAGE", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "XDG_STATE_HOME", "HOME"]) {
@@ -432,7 +432,7 @@ describe("Codex model-request and Stop-notice runners", () => {
           pathToFileURL(join(repo, ".capture/codex-model-request/runner.mjs")).href,
         )});`,
         `const root = ${JSON.stringify(join(scratch, "case"))};`,
-        "const env = probeEnvironment(process.env, isolatedHome(root));",
+        `const env = probeEnvironment(process.env, isolatedHome(root, ${JSON.stringify(scratch)}));`,
         'const child = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { cwd: root, env, encoding: "utf8" });',
         "process.stdout.write(JSON.stringify({ parent: process.pid, child: Number(child) }));",
       ].join("\n"),
@@ -461,19 +461,36 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(() => canonicalPath("relative/home")).toThrow(/not an absolute path/);
   });
 
-  it("refuses a case folder that a junction or symbolic link points outside the scratch folder", async () => {
+  it("refuses a case folder that a junction or symbolic link points outside, creating nothing through it", async (context) => {
     const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-linked-");
     const outside = tempDir("hooknostic-outside-");
+    writeFileSync(join(outside, "already-here.txt"), "x");
+    const before = readdirSync(outside, { recursive: true }).sort();
     const root = join(scratch, "case");
     mkdirSync(root);
-    // A junction needs no privilege on Windows; elsewhere a directory symlink.
-    symlinkSync(outside, join(root, "home"), process.platform === "win32" ? "junction" : "dir");
-    const isolated = isolatedHome(root);
-    const env = probeEnvironment({ PATH: "path" }, isolated);
-    // Its text is inside the scratch folder; where it leads is not.
-    expect(isolated.HOME.startsWith(scratch)).toBe(true);
-    expect(() => assertIsolated(env, scratch, isolated)).toThrow(/HOME=.* is not inside the scratch folder/);
+    // A junction needs no privilege on Windows, and a directory symlink none
+    // elsewhere; a host that refuses either cannot run this case.
+    try {
+      symlinkSync(outside, join(root, "home"), process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error.code)) {
+        context.skip(
+          `this host cannot create a ${process.platform === "win32" ? "junction" : "symlink"}: ${error.code}`,
+        );
+      }
+      throw error;
+    }
+    // Refused before anything is created: the folder the link leads to is as it was.
+    expect(() => isolatedHome(root, scratch)).toThrow(/home.* is not inside the scratch folder/);
+    expect(readdirSync(outside, { recursive: true }).sort()).toEqual(before);
+    // And a launch through it is refused: the text is inside, the location is not.
+    const clean = isolatedHome(join(scratch, "clean"), scratch);
+    const linked = { ...clean, HOME: join(root, "home"), USERPROFILE: join(root, "home") };
+    expect(() => assertIsolated(probeEnvironment({ PATH: "path" }, linked), scratch, linked)).toThrow(
+      /HOME=.* is not inside the scratch folder/,
+    );
+    expect(readdirSync(outside, { recursive: true }).sort()).toEqual(before);
   });
 
   it.skipIf(process.platform !== "win32")("accepts the scratch folder under its 8.3 short name", async () => {
@@ -489,24 +506,24 @@ describe("Codex model-request and Stop-notice runners", () => {
     expect(short.toUpperCase(), "8.3 names are generated on this volume").not.toBe(long.toUpperCase());
     // The case built under the long name, the scratch folder named by its short
     // one, and the reverse: both name the same place.
-    const fromLong = isolatedHome(join(long, "case"));
+    const fromLong = isolatedHome(join(long, "case"), long);
     expect(() => assertIsolated(probeEnvironment({}, fromLong), short, fromLong)).not.toThrow();
-    const fromShort = isolatedHome(join(short, "other"));
+    const fromShort = isolatedHome(join(short, "other"), short);
     expect(() => assertIsolated(probeEnvironment({}, fromShort), long, fromShort)).not.toThrow();
   });
 
   it("refuses another case's folders, though they are inside the scratch folder", async () => {
     const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-cases-");
-    const first = isolatedHome(join(scratch, "first"));
-    const second = isolatedHome(join(scratch, "second"));
+    const first = isolatedHome(join(scratch, "first"), scratch);
+    const second = isolatedHome(join(scratch, "second"), scratch);
     expect(() => assertIsolated(probeEnvironment({}, first), scratch, second)).toThrow(/is not this case's/);
   });
 
   it("refuses to start a child with no working folder, or one outside the scratch folder", async () => {
     const { assertLaunch, isolatedHome, probeEnvironment } = await runner();
     const scratch = tempDir("hooknostic-launch-");
-    const expected = isolatedHome(join(scratch, "case"));
+    const expected = isolatedHome(join(scratch, "case"), scratch);
     const env = probeEnvironment({}, expected);
     expect(() => assertLaunch({ env, scratch, expected })).toThrow(/needs a working folder/);
     expect(() => assertLaunch({ cwd: "", env, scratch, expected })).toThrow(/needs a working folder/);

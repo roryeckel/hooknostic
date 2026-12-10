@@ -36,8 +36,10 @@ import {
   assertLaunch,
   codexConfig,
   isolatedHome,
+  makeFolderInside,
   probeEnvironment,
   scratchOption,
+  writeFileInside,
 } from "./runner.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -72,7 +74,7 @@ mkdirSync(PARENT, { recursive: true });
  * `expected`, which every launch from it is checked against.
  */
 function caseEnvironment(root, extra = {}) {
-  const expected = isolatedHome(root);
+  const expected = isolatedHome(root, PARENT);
   const env = probeEnvironment(process.env, { ...expected, ...extra });
   assertIsolated(env, PARENT, expected);
   return { env, expected };
@@ -82,7 +84,7 @@ function caseEnvironment(root, extra = {}) {
 function utilityChild(prefix) {
   const root = mkdtempSync(join(PARENT, prefix));
   const cwd = join(root, "work");
-  mkdirSync(cwd, { recursive: true });
+  makeFolderInside(cwd, PARENT);
   return { cwd, ...caseEnvironment(root) };
 }
 
@@ -284,12 +286,12 @@ function prepare(name, scenario) {
   const answersPath = join(root, "answers.json");
   const { env, expected } = caseEnvironment(root, { HKN_CAPTURE_DIR: root, HKN_TEE_ANSWERS: answersPath });
   const home = env.CODEX_HOME;
-  mkdirSync(join(project, ".codex"), { recursive: true });
-  writeFileSync(join(project, "README.md"), "# model request probe\n");
-  writeFileSync(join(root, "tee.mjs"), TEE, "utf8");
+  makeFolderInside(join(project, ".codex"), PARENT);
+  writeFileInside(join(project, "README.md"), "# model request probe\n", PARENT);
+  writeFileInside(join(root, "tee.mjs"), TEE, PARENT, "utf8");
   const teePath = join(root, "tee.mjs").replaceAll("\\", "/");
   const answers = Object.fromEntries(scenario.hooks.filter((hook) => hook.answer).map((hook) => [hook.label, hook.answer]));
-  writeFileSync(answersPath, JSON.stringify(answers), "utf8");
+  writeFileInside(answersPath, JSON.stringify(answers), PARENT, "utf8");
   const hooks = {};
   for (const hook of scenario.hooks) {
     (hooks[hook.event] ??= []).push({
@@ -297,13 +299,13 @@ function prepare(name, scenario) {
       hooks: [{ type: "command", command: `node "${teePath}" ${hook.label}`, timeout: hook.timeout ?? 30, ...hook.extra }],
     });
   }
-  writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
+  writeFileInside(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2), PARENT);
   runChecked("git", ["init", "-q"], { cwd: project, env, expected });
   return { root, project, home, env, expected, log: join(root, "tee.jsonl"), answers: answersPath };
 }
 
 function writeConfig(scratch, baseUrl, scenario) {
-  writeFileSync(
+  writeFileInside(
     join(scratch.home, "config.toml"),
     codexConfig({
       model: MODEL,
@@ -312,6 +314,7 @@ function writeConfig(scratch, baseUrl, scenario) {
       settings: scenario.config,
       provider: scenario.provider,
     }),
+    PARENT,
   );
 }
 

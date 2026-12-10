@@ -38,16 +38,44 @@ export const ISOLATED_NAMES = [
 export const REQUIRED_VALUES = { NODE_V8_COVERAGE: "", GIT_CONFIG_NOSYSTEM: "1" };
 
 /**
+ * Throws unless `path` resolves, junctions, links and short names followed,
+ * strictly inside `scratch`. Call it before creating anything there.
+ *
+ * @param {string} path
+ * @param {string} scratch
+ */
+export function assertInside(path, scratch) {
+  if (typeof scratch !== "string" || scratch === "") throw new Error("a scratch folder is required");
+  if (!insideCanonical(path, scratch)) throw new Error(`${path} is not inside the scratch folder ${scratch}`);
+}
+
+/** mkdirSync(path, recursive), refused unless `path` resolves inside `scratch` first. */
+export function makeFolderInside(path, scratch) {
+  assertInside(path, scratch);
+  mkdirSync(path, { recursive: true });
+}
+
+/** writeFileSync, refused unless `path` resolves inside `scratch` first. */
+export function writeFileInside(path, data, scratch, options) {
+  assertInside(path, scratch);
+  writeFileSync(path, data, options);
+}
+
+/**
  * A case's environment settings, with every folder inside `root` created:
  * the home, temp and Codex folders in {@link ISOLATED_NAMES}, git's global
  * config file (empty), the four XDG base folders, and {@link REQUIRED_VALUES}.
  * Pass the result as `extra` to {@link probeEnvironment}, which removes every
  * inherited spelling first, and as `expected` to {@link assertIsolated}.
  *
+ * Every destination is checked inside `scratch` before anything is created, so
+ * a junction or link in the case folder never has a folder made through it.
+ *
  * @param {string} root an absolute folder inside the run's scratch folder
+ * @param {string} scratch the run's scratch folder
  * @returns {Record<string, string>}
  */
-export function isolatedHome(root) {
+export function isolatedHome(root, scratch) {
   const home = join(root, "home");
   const xdg = join(root, "xdg");
   const folders = {
@@ -64,9 +92,11 @@ export function isolatedHome(root) {
     XDG_CACHE_HOME: join(xdg, "cache"),
     XDG_STATE_HOME: join(xdg, "state"),
   };
-  for (const folder of Object.values(folders)) mkdirSync(folder, { recursive: true });
   const gitConfig = join(root, "gitconfig");
-  writeFileSync(gitConfig, "", { flag: "a" });
+  // All of them first, then create: nothing is made if any one leads outside.
+  for (const path of [root, ...Object.values(folders), gitConfig]) assertInside(path, scratch);
+  for (const folder of [root, ...Object.values(folders)]) makeFolderInside(folder, scratch);
+  writeFileInside(gitConfig, "", scratch, { flag: "a" });
   return { ...folders, GIT_CONFIG_GLOBAL: gitConfig, ...REQUIRED_VALUES };
 }
 
