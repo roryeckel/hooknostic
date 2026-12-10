@@ -98,13 +98,7 @@ function tripwire(root, log) {
 function runRunner(
   runner,
   args,
-  {
-    binaryVariable,
-    version = `opencode v${OPENCODE_V2}`,
-    extra = () => ({}),
-    asCallerStarts = false,
-    standInPreload,
-  } = {},
+  { binaryVariable, version = `opencode v${OPENCODE_V2}`, extra = () => ({}), asCallerStarts = false } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "hooknostic-runner-launches-")));
   temp.push(dir);
@@ -144,7 +138,6 @@ function runRunner(
   const started = asCallerStarts
     ? runnerEnvironment(env, {
         pass: ["HKN_TEST_START_LOG", "HKN_TEST_STAND_IN", "HKN_TEST_STAND_IN_VERSION"],
-        standInPreload: standInPreload?.(dir),
       })
     : env;
   const result = spawnSync(
@@ -214,27 +207,27 @@ describe("capture runner launches", () => {
     expect(readdirSync(join(run.dir, "host-raw"))).toEqual([]);
   }, 150_000);
 
-  // The one way to hand a recorder to a stand-in harness (STAND_IN_PRELOAD):
-  // the caller names it to runnerEnvironment, and the runner's launches set it
-  // as the harness's NODE_OPTIONS. The host's own NODE_OPTIONS never gets there.
-  it("hands a recorder named on purpose to the stand-in harness, and only that one", () => {
+  // No launch reads HKN_STAND_IN_PRELOAD: a runner started by hand with it set
+  // puts no NODE_OPTIONS on any child, and its recorder never runs. A stand-in
+  // loads its own recorder (this file's preload does, in the runner's process).
+  it("ignores HKN_STAND_IN_PRELOAD when a runner is started by hand", () => {
     const run = runRunner(".capture/opencode-v2-plugin-throw/drive.mjs", () => ["run:none"], {
       binaryVariable: "HKN_OPENCODE_BINARY",
-      asCallerStarts: true,
-      standInPreload: (dir) => {
+      extra: (dir) => {
         const recorder = join(dir, "recorder.mjs");
         writeFileSync(
           recorder,
-          `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(join(dir, "recorder-ran"))}, process.argv.slice(-1)[0] + "\\n");\n`,
+          `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(join(dir, "recorder-ran"))}, "ran\\n");\n`,
         );
-        return recorder;
+        return { HKN_STAND_IN_PRELOAD: recorder };
       },
     });
-    expect(run.starts.length, run.output).toBeGreaterThan(0);
-    const url = pathToFileURL(join(run.dir, "recorder.mjs")).href;
-    for (const start of run.starts) expect(start.homes.NODE_OPTIONS).toBe(`--import=${url}`);
-    // The recorder ran in each stand-in start, and the host's preload in none.
-    expect(readFileSync(join(run.dir, "recorder-ran"), "utf8").trim().split("\n")).toHaveLength(run.starts.length);
+    expect(
+      run.starts.map((start) => start.args[0]),
+      run.output,
+    ).toEqual(["--version", "run"]);
+    for (const start of run.starts) expect(start.homes.NODE_OPTIONS).toBeUndefined();
+    expect(existsSync(join(run.dir, "recorder-ran"))).toBe(false);
   }, 150_000);
 
   it("opencode-v2-plugin-stderr keeps the host's environment", () => {

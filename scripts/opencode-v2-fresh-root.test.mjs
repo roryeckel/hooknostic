@@ -57,6 +57,15 @@ describe("the v2 drive's run folder", () => {
     writeFileSync(join(caller, "captured", "events.jsonl"), '{"hook":"earlier-run"}\n');
     writeFileSync(join(caller, "aaa-stale.tgz"), "not a tarball\n");
     const log = join(root, "tripwire.log");
+    // A recorder named in HKN_STAND_IN_PRELOAD, as a person might have it set:
+    // no launch reads that variable, so no child (pnpm, npm, the Node standing
+    // in for OpenCode) runs it.
+    const marker = join(root, "recorder-ran");
+    const recorder = join(root, "recorder.mjs");
+    writeFileSync(
+      recorder,
+      `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(marker)}, process.argv[1] + "\\n");\n`,
+    );
     const pathName = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
     const result = spawnSync(process.execPath, ["--experimental-strip-types", drive, "package"], {
       cwd: root,
@@ -68,6 +77,7 @@ describe("the v2 drive's run folder", () => {
         HKN_OPENCODE_BINARY: process.execPath,
         HKN_CAPTURE_ROOT: caller,
         HOOKNOSTIC_PLAYBACK: "",
+        HKN_STAND_IN_PRELOAD: recorder,
       },
     });
     const output = result.stdout + result.stderr;
@@ -90,5 +100,9 @@ describe("the v2 drive's run folder", () => {
       ["aaa-stale.tgz", "captured", printed.root.slice(caller.length + 1)].sort(),
     );
     expect(existsSync(log) ? readFileSync(log, "utf8") : "", "a harness name was looked up on PATH").toBe("");
+    expect(
+      existsSync(marker) ? readFileSync(marker, "utf8") : "",
+      "a launched child ran HKN_STAND_IN_PRELOAD's recorder",
+    ).toBe("");
   }, 150_000);
 });

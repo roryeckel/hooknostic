@@ -20,7 +20,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, CREDENTIAL_SHAPE, withoutNames } from "./environment-names.mjs";
 
@@ -409,17 +408,9 @@ export function caseLaunch({
   keep = [],
   drop = [],
   platform = process.platform,
-  env = process.env,
 }) {
   const ownFolders = Object.fromEntries(Object.entries(own).map(([name, folder]) => [name, join(caseRoot, folder)]));
-  // A stand-in's recorder, named on purpose by whoever started this process
-  // (runnerEnvironment's standInPreload): the one NODE_OPTIONS a launch sets.
-  const preload = standInPreload(env, platform);
-  const merged = {
-    ...caseFolders(caseRoot, scratch, ownFolders),
-    ...(preload === undefined ? {} : { NODE_OPTIONS: preload }),
-    ...set,
-  };
+  const merged = { ...caseFolders(caseRoot, scratch, ownFolders), ...set };
   const home = merged.HOME;
   const values = {
     ...merged,
@@ -606,28 +597,6 @@ export function toolFolder() {
 }
 
 /**
- * The one way a test hands a recorder to a stand-in harness: the absolute path
- * of an ES module, in this variable, in the environment of the process that
- * builds the harness's launch. That process's every launch ({@link caseLaunch})
- * then sets NODE_OPTIONS=--import=<its URL> on purpose, and nothing else
- * reaches a harness's NODE_OPTIONS: an inherited one is removed with the rest
- * of NODE_*. A runner gets the variable only when its caller passes
- * standInPreload to {@link runnerEnvironment}; an inherited one is dropped there.
- */
-export const STAND_IN_PRELOAD = "HKN_STAND_IN_PRELOAD";
-
-/** NODE_OPTIONS for {@link STAND_IN_PRELOAD} in `env`, or undefined; throws on a path that is not absolute. */
-function standInPreload(env, platform) {
-  const spelled = Object.keys(env).find((name) =>
-    platform === "win32" ? name.toUpperCase() === STAND_IN_PRELOAD : name === STAND_IN_PRELOAD,
-  );
-  const value = spelled === undefined ? undefined : env[spelled];
-  if (value === undefined || value === "") return undefined;
-  if (!isAbsolute(value)) throw new Error(`${STAND_IN_PRELOAD} must be an absolute path: ${value}`);
-  return `--import=${pathToFileURL(value).href}`;
-}
-
-/**
  * The settings a caller hands a runner it starts (a capture runner, drive.mjs),
  * by exact name, when it has them: the lane and the harness build it selects,
  * the selected binary, the network mode, and the ripgrep cache.
@@ -646,19 +615,15 @@ export const RUNNER_SETTINGS = Object.freeze([
  * no credential, NODE_*, GIT_*, proxy, harness or host setting, or record
  * location), less every inherited HKN_*, HOOKNOSTIC_*, npm, pnpm and Corepack
  * setting. Then, explicitly: {@link RUNNER_SETTINGS} and `pass` from `env`,
- * npm's cache folder (npmCache, as the outer environment names it), the stand-in
- * recorder when `standInPreload` is given, and `set` (the output locations
+ * npm's cache folder (npmCache, as the outer environment names it), and `set` (the output locations
  * the caller owns, and anything else it means). A host NODE_OPTIONS preload
  * therefore never runs in the runner, and no inherited record folder
  * (HKN_RAW_DIR among them) reaches it.
  *
  * @param {Record<string, string | undefined>} env
- * @param {{ set?: Record<string, string>, pass?: string[], standInPreload?: string, platform?: string }} [options]
+ * @param {{ set?: Record<string, string>, pass?: string[], platform?: string }} [options]
  */
-export function runnerEnvironment(
-  env = process.env,
-  { set = {}, pass = [], standInPreload, platform = process.platform } = {},
-) {
+export function runnerEnvironment(env = process.env, { set = {}, pass = [], platform = process.platform } = {}) {
   const read = (name) => {
     const spelled = Object.keys(env).find((key) =>
       platform === "win32" ? key.toUpperCase() === name.toUpperCase() : key === name,
@@ -669,10 +634,6 @@ export function runnerEnvironment(
   for (const name of [...RUNNER_SETTINGS, ...pass]) {
     const value = read(name);
     if (value !== undefined && value !== "") handed[name] = value;
-  }
-  if (standInPreload !== undefined) {
-    if (!isAbsolute(standInPreload)) throw new Error(`standInPreload must be an absolute path: ${standInPreload}`);
-    handed[STAND_IN_PRELOAD] = standInPreload;
   }
   const scrubbed = isolatedEnvironment(
     env,

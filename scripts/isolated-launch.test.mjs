@@ -388,15 +388,11 @@ describe("a runner's environment and the stand-in recorder", () => {
     expect(env.npm_config_cache).toBe("/host/npm-cache");
   });
 
-  it("forwards a stand-in recorder only when the caller names it, as an absolute path", () => {
+  it("drops an inherited HKN_STAND_IN_PRELOAD like any other HKN_ name", () => {
     expect(runnerEnvironment(host, { platform: "linux" }).HKN_STAND_IN_PRELOAD).toBeUndefined();
-    expect(
-      runnerEnvironment(host, { standInPreload: "/test/recorder.mjs", platform: "linux" }).HKN_STAND_IN_PRELOAD,
-    ).toBe("/test/recorder.mjs");
-    expect(() => runnerEnvironment(host, { standInPreload: "recorder.mjs", platform: "linux" })).toThrow(/absolute/);
   });
 
-  it("sets a launch's NODE_OPTIONS from the recorder its process was handed, and from nothing else", () => {
+  it("never sets a launch's NODE_OPTIONS, whatever HKN_STAND_IN_PRELOAD says", () => {
     const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-stand-in-recorder-")));
     try {
       const recorder = join(scratch, "recorder.mjs");
@@ -405,20 +401,27 @@ describe("a runner's environment and the stand-in recorder", () => {
         recorder,
         `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n`,
       );
-      const run = (outer) => {
-        const launch = caseLaunch({ scratch, caseRoot: join(scratch, "case"), env: outer });
+      // Set in this process's own environment, as a person's shell would have it.
+      process.env.HKN_STAND_IN_PRELOAD = recorder;
+      let launch;
+      try {
+        launch = caseLaunch({ scratch, caseRoot: join(scratch, "case") });
+      } finally {
+        delete process.env.HKN_STAND_IN_PRELOAD;
+      }
+      expect(launch.values.NODE_OPTIONS).toBeUndefined();
+      for (const outer of [
+        { ...process.env, HKN_STAND_IN_PRELOAD: recorder },
+        { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(recorder).href}` },
+      ]) {
         const { env, expected } = caseEnvironment(launch, {}, outer);
+        expect(Object.keys(env).filter((name) => /^node_options$/i.test(name))).toEqual([]);
         const cwd = join(scratch, "case", "work");
         mkdirSync(cwd, { recursive: true });
         assertCaseLaunch(launch, cwd, env, expected);
-        return spawnSync(process.execPath, ["-e", "0"], { cwd, env });
-      };
-      // The host's own NODE_OPTIONS is removed: nothing runs.
-      expect(run({ ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(recorder).href}` }).status).toBe(0);
+        expect(spawnSync(process.execPath, ["-e", "0"], { cwd, env }).status).toBe(0);
+      }
       expect(existsSync(marker)).toBe(false);
-      // Named on purpose, it runs in the launched child.
-      expect(run({ ...process.env, HKN_STAND_IN_PRELOAD: recorder }).status).toBe(0);
-      expect(existsSync(marker)).toBe(true);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

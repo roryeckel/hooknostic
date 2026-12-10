@@ -567,15 +567,15 @@ runner a test names, and their imports), each `checked`, `runner` or
   pass on their own environment, which is the checked one their parent started
   them with.
 
-**Handing a recorder to a stand-in harness.** A launch never inherits
-`NODE_OPTIONS`. A test that needs a preload in a stand-in harness names it on
-purpose: it passes `standInPreload: <absolute path of an ES module>` to
-`runnerEnvironment`, which sets `HKN_STAND_IN_PRELOAD` in the runner's
-environment, and every launch that runner builds (`caseLaunch`, so
-`playbackLaunch` too) then sets `NODE_OPTIONS=--import=<that module's URL>`
-on the harness it starts. A test that builds launches in its own process sets
-`HKN_STAND_IN_PRELOAD` there. An inherited `HKN_STAND_IN_PRELOAD` is dropped
-by `runnerEnvironment` like any other `HKN_*` name. CI sets it nowhere.
+**A stand-in harness's recorder is the stand-in's own.** A launch never
+inherits `NODE_OPTIONS` and never sets it, so no preload reaches a harness,
+a package tool or any other child a launch starts. A test that needs to
+record what a stand-in harness was given puts the recording in the stand-in.
+A stand-in script imports its recorder. A native stand-in (a copy of
+`node.exe` named after the harness) is started by the test's own wrapper
+with the recorder as its first argument. Or the test preloads a recorder into
+the runner's own process (`node --import <recorder> <runner>`), which then
+sees every start the runner makes, as `scripts/runner-launches.test.mjs` does.
 
 The capture runners under `.capture/` that start OpenCode against the loopback
 model have their own check, run the same way for an OpenCode lane. With
