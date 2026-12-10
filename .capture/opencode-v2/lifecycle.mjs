@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { outputPath } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 export async function readEventRecords(path) {
@@ -71,29 +73,29 @@ export async function driveLifecycle({ executable, root, project, env, model, re
     if (env.HKN_PROBE_EFFECT.startsWith("sessions")) {
       const { auditSessions } = await import("./session-audit.mjs");
       const outcomes = await auditSessions({ api, wait, records, model, project, denied: env.HKN_PROBE_EFFECT !== "sessions" });
-      await writeFile(join(root, "sessions.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      await writeFile(outputPath(root, "sessions.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "codemode-ask") {
       const audit = await (await import("./codemode-audit.mjs")).auditCodeMode({ api, wait, records, model, project, root });
-      await writeFile(join(root, "codemode.json"), JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      await writeFile(outputPath(root, "codemode.json"), JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "decline" || env.HKN_PROBE_EFFECT === "decline-reply") {
       const outcomes = await (await import("./decline-audit.mjs")).auditDecline({
         api, wait, records, model, project, root, reply: env.HKN_PROBE_EFFECT === "decline-reply",
       });
-      await writeFile(join(root, "decline.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      await writeFile(outputPath(root, "decline.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "stop") {
       const audit = await (await import("./stop-audit.mjs")).auditStops({ api, wait, records, model, project });
-      await writeFile(join(root, "stops.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
+      await writeFile(outputPath(root, "stops.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.startsWith("subagent-reload") || env.HKN_PROBE_EFFECT === "subagent-api-child") {
       const audit = await (await import("./reload-audit.mjs")).auditReload({ api, wait, records, model, project, restart, mode: env.HKN_PROBE_EFFECT });
-      await writeFile(join(root, "reload.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
+      await writeFile(outputPath(root, "reload.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.endsWith("-oauth")) {
@@ -142,7 +144,7 @@ export async function driveLifecycle({ executable, root, project, env, model, re
       }
     }
     await writeFile(
-      join(root, "lifecycle.json"),
+      outputPath(root, "lifecycle.json"),
       JSON.stringify({ sessions, audits, records: await records(), requests: model.requests, urls: model.urls, errors: model.errors, stdout, stderr }, null, 2),
     );
     console.log(JSON.stringify({ lifecycle: "complete", sessions }));

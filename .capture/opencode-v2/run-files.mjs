@@ -1,6 +1,8 @@
 // What a run of OpenCode v2's drive (drive.mjs) owns in its case root: only
-// what a run of this drive created. A run records each file and folder it
-// created in a manifest in the root (MANIFEST). The next run removes exactly
+// what a run of this drive created. A run creates each output exclusively, at
+// the moment it first writes it (outputPath) or, for what OpenCode's processes
+// append to, when the run starts; and records in a manifest in the root
+// (MANIFEST) only those files, while they are still the files it created. The next run removes exactly
 // what that manifest names, and only names this drive can create (claimable).
 // Then it refuses, rather than deletes or appends to, any file left at one of
 // its own output names (outputFiles), which no run of this drive created.
@@ -9,8 +11,19 @@
 // scripts/opencode-v2-containment.test.mjs pins the literal names against the
 // drive's code, and covers the computed ones by behaviour.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, normalize } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { isAbsolute, join, normalize, resolve } from "node:path";
 
 import { DIAGNOSTIC_FILES, outputLog } from "../../packages/cli/test/playback-diagnostics.ts";
 
@@ -96,12 +109,15 @@ function relativeEntry(entry) {
 /**
  * Whether `entry` (relative to the root) names something this drive can
  * create: an output name, a name it creates when needed, the pack folder, or
- * anything inside a folder it creates.
+ * anything inside a folder it creates. On Windows, in any case: the file
+ * system folds it, so PHASES.jsonl is phases.jsonl (and a manifest naming both
+ * records one file twice).
  */
 export function claimable(entry) {
-  const name = relativeEntry(entry);
-  if (name === undefined) return false;
-  if (outputFiles().map((file) => file.replaceAll("\\", "/")).includes(name)) return true;
+  const spelled = relativeEntry(entry);
+  if (spelled === undefined) return false;
+  const name = fold(spelled);
+  if (outputFiles().some((file) => fold(file.replaceAll("\\", "/")) === name)) return true;
   const [first, ...rest] = name.split("/");
   if (rest.length === 0) return CREATED_WHEN_NEEDED.includes(first) || PACKED.test(first);
   return (CREATED_WHEN_NEEDED.includes(first) && first !== ".npmrc") || PACKED.test(first);
@@ -132,6 +148,7 @@ function walk(root, folder) {
  */
 function planCleanup(root, realRoot) {
   const plan = { files: [], folders: [], recorded: new Set(), problems: [] };
+  const seen = new Map();
   const path = join(root, MANIFEST);
   if (!existsSync(path)) return plan;
   let manifest;
@@ -163,8 +180,17 @@ function planCleanup(root, realRoot) {
       plan.problems.push(`${MANIFEST} records ${JSON.stringify(file?.path)}, which is not a file this drive creates`);
       continue;
     }
-    plan.recorded.add(name);
+    // One entry per file: by name (case-folded on Windows), and by real location.
     const full = join(root, name);
+    const keys = [`name:${fold(name)}`];
+    if (existsSync(full)) keys.push(`real:${fold(realpathSync.native(full))}`);
+    const earlier = keys.map((key) => seen.get(key)).find((entry) => entry !== undefined);
+    if (earlier !== undefined) {
+      plan.problems.push(`${MANIFEST} records ${earlier} more than once${earlier === name ? "" : ` (also as ${name})`}`);
+      continue;
+    }
+    for (const key of keys) seen.set(key, name);
+    plan.recorded.add(name);
     if (!existsSync(full)) continue;
     const stat = lstatSync(full);
     if (!stat.isFile() || stat.size !== file.size || digest(full) !== file.sha256) {
@@ -182,6 +208,38 @@ function planCleanup(root, realRoot) {
   return plan;
 }
 
+/** The outputs OpenCode's processes append to, which the run creates when it starts. */
+const APPENDED = [...Object.values(SINKS), ...TEE_RECORDS.map((file) => `${CAPTURE_DIR}/${file}`)];
+
+/** The run this process started (startRun): its root, and each output it created, by file id. */
+let active;
+
+/**
+ * The path of output `name` in `root`, for writing. In the root of this
+ * process's run, the first ask creates the file exclusively, and records it
+ * as the run's, by file id; something already there is refused, being no
+ * creation of this run's. Later asks return the same path. In any other root
+ * (a mode driven alone, by a test), only the path.
+ */
+export function outputPath(root, name) {
+  const key = name.replaceAll("\\", "/");
+  const path = join(root, key);
+  if (active === undefined || resolve(root) !== active.root || active.created.has(key)) return path;
+  if (!outputFiles().some((file) => file.replaceAll("\\", "/") === key)) {
+    throw new Error(`${key} is not an output of this drive (run-files.mjs)`);
+  }
+  try {
+    writeFileSync(path, "", { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(
+      `Refusing to write ${key} in ${root}: something is already there that this run did not create. Use a fresh case root.`,
+    );
+  }
+  active.created.set(key, lstatSync(path, { bigint: true }).ino);
+  return path;
+}
+
 /**
  * Starts a run in `root` (already checked for links: outward-links.mjs).
  *
@@ -193,11 +251,20 @@ function planCleanup(root, realRoot) {
  * recorded files removed, one by one, and each recorded folder if it is then
  * empty: anything else in it stays.
  *
- * When this process exits, the run records what it created: every output and
- * every file under what it claimed, with size and digest, and the folders it
- * claimed, with the root's real location and a run id. Returns `own(entry)`,
- * which claims a name the run is about to create: its path in the root,
- * refused if something is already there.
+ * Then the run creates, exclusively, the outputs OpenCode's processes append
+ * to (the sinks and the tee's record: APPENDED), so that they append to files
+ * the run made. Every other output is created exclusively when the run first
+ * writes it (outputPath). project/permission-executed.txt is the exception:
+ * a shell command the model runs creates it, and decline-audit.mjs reads its
+ * absence, so the run neither creates nor records it, and a later run in the
+ * same root refuses it as an unrecorded output.
+ *
+ * When this process exits, the run records only what it created: each output
+ * it created, while it is still that file (the same file id), and every file
+ * under what it claimed (own), with size and digest; the folders it claimed;
+ * the root's real location; and a run id. Returns `own(entry)`, which claims
+ * a name the run is about to create: its path in the root, refused if
+ * something is already there.
  */
 export function startRun(root) {
   const realRoot = realpathSync.native(root);
@@ -224,12 +291,17 @@ export function startRun(root) {
   rmSync(join(root, MANIFEST), { force: true });
   const claimed = new Set();
   const runId = randomUUID();
+  const created = new Map();
+  active = { root: resolve(root), created };
+  mkdirSync(join(root, CAPTURE_DIR), { recursive: true });
+  for (const name of APPENDED) outputPath(root, name);
   process.on("exit", () => {
     const files = new Set();
     const folders = new Set();
-    for (const file of outputFiles()) {
-      const name = file.replaceAll("\\", "/");
-      if (existsSync(join(root, name)) && lstatSync(join(root, name)).isFile()) files.add(name);
+    for (const [name, id] of created) {
+      // Still the file the run created: not removed, not replaced by another.
+      const stat = existsSync(join(root, name)) ? lstatSync(join(root, name), { bigint: true }) : undefined;
+      if (stat?.isFile() && stat.ino === id) files.add(name);
     }
     for (const entry of claimed) {
       if (!existsSync(join(root, entry))) continue;

@@ -27,11 +27,11 @@ assertNoOutwardLinks(root);
 // Then what the previous run recorded creating goes, and a file this run would
 // write that no run of this drive created is refused (run-files.mjs). Anything
 // else in the root, such as what a caller placed there, is left as it is.
-const { CAPTURE_DIR, OUTPUT_PHASES, SINKS, startRun } = await import("./run-files.mjs");
+const { CAPTURE_DIR, OUTPUT_PHASES, outputPath, SINKS, startRun } = await import("./run-files.mjs");
 const { own } = startRun(root);
 console.log(JSON.stringify({ root, effect }));
 const { createPlaybackDiagnostics } = await import("../../packages/cli/test/playback-diagnostics.ts");
-const diagnostics = createPlaybackDiagnostics(root, effect);
+const diagnostics = createPlaybackDiagnostics(root, effect, (name) => outputPath(root, name));
 process.on("uncaughtExceptionMonitor", error => diagnostics.fail(error));
 const { startModelPlayback, buildPlaybackArtifact, runProcess, resolveNativeExecutable, openCodeV2PlaybackEnv } = await diagnostics.run(
   "load-playback-helpers", () => import("../../packages/cli/test/harness-playback.ts"),
@@ -425,7 +425,7 @@ if (effect === "lifecycle" || effect.startsWith("sessions") || effect.startsWith
     clearInterval(snapshotTimer);
     snapshotRequests();
     await model.close();
-    if (remote) await writeFile(join(root, "remote.json"), JSON.stringify({ requests: remote.requests, errors: remote.errors }, null, 2));
+    if (remote) await writeFile(outputPath(root, "remote.json"), JSON.stringify({ requests: remote.requests, errors: remote.errors }, null, 2));
     await remote?.close();
   }
   process.exit(0);
@@ -465,14 +465,15 @@ try {
     const startup = packagePath
       ? join(packagePath, "package/src/startup.json")
       : join(project, "portable/startup.json");
-    await copyFile(startup, join(root, "mcp-startup.json"));
+    // Written, not copied: into the file the run created, which keeps its id.
+    await writeFile(outputPath(root, "mcp-startup.json"), await readFile(startup));
   }
   await writeFile(
-    join(root, "result.json"),
+    outputPath(root, "result.json"),
     JSON.stringify({ code, stdout, stderr, requests: model.requests, errors: model.errors }, null, 2),
   );
-  if (registry) await writeFile(join(root, "registry.json"), JSON.stringify(registry.requests, null, 2));
-  if (remote) await writeFile(join(root, "remote.json"), JSON.stringify(remote.requests, null, 2));
+  if (registry) await writeFile(outputPath(root, "registry.json"), JSON.stringify(registry.requests, null, 2));
+  if (remote) await writeFile(outputPath(root, "remote.json"), JSON.stringify(remote.requests, null, 2));
   const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8").catch(() => ""))
     .trim()
     .split("\n")
@@ -481,7 +482,7 @@ try {
   if (registry) {
     const skill = captured.find(row => row.hook === "skills")?.event.find(skill => skill.id === "combined-example/greet");
     if (!skill) throw new Error("Registry package skill was not registered");
-    await copyFile(join(skill.path, "../../../src/startup.json"), join(root, "mcp-startup.json"));
+    await writeFile(outputPath(root, "mcp-startup.json"), await readFile(join(skill.path, "../../../src/startup.json")));
   }
   console.log(
     JSON.stringify({

@@ -9,8 +9,16 @@ export const DIAGNOSTIC_FILES = ["phases.jsonl", "current-phase.json", "failure.
 /** The file a phase's output on one stream is appended to. */
 export const outputLog = (phase: string, stream: "stdout" | "stderr"): string => `${phase}.${stream}.log`;
 
-/** Persist progress immediately: the test's outer timeout can kill the driver before finally runs. */
-export function createPlaybackDiagnostics(root: string, effect: string) {
+/**
+ * Persist progress immediately: the test's outer timeout can kill the driver before finally runs.
+ * `path` gives the path each file is written at (default: in `root`); OpenCode v2's drive passes
+ * its run's outputPath, which creates each file as the run's own the first time.
+ */
+export function createPlaybackDiagnostics(
+  root: string,
+  effect: string,
+  path: (name: string) => string = (name) => join(root, name),
+) {
   let currentPhase = "bootstrap";
   let failed = false;
   const started = Date.now();
@@ -26,8 +34,8 @@ export function createPlaybackDiagnostics(root: string, effect: string) {
       ...details,
     };
     const line = JSON.stringify(entry) + "\n";
-    appendFileSync(join(root, DIAGNOSTIC_FILES[0]), line);
-    writeFileSync(join(root, DIAGNOSTIC_FILES[1]), line);
+    appendFileSync(path(DIAGNOSTIC_FILES[0]), line);
+    writeFileSync(path(DIAGNOSTIC_FILES[1]), line);
     process.stderr.write(`[opencode-v2 phase] ${line}`);
   }
 
@@ -36,7 +44,7 @@ export function createPlaybackDiagnostics(root: string, effect: string) {
     failed = true;
     const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
     record(currentPhase, "failed", { error: message });
-    writeFileSync(join(root, DIAGNOSTIC_FILES[2]), JSON.stringify({ phase: currentPhase, error: message }) + "\n");
+    writeFileSync(path(DIAGNOSTIC_FILES[2]), JSON.stringify({ phase: currentPhase, error: message }) + "\n");
   }
 
   return {
@@ -59,11 +67,11 @@ export function createPlaybackDiagnostics(root: string, effect: string) {
       }
     },
     output(phase: string, stream: "stdout" | "stderr", chunk: string) {
-      appendFileSync(join(root, outputLog(phase, stream)), chunk);
+      appendFileSync(path(outputLog(phase, stream)), chunk);
       process.stderr.write(`[opencode-v2 ${phase} ${stream}] ${chunk}`);
     },
     snapshot(name: string, value: unknown) {
-      writeFileSync(join(root, name), JSON.stringify(value, null, 2) + "\n");
+      writeFileSync(path(name), JSON.stringify(value, null, 2) + "\n");
     },
   };
 }

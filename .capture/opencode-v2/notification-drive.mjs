@@ -1,6 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+
+import { outputPath } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 export async function driveNotifications({ executable, root, project, env, pty }) {
@@ -15,7 +17,7 @@ export async function driveNotifications({ executable, root, project, env, pty }
       if (exited) throw new Error("TUI exited before rendering the notification");
       await delay(100);
     }
-    await writeFile(join(root, "terminal.txt"), transcript);
+    await writeFile(outputPath(root, "terminal.txt"), transcript);
     const records = (await readFile(env.HKN_NOTIFICATION_TRACE, "utf8")).trim().split("\n").map(JSON.parse);
     if (!transcript.includes("hooknostic-server-notification") || !records.some(row => row.phase === "client-received") || records.some(row => row.phase === "error"))
       throw new Error("Server notification was not rendered: " + JSON.stringify(records));

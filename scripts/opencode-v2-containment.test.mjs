@@ -2,10 +2,12 @@
 // a file it writes, in place or by append, that is a link out of the root or
 // a hard link to a file outside it is refused before anything is written or
 // started, and the records an earlier run appended do not carry into a new one.
+import { createHash } from "node:crypto";
 import {
   existsSync,
   linkSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -13,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -34,13 +36,23 @@ writeFileSync(
   recorder,
   'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.HKN_LAUNCH_RECORD, "started\\n");\nprocess.exit(1);\n',
 );
+// A caller acting during a run: preloaded into the drive's process, its exit
+// listener comes before the run's, so it creates oauth.json (an output name
+// observe mode never writes) after the run's work and before the run records.
+const callerDuringRun = join(root, "caller-during-run.mjs");
+writeFileSync(
+  callerDuringRun,
+  'import { writeFileSync } from "node:fs";\nimport { join } from "node:path";\n' +
+    'process.on("exit", () => writeFileSync(join(process.env.HKN_CAPTURE_ROOT, "oauth.json"), "the caller\'s\\n"));\n',
+);
 const stand = writeStandIns(join(root, "stand-ins"), recorder, { names: ["opencode"] });
 const opencode = join(stand, process.platform === "win32" ? "opencode.cmd" : "opencode");
 
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
-async function runDrive(name, caseRoot, effect = "observe") {
+async function runDrive(name, caseRoot, effect = "observe", { preload } = {}) {
   const record = join(root, `${name}.record`);
-  const result = await runProcess(process.execPath, ["--experimental-strip-types", drive, effect], {
+  const imports = preload ? ["--import", pathToFileURL(preload).href] : [];
+  const result = await runProcess(process.execPath, ["--experimental-strip-types", ...imports, drive, effect], {
     cwd: REPO,
     timeoutMs: 180_000,
     env: {
@@ -115,6 +127,8 @@ describe("OpenCode v2's drive in a reused case root", () => {
       for (const match of source.matchAll(/(?:writeFile|appendFile|copyFile)(?:Sync)?\([^)]*?join\(root, "([^"]+)"\)/g))
         written.add(match[1]);
       for (const match of source.matchAll(/diagnostics\.snapshot\("([^"]+)"/g)) written.add(match[1]);
+      // A file the run creates as it first writes it (run-files.mjs).
+      for (const match of source.matchAll(/\boutputPath\(root, "([^"]+)"\)/g)) written.add(match[1]);
       // The permission probe's appends, in the project.
       for (const match of source.matchAll(/appendFileSync\('([^']+)'/g)) written.add(`project/${match[1]}`);
       // What the run claims as it creates it.
@@ -206,29 +220,39 @@ describe("OpenCode v2's drive in a reused case root", () => {
     expect(result.started, "OpenCode was started").toBe(false);
   };
 
+  const NPMRC = "registry=https://registry.example.invalid/\n";
+
   it("refuses a manifest copied in that names a caller's .npmrc, and keeps the file", async () => {
     for (const [label, manifest] of [
       ["list", JSON.stringify([".npmrc"])],
       [
+        // Well formed, and every file it records matches by size and digest:
+        // its only fault is that it describes another root.
         "other-root",
         JSON.stringify({
           version: 1,
           runId: "copied",
           root: join(root, "somewhere-else"),
-          files: [{ path: ".npmrc", size: 1, sha256: "0".repeat(64) }],
-          dirs: [],
+          files: [
+            {
+              path: ".npmrc",
+              // ASCII: one byte a character.
+              size: NPMRC.length,
+              sha256: createHash("sha256").update(NPMRC).digest("hex"),
+            },
+          ],
+          folders: [],
         }),
       ],
     ]) {
       const caseRoot = join(root, `case-copied-${label}`);
       mkdirSync(caseRoot, { recursive: true });
-      writeFileSync(join(caseRoot, ".npmrc"), "registry=https://registry.example.invalid/\n");
+      writeFileSync(join(caseRoot, ".npmrc"), NPMRC);
       writeFileSync(join(caseRoot, MANIFEST), manifest);
       const result = await runDrive(`copied-${label}`, caseRoot);
       refusedLeavingAll(result);
-      expect(readFileSync(join(caseRoot, ".npmrc"), "utf8"), label).toBe(
-        "registry=https://registry.example.invalid/\n",
-      );
+      if (label === "other-root") expect(result.output).toMatch(/describes another root/);
+      expect(readFileSync(join(caseRoot, ".npmrc"), "utf8"), label).toBe(NPMRC);
     }
   }, 400_000);
 
@@ -272,4 +296,39 @@ describe("OpenCode v2's drive in a reused case root", () => {
     expect(result.code).not.toBe(0);
     expect(result.output).toMatch(/Refusing to create relocated/);
   }, 400_000);
+
+  it("does not record a file a caller created at an output name during the run, which the next run keeps and refuses", async () => {
+    const caseRoot = join(root, "case-caller-during");
+    const note = join(caseRoot, "oauth.json");
+    await runDrive("caller-during-first", caseRoot, "observe", { preload: callerDuringRun });
+    expect(readFileSync(note, "utf8"), "the caller's file, made during the run").toBe("the caller's\n");
+    const manifest = JSON.parse(readFileSync(join(caseRoot, MANIFEST), "utf8"));
+    expect(manifest.files.map((file) => file.path)).not.toContain("oauth.json");
+    expect(manifest.files.map((file) => file.path)).toContain("phases.jsonl");
+    const result = await runDrive("caller-during-second", caseRoot);
+    refusedLeavingAll(result);
+    expect(result.output).toMatch(/oauth\.json is there, and no earlier run of this drive recorded creating it/);
+    expect(readFileSync(note, "utf8")).toBe("the caller's\n");
+  }, 400_000);
+
+  it("refuses a manifest that records one file twice, deleting nothing", async () => {
+    const spellings = [
+      ["same path", "phases.jsonl"],
+      ["another spelling", "./phases.jsonl"],
+    ];
+    if (process.platform === "win32") spellings.push(["another case", "PHASES.jsonl"]);
+    for (const [label, spelling] of spellings) {
+      const caseRoot = join(root, `case-duplicate-${label.replace(" ", "-")}`);
+      await runDrive(`duplicate-${label.replace(" ", "-")}-first`, caseRoot);
+      const manifest = JSON.parse(readFileSync(join(caseRoot, MANIFEST), "utf8"));
+      const recorded = manifest.files.find((file) => file.path === "phases.jsonl");
+      manifest.files.push({ ...recorded, path: spelling });
+      writeFileSync(join(caseRoot, MANIFEST), JSON.stringify(manifest));
+      const before = readdirSync(caseRoot, { recursive: true }).sort();
+      const result = await runDrive(`duplicate-${label.replace(" ", "-")}-second`, caseRoot);
+      refusedLeavingAll(result);
+      expect(result.output, label).toMatch(/records phases\.jsonl more than once/i);
+      expect(readdirSync(caseRoot, { recursive: true }).sort(), label).toEqual(before);
+    }
+  }, 600_000);
 });
