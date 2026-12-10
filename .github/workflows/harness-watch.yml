@@ -1041,12 +1041,10 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
           cat "drift-report-${{ matrix.harness }}.log"
-          # Copy capture + report next to the workspace for artifact upload.
-          if [ -d "$SCRATCH_HOST/.opencode/plugins/captured" ]; then
-            cp -r "$SCRATCH_HOST/.opencode/plugins/captured" "./captured-${{ matrix.harness }}"
-          elif [ -d "$SCRATCH_HOST/captured" ]; then
-            cp -r "$SCRATCH_HOST/captured" "./captured-${{ matrix.harness }}"
-          fi
+          # Copy this invocation's raw captures next to the workspace for
+          # artifact upload: the folder the driver exported under its --scratch
+          # (drift-capture.json), each run having a fresh folder of its own.
+          node scripts/copy-drift-capture.mjs "$SCRATCH_HOST" "./captured-${{ matrix.harness }}"
 
       - name: Write the verdict artifact
         if: always() && steps.gate.outputs.run == 'true'

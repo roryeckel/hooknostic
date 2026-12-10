@@ -35,6 +35,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   captureSink,
+  clearCaptureExport,
   flattenCaptured,
   freshRunFolder,
   isEntrypoint,
@@ -42,6 +43,7 @@ import {
   openCodeV2Drive,
   resetCaptureDir,
   runV2Drive,
+  writeCaptureExport,
 } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
@@ -769,6 +771,9 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.harness === "opencode-v1") opts.harness = "opencode";
+  // This invocation's capture folder is exported under a given --scratch
+  // (CAPTURE_EXPORT): none until this run knows its folder, never an earlier one.
+  if (opts.scratch !== undefined) clearCaptureExport(resolve(opts.scratch));
   if (opts.harness === "opencode-v2") {
     if (opts.transport !== "playback") {
       console.error("v2 paid drift capture is not established; use the offline playback transport");
@@ -781,9 +786,16 @@ async function main() {
     );
     // The drive starts in a folder inside its own root, not the checkout, with
     // its sink emptied first (runV2Drive).
-    const { result, events: captured } = await runV2Drive(drive, (started) =>
+    const {
+      result,
+      root,
+      events: captured,
+    } = await runV2Drive(drive, (started) =>
       runProcess(process.execPath, started.args, { cwd: started.cwd, env: started.env, timeoutMs: DRIVE_TIMEOUT_MS }),
     );
+    if (opts.scratch !== undefined && root !== undefined) {
+      writeCaptureExport(drive.scratch, "opencode-v2", captureSink("opencode-v2", root));
+    }
     console.log(result.stdout + result.stderr);
     if (result.code !== 0) process.exit(6);
     if (captured.length === 0) {
@@ -825,6 +837,8 @@ async function main() {
     opts.scratch === undefined ? undefined : freshRunFolder(opts.scratch, opts.harness),
   );
   console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${scratch}`);
+  if (opts.scratch !== undefined)
+    writeCaptureExport(resolve(opts.scratch), opts.harness, captureSink(opts.harness, scratch));
   if (opts.harness === "opencode") {
     const harnessVersion = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
     if (harnessVersion === undefined || harnessVersion === "") {

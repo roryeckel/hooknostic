@@ -16,13 +16,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { readProjectToml } from "../packages/core/src/project-toml.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { copyDriftCapture } from "./copy-drift-capture.mjs";
+import { CAPTURE_EXPORT } from "./drive-capture-session-utils.mjs";
 import { withoutNames } from "./environment-names.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -206,7 +208,11 @@ process.exit(result.code ?? 1);
    */
   // `cli` runs the driver's own command line (main) with `--scratch`, as a
   // caller does, rather than the drive function; its verdict is not checked.
-  const driveStandIn = (harness, inherited, { expectFailure = false, root: reused, cli = false } = {}) => {
+  const driveStandIn = (
+    harness,
+    inherited,
+    { expectFailure = false, root: reused, cli = false, anyStatus = false } = {},
+  ) => {
     // A reused root runs the drive again in the same scratch folder.
     const root = reused ?? tempDir("hooknostic-drift-records-");
     const account = join(root, "account");
@@ -255,7 +261,9 @@ process.exit(result.code ?? 1);
         ...inherited,
       }),
     });
-    if (cli) {
+    if (anyStatus) {
+      // The caller checks what the run left, whatever its verdict.
+    } else if (cli) {
       // main exits with the comparator's verdict: 0, 4 or 5, never a drive failure.
       expect([0, 4, 5], result.stdout + result.stderr).toContain(result.status);
     } else if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
@@ -280,6 +288,54 @@ process.exit(result.code ?? 1);
       // This run's records, in its own folder.
       expect(readdirSync(join(ran, "captured")).filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(0);
     },
+  );
+
+  // harness-watch uploads the folder the driver exports under --scratch
+  // (CAPTURE_EXPORT): this invocation's, never an earlier run's beside it, and
+  // the workflow's copy (scripts/copy-drift-capture.mjs) takes only that one.
+  // OpenCode v1 exports before its plugin dependency is installed, so with no
+  // build named it stops right after; OpenCode v2's drive.mjs runs with Node
+  // standing in for OpenCode, and its root is exported whatever its exit.
+  it.each([
+    ["claude", "claude", ["captured"]],
+    ["codex", "codex", ["captured"]],
+    ["copilot", "copilot", ["captured"]],
+    ["opencode-v1", "opencode", [".opencode", "plugins", "captured"]],
+    ["opencode-v2", "hooknostic-v2", ["captured"]],
+  ])(
+    "export the %s run's own capture folder under --scratch, and copy only that one",
+    (harness, label, sink) => {
+      const root = tempDir("hooknostic-drift-export-");
+      const caller = join(root, "scratch");
+      // An earlier run's folder and records, and the export it left.
+      const older = join(caller, `${label}-older`, ...sink);
+      mkdirSync(older, { recursive: true });
+      writeFileSync(join(older, "earlier.jsonl"), "{}\n");
+      writeFileSync(
+        join(caller, CAPTURE_EXPORT),
+        JSON.stringify({ harness, captured: relative(caller, older).split(sep).join("/") }),
+      );
+      const inherited =
+        harness === "opencode-v2"
+          ? { HKN_OPENCODE_BINARY: process.execPath, HOOKNOSTIC_PLAYBACK_VERSION: "" }
+          : { HOOKNOSTIC_PLAYBACK_VERSION: "" };
+      const { result } = driveStandIn(harness, inherited, { root, cli: true, anyStatus: true });
+      const exported = JSON.parse(readFileSync(join(caller, CAPTURE_EXPORT), "utf8"));
+      expect(exported.harness, result.stdout + result.stderr).toBe(harness === "opencode-v1" ? "opencode" : harness);
+      const parts = exported.captured.split("/");
+      expect(parts.slice(1), result.stdout + result.stderr).toEqual(sink);
+      expect(parts[0].startsWith(`${label}-`) && parts[0] !== `${label}-older`).toBe(true);
+      if (harness !== "opencode-v1" && harness !== "opencode-v2") {
+        // This run's records are there, and the copy takes them and nothing older.
+        const out = join(root, "uploaded");
+        copyDriftCapture(caller, out);
+        const copied = readdirSync(out, { recursive: true }).map(String);
+        expect(copied.filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(0);
+        expect(copied).not.toContain("earlier.jsonl");
+      }
+      expect(readFileSync(join(older, "earlier.jsonl"), "utf8")).toBe("{}\n");
+    },
+    120_000,
   );
 
   const standIns = ["claude", "codex", "copilot", "opencode"];

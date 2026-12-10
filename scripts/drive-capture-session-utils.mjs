@@ -11,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const SYNTHETIC_CAPTURE_FILES = {
   // The OpenCode tee records its own module initialization as a diagnostic.
@@ -124,8 +124,14 @@ export async function runV2Drive(drive, start) {
   mkdirSync(drive.scratch, { recursive: true });
   mkdirSync(drive.cwd, { recursive: true });
   const result = await start(drive);
-  const root = result.code === 0 ? v2RunRoot(result.stdout ?? "", drive.scratch) : undefined;
-  return { result, root, events: root === undefined ? [] : readV2Events(captureSink("opencode-v2", root)) };
+  // The root, whatever the exit, so a failed run's records can still be kept;
+  // its events, only after a drive that exited 0.
+  const root = v2RunRoot(result.stdout ?? "", drive.scratch);
+  return {
+    result,
+    root,
+    events: root === undefined || result.code !== 0 ? [] : readV2Events(captureSink("opencode-v2", root)),
+  };
 }
 
 /**
@@ -165,6 +171,46 @@ export function openCodeV2Drive(repo, scratch, env, cwd = process.cwd()) {
     cwd: join(root, "driver"),
     env: { ...kept, HKN_CAPTURE_ROOT: root },
   };
+}
+
+/**
+ * The file the driver writes under a given --scratch naming this invocation's
+ * capture folder: `{ "harness", "captured" }`, `captured` relative to the
+ * --scratch folder with "/" separators, so a caller that sees the folder at
+ * another path (the workflow outside its container) finds it. The driver
+ * removes it first thing, so a run that ends before it knows its folder leaves
+ * none, and never an earlier run's.
+ */
+export const CAPTURE_EXPORT = "drift-capture.json";
+
+/** Removes {@link CAPTURE_EXPORT} from `callerRoot`, if any: the driver's own file there. */
+export function clearCaptureExport(callerRoot) {
+  rmSync(join(callerRoot, CAPTURE_EXPORT), { force: true });
+}
+
+/**
+ * Writes {@link CAPTURE_EXPORT} in `callerRoot` for `captured`, which must be
+ * strictly inside it by real location (it need not exist yet; its parent must).
+ *
+ * @param {string} callerRoot
+ * @param {string} harness
+ * @param {string} captured
+ */
+export function writeCaptureExport(callerRoot, harness, captured) {
+  const real = realpathSync.native(callerRoot);
+  let base = captured;
+  const rest = [];
+  while (!existsSync(base)) {
+    if (dirname(base) === base) throw new Error(`${captured} has no existing parent`);
+    rest.unshift(basename(base));
+    base = dirname(base);
+  }
+  const inside = relative(real, join(realpathSync.native(base), ...rest));
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
+    throw new Error(`${captured} is not inside ${callerRoot}`);
+  }
+  const path = join(callerRoot, CAPTURE_EXPORT);
+  writeFileSync(path, `${JSON.stringify({ harness, captured: inside.split(sep).join("/") })}\n`);
 }
 
 /**

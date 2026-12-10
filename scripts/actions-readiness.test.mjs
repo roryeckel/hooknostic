@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 
 import { expect, it } from "vitest";
@@ -346,6 +347,9 @@ it("reports a failed prepare step as a prepare failure, not an install failure",
 
 // The drift step's real body, with docker replaced by a stub that records
 // each call and exits with the code given for its network mode.
+/** The drift step's copy script, for the step's `node scripts/copy-drift-capture.mjs` run outside the checkout. */
+const COPIER = join(fileURLToPath(new URL(".", import.meta.url)), "copy-drift-capture.mjs").replaceAll("\\", "/");
+
 function runDriftDrive({ bridge = 0, none = 0, forceLlm = "false", installed = false, stale = false }) {
   const result = runWatchStep(
     "Run the drift capture-compare",
@@ -359,6 +363,9 @@ function runDriftDrive({ bridge = 0, none = 0, forceLlm = "false", installed = f
     `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
     ${stale ? "mkdir -p drift && : > drift/installed" : ""}
     GITHUB_WORKSPACE="$PWD"
+    node() {
+      if [ "$1" = scripts/copy-drift-capture.mjs ]; then shift; command node "${COPIER}" "$@"; else command node "$@"; fi
+    }
     docker() {
       case "$*" in
         *"--network bridge"*) echo "docker: bridge" >> calls.txt; ${installed ? ': > "$SCRATCH_ROOT/installed";' : ""} return ${bridge} ;;
@@ -381,6 +388,48 @@ it("records which part of drift's phase 1 failed, as verify's labels do, and run
   expect(runDriftDrive({ none: 4 })).toEqual(["docker: bridge", "docker: none", "code=4", "failed_phase="]);
   // The llm transport installs and drives in one container, so it names no phase.
   expect(runDriftDrive({ bridge: 6, forceLlm: "true" })).toEqual(["docker: bridge", "code=6", "failed_phase="]);
+});
+
+// The drift step's real body uploads one invocation's raw captures: the folder
+// the driver exported under its --scratch (drift-capture.json), never an
+// earlier run's folder beside it. The docker stub stands in for the driver:
+// it leaves both runs' folders and the export, as the driver does.
+it.each([
+  ["claude", "claude", "captured"],
+  ["opencode-v1", "opencode", ".opencode/plugins/captured"],
+  ["opencode-v2", "hooknostic-v2", "captured"],
+])("uploads the %s drift run's exported raw captures, and none of an earlier run's", (harness, label, sink) => {
+  const result = runWatchStep(
+    "Run the drift capture-compare",
+    {
+      "inputs.force_llm": "false",
+      "matrix.harness": harness,
+      "matrix.pkg": "harness-package",
+      "matrix.latest": "1.0.0",
+      "matrix.bootstrap": "bootstrap.js",
+    },
+    `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
+    GITHUB_WORKSPACE="$PWD"
+    node() {
+      if [ "$1" = scripts/copy-drift-capture.mjs ]; then shift; command node "${COPIER}" "$@"; else command node "$@"; fi
+    }
+    docker() {
+      case "$*" in
+        *"--network bridge"*) return 0 ;;
+        *"--network none"*)
+          run="$SCRATCH_ROOT/${harness}"
+          mkdir -p "$run/${label}-older/${sink}" "$run/${label}-this/${sink}"
+          echo '{}' > "$run/${label}-older/${sink}/earlier.jsonl"
+          echo '{}' > "$run/${label}-this/${sink}/this-run.jsonl"
+          printf '{"harness":"${harness}","captured":"${label}-this/${sink}"}\\n' > "$run/drift-capture.json"
+          return 0 ;;
+      esac
+    }
+    trap 'find "captured-${harness}" -type f | sort' EXIT`,
+  );
+  expect(result.stdout.split(/\r?\n/).filter((line) => line.startsWith("captured-"))).toEqual([
+    `captured-${harness}/this-run.jsonl`,
+  ]);
 });
 
 it.each([
