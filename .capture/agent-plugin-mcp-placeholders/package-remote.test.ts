@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
+import { withoutNames } from "../../scripts/environment-names.mjs";
 import { answer } from "./mcp-answer.mjs";
 
+/** Without model credentials, in every spelling a Windows child reads. */
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of [
+  return withoutNames(process.env, [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "AWS_ACCESS_KEY_ID",
@@ -24,9 +25,7 @@ function withoutCredentials(): NodeJS.ProcessEnv {
     "GOOGLE_APPLICATION_CREDENTIALS",
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
-  ])
-    delete env[name];
-  return env;
+  ]);
 }
 
 test("captures Claude package remote MCP placeholder expansion", async () => {

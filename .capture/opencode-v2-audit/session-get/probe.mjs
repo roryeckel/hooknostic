@@ -13,6 +13,8 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { withoutNames } from "../../../scripts/environment-names.mjs";
+
 const [executable, scenario, rootArgument] = process.argv.slice(2);
 if (!executable || !scenario || !rootArgument) throw new Error("usage: probe.mjs <opencode-executable> <scenario> <root>");
 const root = resolve(rootArgument);
@@ -89,9 +91,7 @@ const config = {
 await writeFile(join(project, "opencode.json"), JSON.stringify(config));
 await writeFile(join(other, "opencode.json"), JSON.stringify(config));
 
-const env = { ...process.env };
-for (const name of Object.keys(env))
-  if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE|OPENCHAMBER/i.test(name)) delete env[name];
+const env = withoutNames(process.env, [/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE|OPENCHAMBER/i]);
 Object.assign(env, {
   HOME: root,
   USERPROFILE: root,

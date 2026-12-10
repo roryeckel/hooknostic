@@ -4,7 +4,8 @@
 **Superseded in part by:** ADR-0005, which replaces composition rules 4–6 and amends
 rule 3 (context additions and notifications accumulate under separate caps). Rules 1,
 2, 7 and 8 stand. **Amended by:** ADR-0025 — one handler may return an ordered list of
-effects, applied as consecutive handlers' effects would be.
+effects, applied as consecutive handlers' effects would be; and the 2026-12-09
+amendment below — a replacement is read once, into a frozen copy.
 
 **In short:** if every hook you wrote became its own native hook, each agent tool would
 decide the ordering and how results merge — differently. Instead, Hooknostic registers
@@ -44,3 +45,70 @@ Composition rules (v0.1):
   lifecycle point.
 - Handler errors/timeouts are governed by the plugin's configured policy
   (`onHookError: "continue"` default, per ADR-0001 visibility rules).
+
+## Amendment — 2026-12-09: a replacement is read once
+
+Rules 2 and 6 say later handlers see a replacement. Until this amendment they saw the
+object the hook returned, and every adapter read that object again to emit it. A Proxy
+can answer differently on each read, and the hook keeps a reference it can edit after
+returning it, as can any later handler through `event.tool.input`. So a later guard could
+check one command while the target received another, and a payload the target's
+validator accepted could change before it was sent.
+
+Now dispatch reads a replacement payload once, when it accepts the effect
+(`replaceInput`, `replaceOutput`, and the input an `updateShell` lowers to), into a
+deep structural copy, and freezes it. That one copy is:
+
+- what the target's `validateEffect` judges;
+- what later handlers see as `event.tool.input` or `event.output`, and what the shell
+  and file views are derived from;
+- what every adapter emits.
+
+The copy is structural, not a JSON round trip, because not every target receives JSON.
+Command-hook adapters (Claude Code, Codex, Copilot) serialize the payload, but pi and
+OpenCode hand it to their harness as live JavaScript arguments, where a JSON round trip
+would change values: `-0` would become `0`, and a null-prototype object would gain
+`Object.prototype`. So the copy keeps every value the SDK's JSON-value check accepts as
+it is: null, booleans, strings, finite numbers with `-0` included, arrays, and plain
+objects with their own prototype (`Object.prototype` or null) and own `__proto__` keys as
+data.
+
+The check and the copy are one walk: `copyJsonValue` in the SDK shares its
+implementation with `findNonJsonPath`, the check behind the effect schema. Every object
+the copy meets passes the same rules before any value is read from it: no `toJSON` of
+its own (refused by its key) or on its prototype chain; own keys taken with symbols
+included, so a symbol or non-enumerable key is refused rather than skipped; an array
+with exactly its indices, so a hole (which would read an inherited element) or an extra
+property (which JSON drops) is refused; and exactly the prototype the copy will have:
+`Array.prototype` for an array, `Object.prototype` or null for an object. So the copy's
+prototype chain is the one that was checked for `toJSON`, and a subclass, null-prototype
+or foreign-prototype array is refused rather than normalized into a chain nobody
+checked. Everything about an object is derived from observations each made once: its
+own keys, its prototype, each own key's descriptor, and, above the validated
+prototype, each link's `toJSON` descriptor and prototype, a walk that never comes back
+to the object itself. Values come from those data descriptors: an accessor is refused
+without being called, and no Proxy `get` trap runs. A Proxy can still answer the effect
+check and the copy differently, but within the copy it is never asked twice, so the
+copy holds only what it checked, and the check accepts the copy. A
+payload that breaks a rule, or a trap that throws, is refused as HN401; the check never
+inspects what a trap threw, so neither it nor the copy can be made to throw anything
+else. The input an `updateShell` lowers to, which no effect
+check sees, goes through the same walk. Validation and the wire still see a JSON value:
+everything in the copy is one.
+
+Consequences:
+
+- The accepted replacement seen by later handlers is read-only; the hook's original
+  object stays writable, since the copy is detached from it. To make another change, a
+  handler copies the replacement and returns a new effect, which goes through the same
+  checks. In strict-mode code an in-place write throws and `onHookError` decides; in
+  non-strict code the write is silently ignored. A harness's original input, before any
+  replacement, is not frozen.
+- An array subclass, or an array with a null or any other prototype than
+  `Array.prototype`, is no longer a JSON value: a replacement holding one is refused as
+  HN401, as a class instance already was.
+- pi and OpenCode v1 hand their harness an unfrozen copy of the frozen payload, made the
+  same way (`copyJsonValue`), so the harness can write into the arguments it runs and
+  receives every value as the hook wrote it. OpenCode v2 already handed over a
+  `structuredClone`, which keeps `-0` but not a null prototype; it is unchanged here.
+- `copyJsonValue` is a new SDK export, beside `findNonJsonPath` and `isJsonValue`.

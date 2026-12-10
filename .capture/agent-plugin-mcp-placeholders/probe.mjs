@@ -7,6 +7,10 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// The Claude target range comes from the adapter's metadata, so a later floor
+// (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
+// reproducer's build with HN203. The captured build, 2.1.278, is inside it.
+import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
 import { answer } from "./mcp-answer.mjs";
 
 const captureRoot = dirname(fileURLToPath(import.meta.url));
@@ -225,7 +229,7 @@ function buildProjectedPackage(scratch, remoteBase) {
     `export default ${JSON.stringify(
       {
         targets: {
-          claude: { version: ">=2.1 <3", delivery: "package", output: join(output, "claude") },
+          claude: { version: claudeHarness.recommendedRange, delivery: "package", output: join(output, "claude") },
           codex: { version: ">=0.153 <1", delivery: "package", output: join(output, "codex") },
           opencode: { version: ">=1.18 <2", delivery: "package", output: join(output, "opencode") },
         },

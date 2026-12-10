@@ -4,13 +4,16 @@
 // started the server (recording-server.mjs), which tools it declared to the
 // model, the tool_call/tool_result payloads its extension hooks saw, and, for
 // HTTP, the headers the loopback MCP endpoint received.
-// Run from the repository root after `pnpm run bundle`:
+// Run from the repository root after `pnpm run bundle`, with
+// HKN_PI_SCRATCH_ROOT and HKN_PI_BINARY naming a build installed with npm
+// install --prefix under that root (../pi/isolated-pi.mjs):
 //   node --experimental-strip-types .capture/pi-mcp/probe.mjs [case]
-// Raw results stay in ignored captured/<platform>/.
+// Raw results stay in ignored captured/<platform>/. The version check and
+// every session run in disposable homes (../pi/isolated-pi.mjs).
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { startHttpEndpoint } from "./http-endpoint.mjs";
@@ -20,9 +23,10 @@ const { runProcess, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
+const { isolatedPiEnvironment, isolatedPiVersion, scratchPiBinary } = await import("../pi/isolated-pi.mjs");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const here = fileURLToPath(new URL("./", import.meta.url));
-const executable = process.env.HKN_PI_BINARY ?? "pi";
+const pi = scratchPiBinary();
 const out = resolve(process.env.HKN_PI_MCP_OUTPUT ?? join(here, "captured", process.platform));
 const serverScript = join(here, "recording-server.mjs");
 
@@ -48,6 +52,7 @@ function stdioConfig(recordPath, cwd, exposure, extraEnv = {}) {
     cwd,
     env: {
       HKN_MCP_RECORD: recordPath,
+      HKN_MCP_CALLS: join(dirname(recordPath), "calls.jsonl"),
       HKN_MCP_WATCH: WATCH.join(","),
       DECLARED_BRACED: "${HKN_PROBE_SET}",
       DECLARED_BARE: "$HKN_PROBE_SET",
@@ -125,6 +130,24 @@ const squatExtension = (name, details) =>
     "}",
     "",
   ].join("\n");
+
+// Arguments the schema of probe_typed does not accept as sent: an integer as a
+// numeric string and an array as a single value.
+const UNCOERCED = { count: "42", tags: "one" };
+
+// A tool_call handler that replaces probe_typed's count in place, as the
+// Hooknostic extension does for an input replacement, with a value the
+// schema rejects: a string no coercion turns into an integer. The server
+// receiving it shows that pi did not validate the mutated input again.
+const MUTATED_COUNT = "seven";
+const mutateTypedExtension = [
+  "export default function (pi) {",
+  '  pi.on("tool_call", (event) => {',
+  `    if (event.toolName.endsWith("probe_typed")) event.input.count = ${JSON.stringify(MUTATED_COUNT)};`,
+  "  });",
+  "}",
+  "",
+].join("\n");
 
 /**
  * Each case returns { files, extensions, approve, turns } for its project;
@@ -215,6 +238,44 @@ const CASES = {
         arguments: { code: "const result = await tools.mcp__probe__probe_structured({});\nreturn result;" },
       },
       { kind: "text", text: "CODEMODE_REPLACE_REPLY" },
+    ],
+  }),
+  // Arguments the tool's schema would coerce, on a direct call: what tool_call
+  // reports as input, and what the server receives.
+  "direct-coerce": ({ project, record }) => ({
+    files: { "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"), "direct")) },
+    extensions: ["register.js"],
+    turns: [
+      { kind: "tool", toolName: "mcp__probe__probe_typed", arguments: UNCOERCED },
+      { kind: "text", text: "DIRECT_COERCE_REPLY" },
+    ],
+  }),
+  // The same call with a tool_call handler that sets count in place to a
+  // value the schema rejects: whether the server receives it unvalidated.
+  "direct-coerce-mutate": ({ project, record }) => ({
+    files: {
+      "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"), "direct")),
+      "mutate.js": mutateTypedExtension,
+    },
+    extensions: ["register.js", "mutate.js"],
+    turns: [
+      { kind: "tool", toolName: "mcp__probe__probe_typed", arguments: UNCOERCED },
+      { kind: "text", text: "DIRECT_COERCE_MUTATE_REPLY" },
+    ],
+  }),
+  // The same arguments from a codemode script's nested call.
+  "codemode-coerce": ({ project, record }) => ({
+    files: { "register.js": registerExtension(stdioConfig(record, join(project, "server-cwd"))) },
+    extensions: ["register.js"],
+    turns: [
+      {
+        kind: "tool",
+        toolName: "codemode",
+        arguments: {
+          code: `const result = await tools.mcp__probe__probe_typed(${JSON.stringify(UNCOERCED)});\nreturn result;`,
+        },
+      },
+      { kind: "text", text: "CODEMODE_COERCE_REPLY" },
     ],
   }),
   // An env value naming a variable the parent does not set.
@@ -321,9 +382,7 @@ const CASES = {
 const only = process.argv[2];
 if (only !== undefined && !(only in CASES)) throw new Error("Unknown case: " + only);
 mkdirSync(out, { recursive: true });
-const detected = await runProcess(executable, ["--version"], { cwd: repo, env: withoutCredentials() });
-if (detected.code !== 0) throw new Error(detected.stderr);
-const version = detected.stdout.trim();
+const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
 writeFileSync(
@@ -358,17 +417,14 @@ for (const [label, build] of Object.entries(CASES)) {
       writeFileSync(join(project, path), contents);
     }
     const env = {
-      ...withoutCredentials(),
+      ...isolatedPiEnvironment(withoutCredentials(), root),
       ...PARENT,
-      HOME: root,
-      USERPROFILE: root,
-      PI_CODING_AGENT_DIR: join(root, "agent"),
       HKN_CAPTURE_DIR: capture,
       HKN_PI_PROBE: "tee",
     };
     let install;
     if (config.install) {
-      install = await runProcess(executable, ["install", "-l", "--approve", join(project, config.install)], {
+      install = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", join(project, config.install)], {
         cwd: project,
         env,
         timeoutMs: 60000,
@@ -380,8 +436,9 @@ for (const [label, build] of Object.entries(CASES)) {
     try {
       const provider = await writePiProviderExtension(project, model.baseUrl);
       result = await runProcess(
-        executable,
+        pi.command,
         [
+          ...pi.args,
           "--provider",
           "hooknostic-playback",
           "--model",
@@ -427,6 +484,17 @@ for (const [label, build] of Object.entries(CASES)) {
         return Object.fromEntries(Object.entries(MARKERS).map(([name, text]) => [name, body.includes(text)]));
       }),
       spawns: lines(record),
+      // Each tools/call the server received, with its arguments.
+      calls: lines(join(root, "calls.jsonl")),
+      // The arguments the transcript sent back to the model for each call.
+      transcriptCalls: [
+        ...new Map(
+          model.requests
+            .flatMap((request) => request.messages ?? [])
+            .flatMap((message) => message.tool_calls ?? [])
+            .map((entry) => [entry.id, { name: entry.function?.name, arguments: entry.function?.arguments }]),
+        ).values(),
+      ],
       httpRequests: http.received.map(({ method, url, headers }) => ({
         method,
         url,

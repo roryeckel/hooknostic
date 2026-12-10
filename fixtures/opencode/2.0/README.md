@@ -216,3 +216,14 @@ files are redacted as above. As elsewhere in this directory, the canonical
 intact: both shapes of each variant are accepted, and the saved 2.4.1 drift
 session compares clean with these added. Procedure and limits:
 `.capture/opencode-v2`, "2.4.0 and 2.4.1".
+
+## 2.5.0
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| remote/observations-sse-retry.json | captured + constructed scenario labels | 2.5.0, Windows, `drive.mjs remote` and `drive.mjs remote-legacy`. Under default protocol selection, the legacy SSE endpoint gets two connection attempts, each a `server/discover` POST then an `initialize` POST, every one answered 405, and no GET. With `protocol: "legacy"` it gets one `initialize` POST and no GET, as before. The peer's replies are constructed (`remote-mcp.mjs`). Promoted with `promote-remote.mjs --as` |
+
+The drives used a native scratch install on 2026-12-09, isolated state and the
+loopback model; model replies and tool arguments were scripted. The Windows
+files are redacted as above. Procedure and limits: `.capture/opencode-v2`,
+"2.5.0".

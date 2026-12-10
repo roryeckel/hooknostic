@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 import { claudeHarness } from "../../packages/adapter-claude/src/harness.js";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA } from "../../packages/agent-plugin/src/types.js";
 import { runProcess } from "../../packages/cli/test/harness-playback.js";
+import { deleteNames } from "../../scripts/environment-names.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
@@ -77,7 +78,7 @@ async function listServers(root: string, servers: string[], recordFiles: string[
     DISABLE_TELEMETRY: "1",
     ...variables,
   };
-  for (const name of ["HOOKNOSTIC_CAPTURE_UNSET", "CLAUDE_PROJECT_DIR", "PLUGIN_ROOT", "PLUGIN_DATA"]) delete env[name];
+  deleteNames(env, ["HOOKNOSTIC_CAPTURE_UNSET", "CLAUDE_PROJECT_DIR", "PLUGIN_ROOT", "PLUGIN_DATA"]);
   const listed = await runProcess("claude", ["mcp", "list"], { cwd: root, env, timeoutMs: 120_000 });
   const version = await runProcess("claude", ["--version"], { cwd: root, env });
   expect(listed.code, listed.stdout + listed.stderr).toBe(0);

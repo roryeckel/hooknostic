@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPluginIR } from "@hooknostic/core";
-import { block, definePlugin, hook } from "@hooknostic/sdk";
+import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
+import { block, definePlugin, hook, HOOK_EVENT_NAMES, requestApproval } from "@hooknostic/sdk";
 
-import { CODEX_NATIVE_MATCHER_RANGE, CODEX_PLUGIN_MODE_RANGE, generateCodexArtifacts } from "./generate.js";
+import {
+  CODEX_NATIVE_EVENT,
+  CODEX_NATIVE_MATCHER_RANGE,
+  CODEX_ON_FAILURE_BLOCK_EVENTS,
+  CODEX_PLUGIN_MODE_RANGE,
+  generateCodexArtifacts,
+} from "./generate.js";
 import { codexHarness } from "./harness.js";
 import { codexAdapter } from "./index.js";
 
@@ -201,11 +207,86 @@ describe("Codex native tool matchers", () => {
   });
 });
 
+describe("Codex native onFailure", () => {
+  /** One hook on every event Codex maps, so each native event is generated. */
+  function everyEventIR() {
+    const ir = exampleIR();
+    ir.hooks = HOOK_EVENT_NAMES.filter((event) => CODEX_NATIVE_EVENT[event] !== undefined).map((event, index) => ({
+      index,
+      event,
+      id: `on-${event}`,
+      capabilities: {},
+      // Codex caps SessionEnd at 3 s, so its budget has to fit.
+      ...(event === "session.end" ? { timeoutMs: 1_000 } : {}),
+    }));
+    return ir;
+  }
+  const handlers = (
+    onHookError: "continue" | "block",
+    target: { version?: string; delivery?: "project" | "package" } = {},
+  ) => {
+    const artifacts = generateCodexArtifacts(everyEventIR(), { ...TARGET, ...target }, BUNDLE, {
+      runtime: { ...OPTIONS.runtime, onHookError },
+    });
+    const manifest = artifacts.find((a) => a.path.endsWith("hooks.json"))!;
+    const hooks = JSON.parse(manifest.contents as string).hooks as Record<string, { hooks: object[] }[]>;
+    return Object.fromEntries(Object.entries(hooks).map(([event, groups]) => [event, groups[0]!.hooks[0]!]));
+  };
+  const blocking = (generated: Record<string, object>) =>
+    Object.entries(generated)
+      .filter(([, handler]) => (handler as { onFailure?: string }).onFailure === "block")
+      .map(([event]) => event)
+      .sort();
+
+  it("emits nothing under the default fail-open policy", () => {
+    // The default artifact must stay byte-identical to the one before onFailure existed.
+    for (const [event, handler] of Object.entries(handlers("continue"))) {
+      expect(handler, event).not.toHaveProperty("onFailure");
+    }
+  });
+
+  it.each([
+    [codexHarness.recommendedRange, "project" as const],
+    [codexHarness.referenceVersion, "project" as const],
+    [CODEX_PLUGIN_MODE_RANGE, "package" as const],
+  ])("blocks on exactly the blockable events under onHookError block (%s, %s)", (version, delivery) => {
+    // Emitted whatever the range: builds before the feature ignore the key and
+    // still run the entry (.capture/hook-on-failure, 0.148.0 and 0.172.0).
+    const generated = handlers("block", { version, delivery });
+    expect(blocking(generated)).toEqual(["PermissionRequest", "PreToolUse", "UserPromptSubmit"]);
+  });
+
+  it("never asks Codex to block where it drops the handler or loops", () => {
+    // SessionEnd: Codex refuses block and drops the handler. Stop: a failing
+    // hook under block looped without end. SessionStart: it ends the turn.
+    const generated = handlers("block");
+    for (const event of ["SessionEnd", "Stop", "SubagentStop", "SessionStart", "PostToolUse", "PreCompact"]) {
+      expect(generated[event], event).toBeDefined();
+      expect(generated[event], event).not.toHaveProperty("onFailure");
+    }
+  });
+
+  it("names exactly the native events whose block capability the profile rates", () => {
+    // The dispatcher blocks a failing handler only where `<event>.block` is
+    // available; the native switch must cover the same events, no more.
+    const matrix = codexAdapter().capabilities(TARGET).matrix!;
+    const blockable = HOOK_EVENT_NAMES.filter((event) => {
+      const level = matrix[`${event}.block` as keyof typeof matrix]?.level;
+      return level !== undefined && level !== "unsupported";
+    })
+      .map((event) => CODEX_NATIVE_EVENT[event])
+      .sort();
+    expect([...CODEX_ON_FAILURE_BLOCK_EVENTS].sort()).toEqual(blockable);
+  });
+});
+
 describe("codexAdapter capability data", () => {
   it("resolves the 0.14x profile with rationale on every non-exact cell", () => {
     const resolved = codexAdapter().capabilities(TARGET);
     expect(resolved.diagnostics).toEqual([]);
-    expect(resolved.matrix?.["tool.before.requestApproval"]?.level).toBe("exact");
+    // Live-probed on 0.148.0 and 0.174.0 (.capture/codex-hook-ask): the hook
+    // engine rejects permissionDecision "ask" and the call runs unprompted.
+    expect(resolved.matrix?.["tool.before.requestApproval"]?.level).toBe("unsupported");
     // Captured live on 0.151.0 (.capture/codex-tools): the hook engine
     // rejects updatedMCPToolOutput outright (fails open).
     expect(resolved.matrix?.["tool.after.output.replace"]?.level).toBe("unsupported");
@@ -214,6 +295,46 @@ describe("codexAdapter capability data", () => {
     // The rationale sweep lives in the shared adapter contract
     // (@hooknostic/testkit), so it covers a third-party adapter too. These
     // assertions stay because they pin THIS adapter's specific ratings.
+  });
+
+  it("reports a requestApproval hook under the unsupported-capability policy", () => {
+    // Before the re-rating the build accepted this hook silently, and Codex
+    // then ran every call the hook asked about (.capture/codex-hook-ask).
+    const analyze = (requested: "required" | "optional") =>
+      analyzeCapabilities(
+        buildPluginIR(
+          definePlugin({
+            name: "approval",
+            hooks: [
+              hook("tool.before", {
+                id: "ask-first",
+                capabilities: { requestApproval: requested },
+                run: () => requestApproval("confirm this"),
+              }),
+            ],
+          }),
+        ).ir!,
+        { entry: "./hooks.ts", targets: { codex: { version: TARGET.version, delivery: "project", output: "." } } },
+        { codex: codexAdapter() },
+      );
+
+    const required = analyze("required");
+    expect(required.ok).toBe(false);
+    expect(required.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN201",
+        severity: "error",
+        capability: "tool.before.requestApproval",
+        support: "unsupported",
+        rationale: expect.stringContaining("unsupported permissionDecision:ask"),
+      }),
+    );
+
+    const optional = analyze("optional");
+    expect(optional.ok).toBe(true);
+    expect(optional.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN102", capability: "tool.before.requestApproval", support: "unsupported" }),
+    );
   });
 
   it("errors on tool.error requirements through analysis (event unavailable)", () => {

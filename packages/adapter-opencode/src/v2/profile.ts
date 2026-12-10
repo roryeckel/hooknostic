@@ -372,6 +372,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/opencode-v2",
           what: "MCP discovery re-probe against spec-following peers, Windows loopback remote, project-remote and project-oauth drives. The legacy Streamable HTTP peer answered the server/discover probe (MCP-Protocol-Version 2026-07-28) with the plain 400 the 2025-11-25 binding requires for an unsupported version, the answer the 2026-07-28 binding falls back on; OpenCode fell back to initialize at 2025-11-25 and listed and called the tool, as it had after a 200. Unauthorized, the OAuth peer's probe got 401 and OpenCode sent initialize before running OAuth; authorized, the probe got 400 and it fell back. A 2026-07-28 peer validating MCP-Protocol-Version, Mcp-Method, Mcp-Name (strict Base64), and _meta with object client capabilities accepted every OpenCode request, and the tool was called without initialize. Each call returned its peer's marker (hooknostic-remote-output; hooknostic-oauth-output in project-oauth), and the capture plugin saw it in every run. Compiled tool.before and tool.after hooks traced it in project-remote and project-oauth; bare remote installs the capture plugin alone and builds none.",
         },
+        {
+          version: "2.5.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/remote/observations-sse-retry.json",
+          what: "Windows loopback remote MCP drives, after harness-watch dry run 48244350624 failed the SSE playback assertion. Under default protocol selection the legacy SSE endpoint gets two connection attempts, each a server/discover POST and an initialize POST answered 405, and still no fallback GET; with protocol legacy it gets one initialize, as before. Six runs agreed. 2.4.6, the build before, made one attempt (discover, initialize) and 2.0.17 one initialize. The Streamable HTTP server is initialized twice and probed once. The release notes mention remote MCP connection pooling; that it causes this is not established. No decoder, shim or capability change.",
+        },
       ],
     },
     // Optional event fields (ADR-0027). The turn fields rest on the 2.0.18

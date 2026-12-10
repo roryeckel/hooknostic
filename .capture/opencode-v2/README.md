@@ -976,3 +976,45 @@ answer -32601. The modern era is reachable for re-probing.
 
 Not observed: a modern server that also serves `initialize`, and Linux or
 macOS.
+
+## 2.5.0
+
+Question: a harness-watch dry run of master against 2.5.0 (run 48244350624)
+failed one test, "remote records the missing legacy SSE fallback". The test
+expected the legacy SSE endpoint to get discovery POSTs followed by one
+`initialize`. What does 2.5.0 send, and does it still never fall back to
+GET?
+
+Method: Windows, 2026-12-09. Native `@opencode/cli` 2.0.17, 2.4.6 and 2.5.0
+installs in scratch prefixes, through `HKN_OPENCODE_BINARY` with
+`HOOKNOSTIC_PLAYBACK_VERSION` set to match. Loopback model only, isolated
+state. `drive.mjs remote` and `drive.mjs remote-legacy` ran on each build;
+`remote` ran five more times on 2.5.0. The `sse` server is the same in both
+drives, a legacy HTTP+SSE endpoint that answers POST 405 and would stream
+on GET. `remote-legacy` declares it `protocol: "legacy"` (`capture.js`).
+
+POSTs the SSE endpoint received, in order:
+
+| Build | `remote` (default protocol) | `remote-legacy` |
+| --- | --- | --- |
+| 2.0.17 | `initialize` | `initialize` |
+| 2.4.6 | `server/discover`, `initialize` | `initialize` |
+| 2.5.0 | `server/discover`, `initialize`, `server/discover`, `initialize` | `initialize` |
+
+Every POST was answered 405, and no build sent a GET. All six 2.5.0
+`remote` runs gave the same sequence. The Streamable HTTP server in the same
+2.5.0 drive was probed once and initialized twice, then listed and called the
+tool. So on 2.5.0 the working endpoint was initialized twice but probed
+once, while the failing endpoint was probed before each `initialize`;
+whether OpenCode keeps any state between the two attempts is not observed. The release
+notes mention remote MCP connection pooling (#68977). That it causes the
+second attempt is plausible, not established. 2.4.6 is the last 2.4.x
+release, so the change is first seen in 2.5.0.
+`promote-remote.mjs --as observations-sse-retry.json remote <root>
+remote-legacy <root>` promoted the two 2.5.0 drives.
+
+Consequence: no decoder, shim or capability change; 2.5.0 stays inside the
+`>=2.0.17 <3` profile. The playback test now derives the exact SSE POST
+sequence from the 2.4.0 discovery record and the 2.5.0 record: one attempt
+before 2.5.0, two from it under default protocol selection, one with
+`protocol: "legacy"`. It still asserts that no GET reaches the endpoint.

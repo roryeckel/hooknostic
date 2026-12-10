@@ -3,7 +3,14 @@ import { delimiter, dirname, isAbsolute, relative, resolve, sep } from "node:pat
 
 import semver from "semver";
 
-import type { AdapterRegistry, Diagnostic, McpServerCommand, ProjectSdkRelease } from "@hooknostic/core";
+import type {
+  AdapterRegistry,
+  Diagnostic,
+  HarnessAdapter,
+  HarnessMetadata,
+  McpServerCommand,
+  ProjectSdkRelease,
+} from "@hooknostic/core";
 import {
   buildProject,
   formatDiagnostics,
@@ -101,6 +108,39 @@ interface DoctorEntry {
   status:
     "ok" | "outside-recommended" | "newer-than-validated" | "outside-validated" | "not-detected" | "unknown-version";
   detail?: string;
+  /**
+   * For a configured target only: another family of the same adapter that
+   * the installed build belongs to, by the families' declared builds rather
+   * than their validated ranges. `artifact` is present only where the
+   * target's family declares evidence about its plugin modules there and a
+   * consequence applies to this configuration (hooks, components, or both).
+   * Additive, so schemaVersion stays 2.
+   */
+  installedFamily?: {
+    displayName: string;
+    builds: string;
+    recommendedRange: string;
+    installedInRecommendedRange: boolean;
+    artifact?: { statement: string; consequences: string[]; method: string; evidence: string };
+  };
+}
+
+/**
+ * The family of `adapter`'s registered adapter whose declared builds hold
+ * `version`, when it is not `adapter`'s own: a target configured for one
+ * family meeting a binary of another, validated or not. Undefined for a
+ * single-family adapter, or a version no family declares.
+ */
+function otherInstalledFamily(
+  registry: AdapterRegistry,
+  adapter: HarnessAdapter,
+  version: string,
+): HarnessMetadata | undefined {
+  const families = registeredAdapter(registry, adapter.id)?.harnessFamilies ?? [];
+  const family = families.find(
+    (candidate) => candidate.family !== undefined && semver.satisfies(version, candidate.family.builds),
+  );
+  return family !== undefined && family.displayName !== adapter.harness.displayName ? family : undefined;
 }
 
 /** `path` relative to the current directory when it is inside it, else absolute. */
@@ -187,17 +227,25 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
   const loaded = options.config
     ? await loadConfig(resolve(options.config), undefined, { allowEmptyProjectTargets: true })
     : undefined;
+  // True when `adapters` are the configuration's own resolved targets rather
+  // than the whole registry.
+  const configuredTargets = loaded?.config !== undefined;
+  // Resolved families with a configured target that receives the
+  // configuration's components.
+  const componentFamilies = new Set<string>();
+  const familyKey = (adapter: HarnessAdapter) => `${adapter.id}:${adapter.harness.referenceVersion}`;
   if (loaded) {
     if (loaded.config) {
-      const selected = Object.entries(loaded.config.targets).flatMap(([name, target]) => {
+      const { components, targets } = loaded.config;
+      const componentTargets = components === undefined ? [] : (components.targets ?? Object.keys(targets));
+      const selected = Object.entries(targets).flatMap(([name, target]) => {
         const registered = registeredAdapter(options.registry, target.adapter ?? name);
         if (!registered) return [];
         const adapter = resolveTargetAdapter(registered, targetSpecFromConfig(name, target)).adapter;
+        if (adapter && componentTargets.includes(name)) componentFamilies.add(familyKey(adapter));
         return adapter ? [{ ...adapter, ...(registered.detect ? { detect: registered.detect } : {}) }] : [];
       });
-      adapters = [
-        ...new Map(selected.map((adapter) => [`${adapter.id}:${adapter.harness.referenceVersion}`, adapter])).values(),
-      ];
+      adapters = [...new Map(selected.map((adapter) => [familyKey(adapter), adapter])).values()];
     }
   }
   for (const registered of adapters) {
@@ -274,12 +322,59 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       // own advisory, distinct from outside-validated.
       status = "outside-recommended";
     }
+    // A build outside a configured target's validated ranges may still belong
+    // to one of the adapter's families: its declared builds say which, in
+    // either direction. Only for a target the loaded configuration resolved:
+    // without one, the family above is doctor's own default, and there is no
+    // target to retarget.
+    const installedFamily =
+      inRange || !configuredTargets ? undefined : otherInstalledFamily(options.registry, adapter, detection.version);
+    // The family metadata's statement concerns generated plugin modules. Its
+    // hooks consequence applies when the configuration has an entry, which
+    // gives every target a compiled hook plugin; its components consequence
+    // when this target receives the configuration's components, which may be
+    // registered through a generated plugin. Neither: no claim.
+    const incompatibility =
+      installedFamily === undefined
+        ? undefined
+        : adapter.harness.family?.artifactDoesNotRunOn?.find((entry) => entry.family === installedFamily.displayName);
+    const consequences =
+      incompatibility === undefined
+        ? []
+        : [
+            ...(loaded?.config?.entry !== undefined ? [incompatibility.hooks] : []),
+            ...(componentFamilies.has(familyKey(adapter)) && incompatibility.components !== undefined
+              ? [incompatibility.components]
+              : []),
+          ];
+    const artifact =
+      incompatibility === undefined || consequences.length === 0
+        ? undefined
+        : {
+            statement: incompatibility.statement,
+            consequences,
+            method: incompatibility.method,
+            evidence: incompatibility.evidence,
+          };
     entries.push({
       ...base,
       installed: true,
       version: detection.version,
       status,
       ...(detection.detail !== undefined ? { detail: detection.detail } : {}),
+      ...(installedFamily?.family !== undefined
+        ? {
+            installedFamily: {
+              displayName: installedFamily.displayName,
+              builds: installedFamily.family.builds,
+              recommendedRange: installedFamily.recommendedRange,
+              // False when retargeting alone is not enough: the installed
+              // build is outside the range the family's target recommends.
+              installedInRecommendedRange: semver.satisfies(detection.version, installedFamily.recommendedRange),
+              ...(artifact !== undefined ? { artifact } : {}),
+            },
+          }
+        : {}),
     });
   }
 
@@ -398,16 +493,36 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           `${entry.newestValidated.method} ${entry.newestValidated.date}); behavior may ` +
           `have drifted since — see docs/harness-support.md`
         : "";
+    // The family mismatch itself is neutral; the evidence about plugin modules
+    // is printed, with its source and provenance, only with the consequences
+    // that apply to this configuration.
+    const family = entry.installedFamily;
+    // Retargeting alone leaves a build below the recommended range outside it.
+    const upgradeNote =
+      family === undefined || family.installedInRecommendedRange || entry.version === undefined
+        ? ""
+        : semver.ltr(entry.version, family.recommendedRange)
+          ? `, and upgrade ${family.displayName} from ${entry.version} into that range`
+          : `, and install a ${family.displayName} build in that range`;
+    const artifactNote =
+      family?.artifact === undefined
+        ? ""
+        : `. ${family.artifact.statement} (${family.artifact.method}: ${family.artifact.evidence}). ` +
+          family.artifact.consequences.join(" ");
     options.io.stdout(
       `${marker}  ${entry.adapter}  ${version}  (recommended: ${entry.recommendedRange}; ` +
         `validated: ${entry.validatedRanges.join(", ")})${
-          entry.status === "newer-than-validated"
-            ? " — newer than the adapter's validated range; capability data may be stale"
-            : entry.status === "outside-validated"
-              ? " — outside the adapter's validated range"
-              : entry.status === "outside-recommended"
-                ? " — validated, but outside the recommended target range (docs/harness-support.md)"
-                : drift
+          family !== undefined
+            ? ` — this build belongs to ${family.displayName} (${family.builds}), not to the family this ` +
+              `target is built for; target ${family.displayName} (recommended: ${family.recommendedRange}) ` +
+              `instead${upgradeNote}${artifactNote}`
+            : entry.status === "newer-than-validated"
+              ? " — newer than the adapter's validated range; capability data may be stale"
+              : entry.status === "outside-validated"
+                ? " — outside the adapter's validated range"
+                : entry.status === "outside-recommended"
+                  ? " — validated, but outside the recommended target range (docs/harness-support.md)"
+                  : drift
         }`,
     );
   }

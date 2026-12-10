@@ -22,6 +22,8 @@ contracts introduced on master after the original Pi adapter.
   `ollama-localhost/deepseek-v4.1-flash:cloud` entry in Pi's user-wide
   `~/.pi/agent/models.json`. Compaction probes copy that entry into an
   ignored scratch settings directory with a 2048-token context window.
+  Pi runs from the repository root, or in the folder `--scratch <dir>` names
+  ([capture conventions](../README.md)).
 - `make-fixtures.mjs` — extracts, redacts, and curates
   `fixtures/pi/0.84/*.input.json` from the original 0.84.4 raw captures.
 - `probe-sessions.mjs` — model-free loopback sessions (lifecycle, bash,
@@ -33,8 +35,57 @@ contracts introduced on master after the original Pi adapter.
   `ctx.ui` notices from `session_start` reach the user and the model, across
   print, RPC, and TUI. It writes to ignored `captured-session-start/`. See
   [session-start notices](#session-start-notices-130-and-140-windows-2026-10-30).
+- `probe-tool-failures.mjs` — model-free probe of which events a failing
+  tool call reaches, with its own scripted chat server so a call can name a
+  tool pi does not have. It writes to ignored `captured-tool-failures/`. See
+  [tool failures](#tool-failures-before-execution-0844-130-and-180-windows-2026-12-08).
+- `isolated-pi.mjs` — shared by the probes: the scratch-install guard, the
+  environment every probe's pi gets, and a `--version` check run in a
+  disposable home. See [scratch installs](#scratch-installs).
+- `probe-console-close.mjs` — Windows-only probe of whether closing the TUI's
+  console fires `session_shutdown`. It writes to ignored
+  `captured-console-close/`. See
+  [console close](#console-close-130-160-161-and-180-windows-2026-12-08).
 - `scratch/` — probe workspace (probe pi-package, scratch agent dirs);
-  gitignored.
+  gitignored. Inside the checkout, so never a scratch root for a pi build.
+
+## Scratch installs
+
+`probe-sessions`, `probe-features`, `probe-session-start-notice`,
+`probe-tool-failures`, `probe-console-close`, and `../pi-mcp/probe.mjs` drive
+only a pi installed under a designated scratch root. Before pi 1.8.0 handles
+`--version` it reads its agent directory's settings (taking a lockfile
+beside `settings.json`), cleans its package directory's Windows self-update
+quarantine, and cleans a managed install's staging directory, and
+`PI_PACKAGE_DIR` and `PI_MANAGED_INSTALL_ROOT` redirect those cleanups
+(installed `dist/main.js`, `config.js`, `package-manager-cli.js`;
+schema-derived). So:
+
+- `HKN_PI_SCRATCH_ROOT` must name an existing directory that is neither
+  inside nor around this checkout, npm's global prefix (`npm prefix -g`), or
+  `npm_config_prefix`/`PNPM_HOME` when set.
+- The build is named as `<prefix>/node_modules/.bin/pi` (`pi.cmd` on Windows;
+  `HKN_PI_BINARY`, or the notice probe's arguments) or as `<prefix>` (the
+  console probe). The prefix, the package directory, and the package's own
+  `bin.pi` entry must lie under that root once links are resolved. A pi on
+  PATH, a global install, and an install inside the checkout are refused.
+- The probes start that entry with this process's absolute Node, never the
+  `.bin` launcher, which only names the prefix: a launcher can be a link or a
+  `.cmd` shim pointing at another install.
+- Every pi these probes start, the version check included, gets no inherited
+  `PI_*` variable and a disposable home and agent directory. The version
+  check, the notice, tool-failure, console, and MCP probes also run with
+  `PI_OFFLINE`.
+
+```powershell
+npm install --prefix <scratch>\pi-1.8.0 @earendil-works/pi-coding-agent@1.8.0 --ignore-scripts
+$env:HKN_PI_SCRATCH_ROOT = "<scratch>"
+$env:HKN_PI_BINARY = "<scratch>\pi-1.8.0\node_modules\.bin\pi.cmd"
+$env:HKN_PI_EXPECTED_VERSION = "1.8.0"   # for a build other than the reference one
+```
+
+`probe-completion` is not covered: Pi playback drives it against the lane's
+installed pi, and it checks the version inside its own disposable project.
 
 ## Model routing provenance note
 
@@ -139,7 +190,8 @@ alone and served as the comparison build.
 | Type surface and changelog (schema-derived) | No mapped event renamed or removed; no permission event; native MCP since 0.99.0 (`.pi/mcp.json`, `mcp__<server>__<tool>` tools); `codemode` and `tool_search` built-ins, off by default, whose nested calls reach `tool_call` with `parentToolCallId`; `context` handlers no longer see system messages (0.87.0) | MCP is projected through `pi.registerMcpServer` and its tools classify as `mcp`; nested codemode calls are captured ([pi native MCP](../pi-mcp/README.md)) |
 
 Reproduce from the repository root after `pnpm run bundle`, with
-`HKN_PI_BINARY` naming the build under test:
+`HKN_PI_SCRATCH_ROOT` and `HKN_PI_BINARY` naming a scratch install of the
+build under test ([scratch installs](#scratch-installs)):
 
 ```sh
 node --experimental-strip-types .capture/pi/probe-sessions.mjs
@@ -210,15 +262,17 @@ installed `dist/`, which is schema-derived:
   context reached the model. The other reasons occur only when a running
   process replaces its session. `reload` is TUI-only: RPC has no reload
   command.
-- **RPC fires `session_start` twice per session replacement.** `new_session`,
+- **RPC fires `session_start` twice per session replacement on 1.3.0 and
+  1.4.0.** `new_session`,
   `switch_session`, `fork`, and `clone` each logged two `session_start`
   events with the same reason. Each event produced its own UI requests and its
   own `sendMessage` entry, and both entries reached the model. Only the second
   entry produced `message_start`/`message_end` rows on stdout. Startup fired
   once. In `rpc-mode.js`, the runtime host's rebind callback and the
   command's explicit `rebindSession()` both rebind extensions. The TUI fired
-  once per replacement.
-- **RPC startup**: a `sendMessage` made at startup produced no stdout row. It
+  once per replacement. Pi 1.6.0 fixed this (#10470); see
+  [the 1.8.0 recheck](#session-start-notices-on-152-160-and-180-windows-2026-12-08).
+- **RPC startup** (1.3.0 and 1.4.0): a `sendMessage` made at startup produced no stdout row. It
   was still persisted and sent to the model. The UI requests for that start
   did arrive.
 - **The TUI drops some notify calls before they paint.** An `info` notify
@@ -241,7 +295,9 @@ the requirement, because the model reads it (`packages/adapter-pi/src/apply.ts`
 already treats it as model-visible). This section records evidence only. No
 vocabulary, capability cell, or adapter behaviour follows from it.
 
-Reproduce from the repository root after `pnpm run bundle`:
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT` set and each build a scratch install under it
+([scratch installs](#scratch-installs)):
 
 ```sh
 node --experimental-strip-types .capture/pi/probe-session-start-notice.mjs <pi-1.3.0-binary> <pi-1.4.0-binary>
@@ -250,6 +306,141 @@ node --experimental-strip-types .capture/pi/probe-session-start-notice.mjs <pi-1
 Each build's ignored `captured-session-start/<version>/` holds
 `summary.json` (per-start verdicts, every start event, RPC UI requests, and
 nonces per model request) and the TUI screens.
+
+### Session-start notices on 1.5.2, 1.6.0, and 1.8.0 (Windows, 2026-12-08)
+
+Pi's 1.6.0 changelog says RPC `new_session`, `switch_session`, `fork`, and
+`clone` no longer run `session_start` handlers twice (#10470). The same
+probe was run on 1.8.0, and on 1.5.2 and 1.6.0 to bracket the fix:
+
+| Build | RPC `session_start` events for six starts | Startup `sendMessage` on RPC stdout |
+|---|---|---|
+| 1.3.0, 1.4.0 (above) | ten: every replacement fired twice | none |
+| 1.5.2 | ten: every replacement fired twice | none |
+| 1.6.0 | six: one per start | `message_start`/`message_end` |
+| 1.8.0 | six: one per start | `message_start`/`message_end` |
+
+From 1.6.0 each replacement's single `sendMessage` entry reached the next
+model request once. On 1.8.0 the print and TUI rows matched the 1.3.0 table,
+and no notice nonce reached any model request. On 1.5.2 and 1.6.0 the fresh
+TUI start's `setTitle` sequence was not seen in this single run; that was
+not investigated, and those two builds are cited only for the RPC count.
+
+## Tool failures before execution (0.84.4, 1.3.0, and 1.8.0, Windows, 2026-12-08)
+
+Question: does every failed tool call reach `tool_result`, which the adapter
+decodes as `tool.error`? pi-agent-core's `prepareToolCall` (installed
+`dist/agent-loop.js`, schema-derived) answers some calls with an "immediate"
+result before the tool runs. That result goes to `tool_execution_end` without
+`finalizeExecutedToolCall`, which runs the `afterToolCall` hook that
+`AgentSession` turns into `tool_result`. Schema validation runs before the
+`beforeToolCall` hook that becomes `tool_call`.
+
+`probe-tool-failures.mjs` runs one print-mode session per case with the
+passive tee, a disposable home, agent directory, and project, and its own
+loopback chat server. The shared playback server refuses a tool name the
+request does not declare, and one assistant message here may carry two
+calls with raw argument text. The tee's `abort-on-tool-call` mode calls
+`ctx.abort()` from the first `tool_call`. The scripted calls are
+constructed; every event is pi's own.
+
+Events per case, counted from the tee:
+
+| Case | `tool_execution_start` | `tool_call` | `tool_result` | `tool_execution_end` |
+|---|---|---|---|---|
+| `executed-error`: bash `exit 7` (control) | 1 | 1 | 1, `isError: true` | 1, error |
+| `invalid-arguments`: bash with `cmd` instead of `command` | 1 | 0 | 0 | 1, `Validation failed for tool "bash"` |
+| `malformed-arguments`: truncated JSON | 1 | 0 (1.3.0, 1.8.0); 1 on 0.84.4 | 0 (1.3.0, 1.8.0); 1 on 0.84.4 | 1: `Invalid arguments for tool "bash"` (1.3.0, 1.8.0); 0.84.4 repaired the JSON and ran the command |
+| `unknown-tool`: `hkn_no_such_tool` | 1 | 0 | 0 | 1, `Tool hkn_no_such_tool not found` |
+| `blocked`: the tee's `block-bash` probe | 1 | 1 | 0 | 1, the block reason |
+| `aborted`: two bash calls, abort from the first `tool_call` | 1.8.0: 2; 0.84.4 and 1.3.0: 1 | 1, the first call | 0 | 1.8.0: 2, both `Operation aborted`; 0.84.4 and 1.3.0: 1, and the second call fired no event |
+
+In every case but `aborted`, the session made a second model request, and
+it carried the call's error text (or, for the repaired 0.84.4 call, its
+output) as the tool result. The aborted run made only the one model request
+and exited 1 with `This operation was aborted`, so no request carried its
+results. 1.8.0 checks the aborted signal before preparing a call and records
+a result for every call in the batch (#9986, pi 1.6.0).
+
+Consequence: the portable `tool.error` event reports the failure of a tool
+that executed. On pi that is a `tool_result` with `isError: true`. An
+invocation attempt pi rejects before execution (schema validation, invalid
+JSON on 1.x, an unknown tool, a block, or an abort before the call starts)
+is not reported, and the capability rationale says so. The rating stays
+`emulated`. Rated `approximate`, a default build with a `tool.error` hook
+for pi would report HN201 (observation below the configured minimum). A shim
+that also read `tool_execution_end` would need the arguments from
+`tool_execution_start`, since the end event carries none. No decode or shim
+change follows. Pi playback checks the executed failure and the validation
+rejection through the generated extension.
+
+These runs were repeated on 2026-12-08 after the probe moved its own
+`--version` check into a disposable home (`isolated-pi.mjs`) and began
+requiring a scratch install; every count above was unchanged. Earlier runs
+had answered `--version` with the user's home, where pi reads its global
+settings before printing the version.
+
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT` and `HKN_PI_BINARY` naming a scratch install
+([scratch installs](#scratch-installs); the probe refuses any other) and, for
+a build other than the reference one, `HKN_PI_EXPECTED_VERSION`:
+
+```sh
+node --experimental-strip-types .capture/pi/probe-tool-failures.mjs [case] [--scratch <dir>]
+```
+
+Each build's ignored `captured-tool-failures/<version>/<platform>/` holds a
+`summary.json` and, per case, the tee's events and an `observation.json`.
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). The version check and each case then
+run in a new subdirectory of their own there, which the probe leaves in place.
+Without it, each runs in a temporary directory that is removed afterwards.
+The probe gained the option after the runs above, which ran without it, as
+the probe still does when the option is absent. They were not repeated.
+
+## Console close (1.3.0, 1.6.0, 1.6.1, and 1.8.0, Windows, 2026-12-08)
+
+Pi's changelog says closing the console window or terminal tab on Windows
+skipped `session_shutdown` until 1.6.1, and that 1.8.0 also shuts down when
+the terminal goes away without SIGHUP. `probe-console-close.mjs` starts the
+interactive TUI as `node <package>/dist/bundle/cli.js` under a ConPTY with
+the passive tee and `--no-session`, waits for `session_start`, then closes
+the pseudoconsole and nothing else. node-pty's `kill()` also terminates
+every console process, which no terminal does when a tab closes; closing the
+pseudoconsole is what a terminal host does. No prompt is sent. A run whose
+session never started, or whose pi was still running 10 s after the close,
+writes no result and makes the probe exit 1.
+
+| Build | Exit after the close | `session_shutdown` |
+|---|---|---|
+| 1.3.0 | code 1, about 100 ms | none |
+| 1.6.0 | code 1, about 100 ms | none |
+| 1.6.1 | code 0, 1.06 s and 0.15 s in two runs | `{reason: "quit"}` |
+| 1.8.0 | code 0, about 150 ms | `{reason: "quit"}` |
+
+Each build was run twice, the second time with the stricter probe above
+(and 1.6.1's prefix given as a relative path); both runs agreed.
+
+So `session.end` fires on a Windows terminal close from 1.6.1 with reason
+`quit`, and not on the reference build 1.3.0. The 1.8.0 path for a terminal
+that goes away without a close event (exit 129 per the changelog) was not
+exercised, and neither was a real console window.
+
+Reproduce from the repository root after `pnpm run bundle`, with
+`HKN_PI_SCRATCH_ROOT` set, naming each `npm install --prefix` directory under
+it ([scratch installs](#scratch-installs)):
+
+```powershell
+node --experimental-strip-types .capture/pi/probe-console-close.mjs <prefix-1.3.0> <prefix-1.8.0> [--scratch <dir>]
+```
+
+`--scratch <dir>` names the folder pi runs in (the shared
+[capture conventions](../README.md)). Each build then runs in a new
+subdirectory of its own there, which the probe leaves in place. Without it,
+each runs in a temporary directory that is removed afterwards. The probe
+gained the option after the runs above, which ran without it, as the probe
+still does when the option is absent. They were not repeated.
 
 ## Captured facts (pi 0.84.4, Windows, 2026-09-27)
 

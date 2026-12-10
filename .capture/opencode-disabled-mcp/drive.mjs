@@ -9,6 +9,8 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { withoutNames } from "../../scripts/environment-names.mjs";
+
 const what = process.argv[2] ?? "shape";
 const layer = process.argv[3] ?? "content";
 const binary = process.env.HKN_OPENCODE_BINARY ?? "opencode";
@@ -24,11 +26,9 @@ function version() {
 
 /** Drops every inherited name that could reach a model, a hosted service or the host's own OpenCode state. */
 function isolatedEnv(extra) {
-  const env = { ...process.env };
-  for (const name of Object.keys(env)) {
-    if (/^OPENCODE/.test(name) || /API_KEY|AUTH_TOKEN|SECRET|TOKEN/.test(name)) delete env[name];
-  }
-  for (const name of ["AI_PAT", "EXA_API_KEY", "STRIPE_DEV_SECRET_KEY"]) delete env[name];
+  const env = withoutNames(process.env, [
+    /^OPENCODE/, /API_KEY|AUTH_TOKEN|SECRET|TOKEN/, "AI_PAT", "EXA_API_KEY", "STRIPE_DEV_SECRET_KEY",
+  ]);
   return { ...env, ...extra };
 }
 
