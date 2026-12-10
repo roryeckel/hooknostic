@@ -256,7 +256,8 @@ and the `session.end.observe` rationale said so. The build now warns.
    `runtime.timeoutMs` when it declares none. They are summed because one
    dispatcher runs them in turn under the one shared budget, and the warning is
    raised once per target, naming each hook, its budget and the emitted
-   `timeout`. The 60 s cap and the emitted artifacts are unchanged.
+   `timeout`. The build report records it; the 60 s cap, the target's
+   generated artifacts and the build's exit status are unchanged.
 2. **It compares handler budgets, not the emitted `timeout`.** The deadline is
    handler budgets plus `processAllowanceMs` (point 2 above), which is 5 s by
    default and plugin-wide. A test on the emitted value would fire for every

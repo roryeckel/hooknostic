@@ -828,7 +828,9 @@ set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`. Silence is no guarantee: the
 capture measured 1 s of work finishing and 3 s being cut, nothing in between.
 It is always a warning: the build passes the generator a callback that stamps
 the severity, so no `components.*` or `compatibility` setting turns it into an
-error, and the artifacts are what they would be without it. Project delivery,
+error. The build report (`hooknostic-build.json`) records it with the other
+diagnostics; the target's generated artifacts are byte-identical to a build
+without it, and the build's exit status is unchanged. Project delivery,
 other harnesses and other events never raise it.
 **HN504** a build under a Yarn Plug'n'Play manifest needs a module from Yarn's
 install that this process cannot read, because Hooknostic is running without

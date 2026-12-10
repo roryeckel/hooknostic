@@ -403,7 +403,9 @@ their budgets are added. The warning names the hooks, their budgets and the
   timeout;
 - have users set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (milliseconds).
 
-It stays a warning, under every setting, and changes nothing the build writes.
+It stays a warning, under every setting. The build report
+(`hooknostic-build.json`) records it; the generated target artifacts are
+byte-identical to a build without it, and the build still exits successfully.
 Project delivery and other harnesses never raise it. A silent build is no
 promise that the work fits: the capture saw 1 second of work finish and 3
 seconds cut, and nothing in between was measured.
