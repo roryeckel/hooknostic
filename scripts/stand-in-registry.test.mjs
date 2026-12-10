@@ -63,21 +63,39 @@ const NO_LIVE_RUN = /no live run/;
 
 describe("the stand-in registry", () => {
   it("refuses a file that merely contains the mark string, on PATH or named outright", () => {
-    // A live run, and the file inside its folder: its one fault is that no one registered it.
+    // A live run, and each file inside its folder and executable: its one
+    // fault is that no one registered it.
     const run = liveRunFolder("mentions-run");
     const folder = join(run, "mentions");
-    mentioningLauncher(folder, "claude");
+    const onPath = mentioningLauncher(folder, "claude");
+    // This repository's own docs name the string too: an executable copy, so a
+    // POSIX launch resolves it (docs/testing.md itself has no execute bit, and
+    // is passed over before registration is checked).
+    // (.cmd so Windows resolves it by name too; it is never run.)
+    const docs = join(folder, "testing-md.cmd");
+    writeFileSync(docs, readFileSync(join(REPO, "docs", "testing.md")), { mode: 0o755 });
+    chmodSync(docs, 0o755);
     const self = { VITEST: "true", HKN_STAND_IN_RUN: run };
-    for (const command of ["claude", join(REPO, "docs", "testing.md")]) {
-      // The second: this repository's own docs name the string too.
-      let message = "";
+    const refusal = (command, rules) => {
       try {
-        checkHarnessLaunch("claude", command, { env: { PATH: folder }, cwd: root, self });
+        checkHarnessLaunch("claude", command, { env: { PATH: folder }, cwd: root, self, ...rules });
       } catch (error) {
-        message = error.message;
+        return error.message;
       }
-      expect(message, command).toMatch(UNREGISTERED);
-      expect(message, command).not.toMatch(NO_LIVE_RUN);
+      return "";
+    };
+    // This host's rules, by PATH and by name.
+    for (const command of ["claude", docs]) {
+      expect(refusal(command, {}), command).toMatch(UNREGISTERED);
+      expect(refusal(command, {}), command).not.toMatch(NO_LIVE_RUN);
+    }
+    // POSIX rules on any host: only a file with an execute bit resolves. The
+    // bit is what this test set (chmod), so the files above resolve. Named by
+    // absolute path: a Windows path cannot be a POSIX PATH entry.
+    const marked = new Set([onPath, docs].map((file) => realpathSync.native(file)));
+    const posix = { platform: "linux", isExecutable: (file) => marked.has(realpathSync.native(file)) };
+    for (const command of [onPath, docs]) {
+      expect(refusal(command, posix), `${command} under POSIX rules`).toMatch(UNREGISTERED);
     }
   });
 
