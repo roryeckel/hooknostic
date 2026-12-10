@@ -429,7 +429,8 @@ All commands run in the cwd.`,
 
   it("denies bus-event permissions through the client reply API", async () => {
     // Captured live on 1.18.25 (.capture/opencode-permission): the dedicated
-    // permission.ask callback never fires (upstream anomalyco/opencode #9229);
+    // permission.ask callback never fires (upstream anomalyco/opencode #7006,
+    // closed for 1.x as "The 1.x permission.ask hook still doesn't fire");
     // the ask arrives as the permission.asked bus event, and "reject" via
     // postSessionIdPermissionsPermissionId denies it.
     const replies: { path: { id: string; permissionID: string }; body: { response: string } }[] = [];

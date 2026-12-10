@@ -37,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -44,7 +45,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+deleteClaudeNames(process.env, ["AI_AGENT"]);
 
 export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");

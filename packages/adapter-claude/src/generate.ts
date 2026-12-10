@@ -1,6 +1,8 @@
 import type {
   AdapterCompileOptions,
   GeneratedArtifact,
+  HookIR,
+  NativeToolSelection,
   NativeToolVocabulary,
   PluginIR,
   RuntimeBundle,
@@ -14,10 +16,10 @@ import {
   nativeToolSelection,
   wordListOrAnchoredMatcher,
 } from "@hooknostic/core";
-import type { HookEventName } from "@hooknostic/sdk";
-import { isToolScopedEvent } from "@hooknostic/sdk";
+import type { CapabilityId, HookEventName } from "@hooknostic/sdk";
+import { isToolScopedEvent, matchesTool } from "@hooknostic/sdk";
 
-import { CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolmap.js";
+import { classifyClaudeTool, CLAUDE_MCP_TOOL, CLAUDE_TOOL_KINDS } from "./toolmap.js";
 
 /**
  * Native events whose timeout the harness caps regardless of what we ask for.
@@ -86,12 +88,89 @@ const CLAUDE_TOOL_VOCABULARY: NativeToolVocabulary = {
 };
 
 /**
- * Generate the self-contained Claude Code plugin artifact:
- * one native command-hook entry (exec form, no shell) per lifecycle event the
- * plugin uses; all matcher/handler composition happens inside the bundled
- * dispatcher (ADR-0003). A tool event's native matcher only skips tools no
- * hook can match, so the dispatcher is not started for them.
+ * Native events where Claude hands a `Bash` matcher's hooks a Bash-named copy
+ * of a Monitor command, and the capabilities by which a hook there decides
+ * whether a call runs (.capture/claude-hook-surface, 2.1.337: PreToolUse and
+ * PermissionRequest; PostToolUse sends `Bash` matchers nothing for Monitor).
  */
+const MONITOR_COPY_GATES: Record<string, readonly CapabilityId[] | undefined> = {
+  PreToolUse: ["tool.before.block", "tool.before.requestApproval"],
+  PermissionRequest: ["permission.request.block"],
+};
+
+/**
+ * The two payloads one Monitor command reaches a hook as, classified by this
+ * adapter as dispatch would: Claude's Bash-named copy, `{command, description}`
+ * under a `Bash` matcher, and Monitor's own input under a matcher naming
+ * Monitor or none (.capture/claude-hook-surface, pre-tool-monitor).
+ */
+const MONITOR_AS_BASH = classifyClaudeTool("Bash", { command: "monitored", description: "watch" });
+const MONITOR_ITSELF = classifyClaudeTool("Monitor", {
+  command: "monitored",
+  description: "watch",
+  timeout_ms: 60_000,
+});
+
+/** Whether a native matcher lets Monitor's own input through: no matcher, or one naming Monitor. */
+function admitsMonitor(selection: NativeToolSelection | undefined): boolean {
+  if (selection === undefined) return true;
+  return (
+    selection.names.includes("Monitor") ||
+    selection.patterns.some((pattern) => new RegExp(`^(?:${pattern})$`).test("Monitor"))
+  );
+}
+
+/**
+ * Refuse an event whose one native matcher would strand a Bash-only guard.
+ *
+ * A hook that selects `Bash` by `nativeName` without `Monitor` meets a Monitor
+ * command only as the Bash-named copy Claude sends a `Bash` matcher, and its
+ * deny holds there. The event has one matcher, the union of every hook's
+ * selection (ADR-0003: one dispatcher per event). When another hook needs
+ * Monitor's own input (`kind: "shell"`, `Monitor` by name, or no tool match at
+ * all), Claude sends that instead, and the exact `Bash` name no longer matches
+ * it: the guard's deny silently stops applying to Monitor commands. Covering
+ * Monitor from a `Bash` selection would change what a name match means
+ * (proposed, pending an ADR); until then the build fails rather than ship it.
+ *
+ * Stranded means what dispatch itself would do: its own `matchesTool` accepts
+ * the hook for the Bash-named copy and not for Monitor's own input, so every
+ * part of a compound match counts (`kind: "file.read"` with `nativeName:
+ * ["Bash", "Read"]` never matches Bash at all). And a hook can deny if it
+ * declares a blocking capability, or whatever it declares under
+ * `onHookError: "block"`: dispatch then turns its failure into a deny.
+ */
+function assertBashGuardsSeeMonitor(
+  nativeEvent: string,
+  reaching: readonly HookIR[],
+  selection: NativeToolSelection | undefined,
+  runtime: AdapterCompileOptions["runtime"],
+): void {
+  const gates = MONITOR_COPY_GATES[nativeEvent];
+  if (gates === undefined || !admitsMonitor(selection)) return;
+  const failClosed = runtime.onHookError === "block";
+  const stranded = reaching.filter(
+    (hook) =>
+      (failClosed || gates.some((gate) => hook.capabilities[gate] !== undefined)) &&
+      matchesTool(hook.match, MONITOR_AS_BASH) &&
+      !matchesTool(hook.match, MONITOR_ITSELF),
+  );
+  if (stranded.length === 0) return;
+  const ids = stranded.map((hook) => `"${hook.id}"`).join(", ");
+  const why =
+    selection === undefined
+      ? "another hook on that event matches every tool, so the event gets no native matcher"
+      : "another hook on that event selects Monitor, so the event's native matcher names it";
+  throw new Error(
+    `${stranded.length === 1 ? "hook" : "hooks"} ${ids} select Bash by nativeName and can block on ${nativeEvent}` +
+      `${failClosed ? ' (onHookError "block" denies when a hook fails)' : ""}, ` +
+      `but ${why}; Claude Code then sends a Monitor command as Monitor's own input instead of the Bash-named copy ` +
+      `an exact "Bash" matches, and the deny would not apply to Monitor commands. ` +
+      `Select match: { kind: "shell" } in ${stranded.length === 1 ? "that hook" : "those hooks"}, or add "Monitor" ` +
+      `to the nativeName list (.capture/claude-hook-surface).`,
+  );
+}
+
 function claudeNativeTimeout(
   nativeEvent: string,
   reaching: Parameters<typeof nativeTimeoutSeconds>[0],
@@ -106,6 +185,13 @@ function claudeNativeTimeout(
   return seconds;
 }
 
+/**
+ * Generate the self-contained Claude Code plugin artifact:
+ * one native command-hook entry (exec form, no shell) per lifecycle event the
+ * plugin uses; all matcher/handler composition happens inside the bundled
+ * dispatcher (ADR-0003). A tool event's native matcher only skips tools no
+ * hook can match, so the dispatcher is not started for them.
+ */
 export function generateClaudeArtifacts(
   plugin: PluginIR,
   target: TargetSpec,
@@ -118,9 +204,9 @@ export function generateClaudeArtifacts(
     description: plugin.description ?? `Hooknostic-generated hooks for ${plugin.name}`,
     hooks: Object.fromEntries(
       [...byNativeEvent].map(([nativeEvent, reaching]) => {
-        const selection = isToolScopedEvent(reaching[0]!.event)
-          ? nativeToolSelection(reaching, CLAUDE_TOOL_VOCABULARY)
-          : undefined;
+        const toolScoped = isToolScopedEvent(reaching[0]!.event);
+        const selection = toolScoped ? nativeToolSelection(reaching, CLAUDE_TOOL_VOCABULARY) : undefined;
+        if (toolScoped) assertBashGuardsSeeMonitor(nativeEvent, reaching, selection, options.runtime);
         return [
           nativeEvent,
           [

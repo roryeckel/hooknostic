@@ -30,6 +30,12 @@ Capture techniques that worked: stdin-teeing command hooks
 (`.capture/claude`, `.capture/codex`), embedded JSON Schemas extracted from
 vendor binaries, and published plugin type definitions (`@opencode-ai/plugin`).
 
+The new harness's drive scripts and tees follow the conventions every capture
+runner shares (`.capture/README.md`). `--scratch <dir>` names the folder the
+harness runs in. `HKN_CAPTURE_DIR` names the folder a tee writes its records
+to. A runner that owns its run decides that folder for its tee, and never lets
+an inherited value through.
+
 Also capture which other harnesses' project files the new harness loads, and
 which harnesses load its output. A harness runs only the output generated for
 its own target; fence every foreign read, as ADR-0033 describes.

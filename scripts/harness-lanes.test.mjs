@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import { rollingPlaybackVersion } from "./check-harness-releases.mjs";
+import { withoutNames } from "./environment-names.mjs";
 import { harnessLaneId, harnessLanes, isKnownLane } from "./harness-lanes.mjs";
 
 it.each(["opencode-v2", "pi", "copilot"])(
@@ -131,15 +132,19 @@ it.each([[""], ["codexx"], ["opencode-v3"], ["CLAUDE"], ["toString"], ["__proto_
 // ordinary gate sets. Run just that test the way the namespaced lane would,
 // with no lane selected: it must fail, so deleting the guard fails here.
 it("fails, rather than skips, an offline playback run that selects no lane", () => {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")));
-  // Nor may it depend on how this run was invoked.
-  for (const name of ["HOOKNOSTIC_PLAYBACK", "HOOKNOSTIC_PLAYBACK_VERSION", "HOOKNOSTIC_SMOKE", "HOOKNOSTIC_PACK"])
-    delete env[name];
-  // In CI the nested run would add the github-actions reporter, turning its
-  // expected failure into an error annotation on this job, and would colour
-  // its summary. Neither belongs to the run under test.
-  delete env["GITHUB_ACTIONS"];
-  delete env["FORCE_COLOR"];
+  const env = withoutNames(process.env, [
+    /^VITEST/,
+    // Nor may it depend on how this run was invoked.
+    "HOOKNOSTIC_PLAYBACK",
+    "HOOKNOSTIC_PLAYBACK_VERSION",
+    "HOOKNOSTIC_SMOKE",
+    "HOOKNOSTIC_PACK",
+    // In CI the nested run would add the github-actions reporter, turning its
+    // expected failure into an error annotation on this job, and would colour
+    // its summary. Neither belongs to the run under test.
+    "GITHUB_ACTIONS",
+    "FORCE_COLOR",
+  ]);
   env["NO_COLOR"] = "1";
   const result = spawnSync(
     process.execPath,

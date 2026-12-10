@@ -25,6 +25,8 @@ import { adapterFixturesDir, SCENARIOS } from "@hooknostic/testkit";
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
+// @ts-expect-error The shared environment-name helper is plain JavaScript.
+import { deleteNames, withoutClaudeSession, withoutNames } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error Repository lane metadata is plain JavaScript.
 import { isKnownLane } from "../../../scripts/harness-lanes.mjs";
 // @ts-expect-error Repository release tooling is plain JavaScript.
@@ -530,10 +532,13 @@ describe("playback artifact shim", () => {
 
 describe("model playback cleanup", () => {
   it("closes child stdin when no input is supplied", async () => {
+    // The budget covers starting and closing node too, which can take well over
+    // a second on a busy Windows runner. A child whose stdin is never closed
+    // waits forever, so any budget below the test timeout still catches that.
     const result = await runProcess("node", [StdinEofFixturePath], {
       cwd: tmpdir(),
       env: process.env,
-      timeoutMs: 1_000,
+      timeoutMs: 15_000,
     });
 
     expect(result).toEqual({ code: 0, stdout: "stdin-eof\n", stderr: "" });
@@ -558,9 +563,9 @@ describe("model playback cleanup", () => {
   });
 });
 
+/** This environment without model credentials: on Windows, in any spelling a child reads. */
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of [
+  return withoutNames(process.env, [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "AWS_ACCESS_KEY_ID",
@@ -573,10 +578,7 @@ function withoutCredentials(): NodeJS.ProcessEnv {
     "GOOGLE_APPLICATION_CREDENTIALS",
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
-  ]) {
-    delete env[name];
-  }
-  return env;
+  ]);
 }
 
 function tomlLiteral(value: string): string {
@@ -1310,10 +1312,7 @@ async function runOpenCodeServePlayback(
     OPENCODE_SERVER_PASSWORD: servePassword,
     OPENCODE_SERVER_USERNAME: "hooknostic",
   };
-  delete serveEnv["OPENCODE"];
-  delete serveEnv["OPENCODE_PID"];
-  delete serveEnv["OPENCODE_BINARY"];
-  delete serveEnv["OPENCODE_CONFIG_CONTENT"];
+  deleteNames(serveEnv, ["OPENCODE", "OPENCODE_PID", "OPENCODE_BINARY", "OPENCODE_CONFIG_CONTENT"]);
   const authHeaders = {
     authorization: `Basic ${Buffer.from(`hooknostic:${servePassword}`).toString("base64")}`,
   };
@@ -1641,9 +1640,11 @@ function requestsWithoutMarker(
 }
 
 // --- pty-approval lane ----------------------------------------------------
-// Interactive-only cells (Claude permission.request.*, tool.before
-// requestApproval) need a real pseudo-terminal: headless `-p` sessions decide
-// without prompting. The drive starts the interactive TUI under node-pty in
+// Cells the reference build exercises only interactively (Claude
+// permission.request.*, tool.before requestApproval) need a real
+// pseudo-terminal: its headless `-p` sessions decide without prompting (from
+// 2.1.268 `-p` fires PermissionRequest too; .capture/claude-hook-surface).
+// The drive starts the interactive TUI under node-pty in
 // the prompting permission mode, walks the first-run dialogs, sends a prompt
 // whose scripted tool call trips the approval prompt, and lets the hook answer
 // it — proven by the trace.
@@ -1700,8 +1701,9 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
     : ptyModule!.spawn(binary, argv, options);
 }
 
-/**
- * The inherited environment for a pty drive: no credentials, and none of an
+/*
+ * A pty drive inherits withoutClaudeSession(withoutCredentials()), from
+ * scripts/environment-names.mjs: no credentials, and none of an
  * enclosing Claude session's variables, so the drive starts a fresh top-level
  * session as CI does. Run from inside Claude, the child otherwise inherits the
  * parent's markers: the harness sets CLAUDECODE, CLAUDE_CODE_CHILD_SESSION,
@@ -1715,16 +1717,6 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
  * sets what it needs. CLAUDE_CODE_GIT_BASH_PATH stays: it locates the Windows
  * shell the harness needs, not a session.
  */
-function withoutClaudeSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(env)) {
-    const inherited =
-      name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (!inherited || name === "CLAUDE_CODE_GIT_BASH_PATH") result[name] = value;
-  }
-  return result;
-}
-
 describe("Claude PTY environment", () => {
   it("drops an enclosing Claude session's variables and keeps the rest", () => {
     expect(
@@ -3557,6 +3549,83 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     },
   );
 
+  // Monitor. Claude runs a Monitor call's `command` as a background watch. A
+  // `match: { kind: "shell" }` guard's generated matcher names Monitor, so the
+  // hook gets Monitor's own input, where a rewrite applies and a deny holds;
+  // under `Bash|PowerShell` it got a Bash-named copy whose rewrite Claude
+  // ignored (.capture/claude-hook-surface). The minimum version is the
+  // captured record's: on the reference build, under this lane's traffic
+  // settings, Monitor is not offered, so the ordinary lane skips these.
+  it.skipIf(adapter?.id !== "claude").for([
+    ["denies", "block"],
+    ["rewrites", "rewrite"],
+  ] as const)(
+    "%s a Monitor command through the generated shell matcher",
+    { timeout: 240_000 },
+    async ([, scenario], context) => {
+      const baseline = adapter!
+        .supportedHarnessVersions()
+        .flatMap(
+          (range) =>
+            adapter!.capabilities({ id: adapter!.id, version: range, delivery: "project", output: "." }).profilesUsed,
+        )
+        .flatMap((profile) => profile.source.validatedOn)
+        .find(
+          (record) =>
+            record.method === "captured" && record.artifact === "fixtures/claude/2.1/pre-tool-monitor.input.json",
+        )?.version;
+      expect(baseline, "the Monitor capture record").toBeTypeOf("string");
+      const reported = await runProcess("claude", ["--version"], {
+        cwd: tmpdir(),
+        env: process.env,
+        timeoutMs: 30_000,
+      });
+      const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
+      expect(installedVersion, reported.stdout + reported.stderr).toBeTypeOf("string");
+      if (semver.lt(installedVersion!, baseline!)) {
+        context.skip(`Monitor hook dispatch is captured from ${baseline}; installed ${installedVersion}`);
+      }
+
+      const dir = await mkdtemp(join(tmpdir(), `hooknostic-claude-monitor-${scenario}-`));
+      tempDirs.push(dir);
+      const build = await buildPlaybackArtifact(adapter!, dir, { shellMatch: true });
+      const hooksJson = JSON.parse(await readFile(join(build.artifactDir, "hooks/hooks.json"), "utf8")) as {
+        hooks: { PreToolUse: { matcher?: string }[] };
+      };
+      expect(hooksJson.hooks.PreToolUse[0]?.matcher, "the drive must exercise the generated matcher").toBe(
+        "Bash|Monitor|PowerShell",
+      );
+      const command =
+        scenario === "block"
+          ? `node -e "require('node:fs').writeFileSync('hooknostic-blocked.txt','unexpected-execution')"`
+          : `node -e "require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"`;
+      await runInstalledHarness(build, scenario, {
+        // Monitor's required keys, as its 2.1.337 schema declares them.
+        script: [
+          {
+            kind: "tool",
+            toolName: "Monitor",
+            arguments: { description: "Playback marker watch", timeout_ms: 60_000, command },
+          },
+          { kind: "text" },
+        ],
+        verify: async () => {
+          if (scenario === "block") {
+            await expect(access(join(dir, "hooknostic-blocked.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+          } else {
+            expect(await readFile(join(dir, "hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
+          }
+          const toolBefore = (await readFile(build.tracePath, "utf8"))
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as { event: string; toolKind?: string; toolNativeName?: string })
+            .filter((entry) => entry.event === "tool.before");
+          expect(toolBefore).toEqual([expect.objectContaining({ toolKind: "shell", toolNativeName: "Monitor" })]);
+        },
+      });
+    },
+  );
+
   it("drives the fixture MCP tool through the generated production artifact", async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-mcp-${adapter!.id}-`));
     tempDirs.push(dir);
@@ -4339,7 +4408,8 @@ scenarioDrive(
     }
     if (adapter!.id === "opencode") {
       // Captured live on 1.18.25 (.capture/opencode-permission): the
-      // permission.ask callback never fires (upstream #9229); the ask
+      // permission.ask callback never fires (upstream #7006, closed for 1.x as
+      // "The 1.x permission.ask hook still doesn't fire"); the ask
       // surfaces as the permission.asked bus event and the deny is delivered
       // via the client reply API. The bus fires whether or not a terminal is
       // attached, so the serve lane drives it headlessly: bash:ask makes the

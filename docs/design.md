@@ -371,6 +371,11 @@ not return, so it is a compile error rather than a silent `false`.
 | `required` | Behavior depends on the capability. | Must meet the target's compatibility policy or the target fails. |
 | `optional` | Hook can operate without it; feature-detect at runtime. | Never blocks the build; recorded as info/metadata. |
 
+Under either declaration, a capability the target supports below `exact` but within the
+floor is reported as HN101 (`info`) with the adapter's rationale: nothing short of exact
+is silent (ADR-0022). An optional capability below the floor is HN102 instead, and is
+unavailable at runtime.
+
 ```ts
 if (ctx.capabilities.has("input.replace")) {
   return replaceInput(rewritten);
@@ -1477,8 +1482,8 @@ beside them judges an SDK that lookup found (#257).
 ## 20. Deferred work
 
 Persistent storage API; fallback graphs (`requestApproval → block`); third-party adapter
-SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Copilot CLI, Goose,
-Qwen Code); fixture recording command; persistent-runtime performance mode; additional
+SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Antigravity CLI, Kiro CLI,
+Goose, Qwen Code); fixture recording command; persistent-runtime performance mode; additional
 normalized events; formal Agent Plugins proposal.
 
 ## 21. Implementation sequence
@@ -1560,7 +1565,11 @@ export default defineConfig({
   compatibility: { minimum: "emulated", onBelowMinimum: "error", optionalUnavailable: "info" },
   runtime: { onHookError: "continue", timeoutMs: 5_000 },
   targets: {
-    claude:   { version: ">=2.1 <3",   delivery: "package", output: "./dist/claude" },
+    claude: {
+      version: ">=2.1 <3", delivery: "package", output: "./dist/claude",
+      // Claude's input.replace is approximate (auto-mode review of rewritten calls).
+      compatibility: { minimum: "approximate" },
+    },
     codex:    { version: ">=0.148 <1", delivery: "project",  output: "./dist/codex" },
     opencode: {
       version: ">=1.18 <2", delivery: "project", output: "./dist/opencode",

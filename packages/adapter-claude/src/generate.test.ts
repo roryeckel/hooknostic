@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPluginIR } from "@hooknostic/core";
+import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
 import { block, definePlugin, hook, HOOK_EVENT_NAMES, replaceInput } from "@hooknostic/sdk";
 
 import { CLAUDE_NATIVE_EVENT, CLAUDE_ON_FAILURE_BLOCK_EVENTS, generateClaudeArtifacts } from "./generate.js";
@@ -177,9 +177,125 @@ describe("Claude native tool matchers", () => {
       { id: "a", match: { kind: "shell" }, async run() {} },
       { id: "b", match: { kind: "shell" }, async run() {} },
     );
-    expect(hooks.PreToolUse[0].matcher).toBe("Bash|PowerShell");
-    expect(hooks.PostToolUse[0].matcher).toBe("Bash|PowerShell");
+    // Monitor is named so Claude sends a Monitor command as Monitor's own
+    // input, where a rewrite applies; under `Bash|PowerShell` the hook got a
+    // Bash-named copy whose updatedInput was ignored, and PostToolUse did not
+    // run for it at all (.capture/claude-hook-surface).
+    expect(hooks.PreToolUse[0].matcher).toBe("Bash|Monitor|PowerShell");
+    expect(hooks.PostToolUse[0].matcher).toBe("Bash|Monitor|PowerShell");
     expect(hooks.SessionStart[0]).not.toHaveProperty("matcher");
+  });
+
+  it("keeps an author's exact Bash selection, so a Monitor command's Bash-named copy still meets its deny", () => {
+    // .capture/claude-hook-surface (2.1.337): under `Bash` (or the two-name list)
+    // Claude hands the hook a Bash-named copy of a Monitor command, whose deny
+    // holds and whose rewrite Claude ignores. Widening to `Bash|Monitor` would
+    // hand it Monitor's own input instead, which an exact `nativeName: "Bash"`
+    // no longer matches: the deny would stop applying. The rewrite gap is in the
+    // input.replace rationale; naming Monitor too closes it.
+    const matcher = (nativeName: string | string[]) =>
+      hooksFor({ id: "a", match: { nativeName }, async run() {} }).PreToolUse[0].matcher;
+    expect(matcher("Bash")).toBe("Bash");
+    expect(matcher(["Bash", "PowerShell"])).toBe("Bash|PowerShell");
+    expect(matcher(["Bash", "Monitor"])).toBe("Bash|Monitor");
+  });
+
+  describe("a Bash-only guard beside a hook that admits Monitor", () => {
+    // Review finding: one matcher serves every hook on the event. A shell
+    // observer widens it to `Bash|Monitor|PowerShell`, Claude then sends a
+    // Monitor command as Monitor's own input, and the exact Bash guard no longer
+    // matches it: its deny would silently stop applying to Monitor commands
+    // (.capture/claude-hook-surface, 2.1.337). The build must refuse it.
+    const guard = (nativeName: string | string[] = "Bash") =>
+      hook("tool.before", {
+        id: "bash-guard",
+        match: { nativeName },
+        capabilities: { "tool.before.block": "required" },
+        async run() {
+          return block("no");
+        },
+      });
+    const buildUnder = (onHookError: "continue" | "block", ...hooks: ReturnType<typeof hook>[]) => {
+      const { ir, diagnostics } = buildPluginIR(definePlugin({ name: "mixed", hooks }));
+      expect(diagnostics).toEqual([]);
+      return () => generateClaudeArtifacts(ir!, TARGET, BUNDLE, { runtime: { ...OPTIONS.runtime, onHookError } });
+    };
+    const build = (...hooks: ReturnType<typeof hook>[]) => buildUnder("continue", ...hooks);
+    const shellObserver = hook("tool.before", { id: "shell-observer", match: { kind: "shell" }, async run() {} });
+
+    it("fails the build for a Bash guard and a shell observer together, naming the fix", () => {
+      const generate = build(guard(), shellObserver);
+      expect(generate).toThrow(/hook "bash-guard" select Bash by nativeName and can block on PreToolUse/);
+      expect(generate).toThrow(/match: \{ kind: "shell" \}.*or add "Monitor"/);
+    });
+
+    it("fails it too when the other hook matches every tool (no native matcher at all)", () => {
+      const asker = hook("tool.before", {
+        id: "bash-asker",
+        match: { nativeName: ["Bash", "PowerShell"] },
+        capabilities: { "tool.before.requestApproval": "optional" },
+        async run() {},
+      });
+      const generate = build(asker, hook("tool.before", { id: "every-tool", async run() {} }));
+      expect(generate).toThrow(/hook "bash-asker".*matches every tool, so the event gets no native matcher/);
+    });
+
+    it("fails it under onHookError block too, where a Bash hook declaring nothing still denies when it fails", () => {
+      // Review finding: dispatch synthesizes a deny for a failing hook under
+      // the fail-closed policy whatever the hook declares (runtime dispatch,
+      // failDispatch), so a Bash-only observer is a guard there.
+      const bashObserver = hook("tool.before", { id: "bash-observer", match: { nativeName: "Bash" }, async run() {} });
+      expect(buildUnder("block", bashObserver, shellObserver)).toThrow(
+        /hook "bash-observer" select Bash by nativeName and can block on PreToolUse \(onHookError "block" denies when a hook fails\)/,
+      );
+      expect(buildUnder("continue", bashObserver, shellObserver)).not.toThrow();
+    });
+
+    it("still builds a guard whose compound match never meets Bash, as dispatch matches it", () => {
+      // Review finding: kind and nativeName must both match, so this guard
+      // matches Read only; Monitor's Bash-named copy is a shell call it never
+      // sees, and widening the matcher strands nothing.
+      const fileGuard = hook("tool.before", {
+        id: "file-guard",
+        match: { kind: "file.read", nativeName: ["Bash", "Read"] },
+        capabilities: { "tool.before.block": "required" },
+        async run() {
+          return block("no");
+        },
+      });
+      expect(build(fileGuard, shellObserver)).not.toThrow();
+      expect(buildUnder("block", fileGuard, shellObserver)).not.toThrow();
+    });
+
+    it("guards PermissionRequest the same way", () => {
+      const generate = build(
+        hook("permission.request", {
+          id: "bash-guard",
+          match: { nativeName: "Bash" },
+          capabilities: { "permission.request.block": "required" },
+          async run() {
+            return block("no");
+          },
+        }),
+        hook("permission.request", { id: "shell-observer", match: { kind: "shell" }, async run() {} }),
+      );
+      expect(generate).toThrow(/can block on PermissionRequest/);
+    });
+
+    it("builds what keeps the deny: the guard alone, the guard naming Monitor, or a guard that cannot block", () => {
+      const matcher = (generate: () => ReturnType<typeof generateClaudeArtifacts>) =>
+        JSON.parse(generate()[1]!.contents as string).hooks.PreToolUse[0].matcher;
+      expect(matcher(build(guard()))).toBe("Bash");
+      expect(matcher(build(guard(["Bash", "Monitor"]), shellObserver))).toBe("Bash|Monitor|PowerShell");
+      expect(
+        matcher(
+          build(
+            hook("tool.before", { id: "bash-observer", match: { nativeName: "Bash" }, async run() {} }),
+            shellObserver,
+          ),
+        ),
+      ).toBe("Bash|Monitor|PowerShell");
+    });
   });
 
   it("anchors a selection that needs a pattern or a non-word name", () => {
@@ -284,6 +400,113 @@ describe("claudeAdapter capability data", () => {
     // The rationale sweep lives in the shared adapter contract
     // (@hooknostic/testkit), so it covers a third-party adapter too. These
     // assertions stay because they pin THIS adapter's specific ratings.
+  });
+
+  it("offers no context channel on PermissionRequest", () => {
+    // .capture/claude-hook-surface: on 2.1.238 and 2.1.337 a PermissionRequest
+    // hook's additionalContext reached no model request, whatever decision it
+    // rode beside. Rated, it would let a hook believe its context was delivered.
+    const resolved = claudeAdapter().capabilities(TARGET);
+    expect(resolved.matrix?.["permission.request.context.add"]).toBeUndefined();
+    expect(resolved.matrix?.["permission.request.block"]?.level).toBe("exact");
+  });
+
+  describe("a required input rewrite", () => {
+    // Owner decision 2026-12-08: approximate, on the documented auto-mode review
+    // of rewritten calls (.capture/claude-hook-surface), which the 2026-12-09
+    // paid live probe saw refuse even a Bash rewrite
+    // (.capture/claude-auto-mode-rewrite). Under the default floor a hook that
+    // requires it no longer builds for Claude until the target accepts the level.
+    const rewrite = () => {
+      const { ir, diagnostics } = buildPluginIR(
+        definePlugin({
+          name: "rewrite",
+          hooks: [
+            hook("tool.before", {
+              id: "npm-to-pnpm",
+              match: { kind: "shell" },
+              capabilities: { "tool.before.input.replace": "required" },
+              async run() {
+                return replaceInput({ command: "pnpm install" });
+              },
+            }),
+          ],
+        }),
+      );
+      expect(diagnostics).toEqual([]);
+      return ir!;
+    };
+    const claude = (compatibility?: { minimum: "approximate" }) => ({
+      entry: "./src/hooks.ts",
+      targets: {
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package" as const,
+          output: "./dist/claude",
+          ...(compatibility === undefined ? {} : { compatibility }),
+        },
+      },
+    });
+
+    it("fails with HN201 under the default emulated floor", () => {
+      const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
+      expect(analysis.ok).toBe(false);
+      expect(analysis.targets.claude?.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN201",
+          severity: "error",
+          capability: "tool.before.input.replace",
+          support: "approximate",
+        }),
+      );
+    });
+
+    it("says in the build's own diagnostic that a Bash-only selection cannot rewrite Monitor commands", () => {
+      // Review finding: an exact Bash selection's Monitor rewrites are dropped by
+      // Claude without a word. The build is where an author can learn it.
+      const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
+      const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
+      expect(reported?.rationale).toContain("selecting Bash by nativeName without Monitor");
+      expect(reported?.rationale).toContain("name Monitor too");
+    });
+
+    it("tells the author an exempt-tool rewrite can be refused too, as the live probe saw", () => {
+      // The doc-derived rationale called Bash rewrites exempt from the denial;
+      // the paid run refused one. The diagnostic must not promise the exemption.
+      const analysis = analyzeCapabilities(rewrite(), claude(), { claude: claudeAdapter() });
+      const reported = analysis.targets.claude?.diagnostics.find((d) => d.code === "HN201");
+      expect(reported?.rationale).toContain("including documented-exempt tools");
+      expect(reported?.rationale).toContain("a Bash rewrite was refused in one paid run");
+      expect(reported?.rationale).not.toContain("are exempt from that denial");
+    });
+
+    it("builds once the target accepts approximate, and still says so", () => {
+      const analysis = analyzeCapabilities(rewrite(), claude({ minimum: "approximate" }), { claude: claudeAdapter() });
+      expect(analysis.ok).toBe(true);
+      expect(analysis.targets.claude?.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN101", capability: "tool.before.input.replace", support: "approximate" }),
+      );
+    });
+  });
+
+  it("names, in the live auto-mode record, the claim of the doc-derived record it supersedes", () => {
+    // Review finding: the generated support page listed the doc-derived
+    // exemption claim with nothing marking it superseded. Records are
+    // append-only, so the old one stays as written and the appended live-probe
+    // record says which claim it overturns; the page renders both.
+    const records = claudeAdapter()
+      .capabilities(TARGET)
+      .profilesUsed.flatMap((profile) => profile.source.validatedOn);
+    const docDerived = records.find(
+      (record) => record.method === "doc-derived" && record.artifact === ".capture/claude-hook-surface",
+    );
+    expect(docDerived?.date).toBe("2026-12-08");
+    expect(docDerived?.what).toContain(
+      "command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit",
+    );
+    const live = records.find((record) => record.artifact === ".capture/claude-auto-mode-rewrite");
+    expect(live?.what).toMatch(/^Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record/);
+    expect(live?.what).toContain("exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit");
   });
 
   it("reports HN203 outside validated ranges", () => {
