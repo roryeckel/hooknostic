@@ -22,7 +22,7 @@
 // appends its label and stdin payload to a log, and answers as the scenario
 // says. Writes <out>/<codex-version>/<scenario>/, by default
 // .capture/codex-model-request/captured/ (git-ignored).
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -31,7 +31,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { assertIsolated, codexConfig, isolatedHome, probeEnvironment, scratchOption } from "./runner.mjs";
+import {
+  assertIsolated,
+  assertLaunch,
+  codexConfig,
+  isolatedHome,
+  probeEnvironment,
+  scratchOption,
+} from "./runner.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -59,22 +66,46 @@ const MODEL = "hooknostic-playback";
 const PARENT = SCRATCH ?? tmpdir();
 mkdirSync(PARENT, { recursive: true });
 
+/**
+ * A case folder `root`'s environment: credentials and inherited settings
+ * removed, and the case's own home, temp and Codex folders (isolatedHome) as
+ * `expected`, which every launch from it is checked against.
+ */
+function caseEnvironment(root, extra = {}) {
+  const expected = isolatedHome(root);
+  const env = probeEnvironment(process.env, { ...expected, ...extra });
+  assertIsolated(env, PARENT, expected);
+  return { env, expected };
+}
+
+/** A folder of its own for a child that needs no project: a working folder, and its environment. */
+function utilityChild(prefix) {
+  const root = mkdtempSync(join(PARENT, prefix));
+  const cwd = join(root, "work");
+  mkdirSync(cwd, { recursive: true });
+  return { cwd, ...caseEnvironment(root) };
+}
+
+/** execFileSync, refused unless the child has a scratch working folder and the case's environment. */
+function runChecked(file, args, { cwd, env, expected, ...options }) {
+  assertLaunch({ cwd, env, scratch: PARENT, expected });
+  return execFileSync(file, args, { ...options, cwd, env });
+}
+
 function codexBinary() {
   if (BIN_OPTION !== undefined) return resolve(BIN_OPTION);
   if (process.env["HOOKNOSTIC_CODEX_BIN"]) return resolve(process.env["HOOKNOSTIC_CODEX_BIN"]);
-  const found = execSync(process.platform === "win32" ? "where codex" : "which codex", { encoding: "utf8" })
+  // where.exe and which run from an empty scratch folder, with the scrubbed
+  // environment, so a `codex` in the checkout is never found first.
+  const found = runChecked(process.platform === "win32" ? "where" : "which", ["codex"], {
+    ...utilityChild("hkn-codex-lookup-"),
+    encoding: "utf8",
+  })
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd)$/i.test(line) : line !== ""));
   if (!found) throw new Error("codex binary not found: set HOOKNOSTIC_CODEX_BIN");
   return found;
-}
-
-/** An environment for one child: credentials and inherited settings removed, home and temp inside `root`. */
-function isolatedEnvironment(root, extra = {}) {
-  const env = probeEnvironment(process.env, { ...isolatedHome(root), ...extra });
-  assertIsolated(env, PARENT);
-  return env;
 }
 
 const requested = ARGS.length > 0 ? ARGS : null;
@@ -84,10 +115,7 @@ if ((requested ?? []).some((name) => name.startsWith("precompact-"))) {
   }
 }
 const BIN = codexBinary();
-const VERSION = execFileSync(BIN, ["--version"], {
-  encoding: "utf8",
-  env: isolatedEnvironment(mkdtempSync(join(PARENT, "hkn-codex-version-"))),
-})
+const VERSION = runChecked(BIN, ["--version"], { ...utilityChild("hkn-codex-version-"), encoding: "utf8" })
   .trim()
   .replace(/^codex-cli\s+/, "");
 if (EXPECT_VERSION !== undefined && VERSION !== EXPECT_VERSION) {
@@ -254,7 +282,7 @@ function prepare(name, scenario) {
   const root = mkdtempSync(join(PARENT, `hkn-codex-model-request-${name}-`));
   const project = join(root, "project");
   const answersPath = join(root, "answers.json");
-  const env = isolatedEnvironment(root, { HKN_CAPTURE_DIR: root, HKN_TEE_ANSWERS: answersPath });
+  const { env, expected } = caseEnvironment(root, { HKN_CAPTURE_DIR: root, HKN_TEE_ANSWERS: answersPath });
   const home = env.CODEX_HOME;
   mkdirSync(join(project, ".codex"), { recursive: true });
   writeFileSync(join(project, "README.md"), "# model request probe\n");
@@ -270,8 +298,8 @@ function prepare(name, scenario) {
     });
   }
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project, env });
-  return { root, project, home, env, log: join(root, "tee.jsonl"), answers: answersPath };
+  runChecked("git", ["init", "-q"], { cwd: project, env, expected });
+  return { root, project, home, env, expected, log: join(root, "tee.jsonl"), answers: answersPath };
 }
 
 function writeConfig(scratch, baseUrl, scenario) {
@@ -360,7 +388,7 @@ async function run(name) {
     // Refuse to start Codex unless each entry under test carries the
     // onFailure value its case names, and the home is still the scratch one.
     assertOnFailure(join(scratch.project, ".codex", "hooks.json"), scenario);
-    assertIsolated(scratch.env, PARENT);
+    assertLaunch({ cwd: scratch.project, env: scratch.env, scratch: PARENT, expected: scratch.expected });
     result = await runProcess(
       BIN,
       ["exec", "Run the shell command, then reply.", "--dangerously-bypass-hook-trust", "--skip-git-repo-check", "--color", "never"],

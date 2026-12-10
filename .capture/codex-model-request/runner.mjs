@@ -3,8 +3,8 @@
 // the environment they start Codex in, and their --scratch option
 // (.capture/README.md). Plain JavaScript with no side effects, so a test can
 // load it without starting Codex.
-import { mkdirSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
 
@@ -49,25 +49,83 @@ export function isolatedHome(root) {
 }
 
 /**
- * Throws unless every name in {@link ISOLATED_NAMES} is set in `env`, as an
- * absolute path inside `scratch`, and no other spelling of it is: on Windows a
- * child reads any spelling, so a second one could point anywhere.
+ * Where `path` really is: the canonical location of its nearest existing
+ * ancestor (`realpathSync.native`, which follows junctions and symbolic links
+ * and expands Windows 8.3 short names), then the segments that do not exist
+ * yet. Refuses a relative path, one with a `..` segment, and an entry that
+ * exists but does not resolve, such as a link whose target is gone.
+ *
+ * @param {string} path
+ * @returns {string}
+ */
+export function canonicalPath(path) {
+  if (!isAbsolute(path)) throw new Error(`${path} is not an absolute path`);
+  if (path.split(/[\\/]+/).includes("..")) throw new Error(`${path} contains a .. segment`);
+  let existing = resolve(path);
+  const rest = [];
+  for (;;) {
+    try {
+      lstatSync(existing);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    rest.unshift(basename(existing));
+    existing = parent;
+  }
+  return join(realpathSync.native(existing), ...rest);
+}
+
+/** Whether `path` is strictly inside `root`, comparing canonical locations. */
+function insideCanonical(path, root) {
+  const rest = relative(canonicalPath(root), canonicalPath(path));
+  return rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
+}
+
+/**
+ * Throws unless `env` carries exactly the case's own values: each name in
+ * `expected` set once, in that spelling, to that value. On Windows a child
+ * reads any spelling, so a second one could point anywhere. Every name in
+ * {@link ISOLATED_NAMES} must be among them, and resolve, junctions and short
+ * names followed, inside `scratch`.
  *
  * @param {Record<string, string | undefined>} env
  * @param {string} scratch
+ * @param {Record<string, string>} expected what the runner set for this case ({@link isolatedHome})
  */
-export function assertIsolated(env, scratch) {
-  const inside = (path) => {
-    const rest = relative(resolve(scratch), resolve(path));
-    return isAbsolute(path) && rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
-  };
+export function assertIsolated(env, scratch, expected) {
+  if (expected === null || typeof expected !== "object") throw new Error("assertIsolated needs the case's expected values");
   for (const name of ISOLATED_NAMES) {
-    const spellings = Object.keys(env).filter((key) => key.toUpperCase() === name);
+    if (typeof expected[name] !== "string") throw new Error(`the expected values name no ${name}`);
+  }
+  for (const [name, value] of Object.entries(expected)) {
+    const spellings = Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
     if (spellings.length !== 1 || spellings[0] !== name) {
       throw new Error(`${name} must be set once, as ${name}: found ${JSON.stringify(spellings)}`);
     }
-    if (!inside(env[name])) throw new Error(`${name}=${env[name]} is not inside the scratch folder ${scratch}`);
+    if (env[name] !== value) throw new Error(`${name}=${env[name]} is not this case's ${JSON.stringify(value)}`);
   }
+  for (const name of ISOLATED_NAMES) {
+    if (!insideCanonical(env[name], scratch)) {
+      throw new Error(`${name}=${env[name]} is not inside the scratch folder ${scratch}`);
+    }
+  }
+}
+
+/**
+ * Throws unless a child may start: it has a working folder, inside `scratch`
+ * by canonical location, and `env` passes {@link assertIsolated} for the case.
+ * A child with no working folder would inherit the runner's, which is the
+ * checkout.
+ *
+ * @param {{ cwd?: string, env: Record<string, string | undefined>, scratch: string, expected: Record<string, string> }} launch
+ */
+export function assertLaunch({ cwd, env, scratch, expected }) {
+  if (typeof cwd !== "string" || cwd === "") throw new Error("a child needs a working folder inside the scratch folder");
+  if (!insideCanonical(cwd, scratch)) throw new Error(`working folder ${cwd} is not inside the scratch folder ${scratch}`);
+  assertIsolated(env, scratch, expected);
 }
 
 /**

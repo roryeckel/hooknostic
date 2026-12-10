@@ -11,10 +11,11 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -278,19 +279,83 @@ describe("Codex model-request and Stop-notice runners", () => {
     const env = probeEnvironment({ UserProfile: "C:\\Users\\someone", Home: "/home/someone", PATH: "path" }, isolated, {
       platform: "win32",
     });
-    expect(() => assertIsolated(env, scratch)).not.toThrow();
+    expect(() => assertIsolated(env, scratch, isolated)).not.toThrow();
     expect(env).not.toHaveProperty("UserProfile");
 
-    expect(() => assertIsolated({ ...env, TEMP: tmpdir() }, scratch)).toThrow(/TEMP=.* is not inside/);
-    expect(() => assertIsolated({ ...env, CODEX_HOME: scratch }, scratch)).toThrow(/CODEX_HOME=.* is not inside/);
-    expect(() => assertIsolated({ ...env, CODEX_SQLITE_HOME: join(scratch, "..", "x") }, scratch)).toThrow(
-      /not inside/,
+    expect(() => assertIsolated({ ...env, TEMP: tmpdir() }, scratch, isolated)).toThrow(/TEMP=.* is not this case's/);
+    expect(() => assertIsolated({ ...env, CODEX_HOME: scratch }, scratch, isolated)).toThrow(
+      /CODEX_HOME=.* is not this case's/,
     );
     const { LOCALAPPDATA: _dropped, ...missing } = env;
-    expect(() => assertIsolated(missing, scratch)).toThrow(/LOCALAPPDATA must be set once/);
-    expect(() => assertIsolated({ ...env, Codex_Home: join(scratch, "y") }, scratch)).toThrow(
+    expect(() => assertIsolated(missing, scratch, isolated)).toThrow(/LOCALAPPDATA must be set once/);
+    expect(() => assertIsolated({ ...env, Codex_Home: join(scratch, "y") }, scratch, isolated)).toThrow(
       /CODEX_HOME must be set once/,
     );
+    // Values the runner itself set are still held inside the scratch folder.
+    expect(() => assertIsolated({ ...env, TEMP: tmpdir() }, scratch, { ...isolated, TEMP: tmpdir() })).toThrow(
+      /TEMP=.* is not inside/,
+    );
+  });
+
+  it("refuses a .. segment, which text normalization would hide", async () => {
+    const { canonicalPath } = await runner();
+    const scratch = tempDir("hooknostic-dotdot-");
+    // Built by hand: join() would fold the .. away before the check saw it.
+    expect(() => canonicalPath(`${scratch}${sep}case${sep}..${sep}..${sep}outside`)).toThrow(/\.\. segment/);
+    expect(() => canonicalPath("relative/home")).toThrow(/not an absolute path/);
+  });
+
+  it("refuses a case folder that a junction or symbolic link points outside the scratch folder", async () => {
+    const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
+    const scratch = tempDir("hooknostic-linked-");
+    const outside = tempDir("hooknostic-outside-");
+    const root = join(scratch, "case");
+    mkdirSync(root);
+    // A junction needs no privilege on Windows; elsewhere a directory symlink.
+    symlinkSync(outside, join(root, "home"), process.platform === "win32" ? "junction" : "dir");
+    const isolated = isolatedHome(root);
+    const env = probeEnvironment({ PATH: "path" }, isolated);
+    // Its text is inside the scratch folder; where it leads is not.
+    expect(isolated.HOME.startsWith(scratch)).toBe(true);
+    expect(() => assertIsolated(env, scratch, isolated)).toThrow(/HOME=.* is not inside the scratch folder/);
+  });
+
+  it.skipIf(process.platform !== "win32")("accepts the scratch folder under its 8.3 short name", async () => {
+    const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
+    const long = join(tempDir("hooknostic-short-"), "a scratch folder with a long name");
+    mkdirSync(long);
+    // Verbatim, or Node quotes the inner quotes and cmd sees another path.
+    const short = spawnSync("cmd", ["/d", "/s", "/c", `"for %I in ("${long}") do @echo %~sI"`], {
+      encoding: "utf8",
+      windowsVerbatimArguments: true,
+    }).stdout.trim();
+    expect(existsSync(short), `${short} names the folder`).toBe(true);
+    expect(short.toUpperCase(), "8.3 names are generated on this volume").not.toBe(long.toUpperCase());
+    // The case built under the long name, the scratch folder named by its short
+    // one, and the reverse: both name the same place.
+    const fromLong = isolatedHome(join(long, "case"));
+    expect(() => assertIsolated(probeEnvironment({}, fromLong), short, fromLong)).not.toThrow();
+    const fromShort = isolatedHome(join(short, "other"));
+    expect(() => assertIsolated(probeEnvironment({}, fromShort), long, fromShort)).not.toThrow();
+  });
+
+  it("refuses another case's folders, though they are inside the scratch folder", async () => {
+    const { assertIsolated, isolatedHome, probeEnvironment } = await runner();
+    const scratch = tempDir("hooknostic-cases-");
+    const first = isolatedHome(join(scratch, "first"));
+    const second = isolatedHome(join(scratch, "second"));
+    expect(() => assertIsolated(probeEnvironment({}, first), scratch, second)).toThrow(/is not this case's/);
+  });
+
+  it("refuses to start a child with no working folder, or one outside the scratch folder", async () => {
+    const { assertLaunch, isolatedHome, probeEnvironment } = await runner();
+    const scratch = tempDir("hooknostic-launch-");
+    const expected = isolatedHome(join(scratch, "case"));
+    const env = probeEnvironment({}, expected);
+    expect(() => assertLaunch({ env, scratch, expected })).toThrow(/needs a working folder/);
+    expect(() => assertLaunch({ cwd: "", env, scratch, expected })).toThrow(/needs a working folder/);
+    expect(() => assertLaunch({ cwd: tmpdir(), env, scratch, expected })).toThrow(/is not inside the scratch folder/);
+    expect(() => assertLaunch({ cwd: join(scratch, "case", "home"), env, scratch, expected })).not.toThrow();
   });
 
   it("writes a config.toml that names any scratch path exactly", async () => {

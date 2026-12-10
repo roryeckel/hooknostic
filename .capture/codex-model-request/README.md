@@ -37,9 +37,17 @@ folder, holding the project, a `CODEX_HOME` (playback provider, project trust,
 also holds a home, a temp folder and Codex's SQLite folder. Every child the
 drive starts, `codex --version` and `git init` included, runs with HOME,
 USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, CODEX_HOME and CODEX_SQLITE_HOME
-there. `runner.mjs` sets them, after removing every inherited spelling, and the
-drive checks before each child starts that each is set once and points inside
-the scratch folder. The
+there. `runner.mjs` sets them, after removing every inherited spelling. Before
+each child starts, the drive checks that:
+
+- each is set once, in that spelling, to exactly the value the runner chose for
+  that case, so another case's folder is refused;
+- each resolves inside the scratch folder by canonical location, with
+  junctions, symbolic links and 8.3 short names followed (`..` is refused);
+- the child has a working folder inside the scratch folder. `codex --version`,
+  the `where`/`which` lookup and `git init` each get one of their own.
+
+The
 project has a `.codex/hooks.json` of teeing hooks, and the scenario runs one
 `codex exec` with `--dangerously-bypass-hook-trust`. Every hook logs its label
 and stdin payload into `HKN_CAPTURE_DIR`, which the runner sets to the scratch
