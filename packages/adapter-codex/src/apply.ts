@@ -132,7 +132,7 @@ export function applyCodex(
         // The pre-compact wire has no decision: continue:false skips the
         // compaction, and interrupts the turn with it (.capture/codex-model-request).
         body["continue"] = false;
-        body["stopReason"] = terminal.reason;
+        body["stopReason"] = wellFormed(terminal.reason);
       } else {
         // prompt.before: decision "block" + reason.
         body["decision"] = "block";

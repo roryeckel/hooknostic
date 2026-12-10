@@ -227,6 +227,28 @@ describe("applyCodex", () => {
     expect(native).toEqual({ exitCode: 0, body: { continue: false, stopReason: "keep the full history" } });
   });
 
+  it("sends a compaction block's reason and a Stop notice well formed", async () => {
+    // Codex refuses a whole reply holding an unpaired surrogate
+    // (.capture/codex-reply-acceptance), so half a pair becomes U+FFFD.
+    const half = "\ud83d";
+    const compact = await applyCodex(
+      result({
+        event: "context.compact.before",
+        effects: [{ hookId: "keep", effect: { kind: "block", reason: `keep${half}` } }],
+        terminatedBy: "keep",
+      }),
+      {},
+      INVOCATION,
+    );
+    expect(compact).toEqual({ exitCode: 0, body: { continue: false, stopReason: "keep�" } });
+    const stop = await applyCodex(
+      result({ event: "turn.stop", effects: [{ hookId: "n", effect: { kind: "notify", message: `done${half}` } }] }),
+      {},
+      INVOCATION,
+    );
+    expect(stop).toEqual({ exitCode: 0, body: { systemMessage: "done�" } });
+  });
+
   it("writes nothing for model.request.before, whose output Codex treats as diagnostic", async () => {
     const native = await applyCodex(
       result({

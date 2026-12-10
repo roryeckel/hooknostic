@@ -8091,7 +8091,7 @@ function applyCodex(result, _nativeEvent, _invocation) {
         hasHookSpecific = true;
       } else if (result.event === "context.compact.before") {
         body["continue"] = false;
-        body["stopReason"] = terminal.reason;
+        body["stopReason"] = wellFormed(terminal.reason);
       } else {
         body["decision"] = "block";
         body["reason"] = nonEmptyReason(terminal.reason, CODEX_DEFAULT_BLOCK_REASON);
