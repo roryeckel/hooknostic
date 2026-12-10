@@ -4095,7 +4095,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     async () => {
       const reported = await runProcess(adapter!.id, ["--version"], {
         cwd: tmpdir(),
-        env: process.env,
+        env: withoutCredentials(),
         timeoutMs: 30_000,
       });
       const installed = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
@@ -4184,7 +4184,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
       expect(baseline, "the Monitor capture record").toBeTypeOf("string");
       const reported = await runProcess("claude", ["--version"], {
         cwd: tmpdir(),
-        env: process.env,
+        env: withoutCredentials(),
         timeoutMs: 30_000,
       });
       const installedVersion = /(\d+\.\d+\.\d+)/.exec(reported.stdout)?.[1];
