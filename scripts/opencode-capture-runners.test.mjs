@@ -5,19 +5,30 @@
 // - an OPENCODE_CONFIG that OpenCode v1 rejects, as an OpenChamber session
 //   passes down (in lower case on Windows, where a child reads any spelling
 //   and a case-sensitive strip misses it);
-// - HOME, USERPROFILE and every XDG home pointed at a sentinel folder.
+// - HOME, USERPROFILE, APPDATA, LOCALAPPDATA and every XDG home pointed at a
+//   sentinel folder.
 // A case fails if the runner fails, if OpenCode reports the host configuration
-// invalid, or if OpenCode made a folder in the sentinel.
+// invalid, or if anything wrote a file in the sentinel but npm's own cache
+// (the runners' plugin-dependency install keeps that one on purpose).
+//
+// A runner that keeps records gets a private output folder (`--out`) in the
+// case's own work folder, and the case fails if the runner touched the
+// checkout's records: its committed evidence, or its git-ignored captured/
+// folder, where another capture may be running. Nothing in the checkout is
+// deleted by a case.
 //
 // The runners drive the real harness against the loopback model, so the cases
 // run only for an OpenCode lane, like the playback suites:
 //   HOOKNOSTIC_PLAYBACK=opencode-v1, with that build first on PATH;
 //   HOOKNOSTIC_PLAYBACK=opencode-v2.
 // Either way HKN_OPENCODE_BINARY names the native binary of the build under
-// test, which runners that start it without a shell need.
+// test, which runners that start it without a shell need. The two MCP probes
+// also start Claude Code and Codex (no model request: `mcp list`, plugin
+// installs, and a Codex turn the loopback answers 503); they run only when
+// both are on PATH.
 // TEMP points into a folder each case removes, so the roots the runners keep
 // for inspection go with it.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -43,37 +54,52 @@ afterEach(async () => {
     await rm(path, { recursive: true, force: true, maxRetries: 30, retryDelay: 250 });
 }, 180_000);
 
-/** Every folder named `opencode` under `root`: what OpenCode makes in a home it uses. */
-function opencodeFolders(root, depth = 6) {
+/** Every file under `root`, relative, but npm's cache, which the runners' own installs use. */
+function filesIn(root) {
   const found = [];
-  const walk = (dir, level) => {
+  const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
       const path = join(dir, entry.name);
-      if (entry.name === "opencode") found.push(path.slice(root.length + 1));
-      else if (level < depth) walk(path, level + 1);
+      if (entry.isDirectory()) {
+        if (entry.name !== "npm-cache") walk(path);
+      } else {
+        found.push(path.slice(root.length + 1));
+      }
     }
   };
-  walk(root, 0);
+  walk(root);
   return found.sort();
 }
 
-/** Entries a runner adds to a git-ignored `captured` folder of the checkout, removed with the case. */
-function capturedBy(runner) {
-  const dir = join(repo, ".capture", runner, "captured");
-  const before = new Set(existsSync(dir) ? readdirSync(dir) : []);
-  return () => {
-    if (!existsSync(dir)) return;
-    for (const name of readdirSync(dir)) if (!before.has(name)) cleanup.push(join(dir, name));
-  };
+/** What a runner keeps in the checkout: git's view of its folder, and its git-ignored captured/ listing. */
+function checkoutRecords(folders) {
+  return folders.map((folder) => {
+    const captured = join(repo, ".capture", folder, "captured");
+    const listing = [];
+    const walk = (dir) => {
+      if (!existsSync(dir)) return;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        listing.push(path.slice(captured.length + 1));
+        if (entry.isDirectory()) walk(path);
+      }
+    };
+    walk(captured);
+    const status = execFileSync("git", ["status", "--porcelain", "--", `.capture/${folder}`], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    return { folder, status, captured: listing.sort() };
+  });
 }
 
 /**
  * Runs `args` (a runner and its arguments; a function receives the case's work
  * folder) under a hostile host, with `extra` (likewise) added to its
- * environment. Returns what to assert.
+ * environment. `records` names the .capture/ folders whose checkout records
+ * the runner must leave as they were. Returns what to assert.
  */
-function runAsHosted(args, extra = () => ({})) {
+function runAsHosted(args, { extra = () => ({}), records = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "hooknostic-capture-runner-"));
   cleanup.push(root);
   const sentinel = join(root, "host");
@@ -82,12 +108,21 @@ function runAsHosted(args, extra = () => ({})) {
   for (const dir of [sentinel, temp, work]) mkdirSync(dir, { recursive: true });
   const config = join(root, "opencode.managed.json");
   writeFileSync(config, JSON.stringify({ skills: [join(root, "skills")] }));
+  const home = join(sentinel, "home");
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "OPENCODE_CONFIG"),
+    Object.entries(process.env).filter(
+      ([name]) =>
+        !["OPENCODE_CONFIG", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"].includes(
+          name.toUpperCase(),
+        ),
+    ),
   );
   Object.assign(env, {
-    HOME: join(sentinel, "home"),
-    USERPROFILE: join(sentinel, "home"),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(sentinel, "appdata"),
+    LOCALAPPDATA: join(sentinel, "localappdata"),
+    ...(process.platform === "win32" ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
     XDG_CONFIG_HOME: join(sentinel, "config"),
     XDG_DATA_HOME: join(sentinel, "data"),
     XDG_STATE_HOME: join(sentinel, "state"),
@@ -99,8 +134,9 @@ function runAsHosted(args, extra = () => ({})) {
     [process.platform === "win32" ? "opencode_config" : "OPENCODE_CONFIG"]: config,
     ...extra(work),
   });
-  mkdirSync(env.HOME, { recursive: true });
+  mkdirSync(home, { recursive: true });
   const resolved = args.map((arg) => (typeof arg === "function" ? arg(work) : arg));
+  const before = checkoutRecords(records);
   const result = spawnSync(process.execPath, ["--experimental-strip-types", ...resolved], {
     cwd: repo,
     env,
@@ -113,22 +149,29 @@ function runAsHosted(args, extra = () => ({})) {
     status: result.status,
     output,
     rejected: /Configuration is invalid|is not valid JSON/.test(output),
-    made: opencodeFolders(sentinel),
+    written: filesIn(sentinel),
+    checkout: { before, after: checkoutRecords(records) },
+    out: join(work, "out"),
   };
 }
 
 function expectHostedRun(run) {
-  expect({ status: run.status, rejected: run.rejected, made: run.made }, run.output.slice(-4000)).toEqual({
-    status: 0,
-    rejected: false,
-    made: [],
-  });
+  expect(
+    { status: run.status, rejected: run.rejected, written: run.written, checkout: run.checkout.after },
+    run.output.slice(-4000),
+  ).toEqual({ status: 0, rejected: false, written: [], checkout: run.checkout.before });
+}
+
+/** True when `command` resolves on this PATH. */
+function onPath(command) {
+  const result = spawnSync(process.platform === "win32" ? "where" : "which", [command], { encoding: "utf8" });
+  return result.status === 0;
 }
 
 const runnerTimeout = RUNNER_TIMEOUT_MS + 30_000;
+const out = (work) => join(work, "out");
 // shell-dialects writes its records under HKN_CAPTURE_ROOT, set to the case's
-// work folder; opencode-notice and skill-invocation write to a git-ignored
-// `captured` folder of the checkout, and the case removes what they added.
+// work folder; the runners that otherwise write to the checkout get --out.
 
 describe.skipIf(family !== "v1")("OpenCode v1 capture runners, run as an OpenCode host would", () => {
   it("names the native binary of the build under test", () => {
@@ -144,26 +187,55 @@ describe.skipIf(family !== "v1")("OpenCode v1 capture runners, run as an OpenCod
   ])(
     "%s",
     (runner, args) => {
-      expectHostedRun(runAsHosted(args, (work) => (runner === "shell-dialects" ? { HKN_CAPTURE_ROOT: work } : {})));
+      expectHostedRun(
+        runAsHosted(args, { extra: (work) => (runner === "shell-dialects" ? { HKN_CAPTURE_ROOT: work } : {}) }),
+      );
     },
     runnerTimeout,
   );
 
   it.each([
-    ["opencode-notice", [".capture/opencode-notice/drive.mjs", "v1", "run"]],
-    ["skill-invocation", [".capture/skill-invocation/drive.mjs", "opencode-v1", "--case=baseline"]],
+    ["opencode-notice", [".capture/opencode-notice/drive.mjs", "--out", out, "v1", "run"], "opencode-notice"],
+    [
+      "skill-invocation",
+      [".capture/skill-invocation/drive.mjs", "opencode-v1", "--case=baseline", (work) => `--out=${out(work)}`],
+      "skill-invocation",
+    ],
+    [
+      "skill-invocation permission-preservation",
+      [".capture/skill-invocation/permission-preservation.mjs", "--out", out],
+      "skill-invocation",
+    ],
   ])(
-    "%s",
-    (runner, args) => {
-      const collect = capturedBy(runner);
-      try {
-        // skill-invocation names its binary in HKN_SKILL_HARNESS_BINARY, the build under test.
-        expectHostedRun(
-          runAsHosted(args, () => (runner === "skill-invocation" ? { HKN_SKILL_HARNESS_BINARY: binary } : {})),
-        );
-      } finally {
-        collect();
-      }
+    "%s keeps its records in its own folder",
+    (runner, args, folder) => {
+      // skill-invocation's runners name their binary in HKN_SKILL_HARNESS_BINARY, the build under test.
+      const run = runAsHosted(args, {
+        extra: () => (runner.startsWith("skill-invocation") ? { HKN_SKILL_HARNESS_BINARY: binary } : {}),
+        records: [folder],
+      });
+      expectHostedRun(run);
+      expect(existsSync(run.out) && readdirSync(run.out).length > 0, "the runner wrote nothing under --out").toBe(true);
+    },
+    runnerTimeout,
+  );
+
+  it.skipIf(!onPath("claude") || !onPath("codex")).each([
+    ["mcp-child-path", [".capture/mcp-child-path/probe.mjs", "--out", out], "mcp-child-path"],
+    [
+      "agent-plugin-mcp-placeholders",
+      [".capture/agent-plugin-mcp-placeholders/probe.mjs", "--out", out],
+      "agent-plugin-mcp-placeholders",
+    ],
+  ])(
+    "%s keeps every harness out of the account and its records in its own folder",
+    (runner, args, folder) => {
+      const run = runAsHosted(args, { records: [folder] });
+      expectHostedRun(run);
+      expect(
+        readdirSync(run.out).some((name) => name.endsWith(".json")),
+        "the probe wrote no observations under --out",
+      ).toBe(true);
     },
     runnerTimeout,
   );
@@ -188,26 +260,29 @@ describe.skipIf(family !== "v2")("OpenCode v2 capture runners, run as an OpenCod
   ])(
     "%s",
     (runner, args) => {
-      expectHostedRun(runAsHosted(args, (work) => (runner === "shell-dialects" ? { HKN_CAPTURE_ROOT: work } : {})));
+      expectHostedRun(
+        runAsHosted(args, { extra: (work) => (runner === "shell-dialects" ? { HKN_CAPTURE_ROOT: work } : {}) }),
+      );
     },
     runnerTimeout,
   );
 
   it.each([
-    ["opencode-notice", [".capture/opencode-notice/drive.mjs", "v2", "run"]],
-    ["skill-invocation", [".capture/skill-invocation/drive.mjs", "opencode-v2", "--case=baseline"]],
+    ["opencode-notice", [".capture/opencode-notice/drive.mjs", "--out", out, "v2", "run"], "opencode-notice"],
+    [
+      "skill-invocation",
+      [".capture/skill-invocation/drive.mjs", "opencode-v2", "--case=baseline", (work) => `--out=${out(work)}`],
+      "skill-invocation",
+    ],
   ])(
-    "%s",
-    (runner, args) => {
-      const collect = capturedBy(runner);
-      try {
-        // skill-invocation names its binary in HKN_SKILL_HARNESS_BINARY, the build under test.
-        expectHostedRun(
-          runAsHosted(args, () => (runner === "skill-invocation" ? { HKN_SKILL_HARNESS_BINARY: binary } : {})),
-        );
-      } finally {
-        collect();
-      }
+    "%s keeps its records in its own folder",
+    (runner, args, folder) => {
+      const run = runAsHosted(args, {
+        extra: () => (runner === "skill-invocation" ? { HKN_SKILL_HARNESS_BINARY: binary } : {}),
+        records: [folder],
+      });
+      expectHostedRun(run);
+      expect(existsSync(run.out) && readdirSync(run.out).length > 0, "the runner wrote nothing under --out").toBe(true);
     },
     runnerTimeout,
   );

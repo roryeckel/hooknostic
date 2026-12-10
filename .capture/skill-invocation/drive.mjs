@@ -52,7 +52,11 @@ const versionResult = await runProcess(executable, ["--version"], {
 rmSync(versionHome, { recursive: true, force: true });
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (versionResult.code !== 0 || !version) throw new Error(`Could not identify harness version: ${versionResult.stderr} ${versionResult.stdout}`);
-const out = join(repo, ".capture/skill-invocation/captured", `${harness}-${version}${policyProbe ? "-policy" : ""}${packaged ? "-package" : ""}${discoveryDirectory === undefined ? "" : `-discovery-${discoveryDirectory.replaceAll("/", "-")}`}-${Date.now()}`);
+// `--out=<dir>`: where this run's timestamped folder goes, instead of the
+// git-ignored captured/ in the checkout.
+const outRoot = process.argv.find((argument) => argument.startsWith("--out="))?.slice(6);
+if (outRoot === "") throw new Error("--out= needs a folder");
+const out = join(outRoot ? resolve(outRoot) : join(repo, ".capture/skill-invocation/captured"), `${harness}-${version}${policyProbe ? "-policy" : ""}${packaged ? "-package" : ""}${discoveryDirectory === undefined ? "" : `-discovery-${discoveryDirectory.replaceAll("/", "-")}`}-${Date.now()}`);
 mkdirSync(out, { recursive: true });
 const skillNames = ["gate-control", "gate-claude", "gate-codex", "gate-opencode"];
 const nativeSkillName = name => packaged && harness === "opencode-v1" ? `gate-probe-${name}` : name;

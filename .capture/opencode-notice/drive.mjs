@@ -16,7 +16,7 @@
 // .capture/opencode-notice/captured/<family>-<version>-<mode>-<variant>/ (git-ignored).
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
@@ -33,7 +33,14 @@ const { startModelPlayback, openCodePlaybackConfigHome, prepareOpenCodePluginDep
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 
-const [family, mode, variant = "toast"] = process.argv.slice(2);
+// `--out <dir>` (taken before the positional arguments): where this run's
+// folder goes, instead of the git-ignored captured/ in the checkout.
+const args = process.argv.slice(2);
+const outAt = args.indexOf("--out");
+const [, outOperand] = outAt === -1 ? [] : args.splice(outAt, 2);
+if (outAt !== -1 && !outOperand) throw new Error("--out needs a folder");
+const OUT_ROOT = outOperand ? resolve(outOperand) : join(REPO, ".capture/opencode-notice/captured");
+const [family, mode, variant = "toast"] = args;
 if (!["v1", "v2"].includes(family) || !["tui", "attach", "run", "serve"].includes(mode)) {
   throw new Error("usage: drive.mjs <v1|v2> <tui|attach|run|serve> [variant]");
 }
@@ -339,7 +346,11 @@ async function driveServe() {
   }
 }
 
-const OUT = join(REPO, ".capture/opencode-notice/captured", `${family}-${VERSION}-${mode}-${variant}`);
+const OUT = join(OUT_ROOT, `${family}-${VERSION}-${mode}-${variant}`);
+// A run never replaces an earlier one's records: move them, or give --out.
+if (existsSync(OUT) && readdirSync(OUT).length > 0) {
+  throw new Error(`${OUT} already holds a run's records; move them first or pass --out <dir>`);
+}
 let outcome;
 let error;
 try {
@@ -376,7 +387,6 @@ const summary = {
   ),
   plugin: calls.filter((row) => row.phase !== undefined),
 };
-rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, "surface.txt"), surface, "utf8");
 writeFileSync(join(OUT, "requests.json"), JSON.stringify(model.requests, null, 2), "utf8");

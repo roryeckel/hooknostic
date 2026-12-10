@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { deleteNames } from "../../scripts/environment-names.mjs";
 
@@ -40,7 +41,15 @@ if (versionResult.code !== 0 || version !== opencodeProjectSkillPolicyValidation
   throw new Error("Reference binary mismatch");
 const numeric = process.argv.includes("--numeric");
 const probe = numeric ? "permission-numeric" : "permission-preservation";
-const out = new URL(`captured/${probe}-${Date.now()}/`, import.meta.url);
+// `--out <dir>`: this run's records and its evidence file both go there.
+// Without it, the records go to the git-ignored captured/ and the evidence
+// replaces the committed evidence/opencode-v1-<probe>.json, as a capture that
+// promotes does.
+const outIndex = process.argv.indexOf("--out");
+if (outIndex !== -1 && !process.argv[outIndex + 1]) throw new Error("--out needs a folder");
+const outRoot = outIndex === -1 ? undefined : pathToFileURL(`${resolve(process.argv[outIndex + 1])}/`);
+const out = new URL(`${outRoot ? "" : "captured/"}${probe}-${Date.now()}/`, outRoot ?? import.meta.url);
+const evidenceFile = new URL(`${outRoot ? "" : "evidence/"}opencode-v1-${probe}.json`, outRoot ?? import.meta.url);
 mkdirSync(out, { recursive: true });
 const cases = [];
 const inputs = numeric ? [
@@ -111,7 +120,7 @@ for (const input of inputs) {
       throw new Error(`Unexpected discovery: ${label}`);
   }
 }
-writeFileSync(new URL(`evidence/opencode-v1-${probe}.json`, import.meta.url), JSON.stringify({
+writeFileSync(evidenceFile, JSON.stringify({
   provenance: "live-probe", harness: "opencode-v1", version, platform: process.platform,
   scope: "Isolated project discovery through the generated callback; credential-free loopback with no model tool calls. No installed-package, forced-loading or command-menu behavior is inferred.",
   extraction: `Description marker presence summarizes the first recorded model request carrying tools. Raw requests and emitted callbacks remain in ignored captured/${probe}-*; hashes identify complete requests. Inputs and summaries contain no account paths.`,

@@ -11,12 +11,18 @@ import { fileURLToPath } from "node:url";
 // (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
 // reproducer's build with HN203. The captured build, 2.1.278, is inside it.
 import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
+import { withOwnHome } from "../../scripts/own-home.mjs";
 import { answer } from "./mcp-answer.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { openCodePlaybackHomes, withoutOpenCodeHostConfig } = await import("../../packages/cli/test/harness-playback.ts");
 
 const captureRoot = dirname(fileURLToPath(import.meta.url));
+// `--out <dir>`: where the observations go. Without it they replace the
+// committed observations.json, as a capture that promotes does.
+const outIndex = process.argv.indexOf("--out");
+if (outIndex !== -1 && !process.argv[outIndex + 1]) throw new Error("--out needs a folder");
+const outDir = outIndex === -1 ? captureRoot : resolve(process.argv[outIndex + 1]);
 const repoRoot = resolve(captureRoot, "../..");
 const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
 const recordPath = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
@@ -362,7 +368,7 @@ function captureClaude(results, requests, scratch, plugin, label) {
   );
   checked("claude", ["--plugin-dir", plugin, "mcp", "list"], {
     env: {
-      ...captureEnvironment(),
+      ...withOwnHome(captureEnvironment(), join(scratch, `claude-${label}-home`)),
       CLAUDE_CONFIG_DIR: configDir,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_AUTOUPDATER: "1",
@@ -370,7 +376,7 @@ function captureClaude(results, requests, scratch, plugin, label) {
     },
     timeout: 90_000,
   });
-  results.push({ harness: label, version: version("claude"), child: readChildRecord(), remote: summarizeRequests(requests) });
+  results.push({ harness: label, version: version("claude", withOwnHome(captureEnvironment(), join(scratch, `claude-${label}-home`))), child: readChildRecord(), remote: summarizeRequests(requests) });
 }
 
 function captureOpenCode(results, requests, scratch, plugin, modelBase) {
@@ -412,10 +418,8 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
   // Every OpenCode home in the project, the probe's too: `--version` alone makes
   // OpenCode's folders in whatever homes it is given.
   const env = {
-    ...withoutOpenCodeHostConfig(captureEnvironment()),
-    HOME: home,
+    ...withOwnHome(withoutOpenCodeHostConfig(captureEnvironment()), home),
     PWD: project,
-    USERPROFILE: home,
     ...openCodePlaybackHomes(project),
     XDG_CONFIG_HOME: xdgConfig,
     XDG_CACHE_HOME: xdgCache,
@@ -455,7 +459,7 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
     join(home, "config.toml"),
     `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${modelBase}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n[windows]\nsandbox = "unelevated"\n`,
   );
-  const env = { ...captureEnvironment(), CODEX_HOME: home };
+  const env = { ...withOwnHome(captureEnvironment(), join(scratch, "codex-account-home")), CODEX_HOME: home };
   checked("codex", ["plugin", "marketplace", "add", market], { cwd: project, env });
   checked("codex", ["plugin", "add", "placeholder-probe@placeholder-probe-market"], { cwd: project, env });
   const execution = await asyncRun(
@@ -466,7 +470,7 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
   assert.ok(execution.stderr.includes("503"), `Codex did not reach the loopback model: ${execution.stderr}`);
   results.push({
     harness: "codex-projected",
-    version: version("codex"),
+    version: version("codex", env),
     child: readChildRecord(),
     remote: summarizeRequests(requests),
   });
@@ -612,7 +616,8 @@ try {
   });
 
   const observation = { capturedOn: localDate(), platform: process.platform, cases: results };
-  writeFileSync(join(captureRoot, "observations.json"), `${JSON.stringify(observation, null, 2)}\n`);
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, "observations.json"), `${JSON.stringify(observation, null, 2)}\n`);
   console.log(JSON.stringify(observation, null, 2));
 } finally {
   server.closeAllConnections();
