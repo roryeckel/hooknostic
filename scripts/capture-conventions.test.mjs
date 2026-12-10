@@ -101,7 +101,10 @@ process.exit(result.code ?? 1);
 
   const harnesses = [
     ["claude", ["captured"], "Stop.jsonl"],
-    ["codex", ["captured"], "Stop.jsonl"],
+    // On Windows a Codex drive starts only as CI's disposable lane account, so
+    // there the driver refuses before any stand-in runs
+    // (scripts/drift-driver-environment.test.mjs checks the refusal).
+    ...(process.platform === "win32" ? [] : [["codex", ["captured"], "Stop.jsonl"]]),
     ["opencode", [".opencode", "plugins", "captured"], "chat.message.jsonl"],
   ];
   // A child on Windows reads any spelling as HKN_CAPTURE_DIR; elsewhere another
