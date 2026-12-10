@@ -238,8 +238,8 @@ and `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, whose only handle the parent
 process holds. When the caller exits, that handle closes and Windows ends the
 host outright. The host's own children break away from the job silently, so
 the terminal's program and the ConPTY's conhost are not in it and survive the
-host. A detached child skips the assignment, though it stays in any job that
-already encloses the caller.
+host. A detached child skips the assignment, though it may remain in an
+enclosing job, depending on its breakaway policy.
 
 What was established, locally and without a harness, with Node as the
 terminal's program:
