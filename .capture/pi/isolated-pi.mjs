@@ -21,6 +21,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withoutNames } from "../../scripts/environment-names.mjs";
+
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const PACKAGE = "@earendil-works/pi-coding-agent";
 
@@ -142,18 +144,22 @@ export function scratchPiBinary(variable = "HKN_PI_BINARY") {
   return scratchPi(value);
 }
 
-/** `env` without any PI_* variable; Windows names are case-insensitive, so neither is the match. */
-export function withoutPiVariables(env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^PI_/i.test(name)));
+/**
+ * A copy of `env` without any PI_* variable as a child on `platform` reads it:
+ * every spelling on Windows, the exact names elsewhere
+ * (scripts/environment-names.mjs).
+ */
+export function withoutPiVariables(env, { platform = process.platform } = {}) {
+  return withoutNames(env, [/^PI_/], { platform });
 }
 
 /**
  * The environment a pi process gets inside `root`: no inherited PI_* variable,
  * that home and agent directory, and offline.
  */
-export function isolatedPiEnvironment(baseEnv, root) {
+export function isolatedPiEnvironment(baseEnv, root, { platform = process.platform } = {}) {
   return {
-    ...withoutPiVariables(baseEnv),
+    ...withoutPiVariables(baseEnv, { platform }),
     HOME: root,
     USERPROFILE: root,
     PI_CODING_AGENT_DIR: join(root, "agent"),
