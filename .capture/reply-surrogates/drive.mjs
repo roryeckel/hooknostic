@@ -31,9 +31,19 @@ const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : u
 const HARNESS = option("--harness");
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
 if ((HARNESS !== "claude" && HARNESS !== "copilot") || BIN === undefined) {
-  console.error("usage: drive.mjs --harness claude|copilot --bin <exe>");
+  console.error("usage: drive.mjs --harness claude|copilot --bin <exe> [--scratch <dir>]");
   process.exit(2);
 }
+// Where each case's own folder is made (.capture/README.md): under --scratch,
+// resolved against this process's working folder, or else the system temp
+// folder. Every case gets a fresh subfolder there, and the harness runs in its
+// project/ folder.
+if (argv.includes("--scratch") && !option("--scratch")) {
+  console.error("--scratch needs a folder");
+  process.exit(2);
+}
+const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
+mkdirSync(SCRATCH, { recursive: true });
 const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
 const OUT = join(HERE, "captured", HARNESS, VERSION);
 const MARKER = "hkn-surrogate-marker.txt";
@@ -91,7 +101,7 @@ function environment(root, home, baseUrl) {
 
 const results = [];
 for (const c of CASES) {
-  const root = mkdtempSync(join(tmpdir(), `hkn-surrogate-${HARNESS}-`));
+  const root = mkdtempSync(join(SCRATCH, `hkn-surrogate-${HARNESS}-`));
   const project = join(root, "project");
   const home = join(root, "home");
   mkdirSync(project);

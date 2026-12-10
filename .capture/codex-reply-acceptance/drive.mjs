@@ -29,9 +29,19 @@ const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
 if (BIN === undefined) {
-  console.error("usage: drive.mjs --bin <codex.exe> [--only <case-prefix>]");
+  console.error("usage: drive.mjs --bin <codex.exe> [--only <case-prefix>] [--scratch <dir>]");
   process.exit(2);
 }
+// Where each case's own folder is made (.capture/README.md): under --scratch,
+// resolved against this process's working folder, or else the system temp
+// folder. Every case gets a fresh subfolder there, and the harness runs in its
+// project/ folder.
+if (argv.includes("--scratch") && !option("--scratch")) {
+  console.error("--scratch needs a folder");
+  process.exit(2);
+}
+const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
+mkdirSync(SCRATCH, { recursive: true });
 const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8" }).trim().replace(/^codex-cli\s+/, "");
 const OUT = join(REPO, ".capture/codex-reply-acceptance/captured", VERSION);
 const ONLY = option("--only");
@@ -117,7 +127,7 @@ const CASES = [
 ];
 
 function prepare(c) {
-  const root = mkdtempSync(join(tmpdir(), "hkn-reply-"));
+  const root = mkdtempSync(join(SCRATCH, "hkn-reply-"));
   const project = join(root, "project");
   const home = join(root, "home");
   mkdirSync(join(project, ".codex"), { recursive: true });

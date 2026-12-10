@@ -33,9 +33,19 @@ const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : u
 const HARNESS = option("--harness");
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
 if ((HARNESS !== "claude" && HARNESS !== "codex") || BIN === undefined) {
-  console.error("usage: drive.mjs --harness claude|codex --bin <exe> [--out <dir>] [--set feature|tolerance] [--only <case>]");
+  console.error("usage: drive.mjs --harness claude|codex --bin <exe> [--out <dir>] [--set feature|tolerance] [--only <case>] [--scratch <dir>]");
   process.exit(2);
 }
+// Where each case's own folder is made (.capture/README.md): under --scratch,
+// resolved against this process's working folder, or else the system temp
+// folder. Every case gets a fresh subfolder there, and the harness runs in its
+// project/ folder.
+if (argv.includes("--scratch") && !option("--scratch")) {
+  console.error("--scratch needs a folder");
+  process.exit(2);
+}
+const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
+mkdirSync(SCRATCH, { recursive: true });
 // Claude Code before the native builds shipped cli.js, which runs under Node.
 const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
 const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8" })
@@ -134,7 +144,7 @@ const CASES = (SET === "tolerance" ? TOLERANCE : FEATURE).flatMap((c) =>
 );
 
 function prepare(c) {
-  const root = mkdtempSync(join(tmpdir(), `hkn-onfail-${HARNESS}-`));
+  const root = mkdtempSync(join(SCRATCH, `hkn-onfail-${HARNESS}-`));
   const project = join(root, "project");
   const home = join(root, "home");
   mkdirSync(project, { recursive: true });

@@ -27,9 +27,14 @@ whether the call ran, and how the reply's text reached the model: as sent (a
 lone surrogate), with U+FFFD in its place, as a whole pair, or not at all.
 
 ```sh
-node .capture/reply-surrogates/drive.mjs --harness claude --bin <claude.exe>
-node .capture/reply-surrogates/drive.mjs --harness copilot --bin <copilot.exe>
+node .capture/reply-surrogates/drive.mjs --harness claude --bin <claude.exe> [--scratch <dir>]
+node .capture/reply-surrogates/drive.mjs --harness copilot --bin <copilot.exe> [--scratch <dir>]
 ```
+
+`--scratch <dir>` names the folder each case's own subfolder is made in, as
+`.capture/README.md` describes; the harness runs in that subfolder's
+`project/`. A relative path resolves against the current folder. Without it,
+the subfolders go in the system temp folder, as in the recorded runs.
 
 Results: `results-claude-2.1.337.json`, `results-copilot-1.0.123.json`. Raw
 stdout, stderr and model requests are in the git-ignored `captured/`.

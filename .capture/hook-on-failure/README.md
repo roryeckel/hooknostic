@@ -58,8 +58,13 @@ unknown handler key is ignored there as it is on 0.148.0.
 ```bash
 node --experimental-strip-types .capture/hook-on-failure/drive.mjs \
   --harness claude|codex --bin <claude.exe|cli.js|codex.exe> [--out <dir>] [--set feature|tolerance] \
-  [--only <case>] [--claude-form exec|shell]
+  [--only <case>] [--claude-form exec|shell] [--scratch <dir>]
 ```
+
+`--scratch <dir>` names the folder each case's own subfolder is made in, as
+`.capture/README.md` describes; the harness runs in that subfolder's
+`project/`. A relative path resolves against the current folder. Without it,
+the subfolders go in the system temp folder, as in the recorded runs.
 
 Claude entries are exec form (`command` plus `args`), as Hooknostic generates
 them, unless `--claude-form shell` writes one command string. A `--bin` ending

@@ -45,9 +45,14 @@ the deny, rewrite and U+FFFD surrogate cases after a second review.
 ## Method
 
 ```bash
-node .capture/codex-reply-acceptance/drive.mjs --bin <codex.exe> [--only <case-prefix>]
+node .capture/codex-reply-acceptance/drive.mjs --bin <codex.exe> [--only <case-prefix>] [--scratch <dir>]
 node .capture/codex-reply-acceptance/compile.mjs
 ```
+
+`--scratch <dir>` names the folder each case's own subfolder is made in, as
+`.capture/README.md` describes; the harness runs in that subfolder's
+`project/`. A relative path resolves against the current folder. Without it,
+the subfolders go in the system temp folder, as in the recorded runs.
 
 Each case registers the same probe hook on PreToolUse, PostToolUse,
 UserPromptSubmit, Stop and PermissionRequest in project `.codex/hooks.json`.
