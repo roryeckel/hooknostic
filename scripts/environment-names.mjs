@@ -87,17 +87,23 @@ export const CREDENTIAL_NAMES = Object.freeze([
   "OPENAI_API_KEY",
   "OPENROUTER_API_KEY",
   "HARNESS_LLM_API_KEY",
+  // A personal access token: the disabled-MCP runner removed it by name before
+  // the shared list, and it holds a real credential on the owner's machine.
+  "AI_PAT",
 ]);
 
 /**
  * A name shaped like a secret: an API key, a token, a secret, a password, a
- * credential, or an auth value (`npm_config__auth`, `..._AUTH_TOKEN`). A
+ * credential, an auth value (`npm_config__auth`, `..._AUTH_TOKEN`), or a
+ * personal access token named as one (`AI_PAT`, `AZURE_DEVOPS_EXT_PAT`,
+ * `PAT_...`). `_PAT` only at the end and `PAT_` only at the start: PATH and
+ * PATHEXT do not match. A
  * runner whose child needs no secret at all removes every such name as well
  * as {@link CREDENTIAL_NAMES}: harnesses read credentials under names no list
  * keeps up with (pi 0.84.4 reads ANTHROPIC_OAUTH_TOKEN, GEMINI_API_KEY and
  * COPILOT_GITHUB_TOKEN among some forty, pi-ai dist/env-api-keys.js).
  */
-export const CREDENTIAL_SHAPE = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|_AUTH/i;
+export const CREDENTIAL_SHAPE = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|_AUTH|_PAT$|^PAT_/i;
 
 /**
  * Names that select or locate credentials without holding one, so a credential

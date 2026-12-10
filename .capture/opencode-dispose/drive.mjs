@@ -20,12 +20,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { prepareOpenCodePluginDependency, runProcess, startModelPlayback, openCodePlaybackConfigHome } = await import(
-  pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
-);
-const { withoutCredentials, writeOpencodeConfig } = await import(
+const { prepareOpenCodePluginDependency, playbackLaunch, runLaunched, startModelPlayback, openCodePlaybackConfigHome } =
+  await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
+const { writeOpencodeConfig } = await import(
   pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href
 );
 
@@ -67,13 +67,37 @@ async function writeShim(scratch, mode) {
 }
 
 const modes = process.argv.slice(2).length > 0 ? process.argv.slice(2) : ["await", "none", "hang"];
-const version = (await runProcess("opencode", ["--version"], { cwd: REPO, env: process.env })).stdout.trim();
-console.log(JSON.stringify({ version }));
+let version;
 
 for (const mode of modes) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), `hkn-dispose-${mode}-`));
   const scratch = join(root, "project");
   mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
+  // The session's launch, which the version probe and git share
+  // (scripts/isolated-launch.mjs): HOME and the XDG homes in the run's root as
+  // before, the rest beside the project, and none of the host's settings.
+  // `--version` alone makes OpenCode's folders in whatever homes it is given.
+  const launch = playbackLaunch(scratch, "opencode", {
+    set: {
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CONFIG_HOME: openCodePlaybackConfigHome(scratch),
+      XDG_DATA_HOME: join(root, "data"),
+      XDG_CACHE_HOME: join(root, "cache"),
+      XDG_STATE_HOME: join(root, "state"),
+    },
+    roots: [root],
+  });
+  const settings = {
+    PWD: scratch,
+    HKN_CAPTURE_DIR: join(root, "captured"),
+    HKN_DISPOSE_MODE: mode,
+    HKN_TASK_DELAY_MS: "3000",
+  };
+  if (version === undefined) {
+    version = (await runLaunched(launch, "opencode", ["--version"], { cwd: scratch, extra: settings })).stdout.trim();
+    console.log(JSON.stringify({ version }));
+  }
   if (mode.startsWith("shim")) await writeShim(scratch, mode);
   else
     copyFileSync(
@@ -86,28 +110,14 @@ for (const mode of modes) {
   ]);
   try {
     writeOpencodeConfig(scratch, server.baseUrl, "hooknostic-playback", "hooknostic-playback");
-    await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
+    await runLaunched(launch, "git", ["init"], { cwd: scratch, timeoutMs: 30_000 });
+    reportProfileLimit("opencode-v1", scratch);
     const started = Date.now();
-    const result = await runProcess(
+    const result = await runLaunched(
+      launch,
       "opencode",
       ["run", "Answer in one line.", "--model", "drift/hooknostic-playback"],
-      {
-        cwd: scratch,
-        timeoutMs: 120_000,
-        env: {
-          ...withoutCredentials(),
-          HOME: root,
-          USERPROFILE: root,
-          PWD: scratch,
-          HKN_CAPTURE_DIR: join(root, "captured"),
-          HKN_DISPOSE_MODE: mode,
-          HKN_TASK_DELAY_MS: "3000",
-          XDG_CONFIG_HOME: openCodePlaybackConfigHome(scratch),
-          XDG_DATA_HOME: join(root, "data"),
-          XDG_CACHE_HOME: join(root, "cache"),
-          XDG_STATE_HOME: join(root, "state"),
-        },
-      },
+      { cwd: scratch, timeoutMs: 120_000, extra: settings },
     );
     const closed = Date.now();
     const file = join(root, "captured", "timeline.jsonl");
