@@ -370,7 +370,7 @@ const INVENTORY = {
     [
       "const child = spawn(command, args, { cwd, env: toolEnvironment()",
       1,
-      "excepted: run(), which unpacks the pinned ripgrep (tar, PowerShell), with toolEnvironment()",
+      "excepted: run(), which unpacks the pinned ripgrep with tar, with toolEnvironment()",
     ],
   ],
   ".capture/opencode-dispose/drive-v2.mjs": [

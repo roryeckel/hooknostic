@@ -266,7 +266,11 @@ each folder it found that the session could read (`[playback] limit:`,
 `reportProfileLimit` in `scripts/isolated-launch.mjs`). A line appears only
 when such a folder exists. The check walks the project's real location, with
 links, junctions and short names followed. The project's own folders are the
-drive's and count for none.
+drive's and count for none. Where it shows: a playback suite's own sessions
+write `[playback] limit:` to the test worker's stderr, which reaches the step
+log; `.capture/opencode-v2/drive.mjs`, started by the v2 suite, writes it into
+output the suite captures and shows only in a failing test's message; the
+drift driver's lines are in its report log.
 
 - **Codex on Windows** reads `.agents\skills` from the account's profile
   folder as the OS names it, whatever `HOME` or `USERPROFILE` says. A Codex
@@ -483,10 +487,14 @@ non-empty value.
 
 ### How a launch is isolated
 
-Every process a lane, the drift driver (`scripts/drive-capture-session.mjs`)
-or a capture runner starts, harness, `--version` probe and `git init` alike,
-runs in a launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
-`packages/cli/test/harness-playback.ts` for the lanes and the driver):
+Every harness process a lane, the drift driver
+(`scripts/drive-capture-session.mjs`) or a capture runner the suites start
+launches, with the `--version` probes and `git init` runs around it, runs in a
+launch built by `scripts/isolated-launch.mjs` (`playbackLaunch` in
+`packages/cli/test/harness-playback.ts` for the lanes and the driver). The
+exceptions are pinned by `scripts/launch-inventory.test.mjs` and listed below,
+under "What the launch inventory excepts"; `skill-directory`'s paid claude
+mode is one. A launch gives its child:
 
 - **Its own folders.** A home (`HOME`, `USERPROFILE`, and on Windows
   `HOMEDRIVE`, `HOMEPATH`, `APPDATA` and `LOCALAPPDATA` inside it), `TEMP` and
@@ -528,6 +536,36 @@ runs in a runner, and an inherited `HKN_RAW_DIR` or other record folder never
 reaches one. The manual-capture knobs (`HKN_MODEL_ID`, `HKN_MCP_*` and the
 like) still work when you start a runner yourself; a caller that starts one
 does not forward them.
+
+**What the launch inventory excepts.** `scripts/launch-inventory.test.mjs`
+lists every raw process start and every hand-off of this process's whole
+environment in the files it pins (the playback suites, the drift driver, every
+runner a test names, and their imports), each `checked`, `runner` or
+`excepted`. What is excepted, and what it gets instead of a launch:
+
+- **Lookup and process-control tools**: `where`/`which claude`, `reg query`,
+  `taskkill`, `tar` (a test archive, and the pinned ripgrep's unpacking),
+  ripgrep's own `--version`, and `git -C <checkout>` in the Pi abort-prevent
+  probe. They get `toolEnvironment()`: `PATH`, `PATHEXT` and the Windows
+  system names, `NODE_V8_COVERAGE` empty and `GIT_CONFIG_NOSYSTEM=1`, from a
+  scratch folder (`toolFolder()`), except where a test archive is built in its
+  own temporary folder. `npm prefix -g` (`.capture/pi/isolated-pi.mjs`) gets
+  the inherited environment less credentials and `NODE_*`.
+- **`runProcess`'s own tests** in `harness-playback.test.ts`: Node and fixture
+  scripts, or a stand-in on `PATH`, with this process's environment.
+- **Repository tooling that starts no harness**, with this process's
+  environment: `scripts/harness-surface.mjs`'s npm and git, lane preparation's
+  network control and version read (`prepare-offline-playback.mjs`),
+  `dist-output.mjs`'s syntax check, the vitest runs `verify-code-mode.mjs`
+  and `verify-marketplaces.mjs` start as command-line tools (the lanes inside
+  them build their own launches), `merge-harness-watch.mjs`'s `gh` with its
+  token, and the MCP probes' own `hooknostic build` of their artifacts.
+- **`.capture/skill-directory/drive.mjs claude`**, the paid mode: it runs the
+  account's Claude Code, with the account's environment, against Sonnet on
+  purpose (its README). Nothing about it is isolated.
+- **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
+  pass on their own environment, which is the checked one their parent started
+  them with.
 
 **Handing a recorder to a stand-in harness.** A launch never inherits
 `NODE_OPTIONS`. A test that needs a preload in a stand-in harness names it on
