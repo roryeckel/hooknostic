@@ -24,8 +24,9 @@ const KEPT = ["CLAUDE_CODE_GIT_BASH_PATH"];
  * @param {{ harness: "claude" | "copilot", root: string, home: string, baseUrl: string }} run
  * @param {{ platform?: string }} [options]
  */
-export function surrogateEnvironment(base, { harness, root, home, baseUrl }, { platform = process.platform } = {}) {
-  const settings = {
+/** The settings a surrogate case sets for `harness`, over the base surrogateEnvironment strips. */
+export function surrogateSettings({ harness, root, home, baseUrl }) {
+  return {
     HKN_SURROGATE_LOG: join(root, "probe.log"),
     ...(harness === "claude"
       ? {
@@ -50,6 +51,10 @@ export function surrogateEnvironment(base, { harness, root, home, baseUrl }, { p
           COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
         }),
   };
+}
+
+export function surrogateEnvironment(base, { harness, root, home, baseUrl }, { platform = process.platform } = {}) {
+  const settings = surrogateSettings({ harness, root, home, baseUrl });
   return {
     ...withoutNames(base, [...INHERITED, ...Object.keys(settings)], { except: KEPT, platform }),
     ...settings,

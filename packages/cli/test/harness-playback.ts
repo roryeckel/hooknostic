@@ -36,7 +36,7 @@ import { deleteNames, withoutNames } from "../../../scripts/environment-names.mj
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
-import { npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
+import { CREDENTIALS, npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { accountProfile, profileReadLimit as sharedProfileReadLimit } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
@@ -1055,9 +1055,12 @@ export function copilotAccountEnv(options: {
     // (Git, Node, proxies, cloud selectors, XDG and account locations, and the
     // credentials of the default base) goes in every spelling on every
     // platform (EVERY_SPELLING).
+    // Then #368's credential filter (scripts/isolated-launch.mjs, CREDENTIALS:
+    // npm_config__auth and every other credential shape), on whichever base,
+    // the default or a caller's, before the names a caller passes are set back.
     withoutNames(
       options.base ?? withoutCredentials(process.env, { platform }),
-      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED],
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED, ...CREDENTIALS],
       { platform, ...EVERY_SPELLING },
     ) as NodeJS.ProcessEnv,
     scratchHomeEnv(options.accountHome, { create: false }),

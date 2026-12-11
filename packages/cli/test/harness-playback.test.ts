@@ -2763,6 +2763,38 @@ process.stdout.write(child.stdout);
     }
   });
 
+  // #368's credential filter (scripts/isolated-launch.mjs, CREDENTIALS) runs on
+  // whatever base the environment starts from, the default or a caller's, and
+  // before the names a caller passes are set back.
+  it("removes an inherited npm auth value from the default and a caller's base, and still passes a named one", () => {
+    vi.stubEnv("npm_config__auth", "inherited-auth");
+    vi.stubEnv("NPM_CONFIG__AUTHTOKEN", "inherited-auth-token");
+    vi.stubEnv("COPILOT_GITHUB_TOKEN", "named-token");
+    try {
+      const read = (env: NodeJS.ProcessEnv, name: string) =>
+        Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+      const defaults = copilotAccountEnv({
+        scratch,
+        home: home("auth-default-copilot-home"),
+        accountHome: home("auth-default-account"),
+      });
+      const based = copilotAccountEnv({
+        scratch,
+        home: home("auth-base-copilot-home"),
+        accountHome: home("auth-base-account"),
+        base: { PATH: process.env["PATH"], npm_config__auth: "base-auth", Npm_Config__AuthToken: "base-auth-token" },
+        pass: ["COPILOT_GITHUB_TOKEN"],
+      });
+      for (const env of [defaults, based]) {
+        expect(read(env, "npm_config__auth")).toBeUndefined();
+        expect(read(env, "npm_config__authtoken")).toBeUndefined();
+      }
+      expect(read(based, "COPILOT_GITHUB_TOKEN")).toBe("named-token");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("removes a credential-shaped name under the suite's own prefixes, and keeps the runner selectors", () => {
     const host = {
       PATH: "/bin",

@@ -755,7 +755,11 @@ Copilot's Windows caches in it, and every home and state location checked to
 be a scratch one where it is on disk before Copilot starts (`assertScratchEnv`).
 A Copilot child and every helper it starts also inherit none of the `GIT_*`
 and `NODE_*` families, proxy variables, cloud-credential selectors and
-locators, or `GH_*`, in any spelling on any platform.
+locators, or `GH_*`, in any spelling on any platform. Whatever base a runner
+starts from, the launch's credential filter (`CREDENTIALS` in
+`scripts/isolated-launch.mjs`, which removes `npm_config__auth` among others)
+runs on it before any `--pass` name is set back, so a runner's own settings,
+such as a loopback provider key, go in as `extra`, after the filter.
 
 **The runner itself.** A process that starts a runner (the v2 lane starting
 `.capture/opencode-v2/drive.mjs`, the drift driver starting it, the hosted

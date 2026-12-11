@@ -46,6 +46,9 @@ const COPILOT_RUNNERS = {
   ".capture/copilot/installed-plugin-probe.mjs": 0,
   ".capture/interrupt/copilot-pty.mjs": 0,
   ".capture/reply-surrogates/drive.mjs": 0,
+  // The two runners' own environment builders, held to the same rules.
+  ".capture/interrupt/copilot-env.mjs": 0,
+  ".capture/reply-surrogates/copilot-env.mjs": 0,
 };
 
 describe("the Copilot capture runners", () => {
@@ -53,8 +56,11 @@ describe("the Copilot capture runners", () => {
     "%s builds every Copilot environment through isolation.mjs",
     (file, spreads) => {
       const source = readFileSync(join(ROOT, file), "utf8");
-      // Through the shared builder, directly or by the probe module's copilotEnv.
-      expect(source, file).toMatch(/copilotCaptureEnv|copilotEnv\(|headless\(/);
+      // Through the shared builder, directly, by the probe module's copilotEnv,
+      // or by the runner's own builder module (listed above, which names it).
+      expect(source, file).toMatch(
+        /copilotCaptureEnv|copilotEnv\(|headless\(|copilotInterruptEnvironment\(|copilotSurrogateEnvironment\(/,
+      );
       expect(source.match(/\.\.\.process\.env\b/g) ?? [], file).toHaveLength(spreads);
       // Nor this process's whole environment handed over as is, or as a fallback.
       expect(source, file).not.toMatch(/env:\s*process\.env\s*[,}]|:\s*process\.env\s*\)/);
