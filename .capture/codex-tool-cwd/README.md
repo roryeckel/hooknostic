@@ -172,22 +172,29 @@ and `TurnAction.resolve` (a step built from the request it answers), in
 whose shell tool declares no `workdir` key gets the call without one, as
 before. `omit` needs no key, and `empty` refuses on such a build.
 
-The drive refuses a `--bin` that is the account's install, before it starts
-the binary for the first time (`assertNotGlobalBinary` in
-`scripts/isolated-launch.mjs`). The rule: the binary's canonical location
-(links, junctions and short names followed) is a PATH folder holding a
-`codex` launcher, or lies inside one. An npm global install keeps its
-launcher in such a folder and the native binary beneath it, so this refuses
-it. A build from `npm install --prefix <scratch>` outside PATH passes.
+The drive runs only a build from a scratch install the caller names with
+`--prefix`, the folder given to `npm install --prefix`. Before it starts the
+binary for the first time, `assertScratchInstall` (`scripts/isolated-launch.mjs`)
+requires two things. The binary's canonical location (links, junctions and
+short names followed) must lie inside `<prefix>/node_modules`. Its first
+bytes must also be a native executable's (PE, ELF or Mach-O). A link from the
+prefix into another install resolves outside it and is refused. A launcher
+shim such as an npm `.cmd`, which could start any install, is refused as not
+native. PATH plays no part, so a scratch install beneath a folder that holds
+a launcher passes.
 
 ```bash
-node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-  --bin <path to codex.exe> --out <dir> --surface exec --workdir omit none
-node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-  --bin <path to codex.exe> --out <dir> --surface exec --workdir empty none
-node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-  --bin <path to codex.exe> --out <dir> --surface exec --call background none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <prefix>/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe \
+  --out <dir> --surface exec --workdir omit none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <same codex.exe> --out <dir> --surface exec --workdir empty none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <same codex.exe> --out <dir> --surface exec --call background none
 ```
+
+The first runs predate `--prefix` and passed `--bin` alone; the binary was
+the same scratch install.
 
 ### Observed
 
@@ -210,6 +217,22 @@ with each tool event's `tool_use_id` added.
   both report the project, the selected environment's directory (here also
   the turn's), and the call ran there.
 
+### Excerpts of the no-`workdir` and empty-`workdir` runs (rerun, 2026-12-10)
+
+The first two runs kept only the payloads and summaries, with no request,
+output or marker times, so `excerpt.mjs` cannot build from them. Both were run
+again with the command lines above, under the isolated launch. They gave the
+same events, keys, `tool_use_id`s (`call_playback`) and directories.
+`workdir-omit-0.175.0.json` and `workdir-empty-0.175.0.json` are their
+excerpts, in the same format as the background one:
+
+| Run | Router arguments | `Bash` PreToolUse | Marker | `Bash` PostToolUse | Tool output |
+| --- | --- | --- | --- | --- | --- |
+| no `workdir` | `exec_command {cmd}` | 764 ms, `cwd` `<project>`, `tool_input` `{command: <cmd>}` | 980 ms, in the project, holding `<project>` | 1187 ms, `cwd` `<project>`, the same `tool_input`, `tool_response` `""` | "Process exited with code 0" (1223 ms) |
+| `workdir: ""` | `exec_command {cmd, workdir: ""}` | 448 ms, `cwd` `<project>`, `tool_input` `{command: <cmd>}` | 647 ms, in the project, holding `<project>` | 859 ms, `cwd` `<project>`, the same `tool_input`, `tool_response` `""` | "Process exited with code 0" (896 ms) |
+
+`<cmd>` is `node -e "require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())"`.
+
 ### The background run's order (rerun, 2026-12-10)
 
 The first background run kept no model-request times, so it shows that one
@@ -223,7 +246,8 @@ XDG folders inside the run folder). The rerun gave the same events, call ids,
 directories and keys as the first run (session ID 13276 this time).
 
 `background-0.175.0.json` is that run's excerpt, made by
-`node .capture/codex-tool-cwd/excerpt.mjs <out>/0.175.0/exec-none-background`.
+`node .capture/codex-tool-cwd/excerpt.mjs <out>/0.175.0/exec-none-background background-0.175.0.json`.
+The script writes the file as UTF-8 itself.
 It holds the router arguments (the calls the model made, echoed in the last
 request), each request's new tool output, every hook event the tee recorded
 with its `tool_input` and `tool_response`, Codex's `exec` and `hook:` lines,

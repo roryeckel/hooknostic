@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // A redacted, ordered excerpt of one codex-hook-ask drive run, for the record:
 //
-//   node .capture/codex-tool-cwd/excerpt.mjs <out>/<version>/<run> > <file>.json
+//   node .capture/codex-tool-cwd/excerpt.mjs <out>/<version>/<run> <file>.json
+//
+// Writes <file>.json as UTF-8 itself: a shell redirect can re-encode it
+// (Windows PowerShell 5 writes UTF-16LE).
 //
 // One clock (Date.now() in the drive and in each hook process): every hook
 // event the tee recorded, every model request with the tool outputs it newly
@@ -10,12 +13,12 @@
 // hook event. The run folder is redacted to <run> and its project to
 // <project>; the calls the model made (the router arguments) come from the
 // last request's input, which echoes them.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = process.argv[2];
-if (dir === undefined) {
-  console.error("usage: excerpt.mjs <drive output run folder>");
+const [dir, target] = process.argv.slice(2);
+if (dir === undefined || target === undefined) {
+  console.error("usage: excerpt.mjs <drive output run folder> <excerpt file>");
   process.exit(2);
 }
 const read = (name) => JSON.parse(readFileSync(join(dir, name), "utf8"));
@@ -87,4 +90,4 @@ const excerpt = {
     .map((item) => ({ call_id: item.call_id, name: item.name, arguments: JSON.parse(item.arguments) })),
   timeline,
 };
-process.stdout.write(JSON.stringify(redact(excerpt), null, 2) + "\n");
+writeFileSync(target, JSON.stringify(redact(excerpt), null, 2) + "\n", "utf8");
