@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -11,16 +11,16 @@ import { batchFile, batchWord, shellWord, stubCommandLookupIn } from "@hooknosti
 
 import { runDoctor } from "../src/doctor.js";
 import { defaultAdapterRegistry } from "../src/registry.js";
-import { HARNESS_BINARIES, harnessStandIns, hermeticAdapterRegistry } from "./hermetic-harnesses.js";
+import { HARNESS_BINARIES, harnessStandIns, hermeticAdapterRegistry, removeScratchDirs } from "./hermetic-harnesses.js";
 
 const CLI_BIN = resolve(import.meta.dirname, "../bin/hooknostic.mjs");
 // Ten probes and two config loads, on a machine other suites keep busy.
 const DOCTOR_TIMEOUT_MS = 120_000;
 
 const dirs: string[] = [];
-afterAll(async () => {
-  await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
-});
+// The delimiter test points TEMP into its own root, so the scratch directories
+// it makes after that are inside it.
+afterAll(() => removeScratchDirs(dirs));
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -200,5 +200,37 @@ describe("harness stand-ins", () => {
       expect(await adapter.detect!()).toEqual({ installed: true, version: real[id]!.harness.referenceVersion });
     }
     expect(await bin.probes()).toEqual([]);
+  });
+});
+
+describe("scratch cleanup", () => {
+  it("removes one directory at a time, last made first", async () => {
+    let running = 0;
+    let most = 0;
+    const removed: string[] = [];
+    await removeScratchDirs(["first", "second", "third"], async (dir) => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 5));
+      removed.push(dir);
+      running -= 1;
+    });
+    expect({ most, removed }).toEqual({ most: 1, removed: ["third", "second", "first"] });
+  });
+
+  it("removes a root together with the scratch directories made inside it", async () => {
+    // What the delimiter test leaves behind: its root, and two directories that
+    // later scratch() calls made in the TEMP it pointed there. Removing all
+    // three at once failed with EPERM on Windows in 4 of 30 rounds.
+    for (let round = 0; round < 40; round += 1) {
+      const root = await scratch("hooknostic-hermetic-nested-");
+      const temp = join(root, `host${delimiter}tmp`);
+      await mkdir(temp);
+      const bin = await harnessStandIns(await mkdtemp(join(temp, "hooknostic-hermetic-bin-")));
+      const config = await mkdtemp(join(temp, "hooknostic-hermetic-config-"));
+      await writeFile(join(config, "hooks.ts"), "export default {};\n");
+      await removeScratchDirs([root, bin.dir, config]);
+      expect(existsSync(root)).toBe(false);
+    }
   });
 });

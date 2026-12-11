@@ -3,27 +3,32 @@
 // run, keeps an inherited value away from the tees it starts.
 import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { readProjectToml } from "../packages/core/src/project-toml.js";
 import { withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { recordEvidence } from "./collect-drift-capture.mjs";
+import { readCaptureManifest, realLocation } from "./drive-capture-session-utils.mjs";
 import { withoutNames } from "./environment-names.mjs";
 import { assertHarnessesShadowed, DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
-import { standInTemp } from "./stand-in-run.mjs";
+import { stageDriftCapture } from "./stage-drift-capture.mjs";
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const tempDirs = [];
@@ -78,37 +83,125 @@ describe("drift driver sessions", () => {
   // A stand-in harness fires one hook, loading the tee from the scratch folder
   // the way the real harness does, in the environment the driver gave it.
   const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
+// ok: this run's session, kept as the harness keeps it. stale: an earlier
+// session's record there, and none of this run's. empty: this run's record,
+// empty. outer: ok, and a file written into the home the harness inherited.
+const mode = process.env.HKN_STAND_IN_MODE ?? "ok";
+const id = "stand-in-" + process.pid;
+const put = (path, text) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const keep = (path, earlier) => (mode === "stale" ? put(earlier, "{}\\n") : put(path, mode === "empty" ? "" : "{}\\n"));
+// What reached git init: an inherited GIT_DIR or NODE_OPTIONS, and the global config it reads.
+if (name === "git")
+  writeFileSync(
+    join(process.cwd(), "git-env.json"),
+    JSON.stringify({
+      gitDir: process.env.GIT_DIR ?? null,
+      globalConfig: process.env.GIT_CONFIG_GLOBAL ?? null,
+      nodeOptions: process.env.NODE_OPTIONS ?? null,
+    }),
+  );
+// silent: the harness starts and exits, and its tee writes nothing.
+if (mode === "silent" && name !== "git") process.exit(0);
+// APPDATA: a home no drive names as its harness's own, on any platform.
+if (mode === "outer" && name !== "git" && process.env.APPDATA)
+  put(join(process.env.APPDATA, "stand-in-account-state"), "written outside\\n");
+// shell: ok, and the startup cache PowerShell writes when the harness starts it.
+if (mode === "shell" && name !== "git" && process.env.LOCALAPPDATA)
+  put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
+// shell-elsewhere: ok, and the cache's file name somewhere that is not LOCALAPPDATA.
+if (mode === "shell-elsewhere" && name !== "git" && process.env.XDG_CONFIG_HOME)
+  put(join(dirname(process.env.XDG_CONFIG_HOME), "Local", "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
+// shell-beside: ok, and another file beside that cache, which is no shell's.
+if (mode === "shell-beside" && name !== "git" && process.env.LOCALAPPDATA)
+  put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive.account"), "");
 if (name === "opencode") {
   const plugin = await import(pathToFileURL(join(process.cwd(), ".opencode", "plugins", "hooknostic-capture.js")).href);
   const hooks = await plugin.default({ directory: process.cwd() });
-  await hooks["chat.message"]({}, {});
+  await hooks["chat.message"]({ sessionID: id }, { message: { sessionID: id } });
+  // The session store, where OpenCode keeps it and the driver looks for it.
+  if (process.env.XDG_DATA_HOME) {
+    const store = join(process.env.XDG_DATA_HOME, "opencode", "opencode.db");
+    mkdirSync(dirname(store), { recursive: true });
+    if (mode === "empty") writeFileSync(store, "");
+    else {
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(store);
+      db.exec("CREATE TABLE session (id TEXT PRIMARY KEY)");
+      db.prepare("INSERT INTO session (id) VALUES (?)").run(mode === "stale" ? "ses_earlier" : id);
+      db.close();
+    }
+  }
+  // What reached the harness: the OpenCode variables, and its data home.
+  const opencode = Object.keys(process.env).filter((key) => /^opencode/i.test(key));
+  writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify({ opencode, data: process.env.XDG_DATA_HOME }));
 } else if (name !== "git") {
-  const tee = spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "Stop"], { input: "{}" });
+  // Where the drive told the harness to keep its account state, with this
+  // run's session there as the harness keeps it, which the driver looks for.
+  let homes;
+  let payload;
+  if (name === "claude") {
+    homes = { home: process.env.CLAUDE_CONFIG_DIR };
+    const transcript = join(homes.home ?? process.cwd(), "projects", "stand-in", id + ".jsonl");
+    if (homes.home) keep(transcript, join(homes.home, "projects", "stand-in", "earlier.jsonl"));
+    payload = { session_id: id, transcript_path: transcript };
+  } else if (name === "codex") {
+    homes = { home: process.env.CODEX_HOME };
+    // Codex keeps its state databases in CODEX_SQLITE_HOME when it is set.
+    if (process.env.CODEX_SQLITE_HOME) put(join(process.env.CODEX_SQLITE_HOME, "state.sqlite"), "");
+    const day = join(homes.home ?? process.cwd(), "sessions", "2026", "01", "01");
+    const transcript = join(day, "rollout-" + id + ".jsonl");
+    if (homes.home) keep(transcript, join(day, "rollout-earlier.jsonl"));
+    payload = { session_id: id, transcript_path: transcript };
+  } else {
+    // Copilot keeps its cache under %LOCALAPPDATA%\\copilot on Windows only;
+    // elsewhere LOCALAPPDATA means nothing to it (HKN_STAND_IN_PLATFORM models
+    // either on any host).
+    const windows = (process.env.HKN_STAND_IN_PLATFORM ?? process.platform) === "win32";
+    homes = { home: process.env.COPILOT_HOME, ...(windows ? { localAppData: process.env.LOCALAPPDATA } : {}) };
+    if (homes.home) {
+      const state = join(homes.home, "session-state");
+      keep(join(state, id, "events.jsonl"), join(state, "earlier", "events.jsonl"));
+    }
+    if (windows && homes.localAppData) put(join(homes.localAppData, "copilot", "stand-in-cache.json"), "{}\\n");
+    payload = { sessionId: id };
+  }
+  writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
+  // The hook the harness fires, through the tee the drive installed.
+  const tee =
+    name === "copilot"
+      ? spawnSync(process.execPath, [join(process.cwd(), "capture-tee.mjs"), join(process.cwd(), "captured"), "sessionStart", "", "0"], {
+          input: JSON.stringify(payload),
+        })
+      : spawnSync(process.execPath, [join(process.cwd(), "capture.mjs"), "SessionStart"], { input: JSON.stringify(payload) });
   process.exit(tee.status ?? 1);
 }
 `;
-  const DRIVE = `import { dirname } from "node:path";
-const [driver, repo, harness, scratch] = process.argv.slice(2);
-const { driveClaude, driveCodex, driveOpencode, prepareScratch } = await import(driver);
-prepareScratch(repo, harness, scratch, { root: dirname(scratch) });
+  const DRIVE = `const [driver, repo, harness, scratch] = process.argv.slice(2);
+const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch } = await import(driver);
+prepareScratch(repo, harness, scratch);
 const result =
   harness === "claude"
     ? await driveClaude(scratch, { url: "http://127.0.0.1:9" })
     : harness === "codex"
-      ? await driveCodex(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "stand-in" }, undefined, { scratchRoot: dirname(scratch) })
-      : await driveOpencode(scratch, "stand-in");
+      ? await driveCodex(scratch, { baseUrl: "http://127.0.0.1:9/v1", name: "stand-in" })
+      : harness === "copilot"
+        ? await driveCopilot(scratch, { baseUrl: "http://127.0.0.1:9", name: "stand-in" }, undefined, {
+            platform: process.env.HKN_DRIVE_PLATFORM || undefined,
+          })
+        : await driveOpencode(scratch, "stand-in");
 process.exit(result.code ?? 1);
 `;
 
   const harnesses = [
-    ["claude", ["captured"], "Stop.jsonl"],
-    // On Windows a Codex drive starts only as CI's disposable lane account, so
-    // there the driver refuses before any stand-in runs
-    // (scripts/drift-driver-environment.test.mjs checks the refusal).
-    ...(process.platform === "win32" ? [] : [["codex", ["captured"], "Stop.jsonl"]]),
+    ["claude", ["captured"], "SessionStart.jsonl"],
+    ["codex", ["captured"], "SessionStart.jsonl"],
     ["opencode", [".opencode", "plugins", "captured"], "chat.message.jsonl"],
   ];
   // A child on Windows reads any spelling as HKN_CAPTURE_DIR; elsewhere another
@@ -116,14 +209,38 @@ process.exit(result.code ?? 1);
   const spellings = process.platform === "win32" ? ["HKN_CAPTURE_DIR", "hkn_capture_dir"] : ["HKN_CAPTURE_DIR"];
   const cases = spellings.flatMap((spelling) => harnesses.map((harness) => [spelling, ...harness]));
 
-  it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
-    // Inside the live run's folder, where the stand-ins written here are registered.
-    const root = standInTemp("drift-records-");
+  /**
+   * Drives `harness`, whose binary is the stand-in, with `inherited` added to
+   * the driver's environment. The homes the driver inherits stand for the
+   * account's, in `account`: never the real ones, which a drive that failed to
+   * isolate its harness would otherwise reach.
+   */
+  // `cli` runs the driver's own command line (main) with `--scratch`, as a
+  // caller does, rather than the drive function; its verdict is not checked.
+  const driveStandIn = (
+    harness,
+    inherited,
+    { expectFailure = false, root: reused, cli = false, anyStatus = false, args: extra = [] } = {},
+  ) => {
+    // A reused root runs the drive again in the same scratch folder. A new one
+    // is inside the live run's folder, where the stand-ins written here are
+    // registered (scripts/stand-in-run.mjs).
+    const root = reused ?? standInTemp("drift-records-");
+    const account = join(root, "account");
+    const accountHomes = {
+      HOME: join(account, "home"),
+      USERPROFILE: join(account, "home"),
+      APPDATA: join(account, "appdata"),
+      LOCALAPPDATA: join(account, "localappdata"),
+      XDG_CONFIG_HOME: join(account, "xdg-config"),
+      XDG_DATA_HOME: join(account, "xdg-data"),
+      XDG_STATE_HOME: join(account, "xdg-state"),
+      XDG_CACHE_HOME: join(account, "xdg-cache"),
+    };
+    for (const dir of Object.values(accountHomes)) mkdirSync(dir, { recursive: true });
     const bin = join(root, "bin");
     const scratch = join(root, "scratch");
-    const inherited = join(root, "inherited");
-    mkdirSync(bin);
-    mkdirSync(inherited);
+    mkdirSync(bin, { recursive: true });
     const standIn = join(root, "stand-in.mjs");
     writeFileSync(standIn, STAND_IN);
     const drive = join(root, "drive.mjs");
@@ -131,19 +248,327 @@ process.exit(result.code ?? 1);
     // `bin` is the whole PATH: a stand-in for every harness the driver can
     // start, and the `git init` before a drive (scripts/harness-stand-ins.mjs).
     writeStandIns(bin, standIn, { names: [...DRIFT_HARNESS_BINARIES, "git"], withName: true });
-    const env = withCommandLookupIn(bin, { ...withoutCaptureDir(), [spelling]: inherited });
+    const env = withCommandLookupIn(bin, {
+      ...withoutNames(withoutCaptureDir(), Object.keys(accountHomes)),
+      ...accountHomes,
+      ...inherited,
+    });
     assertHarnessesShadowed(env);
     const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", drive, driver, repo, harness, scratch], {
+    const args = cli
+      ? [
+          "--experimental-strip-types",
+          join(repo, "scripts/drive-capture-session.mjs"),
+          harness,
+          "--scratch",
+          scratch,
+          ...extra,
+        ]
+      : ["--experimental-strip-types", drive, driver, repo, harness, scratch];
+    const result = spawnSync(process.execPath, args, {
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
       env,
     });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
+    if (anyStatus) {
+      // The caller checks what the run left, whatever its verdict.
+    } else if (cli) {
+      // main exits with the comparator's verdict: 0, 4 or 5, never a drive failure.
+      expect([0, 4, 5], result.stdout + result.stderr).toContain(result.status);
+    } else if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    else expect(result.status, result.stdout + result.stderr).toBe(0);
+    return { root, scratch, account, result };
+  };
+
+  // The owner's rule for the real Windows profile: a run whose harness still
+  // reads it (Codex's .agents\skills there) prints a limit: line, where that
+  // folder exists, and runs; nothing is refused, whichever account runs it.
+  // This drive runs as this test's own account, which is no lane account.
+  it.runIf(process.platform === "win32")(
+    "starts a Codex drive on Windows as whichever account runs it, and refuses nothing",
+    () => {
+      // driveStandIn requires the drive to exit 0.
+      const { result, scratch } = driveStandIn("codex", {});
+      expect(result.stdout + result.stderr).not.toMatch(/Refusing to start Codex/);
+      // The stand-in ran: its tee recorded the session.
+      expect(readdirSync(join(scratch, "captured")).filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(
+        0,
+      );
+    },
+  );
+
+  // A --scratch is the caller's: main runs each drive in a fresh folder under
+  // it, so the caller's own files, and an earlier run's records, stay as they were.
+  it.each(["claude", "codex", "copilot"])(
+    "leave the caller's files in a --scratch a %s drift run is given",
+    (harness) => {
+      const root = standInTemp("drift-caller-");
+      const caller = join(root, "scratch");
+      mkdirSync(join(caller, "captured"), { recursive: true });
+      writeFileSync(join(caller, "captured", "caller.txt"), "the caller's\n");
+      const { result } = driveStandIn(harness, {}, { root, cli: true });
+      expect(readFileSync(join(caller, "captured", "caller.txt"), "utf8")).toBe("the caller's\n");
+      const ran = /\[drift\] harness=\S+ transport=\S+ scratch=(.+)$/m.exec(result.stdout)?.[1]?.trim();
+      expect(ran, result.stdout).toBeTypeOf("string");
+      expect(dirname(ran)).toBe(realpathSync.native(caller));
+      // This run's records, in its own folder.
+      expect(readdirSync(join(ran, "captured")).filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(0);
+    },
+  );
+
+  // harness-watch stages the folder named in the manifest the driver writes at
+  // the path its caller gives (--capture-manifest): this invocation's, never an
+  // earlier run's beside it. OpenCode v1 writes it before its plugin dependency
+  // is installed, so with no build named it stops right after; OpenCode v2's
+  // drive.mjs runs with Node standing in for OpenCode, and its root is named
+  // whatever its exit. A file at the old fixed name in the caller's root stays.
+  it.each([
+    ["claude", "claude", ["captured"]],
+    ["codex", "codex", ["captured"]],
+    ["copilot", "copilot", ["captured"]],
+    ["opencode-v1", "opencode", [".opencode", "plugins", "captured"]],
+    ["opencode-v2", "hooknostic-v2", ["captured"]],
+  ])(
+    "name the %s run's own capture folder in the manifest its caller chose, and stage only that one",
+    (harness, label, sink) => {
+      const root = standInTemp("drift-manifest-");
+      const caller = join(root, "scratch");
+      // An earlier run's folder and records, and a caller's file at the old export name.
+      const older = join(caller, `${label}-older`, ...sink);
+      mkdirSync(older, { recursive: true });
+      writeFileSync(join(older, "earlier.jsonl"), "{}\n");
+      writeFileSync(join(caller, "drift-capture.json"), "the caller's\n");
+      const manifest = join(root, "manifests", `${harness}.json`);
+      // For v2, a copy of this Node standing in for OpenCode, registered in the
+      // live run, which the drive's launch check allows (scripts/harness-launch.mjs).
+      const nodeStandIn = () => {
+        const file = join(root, process.platform === "win32" ? "opencode.exe" : "opencode");
+        copyFileSync(process.execPath, file);
+        chmodSync(file, 0o755);
+        registerStandIn(file);
+        return file;
+      };
+      const inherited =
+        harness === "opencode-v2"
+          ? { HKN_OPENCODE_BINARY: nodeStandIn(), HOOKNOSTIC_PLAYBACK_VERSION: "" }
+          : { HOOKNOSTIC_PLAYBACK_VERSION: "" };
+      const { result } = driveStandIn(harness, inherited, {
+        root,
+        cli: true,
+        anyStatus: true,
+        args: ["--capture-manifest", manifest],
+      });
+      const output = result.stdout + result.stderr;
+      const entry = readCaptureManifest(manifest);
+      expect(entry?.harness, output).toBe(harness === "opencode-v1" ? "opencode" : harness);
+      const run = relative(realLocation(caller), realLocation(entry.captured)).split(sep);
+      expect(run.slice(1), output).toEqual(sink);
+      expect(run[0].startsWith(`${label}-`) && run[0] !== `${label}-older`).toBe(true);
+      if (harness !== "opencode-v1" && harness !== "opencode-v2") {
+        // This run's records stage, as harness-watch stages them, and are evidence; the earlier run's do not.
+        const staged = join(root, "staged");
+        expect(stageDriftCapture(manifest, root, staged).status).toBe("staged");
+        expect(readdirSync(staged)).not.toContain("earlier.jsonl");
+        expect(recordEvidence(harness, staged).length, output).toBeGreaterThan(0);
+      }
+      expect(readFileSync(join(older, "earlier.jsonl"), "utf8")).toBe("{}\n");
+      expect(readFileSync(join(caller, "drift-capture.json"), "utf8")).toBe("the caller's\n");
+    },
+    120_000,
+  );
+
+  it("keep each invocation's manifest its own when two share a root", () => {
+    const root = standInTemp("drift-manifests-");
+    const first = join(root, "first.json");
+    const second = join(root, "second.json");
+    driveStandIn("claude", {}, { root, cli: true, anyStatus: true, args: ["--capture-manifest", first] });
+    driveStandIn("claude", {}, { root, cli: true, anyStatus: true, args: ["--capture-manifest", second] });
+    const a = readCaptureManifest(first).captured;
+    const b = readCaptureManifest(second).captured;
+    expect(a).not.toBe(b);
+    expect(dirname(dirname(a))).toBe(dirname(dirname(b)));
+  }, 120_000);
+
+  it("refuse a manifest path that already exists, before anything runs", () => {
+    const root = standInTemp("drift-manifest-taken-");
+    const manifest = join(root, "taken.json");
+    writeFileSync(manifest, "someone else's\n");
+    const { result } = driveStandIn(
+      "claude",
+      {},
+      {
+        root,
+        cli: true,
+        anyStatus: true,
+        args: ["--capture-manifest", manifest],
+      },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("already exists");
+    expect(readFileSync(manifest, "utf8")).toBe("someone else's\n");
+    expect(existsSync(join(root, "scratch"))).toBe(false);
+  }, 60_000);
+
+  const standIns = ["claude", "codex", "copilot", "opencode"];
+  // A drive's check is against this run's session, as its hooks reported it: an
+  // earlier session left in the drive's home, or this run's left empty, is no
+  // evidence the run kept its state there.
+  it.each(
+    standIns.flatMap((harness) => [
+      [harness, "stale"],
+      [harness, "empty"],
+    ]),
+  )("fail a %s drive whose own home holds only a %s session", (harness, mode) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: mode }, { expectFailure: true });
+    expect(result.stderr).toMatch(/this run|holds no session|left it empty|kept nothing|no session store/);
+  });
+
+  // A reused scratch still holds the earlier run's records, and OpenCode's
+  // store beside it that run's session: a run whose tee wrote nothing must
+  // report no records, not the earlier ones.
+  it.each(["claude", "codex", "opencode"])(
+    "report no records for a %s drive whose tee wrote nothing in a reused scratch",
+    (harness) => {
+      const first = driveStandIn(harness, {});
+      const { result } = driveStandIn(
+        harness,
+        { HKN_STAND_IN_MODE: "silent" },
+        { expectFailure: true, root: first.root },
+      );
+      expect(result.stderr).toMatch(/reported no session/);
+    },
+  );
+
+  it.each(standIns)("fail a %s drive whose harness wrote into a home the drive stood in for", (harness) => {
+    const { result, account } = driveStandIn(harness, { HKN_STAND_IN_MODE: "outer" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    // The write went to the drive's sentinel, never to the home it inherited.
+    expect(readdirSync(join(account, "appdata"))).toEqual([]);
+  });
+
+  // A shell the harness starts keeps its own startup cache in the home it is
+  // given: that is the launch's, and no state of the harness's.
+  it.each(standIns)("pass a %s drive whose shell kept its startup cache in the launch's AppData", (harness) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell" });
+    expect(result.stderr).not.toContain("wrote outside its own homes");
+  });
+
+  // The exemption is that file at that place, not a pattern: another file
+  // beside it is still a write the account would have received.
+  it.each(["claude", "codex"])("fail a %s drive that wrote the cache's file name outside LOCALAPPDATA", (harness) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell-elsewhere" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+  });
+
+  it.each(["claude", "codex", "opencode"])(
+    "fail a %s drive that wrote another file beside the shell's startup cache",
+    (harness) => {
+      const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "shell-beside" }, { expectFailure: true });
+      expect(result.stderr).toContain("wrote outside its own homes");
+      expect(result.stderr).toContain("StartupProfileData-NonInteractive.account");
+    },
+  );
+
+  it.each(cases)("keep an inherited %s from moving the %s tee's records", (spelling, harness, folder, record) => {
+    const inherited = tempDir("hooknostic-drift-inherited-");
+    const { scratch } = driveStandIn(harness, { [spelling]: inherited });
     // Where the driver reads them, not where the inherited value pointed.
     expect(readdirSync(join(scratch, ...folder))).toContain(record);
     expect(readdirSync(inherited)).toEqual([]);
+  });
+
+  // Each harness's own homes, as the drive must set them, and the inherited
+  // homes it would otherwise use: by default the user's ~/.claude, ~/.codex,
+  // ~/.copilot and, on Windows, %LOCALAPPDATA%\copilot. The drive's launch
+  // keeps them in its case folder beside the scratch project.
+  const windows = process.platform === "win32";
+  // A path a child reported, or a launch made, compared by real location: on
+  // macOS the temp folder is reached through /var -> /private/var.
+  const real = (paths) => Object.fromEntries(Object.entries(paths).map(([name, path]) => [name, realLocation(path)]));
+  const caseFolder = (scratch, harness) => join(dirname(scratch), `${basename(scratch)}.homes`, harness);
+  it.each([
+    ["claude", ["CLAUDE_CONFIG_DIR"], (scratch) => ({ home: join(caseFolder(scratch, "claude"), "claude-config") })],
+    [
+      "codex",
+      ["CODEX_HOME", "CODEX_SQLITE_HOME"],
+      (scratch) => ({ home: join(caseFolder(scratch, "codex"), "codex-home") }),
+    ],
+    [
+      "copilot",
+      ["COPILOT_HOME", ...(windows ? ["LOCALAPPDATA"] : [])],
+      (scratch) => ({
+        home: join(caseFolder(scratch, "copilot"), "copilot-home"),
+        ...(windows ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+      }),
+    ],
+  ])("keep %s's account state in the scratch folder, not an inherited home", (harness, names, own) => {
+    const inherited = Object.fromEntries(names.map((name) => [name, tempDir("hooknostic-drift-account-")]));
+    // The stand-in models this host's platform, as the drive does.
+    const { scratch } = driveStandIn(harness, { ...inherited, HKN_STAND_IN_PLATFORM: process.platform });
+    expect(real(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8")))).toEqual(real(own(scratch)));
+    for (const dir of Object.values(inherited)) expect(readdirSync(dir)).toEqual([]);
+  });
+
+  // Copilot's cache rule differs by platform: on Windows the drive gives it a
+  // LOCALAPPDATA of its own and requires the cache there; elsewhere
+  // LOCALAPPDATA is the launch's, inside the home the sentinel watches, and a
+  // Copilot (or stand-in) writing a cache there fails the drive. The stand-in
+  // and the drive are both told the platform, so each rule runs on this host.
+  it.each(["win32", "linux", "darwin"])("drive copilot by %s's cache rule, with the sentinel strict", (platform) => {
+    const { scratch, result } = driveStandIn("copilot", {
+      HKN_STAND_IN_PLATFORM: platform,
+      HKN_DRIVE_PLATFORM: platform,
+    });
+    const homes = real(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8")));
+    expect(homes, result.stdout + result.stderr).toEqual(
+      real({
+        home: join(caseFolder(scratch, "copilot"), "copilot-home"),
+        ...(platform === "win32" ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+      }),
+    );
+  });
+
+  it("fail a POSIX copilot drive whose harness wrote a cache under the launch's LOCALAPPDATA", () => {
+    // A Copilot that behaved as on Windows, on Linux: the sentinel catches it.
+    const { result } = driveStandIn(
+      "copilot",
+      { HKN_STAND_IN_PLATFORM: "win32", HKN_DRIVE_PLATFORM: "linux" },
+      { expectFailure: true },
+    );
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toContain("stand-in-cache.json");
+  });
+
+  // `git init` runs in the drive's launch: no inherited git or Node setting
+  // redirects it, and its global config is the launch's own, not the account's.
+  it.each(["codex", "opencode"])("run %s's git init in the drive's launch", (harness) => {
+    const inherited = tempDir("hooknostic-drift-git-dir-");
+    const { scratch } = driveStandIn(harness, { GIT_DIR: inherited, NODE_OPTIONS: "--no-deprecation" });
+    const seen = JSON.parse(readFileSync(join(scratch, "git-env.json"), "utf8"));
+    expect(seen.gitDir).toBeNull();
+    expect(seen.nodeOptions).toBeNull();
+    expect(realLocation(seen.globalConfig)).toBe(realLocation(join(caseFolder(scratch, harness), "gitconfig")));
+    expect(readdirSync(inherited)).toEqual([]);
+  });
+
+  it("give OpenCode none of the host's OpenCode variables, and homes of its own beside the scratch project", () => {
+    // What an OpenCode host such as OpenChamber passes down. OPENCODE_CONFIG
+    // names its own configuration, which OpenCode v1 rejects. On Windows a
+    // child reads any spelling, so one goes in lower case there.
+    const host = {
+      OPENCODE: "1",
+      OPENCODE_CONFIG: join(tempDir("hooknostic-drift-host-"), "opencode.managed.json"),
+      OPENCODE_SESSION_ID: "ses_host",
+      ...(process.platform === "win32" ? { opencode_config_content: "{}" } : {}),
+    };
+    const { scratch } = driveStandIn("opencode", host);
+    // Beside the project, in the run's folder: OpenCode snapshots the project's
+    // work tree into its data home.
+    expect(JSON.parse(readFileSync(join(scratch, "stand-in-env.json"), "utf8"))).toEqual({
+      opencode: [],
+      data: join(dirname(scratch), `${basename(scratch)}.homes`, "opencode", "xdg", "data"),
+    });
   });
 });
 

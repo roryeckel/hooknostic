@@ -108,7 +108,17 @@ describe("each OpenCode v2 launch site", () => {
 describe("where a checked harness path is started", () => {
   const files = [...sources("scripts"), ...sources(".capture"), ...sources("packages")]
     .filter((path) => !path.endsWith(join("scripts", "harness-launch.mjs")))
-    .map((path) => [relative(REPO, path).replaceAll("\\", "/"), readFileSync(path, "utf8")])
+    // A file another suite writes and removes while this one runs (a run's
+    // output under .capture/) can vanish between the listing and the read:
+    // it is no launch site.
+    .map((path) => {
+      try {
+        return [relative(REPO, path).replaceAll("\\", "/"), readFileSync(path, "utf8")];
+      } catch (error) {
+        if (error.code === "ENOENT") return [path, ""];
+        throw error;
+      }
+    })
     .filter(([, source]) => /\bcheckHarnessLaunch\(/.test(source) || /\blaunchHarness\(/.test(source));
 
   it("finds the launch sites", () => {

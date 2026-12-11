@@ -12,9 +12,10 @@
 //   through. Before every later write the path must still be that file
 //   (sameFile). A file another has put at that name stops the run, its bytes
 //   untouched.
-// - each folder it creates (ownFolder: project, the XDG homes, npm-cache,
-//   package-source, relocated, packed-<uuid>) is created exclusively, and its
-//   device and inode are recorded.
+// - each folder it creates (ownFolder: project, npm-cache, package-source,
+//   relocated, packed-<hex>) is created exclusively, and its device and inode
+//   are recorded. OpenCode creates its XDG homes (data, config, cache, state),
+//   which its launch names in the root (playbackLaunch).
 // - at exit, every file and folder it created is checked once more
 //   (replacedEntries): one replaced or removed fails the run. Folders are
 //   checked only then; a sink replaced and put back before the end passes.
@@ -57,7 +58,7 @@ export const TEE_RECORDS = ["events.jsonl"];
  * The phases whose output the diagnostics log: every runCaptureProcess phase
  * and the native run. The drive refuses to log a phase not named here.
  */
-export const OUTPUT_PHASES = ["pnpm-pack", "npm-install", "npm-root", "native-version", "native-run"];
+export const OUTPUT_PHASES = ["pnpm-pack", "npm-install", "native-version", "native-run"];
 
 /** The files the drive and its modes write whole, only in some modes. */
 export const WRITTEN_FILES = [
@@ -86,12 +87,13 @@ export const PROJECT_RECORDS = ["permission-executed.txt"];
 
 /**
  * The folders a run creates in its root: the project, the package source and
- * install, and OpenCode's XDG homes and npm cache. With the pack folder
- * (PACKED) and every output name, a root must hold none of them.
+ * install, the registry mode's npm cache, and OpenCode's XDG homes, which its
+ * launch names there and OpenCode creates. With the pack folder (PACKED) and
+ * every output name, a root must hold none of them.
  */
 export const RUN_FOLDERS = ["project", "package-source", "relocated", "data", "config", "cache", "state", "npm-cache"];
 
-/** The folder package mode packs into, `packed-<uuid>`: a root holding any `packed-*` is refused. */
+/** The folder package mode packs into, `packed-<hex>`: a root holding any `packed-*` is refused. */
 const PACKED = /^packed-/;
 
 /** The output names every mode writes or appends to, relative to its case root. */

@@ -948,6 +948,14 @@ jobs:
            SCRATCH_HOST="$SCRATCH_ROOT/${{ matrix.harness }}"
            mkdir -p "$SCRATCH_ROOT"
            chmod 777 "$SCRATCH_ROOT"
+          # This step run's own names: the capture manifest (which the driver
+          # claims, refusing one already there), the staging folder and the
+          # upload folder. Each is created fresh (an existing one is refused),
+          # so nothing an earlier run left can stand in for this run's records.
+          RUN_ID="$(date +%s)-$$-$RANDOM"
+          MANIFEST="capture-manifest-${{ matrix.harness }}-$RUN_ID.json"
+          STAGED="staged-${{ matrix.harness }}-$RUN_ID"
+          UPLOAD="captured-${{ matrix.harness }}-$RUN_ID"
           CONTAINER_ENVS=()
           if [ "$TRANSPORT" = "llm" ]; then
             CONTAINER_ENVS+=(-e "HARNESS_LLM_MODEL=$HARNESS_LLM_MODEL")
@@ -983,8 +991,8 @@ jobs:
                 '"$INSTALL"'
                 HOOKNOSTIC_PLAYBACK_VERSION="$2" \
                   exec node --experimental-strip-types scripts/drive-capture-session.mjs \
-                  "$3" --transport "$4" --scratch "/drift/$3"
-              ' sh "${{ matrix.pkg }}" "${{ matrix.latest }}" "${{ matrix.harness }}" "$TRANSPORT" \
+                  "$3" --transport "$4" --scratch "/drift/$3" --capture-manifest "/drift/$5"
+              ' sh "${{ matrix.pkg }}" "${{ matrix.latest }}" "${{ matrix.harness }}" "$TRANSPORT" "$MANIFEST" \
               > "drift-report-${{ matrix.harness }}.log" 2>&1
             CODE=$?
           else
@@ -1031,64 +1039,47 @@ jobs:
                   export PATH="$npm_config_prefix/bin:$PATH"
                   node scripts/assert-no-network.mjs --offline --require-env HOOKNOSTIC_PLAYBACK_VERSION,HKN_RIPGREP_DIR --dns-timeout 0
                   exec node --experimental-strip-types scripts/drive-capture-session.mjs \
-                    "$1" --transport playback --scratch "/drift/$1"
-                ' sh "${{ matrix.harness }}" \
+                    "$1" --transport playback --scratch "/drift/$1" --capture-manifest "/drift/$2"
+                ' sh "${{ matrix.harness }}" "$MANIFEST" \
                 >> "drift-report-${{ matrix.harness }}.log" 2>&1
               CODE=$?
             fi
           fi
-          # Copy capture + report next to the workspace for artifact upload,
-          # still under set +e and before the outputs, so the copy can only add
-          # to the verdict: an install or drive failure keeps its own code and
-          # phase whatever the copy does. A failed copy is never silent.
-          COPY_FAILED=""
-          if [ "${{ matrix.harness }}" = "opencode-v2" ]; then
-            # Selected first, so a v2 job never copies a legacy project/captured.
-            # OpenCode v2's records are in the run's own case root, which the
-            # container made 0700 as its user. The driver names the run it
-            # reported in <scratch>/opencode-v2-run.txt; exactly that run's
-            # records are copied, by that user, into a staging folder this step
-            # names and the container creates new (mkdir fails if it exists), so
-            # the check below is of what this step just copied.
-            STAGE="v2-captured-$(date +%s)-$-$RANDOM"
-            if docker run --network none "${COMMON[@]}" -e "V2_STAGE=$STAGE" "$IMAGE" sh -ec '
-                name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"
-                case "$name" in
-                  */* | *..* | "") exit 1 ;;
-                  opencode-v2-run-*) ;;
-                  *) exit 1 ;;
-                esac
-                case "$V2_STAGE" in
-                  */* | *..*) exit 1 ;;
-                  v2-captured-*) ;;
-                  *) exit 1 ;;
-                esac
-                mkdir "/drift/$V2_STAGE"
-                cp -r "/drift/opencode-v2/$name/captured/." "/drift/$V2_STAGE/"' &&
-              [ -s "$SCRATCH_ROOT/$STAGE/events.jsonl" ] &&
-              cp -r "$SCRATCH_ROOT/$STAGE" "./captured-${{ matrix.harness }}"; then
-              :
-            elif [ "$CODE" = 0 ] && [ -z "${FAILED_PHASE:-}" ]; then
-              # The drive exited 0, but there is nothing to compare: never clean.
-              echo "::error::The OpenCode v2 drive exited 0, but the run it reported left no non-empty captured/events.jsonl"
-              FAILED_PHASE=records
-            fi
-          # The driver runs each other session in <scratch>/project, its homes beside it.
-          elif [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then
-            cp -r "$SCRATCH_HOST/project/.opencode/plugins/captured" "./captured-${{ matrix.harness }}" ||
-              COPY_FAILED="$SCRATCH_HOST/project/.opencode/plugins/captured"
-          elif [ -d "$SCRATCH_HOST/project/captured" ]; then
-            cp -r "$SCRATCH_HOST/project/captured" "./captured-${{ matrix.harness }}" ||
-              COPY_FAILED="$SCRATCH_HOST/project/captured"
+          # This invocation's records, for upload and as evidence. The run
+          # folders are 0700 and the container user's, which this runner's uid
+          # cannot traverse, so that user stages the capture folder the manifest
+          # names (regular files only, readable to all) in this run's new
+          # staging folder under /drift, with no network; the run id is checked
+          # there before anything is made. Only a stage that succeeded is
+          # collected: a failed or refused one is no evidence, whatever is on
+          # disk. The collector copies into a hidden sibling and renames it into
+          # place as its last act, so the folder exists only once the copy
+          # finished; it is published for upload only on the collector's exit
+          # 0 (evidence found), never after a refusal, a failure or a kill.
+          # Still under set +e: whatever the copy finds, an install, prepare or
+          # drive failure keeps its own code and phase.
+          docker run --network none "${COMMON[@]}" "$IMAGE" sh -ec '
+              case "$1" in ""|*[!0-9-]*) echo "stage: refusing run id $1" >&2; exit 64 ;; esac
+              exec node scripts/stage-drift-capture.mjs "/drift/$2" /drift "/drift/$3"
+            ' sh "$RUN_ID" "$MANIFEST" "$STAGED"
+          STAGE=$?
+          RECORDS=1
+          if [ "$STAGE" = 0 ]; then
+            node scripts/collect-drift-capture.mjs "${{ matrix.harness }}" "$SCRATCH_ROOT/$STAGED" "./$UPLOAD"
+            RECORDS=$?
+            if [ "$RECORDS" = 0 ] && [ -d "./$UPLOAD" ]; then echo "upload=$UPLOAD" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "drift ${{ matrix.harness }}: staging failed (exit $STAGE); no record counts as evidence"
+          fi
+          # A drive that exited 0 is no clean run without its records.
+          if [ "$CODE" = 0 ] && [ -z "${FAILED_PHASE:-}" ] && [ "$RECORDS" != 0 ]; then
+            FAILED_PHASE=records
+            echo "::error::drift ${{ matrix.harness }}: the drive exited 0, but no non-empty record was copied"
           fi
           set -e
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "failed_phase=${FAILED_PHASE:-}" >> "$GITHUB_OUTPUT"
           cat "drift-report-${{ matrix.harness }}.log"
-          if [ -n "$COPY_FAILED" ]; then
-            echo "::error::copying $COPY_FAILED for the artifact failed" >&2
-            exit 1
-          fi
 
       - name: Write the verdict artifact
         if: always() && steps.gate.outputs.run == 'true'
@@ -1100,9 +1091,8 @@ jobs:
           # The playback transport's phase 1 runs before any drive: a failed
           # install or bootstrap is install-failure, a failed prepare is
           # prepare-failure (the labels verify uses), whatever the code. A
-          # drive that exited 0 without the records to compare (OpenCode v2:
-          # its reported run's captured/events.jsonl missing or empty) is
-          # records-missing, never clean.
+          # drive that exited 0 but left no non-empty record to copy is
+          # records-missing; the exit code recorded stays the drive's own.
           CODE="${{ steps.drive.outputs.code }}"
           if [ "${{ steps.drive.outputs.failed_phase }}" = "install" ]; then VERDICT=install-failure
           elif [ "${{ steps.drive.outputs.failed_phase }}" = "prepare" ]; then VERDICT=prepare-failure
@@ -1122,10 +1112,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: drift-verdict-${{ matrix.harness }}
+          # The captures only when the drive step published a finished
+          # collection; otherwise the expression is an empty line, which names
+          # no path at all.
           path: |
             drift-verdict-${{ matrix.harness }}.json
             drift-report-${{ matrix.harness }}.log
-            captured-${{ matrix.harness }}/**
+            ${{ steps.drive.outputs.upload && format('{0}/**', steps.drive.outputs.upload) || '' }}
           retention-days: 7
 
   publish-verdict:

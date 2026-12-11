@@ -44,6 +44,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
+
 /** The variable naming the current run's folder. */
 export const STAND_IN_RUN = "HKN_STAND_IN_RUN";
 /**
@@ -106,7 +108,15 @@ export function probeStartTime(pid, platform = process.platform) {
           `try { [System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks } ` +
             "catch [System.ArgumentException] { 'gone' } catch [System.InvalidOperationException] { 'gone' }",
         ],
-        { encoding: "utf8", windowsHide: true, timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] },
+        // A lookup tool's environment and folder; it starts nothing.
+        {
+          cwd: toolFolder(),
+          env: toolEnvironment(),
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 20_000,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
       ).trim();
     } catch (error) {
       return { unavailable: `${shell} could not read the start time of process ${pid} (${firstLine(error)})` };
@@ -130,8 +140,9 @@ export function probeStartTime(pid, platform = process.platform) {
   }
   if (!existsSync("/bin/ps")) return { unavailable: "no /proc/self/stat, and no /bin/ps" };
   const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    cwd: toolFolder(),
     encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C" },
+    env: { ...toolEnvironment(), LC_ALL: "C" },
     timeout: 20_000,
     stdio: ["ignore", "pipe", "pipe"],
   });

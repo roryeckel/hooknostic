@@ -21,12 +21,12 @@ describe("the harness stand-ins", () => {
     // helpers (git, npm), and OpenCode v2's binary (.capture/opencode-v2/drive.mjs).
     const driver = readFileSync(join(ROOT, "scripts/drive-capture-session.mjs"), "utf8");
     const started = new Set(
-      [...driver.matchAll(/runHarness\(\s*"([\w-]+)"/g)]
+      [...driver.matchAll(/runHarness\(\s*(?:launch,\s*)?"([\w-]+)"/g)]
         .map((match) => match[1])
         .filter((name) => !["git", "npm"].includes(name)),
     );
     const v2 = readFileSync(join(ROOT, ".capture/opencode-v2/drive.mjs"), "utf8");
-    for (const match of v2.matchAll(/HKN_OPENCODE_BINARY \?\? "([\w-]+)"/g)) started.add(match[1]);
+    for (const match of v2.matchAll(/(?:HKN_OPENCODE_BINARY|checkedOverride) \?\? "([\w-]+)"/g)) started.add(match[1]);
     expect([...started].sort()).toEqual([...DRIFT_HARNESS_BINARIES].sort());
   });
 

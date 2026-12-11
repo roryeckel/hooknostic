@@ -8,9 +8,15 @@ behind the file `runProcess("opencode")` launches, found by cross-spawn's PATH
 lookup (`resolveNativeExecutable` in `packages/cli/test/harness-playback.ts`): a
 native `.exe` runs directly, and an npm (`%dp0%`) or pnpm (`%~dp0`) `.cmd` shim
 runs the one `.exe` it names. Any other first match, such as a `.bat` or a
-Node-script shim, fails rather than being skipped. Only when PATH has no
-`opencode` does it fall back to the npm global root; `HKN_OPENCODE_BINARY`
-overrides all of this. Under
+Node-script shim, fails rather than being skipped. When PATH has no
+`opencode` the driver fails: it used to fall back to npm's global root, but
+inside the drive's launch npm names that root from the launch's own `APPDATA`.
+`HKN_OPENCODE_BINARY` overrides all of this. The drive's environment is a
+launch's (`playbackLaunch` in `packages/cli/test/harness-playback.ts`, over
+`scripts/isolated-launch.mjs`): HOME and the XDG folders in its root,
+application data, temp and git's global config in `<root>/project.homes`,
+and credentials, host and harness settings, `GIT_*`, `NODE_*`, `XDG_*` and
+proxies removed before its own settings go in. Under
 `HOOKNOSTIC_PLAYBACK=opencode-v2` the driver fails with "opencode-v2 playback
 binary mismatch" unless that binary reports the expected build
 (`HOOKNOSTIC_PLAYBACK_VERSION` or `referenceVersion`): a global 2.2.5 once
@@ -24,12 +30,14 @@ background service. The model replies are constructed; hook payloads are live.
 
 ### A case root is single-use
 
-`HKN_CAPTURE_ROOT` names the case root a run writes in; without it, the run
-makes a fresh folder of its own (`hooknostic-v2-*` under
-`HKN_PLAYBACK_ARTIFACT_DIR`, or the OS temp folder). The drive never deletes
-anything in a case root, and never resets one for another run. A run starts
-only in a root that holds none of the names it would create
-(`.capture/opencode-v2/run-files.mjs`):
+Every run makes a fresh folder of its own, its case root,
+`hooknostic-v2-XXXXXX`, under the caller's root (`HKN_CAPTURE_ROOT`, else
+`HKN_PLAYBACK_ARTIFACT_DIR`, else the OS temp folder), and prints it
+(`{"root": ...}`). Nothing else in the caller's root is read or touched. The
+drive never deletes anything in a case root, and never resets one for another
+run. A run starts only in a root that holds none of the names it would create
+(`.capture/opencode-v2/run-files.mjs`), which a fresh folder does unless
+something puts one there first:
 
 - every output any mode writes: the sinks (`trace.jsonl`, `mcp-calls.jsonl`,
   `results.jsonl`, `notifications.jsonl`, `guard.jsonl`),
@@ -37,16 +45,16 @@ only in a root that holds none of the names it would create
   `current-phase.json`, `failure.json`, `<phase>.stdout.log` and
   `<phase>.stderr.log`), and each mode's files (`result.json`, `model.json`,
   `oauth.json` and the rest of `WRITTEN_FILES`);
-- the folders it creates: `project`, `package-source`, `relocated`, `data`,
-  `config`, `cache`, `state`, `npm-cache`, and any `packed-*`;
+- the folders it creates: `project`, `package-source`, `relocated`,
+  `npm-cache`, and any `packed-*`; and OpenCode's XDG homes, `data`,
+  `config`, `cache` and `state`, which its launch names in the case root and
+  OpenCode creates;
 - in `package-registry` mode, `.npmrc`.
 
-Anything else in the root is a caller's and is left alone: notes, settings,
-an archive, a `captured/` folder holding other files, and an `.npmrc` in every
-mode but `package-registry`. That mode writes its own `.npmrc`, pointing npm
-at the run's loopback registry, so an existing one blocks the run rather than
-being used: a caller's registry setting would send the run's install
-elsewhere, and overwriting it would change a caller's file.
+What a caller keeps, notes, settings, an archive, an `.npmrc`, stays in the
+caller's root, beside the case roots, and is left alone. `package-registry`
+mode writes its own `.npmrc` in the case root, pointing npm at the run's
+loopback registry.
 
 A root holding any of those names is refused before anything is written or
 started, and nothing in it changes:
@@ -55,9 +63,9 @@ started, and nothing in it changes:
 Refusing to run in the case root <root>: it already holds phases.jsonl, relocated, which this run would create. A case root is single-use: nothing in it was deleted or changed. Use a fresh case root.
 ```
 
-Give each run its own root: a new, uniquely named folder. The drift driver's
-`opencode-v2` lane makes one per run under its `--scratch` folder
-(`opencode-v2-run-*`). Old roots are the developer's to remove.
+The drift driver hands its `--scratch` folder to the drive as the caller's
+root and reads the case root the drive printed. Old case roots are the
+developer's to remove (`.capture/README.md`, "What a run keeps").
 
 While a run goes, the drive creates each output exclusively when it first
 writes it, keeps that file's descriptor open for the run, and writes through
@@ -166,7 +174,10 @@ snapshotted once per second while the harness runs.
 Set `HKN_PLAYBACK_ARTIFACT_DIR` to collect each drive's fresh scratch directory
 under one parent. CI does this for playback and uploads phase logs, subprocess
 output, generated package inputs and capture observations when either OpenCode
-v2 lane fails. Dependency trees and isolated user homes are excluded. An
+v2 lane fails. Dependency trees and isolated user homes are excluded. Unset,
+the playback suite gives its drives and effect runs a parent of its own and
+removes it when the suite ends; set, the parent is left for collection. The
+driver run by hand keeps its root in the system temp directory. An
 unfinished `started` phase identifies where an externally killed driver stopped;
 an ordinary exception records `failure.json` with that phase and its stack.
 

@@ -10,6 +10,8 @@ import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm,
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 
+import { toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+
 export const RIPGREP_VERSION = "15.1.0";
 
 // OpenCode's own platform table (identical in 2.0.17 and 2.3.2). `sha256` pins
@@ -120,7 +122,7 @@ async function pinned(path, asset) {
 
 function versionOf(executable) {
   return new Promise((resolve) => {
-    execFile(executable, ["--version"], { timeout: 10000, windowsHide: true }, (error, stdout) =>
+    execFile(executable, ["--version"], { cwd: toolFolder(), env: toolEnvironment(), timeout: 10000, windowsHide: true }, (error, stdout) =>
       resolve(error ? undefined : String(stdout).split(/\r?\n/)[0]),
     );
   });
@@ -147,7 +149,7 @@ async function download(asset, { fetch = globalThis.fetch, attempts = 3, timeout
 
 function run(command, args, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd, env: toolEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));

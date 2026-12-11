@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { runProcess } from "../packages/cli/test/harness-playback.js";
+import { checkHarnessLaunch } from "./harness-launch.mjs";
 import { DRIFT_HARNESS_BINARIES, registerStandIns, writeStandIns } from "./harness-stand-ins.mjs";
 import { standInTemp } from "./stand-in-run.mjs";
 
@@ -100,15 +101,18 @@ describe("a harness launch under a test runner", () => {
         process.platform === "win32" ? " working-folder %*" : ' working-folder "$@"',
       ),
     );
-    const result = await run([driver, "copilot", "--scratch", requested], envWith("cwd", [stand]));
-    expect(ran("cwd")).not.toContain("working-folder");
+    const env = envWith("cwd", [stand]);
     if (process.platform === "win32") {
-      // cmd looks in the working folder before PATH: that file is what would start.
-      expect(result.stdout + result.stderr).toMatch(
+      // cmd looks in the working folder before PATH: that file is what would
+      // start, so the check refuses it there.
+      expect(() => checkHarnessLaunch("copilot", "copilot", { env, cwd: project })).toThrow(
         /Refusing to start .*copilot under the test runner: it is not a stand-in registered/,
       );
-      expect(ran("cwd")).toEqual([]);
     }
+    // The driver runs each session in a fresh folder of its own under the one
+    // its caller names (freshRunFolder), and starts nothing planted there.
+    await run([driver, "copilot", "--scratch", requested], env);
+    expect(ran("cwd")).not.toContain("working-folder");
   }, 150_000);
 
   it("refuses an absolute HKN_OPENCODE_BINARY that is not a stand-in, before OpenCode v2's drive writes or starts anything", async () => {

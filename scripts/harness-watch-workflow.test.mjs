@@ -538,37 +538,4 @@ describe("harness-watch workflow structure", () => {
       "      checks: read",
     ]);
   });
-
-  // OpenCode v2's drive writes its records in a fresh case root under the
-  // drift container's --scratch, which the container makes 0700 as its own
-  // user (mkdtemp). The host runner's uid may differ, so the copy runs in a
-  // container as that user, to the mounted /drift, of the one run the driver
-  // reported; a drive that exited 0 without non-empty records is recorded as
-  // failed_phase=records, a records-missing verdict, never clean.
-  it("copies the reported OpenCode v2 run's records as the container's user, and never records their absence as clean", () => {
-    const drift = jobSource("drift");
-    expect(drift).toContain("COMMON=(--rm --init --user node");
-    expect(drift).toContain('docker run --network none "${COMMON[@]}" -e "V2_STAGE=$STAGE" "$IMAGE" sh -ec \'');
-    expect(drift).toContain('name="$(cat /drift/opencode-v2/opencode-v2-run.txt 2>/dev/null || true)"');
-    // Into a staging folder this step names and the container creates new.
-    expect(drift).toContain('-e "V2_STAGE=$STAGE"');
-    expect(drift).toContain('mkdir "/drift/$V2_STAGE"');
-    expect(drift).toContain('cp -r "/drift/opencode-v2/$name/captured/." "/drift/$V2_STAGE/"');
-    expect(drift).toContain('[ -s "$SCRATCH_ROOT/$STAGE/events.jsonl" ]');
-    // v2 is selected before the legacy folders, so it never copies one.
-    expect(drift.indexOf('if [ "${{ matrix.harness }}" = "opencode-v2" ]; then')).toBeLessThan(
-      drift.indexOf('elif [ -d "$SCRATCH_HOST/project/.opencode/plugins/captured" ]; then'),
-    );
-    // The other lanes' copy errors are not swallowed.
-    expect(drift).toContain('echo "::error::copying $COPY_FAILED for the artifact failed" >&2');
-    expect(drift).toContain("FAILED_PHASE=records");
-    expect(drift).toContain(
-      'elif [ "${{ steps.drive.outputs.failed_phase }}" = "records" ]; then VERDICT=records-missing',
-    );
-    // The outputs come after the copy, so it can set the phase.
-    expect(drift.indexOf("FAILED_PHASE=records")).toBeLessThan(drift.indexOf('echo "code=$CODE" >> "$GITHUB_OUTPUT"'));
-    // No host-side read of the container's 0700 run folder, and no loop over runs.
-    expect(drift).not.toContain('"$SCRATCH_HOST"/opencode-v2-run-');
-    expect(drift).not.toContain("opencode-v2-run-*/captured");
-  });
 });

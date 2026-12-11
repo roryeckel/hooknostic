@@ -4,9 +4,12 @@
 // case. Hook payloads are native output; only the model's replies (and so the
 // argument VALUES) are ours. See README.md for the question and provenance.
 //
-//   node --experimental-strip-types .capture/file-tools/drive.mjs <claude|codex|opencode-v1> [--only <case>]
+//   node --experimental-strip-types .capture/file-tools/drive.mjs <claude|codex|opencode-v1> [--only <case>] [--out <dir>]
 //
-// Writes .capture/file-tools/captured/<harness>/<case>/ (git-ignored):
+// Writes <out>/<harness>/<case>/, <out> being --out or the git-ignored
+// .capture/file-tools/captured. A --out folder is the caller's: <out>/<harness>
+// must be new or empty, and is refused otherwise before anything runs. In
+// captured/ a rerun (--only) replaces its own case folders, as before:
 // discovery.json (the tools the harness advertised, with their argument keys)
 // and the tee's raw per-event JSONL. Promotion to fixtures is a separate,
 // reviewed step (promote.mjs).
@@ -15,6 +18,8 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -25,7 +30,9 @@ const { driveClaude, driveCodex, driveOpencode, prepareScratch, writeOpencodeCon
   pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href
 );
 
-const OUT = join(REPO, ".capture/file-tools/captured");
+const outAt = process.argv.indexOf("--out");
+if (outAt !== -1 && !process.argv[outAt + 1]) throw new Error("--out needs a folder");
+const OUT = outAt === -1 ? join(REPO, ".capture/file-tools/captured") : resolve(process.argv[outAt + 1]);
 const PROMPT = "Use the requested file tool exactly once, then stop.";
 const PROTOCOL = { claude: "anthropic-messages", codex: "openai-responses", "opencode-v1": "openai-chat" };
 // A 1x1 transparent PNG, for view_image.
@@ -163,9 +170,10 @@ async function main() {
   const harness = process.argv[2];
   const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
   if (!(harness in PROTOCOL)) {
-    console.error("usage: drive.mjs <claude|codex|opencode-v1> [--only <case>]");
+    console.error("usage: drive.mjs <claude|codex|opencode-v1> [--only <case>] [--out <dir>]");
     process.exit(2);
   }
+  if (outAt !== -1) claimEmptyFolder(join(OUT, harness), "move the earlier run's records first, or name another --out");
   const labels = harness === "opencode-v1" ? ["hooknostic-playback", "gpt-5-playback"] : ["hooknostic-playback"];
   const discovered = {};
   for (const label of labels) {

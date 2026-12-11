@@ -1,21 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  access,
-  appendFile,
-  chmod,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { access, appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import semver from "semver";
 import { afterAll, describe, expect, it } from "vitest";
@@ -31,17 +20,23 @@ import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
 // @ts-expect-error The harness stand-ins are plain JavaScript.
 import { withRealHarness } from "../../../scripts/harness-stand-ins.mjs";
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { readSetting, runnerEnvironment } from "../../../scripts/isolated-launch.mjs";
 import {
   buildPlaybackArtifact,
   expectOpenCodeShellDialect,
   openCodeShellDialectExpectation,
-  openCodeV2PlaybackEnv,
   PLAYBACK_HANDLER_ERROR_LINE,
   PLAYBACK_INTERNAL_ERROR_LINE,
   PLAYBACK_STRAY_INTERNAL_ERROR_LINE,
   PLAYBACK_UNWRITABLE_REWRITE_LINE,
+  playbackLaunch,
+  playbackQuiet,
+  profileReadLimit,
+  runLaunched,
   runProcess,
   startModelPlayback,
+  toolOptions,
   traceEvents,
 } from "./harness-playback.js";
 import { report } from "./report.js";
@@ -129,6 +124,67 @@ const bashRepaired = () =>
   semver.gte(version, validationRecord("fixtures/opencode/2.0/tool-bash-repaired-after.input.json").version);
 const cwdRenamed = () =>
   semver.gte(version, validationRecord("fixtures/opencode/2.0/tool-shell-cwd-renamed-before.input.json").version);
+
+/**
+ * One parent for a suite's scratch roots, made on first use. `keep`, when set,
+ * is the parent, and stays: CI names one (HKN_PLAYBACK_ARTIFACT_DIR) to upload
+ * a failed lane's observations from, and its runner is discarded. Otherwise the
+ * parent is new in the system temp directory, and `remove` deletes it with
+ * every root in it. On its own drive.mjs keeps the root it makes, as a capture
+ * should; run from here, that left one directory per drive in a contributor's
+ * temp directory, and the effect drives' roots were never removed either.
+ * A root the suite makes itself, which no artifact step collects, goes as soon
+ * as its test ends (`release`), kept parent or not.
+ */
+function scratchParent(prefix: string, keep: string | undefined) {
+  let dir: string | undefined;
+  return {
+    dir(): string {
+      if (dir === undefined) {
+        if (keep) mkdirSync(keep, { recursive: true });
+        // Native, as drive.mjs's realpath is, so the roots it prints compare.
+        dir = realpathSync.native(keep || mkdtempSync(join(tmpdir(), prefix)));
+      }
+      return dir;
+    },
+    /** Retried while a harness process still closes a file in it; then it fails the suite rather than leak. */
+    async remove(): Promise<void> {
+      if (dir === undefined || keep) return;
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    },
+    /** Removes `root`, one the suite made in the parent, with the same retries. */
+    async release(root: string): Promise<void> {
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    },
+  };
+}
+
+/**
+ * drive.mjs's environment from this suite, built before the drive starts
+ * (runnerEnvironment in scripts/isolated-launch.mjs): nothing inherited but
+ * the scrubbed base, so no host NODE_OPTIONS preload runs in the drive and no
+ * inherited record folder (HKN_CAPTURE_ROOT, HKN_RAW_DIR, ...) reaches it;
+ * explicitly, the lane's settings (the build, the binary, the network mode),
+ * npm's cache, its root made in `artifactDir` (HKN_PLAYBACK_ARTIFACT_DIR), and
+ * HKN_RIPGREP_DIR made absolute.
+ */
+function v2DriveEnv(
+  env: NodeJS.ProcessEnv,
+  artifactDir: string,
+  platform: NodeJS.Platform = process.platform,
+  cwd: string = process.cwd(),
+): NodeJS.ProcessEnv {
+  // drive.mjs starts in the suite's folder, not here: a relative ripgrep folder
+  // is resolved where this suite runs, as it was read before.
+  // As the drive would read it: any spelling on Windows, the exact name elsewhere.
+  const ripgrep = readSetting(env, "HKN_RIPGREP_DIR", platform) as string | undefined;
+  const set: Record<string, string> = { HKN_PLAYBACK_ARTIFACT_DIR: artifactDir };
+  if (ripgrep) set["HKN_RIPGREP_DIR"] = resolve(cwd, ripgrep);
+  return runnerEnvironment(env, { set, platform }) as NodeJS.ProcessEnv;
+}
+
+/** drive.mjs by absolute path: it starts in the suite's folder, where a relative name would name nothing. */
+const V2_DRIVER = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
 
 async function toolModelDelta(baseUrl: string, messages: unknown[]) {
   const response = await fetch(baseUrl + "/chat/completions", {
@@ -313,11 +369,9 @@ describe("OpenCode ripgrep pre-seed", () => {
         execFileSync(
           join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "tar.exe"),
           ["-a", "-cf", archive, real.name],
-          {
-            cwd: build,
-          },
+          { ...toolOptions(), cwd: build },
         );
-      else execFileSync("tar", ["-czf", archive, real.name], { cwd: build });
+      else execFileSync("tar", ["-czf", archive, real.name], { ...toolOptions(), cwd: build });
       const zipped = await readFile(archive);
       const asset = { ...fake, sha256: createHash("sha256").update(zipped).digest("hex") };
       const dir = relative(process.cwd(), join(scratch, "shared"));
@@ -672,21 +726,137 @@ describe("OpenCode OAuth playback readiness", () => {
   });
 });
 
+describe("OpenCode v2 playback scratch", () => {
+  it("removes the parent it made, with every root in it", async () => {
+    const scratch = scratchParent("hooknostic-v2-scratch-test-", undefined);
+    const root = await mkdtemp(join(scratch.dir(), "hooknostic-v2-"));
+    await mkdir(join(root, "data/opencode"), { recursive: true });
+    await writeFile(join(root, "data/opencode/opencode.db"), "");
+    await scratch.remove();
+    expect(existsSync(scratch.dir())).toBe(false);
+  });
+
+  it("keeps a parent the environment named, for CI's failure upload", async () => {
+    const keep = await mkdtemp(join(tmpdir(), "hooknostic-v2-scratch-keep-"));
+    try {
+      const scratch = scratchParent("hooknostic-v2-scratch-test-", keep);
+      await mkdtemp(join(scratch.dir(), "hooknostic-v2-"));
+      await scratch.remove();
+      expect(readdirSync(keep)).toHaveLength(1);
+    } finally {
+      await rm(keep, { recursive: true, force: true });
+    }
+  });
+
+  it("gives drive.mjs the suite's folder, never an inherited capture root", () => {
+    const records = (env: NodeJS.ProcessEnv) =>
+      Object.entries(env).filter(([name]) => /^hkn_(?:capture_root|playback_artifact_dir)$/i.test(name));
+    const inherited = { PATH: "/usr/bin", HKN_CAPTURE_ROOT: "/elsewhere", hkn_playback_artifact_dir: "/other" };
+    expect(records(v2DriveEnv(inherited, "/suite", "win32"))).toEqual([["HKN_PLAYBACK_ARTIFACT_DIR", "/suite"]]);
+    expect(v2DriveEnv(inherited, "/suite", "win32")["PATH"]).toBe("/usr/bin");
+    expect(records(v2DriveEnv({ hkn_capture_root: "/elsewhere" }, "/suite", "win32"))).toEqual([
+      ["HKN_PLAYBACK_ARTIFACT_DIR", "/suite"],
+    ]);
+  });
+
+  it("builds drive.mjs's environment before it starts: no host preload runs in it, and no inherited raw folder reaches it", async () => {
+    // A host NODE_OPTIONS preload that leaves a marker when it runs, and an
+    // inherited HKN_RAW_DIR; the drive's process (Node, as drive.mjs starts)
+    // reports what it was handed.
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-v2-runner-env-"));
+    try {
+      const marker = join(dir, "preload-ran");
+      const preload = join(dir, "preload.mjs");
+      await writeFile(
+        preload,
+        `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n`,
+      );
+      const raw = join(dir, "host-raw");
+      const report = join(dir, "report.json");
+      const env = v2DriveEnv(
+        { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, HKN_RAW_DIR: raw },
+        join(dir, "suite"),
+      );
+      const result = await runProcess(
+        process.execPath,
+        [
+          "-e",
+          `require("node:fs").writeFileSync(${JSON.stringify(report)}, JSON.stringify(Object.keys(process.env).filter((name) => /^(node_options|hkn_raw_dir)$/i.test(name))))`,
+        ],
+        { cwd: dir, env, timeoutMs: 30000 },
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(existsSync(marker), "the host's preload ran in drive.mjs's process").toBe(false);
+      expect(JSON.parse(await readFile(report, "utf8"))).toEqual([]);
+      expect(existsSync(raw)).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("names a relative ripgrep folder where the suite runs, since drive.mjs starts elsewhere", () => {
+    const here = join(tmpdir(), "hooknostic-v2-suite-cwd");
+    // A spelling only Windows folds: elsewhere it is another variable, which no drive reads.
+    expect(v2DriveEnv({ Hkn_Ripgrep_Dir: "ripgrep" }, "/suite", "linux", here)["HKN_RIPGREP_DIR"]).toBeUndefined();
+    expect(v2DriveEnv({ Hkn_Ripgrep_Dir: "ripgrep" }, "/suite", "win32", here)["HKN_RIPGREP_DIR"]).toBe(
+      join(here, "ripgrep"),
+    );
+    expect(v2DriveEnv({ HKN_RIPGREP_DIR: "ripgrep" }, "/suite", "linux", here)["HKN_RIPGREP_DIR"]).toBe(
+      join(here, "ripgrep"),
+    );
+    // The script itself is named by absolute path, so its working folder is free.
+    expect(isAbsolute(V2_DRIVER)).toBe(true);
+  });
+
+  it("releases a root the suite made, in a parent kept for CI too", async () => {
+    const keep = await mkdtemp(join(tmpdir(), "hooknostic-v2-scratch-keep-"));
+    try {
+      const scratch = scratchParent("hooknostic-v2-scratch-test-", keep);
+      const root = await mkdtemp(join(scratch.dir(), "hooknostic-v2-playback-"));
+      await scratch.release(root);
+      expect(readdirSync(keep)).toEqual([]);
+    } finally {
+      await rm(keep, { recursive: true, force: true });
+    }
+  });
+});
+
 describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
+  const scratch = scratchParent("hooknostic-v2-suite-", process.env["HKN_PLAYBACK_ARTIFACT_DIR"]);
+  afterAll(() => scratch.remove(), 60000);
+  /** drive.mjs makes its root in HKN_PLAYBACK_ARTIFACT_DIR. */
+  // The real OpenCode, granted to the drive by name (withRealHarness): its
+  // launch check allows it while HOOKNOSTIC_PLAYBACK selects this lane.
+  const driveEnv = (): NodeJS.ProcessEnv => v2DriveEnv(withRealHarness("opencode"), scratch.dir());
+  /**
+   * Where drive.mjs starts: a folder in the suite's own, never the checkout.
+   * Every call names the script by absolute path (V2_DRIVER or `driver`).
+   */
+  const driveCwd = (): string => {
+    const dir = join(scratch.dir(), "driver");
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  /** The root drive.mjs printed, which must be in the parent this suite removes. */
+  const driveRoot = (stdout: string): string => {
+    const { root } = JSON.parse(stdout.split("\n").find((line) => line.startsWith('{"root"'))!) as { root: string };
+    const inside = relative(scratch.dir(), root);
+    expect(
+      inside !== "" && !inside.startsWith("..") && !isAbsolute(inside),
+      `${root} is outside ${scratch.dir()}, which the suite removes`,
+    ).toBe(true);
+    return root;
+  };
   /** The shell calls' dialects from the tools drive's trace, once it has run. */
   let toolsShellDialects: unknown[] | undefined;
   it("renders a native companion TUI notification from server RPC and cleans up", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "notifications"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
-        timeoutMs: 25000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "notifications"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 25000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const trace = (await readFile(join(root, "notifications.jsonl"), "utf8"))
       .trim()
       .split("\n")
@@ -700,17 +870,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it.each(["project-oauth", "package-oauth"])(
     "%s discovers OAuth, validates PKCE and refreshes before MCP execution",
     async (mode) => {
-      const result = await runProcess(
-        process.execPath,
-        ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode],
-        {
-          cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-          env: withRealHarness("opencode"),
-          timeoutMs: 60000,
-        },
-      );
+      const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, mode], {
+        cwd: driveCwd(),
+        env: driveEnv(),
+        timeoutMs: 60000,
+      });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const capture = JSON.parse(await readFile(join(root, "oauth.json"), "utf8"));
       const remote = JSON.parse(await readFile(join(root, "remote.json"), "utf8"));
       expect(capture.errors).toEqual([]);
@@ -743,17 +909,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     70000,
   );
   it("returns a subagent result to its parent with distinct session context", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "subagent"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "subagent"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
     expect(playback.errors).toEqual([]);
     const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
@@ -832,17 +994,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     instance?: string;
   };
   async function driveSubagent(mode: string) {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, mode], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
     expect(playback.errors).toEqual([]);
     const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
@@ -937,17 +1095,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(trace.filter((entry) => entry.event === "agent.start").map(({ agentId }) => agentId)).toEqual([child]);
   }, 70000);
   it("reports each parent execution a late background child starts as its own turn stop", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "subagent-late"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "subagent-late"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
     expect(playback.errors).toEqual([]);
     const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
@@ -1022,15 +1176,15 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   }, 70000);
   // Children this plugin instance never saw created (#232), over `serve`.
   const runReload = (mode: string) =>
-    runProcess(process.execPath, ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", mode], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+    runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, mode], {
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 90000,
     });
   async function driveReload(mode: string, ran?: Awaited<ReturnType<typeof runReload>>) {
     const result = ran ?? (await runReload(mode));
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const audit = JSON.parse(await readFile(join(root, "reload.json"), "utf8"));
     expect(audit.errors).toEqual([]);
     const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
@@ -1319,17 +1473,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     expect(new Set(stops).size).toBe(stops.length);
   }, 200000);
   it("observes typed tool failures and replaces rich output in recorded requests", async () => {
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", ".capture/opencode-v2/drive.mjs", "results"],
-      {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
-        timeoutMs: 60000,
-      },
-    );
+    const result = await runProcess(process.execPath, ["--experimental-strip-types", V2_DRIVER, "results"], {
+      cwd: driveCwd(),
+      env: driveEnv(),
+      timeoutMs: 60000,
+    });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
     expect(playback.errors).toEqual([]);
     const trace = (await readFile(join(root, "results.jsonl"), "utf8"))
@@ -1392,12 +1542,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     for (const mode of ["mcp-allow", "mcp-block"]) {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const playback = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
       expect(playback.errors).toEqual([]);
       const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
@@ -1452,12 +1602,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     await ensureRipgrep();
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "tools"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     // The seed ran and its check ran: a drive that skipped either could pass
     // on a machine where the harness's own download succeeds.
     expect(JSON.parse(await readFile(join(root, "ripgrep.json"), "utf8"))).toMatchObject({
@@ -1533,12 +1683,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("loads a scoped npm coordinate from a read-only registry", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "package-registry"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const requests = JSON.parse(await readFile(join(root, "registry.json"), "utf8"));
     expect(requests).toContainEqual({ method: "GET", path: "/@hooknostic-probe/v2" });
     expect(requests).toContainEqual({ method: "GET", path: "/fixture.tgz" });
@@ -1565,12 +1715,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const capture = JSON.parse(await readFile(join(root, "lifecycle.json"), "utf8"));
       expect(capture.errors).toEqual([]);
       const path =
@@ -1631,12 +1781,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const capture = JSON.parse(await readFile(join(root, "sessions.json"), "utf8"));
       expect(capture.errors).toEqual([]);
       expect(capture.outcomes.map((row: { executions: number }) => row.executions)).toEqual(
@@ -1681,12 +1831,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 100000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const capture = JSON.parse(await readFile(join(root, "decline.json"), "utf8"));
       expect(capture.errors).toEqual([]);
       type Outcome = {
@@ -1761,12 +1911,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("reports a backgrounded shell command's launch notice, not its output", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "shell-background"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
     const captured = await readEventRecords(join(root, "captured/events.jsonl"));
     const after = (id: string) =>
@@ -1860,12 +2010,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("keeps a Code Mode prompt on the program's call id, whatever ids its inner calls carry", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "codemode-ask"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 90000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const capture = JSON.parse(await readFile(join(root, "codemode.json"), "utf8"));
     expect(capture.errors).toEqual([]);
     expect(capture.terminals.map((terminal: { type: string }) => terminal.type)).toEqual([
@@ -1913,12 +2063,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("serves a nested checkout from its own copy and each location only its own sessions", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "nested"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 120000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const capture = JSON.parse(await readFile(join(root, "nested.json"), "utf8"));
     // OpenCode loads both copies for the nested location; each must stay active under its own id.
     expect(capture.nested.plugins.map((p: { status: string }) => p.status)).toEqual(["active", "active"]);
@@ -1935,12 +2085,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("prevents and notifies only after a succeeded top-level execution", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "stop"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 120000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     const capture = JSON.parse(await readFile(join(root, "stops.json"), "utf8"));
     expect(capture.errors).toEqual([]);
     // Prevention starts exactly one more execution, carrying the reason as a
@@ -2003,12 +2153,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const requests = JSON.parse(await readFile(join(root, "remote.json"), "utf8"));
       const calls = requests.filter((row: { body: { method: string } }) => row.body.method === "tools/call");
       expect(calls).toHaveLength(1);
@@ -2046,12 +2196,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const requests = JSON.parse(await readFile(join(root, "remote.json"), "utf8"));
       // The build's captured POSTs, each refused, and never the fallback GET
       // that would open the event stream (legacySsePosts).
@@ -2073,12 +2223,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   it("loads a hooks-only package installed from a local tarball", async () => {
     const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
     const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, "package-hooks"], {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-      env: withRealHarness("opencode"),
+      cwd: driveCwd(),
+      env: driveEnv(),
       timeoutMs: 60000,
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     expect(await readFile(join(root, "project/hooknostic-tool.txt"), "utf8")).toBe("hooknostic-rewritten");
   }, 70000);
   // README, "bash and cwd repair". A model that names `bash`, or passes `cwd`,
@@ -2090,12 +2240,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       expect(JSON.parse(await readFile(join(root, "result.json"), "utf8")).errors).toEqual([]);
       const captured = await readEventRecords(join(root, "captured/events.jsonl"));
       const trace = (await readFile(join(root, "trace.jsonl"), "utf8"))
@@ -2149,12 +2299,12 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
     async (mode) => {
       const driver = fileURLToPath(new URL("../../../.capture/opencode-v2/drive.mjs", import.meta.url));
       const result = await runProcess(process.execPath, ["--experimental-strip-types", driver, mode], {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       });
       expect(result.code, result.stdout + result.stderr).toBe(0);
-      const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+      const root = driveRoot(result.stdout);
       const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
         .trim()
         .split("\n")
@@ -2194,13 +2344,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       process.execPath,
       ["--experimental-strip-types", driver, "project-components-host-disabled"],
       {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       },
     );
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     await expect(access(join(root, "project/portable/startup.json"))).rejects.toMatchObject({ code: "ENOENT" });
     await access(join(root, "project/portable/startup-other.json"));
     const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
@@ -2223,13 +2373,13 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       process.execPath,
       ["--experimental-strip-types", driver, "project-components-host-enabled"],
       {
-        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
-        env: withRealHarness("opencode"),
+        cwd: driveCwd(),
+        env: driveEnv(),
         timeoutMs: 60000,
       },
     );
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { root } = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith('{"root"'))!);
+    const root = driveRoot(result.stdout);
     await access(join(root, "project/portable/startup.json"));
     await access(join(root, "project/portable/startup-other.json"));
     const captured = (await readFile(join(root, "captured/events.jsonl"), "utf8"))
@@ -2257,7 +2407,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   ] as const)(
     "%s reaches its observable effect",
     async (effect) => {
-      const root = await mkdtemp(join(await realpath(tmpdir()), "hooknostic-v2-playback-"));
+      const root = await mkdtemp(join(scratch.dir(), "hooknostic-v2-playback-"));
       try {
         const project = join(root, "project");
         await mkdir(project);
@@ -2286,15 +2436,25 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
               },
             }),
           );
-          // The strip, then the drive's own settings and the network-quiet ones (.capture/network-egress).
-          const env = openCodeV2PlaybackEnv({
+          // A launch as drive.mjs's (playbackLaunch): HOME and the XDG folders
+          // in the root, the rest in the project's case folder, and the host's
+          // credentials and settings removed before the drive's go in.
+          const launch = playbackLaunch(project, "opencode", {
+            set: {
+              HOME: root,
+              USERPROFILE: root,
+              XDG_CONFIG_HOME: join(root, "config"),
+              XDG_DATA_HOME: join(root, "data"),
+              XDG_CACHE_HOME: join(root, "cache"),
+              XDG_STATE_HOME: join(root, "state"),
+            },
+            roots: [root],
+          });
+          // What the launch cannot redirect (docs/testing.md), in this run's own output.
+          const limit = profileReadLimit("opencode-v2", project);
+          if (limit !== undefined) report(`[playback] ${limit}`);
+          const settings = {
             PWD: project,
-            HOME: root,
-            USERPROFILE: root,
-            XDG_CONFIG_HOME: join(root, "config"),
-            XDG_DATA_HOME: join(root, "data"),
-            XDG_CACHE_HOME: join(root, "cache"),
-            XDG_STATE_HOME: join(root, "state"),
             HKN_PLAYBACK_KEY: "loopback",
             HOOKNOSTIC_PLAYBACK_TRACE: artifact.tracePath,
             HOOKNOSTIC_PLAYBACK_EFFECTS:
@@ -2309,11 +2469,14 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
                       : unwritable
                         ? "unwritable-rewrite"
                         : "",
-          });
+          };
+          // As in drive.mjs: the drive's own settings go in after the strip (.capture/network-egress).
+          const extra = { ...settings, ...playbackQuiet.opencodeV2Env };
           const binary = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
-          const detected = await runProcess(binary, ["--version"], { cwd: root, env });
+          const detected = await runLaunched(launch, binary, ["--version"], { extra });
           expect(detected.stdout.trim()).toBe(`opencode v${version}`);
-          const result = await runProcess(
+          const result = await runLaunched(
+            launch,
             binary,
             [
               "run",
@@ -2328,7 +2491,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
               ...(reported ? ["--print-logs"] : []),
               effect === "block-prompt" ? "hooknostic-block-this-prompt" : "Use the shell once, then stop.",
             ],
-            { cwd: project, env, timeoutMs: 45000 },
+            { extra, timeoutMs: 45000 },
           );
           if (effect === "block-prompt") {
             expect(result.code).not.toBe(0);
@@ -2389,7 +2552,7 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
       } finally {
         // The run's own scratch: no artifact step collects it and no message
         // names it, so it goes. Retried while the exited harness lets go of it.
-        await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        await scratch.release(root);
       }
     },
     60000,

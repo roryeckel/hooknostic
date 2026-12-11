@@ -136,12 +136,12 @@ Per harness (matrix from detect's `--matrix` output):
    required by the isolation check that runs first ("Network isolation in
    CI" in `docs/testing.md`). It is CI's own playback job, in the same
    loopback-only namespace, except for the version override.
-   OpenCode additionally receives a scratch-only `XDG_CONFIG_HOME`; before
-   each drive, the exact-version `@opencode-ai/plugin` dependency is installed
-   `--offline`, from the prepared cache, into both its project `.opencode/`
-   directory and redirected config directory. This avoids OpenCode's
-   non-interactive dependency wait without changing the user's global
-   harness installation or config.
+   OpenCode additionally receives scratch-only XDG config, data, state and
+   cache homes; before each drive, the exact-version `@opencode-ai/plugin`
+   dependency is installed `--offline`, from the prepared cache, into both its
+   project `.opencode/` directory and redirected config directory. This avoids
+   OpenCode's non-interactive dependency wait without changing the user's
+   global harness installation, config or session store.
 6. Model credentials blanked; checkout runs `persist-credentials: false` so
    the installed package can never read a token.
 
@@ -329,28 +329,16 @@ job's steps:
    --scratch ...`; its exit code is captured, never propagated: 0 clean,
    **4 drift**, **5 inconclusive**, and 6 (drive failure) are all reportable
    outcomes, and so are phase 1's `install-failure` and `prepare-failure`.
-   So is `records-missing`: the drive exited 0, but there is nothing to
-   compare. For OpenCode v2 the driver names the run it reported in
-   `<scratch>/opencode-v2-run.txt`, the step copies exactly that run's
-   `captured/` out as the container's user, into a staging folder the step
-   names and the container creates new, and a missing or empty
-   `events.jsonl` there sets `failed_phase=records`. A v2 job is selected
-   before the legacy `project/captured` folders, so it never copies one. An
-   install or drive failure keeps its own code and phase, whatever the copy
-   finds. On the other lanes a copy that fails fails the step, after its
-   outputs are written.
    Every consumer compares
    the verdict only with `clean`. Under `always()` the job uploads `drift-verdict-<harness>.json`,
    the complete driver report, and the raw captures.
 
-   Every session runs in `<scratch>/project`, and the homes a drive makes
-   are in other folders of `<scratch>`, never outside it. Records go to
-   `<scratch>/project/captured`, except OpenCode v1's, which go to
-   `<scratch>/project/.opencode/plugins/captured`, and OpenCode v2's, which
-   go to `<scratch>/captured`.
+   Sessions run in the `--scratch` folder, except OpenCode v2's, which runs in
+   `<scratch>/project`. Every lane's records go to `<scratch>/captured`,
+   except OpenCode v1's, which go to `<scratch>/.opencode/plugins/captured`.
    For the tees that record beside themselves, the driver clears any inherited
-   `HKN_CAPTURE_DIR`; the Pi drive sets it to `<scratch>/project/captured`
-   and the OpenCode v2 drive to `<scratch>/captured`. The driver resolves a relative `--scratch` against its
+   `HKN_CAPTURE_DIR`; the Pi and OpenCode v2 drives set it to
+   `<scratch>/captured`. The driver resolves a relative `--scratch` against its
    own working folder (`.capture/README.md`).
 4. The driver reuses `startModelPlayback` from
    `packages/cli/test/harness-playback.ts` outside vitest via module-loader

@@ -388,3 +388,12 @@ OpenCode v2 has all 29 tests passing. Each lane exited zero. The Claude and Code
 reference versions are recorded in adapter validation records; the corresponding
 native lanes use the reference binaries. Failed and diagnostic runs remain
 separate from promoted policy evidence.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. `drive.mjs` and `permission-preservation.mjs` now start OpenCode without the
+host's `OPENCODE*` variables, run their version probes in homes of their
+own, and take an output folder (`--out=<dir>`, `--out <dir>`), with which
+`permission-preservation.mjs` writes its evidence file there rather than
+into `evidence/`. The cases are unchanged.
