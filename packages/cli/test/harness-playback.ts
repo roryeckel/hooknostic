@@ -1516,6 +1516,8 @@ export function runProcess(
     input?: string;
     timeoutMs?: number;
     onOutput?: (stream: "stdout" | "stderr", chunk: string) => void;
+    /** The started process's pid, as soon as it has one: a caller that follows its process tree. */
+    onSpawn?: (pid: number) => void;
   },
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -1525,6 +1527,7 @@ export function runProcess(
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
     let stdout = "";
     let stderr = "";
     let settled = false;

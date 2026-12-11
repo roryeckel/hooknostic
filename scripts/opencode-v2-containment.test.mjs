@@ -5,7 +5,8 @@
 // While a run goes, a file it writes that is a link out of the root, or a hard
 // link to a file outside it, is refused; and a file another puts at the name
 // of one the run created is never overwritten.
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -18,6 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -148,31 +150,157 @@ function callerAtCreation(name) {
 }
 
 /**
- * Every process whose command line names `folder`, but this one: a child the
- * drive started there (npm installing the case's tarball, the stand-in) that
- * is still running once the drive has exited.
+ * Every process on the machine: its pid, its parent's pid, when it started (a
+ * number, to tell a process from a later one given the same pid) and its
+ * command line. Throws when the listing fails or lists nothing.
  */
-function processesUnder(folder) {
-  const listed =
+async function listProcesses() {
+  const [command, args] =
     process.platform === "win32"
-      ? spawnSync(
+      ? [
           "powershell.exe",
           [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }',
+            'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 })`t$($_.CommandLine)" }',
           ],
-          { encoding: "utf8", windowsHide: true, timeout: 60_000 },
-        )
-      : spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", timeout: 60_000 });
-  const fold = (text) => (process.platform === "win32" ? text.toLowerCase() : text);
-  return String(listed.stdout)
+        ]
+      : ["ps", ["-eo", "pid=,ppid=,lstart=,args="]];
+  const { stdout } = await promisify(execFile)(command, args, {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const listed = String(stdout)
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && fold(line).includes(fold(folder)))
-    .map((line) => ({ pid: Number(line.split(/\s+/)[0]), command: line.slice(line.indexOf(" ") + 1) }))
-    .filter(({ pid }) => pid !== process.pid);
+    .filter((line) => line.trim() !== "")
+    .map((line) => {
+      if (process.platform === "win32") {
+        const [pid, ppid, started, ...command] = line.split("\t");
+        return { pid: Number(pid), ppid: Number(ppid), started: Number(started), command: command.join("\t") };
+      }
+      // pid, ppid, then lstart's five words, then the arguments.
+      const words = line.trim().split(/\s+/);
+      return {
+        pid: Number(words[0]),
+        ppid: Number(words[1]),
+        started: Date.parse(words.slice(2, 7).join(" ")),
+        command: words.slice(7).join(" "),
+      };
+    });
+  if (!listed.some(({ pid }) => pid === process.pid)) {
+    throw new Error(
+      `listing the processes failed: this process (${process.pid}) is not among the ${listed.length} listed`,
+    );
+  }
+  return listed;
+}
+
+/** Ends every process whose command line holds `marker`, as a test's own cleanup. */
+async function endMarked(marker) {
+  for (const { pid, command } of await listProcesses()) {
+    if (pid !== process.pid && command.includes(marker)) {
+      try {
+        process.kill(pid);
+      } catch {
+        // Already gone.
+      }
+    }
+  }
+}
+
+/**
+ * A preload for the drive's process that leaves a process behind whose
+ * command line does not name the case: a child that starts a detached
+ * grandchild (holding `marker`) and exits after a few seconds, so the
+ * grandchild's parent is gone and a tree kill from the drive cannot reach it.
+ * With `hang`, the drive itself never gets past the preload.
+ */
+function leaker(name, marker, { hang = false } = {}) {
+  const grandchild = `setInterval(() => {}, 1000); // ${marker}`;
+  const child = [
+    'const { spawn } = require("node:child_process");',
+    `spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { detached: true, stdio: "ignore", windowsHide: true }).unref();`,
+    "setTimeout(() => {}, 6000);",
+  ].join(" ");
+  const file = join(root, `leaker-${name}.mjs`);
+  writeFileSync(
+    file,
+    [
+      'import { spawn } from "node:child_process";',
+      `spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", windowsHide: true }).unref();`,
+      ...(hang ? ["setInterval(() => {}, 1000);", "await new Promise(() => {});"] : []),
+      "",
+    ].join("\n"),
+  );
+  return file;
+}
+
+/**
+ * Follows a process tree while it runs: from `root(pid)` on, each listing
+ * adds every process whose parent is already in the tree and that started no
+ * earlier than that parent (so a pid reused by an unrelated process is not
+ * taken in). A child whose parent has already exited is still found, if a
+ * listing saw it while the parent lived, so a descendant is found whatever
+ * its command line says. `finish()` lists once more and returns that
+ * listing; it throws if any listing failed.
+ */
+function watchTree(lister) {
+  const tree = new Map();
+  let rootPid;
+  let failure;
+  let stopped = false;
+  const absorb = (listed) => {
+    if (rootPid !== undefined && !tree.has(rootPid)) {
+      const self = listed.find(({ pid }) => pid === rootPid);
+      if (self !== undefined) tree.set(rootPid, self.started);
+    }
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const { pid, ppid, started } of listed) {
+        const parent = tree.get(ppid);
+        if (!tree.has(pid) && parent !== undefined && started >= parent) {
+          tree.set(pid, started);
+          grew = true;
+        }
+      }
+    }
+  };
+  const loop = (async () => {
+    while (!stopped) {
+      try {
+        absorb(await lister());
+      } catch (error) {
+        failure ??= error;
+        return;
+      }
+    }
+  })();
+  return {
+    root(pid) {
+      rootPid = pid;
+    },
+    /** Whether `entry` is a process this tree took in (the same pid and start). */
+    holds: ({ pid, started }) => tree.get(pid) === started,
+    async finish() {
+      stopped = true;
+      await loop;
+      if (failure === undefined) {
+        try {
+          const listed = await lister();
+          absorb(listed);
+          return listed;
+        } catch (error) {
+          failure = error;
+        }
+      }
+      throw new Error(
+        `listing the processes failed, so what the drive left running is unknown: ${failure?.message ?? failure}`,
+      );
+    },
+  };
 }
 
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
@@ -180,25 +308,47 @@ async function runDrive(
   name,
   caseRoot,
   effect = "observe",
-  { preload, artifacts = join(root, "artifacts"), binary = opencode, extra = {} } = {},
+  {
+    preload,
+    artifacts = join(root, "artifacts"),
+    binary = opencode,
+    extra = {},
+    timeoutMs = 180_000,
+    lister = listProcesses,
+  } = {},
 ) {
   const record = join(caseRoot, "launch.record");
   const imports = preload ? ["--import", pathToFileURL(preload).href] : [];
-  const result = await runProcess(process.execPath, ["--experimental-strip-types", ...imports, drive, effect], {
-    cwd: REPO,
-    timeoutMs: 180_000,
-    env: {
-      // No NODE_OPTIONS, in any spelling: nothing reaches the stand-in through it.
-      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
-      HKN_CAPTURE_ROOT: caseRoot,
-      HKN_PLAYBACK_ARTIFACT_DIR: artifacts,
-      HKN_OPENCODE_BINARY: binary,
-      ...extra,
-    },
-  });
-  // Nothing the drive started may outlive it: a child still running there is
-  // ended here, so it never outlives the case, and fails the case.
-  const survivors = processesUnder(caseRoot);
+  const tree = watchTree(lister);
+  let result;
+  let failed;
+  try {
+    result = await runProcess(process.execPath, ["--experimental-strip-types", ...imports, drive, effect], {
+      cwd: REPO,
+      timeoutMs,
+      onSpawn: (pid) => tree.root(pid),
+      env: {
+        // No NODE_OPTIONS, in any spelling: nothing reaches the stand-in through it.
+        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
+        HKN_CAPTURE_ROOT: caseRoot,
+        HKN_PLAYBACK_ARTIFACT_DIR: artifacts,
+        HKN_OPENCODE_BINARY: binary,
+        ...extra,
+      },
+    });
+  } catch (error) {
+    // A timeout (or a start that failed): what the drive left is still checked below.
+    failed = { error };
+  }
+  // Nothing the drive started may outlive it, whether it exited or timed out:
+  // each process in its tree (whatever its command line says), and each whose
+  // command line names the case, still running now is ended here, so it never
+  // outlives the case, and fails the case. A listing that fails fails the case.
+  const listed = await tree.finish();
+  const fold = (text) => (process.platform === "win32" ? text.toLowerCase() : text);
+  const survivors = listed.filter(
+    (entry) => entry.pid !== process.pid && (tree.holds(entry) || fold(entry.command).includes(fold(caseRoot))),
+  );
   for (const { pid } of survivors) {
     try {
       process.kill(pid);
@@ -210,6 +360,7 @@ async function runDrive(
     survivors.map(({ command }) => command.slice(0, 300)),
     "a process the drive started outlived it",
   ).toEqual([]);
+  if (failed !== undefined) throw failed.error;
   // The fresh run folder the drive made under the caller's root and printed.
   const printed = result.stdout.split("\n").find((line) => line.startsWith('{"root"'));
   const runRoot = printed === undefined ? undefined : JSON.parse(printed).root;
@@ -241,6 +392,46 @@ describe("OpenCode v2's drive and its case root", () => {
     expect(result.started, result.output).toBe(true);
     expect(readFileSync(result.record, "utf8")).toBe("started; NODE_OPTIONS: []\n");
   }, 200_000);
+
+  // runDrive itself: nothing the drive started may outlive it, found by the
+  // drive's process tree, whatever its arguments say, and whether the drive
+  // exits or times out; and a case fails when that cannot be checked.
+  it("fails a case whose drive leaves a process behind that does not name the case", async () => {
+    const marker = `hkn-leak-${randomUUID()}`;
+    try {
+      await expect(
+        runDrive("leak", join(root, "case-leak"), "observe", { preload: leaker("leak", marker) }),
+      ).rejects.toThrow(/a process the drive started outlived it/);
+      expect((await listProcesses()).filter(({ command }) => command.includes(marker))).toEqual([]);
+    } finally {
+      await endMarked(marker);
+    }
+  }, 400_000);
+
+  it("checks for what the drive left when it times out, too", async () => {
+    const marker = `hkn-leak-${randomUUID()}`;
+    try {
+      await expect(
+        runDrive("leak-timeout", join(root, "case-leak-timeout"), "observe", {
+          preload: leaker("leak-timeout", marker, { hang: true }),
+          timeoutMs: 20_000,
+        }),
+      ).rejects.toThrow(/a process the drive started outlived it/);
+      expect((await listProcesses()).filter(({ command }) => command.includes(marker))).toEqual([]);
+    } finally {
+      await endMarked(marker);
+    }
+  }, 400_000);
+
+  it("fails a case when the processes cannot be listed", async () => {
+    await expect(
+      runDrive("unlisted", join(root, "case-unlisted"), "observe", {
+        lister: async () => {
+          throw new Error("no listing here");
+        },
+      }),
+    ).rejects.toThrow(/listing the processes failed/);
+  }, 400_000);
 
   // Every folder the run creates, claimed as it is created: one that appears
   // after the absent-outputs check is refused, not used, and nothing is
