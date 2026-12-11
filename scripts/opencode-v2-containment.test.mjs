@@ -253,9 +253,12 @@ async function endMarked(marker) {
 /**
  * A preload for the drive's process that leaves a process behind whose
  * command line does not name the case: a child that starts a detached
- * grandchild (holding `marker`) and exits after 15 s (time for the first listings\n * after the drive is bound, under load), so the
- * grandchild's parent is gone and a tree kill from the drive cannot reach it.
- * With `hang`, the drive itself never gets past the preload.
+ * grandchild (holding `marker`) and exits after 15 s, so the grandchild's
+ * parent is gone and a tree kill from the drive cannot reach it. The drive
+ * itself stays at least 10 s, so the listings after it is bound see it with
+ * its child even under load: a descendant whose parent exited before any
+ * listing saw them together is not linked (watchTree). With `hang`, the
+ * drive never gets past the preload.
  */
 function leaker(name, marker, { hang = false } = {}) {
   const grandchild = `setInterval(() => {}, 1000); // ${marker}`;
@@ -270,7 +273,7 @@ function leaker(name, marker, { hang = false } = {}) {
     [
       'import { spawn } from "node:child_process";',
       `spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", windowsHide: true }).unref();`,
-      ...(hang ? ["setInterval(() => {}, 1000);", "await new Promise(() => {});"] : []),
+      ...(hang ? ["setInterval(() => {}, 1000);", "await new Promise(() => {});"] : ["setTimeout(() => {}, 10_000);"]),
       "",
     ].join("\n"),
   );
@@ -291,7 +294,9 @@ function leaker(name, marker, { hang = false } = {}) {
  * and an unrelated process reused admits nothing. A descendant is found
  * whatever its command line says, if a listing saw it while its parent lived.
  * Listing starts only after the drive is bound, so no listing taken before it
- * started can drop it.
+ * started can drop it. A limit: a process is linked only through a parent seen
+ * running as itself in the same listing, so a descendant whose parent had
+ * already exited by the first listing that shows it is not taken in.
  * `finish()` lists once more and returns that listing; it throws if any
  * listing failed.
  */
