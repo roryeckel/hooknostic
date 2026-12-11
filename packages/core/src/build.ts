@@ -68,6 +68,7 @@ import {
   normalizeMaterializationDestination,
   validateMaterializationDeclarations,
 } from "./materialize.js";
+import { directMcpSourceLocation, launcherEnvironmentDiagnostics } from "./mcp-launcher.js";
 import { isStrictDescendant, validateOutputLayout } from "./output-layout.js";
 import { dispatcherRuntimePolicy, effectiveCompatibility, effectiveRuntime } from "./policy.js";
 import type { ProjectIntegration } from "./project-files.js";
@@ -1480,7 +1481,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           }
           if (adapter.shimExecution === "command" && bundleHasMainModuleGuard(bundle.code)) mainGuardTargets.push(id);
           phase = "generation";
-          hookArtifacts.push(...(await adapter.compile(ir, spec, bundle, { runtime: runtimePolicy })));
+          const compileWarnings: Diagnostic[] = [];
+          hookArtifacts.push(
+            ...(await adapter.compile(ir, spec, bundle, {
+              runtime: runtimePolicy,
+              // Always a warning, whatever the configuration (HN111).
+              warn: (warning) => compileWarnings.push({ ...warning, severity: "warn", target: id }),
+            })),
+          );
+          // Only for a compile that emitted something: one that threw is HN301.
+          diagnostics.push(...compileWarnings);
         }
 
         let artifacts = hookArtifacts;
@@ -1527,6 +1537,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               support: projectionResolutions.get(id)?.matrix ?? {},
               ...(config.components!.accept === undefined ? {} : { accept: config.components!.accept }),
             }),
+            // A warning: the key arrives everywhere but Windows, and the
+            // consumer's platform is unknown here.
+            ...launcherEnvironmentDiagnostics(id, plan.launcherServers ?? []),
           ];
           diagnostics.push(...projectedDiagnostics);
           if (hasFatal(projectedDiagnostics)) {
@@ -1858,6 +1871,15 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 support: support.matrix,
                 ...(config.components?.accept === undefined ? {} : { accept: config.components.accept }),
               }),
+              // A direct source is the file components.mcp names, as the
+              // config writes it; a package's is its mcp.json.
+              ...launcherEnvironmentDiagnostics(
+                id,
+                projected.launcherServers ?? [],
+                selectedSource.origin === "direct" && config.components?.mcp !== undefined
+                  ? directMcpSourceLocation(configDir, config.components.mcp)
+                  : "mcp.json",
+              ),
             );
             target.project = {
               components: counts,

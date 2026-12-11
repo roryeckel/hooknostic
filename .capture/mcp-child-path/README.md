@@ -31,9 +31,27 @@ and `PATHEXT` — and then answers `initialize` so the harness completes its
 handshake rather than reporting a failed connection. The record is written
 first, so a failed handshake still leaves the measurement.
 
-It deliberately depends on nothing being given to it: the output path defaults
-to the system temp directory rather than a declared `env` value, because what
-the harness puts in the environment is the thing under test.
+It deliberately takes nothing from its environment: what the harness puts there
+is the thing under test. Its output path is in `record-destination.json`,
+which `probe.mjs` writes beside each copy of the recorder in the case's own copy
+of the plugin (`recording.mjs`), naming `<case>/records/path-recorder.jsonl`;
+the probe reads that file back. Not the temporary folder: each harness call's
+launch has its own, so a path the recorder computed from it was not the one the
+probe read. Run with stand-in harnesses (`scripts/mcp-probe-runs.test.mjs`),
+the earlier probe stopped at its first case with "MCP child wrote no record";
+the later cases never ran, so nothing was observed about them. The probe has
+not been run against the real harnesses under these launches, and the
+committed observations predate them. Each `--codex` binary's case folders are keyed on
+its place in the run, not on the version it reports, and a destination that
+already holds a record is refused, so a binary that never starts the recorder
+is not credited with another's record. Run alone, the recorder writes where
+`PATH_RECORDER_OUT` says, and with neither it writes nothing.
+
+Harness calls start through cross-spawn, which quotes a Windows `.cmd`
+harness's arguments: the case's plugin copy lives under the temporary folder,
+and with Node's shell option a space in that path (a profile named with a
+space) split the `--plugin-dir` argument. Shown with stand-ins under a
+temporary folder with a space in its path.
 
 Four spawns, all from the same Git Bash parent so the comparison is like for
 like:
@@ -46,6 +64,12 @@ like:
   spawn, and there is no health-check subcommand, so a session is the only way.
 - **OpenCode** — a project `opencode.json` naming the built directory, then
   `opencode mcp list`, which connects. No model call.
+
+The recorder, `probe/record.mjs`, has changed its replies since these
+observations were recorded: a method it does not serve now gets JSON-RPC error
+-32601 where it got an empty success. The observations below predate that
+change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
 
 ## Observations
 
@@ -160,3 +184,26 @@ was deleted.
 The 2026-09-21 driver uses only disposable configuration roots and removes its
 scratch projects, isolated homes, marketplaces, plugin installs and recorder
 output in `finally`. The generated `probe/dist/` trees are ignored build output.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. Every harness call, version
+probes and `git init` included, now runs in a launch of its own
+(`scripts/isolated-launch.mjs`, the builder the playback lanes and the drift
+driver use), over the same allowlisted environment: a home, application data,
+temp, git global config and XDG folders in the case's folder under the
+scratch root, a working folder there rather than the checkout, Claude's
+`CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME` and `CODEX_SQLITE_HOME` there too,
+and OpenCode's config and cache homes in its project as before. The launch
+removes credentials, every harness's and host's settings, `GIT_*`, `NODE_*`,
+`XDG_*` and proxies, and sets `NODE_V8_COVERAGE` empty and
+`GIT_CONFIG_NOSYSTEM`. `--out <dir>` sends `environment-observations.json`
+elsewhere. The MCP child's environment is what this capture records, so a
+re-capture will report a different `envKeyCount`: the launch adds `TEMP`,
+`TMP`, the XDG folders and its git settings to the allowlisted names.
+
+`opencode mcp list` with the projected plugin hangs on OpenCode 1.18.18 on
+Windows in this probe as in the placeholder probe: measurements in
+`../agent-plugin-mcp-placeholders/README.md`, "`opencode mcp list` hangs with
+the projected plugin". Recorded, not fixed.

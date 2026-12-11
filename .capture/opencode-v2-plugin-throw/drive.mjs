@@ -13,7 +13,8 @@
 // the binary (default `opencode` on PATH); HKN_REPO the hooknostic checkout
 // (default: two levels up, as when committed under .capture/<name>/).
 // HKN_RAW_DIR, if set, receives each case's raw stdout, stderr, trace and
-// model requests. Prints one JSON line per case.
+// model requests, each case in a fresh folder of its own under
+// <HKN_RAW_DIR>/<version>. Prints one JSON line per case.
 import { spawn } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { register } from "node:module";
@@ -21,9 +22,19 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// From the checkout this runner lives in, not HKN_REPO's, which may predate it.
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+
 const repo = process.env.HKN_REPO ? pathToFileURL(process.env.HKN_REPO.replace(/[\\/]?$/, "/")) : new URL("../../", import.meta.url);
 register(new URL("scripts/ts-resolve-hook.mjs", repo).href);
 const { runProcess, startModelPlayback } = await import(new URL("packages/cli/test/harness-playback.ts", repo).href);
+// The launch builders are this checkout's own, like the name helpers: an older
+// HKN_REPO checkout may have none, and its playback utilities are all it lends.
+const own = new URL("../../", import.meta.url);
+if (own.href !== repo.href) register(new URL("scripts/ts-resolve-hook.mjs", own).href);
+const { assertPlaybackLaunch, launchEnvironment, playbackLaunch } = await import(
+  new URL("packages/cli/test/harness-playback.ts", own).href
+);
 
 const MESSAGE = "hkn-probe-internal-error";
 const SUMMARY =
@@ -167,21 +178,27 @@ for (const name of cases) {
   await mkdir(join(project, ".opencode/plugins"), { recursive: true });
   await copyFile(new URL("throw-plugin.js", import.meta.url), join(project, ".opencode/plugins/throw.js"));
   const trace = join(root, "trace.jsonl");
-  const env = {
-    ...process.env,
-    PWD: project,
-    HOME: root,
-    USERPROFILE: root,
-    XDG_CONFIG_HOME: join(root, "config"),
-    XDG_DATA_HOME: join(root, "data"),
-    XDG_CACHE_HOME: join(root, "cache"),
-    XDG_STATE_HOME: join(root, "state"),
-    HKN_PLAYBACK_KEY: "loopback",
-    HKN_THROW: domain,
-    HKN_THROW_TRACE: trace,
-  };
-  for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE|^HOOKNOSTIC/.test(key)) delete env[key];
-  const version = (await runProcess(binary, ["--version"], { cwd: root, env })).stdout.trim().replace(/^opencode v/, "");
+  // A checked launch (scripts/isolated-launch.mjs): the homes in the root as
+  // before, none of the host's credentials, OpenCode or other harness settings,
+  // GIT_*, NODE_*, proxies or record folders (HKN_RAW_DIR among them), and, as
+  // this runner always removed them, none of the inherited HOOKNOSTIC_* names.
+  const launch = playbackLaunch(project, "opencode", {
+    set: {
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CONFIG_HOME: join(root, "config"),
+      XDG_DATA_HOME: join(root, "data"),
+      XDG_CACHE_HOME: join(root, "cache"),
+      XDG_STATE_HOME: join(root, "state"),
+    },
+    roots: [root],
+    drop: [/^HOOKNOSTIC/i],
+  });
+  const built = launchEnvironment(launch, { PWD: project, HKN_PLAYBACK_KEY: "loopback", HKN_THROW: domain, HKN_THROW_TRACE: trace });
+  assertPlaybackLaunch(launch, project, built.env, built.expected);
+  const env = built.env;
+  const version = (await runProcess(binary, ["--version"], { cwd: project, env })).stdout.trim().replace(/^opencode v/, "");
+  reportProfileLimit("opencode-v2", project);
   const model = await startModelPlayback("openai-chat", "rewrite", [{ kind: "tool", disposition: "rewrite" }, { kind: "text", text: SUMMARY }]);
   let record = { case: name, version, platform: process.platform };
   try {
@@ -248,8 +265,9 @@ for (const name of cases) {
       modelErrors: model.errors,
     });
     if (process.env.HKN_RAW_DIR) {
-      const raw = join(process.env.HKN_RAW_DIR, version, name.replace(/[:]/g, "_"));
-      await mkdir(raw, { recursive: true });
+      // A fresh folder for this case, so no earlier run's raw output is replaced.
+      await mkdir(join(process.env.HKN_RAW_DIR, version), { recursive: true });
+      const raw = await mkdtemp(join(process.env.HKN_RAW_DIR, version, `${name.replace(/[:]/g, "_")}-`));
       await writeFile(join(raw, "stdout.txt"), stdout);
       await writeFile(join(raw, "stderr.txt"), stderr);
       await writeFile(join(raw, "trace.jsonl"), await readFile(trace, "utf8").catch(() => ""));

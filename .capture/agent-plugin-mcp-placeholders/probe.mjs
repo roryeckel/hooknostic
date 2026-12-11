@@ -1,16 +1,37 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeNewFile } from "../../scripts/caller-outputs.mjs";
 
+// The Claude target range comes from the adapter's metadata, so a later floor
+// (2.1.139: exec-form args, .capture/claude-exec-form) cannot fail this
+// reproducer's build with HN203. The captured build, 2.1.278, is inside it.
+import { claudeHarness } from "../../packages/adapter-claude/src/harness.ts";
+import { assertCaseLaunch, caseEnvironment, caseLaunch, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { answer } from "./mcp-answer.mjs";
+
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const captureRoot = dirname(fileURLToPath(import.meta.url));
+// `--out <dir>`: where the observations go. Without it they replace the
+// committed observations.json, as a capture that promotes does.
+const outIndex = process.argv.indexOf("--out");
+if (outIndex !== -1 && !process.argv[outIndex + 1]) throw new Error("--out needs a folder");
+const outDir = outIndex === -1 ? captureRoot : resolve(process.argv[outIndex + 1]);
 const repoRoot = resolve(captureRoot, "../..");
 const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
-const recordPath = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
+// The run's own folder, and in it the file the stdio recorder writes: declared
+// in the server's own env block (PLACEHOLDER_RECORDER_OUT, record-server.mjs),
+// so the recorder and this probe name the same file whatever temporary folder
+// each launch gives the child, and two runs at once share nothing.
+const scratch = mkdtempSync(join(tmpdir(), "hooknostic-mcp-placeholders-"));
+const recordPath = join(scratch, "records", "child.jsonl");
+mkdirSync(dirname(recordPath), { recursive: true });
 
 const ambient = {
   SYNTHETIC_COMMAND: "expanded-command",
@@ -75,10 +96,17 @@ function localDate(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-function checked(command, args, options = {}) {
+/**
+ * A synchronous child with the working folder and environment the caller names:
+ * no default, so no call starts in the checkout with this process's environment
+ * by accident. A harness call passes its launch's (launchIn); the repository's
+ * own build passes the checkout and this environment on purpose (buildVariants).
+ */
+function checked(command, args, options) {
+  if (!options?.cwd || !options.env) throw new Error(`: a child needs its working folder and environment named`);
   const result = crossSpawn.sync(command, args, {
-    cwd: options.cwd ?? repoRoot,
-    env: options.env ?? process.env,
+    cwd: options.cwd,
+    env: options.env,
     encoding: "utf8",
     timeout: options.timeout ?? 90_000,
     input: options.input,
@@ -91,8 +119,26 @@ function checked(command, args, options = {}) {
   return result;
 }
 
-function version(command) {
-  return checked(command, ["--version"], { env: captureEnvironment() }).stdout.trim();
+/**
+ * A harness call's launch in `<scratch>/<label>`, over the allowlisted
+ * environment (scripts/isolated-launch.mjs): its own home, application data,
+ * temp, git and XDG folders, `own` state folders, `set` values and `extra`
+ * settings, checked with its working folder (`cwd`, by default the case's
+ * `work` folder) before it starts.
+ */
+function launchIn(scratch, label, { own = {}, set = {}, extra = {}, cwd } = {}) {
+  const caseRoot = join(scratch, label);
+  const launch = caseLaunch({ scratch, caseRoot, own, set });
+  const work = cwd ?? join(caseRoot, "work");
+  mkdirSync(work, { recursive: true });
+  const { env, expected } = caseEnvironment(launch, extra, captureEnvironment());
+  assertCaseLaunch(launch, work, env, expected);
+  return { env, cwd: work, values: launch.values };
+}
+
+/** `<command> --version` in `launch` (launchIn). */
+function version(command, launch) {
+  return checked(command, ["--version"], { cwd: launch.cwd, env: launch.env }).stdout.trim();
 }
 
 function asyncRun(command, args, options) {
@@ -107,7 +153,7 @@ function asyncRun(command, args, options) {
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     const timeout = setTimeout(() => {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });
       else child.kill("SIGKILL");
       reject(new Error(`${command} exceeded ${options.timeout}ms`));
     }, options.timeout);
@@ -177,6 +223,7 @@ function writeProbeSource(root, remoteBase) {
               SIBLING_ONLY: "declared-only",
               BOTH_REFERENCE: "${SIBLING_BOTH}",
               ONLY_REFERENCE: "${SIBLING_ONLY}",
+              PLACEHOLDER_RECORDER_OUT: recordPath,
             },
             cwd: "./${SYNTHETIC_CWD}",
           },
@@ -201,36 +248,7 @@ function writeProbeSource(root, remoteBase) {
       2,
     )}\n`,
   );
-  const recorder = `import { appendFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-const OUT = join(tmpdir(), "hooknostic-mcp-placeholder-recorder.jsonl");
-appendFileSync(OUT, JSON.stringify({
-  at: new Date().toISOString(),
-  commandLabel: process.argv[2],
-  args: process.argv.slice(3),
-  cwd: basename(process.cwd()),
-  env: Object.fromEntries(["PLUGIN_ROOT", "PLUGIN_DATA", "RESERVED_ROOT", "RESERVED_DATA", "KNOWN_REFERENCE", "UNKNOWN_REFERENCE", "DEFAULTED_KNOWN", "DEFAULTED_UNKNOWN", "SIBLING_BOTH", "SIBLING_ONLY", "BOTH_REFERENCE", "ONLY_REFERENCE"].map((name) => [name, process.env[name] ?? null])),
-}) + "\\n", "utf8");
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline;
-  while ((newline = buffer.indexOf("\\n")) !== -1) {
-    const line = buffer.slice(0, newline).trim();
-    buffer = buffer.slice(newline + 1);
-    if (line === "") continue;
-    let message;
-    try { message = JSON.parse(line); } catch { continue; }
-    if (message.id === undefined) continue;
-    const result = message.method === "initialize"
-      ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "placeholder-recorder", version: "1.0.0" } }
-      : message.method === "tools/list" ? { tools: [] } : {};
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
-  }
-});
-`;
+  const recorder = readFileSync(new URL("./record-server.mjs", import.meta.url), "utf8");
   writeFileSync(join(root, "record.mjs"), recorder);
   writeFileSync(
     join(root, "${SYNTHETIC_COMMAND}.cmd"),
@@ -252,7 +270,7 @@ function buildProjectedPackage(scratch, remoteBase) {
     `export default ${JSON.stringify(
       {
         targets: {
-          claude: { version: ">=2.1 <3", delivery: "package", output: join(output, "claude") },
+          claude: { version: claudeHarness.recommendedRange, delivery: "package", output: join(output, "claude") },
           codex: { version: ">=0.153 <1", delivery: "package", output: join(output, "codex") },
           opencode: { version: ">=1.18 <2", delivery: "package", output: join(output, "opencode") },
         },
@@ -267,7 +285,9 @@ function buildProjectedPackage(scratch, remoteBase) {
       2,
     )};\n`,
   );
-  checked("node", ["packages/cli/bin/hooknostic.mjs", "build", "--config", config]);
+  // The repository's own build of the probe's artifacts, in the checkout and
+  // this environment on purpose: it starts no harness.
+  checked("node", ["packages/cli/bin/hooknostic.mjs", "build", "--config", config], { cwd: repoRoot, env: process.env });
   return output;
 }
 
@@ -305,6 +325,7 @@ function nativeClaudeControl(projected, scratch, remoteBase) {
               SIBLING_ONLY: "declared-only",
               BOTH_REFERENCE: "${SIBLING_BOTH}",
               ONLY_REFERENCE: "${SIBLING_ONLY}",
+              PLACEHOLDER_RECORDER_OUT: recordPath,
             },
             cwd: "${CLAUDE_PLUGIN_ROOT}/${SYNTHETIC_CWD}",
           },
@@ -332,10 +353,11 @@ function nativeClaudeControl(projected, scratch, remoteBase) {
   return control;
 }
 
-function readChildRecord() {
+function readChildRecord(label) {
   assert.ok(existsSync(recordPath), `MCP child wrote no record to ${recordPath}`);
   const lines = readFileSync(recordPath, "utf8").trim().split(/\r?\n/);
   const record = JSON.parse(lines.at(-1));
+  console.error(`agent-plugin-mcp-placeholders: ${label}: record read from ${recordPath}`);
   delete record.at;
   const pluginRoot = record.env.PLUGIN_ROOT;
   const pluginData = record.env.PLUGIN_DATA;
@@ -374,35 +396,35 @@ function resetCase(requests) {
 
 function captureClaude(results, requests, scratch, plugin, label) {
   resetCase(requests);
-  const configDir = join(scratch, `claude-${label}`);
-  mkdirSync(configDir, { recursive: true });
+  const launch = launchIn(scratch, `claude-${label}`, {
+    own: { CLAUDE_CONFIG_DIR: "config" },
+    extra: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1" },
+  });
+  const configDir = launch.values.CLAUDE_CONFIG_DIR;
   writeFileSync(
     join(configDir, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hooknostic-playback"], rejected: [] } }),
   );
-  checked("claude", ["--plugin-dir", plugin, "mcp", "list"], {
-    env: {
-      ...captureEnvironment(),
-      CLAUDE_CONFIG_DIR: configDir,
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_TELEMETRY: "1",
-    },
-    timeout: 90_000,
-  });
-  results.push({ harness: label, version: version("claude"), child: readChildRecord(), remote: summarizeRequests(requests) });
+  checked("claude", ["--plugin-dir", plugin, "mcp", "list"], { cwd: launch.cwd, env: launch.env, timeout: 90_000 });
+  results.push({ harness: label, version: version("claude", launch), child: readChildRecord(label), remote: summarizeRequests(requests) });
 }
 
 function captureOpenCode(results, requests, scratch, plugin, modelBase) {
   resetCase(requests);
-  const project = join(scratch, "opencode-project");
+  const project = join(scratch, "opencode", "project");
   const xdgConfig = join(project, "xdg-config");
   const xdgCache = join(project, "xdg-cache");
   mkdirSync(xdgConfig, { recursive: true });
   mkdirSync(xdgCache, { recursive: true });
-  const home = join(project, "home");
-  mkdirSync(home, { recursive: true });
-  checked("git", ["init"], { cwd: project });
+  // Config and cache homes in the project, as before; the rest the launch's.
+  // `--version` alone makes OpenCode's folders in whatever homes it is given.
+  const launch = launchIn(scratch, "opencode", {
+    set: { XDG_CONFIG_HOME: xdgConfig, XDG_CACHE_HOME: xdgCache },
+    extra: { PWD: project },
+    cwd: project,
+  });
+  const env = launch.env;
+  checked("git", ["init"], { cwd: project, env });
   writeFileSync(
     join(project, "opencode.json"),
     `${JSON.stringify(
@@ -429,34 +451,28 @@ function captureOpenCode(results, requests, scratch, plugin, modelBase) {
       2,
     )}\n`,
   );
-  checked("opencode", ["mcp", "list"], {
-    cwd: project,
-    env: {
-      ...captureEnvironment(),
-      HOME: home,
-      PWD: project,
-      USERPROFILE: home,
-      XDG_CONFIG_HOME: xdgConfig,
-      XDG_CACHE_HOME: xdgCache,
-    },
-    timeout: 90_000,
-  });
+  reportProfileLimit("opencode", project);
+  checked("opencode", ["mcp", "list"], { cwd: project, env, timeout: 90_000 });
   results.push({
     harness: "opencode-projected",
-    version: version("opencode"),
-    child: readChildRecord(),
+    version: version("opencode", launch),
+    child: readChildRecord("opencode-projected"),
     remote: summarizeRequests(requests),
   });
 }
 
 async function captureCodex(results, requests, scratch, plugin, modelBase) {
   resetCase(requests);
-  const project = join(scratch, "codex-project");
-  const home = join(scratch, "codex-home");
+  const project = join(scratch, "codex", "project");
   const market = join(scratch, "codex-market");
   const installed = join(market, "plugins", "placeholder-probe");
   mkdirSync(project, { recursive: true });
-  mkdirSync(home, { recursive: true });
+  const launch = launchIn(scratch, "codex", {
+    own: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
+    cwd: project,
+  });
+  const home = launch.values.CODEX_HOME;
+  const env = launch.env;
   mkdirSync(join(market, ".agents", "plugins"), { recursive: true });
   cpSync(plugin, installed, { recursive: true });
   writeFileSync(
@@ -470,12 +486,12 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
       2,
     )}\n`,
   );
-  checked("git", ["init"], { cwd: project });
+  checked("git", ["init"], { cwd: project, env });
   writeFileSync(
     join(home, "config.toml"),
     `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${modelBase}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n[windows]\nsandbox = "unelevated"\n`,
   );
-  const env = { ...captureEnvironment(), CODEX_HOME: home };
+  reportProfileLimit("codex", project);
   checked("codex", ["plugin", "marketplace", "add", market], { cwd: project, env });
   checked("codex", ["plugin", "add", "placeholder-probe@placeholder-probe-market"], { cwd: project, env });
   const execution = await asyncRun(
@@ -486,13 +502,12 @@ async function captureCodex(results, requests, scratch, plugin, modelBase) {
   assert.ok(execution.stderr.includes("503"), `Codex did not reach the loopback model: ${execution.stderr}`);
   results.push({
     harness: "codex-projected",
-    version: version("codex"),
-    child: readChildRecord(),
+    version: version("codex", launch),
+    child: readChildRecord("codex-projected"),
     remote: summarizeRequests(requests),
   });
 }
 
-const scratch = mkdtempSync(join(tmpdir(), "hooknostic-mcp-placeholders-"));
 const requests = [];
 const server = createServer(async (request, response) => {
   let body = "";
@@ -554,23 +569,14 @@ const server = createServer(async (request, response) => {
   }
   requests.push({ url: request.url, authorization: request.headers.authorization });
   const rpc = body === "" ? {} : JSON.parse(body);
-  if (rpc.id === undefined) {
-    response.writeHead(202).end();
+  const reply = answer(rpc, request.headers, "placeholder-remote");
+  if (reply.message === undefined) {
+    response.writeHead(reply.status).end();
     return;
   }
-  const result =
-    rpc.method === "initialize"
-      ? {
-          protocolVersion: rpc.params?.protocolVersion ?? "2024-11-05",
-          capabilities: { tools: {} },
-          serverInfo: { name: "placeholder-remote", version: "1.0.0" },
-        }
-      : rpc.method === "tools/list"
-        ? { tools: [] }
-        : {};
   response
     .writeHead(200, { "content-type": "application/json", "mcp-session-id": "placeholder-probe" })
-    .end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+    .end(JSON.stringify(reply.message));
 });
 
 try {
@@ -641,11 +647,14 @@ try {
   });
 
   const observation = { capturedOn: localDate(), platform: process.platform, cases: results };
-  writeFileSync(join(captureRoot, "observations.json"), `${JSON.stringify(observation, null, 2)}\n`);
+  mkdirSync(outDir, { recursive: true });
+  // With --out the folder is the caller's: an earlier run's observations there are never replaced.
+(outIndex === -1 ? writeFileSync : writeNewFile)(join(outDir, "observations.json"), `${JSON.stringify(observation, null, 2)}\n`);
   console.log(JSON.stringify(observation, null, 2));
 } finally {
   server.closeAllConnections();
   await new Promise((resolvePromise) => server.close(resolvePromise));
-  rmSync(recordPath, { force: true });
-  rmSync(scratch, { recursive: true, force: true });
+  // Retried: a harness that just exited can hold a file in it a moment longer,
+  // which rmSync gives up on at once (EPERM on Windows).
+  await rm(scratch, { recursive: true, force: true, maxRetries: 30, retryDelay: 250 });
 }

@@ -15,7 +15,19 @@ export default defineConfig({
   },
 
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "package", output: "./dist/claude" },
+    claude: {
+      version: ">=2.1.139 <3",
+      delivery: "package",
+      output: "./dist/claude",
+      // Claude rewrites are approximate: in auto mode Claude Code can refuse
+      // rewritten calls, including documented-exempt tools such as Bash (on
+      // 2.1.337, a paid run with CLAUDE_CODE_DISABLE_FEATURE_FLAGS set refused
+      // a Bash rewrite; one with it unset ran it). A refused call does not
+      // run, so the npm-to-pnpm rewrite
+      // fails closed, and the example accepts the level to keep
+      // `input.replace` available (`inspect claude`).
+      compatibility: { minimum: "approximate" },
+    },
     codex: { version: ">=0.148 <1", delivery: "project", output: "./dist/codex" },
     pi: { version: ">=1 <2", delivery: "project", output: "./dist/pi" },
     opencode: { version: ">=1.18 <2", delivery: "project", output: "./dist/opencode" },

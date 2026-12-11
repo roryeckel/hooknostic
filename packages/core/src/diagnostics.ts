@@ -22,6 +22,7 @@ export const DIAGNOSTIC_CODES = {
   HN108: "event field not produced exactly",
   HN109: "SDK's Zod outside its peer range",
   HN110: "CLI and project SDK on different releases",
+  HN111: "hook budget exceeds the time the harness grants this delivery",
   HN201: "required capability unsupported",
   HN202: "event unavailable",
   HN203: "target version outside adapter data",

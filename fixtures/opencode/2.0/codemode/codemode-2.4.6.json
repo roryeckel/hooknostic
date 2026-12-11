@@ -1,0 +1,172 @@
+{
+  "sessionID": "ses_da75e6b67ffe90C9bz5r8kDvQl",
+  "evaluations": [
+    {
+      "sessionID": "ses_da75e6b67ffe90C9bz5r8kDvQl",
+      "agent": "build",
+      "action": "hooknostic_hooknostic_echo",
+      "resources": [
+        "*"
+      ],
+      "metadata": {
+        "input": {}
+      },
+      "source": {
+        "type": "tool",
+        "messageID": "msg_258a21a6c001ROpVNP6KHKOXFD",
+        "id": "call_probe_1"
+      },
+      "effect": "ask"
+    }
+  ],
+  "toolHooks": [
+    {
+      "hook": "execute.before",
+      "id": "call_probe_1",
+      "tool": "execute"
+    },
+    {
+      "hook": "execute.before",
+      "id": "call_258a21d1c0017OSTp0u51isPrJ",
+      "tool": "hooknostic_hooknostic_echo"
+    },
+    {
+      "hook": "execute.before",
+      "id": "call_258a21d1d001PvGSWloQWrspMO",
+      "tool": "hooknostic_custom_echo"
+    },
+    {
+      "hook": "execute.after",
+      "id": "call_258a21d1d001PvGSWloQWrspMO",
+      "tool": "hooknostic_custom_echo",
+      "status": "completed"
+    },
+    {
+      "hook": "execute.after",
+      "id": "call_258a21d1c0017OSTp0u51isPrJ",
+      "tool": "hooknostic_hooknostic_echo",
+      "status": "completed"
+    },
+    {
+      "hook": "execute.after",
+      "id": "call_probe_1",
+      "tool": "execute",
+      "status": "completed"
+    }
+  ],
+  "permissionEvents": [
+    {
+      "id": "evt_258a21d26002xAF1zWaXDWcNFS",
+      "created": 1796783349030,
+      "type": "permission.asked",
+      "location": {
+        "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-9cBED8\\project"
+      },
+      "data": {
+        "id": "per_258a21d26001gq3LMBMYRAEyE4",
+        "sessionID": "ses_da75e6b67ffe90C9bz5r8kDvQl",
+        "action": "hooknostic_hooknostic_echo",
+        "resources": [
+          "*"
+        ],
+        "save": [
+          "*"
+        ],
+        "metadata": {
+          "input": {}
+        },
+        "source": {
+          "type": "tool",
+          "messageID": "msg_258a21a6c001ROpVNP6KHKOXFD",
+          "id": "call_probe_1"
+        }
+      }
+    },
+    {
+      "id": "evt_258a21e91001Zcu6COxovCulw7",
+      "created": 1796783349393,
+      "type": "permission.replied",
+      "location": {
+        "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-9cBED8\\project"
+      },
+      "data": {
+        "sessionID": "ses_da75e6b67ffe90C9bz5r8kDvQl",
+        "requestID": "per_258a21d26001gq3LMBMYRAEyE4",
+        "reply": "once"
+      }
+    }
+  ],
+  "terminals": [
+    {
+      "id": "evt_258a220a6001ZcerXUEm3H6sON",
+      "created": 1796783349926,
+      "type": "session.execution.succeeded",
+      "durable": {
+        "aggregateID": "ses_da75e6b67ffe90C9bz5r8kDvQl",
+        "seq": 21,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_da75e6b67ffe90C9bz5r8kDvQl"
+      }
+    }
+  ],
+  "trace": [
+    {
+      "event": "tool.before",
+      "toolNativeName": "execute",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    },
+    {
+      "event": "tool.before",
+      "toolNativeName": "hooknostic_hooknostic_echo",
+      "toolCallId": "call_258a21d1c0017OSTp0u51isPrJ",
+      "nativeId": "call_258a21d1c0017OSTp0u51isPrJ"
+    },
+    {
+      "event": "tool.before",
+      "toolNativeName": "hooknostic_custom_echo",
+      "toolCallId": "call_258a21d1d001PvGSWloQWrspMO",
+      "nativeId": "call_258a21d1d001PvGSWloQWrspMO"
+    },
+    {
+      "event": "permission.request",
+      "toolNativeName": "unknown",
+      "toolCallId": "call_probe_1"
+    },
+    {
+      "event": "tool.after",
+      "toolNativeName": "hooknostic_custom_echo",
+      "toolCallId": "call_258a21d1d001PvGSWloQWrspMO",
+      "nativeId": "call_258a21d1d001PvGSWloQWrspMO"
+    },
+    {
+      "event": "tool.after",
+      "toolNativeName": "hooknostic_hooknostic_echo",
+      "toolCallId": "call_258a21d1c0017OSTp0u51isPrJ",
+      "nativeId": "call_258a21d1c0017OSTp0u51isPrJ"
+    },
+    {
+      "event": "tool.after",
+      "toolNativeName": "execute",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    }
+  ],
+  "errors": [],
+  "pending": [
+    {
+      "id": "per_258a21d26001gq3LMBMYRAEyE4",
+      "action": "hooknostic_hooknostic_echo",
+      "resources": [
+        "*"
+      ],
+      "source": {
+        "type": "tool",
+        "messageID": "msg_258a21a6c001ROpVNP6KHKOXFD",
+        "id": "call_probe_1"
+      }
+    }
+  ]
+}

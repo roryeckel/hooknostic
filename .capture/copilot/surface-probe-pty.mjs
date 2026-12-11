@@ -5,6 +5,9 @@
 //   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs progress [exec|exec-crlf|exec-noprogress|shell]
 //   node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs session-end
 //
+// --scratch <dir> names where the sessions run, each in its own new folder
+// (surface-probe.mjs).
+//
 // progress: sessionStart, preToolUse, subagentStop and agentStop hooks each
 // print a kept and a temporary {"type":"progress"} line, hold their final
 // answer back for a moment, then answer {}. The first prompt runs an explore
@@ -13,6 +16,11 @@
 // stream with escape sequences stripped, in every file under COPILOT_HOME and
 // in every loopback model request.
 // Writes .capture/copilot/captured/surface/<build>/pty-<mode>/ (git-ignored).
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,6 +34,7 @@ import {
   copilotEnv,
   NONCE,
   prepareProject,
+  PROBE_ARGS,
   PROGRESS_LABELS,
   progressLines,
   save,
@@ -37,7 +46,6 @@ import {
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 
 const COLS = 160;
@@ -96,12 +104,12 @@ export async function ptySession(paths, { script, prompt, modelId = "claude-sonn
   const chunks = [];
   const samples = [];
   let exited = false;
-  const child = pty.spawn(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
+  const child = startPtyHost(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
     name: "xterm-256color",
     cols: COLS,
     rows: ROWS,
     cwd: paths.project,
-    env: { ...copilotEnv(playback.baseUrl, paths.home, { modelId }), TERM: "xterm-256color" },
+    env: copilotEnv(playback.baseUrl, paths.home, { modelId, extra: { TERM: "xterm-256color" } }),
   });
   child.onData((data) => {
     chunks.push(data);
@@ -244,12 +252,12 @@ async function sessionEnd() {
     const playback = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
     const terminal = screen();
     let exited = false;
-    const child = pty.spawn(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
+    const child = startPtyHost(BIN, ["--allow-all-tools", "--disable-client-telemetry", "--no-auto-update"], {
       name: "xterm-256color",
       cols: COLS,
       rows: ROWS,
       cwd: paths.project,
-      env: { ...copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5" }), TERM: "xterm-256color" },
+      env: copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5", extra: { TERM: "xterm-256color" } }),
     });
     child.onData((data) => void terminal.write(data));
     child.onExit(() => {
@@ -296,7 +304,7 @@ async function sessionEnd() {
 const MODES = { progress, "session-end": sessionEnd };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [mode, ...rest] = process.argv.slice(2);
+  const [mode, ...rest] = PROBE_ARGS;
   console.log(`${BUILD} (${BIN}) nonce ${NONCE}`);
   if (!(mode in MODES)) {
     console.error(`unknown mode ${mode}; known: ${Object.keys(MODES).join(", ")}`);

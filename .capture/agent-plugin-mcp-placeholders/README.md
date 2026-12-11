@@ -55,6 +55,14 @@ node .capture/agent-plugin-mcp-placeholders/probe.mjs
 pnpm exec vitest run --config .capture/agent-plugin-mcp-placeholders/vitest.config.ts
 ```
 
+The probe's servers have changed their replies since these observations were
+recorded. `record-server.mjs` (stdio) and `mcp-answer.mjs` (Streamable HTTP)
+now answer a method they do not serve with JSON-RPC error -32601 where they
+returned an empty success, and the HTTP server answers an unsupported
+`MCP-Protocol-Version` with a plain 400. The observations below predate that
+change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
 ## Observations
 
 - **Set references expand.** Claude expanded every set `${NAME}` it was given
@@ -128,3 +136,55 @@ are normalized to stable markers. No account name or credential is recorded.
 
 - POSIX behavior. This capture is Windows-only.
 - Placeholder-like `env` keys.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. Every harness call, version
+probes and `git init` included, now runs in a launch of its own
+(`scripts/isolated-launch.mjs`, the builder the playback lanes and the drift
+driver use), over the same allowlisted environment: a home, application data,
+temp, git global config and XDG folders in the case's folder under the
+scratch root, a working folder there rather than the checkout, Claude's
+`CLAUDE_CONFIG_DIR` and Codex's `CODEX_HOME` and `CODEX_SQLITE_HOME` there too,
+and OpenCode's config and cache homes in its project as before. Nothing
+host-specific survives: the launch removes credentials, every harness's and
+host's settings (`OPENCODE*` included), `GIT_*`, `NODE_*`, `XDG_*` and
+proxies, and sets `NODE_V8_COVERAGE` empty and `GIT_CONFIG_NOSYSTEM`.
+`--out <dir>` sends `observations.json` elsewhere. The scripted calls are
+unchanged. A re-capture may differ in values derived from the home, which the
+committed records do not assert.
+
+Because each launch has a temporary folder of its own, the stdio recorder no
+longer writes to the temporary folder: a path it computed there was not the one
+the probe read. Run with stand-in harnesses (`scripts/mcp-probe-runs.test.mjs`),
+the earlier probe stopped at its first case with "MCP child wrote no record";
+the later cases never ran, so nothing was observed about them. The probe has
+not been run against the real harnesses under these launches. The server's own
+env block now declares `PLACEHOLDER_RECORDER_OUT`, one file in the run's
+folder, which the probe deletes before each case and reads back after it (it
+does not refuse a file already there; deleting it means no case can read an
+earlier case's record). In the committed
+observations, which predate these launches, a literal declared value reached
+the child under all three harnesses (`SIBLING_BOTH` below); the recorder
+records only the names it lists, so the observations' fields are unaffected.
+Two runs at once no longer share a file.
+
+## `opencode mcp list` hangs with the projected plugin (2026-12, unresolved)
+
+Measured against OpenCode 1.18.18 on Windows 11 through the opt-in runner
+test (`HKN_CAPTURE_MCP_PROBES=1`, `scripts/opencode-capture-runners.test.mjs`),
+which runs both MCP probes, this one and `../mcp-child-path`; each calls
+`opencode mcp list` in a project naming the projected plugin:
+
+- Without the projected plugin in `opencode.json`, `opencode mcp list` in the
+  same launch returned in about 1 s.
+- With it, the call had not returned after more than 100 s and was killed by
+  the runner's timeout; its log had reached configuration load and went no
+  further.
+- One run, at 04:24, completed; every run after it timed out, on this
+  branch's runner and on master's version of the probe alike, so the hang is
+  not this branch's launch.
+
+The hang is recorded, not fixed: the committed observations predate it, and
+the opt-in test stays opt-in until it is understood.

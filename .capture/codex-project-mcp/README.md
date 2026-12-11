@@ -31,6 +31,14 @@ tools/list exchanges are measured before that failure. No paid model is called.
 Codex may still make its own unauthenticated background catalog requests; this
 probe is not a claim that the harness performs no other network traffic.
 
+The probe's Streamable HTTP server, `mcp-answer.mjs`, has changed its replies
+since these observations were recorded. Every method but `initialize` got
+`{ tools: [] }`; a method it does not serve now gets JSON-RPC error -32601,
+an unsupported `MCP-Protocol-Version` gets a plain 400, and `initialize`
+no longer echoes a version the server does not support. The observations
+below predate that change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
 ## Observations
 
 - Missing trust and explicit untrusted state exclude the project servers. Trusted

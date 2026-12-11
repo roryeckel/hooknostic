@@ -11,21 +11,30 @@
 // the context token, and prints the session-event types, so a block shows as a
 // missing compaction and a delivered context as a quoted token. sessionStart
 // and an undocumented postCompact name are teed too, in a separate hook file.
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
+
+// --pass names the provider variables this shell passes on (isolation.mjs);
+// the session runs under a scratch account and gets nothing else.
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
 const REPO = resolve(import.meta.dirname, "../..");
 const requireFromCli = createRequire(resolve(REPO, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 const BIN = resolveCopilotBinary();
 const TEE = resolve(import.meta.dirname, "tee.mjs");
 
-const MODE = process.argv[2] ?? "observe";
+const MODE = ARGS[0] ?? "observe";
 const ANSWERS = {
   observe: { output: "", exitCode: "0" },
   "block-json": { output: JSON.stringify({ decision: "block", reason: "hooknostic-compact-block" }), exitCode: "0" },
@@ -127,18 +136,18 @@ function eventTypes() {
   return counts;
 }
 
-const child = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
+const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
   rows: 40,
   cwd: SCRATCH,
-  env: {
-    ...process.env,
-    COPILOT_HOME: join(SCRATCH, ".copilot-home"),
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_AUTO_UPDATE: "false",
-    TERM: "xterm-256color",
-  },
+  env: copilotCaptureEnv({
+    scratch: SCRATCH,
+    home: join(SCRATCH, ".copilot-home"),
+    accountHome: join(SCRATCH, ".copilot-account"),
+    pass: PASS,
+    extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" },
+  }),
 });
 const terminal = screenReader();
 const chunks = [];

@@ -25,6 +25,11 @@
 //   trust                   repository and --plugin-dir hooks in an untrusted folder
 //   promote                 reviewed captures -> fixtures/copilot/1.0
 //
+// --scratch <dir> (any mode, and in surface-probe-pty.mjs and
+// claude-settings-probe.mjs) names where the sessions run: each case gets its
+// own new folder in it, and the scratch LOCALAPPDATA goes there too. Without
+// it they go in the temporary folder (.capture/README.md).
+//
 // COPILOT_BINARY selects the build (default: probe.mjs's resolution). Every run
 // sets COPILOT_AUTO_UPDATE=false and records `--version` under it.
 import { randomBytes } from "node:crypto";
@@ -36,6 +41,9 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
+import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -44,49 +52,70 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+// An enclosing Claude Code session's variables, in every spelling on every
+// platform (.capture/README.md); the Git Bash locator stays on Windows.
+deleteClaudeNames(process.env, ["AI_AGENT"], { caseInsensitive: true });
+
+/**
+ * `--scratch <dir>` taken out of `argv`, resolved against this process's
+ * working folder; the other arguments in order.
+ */
+export function takeScratch(argv) {
+  const at = argv.indexOf("--scratch");
+  if (at === -1) return { scratch: undefined, rest: argv };
+  if (argv[at + 1] === undefined || argv[at + 1].startsWith("--")) throw new Error("--scratch needs a folder");
+  return { scratch: resolve(argv[at + 1]), rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
+}
+
+const { scratch: SCRATCH, rest } = takeScratch(process.argv.slice(2));
+/** This process's arguments without `--scratch <dir>`, for every runner that imports this module. */
+export const PROBE_ARGS = rest;
+/** Where each case's own folder is made: `--scratch`, or the temporary folder. */
+const SCRATCH_ROOT = SCRATCH ?? tmpdir();
+mkdirSync(SCRATCH_ROOT, { recursive: true });
 
 export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");
 const TEE = join(HERE, "tee.mjs");
-const PROBE_LOCALAPPDATA = join(tmpdir(), "hkn-copilot-surface-localappdata");
-mkdirSync(PROBE_LOCALAPPDATA, { recursive: true });
 
+/** `--version` under a session's isolation, in a scratch folder of its own (isolation.mjs). */
 export function copilotVersion() {
-  const env = { ...withoutCredentials(), COPILOT_AUTO_UPDATE: "false" };
-  return execFileSync(BIN, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  return isolatedVersion(BIN, SCRATCH_ROOT);
 }
 
 export const BUILD = copilotVersion();
 export const OUT_ROOT = join(HERE, "captured", "surface", BUILD.match(/\d+\.\d+\.\d+/)?.[0] ?? "unknown");
 
-/** BYOK environment for the loopback model; `modelId` picks Copilot's per-model agent configuration. */
+/**
+ * BYOK environment for the loopback model; `modelId` picks Copilot's per-model
+ * agent configuration. `home` is a case's COPILOT_HOME, `<root>/copilot-home`
+ * (prepareProject), and the case's root is its scratch folder.
+ */
 export function copilotEnv(baseUrl, home, { modelId = "gpt-5.4", wire = "completions", extra = {} } = {}) {
   // An account's own BYOK configuration (a COPILOT_MODEL that replaces the wire
   // model and catalog id; COPILOT_PROVIDER_API_KEY_COMMAND, which Copilot runs
-  // per request) must not reach a probe: withoutCredentials() drops every
-  // inherited COPILOT_* variable, case-insensitively.
-  return {
-    ...withoutCredentials(),
-    // The binary keeps search-index and experiment caches under
-    // %LOCALAPPDATA%\copilot whatever COPILOT_HOME says; a probe must not write
-    // the account's own copy.
-    ...(process.platform === "win32" ? { LOCALAPPDATA: PROBE_LOCALAPPDATA } : {}),
-    COPILOT_HOME: home,
-    COPILOT_AUTO_UPDATE: "false",
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: wire,
-    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: modelId,
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-    ...extra,
-  };
+  // per request) must not reach a probe, and neither may its home, application
+  // data or XDG directories: copilotCaptureEnv (isolation.mjs) gives the case a
+  // scratch account beside its COPILOT_HOME, Copilot's caches included, and
+  // refuses one that would leave the case's folder.
+  return copilotCaptureEnv({
+    scratch: dirname(home),
+    home,
+    extra: {
+      COPILOT_AUTO_UPDATE: "false",
+      COPILOT_ALLOW_ALL: "true",
+      COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_WIRE_API: wire,
+      COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+      COPILOT_PROVIDER_MODEL_ID: modelId,
+      COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+      ...extra,
+    },
+  });
 }
 
 /** A tee entry: appends stdin to <captured>/<label>.jsonl, prints `output`, exits `exitCode`. */
@@ -161,7 +190,8 @@ export function answering(root, specs) {
 
 /** A disposable git project with a hook file, a private COPILOT_HOME and a capture directory. */
 export function prepareProject(label, { hooks = {}, files = {} } = {}) {
-  const root = mkdtempSync(join(tmpdir(), `hkn-copilot-surface-${label}-`));
+  // Each case its own new folder, in --scratch when given.
+  const root = mkdtempSync(join(SCRATCH_ROOT, `hkn-copilot-surface-${label}-`));
   const project = join(root, "project");
   const home = join(root, "copilot-home");
   const captured = join(root, "captured");
@@ -178,12 +208,10 @@ export function prepareProject(label, { hooks = {}, files = {} } = {}) {
   if (Object.keys(hookDoc).length > 0) {
     writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks: hookDoc }, null, 2));
   }
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: project });
-  execFileSync("git", ["add", "-A"], { cwd: project });
-  execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-    cwd: project,
-  });
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
+  runHelper("git", ["config", "core.autocrlf", "false"], { scratch: root, cwd: project });
+  runHelper("git", ["add", "-A"], { scratch: root, cwd: project });
+  runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: root, cwd: project });
   return { root, project, home, captured };
 }
 
@@ -585,10 +613,14 @@ export const SUBAGENT_SCRIPT = [
   { kind: "text", text: "done" },
 ];
 
-/** An exec entry rewritten to the shell form: the same command through `powershell`/`bash`. */
+/**
+ * An exec entry rewritten to the shell form: the same command through
+ * `powershell`/`bash`, each word quoted for that shell (hook-files.mjs), so a
+ * scratch path holding a quote stays one word.
+ */
 export function shellForm(entry) {
-  const quoted = [entry.exec, ...entry.args].map((part) => `"${part}"`).join(" ");
-  return { type: "command", powershell: `& ${quoted}`, bash: quoted, timeoutSec: entry.timeoutSec };
+  const parts = [entry.exec, ...entry.args];
+  return { type: "command", powershell: powershellCommand(parts), bash: posixCommand(parts), timeoutSec: entry.timeoutSec };
 }
 
 /**
@@ -733,23 +765,14 @@ async function subagentStop(argv) {
       },
       files: ({ root }) => {
         if (scope !== "agent-scoped") return {};
-        const command = ["node", join(root, "answer.mjs"), join(root, "answer-log.jsonl"), label, join(root, "answer-specs.json")]
-          .map((part) => `"${part}"`)
-          .join(" ");
         return {
-          "project/.github/agents/probe.agent.md": [
-            "---",
-            "name: probe",
-            "description: Probe agent whose scoped Stop hook always blocks.",
-            "hooks:",
-            "  Stop:",
-            "    - type: command",
-            `      command: '${command}'`,
-            `      windows: '& ${command}'`,
-            "---",
-            "Reply with the word ready.",
-            "",
-          ].join("\n"),
+          "project/.github/agents/probe.agent.md": scopedStopAgentFile([
+            "node",
+            join(root, "answer.mjs"),
+            join(root, "answer-log.jsonl"),
+            label,
+            join(root, "answer-specs.json"),
+          ]),
         };
       },
     });
@@ -1058,7 +1081,7 @@ const MODES = {
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [mode, ...rest] = process.argv.slice(2);
+  const [mode, ...rest] = PROBE_ARGS;
   console.log(`${BUILD} (${BIN}) nonce ${NONCE}`);
   if (!(mode in MODES)) {
     console.error(`unknown mode ${mode}; known: ${Object.keys(MODES).join(", ")}`);

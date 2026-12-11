@@ -1,10 +1,14 @@
-import { dispatch, formatHandlerErrors, isInstance, reportInternalError } from "@hooknostic/runtime";
+import { createHash } from "node:crypto";
+
+import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
 import type { HookEvent, PluginSpec } from "@hooknostic/sdk";
 import { hookAppliesToTarget } from "@hooknostic/sdk";
 
 import { withTimeout } from "../bounded-post.js";
+import { reportHandlerErrors } from "../diagnostics.js";
 import { dialectOfStatedShell, statedShellV2 } from "../shell-statement.js";
 import type { OpenCodeShimOptions } from "../shim.js";
+import { clone, validateOpenCodeRewrite, writeRewrite } from "../validate.js";
 import type { OpenCodeV2Application } from "./apply.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import type { OpenCodeV2Child, OpenCodeV2Execution } from "./decode.js";
@@ -23,10 +27,127 @@ export interface OpenCodeV2Context {
     synthetic?(input: { sessionID: string; text: string; resume: boolean }): unknown;
     /** The session's stored record, with `parentID` and `agent` for a child (probed on 2.0.17, 2.2.6 and 2.3.0). */
     get?(input: { sessionID: string }): unknown;
+    /**
+     * The session's instruction entries (2.2.0 and later; absent on 2.1.4). An
+     * entry put before the session's first model request is rendered in the
+     * system message; a later one is announced to the model as a user-role
+     * system update at the next step (.capture/opencode-v2-routes).
+     */
+    instructions?: {
+      entry?: { put?(input: { sessionID: string; key: string; value: string }): unknown };
+    };
   };
   tool: { hook(name: string, callback: Callback): Promise<Registration> };
-  permission?: { hook(name: string, callback: Callback): Promise<Registration> };
+  permission?: {
+    hook(name: string, callback: Callback): Promise<Registration>;
+    /**
+     * Evaluates the session's permission rules for `action` and, where they
+     * ask, asks the user and waits (2.0.29 and later; absent on 2.0.28). It
+     * rejects on a deny rule or a rejection, and the host's own documentation
+     * says to rethrow that rejection (.capture/opencode-v2-routes).
+     */
+    assert?(input: OpenCodeV2Assertion): unknown;
+  };
   event: { subscribe(options: { signal: AbortSignal }): AsyncIterable<Record<string, unknown>> };
+}
+/** The `ctx.permission.assert` input the shim sends, as the probe sent it. */
+export interface OpenCodeV2Assertion {
+  sessionID: string;
+  agent?: string;
+  action: string;
+  resources: string[];
+  source?: { type: "tool"; messageID: string; id: string };
+  metadata: Record<string, unknown>;
+}
+
+/**
+ * The action of a tool.before hook's approval request. Its own action, not the
+ * tool's: the user's rules for the tool keep their meaning, and the dialog
+ * names the request ("Call tool hooknostic-approval").
+ */
+export const APPROVAL_ACTION = "hooknostic-approval";
+/** Marks the shim's own approval request in the permission evaluation. */
+const APPROVAL_METADATA = { hooknostic: "approval" } as const;
+/**
+ * The id each approval request carries in its metadata, which the host hands
+ * on to the evaluation (2.0.29 and 2.4.6 passed the request's metadata through
+ * unchanged), so the evaluate hook and the permission.asked confirmation can
+ * tell this instance's request from another instance's, or one this instance
+ * never made. It correlates; it is no uniqueness guarantee across bundles: a
+ * random prefix per loaded bundle and a counter, so two bundles' ids could
+ * coincide, which is negligible but possible. Then a request for the same call,
+ * session and action (pendingFor) could be taken for the other's.
+ */
+let approvalRequests = 0;
+// Made on first use: a top-level call would stay in every bundle that shares this module.
+let approvalPrefix: string | undefined;
+const approvalRequestId = (): string =>
+  `${(approvalPrefix ??= Math.random().toString(36).slice(2, 10))}-${(approvalRequests += 1).toString(36)}`;
+/**
+ * How long, after assert resolves, the shim waits for the host's
+ * permission.asked if its subscription has not delivered it yet. In every
+ * capture it had arrived before assert settled; past this the call is blocked.
+ */
+export const APPROVAL_CONFIRM_MS = 2_000;
+/** A prompt's context entry is this, the plugin's part, `-`, then the prompt's (promptContextKey). */
+export const PROMPT_CONTEXT_KEY = "hooknostic-prompt-";
+/** The instruction keys the host accepts (probed on 2.2.0 and 2.4.6, .capture/opencode-v2-routes). */
+const INSTRUCTION_KEY = /^[a-z0-9][a-z0-9._-]*$/;
+
+/**
+ * The id OpenCode knows a generated v2 plugin by: what the shim entry exports
+ * as `HooknosticPlugin.id` (opencodeV2ShimEntrySource), from the plugin's name
+ * and its target id. The host keeps one plugin per id, so two plugins that
+ * both serve a session have different ids, and it is the same across a reload
+ * or a restart of one installed plugin.
+ */
+export function openCodeV2PluginId(name: string, targetId: string): string {
+  return `hooknostic.${name}.${targetId}`;
+}
+
+/**
+ * A plugin's part of its prompt-context keys: the first 12 hex digits of the
+ * SHA-256 of its {@link openCodeV2PluginId}, the generator's own way of making
+ * a checkout path into an id (v2/project.ts). A plugin's name can hold any
+ * character, so it cannot be written into the key's `[a-z0-9._-]` one to one
+ * and stay short; the digest is lower-case hex, inside that grammar whatever
+ * the name, and the same every time for one plugin.
+ *
+ * The digest is of the id's UTF-16 code units, not its UTF-8: a name may hold
+ * a lone surrogate, which UTF-8 encoding turns into U+FFFD's bytes, so two
+ * distinct ids would hash alike. Distinct ids can still share the part: it is
+ * a 48-bit prefix of a hash, so two plugins installed together sharing it is
+ * negligible but possible, and then the later put replaces the earlier
+ * plugin's context, as every put did before the key named the plugin.
+ */
+export function promptContextPlugin(pluginId: string): string {
+  return createHash("sha256").update(pluginId, "utf16le").digest("hex").slice(0, 12);
+}
+
+/**
+ * The prompt's part of the key. Message ids carry capitals, which the host
+ * rejects, so each capital becomes `.` and its lower case: one to one over the
+ * ids' `[A-Za-z0-9_]`, where `.` never occurs. Anything else has none.
+ */
+export function promptMessageKey(messageID: string): string | undefined {
+  if (/[^A-Za-z0-9_]/.test(messageID) || messageID === "") return undefined;
+  return messageID.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
+}
+
+/**
+ * The entry key for one plugin's context for one prompt:
+ * `hooknostic-prompt-<plugin>-<prompt>`. A put under an existing key
+ * supersedes its value, and distinct keys coexist (captured), so each plugin
+ * keeps its own entry for the prompt rather than replacing another's, unless
+ * two plugins' parts coincide ({@link promptContextPlugin}). Neither
+ * part holds a `-` (hex digits; the message id's `[a-z0-9._]`), so a key names
+ * one plugin and one prompt. Undefined where the host's grammar cannot carry it.
+ */
+export function promptContextKey(messageID: string, plugin: string): string | undefined {
+  const prompt = promptMessageKey(messageID);
+  if (prompt === undefined || !/^[0-9a-f]+$/.test(plugin)) return undefined;
+  const key = `${PROMPT_CONTEXT_KEY}${plugin}-${prompt}`;
+  return INSTRUCTION_KEY.test(key) ? key : undefined;
 }
 
 /**
@@ -41,12 +162,21 @@ class HooknosticBlock extends Error {}
 /** Proxy-safe: `instanceof` on a revoked proxy throws, and that would fail closed. */
 const isBlock = (error: unknown): boolean => isInstance(error, HooknosticBlock);
 
-/** Fail open on an internal error from `work`; a deliberate block still propagates. */
+/**
+ * The host's own answer to an approval request: rethrown as it came, the one
+ * error besides a block the shim lets out. A rejection ends the step, and a
+ * deny rule or a rejection with feedback becomes the tool's error, by object
+ * identity; wrapping it would turn either into an ordinary tool failure.
+ */
+const hostAnswers = new WeakSet<object>();
+const isHostAnswer = (error: unknown): boolean => typeof error === "object" && error !== null && hostAnswers.has(error);
+
+/** Fail open on an internal error from `work`; a deliberate block, or the host's answer, still propagates. */
 async function failingOpen(hook: string, work: () => Promise<void>): Promise<void> {
   try {
     await work();
   } catch (error) {
-    if (isBlock(error)) throw error;
+    if (isBlock(error) || isHostAnswer(error)) throw error;
     reportInternalError(error, hook);
   }
 }
@@ -133,6 +263,10 @@ export async function setupOpenCodeV2(
   ctx: OpenCodeV2Context,
 ): Promise<() => Promise<void>> {
   const targetId = options.targetId ?? "opencode";
+  // This plugin's part of its prompt-context keys, from the id OpenCode knows it
+  // by: two plugins serving one session write separate entries for a prompt,
+  // unless their 48-bit parts coincide (promptContextPlugin).
+  const contextPlugin = promptContextPlugin(openCodeV2PluginId(plugin.name, targetId));
   const events = new Set(plugin.hooks.filter((h) => hookAppliesToTarget(h, targetId)).map((h) => h.event));
   const registrations: Registration[] = [];
   const controller = new AbortController();
@@ -299,6 +433,115 @@ export async function setupOpenCodeV2(
       }
     }
   };
+  // A tool.before hook's requestApproval: the user decides through the host's
+  // own permission prompt, which the evaluate hook below makes ask even where
+  // the session's rules allow the request. `assert` resolving is not enough:
+  // it also resolves, unasked, for an evaluation left at allow (probed). Nor is
+  // any one evaluation: the host may evaluate more than once, and a later
+  // permission hook can turn ask back into allow. What counts is that the host
+  // made the request pending, which it says with permission.asked, carrying
+  // the request's metadata: on 2.0.29 and 2.4.6 that event reached the plugin's
+  // subscription before assert settled whenever the host asked, and never when
+  // it did not (.capture/opencode-v2-routes). So the call proceeds only once
+  // that event, for this request id, session, action and tool call, has been heard. Any
+  // rejection is the host's answer and goes back as it came. Everything else
+  // fails closed, since failing open would run the call unapproved: no
+  // `assert` (before 2.0.29, where the capability is not claimed), no
+  // permission.asked within APPROVAL_CONFIRM_MS of assert resolving, or an
+  // error building the request.
+  interface PendingApproval {
+    sessionID: string;
+    /** The call the request is about, as its `source` names it. */
+    messageID: string;
+    callID: string;
+    admitted: boolean;
+    admit: () => void;
+  }
+  const approvals = new Map<string, PendingApproval>();
+  /**
+   * The pending request a permission evaluation or permission.asked payload is
+   * about: its metadata names a request this instance is waiting on, and its
+   * session, action and source (the tool call: type, message id and call id,
+   * carried by both on 2.0.29 and 2.4.6) are that request's. The metadata id is
+   * only a correlation, which any plugin can read and copy; the call it names
+   * must match too.
+   */
+  const pendingFor = (payload: Record<string, unknown>): PendingApproval | undefined => {
+    const metadata = record(payload.metadata);
+    if (payload.action !== APPROVAL_ACTION || metadata.hooknostic !== APPROVAL_METADATA.hooknostic) return undefined;
+    const pending = typeof metadata.request === "string" ? approvals.get(metadata.request) : undefined;
+    const source = record(payload.source);
+    if (
+      pending === undefined ||
+      payload.sessionID !== pending.sessionID ||
+      source.type !== "tool" ||
+      source.messageID !== pending.messageID ||
+      source.id !== pending.callID
+    )
+      return undefined;
+    return pending;
+  };
+  /** The host's permission.asked for a request this instance is waiting on admits it; nothing else does. */
+  const noteAsked = (event: Record<string, unknown>) => {
+    if (event.type !== "permission.asked" || approvals.size === 0) return;
+    const pending = pendingFor(record(event.data));
+    if (pending === undefined) return;
+    pending.admitted = true;
+    pending.admit();
+  };
+  const approve = async (native: Record<string, unknown>, reason: string | undefined) => {
+    const because = reason === undefined ? "" : `: ${reason}`;
+    const request = approvalRequestId();
+    let assert: NonNullable<NonNullable<OpenCodeV2Context["permission"]>["assert"]>;
+    let input: OpenCodeV2Assertion & { source: NonNullable<OpenCodeV2Assertion["source"]> };
+    try {
+      const found = ctx.permission?.assert;
+      const sessionID = native.sessionID;
+      if (typeof found !== "function" || typeof sessionID !== "string")
+        throw new HooknosticBlock(`approval was requested, but this OpenCode build cannot ask for it${because}`);
+      assert = found;
+      const { agent, messageID, id } = native;
+      // Every captured execute.before carries both; without them the request
+      // could not be told from another call's, so it is not made.
+      if (typeof messageID !== "string" || typeof id !== "string")
+        throw new HooknosticBlock(`approval was requested, but the call carries no id to ask for it by${because}`);
+      input = {
+        sessionID,
+        ...(typeof agent === "string" ? { agent } : {}),
+        action: APPROVAL_ACTION,
+        resources: [String(native.tool)],
+        source: { type: "tool", messageID, id },
+        metadata: { ...APPROVAL_METADATA, request, ...(reason === undefined ? {} : { reason }) },
+      };
+    } catch (error) {
+      if (isBlock(error)) throw error;
+      reportInternalError(error, "execute.before");
+      throw new HooknosticBlock(`approval was requested, but it could not be asked for${because}`);
+    }
+    let admit!: () => void;
+    const heard = new Promise<true>((resolve) => (admit = () => resolve(true)));
+    const pending: PendingApproval = {
+      sessionID: input.sessionID,
+      messageID: input.source.messageID,
+      callID: input.source.id,
+      admitted: false,
+      admit,
+    };
+    approvals.set(request, pending);
+    let admitted = false;
+    try {
+      await assert.call(ctx.permission, input);
+      // The event normally came first; a subscription running late gets a bounded wait.
+      admitted = pending.admitted || (await withTimeout(heard, APPROVAL_CONFIRM_MS, controller.signal)) === true;
+    } catch (error) {
+      if (typeof error !== "object" || error === null) throw new HooknosticBlock(String(error));
+      hostAnswers.add(error);
+      throw error;
+    } finally {
+      approvals.delete(request);
+    }
+    if (!admitted) throw new HooknosticBlock(`approval was requested, but OpenCode did not ask for it${because}`);
+  };
   // Off the subscription loop and serial per session: a turn.stop hook may run
   // for minutes, and awaiting it inline would hold every later event behind it.
   // Fails open in its own catch, as failingOpen would: wrapping `work` instead
@@ -324,6 +567,14 @@ export async function setupOpenCodeV2(
     subagent?: OpenCodeV2Child,
   ) => {
     let event: HookEvent;
+    // The input object the host handed a tool call. Read once, before
+    // decoding and only for a tool call, and decoded from this read: hooks see
+    // a copy of this very object, a rewrite is checked against it and written
+    // into it, and checking any other effect reads nothing, whatever a hook has
+    // since put in the slot. An input the decoder cannot clone (a proxy) ends
+    // the call here, reported, before any write.
+    const toolCall = hook === "execute.before";
+    const handedInput = toolCall ? native.input : undefined;
     const shell = typeof native.sessionID === "string" ? statedShells.get(native.sessionID) : undefined;
     // Also given to dispatch, which re-derives the view after a rewrite and
     // could not otherwise know a dialect the first input had no view to carry.
@@ -337,6 +588,7 @@ export async function setupOpenCodeV2(
           ...(shell !== undefined ? { shell } : {}),
           ...(child ? { child } : {}),
           ...(subagent ? { subagent } : {}),
+          ...(toolCall ? { toolInput: { value: handedInput } } : {}),
         },
       );
     } catch (error) {
@@ -352,15 +604,18 @@ export async function setupOpenCodeV2(
       shellCodec: opencodeV2ShellCodec,
       ...(shellDialect !== undefined ? { shellDialect } : {}),
       fileCodec: opencodeV2FileCodec,
+      // A rewrite is written into the host's input object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedInput),
       ...(options.policy ? { policy: options.policy } : {}),
       ...(options.minimumCapabilityLevel ? { minimumCapabilityLevel: options.minimumCapabilityLevel } : {}),
       ...(options.pluginRoot ? { plugin: { root: options.pluginRoot } } : {}),
     });
-    // In-process, so the channel is console.error, as on v1 and Pi; stdout is
-    // not ours. Reported before any block returns or throws, so a failed
-    // handler is named even when another hook blocks.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) console.error(diagnostics);
+    // Reported before any block returns or throws, so a failed handler is
+    // named even when another hook blocks; and never throwing, so a failing
+    // report cannot drop a block or a rewrite.
+    reportHandlerErrors(result);
     const application = planOpenCodeV2Application(result);
     if (application.throwMessage !== undefined) {
       if (event.event === "permission.request") {
@@ -392,16 +647,55 @@ export async function setupOpenCodeV2(
       }
       throw new HooknosticBlock(application.throwMessage);
     }
-    if (
-      application.input !== undefined &&
-      native.input &&
-      typeof native.input === "object" &&
-      application.input &&
-      typeof application.input === "object"
-    ) {
-      const replacement = structuredClone(application.input);
-      for (const key of Object.keys(native.input)) delete (native.input as Record<string, unknown>)[key];
-      Object.defineProperties(native.input, Object.getOwnPropertyDescriptors(replacement));
+    // With an approval due, a rewrite that is not applied would have the user
+    // approve, and the host run, the original call: a write that fails is
+    // reported and blocks the call instead. A replacement the shim cannot
+    // write in place (replaceInput(null), a string, an array, or anything for
+    // an input that is not a plain object) never gets here: dispatch refuses
+    // it first (HN401), and the call is asked about as it stands.
+    const approvalDue = application.approval !== undefined && hook === "execute.before";
+    const unapplied = () =>
+      new HooknosticBlock(
+        `approval was requested, but the call's rewritten input could not be applied${application.approval?.reason === undefined ? "" : `: ${application.approval.reason}`}`,
+      );
+    if (application.input !== undefined) {
+      // The writer rereads the host's input slot in here too, so with an
+      // approval due an input that throws when read again or inspected blocks
+      // without asking, like any write that cannot complete.
+      try {
+        // Anything that would stop the write, a hook having put another input
+        // in the slot included, is an internal error before anything is changed.
+        writeRewrite(
+          handedInput,
+          () => native.input,
+          application.input,
+          () => (event as { tool?: { input?: unknown } }).tool?.input,
+          clone,
+        );
+      } catch (error) {
+        // Without an approval due, a rewrite that cannot be applied fails
+        // open, as if no hook had run.
+        if (!approvalDue) throw error;
+        reportInternalError(error, hook);
+        throw unapplied();
+      }
+    }
+    if (application.approval !== undefined && hook === "execute.before")
+      await approve(native, application.approval.reason);
+    // A prompt has no system array: its context is put as an instruction entry
+    // of its own, keyed by this plugin and the prompt's message id, before the
+    // prompt is admitted. A put that fails is the shim's error, reported by the
+    // guard; the prompt goes ahead without the context.
+    if (hook === "prompt" && application.system) {
+      const put = ctx.session.instructions?.entry?.put;
+      const { sessionID, messageID } = native;
+      const key = typeof messageID === "string" ? promptContextKey(messageID, contextPlugin) : undefined;
+      if (typeof put === "function" && typeof sessionID === "string" && key !== undefined)
+        await put.call(ctx.session.instructions?.entry, {
+          sessionID,
+          key,
+          value: application.system.map((part) => part.text).join("\n\n"),
+        });
     }
     if (application.content !== undefined && native.result && typeof native.result === "object")
       (native.result as Record<string, unknown>).content = application.content;
@@ -618,16 +912,47 @@ export async function setupOpenCodeV2(
           }),
         ),
       );
-    if (events.has("permission.request")) {
+    // The shim's own approval request (approve, above) must ask even where the
+    // session's rules allow it, as a hook's ask overrides an allow rule on
+    // Claude: only allow becomes ask. A deny rule never reaches this hook
+    // (probed on 2.0.29 and 2.4.6), and every other evaluation is left alone.
+    // Every evaluation of a pending request is made to ask, however many the
+    // host makes, and none of them decides anything here: a write the host
+    // refuses, a later hook turning ask back into allow, or a further
+    // evaluation left at allow all end with the host not asking, so no
+    // permission.asked comes and approve blocks the call. It is no native
+    // permission request, so no permission.request hook sees it.
+    const approvalLevel = options.capabilities["tool.before.requestApproval"];
+    const approves =
+      approvalLevel !== undefined &&
+      approvalLevel !== "unsupported" &&
+      typeof ctx.permission?.assert === "function" &&
+      plugin.hooks.some(
+        (h) =>
+          h.event === "tool.before" &&
+          hookAppliesToTarget(h, targetId) &&
+          h.capabilities["tool.before.requestApproval"] !== undefined,
+      );
+    if (events.has("permission.request") || approves) {
       if (!ctx.permission) throw new Error("OpenCode v2 permission domain is unavailable");
       registrations.push(
         await ctx.permission.hook(
           "evaluate",
-          guarded("evaluate", (e) => run("evaluate", e)),
+          guarded("evaluate", async (e) => {
+            const metadata = record(e.metadata);
+            if (e.action === APPROVAL_ACTION && metadata.hooknostic === APPROVAL_METADATA.hooknostic) {
+              // Only the evaluation of the very call a pending request is about.
+              if (approves && pendingFor(e) !== undefined && e.effect === "allow") e.effect = "ask";
+              return;
+            }
+            if (events.has("permission.request")) await run("evaluate", e);
+          }),
         ),
       );
     }
-    if (subscribes) {
+    // Approval alone also needs the subscription, for the host's
+    // permission.asked, but takes no part in the reload group's claims.
+    if (subscribes || approves) {
       // Before the task starts, though its first step runs synchronously
       // anyway: an older instance must already yield to this one for the
       // first event this subscription can hear. The other way round is not
@@ -636,8 +961,10 @@ export async function setupOpenCodeV2(
       // hears it. No such lag was seen in any capture (no event the old
       // instance heard after this setup was missing here); closing it would
       // need the host to say when each subscription started.
-      group.live.add(peer);
-      joined = true;
+      if (subscribes) {
+        group.live.add(peer);
+        joined = true;
+      }
       task = (async () => {
         try {
           for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
@@ -646,6 +973,8 @@ export async function setupOpenCodeV2(
             // Per event: one the shim cannot read must not end the subscription,
             // and with it every later session.start and turn.stop.
             try {
+              noteAsked(event);
+              if (!subscribes) continue;
               const data =
                 event.data !== null && typeof event.data === "object" ? (event.data as Record<string, unknown>) : {};
               const sessionID = typeof data.sessionID === "string" ? data.sessionID : "";

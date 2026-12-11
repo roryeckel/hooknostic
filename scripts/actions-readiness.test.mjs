@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 it("routes bot updates through readiness while humans, forks, and master pushes keep full CI", () => {
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -96,6 +97,32 @@ it.each([" M example", "?? example", " D example"])(
     );
   },
 );
+
+// examples/local-project commits a generated runtime and manifest too
+// (.hooknostic/artifacts, integration.json). A stub git reports a change only
+// when its pathspec names that folder, so each check must name it to fail.
+const LOCAL_PROJECT_ONLY = `pnpm() { :; }
+git() {
+  if [[ "$1" == status && " $* " == *" examples/local-project"* ]]; then echo ' M examples/local-project/.hooknostic/integration.json'; fi
+}`;
+
+it("fails the reproducibility check when generation changes the committed examples/local-project", () => {
+  const result = runWatchStep("Committed example artifacts are reproducible", {}, LOCAL_PROJECT_ONLY, "ci", 1);
+  expect(result.stdout).toContain("examples/local-project/.hooknostic/integration.json");
+});
+
+// The Renovate-only check is as master has it: it compares only what the
+// Renovate artifact writer writes (scripts/renovate-artifacts.mjs). A stale
+// examples/local-project is caught by the reproducibility check above.
+it("leaves examples/local-project out of the Renovate-only check", () => {
+  runWatchStep("Require current generated artifacts", {}, LOCAL_PROJECT_ONLY, "ci", 0);
+});
+
+it("fails the reproducibility check when git status fails, rather than reading its empty output as clean", () => {
+  // A failing git with no output: under the step's set -e, a status that
+  // cannot be read must fail the step, never pass as "no changes".
+  runWatchStep("Committed example artifacts are reproducible", {}, "pnpm() { :; }\ngit() { return 25; }", "ci", 25);
+});
 
 it("allows the matrix for clean Renovate artifacts but fails closed on build or git errors", () => {
   runWatchStep("Require current generated artifacts", {}, "pnpm() { :; }\ngit() { :; }", "ci");
@@ -344,43 +371,293 @@ it("reports a failed prepare step as a prepare failure, not an install failure",
   expect(capture("success", "success")).toBe("pass");
 });
 
-// The drift step's real body, with docker replaced by a stub that records
-// each call and exits with the code given for its network mode.
-function runDriftDrive({ bridge = 0, none = 0, forceLlm = "false", installed = false, stale = false }) {
+// The drift step's real body, with docker replaced by a stub that records each
+// call and exits with the code given for its network mode. The staging call
+// really runs scripts/stage-drift-capture.mjs, with the container's /drift
+// mapped to the step's scratch root, as the container user would; the host's
+// collect-drift-capture.mjs runs as the step runs it.
+const SCRIPTS = fileURLToPath(new URL(".", import.meta.url)).replaceAll("\\", "/");
+
+/** Each harness's capture folder in its run folder, and the record its tee writes. */
+const LAYOUT = {
+  claude: { label: "claude", sink: "captured", record: "SessionStart.jsonl" },
+  "opencode-v1": { label: "opencode", sink: ".opencode/plugins/captured", record: "chat.message.jsonl" },
+  "opencode-v2": { label: "hooknostic-v2", sink: "captured", record: "events.jsonl" },
+};
+
+/**
+ * Runs the drift step. `records` lays out what the drive left, as the driver
+ * does: "present" (this run's record, and an earlier run's folder beside it),
+ * "empty" (this run's record file, empty; OpenCode v1's plugin-load.jsonl,
+ * which is no hook record, beside it), "missing" (the manifest names a capture
+ * folder the run never made), "outside" (the manifest names a folder outside
+ * the scratch root, which staging refuses), "unreachable" (as present, with the
+ * run folders made unreachable once staged, as they are to a host uid that
+ * cannot traverse the container user's 0700 folders), or undefined (nothing).
+ */
+function runDriftStep({
+  harness = "claude",
+  bridge = 0,
+  none = 0,
+  forceLlm = "false",
+  installed = false,
+  stale = false,
+  records,
+  stageExit,
+  oldStage = false,
+  takenUpload = false,
+  collectorKilled = false,
+}) {
+  const { label, sink, record } = LAYOUT[harness];
+  // OpenCode v1's plugin writes plugin-load.jsonl when it loads, before any hook: no evidence of one.
+  const synthetic = harness === "opencode-v1" ? `echo '{}' > "$run/${label}-this/${sink}/plugin-load.jsonl"` : ":";
+  const layouts = {
+    present: `mkdir -p "$run/${label}-older/${sink}" "$run/${label}-this/${sink}"
+          echo '{}' > "$run/${label}-older/${sink}/earlier.jsonl"
+          echo '{}' > "$run/${label}-this/${sink}/${record}"
+          ${synthetic}`,
+    empty: `mkdir -p "$run/${label}-this/${sink}"
+          : > "$run/${label}-this/${sink}/${record}"
+          ${synthetic}`,
+    missing: `mkdir -p "$run/${label}-this"`,
+    outside: `mkdir -p "$SCRATCH_ROOT/../elsewhere"
+          echo '{}' > "$SCRATCH_ROOT/../elsewhere/${record}"`,
+  };
+  layouts.unreachable = layouts.present;
+  const captured = records === "outside" ? "../elsewhere" : `${harness}/${label}-this/${sink}`;
+  const lay =
+    records === undefined
+      ? ""
+      : `run="$SCRATCH_ROOT/${harness}"
+          ${layouts[records]}
+          printf '{"harness":"${harness}","captured":"${captured}"}\\n' > "$SCRATCH_ROOT/$MANIFEST"`;
+  // After staging, the run folders are unreachable: renamed away and, where the
+  // file system honours it, mode 000. The host copy must not need them.
+  const hide =
+    records === "unreachable"
+      ? `mv "$SCRATCH_ROOT/${harness}" "$SCRATCH_ROOT/.unreachable" && chmod 000 "$SCRATCH_ROOT/.unreachable"`
+      : ":";
   const result = runWatchStep(
     "Run the drift capture-compare",
     {
       "inputs.force_llm": forceLlm,
-      "matrix.harness": "claude",
-      "matrix.pkg": "@anthropic-ai/claude-code",
-      "matrix.latest": "2.1.330",
-      "matrix.bootstrap": "install.cjs",
+      "matrix.harness": harness,
+      "matrix.pkg": "harness-package",
+      "matrix.latest": "1.0.0",
+      "matrix.bootstrap": "bootstrap.js",
     },
     `mkdir -p .github/node/playback && echo 24.22.3 > .github/node/playback/.node-version
     ${stale ? "mkdir -p drift && : > drift/installed" : ""}
+    ${
+      oldStage
+        ? `for old in "staged-${harness}" "staged-${harness}-1-1-1"; do mkdir -p "drift/$old" && echo '{}' > "drift/$old/${record}"; done`
+        : ""
+    }
+    # The run id, pinned: the clock fixed and $RANDOM seeded, so this prelude can
+    # name the upload folder the step will choose.
+    date() { echo 1700000000; }
+    RANDOM=11; PINNED_ID="$(date +%s)-$$-$RANDOM"; RANDOM=11
+    ${
+      takenUpload
+        ? `mkdir "captured-${harness}-$PINNED_ID" && echo '{}' > "captured-${harness}-$PINNED_ID/stale-${record}"`
+        : ""
+    }
     GITHUB_WORKSPACE="$PWD"
-    docker() {
-      case "$*" in
-        *"--network bridge"*) echo "docker: bridge" >> calls.txt; ${installed ? ': > "$SCRATCH_ROOT/installed";' : ""} return ${bridge} ;;
-        *"--network none"*) echo "docker: none" >> calls.txt; return ${none} ;;
+    # A collector killed by the runner after its first copy (the preload ends
+    # its own process, as a cancelled job or an out-of-memory kill would).
+    ${
+      collectorKilled
+        ? `echo 'import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; const copy = fs.copyFileSync; fs.copyFileSync = (...args) => { copy(...args); process.kill(process.pid, "SIGKILL"); }; syncBuiltinESMExports();' > kill-after-copy.mjs`
+        : ""
+    }
+    node() {
+      case "$1" in
+        ${collectorKilled ? `scripts/collect-drift-capture.mjs) script="$1"; shift; command node --import ./kill-after-copy.mjs "${SCRIPTS}\${script#scripts/}" "$@" ;;` : ""}
+        scripts/*) script="$1"; shift; command node "${SCRIPTS}\${script#scripts/}" "$@" ;;
+        *) command node "$@" ;;
       esac
     }
-    trap 'cat calls.txt "$GITHUB_OUTPUT"' EXIT`,
+    docker() {
+      case "$*" in
+        *stage-drift-capture*)
+          echo "docker: stage" >> calls.txt
+          # The container's own script (sh -ec <script> sh <id> <manifest> <staged>),
+          # run as it would run there, with /drift this step's scratch root.
+          local args=("$@") n=$#
+          local script="\${args[n-5]}"
+          script="\${script//\\/drift/$SCRATCH_ROOT}"
+          script="\${script//exec /}"
+          ( set -e; set -- "\${args[n-3]}" "\${args[n-2]}" "\${args[n-1]}"; eval "$script" )
+          local code=$?
+          ${hide}
+          ${stageExit === undefined ? "" : `code=${stageExit}`}
+          return $code ;;
+        *"--network bridge"*)
+          echo "docker: bridge" >> calls.txt
+          ${installed ? ': > "$SCRATCH_ROOT/installed";' : ""}
+          ${forceLlm === "true" ? lay : ""}
+          return ${bridge} ;;
+        *"--network none"*)
+          echo "docker: none" >> calls.txt
+          ${lay}
+          return ${none} ;;
+      esac
+    }
+    trap '{ cat calls.txt "$GITHUB_OUTPUT"; } || true; { find . \\( -path "./captured-*" -o -path "./.captured-*" \\) -type f 2>/dev/null | sort; } || true; chmod -R 755 drift 2>/dev/null || true' EXIT`,
   );
-  return result.stdout.split(/\r?\n/).filter((line) => /^(docker: |code=|failed_phase=)/.test(line));
+  const lines = result.stdout.split(/\r?\n/);
+  // The folder the upload step names (steps.drive.outputs.upload), and what is in it.
+  const upload = lines.find((line) => line.startsWith("upload="))?.slice("upload=".length);
+  const files = lines.filter((line) => line.startsWith("./captured-")).map((line) => line.slice(2));
+  return {
+    calls: lines.filter((line) => /^(docker: |code=|failed_phase=)/.test(line)),
+    errors: lines.filter((line) => line.startsWith("::error::")),
+    upload,
+    uploaded:
+      upload === undefined
+        ? []
+        : files.filter((file) => file.startsWith(`${upload}/`)).map((file) => file.slice(upload.length + 1)),
+    files,
+    // A collector's unfinished copy, in its hidden sibling.
+    partial: lines.filter((line) => line.startsWith("./.captured-")).map((line) => line.slice(2)),
+  };
 }
 
 it("records which part of drift's phase 1 failed, as verify's labels do, and runs no drive", () => {
-  expect(runDriftDrive({ bridge: 1 })).toEqual(["docker: bridge", "code=1", "failed_phase=install"]);
+  const calls = (options) => runDriftStep(options).calls;
+  expect(calls({ bridge: 1 })).toEqual(["docker: bridge", "docker: stage", "code=1", "failed_phase=install"]);
   // The install and bootstrap left their marker, so the prepare failed.
-  expect(runDriftDrive({ bridge: 1, installed: true })).toEqual(["docker: bridge", "code=1", "failed_phase=prepare"]);
+  expect(calls({ bridge: 1, installed: true })).toEqual([
+    "docker: bridge",
+    "docker: stage",
+    "code=1",
+    "failed_phase=prepare",
+  ]);
   // A marker left from before the step cannot count: the step removes it first.
-  expect(runDriftDrive({ bridge: 1, stale: true })).toEqual(["docker: bridge", "code=1", "failed_phase=install"]);
+  expect(calls({ bridge: 1, stale: true })).toEqual([
+    "docker: bridge",
+    "docker: stage",
+    "code=1",
+    "failed_phase=install",
+  ]);
   // A drive failure in phase 2 is the drive's, as before.
-  expect(runDriftDrive({ none: 6 })).toEqual(["docker: bridge", "docker: none", "code=6", "failed_phase="]);
-  expect(runDriftDrive({ none: 4 })).toEqual(["docker: bridge", "docker: none", "code=4", "failed_phase="]);
+  expect(calls({ none: 6 })).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=6", "failed_phase="]);
+  expect(calls({ none: 4 })).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=4", "failed_phase="]);
   // The llm transport installs and drives in one container, so it names no phase.
-  expect(runDriftDrive({ bridge: 6, forceLlm: "true" })).toEqual(["docker: bridge", "code=6", "failed_phase="]);
+  expect(calls({ bridge: 6, forceLlm: "true" })).toEqual([
+    "docker: bridge",
+    "docker: stage",
+    "code=6",
+    "failed_phase=",
+  ]);
+});
+
+// A clean verdict needs this invocation's records: the drive's exit 0 with
+// none copied is failed_phase=records, and the exit code stays the drive's.
+describe.each(Object.keys(LAYOUT))("the %s drift step's records", (harness) => {
+  const { record } = LAYOUT[harness];
+
+  it("uploads this run's records, none of an earlier run's, and lets exit 0 stand", () => {
+    const run = runDriftStep({ harness, records: "present" });
+    expect(run.calls).toEqual(["docker: bridge", "docker: none", "docker: stage", "code=0", "failed_phase="]);
+    expect(run.errors).toEqual([]);
+    const expected = [record];
+    if (harness === "opencode-v1") expected.push("plugin-load.jsonl");
+    expect(run.upload).toMatch(new RegExp(`^captured-${harness}-\\d+-\\d+-\\d+$`));
+    expect([...run.uploaded].sort()).toEqual(expected.sort());
+  });
+
+  it("copies them from staging though the host cannot reach the run folders", () => {
+    const run = runDriftStep({ harness, records: "unreachable" });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase="]);
+    expect(run.uploaded).toContain(record);
+  });
+
+  it.each(["missing", "empty", "outside"])(
+    "reports records missing when they are %s, keeping exit code 0",
+    (records) => {
+      const run = runDriftStep({ harness, records });
+      expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+      expect(run.errors).toEqual([`::error::drift ${harness}: the drive exited 0, but no non-empty record was copied`]);
+    },
+  );
+
+  // A failed or refused stage is no evidence, whatever is on disk, and nothing
+  // of an earlier run, or of a folder this run did not make, is uploaded.
+  it("reports records missing when staging fails beside an earlier stage holding a record", () => {
+    const run = runDriftStep({ harness, records: "missing", oldStage: true });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.upload).toBeUndefined();
+    expect(run.files.some((file) => file.endsWith(record))).toBe(false);
+  });
+
+  it("reports records missing when the stage copied part of the records and then failed", () => {
+    const run = runDriftStep({ harness, records: "present", stageExit: 137 });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.upload).toBeUndefined();
+    expect(run.files).toEqual([]);
+  });
+
+  it("refuses an upload folder that already exists, and uploads none of it", () => {
+    const run = runDriftStep({ harness, records: "present", takenUpload: true });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.upload).toBeUndefined();
+    // The stale file is still on disk, and only there; it is not this run's upload.
+    expect(run.files).toEqual([expect.stringMatching(new RegExp(`^captured-${harness}-\\d+-\\d+-\\d+/stale-`))]);
+  });
+
+  it("publishes no upload when the collector is killed mid-copy, and leaves nothing partial where the upload looks", () => {
+    const run = runDriftStep({ harness, records: "present", collectorKilled: true });
+    expect(run.calls.slice(-2)).toEqual(["code=0", "failed_phase=records"]);
+    expect(run.errors).toEqual([`::error::drift ${harness}: the drive exited 0, but no non-empty record was copied`]);
+    expect(run.upload).toBeUndefined();
+    expect(run.files).toEqual([]);
+    // It was killed after copying one file, which stays in its hidden sibling.
+    expect(run.partial).toEqual([expect.stringMatching(new RegExp(`^\\.captured-${harness}-[\\d-]+\\.partial-\\d+/`))]);
+  });
+
+  it("keeps a failed drive's own code and phase, with records or without", () => {
+    expect(runDriftStep({ harness, none: 4, records: "present" }).calls.slice(-2)).toEqual(["code=4", "failed_phase="]);
+    expect(runDriftStep({ harness, none: 6 }).calls.slice(-2)).toEqual(["code=6", "failed_phase="]);
+    expect(runDriftStep({ harness, bridge: 1, installed: true }).calls.slice(-2)).toEqual([
+      "code=1",
+      "failed_phase=prepare",
+    ]);
+  });
+});
+
+/**
+ * The upload step's `path:` patterns as upload-artifact reads them
+ * (@actions/glob: one pattern a line, trimmed, empty lines and # comments
+ * skipped), with its expressions evaluated for `upload` (an unset step output
+ * is "").
+ */
+function uploadPatterns(upload) {
+  const source = readFileSync(new URL("../.github/workflows/harness-watch.yml", import.meta.url), "utf8");
+  const step = source
+    .split(/\r?\n {6}- /)
+    .find((body) => /^name: Upload verdict, report, and raw captures\r?$/m.test(body));
+  const block = step.split(/\r?\n {10}path: \|\r?\n/)[1].split(/\r?\n(?! {12})/)[0];
+  const context = {
+    matrix: { harness: "claude" },
+    steps: { drive: { outputs: { upload } } },
+    format: (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)])),
+  };
+  return block
+    .replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression) => String(new Script(expression).runInNewContext(context)))
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+}
+
+it("names the captures in the upload step only when the drive step published a finished collection", () => {
+  expect(uploadPatterns("captured-claude-1700000000-42-7")).toEqual([
+    "drift-verdict-claude.json",
+    "drift-report-claude.log",
+    "captured-claude-1700000000-42-7/**",
+  ]);
+  // Unset: no capture pattern at all, not one that merely matches nothing today.
+  expect(uploadPatterns("")).toEqual(["drift-verdict-claude.json", "drift-report-claude.log"]);
 });
 
 it.each([
@@ -388,10 +665,13 @@ it.each([
   ["install", "4", "install-failure"],
   ["prepare", "1", "prepare-failure"],
   ["prepare", "5", "prepare-failure"],
+  ["records", "0", "records-missing"],
   ["", "0", "clean"],
   ["", "4", "drift"],
   ["", "5", "inconclusive"],
   ["", "6", "drive-failure"],
+  // The drive exited 0 but its records were missing or empty: never clean.
+  ["records", "0", "records-missing"],
 ])("writes drift's verdict (failed phase %j, code %s) as %s", (phase, code, verdict) => {
   const result = runWatchStep("Write the verdict artifact", {
     "steps.drive.outputs.code": code,
@@ -401,6 +681,116 @@ it.each([
     "inputs.force_llm": "false",
   });
   expect(JSON.parse(result.stdout)).toMatchObject({ exitCode: code, verdict });
+});
+
+// The surface extraction step's real body, with node stubbed as the extractor:
+// each call takes the next token ("<exit>" or "<exit>:nofile"; the last one
+// repeats) and, as the extractor does for exits 0, 4 and 6, writes its own
+// verdict to the --verdict-out path unless the token says :nofile.
+function runSurfaceExtract({ exits, lane = "codex", version = "0.175.0", log = "log line" }) {
+  const result = runWatchStep(
+    "Extract and compare the hook surface",
+    {},
+    `export LANE='${lane}' VERSION='${version}'
+    TOKENS=(${exits.join(" ")})
+    node() {
+      echo "node $*" >> calls.txt
+      echo '${log}'
+      local token="\${TOKENS[0]}"
+      if [ "\${#TOKENS[@]}" -gt 1 ]; then TOKENS=("\${TOKENS[@]:1}"); fi
+      local code="\${token%%:*}" out="" prev=""
+      for arg in "$@"; do if [ "$prev" = "--verdict-out" ]; then out="$arg"; fi; prev="$arg"; done
+      if [[ "$token" != *:nofile ]] && { [ "$code" = 0 ] || [ "$code" = 4 ] || [ "$code" = 6 ]; }; then
+        printf '{"from":"extractor","exitCode":"%s"}\\n' "$code" > "$out"
+      fi
+      return "$code"
+    }
+    sleep() { echo "sleep $*" >> calls.txt; }
+    openssl() { echo 0123456789abcdef; }
+    trap 'cat calls.txt 2>/dev/null' EXIT`,
+  );
+  return result.stdout.split(/\r?\n/);
+}
+
+const verdictLine = (lines) => JSON.parse(lines.find((line) => line.startsWith('{"')));
+
+it.each([
+  [["0"], { from: "extractor", exitCode: "0" }],
+  [["4"], { from: "extractor", exitCode: "4" }],
+  [["6", "6"], { from: "extractor", exitCode: "6" }],
+  // The extractor did not finish (a crash), or broke its contract: the step writes the failure.
+  [["1", "1"], { harness: "codex", latest: "0.175.0", exitCode: "1", verdict: "extraction-failure" }],
+  [["6:nofile", "6:nofile"], { harness: "codex", latest: "0.175.0", exitCode: "6", verdict: "extraction-failure" }],
+])("keeps the extractor's verdict for exits %j, and writes a failure only when it has none", (exits, verdict) => {
+  const lines = runSurfaceExtract({ exits });
+  expect(verdictLine(lines)).toEqual(verdict);
+  expect(lines).toContain(
+    "node scripts/harness-surface.mjs codex --version 0.175.0 --out surface-codex.json --compare .capture/harness-surface/codex.json --diff-out surface-diff-codex.md --entries-out surface-entries-codex.json --verdict-out surface-verdict-codex.json",
+  );
+});
+
+it("never lets an earlier attempt's verdict stand for a later attempt", () => {
+  // Attempt 1 fails cleanly (6, with its verdict); attempt 2 crashes before writing one.
+  expect(verdictLine(runSurfaceExtract({ exits: ["6", "1"] }))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: "1",
+    verdict: "extraction-failure",
+  });
+  // Attempt 2 exits 4 but leaves no verdict: attempt 1's failure must not be
+  // reported as its outcome; the step's own verdict records the 4 it saw.
+  expect(verdictLine(runSurfaceExtract({ exits: ["6", "4:nofile"] }))).toEqual({
+    harness: "codex",
+    latest: "0.175.0",
+    exitCode: "4",
+    verdict: "extraction-failure",
+  });
+});
+
+it("retries a failed extraction once, a minute later, and never a final verdict", () => {
+  const retried = runSurfaceExtract({ exits: ["6", "4"] });
+  expect(retried.filter((line) => line.startsWith("node "))).toHaveLength(2);
+  expect(retried).toContain("sleep 60");
+  expect(verdictLine(retried)).toEqual({ from: "extractor", exitCode: "4" });
+  for (const final of ["0", "4", "2"]) {
+    const lines = runSurfaceExtract({ exits: [final, "0"] });
+    expect(
+      lines.filter((line) => line.startsWith("node ")),
+      final,
+    ).toHaveLength(1);
+    expect(lines, final).not.toContain("sleep 60");
+  }
+});
+
+it("prints package-derived output and the verdict only with workflow commands stopped", () => {
+  const lines = runSurfaceExtract({ exits: ["4"], log: "::warning::from a package" });
+  const start = lines.indexOf("::stop-commands::0123456789abcdef");
+  const resume = lines.indexOf("::0123456789abcdef::");
+  const injected = lines.indexOf("::warning::from a package");
+  const verdict = lines.findIndex((line) => line.startsWith('{"'));
+  expect(start).toBeGreaterThan(-1);
+  expect(injected).toBeGreaterThan(start);
+  expect(verdict).toBeGreaterThan(start);
+  expect(resume).toBeGreaterThan(Math.max(injected, verdict));
+});
+
+it("rejects a malformed lane or version before running anything", () => {
+  for (const [lane, version] of [
+    ["codex;calc", "0.175.0"],
+    ["codex", "0.175.0$(calc)"],
+    ["../x", "0.175.0"],
+  ]) {
+    const result = runWatchStep(
+      "Extract and compare the hook surface",
+      {},
+      `export LANE='${lane}' VERSION='${version}'
+      node() { echo "NODE_RAN"; }`,
+      "harness-watch",
+      1,
+    );
+    expect(result.stdout).not.toContain("NODE_RAN");
+    expect(result.stdout).toContain("invalid matrix entry");
+  }
 });
 
 it("does not suppress validation because a closed PR names the same version", () => {
@@ -557,7 +947,8 @@ it.each([
       printf '{"verdict":"drift"}' > drift-verdict-codex.json
       jq() {
         echo ARTIFACT_READ >&2
-        if [[ "$1" == "-r" ]]; then echo install-failure; fi
+        # The drift gate reads the playback step's own outcome: one that ran.
+        if [[ "$1" == "-r" && "$2" == ".stepOutcome" ]]; then echo failure; elif [[ "$1" == "-r" ]]; then echo install-failure; fi
       }
       gh() { echo EXTERNAL_CALL >&2; }
       trap 'if [[ -f "$GITHUB_OUTPUT" ]]; then cat "$GITHUB_OUTPUT"; fi' EXIT`,
@@ -570,5 +961,105 @@ it.each([
       expect(result.stderr).toContain("ARTIFACT_READ");
       if (accepted) expect(result.stdout).toContain(accepted);
     }
+  }
+});
+
+// verify uploads an outcome for every leg, install and prepare failures
+// included, so the drift gate keys on the playback step's own outcome: drift
+// runs after a playback that ran, passed or failed, and not after one that
+// never started.
+it.each([
+  ["success", "run=true"],
+  ["failure", "run=true"],
+  ["skipped", "run=false"],
+  ["", "run=false"],
+])("Gate on drift relevance runs drift only after a playback step that ran (%j)", (stepOutcome, expected) => {
+  const result = runWatchStep(
+    "Gate on drift relevance",
+    {
+      "steps.artifact.outcome": "success",
+      "matrix.harness": "codex",
+      "inputs.force_llm": "false",
+      "inputs.dry_run": "false",
+    },
+    `printf '{}' > watch-outcome-codex.json
+    jq() { [[ "$*" == "-r .stepOutcome watch-outcome-codex.json" ]] && echo "${stepOutcome}"; }
+    trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+  );
+  expect(result.stdout.split("\n")).toContain(expected);
+});
+
+// A passing lane can open its record PR and then lose its drift artifact to a
+// timeout, a cancellation or an upload failure. The coordinator holds the PR
+// without a verdict, so publish-verdict names the hold, but only after this
+// run's matching passing playback.
+it.each([
+  [0, true],
+  [1, false],
+])(
+  "Resolve verdict marks a missing verdict only for this run's matching passing playback (jq -e exits %i)",
+  (status, missing) => {
+    const result = runWatchStep(
+      "Resolve verdict",
+      {
+        "steps.verdict.outcome": "failure",
+        "steps.outcome.outcome": "success",
+        "matrix.harness": "codex",
+        "matrix.latest": "0.0.0-readiness-probe",
+      },
+      `printf '{}' > watch-outcome-codex.json
+    jq() { echo "JQ $*" >&2; return ${status}; }
+    trap 'cat "$GITHUB_OUTPUT"' EXIT`,
+    );
+    expect(result.stderr).toContain(
+      'JQ -e --arg h codex --arg v 0.0.0-readiness-probe .harness == $h and .latest == $v and .outcome == "pass" watch-outcome-codex.json',
+    );
+    const outputs = result.stdout.split("\n");
+    expect(outputs).toContain("publish=false");
+    expect(outputs.includes("missing=true")).toBe(missing);
+  },
+);
+
+it.each([
+  ["the open matching record PR", '{"url":"https://github.com/owner/project/pull/7"}', 0, true],
+  ["a closed or differently titled PR", '{"url":"https://github.com/owner/project/pull/7"}', 1, false],
+  ["no PR", "", 0, false],
+])("reports a missing drift verdict in the run summary, and comments it on %s only", (_, view, matches, commented) => {
+  const title = "harness-watch: codex 0.0.0-readiness-probe playback validation";
+  const result = runWatchStep(
+    "Report a missing drift verdict after a matching passing playback",
+    {
+      "github.server_url": "https://github.com",
+      "github.repository": "owner/project",
+      "github.run_id": "123",
+      "matrix.harness": "codex",
+      "matrix.latest": "0.0.0-readiness-probe",
+    },
+    `export GITHUB_STEP_SUMMARY=summary.md
+    gh() {
+      # The step silences gh pr view's stderr, so calls go to a log.
+      echo "GH $*" >> gh.log
+      if [[ "$1 $2" == "pr view" ]]; then [[ -n '${view}' ]] && echo '${view}' || return 1; fi
+    }
+    jq() {
+      echo "JQ $*" >&2
+      if [[ "$1" == "-e" ]]; then return ${matches}; fi
+      if [[ "$*" == "-r .url" ]]; then echo https://github.com/owner/project/pull/7; fi
+    }
+    trap 'cat summary.md; cat gh.log >&2' EXIT`,
+  );
+  expect(result.stdout).toContain("### Harness drift verdict: codex 0.0.0-readiness-probe");
+  expect(result.stdout).toContain("**missing drift verdict**");
+  expect(result.stderr).toContain("GH pr view harness-watch/codex --json url,title,state");
+  if (view !== "") {
+    expect(result.stderr).toContain(`JQ -e --arg t ${title} .state == "OPEN" and .title == $t`);
+  }
+  const comment = result.stderr.split("\n").find((line) => line.startsWith("GH pr comment"));
+  if (commented) {
+    expect(comment).toContain("GH pr comment https://github.com/owner/project/pull/7 --body");
+    expect(comment).toContain("**missing drift verdict**");
+    expect(comment).toContain("https://github.com/owner/project/actions/runs/123");
+  } else {
+    expect(comment).toBeUndefined();
   }
 });

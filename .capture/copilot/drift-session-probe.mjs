@@ -7,13 +7,19 @@
 // Drives the session scripts/drive-capture-session.mjs drives for copilot (its
 // prepareScratch, the "rewrite" playback on openai-chat, and driveCopilot) and
 // adds a PascalCase tee entry beside its camelCase ones, so one session yields
-// both spellings of the payloads the lane compares. Writes the tees to
-// <scratch>/captured/ and, in surface-probe.mjs's readCaptured shape,
-// <scratch>/captured.json, which `surface-probe.mjs promote` reads once copied
-// to captured/surface/<build>/drift-session/.
+// both spellings of the payloads the lane compares. As the driver does with a
+// given --scratch, it works in a fresh <scratch>/copilot-XXXXXX folder
+// (freshRunFolder), printed first, so nothing already in <scratch> is emptied.
+// driveCopilot starts the harness through the driver's checked launch
+// (driveLaunch), with its own COPILOT_HOME. Writes the tees to
+// <run>/captured/ and, in surface-probe.mjs's readCaptured shape,
+// <run>/captured.json, which `surface-probe.mjs promote` reads once copied to
+// captured/surface/<build>/drift-session/.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { freshRunFolder } from "../../scripts/drive-capture-session-utils.mjs";
 
 const scratchArg = process.argv[2];
 if (scratchArg === undefined) {
@@ -25,7 +31,12 @@ const { startModelPlayback } = await import(
   new URL("../../packages/cli/test/harness-playback.ts", import.meta.url).href
 );
 
-const scratch = drive.prepareScratch(fileURLToPath(new URL("../..", import.meta.url)), "copilot", scratchArg);
+const scratch = drive.prepareScratch(
+  fileURLToPath(new URL("../..", import.meta.url)),
+  "copilot",
+  freshRunFolder(scratchArg, "copilot"),
+);
+console.log(`run folder: ${scratch}`);
 const hooksPath = join(scratch, ".github", "hooks", "drift.json");
 const config = JSON.parse(readFileSync(hooksPath, "utf8"));
 const tee = (label) => ({

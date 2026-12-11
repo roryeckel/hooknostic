@@ -8,7 +8,9 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+
+import { toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
 export const RIPGREP_VERSION = "15.1.0";
 
@@ -120,7 +122,7 @@ async function pinned(path, asset) {
 
 function versionOf(executable) {
   return new Promise((resolve) => {
-    execFile(executable, ["--version"], { timeout: 10000, windowsHide: true }, (error, stdout) =>
+    execFile(executable, ["--version"], { cwd: toolFolder(), env: toolEnvironment(), timeout: 10000, windowsHide: true }, (error, stdout) =>
       resolve(error ? undefined : String(stdout).split(/\r?\n/)[0]),
     );
   });
@@ -147,7 +149,7 @@ async function download(asset, { fetch = globalThis.fetch, attempts = 3, timeout
 
 function run(command, args, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd, env: toolEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -265,7 +267,8 @@ const samePath = (a, b) =>
  * - no INFO line from the harness server (`role=server`), where the bootstrap
  *   runs and logs: such a log could not show a download, however named. The
  *   `--version` and `run` processes log as `role=cli` and do not count;
- * - a ripgrep process other than `expected` logged by the server;
+ * - a ripgrep process logged by the server that is not one of `expected` (a
+ *   path or a list of them: the rg the build's lookup should reach);
  * - when the log reaches the tool calls (`coversTools`: a server line at or
  *   after `toolsFrom`, the first glob/grep call), on a build whose server logs
  *   the processes it starts (2.0.17), no ripgrep among them.
@@ -298,8 +301,10 @@ export function checkRipgrepLog(text, { expected, where = "the harness log", too
   const spawned = [...new Set(processes.filter(isRipgrep))];
   if (coversTools && processes.length && !spawned.length)
     throw new Error(`the harness server logged the processes it started but no ripgrep among them (${where})`);
-  const other = expected ? spawned.filter((command) => !samePath(command, expected)) : [];
-  if (other.length) throw new Error(`OpenCode ran ${other[0]}, not the expected ripgrep ${expected} (${where})`);
+  const accepted = expected === undefined ? [] : [expected].flat();
+  const other = accepted.length ? spawned.filter((command) => !accepted.some((path) => samePath(command, path))) : [];
+  if (other.length)
+    throw new Error(`OpenCode ran ${other[0]}, not the expected ripgrep ${accepted.join(" or ")} (${where})`);
   return { spawned, coversTools };
 }
 
@@ -353,22 +358,59 @@ export async function findOnPath(name, searchPath = "") {
 }
 
 /**
+ * The copies of its own ripgrep a build wrote under `<bin>/ripgrep/` (one
+ * directory per version, `<version>-<hash>` on 2.4.6). From 2.4.5 the Windows
+ * executable embeds ripgrep and writes it there when glob or grep first needs
+ * it; it never looks up `<bin>/rg[.exe]`, the seed (README, "ripgrep
+ * pre-seed").
+ */
+export async function findEmbeddedRipgrep(bin, executable) {
+  const root = join(bin, "ripgrep");
+  const dirs = await readdir(root).catch(() => []);
+  const found = [];
+  for (const dir of dirs.sort()) if (await isFile(join(root, dir, executable))) found.push(join(root, dir, executable));
+  return found;
+}
+
+/**
  * After a run: checkRipgrepLog over the harness logs under `dataHome` (its
- * XDG_DATA_HOME), expecting the seeded ripgrep unless the harness's PATH holds
- * one, which it looks up first; and the seeded file still carries SEED_MTIME,
- * so nothing replaced it. `toolsFrom` is searchToolsCalledAt's time.
+ * XDG_DATA_HOME), and the seeded file still carries SEED_MTIME, so nothing
+ * replaced it. `toolsFrom` is searchToolsCalledAt's time.
+ *
+ * "No download" and "used the seed" are separate results. The download scan
+ * applies to every build. Which rg the server may have run depends on the
+ * lookup the build used: an rg on the harness's PATH, looked up first by every
+ * build read (`path`); else, when the build wrote its own copy under
+ * `<bin>/ripgrep/` (`embedded`, 2.4.5 and later), that copy; else the seed
+ * (`legacy`, the reference build through 2.4.4). Only the legacy lookup
+ * requires the seed. `executable` is the rg the server logged spawning, null
+ * when its log names none (2.3.2 and later log no spawns), and `usedSeed` is
+ * then null too: unknown, not false.
  */
 export async function verifyRipgrepSeed(seed, dataHome, searchPath, toolsFrom) {
   const dir = resolve(dataHome, "opencode", "log");
   const names = (await readdir(dir).catch(() => [])).filter((name) => name.endsWith(".log"));
   const text = (await Promise.all(names.map((name) => readFile(join(dir, name), "utf8")))).join("\n");
-  const onPath = await findOnPath(basename(seed.seeded), searchPath);
-  const expected = onPath ?? seed.seeded;
-  const { spawned, coversTools } = checkRipgrepLog(text, { expected, where: dir, toolsFrom });
+  const executableName = basename(seed.seeded);
+  const onPath = await findOnPath(executableName, searchPath);
+  const embedded = await findEmbeddedRipgrep(dirname(seed.seeded), executableName);
+  const lookup = onPath ? "path" : embedded.length ? "embedded" : "legacy";
+  const accepted = onPath ? [onPath] : embedded.length ? embedded : [seed.seeded];
+  const { spawned, coversTools } = checkRipgrepLog(text, { expected: accepted, where: dir, toolsFrom });
   const info = await stat(seed.seeded).catch(() => undefined);
   if (!info || Math.round(info.mtimeMs / 1000) !== SEED_MTIME.getTime() / 1000)
     throw new Error(
       `the seeded ${seed.seeded} was ${info ? `replaced (modified ${info.mtime.toISOString()})` : "removed"} during the run`,
     );
-  return { expected, spawned, coversTools };
+  const executable = spawned.length === 1 ? spawned[0] : null;
+  return {
+    downloaded: false,
+    lookup,
+    accepted,
+    embedded: embedded.length ? embedded : null,
+    executable,
+    usedSeed: executable === null ? null : samePath(executable, seed.seeded),
+    spawned,
+    coversTools,
+  };
 }

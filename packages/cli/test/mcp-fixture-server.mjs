@@ -10,6 +10,10 @@
  * Constructed test infrastructure, not captured evidence: it exists so a
  * harness's MCP-only channels (Codex `updatedMCPToolOutput`) can be driven
  * by the playback lane without any network or credentials.
+ *
+ * A legacy server: any request it does not serve gets JSON-RPC error -32601,
+ * MCP 2026-07-28's `server/discover` included, so a client that probes for
+ * the newer protocol falls back to `initialize` (mcp-peers.test.ts).
  */
 import { createInterface } from "node:readline";
 

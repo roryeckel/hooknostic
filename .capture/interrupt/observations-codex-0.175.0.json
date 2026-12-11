@@ -1,0 +1,302 @@
+{
+  "harness": "codex",
+  "version": "0.175.0",
+  "notice": "HKN-INTERRUPT-NOTICE-ecbbca9b",
+  "cases": [
+    {
+      "case": "normal",
+      "hooks": [
+        {
+          "event": "SessionStart",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "SessionStart",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "source": "startup"
+          },
+          "replied": null
+        },
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598e-889b-71a1-9668-776b4fa7012a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "UserPromptSubmit",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Stop",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598e-889b-71a1-9668-776b4fa7012a",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "Stop",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "stop_hook_active": false,
+            "last_assistant_message": "ready"
+          },
+          "replied": null
+        }
+      ],
+      "noticeOnScreen": false,
+      "noticeInRequests": false,
+      "screen": [
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project · Reply with the single word ready."
+      ]
+    },
+    {
+      "case": "pending-esc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598e-bcd9-7c81-bba8-0b238b46e00e",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "UserPromptSubmit",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "prompt": "HKN-HOLD-pending-esc Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598e-bcd9-7c81-bba8-0b238b46e00e",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "Interrupt",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-ecbbca9b"
+          }
+        }
+      ],
+      "heldRequest": {
+        "holdMs": 2170,
+        "keyToCloseMs": 56
+      },
+      "noticeOnScreen": true,
+      "noticeInRequests": false,
+      "screen": [
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+        "• Working (3s • esc to interrupt)",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project · Reply with the single word ready.",
+        "↳ Hook · HKN-INTERRUPT-NOTICE-ecbbca9b",
+        "■ Conversation interrupted - use /feedback if something went wrong"
+      ]
+    },
+    {
+      "case": "pending-ctrlc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598e-e535-7cb1-9a1b-52895ed099a6",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "UserPromptSubmit",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "prompt": "HKN-HOLD-pending-ctrlc Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598e-e535-7cb1-9a1b-52895ed099a6",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "Interrupt",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-ecbbca9b"
+          }
+        }
+      ],
+      "heldRequest": {
+        "holdMs": 2004,
+        "keyToCloseMs": 2
+      },
+      "noticeOnScreen": true,
+      "noticeInRequests": false,
+      "screen": [
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+        "↳ Hook · HKN-INTERRUPT-NOTICE-ecbbca9b",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "• Working (2s • esc to interrupt)",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project · Reply with the single word ready."
+      ]
+    },
+    {
+      "case": "tool-esc",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598f-0a59-7bf2-ac39-91be7da67f85",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "UserPromptSubmit",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "prompt": "HKN-TOOL-tool-esc Use the shell tool once to wait."
+          },
+          "replied": null
+        },
+        {
+          "event": "PreToolUse",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598f-0a59-7bf2-ac39-91be7da67f85",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "PreToolUse",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
+            },
+            "tool_use_id": "call_playback"
+          },
+          "replied": null
+        },
+        {
+          "event": "Interrupt",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598f-0a59-7bf2-ac39-91be7da67f85",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "Interrupt",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions"
+          },
+          "replied": {
+            "systemMessage": "HKN-INTERRUPT-NOTICE-ecbbca9b"
+          }
+        }
+      ],
+      "noticeOnScreen": true,
+      "noticeInRequests": false,
+      "screen": [
+        "~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+        "↳ Hook · HKN-INTERRUPT-NOTICE-ecbbca9b",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "• Working (5s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project · Reply with the single word ready.",
+        "↳ Hook · HKN-INTERRUPT-NOTICE-ecbbca9b"
+      ]
+    },
+    {
+      "case": "prompt-stop",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598f-399e-7be1-a9b8-e98bf62445cc",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "UserPromptSubmit",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": {
+            "continue": false,
+            "stopReason": "HKN-PROMPT-STOP"
+          }
+        }
+      ],
+      "noticeOnScreen": true,
+      "noticeInRequests": false,
+      "screen": [
+        "↳ Hook · HKN-INTERRUPT-NOTICE-ecbbca9b",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project · Reply with the single word ready."
+      ]
+    },
+    {
+      "case": "after",
+      "hooks": [
+        {
+          "event": "UserPromptSubmit",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598f-564e-7373-97b2-3b157b35579d",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "UserPromptSubmit",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "prompt": "Reply with the single word ready."
+          },
+          "replied": null
+        },
+        {
+          "event": "Stop",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "turn_id": "01a2598f-564e-7373-97b2-3b157b35579d",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "Stop",
+            "model": "hooknostic-playback",
+            "permission_mode": "bypassPermissions",
+            "stop_hook_active": false,
+            "last_assistant_message": "ready"
+          },
+          "replied": null
+        },
+        {
+          "event": "SessionEnd",
+          "payload": {
+            "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+            "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+            "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+            "hook_event_name": "SessionEnd",
+            "reason": "other"
+          },
+          "replied": null
+        }
+      ],
+      "noticeOnScreen": true,
+      "noticeInRequests": false,
+      "screen": [
+        "↳ Hook · HKN-INTERRUPT-NOTICE-ecbbca9b",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project · Reply with the single word ready."
+      ],
+      "modelToldOnNextTurn": [
+        "Wall time: 4.7 seconds\naborted by user",
+        "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"
+      ]
+    }
+  ]
+}

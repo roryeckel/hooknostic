@@ -16,22 +16,34 @@
 // .capture/opencode-notice/captured/<family>-<version>-<mode>-<variant>/ (git-ignored).
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { startModelPlayback, openCodePlaybackConfigHome, prepareOpenCodePluginDependency } = await import(
-  pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
-);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const {
+  assertPlaybackLaunch,
+  launchEnvironment,
+  openCodePlaybackConfigHome,
+  playbackLaunch,
+  prepareOpenCodePluginDependency,
+  startModelPlayback,
+} = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const requireCli = createRequire(join(REPO, "packages/cli/package.json"));
 
-const [family, mode, variant = "toast"] = process.argv.slice(2);
+// `--out <dir>` (taken before the positional arguments): where this run's
+// folder goes, instead of the git-ignored captured/ in the checkout.
+const args = process.argv.slice(2);
+const outAt = args.indexOf("--out");
+const [, outOperand] = outAt === -1 ? [] : args.splice(outAt, 2);
+if (outAt !== -1 && !outOperand) throw new Error("--out needs a folder");
+const OUT_ROOT = outOperand ? resolve(outOperand) : join(REPO, ".capture/opencode-notice/captured");
+const [family, mode, variant = "toast"] = args;
 if (!["v1", "v2"].includes(family) || !["tui", "attach", "run", "serve"].includes(mode)) {
   throw new Error("usage: drive.mjs <v1|v2> <tui|attach|run|serve> [variant]");
 }
@@ -42,8 +54,6 @@ const ROUTES = {
 if (!ROUTES) throw new Error(`unknown ${family} variant ${variant}`);
 
 const BINARY = process.env["HKN_OPENCODE_BINARY"] ?? "opencode";
-const VERSION = execFileSync(BINARY, ["--version"], { encoding: "utf8" }).trim().replace(/^opencode v/, "");
-if (!VERSION.startsWith(family === "v1" ? "1." : "2.")) throw new Error(`${BINARY} is ${VERSION}, not ${family}`);
 const NOTICE = `HKN-NOTICE-${randomBytes(4).toString("hex")}`;
 const MODEL_ID = "hooknostic-playback";
 const PASSWORD = "hooknostic-notice";
@@ -57,12 +67,22 @@ const trace = join(root, "trace.jsonl");
 writeFileSync(trace, "");
 
 const model = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "ready" }]);
-const env = {};
-for (const [name, value] of Object.entries(withoutCredentials())) {
-  if (/^(CLAUDE|OPENCODE)/.test(name) || name === "AI_AGENT") continue;
-  env[name] = value;
-}
-Object.assign(env, {
+// Every process this drive starts, the version probe, git and the harness in
+// each mode, runs in one checked launch (scripts/isolated-launch.mjs): the XDG
+// homes in the root as before, v2's home in the root too and v1's beside the
+// project, and none of the host's credentials, OpenCode or Claude settings,
+// GIT_*, NODE_* or proxies.
+const launch = playbackLaunch(project, "opencode", {
+  set: {
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    XDG_STATE_HOME: join(root, "state"),
+    XDG_CONFIG_HOME: family === "v1" ? openCodePlaybackConfigHome(project) : join(root, "config"),
+    ...(family === "v2" ? { HOME: root, USERPROFILE: root } : {}),
+  },
+  roots: [root],
+});
+const { env, expected } = launchEnvironment(launch, {
   PWD: project,
   HKN_NOTICE: NOTICE,
   HKN_NOTICE_VARIANT: variant,
@@ -70,17 +90,22 @@ Object.assign(env, {
   HKN_PLAYBACK_KEY: "hooknostic-playback",
   OPENCODE_SERVER_USERNAME: "opencode",
   OPENCODE_SERVER_PASSWORD: PASSWORD,
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
   OPENCODE_DISABLE_AUTOUPDATE: "1",
 });
+assertPlaybackLaunch(launch, project, env, expected);
+// In the session's environment and project: `--version` alone makes
+// OpenCode's folders in whatever homes it is given.
+const VERSION = execFileSync(BINARY, ["--version"], { cwd: project, encoding: "utf8", env })
+  .trim()
+  .replace(/^opencode v/, "");
+if (!VERSION.startsWith(family === "v1" ? "1." : "2.")) throw new Error(`${BINARY} is ${VERSION}, not ${family}`);
+if (family === "v2") reportProfileLimit("opencode-v2", project);
 
 // Every config pins a top-level model at the loopback: a v2 config without one
 // silently falls back to OpenCode's hosted provider.
 if (family === "v1") {
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  env.XDG_CONFIG_HOME = openCodePlaybackConfigHome(project);
+  execFileSync("git", ["init", "-q"], { cwd: project, env });
+  reportProfileLimit("opencode-v1", project);
   await prepareOpenCodePluginDependency(project, VERSION);
   writeFileSync(
     join(project, "opencode.json"),
@@ -101,7 +126,6 @@ if (family === "v1") {
     }),
   );
 } else {
-  Object.assign(env, { HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: join(root, "config") });
   writeFileSync(
     join(project, "opencode.json"),
     JSON.stringify({
@@ -145,7 +169,7 @@ async function freePort() {
 async function killTree(child) {
   if (child.exitCode !== null || child.pid === undefined) return;
   if (process.platform === "win32") {
-    await new Promise((done) => spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("close", done));
+    await new Promise((done) => spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore" }).on("close", done));
   } else child.kill();
 }
 
@@ -338,7 +362,11 @@ async function driveServe() {
   }
 }
 
-const OUT = join(REPO, ".capture/opencode-notice/captured", `${family}-${VERSION}-${mode}-${variant}`);
+const OUT = join(OUT_ROOT, `${family}-${VERSION}-${mode}-${variant}`);
+// A run never replaces an earlier one's records: move them, or give --out.
+if (existsSync(OUT) && readdirSync(OUT).length > 0) {
+  throw new Error(`${OUT} already holds a run's records; move them first or pass --out <dir>`);
+}
 let outcome;
 let error;
 try {
@@ -375,7 +403,6 @@ const summary = {
   ),
   plugin: calls.filter((row) => row.phase !== undefined),
 };
-rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, "surface.txt"), surface, "utf8");
 writeFileSync(join(OUT, "requests.json"), JSON.stringify(model.requests, null, 2), "utf8");

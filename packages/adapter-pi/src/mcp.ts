@@ -324,8 +324,13 @@ export default function (pi) {
       pi.registerMcpServer(server.name, config);
     } catch (error) {
       // pi throws for a name another extension registered; the other servers
-      // still register.
-      console.warn("Hooknostic could not register MCP " + JSON.stringify(server.name) + ": " + describe(error));
+      // still register, though the report throws (an extension can replace
+      // console.warn).
+      try {
+        console.warn("Hooknostic could not register MCP " + JSON.stringify(server.name) + ": " + describe(error));
+      } catch {
+        // Nowhere left to report it.
+      }
     }
   }
 }

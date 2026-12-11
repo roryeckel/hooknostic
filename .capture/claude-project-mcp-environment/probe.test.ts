@@ -5,16 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
+import { withoutNames } from "../../scripts/environment-names.mjs";
+import { answer } from "./mcp-answer.mjs";
 
+/** Without model credentials, in every spelling a Windows child reads. */
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of [
+  return withoutNames(process.env, [
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AZURE_OPENAI_API_KEY",
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_VERTEX",
     "GOOGLE_APPLICATION_CREDENTIALS", "OPENAI_API_KEY", "OPENROUTER_API_KEY",
-  ]) delete env[name];
-  return env;
+  ]);
 }
 
 test("captures Claude project MCP environment-reference behavior", async () => {
@@ -25,12 +26,10 @@ test("captures Claude project MCP environment-reference behavior", async () => {
     for await (const chunk of request) body += String(chunk);
     requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization });
     const rpc = body === "" ? {} : JSON.parse(body) as { id?: unknown; method?: string; params?: { protocolVersion?: string } };
-    if (rpc.id === undefined) { response.writeHead(202).end(); return; }
-    const result = rpc.method === "initialize"
-      ? { protocolVersion: rpc.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "hooknostic-environment-probe", version: "1.0.0" } }
-      : rpc.method === "tools/list" ? { tools: [] } : {};
+    const reply = answer(rpc, request.headers);
+    if (reply.message === undefined) { response.writeHead(reply.status).end(); return; }
     response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "hooknostic-environment-probe" });
-    response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+    response.end(JSON.stringify(reply.message));
   });
   transport.on("connection", socket => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
   await new Promise<void>((resolve, reject) => { transport.once("error", reject); transport.listen(0, "127.0.0.1", resolve); });

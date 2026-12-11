@@ -5,7 +5,7 @@
 // scripts/compare-capture-shapes.mjs.
 //
 //   node --experimental-strip-types scripts/drive-capture-session.mjs \
-//     <claude|codex|opencode|pi> [--transport playback|llm] [--scratch <dir>]
+//     <claude|codex|opencode|pi> [--transport playback|llm] [--scratch <dir>] [--capture-manifest <file>]
 //     [--pi-tool powershell]  # alternate-tool capture, not a baseline verdict
 //
 // Exit codes (propagated from the comparator):
@@ -26,15 +26,28 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { flattenCaptured, isEntrypoint, listCaptured, resetCaptureDir } from "./drive-capture-session-utils.mjs";
+import {
+  captureSink,
+  claimCaptureManifest,
+  flattenCaptured,
+  freshRunFolder,
+  isEntrypoint,
+  listCaptured,
+  openCodeV2Drive,
+  resetCaptureDir,
+  runV2Drive,
+  writeCaptureManifest,
+} from "./drive-capture-session-utils.mjs";
+import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
+import { checkHarnessLaunch, launchHarness } from "./harness-launch.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -48,15 +61,14 @@ const hookUrl = new URL("ts-resolve-hook.mjs", import.meta.url).href;
 register(hookUrl);
 
 const {
-  codexPlaybackEnv,
-  copilotCacheEnv,
-  openCodeV1HomeEnv,
-  prepareClaudeConfigDir,
+  openCodeLaunch,
+  playbackLaunch,
   prepareOpenCodePluginDependency,
+  profileReadLimit,
+  launchEnvironment,
+  runLaunched,
   startModelPlayback,
   runProcess,
-  scratchHomeEnv,
-  withoutCredentials: playbackWithoutCredentials,
   writeCodexAccountSkillRules,
   writePiProviderExtension,
 } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
@@ -65,27 +77,227 @@ const DRIVE_PROMPT = "Use the shell tool exactly once to print the word drift-pr
 const DRIVE_TIMEOUT_MS = 120_000;
 
 /**
- * The inherited environment every drive starts from: the playback lane's own
- * strip (packages/cli/test/harness-playback.ts), so no inherited harness
- * configuration -- a model, a provider, a key command, a token, the llm
- * transport's HARNESS_LLM_API_KEY and HARNESS_LLM_PROXY_KEY -- reaches a
- * harness. Each drive then sets what it needs: the Codex llm drive restores the
- * proxy credential for its provider, and the Claude drive names a scratch
- * CLAUDE_CONFIG_DIR, since without one Claude reads the account's ~/.claude.
+ * Starts the harness `harness` (its binary's name) in `launch`, as
+ * runLaunched would, after checkHarnessLaunch has resolved the exact file a
+ * launch with the launch's environment in its working folder starts and
+ * allowed it (scripts/harness-launch.mjs): under a test runner a registered
+ * stand-in, or the real one a case granted while its playback lane is
+ * selected. It starts what launchHarness decides immediately before the spawn:
+ * a registered stand-in with its prefix, still the file approved. Every drive
+ * here starts its harness through this.
  */
-export function withoutCredentials() {
-  return playbackWithoutCredentials();
+function runHarness(launch, harness, args, options = {}) {
+  const cwd = options.cwd ?? launch.project;
+  const { env } = launchEnvironment(launch, options.extra);
+  const file = checkHarnessLaunch(harness, harness, { env, cwd });
+  const started = launchHarness(file, args);
+  return runLaunched(launch, started.command, started.args, options);
 }
 
 /**
- * A scratch account home for a drive, outside its project, as the playback
- * lane gives each one (scratchHomeEnv): the developer's own home holds each
- * harness's user skills, instructions and settings, and OpenCode snapshots
- * the project into its data directory. Like the scratch project, it is left
- * for inspection.
+ * Credential-scrubbed environment: the drive must never see model tokens.
+ * Every spelling goes, under every platform's rules, whatever host this runs
+ * on: a Windows child reads an inherited `Openai_Api_Key` as OPENAI_API_KEY,
+ * and on POSIX the other spellings are variables no harness needs.
+ * `platform` names whose rules apply (this host's by default); every
+ * spelling goes under each.
+ *
+ * @param {{ platform?: string }} [options]
  */
-function driveHome(harness) {
-  return mkdtempSync(join(tmpdir(), `hkn-drift-${harness}-home-`));
+export function withoutCredentials({ platform = process.platform } = {}) {
+  return withoutNames(process.env, CREDENTIAL_NAMES, { platform, caseInsensitive: true });
+}
+
+/**
+ * A capture session's environment for a runner that builds its own: no
+ * credentials, and no inherited HKN_CAPTURE_DIR (the tees record beside
+ * themselves; an inherited value would move their records, .capture/README.md),
+ * with `homes` set after any inherited spelling of each name is cleared. The
+ * drift drives themselves run in a launch (driveLaunch).
+ */
+export function driveEnvironment(homes = {}) {
+  // Every spelling on Windows, whose names are case-insensitive: a child would
+  // read `hkn_capture_dir` as HKN_CAPTURE_DIR, and an inherited
+  // `claude_config_dir` could shadow a drive's own CLAUDE_CONFIG_DIR.
+  return { ...deleteNames(withoutCredentials(), ["HKN_CAPTURE_DIR", ...Object.keys(homes)]), ...homes };
+}
+
+/**
+ * A drift drive's launch (playbackLaunch in packages/cli/test/harness-playback.ts,
+ * over scripts/isolated-launch.mjs), the lanes' builder: every home, application
+ * data, temp, git's global config and XDG folder in `<scratch>.homes/<harness>`,
+ * the harness's `own` state folders there too, and credentials, every harness's
+ * and host's settings, GIT_*, NODE_*, XDG_* and proxies removed. `prepared`
+ * names state folders the caller made (a capture's own CLAUDE_CONFIG_DIR or
+ * CODEX_HOME), which the launch then allows where they are.
+ */
+export function driveLaunch(scratch, harness, { own = {}, prepared = {}, set = {}, roots = [], keep = [] } = {}) {
+  const given = Object.fromEntries(Object.entries(prepared).filter((entry) => entry[1] !== undefined));
+  return playbackLaunch(scratch, harness, {
+    own: Object.fromEntries(Object.entries(own).filter(([name]) => !(name in given))),
+    set: { ...given, ...set },
+    roots: [...Object.values(given), ...roots],
+    keep,
+  });
+}
+
+/**
+ * The launch's folders that stand in for the account: its home (application
+ * data included) and XDG folders, which no drive names as its harness's own. A
+ * file the harness writes there fails the drive (expectNoOuterWrites): without
+ * the launch, such a write lands in the account. OpenCode's home and XDG folders
+ * are its own (openCodeLaunch), so for it only the home's application data is.
+ */
+export function sentinelFolders(launch) {
+  const home = join(launch.caseRoot, "home");
+  return launch.harness === "opencode" ? [join(home, "AppData")] : [home, join(launch.caseRoot, "xdg")];
+}
+
+/** Prints a launch-level limit the drive ran with (profileReadLimit), so its output says so. */
+function reportLimit(harness, scratch) {
+  const limit = profileReadLimit(harness, scratch);
+  if (limit !== undefined) console.log(`[drift] ${limit}`);
+}
+
+/** Every file under `root`, relative to it. */
+function filesUnder(root) {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+/**
+ * What a shell the harness starts writes in the home it is given, which is no
+ * state of the harness's: PowerShell's startup cache,
+ * `StartupProfileData-NonInteractive` (and `-Interactive`), at exactly
+ * `<LOCALAPPDATA>\Microsoft\Windows\PowerShell\` of the launch, measured
+ * from OpenCode 1.18.18's shell tool in a shell-dialects drive. Any other file,
+ * beside it or elsewhere, is still a write the account would have received.
+ */
+export function shellStateFiles(launch) {
+  const folder = join(launch.values.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell");
+  return ["StartupProfileData-NonInteractive", "StartupProfileData-Interactive"].map((name) => join(folder, name));
+}
+
+/**
+ * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
+ * that is somewhere the account would have received it, other than the exact
+ * files `allowed` names (shellStateFiles). A folder it only made, such as the
+ * empty AppData\Roaming Codex and Copilot make in HOME, holds no state.
+ */
+export function expectNoOuterWrites(harness, folders, allowed = []) {
+  // Windows paths compare without case; elsewhere a differently spelled name is another file.
+  const key = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+  const exempt = new Set(allowed.map(key));
+  for (const folder of [folders].flat()) {
+    const written = filesUnder(folder).filter((file) => !exempt.has(key(join(folder, file))));
+    if (written.length > 0) {
+      throw new Error(`${harness} wrote outside its own homes, into ${folder}: ${written.slice(0, 10).join(", ")}`);
+    }
+  }
+}
+
+/**
+ * The sessions this run's own hooks reported: each session id, and the
+ * transcript path where the harness names one, from the records its tee wrote
+ * in `capturedDir`. Claude and Codex report `session_id` and
+ * `transcript_path` (fixtures/claude/2.1, fixtures/codex/0.148), Copilot
+ * `sessionId` (fixtures/copilot/1.0/session-start.input.json), and OpenCode's
+ * plugin `input.sessionID` (fixtures/opencode). Copilot's tee keeps each
+ * payload as a string in `input`.
+ */
+export function reportedSessions(capturedDir) {
+  const sessions = [];
+  if (!existsSync(capturedDir)) return sessions;
+  for (const file of readdirSync(capturedDir).filter((name) => name.endsWith(".jsonl"))) {
+    for (const line of readFileSync(join(capturedDir, file), "utf8").split("\n")) {
+      if (line.trim() === "") continue;
+      let payload;
+      try {
+        payload = JSON.parse(line);
+        if (typeof payload.input === "string") payload = JSON.parse(payload.input);
+      } catch {
+        continue;
+      }
+      const id = payload.session_id ?? payload.sessionId ?? payload.input?.sessionID;
+      if (typeof id !== "string" || id === "") continue;
+      sessions.push({
+        id,
+        transcript: typeof payload.transcript_path === "string" ? payload.transcript_path : undefined,
+      });
+    }
+  }
+  return sessions;
+}
+
+const within = (dir, path) => {
+  const inside = relative(dir, path);
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+};
+const nonEmptyFile = (path) => {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+};
+
+/** The ids this run's hooks reported, or a throw: a run that reported none cannot be found anywhere. */
+function reportedIds(harness, capturedDir) {
+  const ids = [...new Set(reportedSessions(capturedDir).map((session) => session.id))];
+  if (ids.length === 0) throw new Error(`${harness}'s hooks reported no session in ${capturedDir}`);
+  return ids;
+}
+
+/**
+ * Throws unless every transcript this run's hooks named is a non-empty file in
+ * `home`, the drive's own: a transcript elsewhere went to another home, and an
+ * earlier session's file there says nothing about this run.
+ */
+export function expectTranscriptsIn(harness, capturedDir, home) {
+  reportedIds(harness, capturedDir);
+  const transcripts = [
+    ...new Set(
+      reportedSessions(capturedDir)
+        .map((session) => session.transcript)
+        .filter(Boolean),
+    ),
+  ];
+  if (transcripts.length === 0) throw new Error(`${harness}'s hooks named no transcript in ${capturedDir}`);
+  for (const transcript of transcripts) {
+    if (!within(home, resolve(transcript)) || !nonEmptyFile(transcript)) {
+      throw new Error(`${harness} kept this run's transcript ${transcript} outside ${home}, or left it empty`);
+    }
+  }
+}
+
+/** Throws unless OpenCode's store at `store` holds a session row for every id this run's hooks reported. */
+export async function expectOpenCodeSessionsIn(capturedDir, store) {
+  const ids = reportedIds("OpenCode", capturedDir);
+  if (!nonEmptyFile(store)) throw new Error(`OpenCode kept no session store at ${store}`);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    // Whichever table keeps sessions: one with an `id` column holding the id.
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name))
+      .filter((table) =>
+        db.prepare(`SELECT 1 FROM pragma_table_info('${table.replaceAll("'", "''")}') WHERE name = 'id'`).get(),
+      );
+    for (const id of ids) {
+      const found = tables.some((table) =>
+        db.prepare(`SELECT 1 FROM "${table.replaceAll('"', '""')}" WHERE id = ?`).get(id),
+      );
+      if (!found) throw new Error(`OpenCode's store at ${store} holds no session ${id}, so this run kept it elsewhere`);
+    }
+  } finally {
+    db.close();
+  }
 }
 
 function tomlLiteral(value) {
@@ -118,7 +330,6 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // expands none there).
     mkdirSync(join(scratch, ".github", "hooks"), { recursive: true });
     resetCaptureDir(join(scratch, "captured"));
-    mkdirSync(join(scratch, ".copilot-home"), { recursive: true });
     cpSync(join(repo, ".capture/copilot/tee.mjs"), join(scratch, "capture-tee.mjs"));
     const tee = (event) => ({
       type: "command",
@@ -170,10 +381,14 @@ export function prepareScratch(repo, harness, scratchOverride) {
     // OpenCode auto-loads plugins from .opencode/plugins/ only — the template
     // root copy is documentation; the loadable copy goes where the harness
     // looks (smoke-proven layout from the step-6 template README). The plugin
-    // tees relative to its own directory (HKN_CAPTURE_DIR unset), so point the
-    // comparator at the load location's captured/ dir.
+    // tees relative to its own directory (the launch clears an inherited
+    // HKN_CAPTURE_DIR), so point the comparator at the load location's
+    // captured/ dir, emptied for this run: a reused scratch keeps an earlier
+    // run's records there, whose sessions its store beside the scratch still
+    // holds, so they would pass for this run's (captureSink).
     mkdirSync(join(scratch, ".opencode", "plugins"), { recursive: true });
     cpSync(join(scratch, "hooknostic-capture.js"), join(scratch, ".opencode", "plugins", "hooknostic-capture.js"));
+    resetCaptureDir(captureSink("opencode", scratch));
   }
   return scratch;
 }
@@ -278,11 +493,25 @@ async function probeLlmPath(harness, config) {
 // (the capture-skill traps: codex trust + responses wire, opencode PWD).
 // ---------------------------------------------------------------------------
 
-export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
-  // Its own config directory: the strip drops an inherited CLAUDE_CONFIG_DIR,
-  // and without one Claude would load the account's settings and hooks.
-  const configDir = await prepareClaudeConfigDir(join(scratch, ".hkn-drift"), model.key ?? "hooknostic-drift");
-  return runProcess(
+/**
+ * `configDir` names a Claude config directory the caller prepared; without one
+ * the drive's launch makes its own. An inherited CLAUDE_CONFIG_DIR, which may
+ * be the developer's, is never used. `keep` names inherited settings a caller
+ * sets on purpose (a shell-dialects case's CLAUDE_CODE_SHELL), which the launch
+ * would otherwise remove; never a credential.
+ */
+export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { configDir, keep = [] } = {}) {
+  // Its own config directory: without one Claude keeps its account state and
+  // each session's transcript in ~/.claude, and loads the account's settings
+  // and hooks from there. An empty one is enough for `-p` with a key. The
+  // Windows shell locator stays: it locates the shell, not a session.
+  const launch = driveLaunch(scratch, "claude", {
+    own: { CLAUDE_CONFIG_DIR: "claude-config" },
+    prepared: { CLAUDE_CONFIG_DIR: configDir },
+    keep: ["CLAUDE_CODE_GIT_BASH_PATH", ...keep],
+  });
+  const result = await runHarness(
+    launch,
     "claude",
     [
       "-p",
@@ -298,11 +527,8 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
       "6",
     ],
     {
-      cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: {
-        ...withoutCredentials(),
-        CLAUDE_CONFIG_DIR: configDir,
+      extra: {
         // Claude always needs a nonempty proxy-facing key (playback parity:
         // harness-playback.test.ts:84). This is only the disposable local
         // LiteLLM credential, never the upstream API key.
@@ -315,6 +541,13 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT) {
       },
     },
   );
+  // After a session that ran: the transcript its hooks named is in the drive's
+  // own config directory, and nothing went to the homes it stood in for.
+  if (result.code === 0) {
+    expectTranscriptsIn("Claude", join(scratch, "captured"), launch.values.CLAUDE_CONFIG_DIR);
+    expectNoOuterWrites("Claude", sentinelFolders(launch), shellStateFiles(launch));
+  }
+  return result;
 }
 
 async function drivePi(scratch, model, toolName) {
@@ -323,7 +556,15 @@ async function drivePi(scratch, model, toolName) {
     model: model.name,
     apiKey: model.key,
   });
-  return runProcess(
+  // Pi's home is the scratch folder, as before: Pi walks ancestor folders for
+  // skills, and its home stops the walk (prepareScratch makes it a repository).
+  const launch = driveLaunch(scratch, "pi", {
+    own: { PI_CODING_AGENT_DIR: "agent" },
+    set: { HOME: scratch, USERPROFILE: scratch },
+    roots: [scratch],
+  });
+  return runHarness(
+    launch,
     "pi",
     [
       "--provider",
@@ -341,13 +582,8 @@ async function drivePi(scratch, model, toolName) {
       DRIVE_PROMPT,
     ],
     {
-      cwd: scratch,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: {
-        ...withoutCredentials(),
-        HOME: scratch,
-        USERPROFILE: scratch,
-        PI_CODING_AGENT_DIR: join(scratch, "pi-home"),
+      extra: {
         HKN_CAPTURE_DIR: join(scratch, "captured"),
         HKN_PI_PROBE: "tee",
       },
@@ -356,25 +592,36 @@ async function drivePi(scratch, model, toolName) {
 }
 
 /**
- * `codexHome` names a scratch CODEX_HOME the caller prepared (a capture's own
- * config.toml); without one the drive makes its own. An inherited CODEX_HOME,
- * which may be the developer's, is never used. `accountProfile` names the
- * profile whose ~/.agents skills the drive disables (writeCodexAccountSkillRules):
- * the operating system's by default, a simulated one in a test.
+ * `codexHome` names a CODEX_HOME the caller prepared (a capture's own
+ * config.toml); without one the drive's launch makes its own. An inherited
+ * CODEX_HOME or CODEX_SQLITE_HOME, which may be the developer's, is never used.
+ * `keep` as for driveClaude.
  */
-export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexHome, accountProfile } = {}) {
+export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexHome, keep = [] } = {}) {
   const q = tomlLiteral;
+  // Its own CODEX_HOME and CODEX_SQLITE_HOME: without them Codex keeps its
+  // account state, its session rollouts and state databases included, in
+  // ~/.codex, and loads the account's config from there.
+  const launch = driveLaunch(scratch, "codex", {
+    own: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
+    prepared: { CODEX_HOME: codexHome },
+    keep,
+  });
+  reportLimit("codex", scratch);
+  // On Windows the account's own skills, disabled by rule in the drive's
+  // CODEX_HOME/config.toml (writeCodexAccountSkillRules): the limit above says
+  // Codex reads them; the rules keep them out of the session.
+  writeCodexAccountSkillRules({
+    codexHome: codexHome ?? launch.values.CODEX_HOME,
+    projectDir: scratch,
+    root: codexHome === undefined ? launch.root : [launch.root, codexHome],
+  });
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
-  // playback lane (harness-playback.test.ts:296).
-  await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
-  const home = driveHome("codex");
-  const codexHomeDir = codexHome ?? join(home, "codex-home");
-  // Its own CODEX_HOME and home: without CODEX_HOME, Codex reads the account's
-  // ~/.codex whatever HOME says. On Windows neither moves the profile's
-  // ~/.agents skills, so the drive's config disables each one.
-  writeCodexAccountSkillRules({ codexHome: codexHomeDir, projectDir: scratch, profile: accountProfile });
-  return runProcess(
+  // playback lane. In the launch: git reads no global or system config.
+  await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
+  const result = await runHarness(
+    launch,
     "codex",
     [
       "exec",
@@ -410,48 +657,76 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
       `projects={${q(scratch)}={trust_level=${q("trusted")}}}`,
     ],
     {
-      cwd: scratch,
       input: prompt,
       timeoutMs: DRIVE_TIMEOUT_MS,
-      env: codexPlaybackEnv(
-        { codexHome: codexHomeDir, home: join(home, "home") },
-        model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {},
-      ),
+      extra: {
+        ...(model.key !== undefined ? { HARNESS_LLM_PROXY_KEY: model.key } : {}),
+      },
     },
   );
+  // After a session that ran: the rollout its hooks named as the transcript
+  // (sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl, fixtures/codex/0.148) is in the
+  // drive's own CODEX_HOME, and nothing went to the homes it stood in for.
+  if (result.code === 0) {
+    expectTranscriptsIn("Codex", join(scratch, "captured"), launch.values.CODEX_HOME);
+    expectNoOuterWrites("Codex", sentinelFolders(launch), shellStateFiles(launch));
+  }
+  return result;
 }
 
-export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT) {
+export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, { keep = [] } = {}) {
   // The PWD-precedence trap: OpenCode trusts inherited PWD over the spawn cwd,
   // so plugins/config resolve against the scratch dir only if PWD says so.
-  await runProcess("git", ["init"], { cwd: scratch, env: process.env, timeoutMs: 30_000 });
-  return runProcess(
+  const launch = openCodeLaunch(scratch, { keep });
+  await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
+  reportLimit("opencode-v1", scratch);
+  const result = await runHarness(
+    launch,
     "opencode",
     ["run", prompt, "--model", `drift/${modelLabel}`, "--print-logs", "--log-level", "DEBUG"],
-    {
-      cwd: scratch,
-      timeoutMs: DRIVE_TIMEOUT_MS,
-      // PWD, a scratch home, and XDG directories of its own (openCodeV1HomeEnv).
-      env: { ...withoutCredentials(), ...openCodeV1HomeEnv(scratch, driveHome("opencode")) },
-    },
+    { timeoutMs: DRIVE_TIMEOUT_MS, extra: { PWD: scratch } },
   );
+  // After a session that ran: the store in the drive's own data home holds the
+  // session its plugin reported (otherwise the session went into another store,
+  // by default the user's own), and nothing went to the homes it stood in for.
+  if (result.code === 0) {
+    await expectOpenCodeSessionsIn(
+      captureSink("opencode", scratch),
+      join(launch.values.XDG_DATA_HOME, "opencode", "opencode.db"),
+    );
+    expectNoOuterWrites("OpenCode", sentinelFolders(launch), shellStateFiles(launch));
+  }
+  return result;
 }
 
-export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
+export async function driveCopilot(
+  scratch,
+  model,
+  prompt = DRIVE_PROMPT,
+  { keep = [], platform = process.platform } = {},
+) {
   // Without --no-auto-update a run can download a newer build into the shared
   // update cache, so the evidence would come from a build other than the one
   // installed (.capture/copilot/README.md).
   const args = ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "-p", prompt];
-  // A scratch home, with Copilot's Windows caches in it (copilotCacheEnv).
-  const home = driveHome("copilot");
-  return runProcess("copilot", args, {
-    cwd: scratch,
+  // Its own COPILOT_HOME, and on Windows its own LOCALAPPDATA: Copilot keeps a
+  // user cache, managed settings, marketplaces and an unpacked runtime (about
+  // 200 MB on 1.0.101) under %LOCALAPPDATA%\copilot whatever COPILOT_HOME says.
+  // Elsewhere LOCALAPPDATA is the launch's, inside its home, which the sentinel
+  // watches: a Copilot writing there fails the drive. `platform` is injectable
+  // so a test can run either rule on any host.
+  const launch = driveLaunch(scratch, "copilot", {
+    own: {
+      COPILOT_HOME: "copilot-home",
+      ...(platform === "win32" ? { LOCALAPPDATA: "localappdata" } : {}),
+    },
+    keep,
+  });
+  const copilotHome = launch.values.COPILOT_HOME;
+  const localAppData = platform === "win32" ? launch.values.LOCALAPPDATA : undefined;
+  const result = await runHarness(launch, "copilot", args, {
     timeoutMs: DRIVE_TIMEOUT_MS,
-    env: {
-      ...withoutCredentials(),
-      ...scratchHomeEnv(home),
-      ...copilotCacheEnv(home),
-      COPILOT_HOME: join(scratch, ".copilot-home"),
+    extra: {
       // BYOK: no GitHub login; chat completions against the loopback or proxy.
       COPILOT_PROVIDER_BASE_URL: `${model.baseUrl.replace(/\/$/, "")}/v1`,
       COPILOT_PROVIDER_TYPE: "openai",
@@ -464,6 +739,23 @@ export async function driveCopilot(scratch, model, prompt = DRIVE_PROMPT) {
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
     },
   });
+  // After a session that ran: Copilot keeps each session its hooks reported in
+  // COPILOT_HOME's session-state/<id>/, and on Windows its cache in
+  // LOCALAPPDATA's copilot/; nothing went to the homes the drive stood in for.
+  if (result.code === 0) {
+    for (const id of reportedIds("Copilot", join(scratch, "captured"))) {
+      const session = join(copilotHome, "session-state", id);
+      if (!filesUnder(session).some((file) => nonEmptyFile(join(session, file))))
+        throw new Error(
+          `Copilot kept nothing of this run's session ${id} in ${session}, so it used another COPILOT_HOME`,
+        );
+    }
+    const cache = localAppData && join(localAppData, "copilot");
+    if (cache && filesUnder(cache).length === 0)
+      throw new Error(`Copilot kept no cache in ${cache}, so it used another LOCALAPPDATA`);
+    expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch));
+  }
+  return result;
 }
 
 export function writeOpencodeConfig(scratch, baseUrl, apiKey, modelLabel) {
@@ -508,6 +800,9 @@ function parseArgs(argv) {
     } else if (argv[i] === "--scratch") {
       opts.scratch = argv[i + 1];
       i += 1;
+    } else if (argv[i] === "--capture-manifest") {
+      opts.captureManifest = argv[i + 1];
+      i++;
     } else if (argv[i] === "--pi-tool") {
       opts.piTool = argv[i + 1];
       i += 1;
@@ -521,30 +816,46 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.harness === "opencode-v1") opts.harness = "opencode";
+  // This invocation's capture folder goes in the manifest its caller names
+  // (--capture-manifest), claimed before anything runs: an existing file is
+  // refused, and none is written without the option.
+  let manifest;
+  if (opts.captureManifest !== undefined) {
+    try {
+      manifest = claimCaptureManifest(opts.captureManifest);
+    } catch (error) {
+      console.error(`[drift] ${error.message}`);
+      process.exit(2);
+    }
+  }
   if (opts.harness === "opencode-v2") {
     if (opts.transport !== "playback") {
       console.error("v2 paid drift capture is not established; use the offline playback transport");
       process.exit(5);
     }
-    const scratch = opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-"));
-    mkdirSync(scratch, { recursive: true });
-    const result = await runProcess(
-      process.execPath,
-      ["--experimental-strip-types", join(REPO, ".capture/opencode-v2/drive.mjs"), "observe"],
-      {
-        cwd: REPO,
-        env: { ...withoutCredentials(), HKN_CAPTURE_ROOT: scratch },
-        timeoutMs: DRIVE_TIMEOUT_MS,
-      },
+    const drive = openCodeV2Drive(
+      REPO,
+      opts.scratch ?? mkdtempSync(join(tmpdir(), "hkn-drift-v2-")),
+      withoutCredentials(),
     );
+    // The drive starts in a folder inside its own root, not the checkout, with
+    // its sink emptied first (runV2Drive).
+    const {
+      result,
+      root,
+      events: captured,
+    } = await runV2Drive(drive, (started) =>
+      runProcess(process.execPath, started.args, { cwd: started.cwd, env: started.env, timeoutMs: DRIVE_TIMEOUT_MS }),
+    );
+    if (manifest !== undefined && root !== undefined) {
+      writeCaptureManifest(manifest, "opencode-v2", captureSink("opencode-v2", root));
+    }
     console.log(result.stdout + result.stderr);
-    const path = join(scratch, "captured/events.jsonl");
     if (result.code !== 0) process.exit(6);
-    const captured = readFileSync(path, "utf8")
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    if (captured.length === 0) {
+      console.error("[drift] no capture produced — the tee did not fire");
+      process.exit(6);
+    }
     const { compareCaptures, EXPECTED_VARIANTS, readJsonDir } = await import("./compare-capture-shapes.mjs");
     const comparison = compareCaptures({
       harness: "opencode-v2",
@@ -557,7 +868,7 @@ async function main() {
   }
   if (opts.harness === undefined || !["claude", "codex", "copilot", "opencode", "pi"].includes(opts.harness)) {
     process.stderr.write(
-      `usage: node --experimental-strip-types ${process.argv[1]} <claude|codex|copilot|opencode|pi> [--transport playback|llm] [--scratch <dir>] [--pi-tool powershell]\n`,
+      `usage: node --experimental-strip-types ${process.argv[1]} <claude|codex|copilot|opencode|pi> [--transport playback|llm] [--scratch <dir>] [--capture-manifest <file>] [--pi-tool powershell]\n`,
     );
     process.exit(2);
   }
@@ -572,8 +883,15 @@ async function main() {
     process.stderr.write("--pi-tool currently supports only pi playback with powershell\n");
     process.exit(2);
   }
-  const scratch = prepareScratch(REPO, opts.harness, opts.scratch);
+  // A given --scratch is the caller's: each run works in a fresh folder under it
+  // (freshRunFolder), printed below, so nothing the caller placed is emptied.
+  const scratch = prepareScratch(
+    REPO,
+    opts.harness,
+    opts.scratch === undefined ? undefined : freshRunFolder(opts.scratch, opts.harness),
+  );
   console.log(`[drift] harness=${opts.harness} transport=${opts.transport} scratch=${scratch}`);
+  if (manifest !== undefined) writeCaptureManifest(manifest, opts.harness, captureSink(opts.harness, scratch));
   if (opts.harness === "opencode") {
     const harnessVersion = process.env.HOOKNOSTIC_PLAYBACK_VERSION;
     if (harnessVersion === undefined || harnessVersion === "") {
@@ -685,8 +1003,7 @@ async function main() {
   // The capture sink differs per tee: claude/codex hook commands write to
   // <scratch>/captured (import.meta.dirname-relative), the opencode plugin
   // tees next to its load location (.opencode/plugins/captured).
-  const capturedDir =
-    opts.harness === "opencode" ? join(scratch, ".opencode", "plugins", "captured") : join(scratch, "captured");
+  const capturedDir = captureSink(opts.harness, scratch);
   const files = listCaptured(capturedDir);
   console.log(`[drift] captured files: ${files.join(", ") || "(NONE)"}`);
   if (files.length === 0) {

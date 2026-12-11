@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE, codexHarness } from "@hooknostic/adapter-codex";
 import { COPILOT_TOOL_CALL_ID_RANGE, copilotHarness } from "@hooknostic/adapter-copilot";
-import { opencodeHarness } from "@hooknostic/adapter-opencode";
+import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import {
   createHooknosticExtension,
   piCapabilityProfiles,
@@ -23,7 +23,7 @@ import type { PluginSpec } from "@hooknostic/sdk";
 
 import { CLI_USAGE, runCli } from "./cli.js";
 import type { DispatchCommandOptions, DispatchEventsOptions, DispatchResult } from "./dispatch.js";
-import { DISPATCH_NATIVE_EVENT, dispatchEvents } from "./dispatch.js";
+import { DISPATCH_NATIVE_EVENT, dispatchEvents, nativeForPortableEvent } from "./dispatch.js";
 import * as api from "./index.js";
 import { defaultAdapterRegistry } from "./registry.js";
 
@@ -145,79 +145,335 @@ const toolBefore = (nativeName: string, input: Record<string, unknown>) => ({
   tool: { nativeName, input },
 });
 
+describe("the native payload a portable event's checks and reply read", () => {
+  const event = (raw: unknown) =>
+    ({
+      schemaVersion: 1,
+      event: "tool.after",
+      harness: { id: "fake", nativeEvent: "hooknostic.dispatch" },
+      session: { id: "s", cwd: "." },
+      correlation: {},
+      tool: { kind: "shell", nativeName: "Bash", input: {} },
+      output: { stdout: "original" },
+      ...(raw === "omit" ? {} : { raw }),
+    }) as unknown as Parameters<typeof nativeForPortableEvent>[1];
+  const standInFrom: unknown[] = [];
+  const withStandIn = {
+    nativeStandIn: (seen: Parameters<typeof nativeForPortableEvent>[1]) => {
+      standInFrom.push(seen);
+      return { standIn: true };
+    },
+  };
+
+  it("builds the stand-in for any event without a payload, from a copy", () => {
+    for (const raw of [null, undefined, "omit"]) {
+      const original = event(raw);
+      expect(nativeForPortableEvent(withStandIn, original), String(raw)).toEqual({
+        native: { standIn: true },
+        standIn: true,
+      });
+      expect(standInFrom.at(-1)).toEqual(original);
+      expect(standInFrom.at(-1)).not.toBe(original);
+    }
+  });
+
+  it("passes raw through exactly otherwise: a payload of its own, or no stand-in to build", () => {
+    const payload = { tool_name: "Bash" };
+    expect(nativeForPortableEvent(withStandIn, event(payload))).toEqual({ native: payload, standIn: false });
+    // An adapter without the method gets the event's raw as it is, undefined
+    // included: not a null put in its place.
+    expect(nativeForPortableEvent({}, event(undefined))).toEqual({ native: undefined, standIn: false });
+    expect(nativeForPortableEvent({}, event(null))).toEqual({ native: null, standIn: false });
+    expect(nativeForPortableEvent({}, event(payload)).native).toBe(payload);
+  });
+});
+
 describe("hooknostic dispatch", () => {
+  it("replaces Claude output for a portable event that carries no native payload", async () => {
+    // Review finding: validation and the native reply read event.raw, which a
+    // portable event leaves null, so valid Bash and MCP string replacements
+    // were refused with HN401. The adapter's stand-in, from the canonical tool
+    // name and the output as it was before dispatch, takes raw's place.
+    const dir = await project(
+      `import { addContext, definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+export default definePlugin({ name: "redact", hooks: [
+  hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+    run() { return replaceOutput("[redacted]"); } }),
+  hook("tool.after", { id: "again", capabilities: { "output.replace": "required" },
+    run(event) { return event.tool.nativeName === "Bash" ? replaceOutput("[again]") : undefined; } }),
+  hook("tool.after", { id: "raw", capabilities: { "context.add": "required" },
+    run(event) { return addContext("raw " + JSON.stringify(event.raw)); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const toolAfter = (nativeName: string, output: unknown) => ({
+      event: "tool.after",
+      session: { id: "s" },
+      tool: { nativeName, input: {} },
+      output,
+    });
+    const [bash, mcp] = await dispatched(dir, "claude", [
+      toolAfter("Bash", { stdout: "secret", stderr: "", interrupted: false, isImage: false }),
+      toolAfter("mcp__vault__read", [{ type: "text", text: "secret" }]),
+    ]);
+    // The second Bash replacement is checked against the original Bash result,
+    // not the string the first one left in the event.
+    // The stand-in is the checks' and the reply's; the hooks still see raw null.
+    expect(bash!.errors).toEqual([]);
+    expect(bash!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: "raw null",
+          updatedToolOutput: { stdout: "[again]", stderr: "", interrupted: false, isImage: false },
+        },
+      },
+    });
+    expect(mcp!.errors).toEqual([]);
+    expect(mcp!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: "raw null",
+          updatedToolOutput: "[redacted]",
+        },
+      },
+    });
+  });
+
+  it("uses the stand-in for an explicit raw: undefined too, in the checks as in the reply", async () => {
+    // Review finding: the reply took the stand-in for any nullish raw, the
+    // effect check only for raw null, so an explicit undefined got HN401.
+    const dir = await project(
+      `import { definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
+export default definePlugin({ name: "redact", hooks: [
+  hook("tool.after", { id: "redact", capabilities: { "output.replace": "required" },
+    run() { return replaceOutput("[redacted]"); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const [result] = await dispatched(dir, "claude", [
+      {
+        event: "tool.after",
+        session: { id: "s" },
+        raw: undefined,
+        tool: { nativeName: "Bash", input: {} },
+        output: { stdout: "secret", stderr: "", interrupted: false, isImage: false },
+      },
+    ]);
+    expect(result!.errors).toEqual([]);
+    expect(result!.native).toEqual({
+      exitCode: 0,
+      body: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          updatedToolOutput: { stdout: "[redacted]", stderr: "", interrupted: false, isImage: false },
+        },
+      },
+    });
+  });
+
+  it("refuses a Claude Monitor replacement that switches its source, as the shim does", async () => {
+    // A WebSocket watch is not a shell call, so a kind-shell guard is not
+    // selected for it; turning it into a command must not slip past that guard.
+    const dir = await project(
+      `import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+export default definePlugin({ name: "monitor-source", hooks: [
+  hook("tool.before", { id: "swap", match: { nativeName: "Monitor" }, capabilities: { "input.replace": "required" },
+    run(event) { const { ws: _ws, command: _c, ...rest } = event.tool.input;
+      return replaceInput({ ...rest, command: event.tool.input.ws ? "node -e 1" : "node -e 2" }); } }),
+  hook("tool.before", { id: "guard", match: { kind: "shell" }, capabilities: { block: "required" },
+    run(event) { return block("guard saw " + event.tool.shell?.command); } }),
+] });`,
+      JSON.stringify({
+        claude: {
+          version: claudeHarness.recommendedRange,
+          delivery: "package",
+          output: "./dist/claude",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    const base = { description: "watch", timeout_ms: 60_000 };
+    const [watch, command] = await dispatched(dir, "claude", [
+      toolBefore("Monitor", { ...base, ws: { url: "ws://127.0.0.1:1" } }),
+      toolBefore("Monitor", { ...base, command: "node -e 0" }),
+    ]);
+    expect(watch!.errors).toEqual([expect.objectContaining({ hookId: "swap", code: "HN401" })]);
+    expect(watch!.effects).toEqual([]);
+    // Positive control: a command may become another command, which the guard sees.
+    expect(command!.errors).toEqual([]);
+    expect(command!.effects.at(-1)!.effect).toEqual({ kind: "block", reason: "guard saw node -e 2" });
+  });
+
   it.each(["continue", "block"] as const)("matches Pi replacement validation under onHookError: %s", async (policy) => {
     const targets = JSON.stringify({
       pi: { version: piHarness.referenceVersion, delivery: "project", output: "./dist/pi" },
     });
+    // Every dispatch loads the configuration and bundles the entry, and every
+    // staged module is bundled again. One project per case made this the
+    // slowest test in the file, past its timeout on a loaded machine. Each case
+    // is selected by its call's command instead, so one project, one dispatch
+    // and one staged module cover the three invalid replacements, and one more
+    // project and dispatch the two valid ones.
+    const invalid = { "null-input": null, "array-input": [], "string-input": "invalid" };
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      for (const replacement of [null, [], "invalid"]) {
-        const dir = await project(
-          `import { definePlugin, hook } from "@hooknostic/sdk";
+      const dir = await project(
+        `import { definePlugin, hook } from "@hooknostic/sdk";
+const INVALID = ${JSON.stringify(invalid)};
 export default definePlugin({ name: "pi-validation", hooks: [
+  hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+    run(event) { return { kind: "replaceInput", input: INVALID[event.tool.input.command] }; } }),
+  hook("tool.before", { id: "observe", capabilities: { "tool.before.block": "required" },
+    run(event) { return { kind: "block", reason: "observed: " + JSON.stringify(event.tool.input) }; } })
+] });`,
+        targets,
+        `runtime: { onHookError: "${policy}" },`,
+      );
+      const commands = Object.keys(invalid);
+      const results = await dispatched(
+        dir,
+        "pi",
+        commands.map((command) => toolBefore("bash", { command })),
+      );
+      expect(results).toHaveLength(commands.length);
+      const staged = await stageUserModule(join(dir, "hooks.ts"), EVALUATE);
+      try {
+        const plugin = (await import(staged.href)).default as PluginSpec;
+        let handler: Parameters<NonNullable<PiExtensionApi["on"]>>[1] | undefined;
+        createHooknosticExtension(plugin, {
+          capabilities: { "tool.before.input.replace": "exact", "tool.before.block": "exact" },
+          policy: { onHookError: policy },
+        })({
+          on: (_name, callback) => {
+            handler = callback;
+          },
+        });
+        for (const [index, command] of commands.entries()) {
+          const result = results[index]!;
+          expect(result.errors, command).toEqual([
+            expect.objectContaining({ hookId: "rewrite", code: "HN401", kind: "unsupported-effect" }),
+          ]);
+          expect(result.terminatedBy, command).toBe(policy === "block" ? "rewrite" : "observe");
+          expect(result.effects, command).toHaveLength(1);
+          if (policy === "continue") {
+            expect(result.effects[0]!.effect, command).toEqual({
+              kind: "block",
+              reason: `observed: ${JSON.stringify({ command })}`,
+            });
+          }
+
+          const input = { command };
+          // Each call must log its own error, not pass on an earlier call's.
+          error.mockClear();
+          const native = await handler!({ type: "tool_call", toolName: "bash", input }, { cwd: dir });
+          const plan = result.native.body as { block: { reason: string } };
+          expect(native, command).toEqual({ block: true, reason: plan.block.reason });
+          expect(input, command).toEqual({ command });
+          expect(error).toHaveBeenLastCalledWith(expect.stringContaining(result.errors[0]!.message));
+        }
+      } finally {
+        await staged.dispose();
+      }
+
+      // Positive controls: sharing the validator must also preserve raw and
+      // lowered shell replacements rather than rejecting every replacement.
+      // Each control rewrites to its own command, so a dispatch that reused an
+      // earlier call's result could not satisfy both.
+      const valid = {
+        "raw-input": { kind: "replaceInput", input: { command: "rewritten-raw", timeout: 10 } },
+        "lowered-shell": { kind: "updateShell", command: "rewritten-shell" },
+      };
+      const expectedCommand: Record<string, string> = {
+        "raw-input": "rewritten-raw",
+        "lowered-shell": "rewritten-shell",
+      };
+      const controls = await project(
+        `import { definePlugin, hook } from "@hooknostic/sdk";
+const VALID = ${JSON.stringify(valid)};
+export default definePlugin({ name: "pi-validation", hooks: [
+  hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+    run(event) { return VALID[event.tool.input.command]; } })
+] });`,
+        targets,
+        `runtime: { onHookError: "${policy}" },`,
+      );
+      const replaced = await dispatched(
+        controls,
+        "pi",
+        Object.keys(valid).map((command) => toolBefore("bash", { command, timeout: 10 })),
+      );
+      expect(replaced).toHaveLength(Object.keys(valid).length);
+      for (const [index, result] of replaced.entries()) {
+        const command = Object.keys(valid)[index]!;
+        expect(result.errors, command).toEqual([]);
+        expect(result.native.body, command).toEqual({
+          inputReplacement: { command: expectedCommand[command], timeout: 10 },
+        });
+      }
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  // The OpenCode shims write a rewrite into the tool input in place, so they
+  // refuse one when the replacement or the input is not a plain object;
+  // dispatch holds both families to the same, from the event's tool input.
+  it.each([
+    ["v1", opencodeHarness.recommendedRange, "bash"],
+    ["v2", opencodeV2Harness.recommendedRange, "shell"],
+  ] as const)("matches OpenCode %s rewrite validation", async (_family, version, nativeName) => {
+    const targets = JSON.stringify({ oc: { adapter: "opencode", version, delivery: "project", output: "./dist/oc" } });
+    for (const policy of ["continue", "block"] as const) {
+      const hooks = (replacement: unknown) => `import { definePlugin, hook } from "@hooknostic/sdk";
+export default definePlugin({ name: "opencode-validation", hooks: [
   hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
     run() { return { kind: "replaceInput", input: ${JSON.stringify(replacement)} }; } }),
   hook("tool.before", { id: "observe", capabilities: { "tool.before.block": "required" },
     run(event) { return { kind: "block", reason: "observed: " + JSON.stringify(event.tool.input) }; } })
-] });`,
-          targets,
-          `runtime: { onHookError: "${policy}" },`,
-        );
-        const [result] = await dispatched(dir, "pi", [toolBefore("bash", { command: "original" })]);
+] });`;
+      const call = (input: unknown) => ({ event: "tool.before", session: { id: "s" }, tool: { nativeName, input } });
+      // A replacement that is not a plain object, and a plain one for an input that is not.
+      for (const [replacement, input] of [
+        [null, { command: "original" }],
+        [["rewritten"], { command: "original" }],
+        [{ command: "rewritten" }, ["original"]],
+      ] as const) {
+        const dir = await project(hooks(replacement), targets, `runtime: { onHookError: "${policy}" },`);
+        const [result] = await dispatched(dir, "oc", [call(input)]);
         expect(result!.errors).toEqual([
           expect.objectContaining({ hookId: "rewrite", code: "HN401", kind: "unsupported-effect" }),
         ]);
         expect(result!.terminatedBy).toBe(policy === "block" ? "rewrite" : "observe");
         expect(result!.effects).toHaveLength(1);
-        if (policy === "continue") {
-          expect(result!.effects[0]!.effect).toEqual({ kind: "block", reason: 'observed: {"command":"original"}' });
-        }
-
-        const staged = await stageUserModule(join(dir, "hooks.ts"), EVALUATE);
-        try {
-          const plugin = (await import(staged.href)).default as PluginSpec;
-          let handler: Parameters<NonNullable<PiExtensionApi["on"]>>[1] | undefined;
-          createHooknosticExtension(plugin, {
-            capabilities: { "tool.before.input.replace": "exact", "tool.before.block": "exact" },
-            policy: { onHookError: policy },
-          })({
-            on: (_name, callback) => {
-              handler = callback;
-            },
-          });
-          const input = { command: "original" };
-          const native = await handler!({ type: "tool_call", toolName: "bash", input }, { cwd: dir });
-          const plan = result!.native.body as { block: { reason: string } };
-          expect(native).toEqual({ block: true, reason: plan.block.reason });
-          expect(input).toEqual({ command: "original" });
-          expect(error).toHaveBeenLastCalledWith(expect.stringContaining(result!.errors[0]!.message));
-        } finally {
-          await staged.dispose();
-        }
+        if (policy === "continue")
+          expect(result!.effects[0]!.effect).toEqual({ kind: "block", reason: `observed: ${JSON.stringify(input)}` });
       }
-
-      // Positive controls: sharing the validator must also preserve raw and
-      // lowered shell replacements rather than rejecting every replacement.
-      for (const effect of [
-        { kind: "replaceInput", input: { command: "rewritten", timeout: 10 } },
-        { kind: "updateShell", command: "rewritten" },
-      ]) {
-        const dir = await project(
-          `import { definePlugin, hook } from "@hooknostic/sdk";
-export default definePlugin({ name: "pi-validation", hooks: [
-  hook("tool.before", { id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
-    run() { return ${JSON.stringify(effect)}; } })
-] });`,
-          targets,
-          `runtime: { onHookError: "${policy}" },`,
-        );
-        const [result] = await dispatched(dir, "pi", [toolBefore("bash", { command: "original", timeout: 10 })]);
-        expect(result!.errors).toEqual([]);
-        expect(result!.native.body).toEqual({ inputReplacement: { command: "rewritten", timeout: 10 } });
-      }
-    } finally {
-      error.mockRestore();
+      // Positive control: a plain object replacing a plain object is accepted.
+      const dir = await project(hooks({ command: "rewritten" }), targets, `runtime: { onHookError: "${policy}" },`);
+      const [result] = await dispatched(dir, "oc", [call({ command: "original" })]);
+      expect(result!.errors).toEqual([]);
+      expect(result!.effects.map((entry) => entry.effect)).toEqual([
+        { kind: "replaceInput", input: { command: "rewritten" } },
+        { kind: "block", reason: 'observed: {"command":"rewritten"}' },
+      ]);
     }
   });
 
@@ -453,8 +709,15 @@ export default definePlugin({
     tool: { nativeName, input: { command: "ls" }, shell },
   });
 
+  // The "fill" hook requires input.replace, which Claude rates approximate, so
+  // the Claude target accepts that level as a consumer's would.
+  const DIALECT_TARGETS = TARGETS.replace(
+    'output: "./dist/claude" }',
+    'output: "./dist/claude", compatibility: { minimum: "approximate" } }',
+  );
+
   it("gives a shell call the dialect its target would, taking a stated one only where the harness states it", async () => {
-    const dir = await project(DIALECT_HOOKS);
+    const dir = await project(DIALECT_HOOKS, DIALECT_TARGETS);
     const dialects = async (target: string, events: unknown[]) =>
       (await dispatched(dir, target, events)).map((result) => (result.effects[0]!.effect as { reason: string }).reason);
 
@@ -479,7 +742,7 @@ export default definePlugin({
   });
 
   it("refuses a stated dialect the target would not give the call", async () => {
-    const dir = await project(DIALECT_HOOKS);
+    const dir = await project(DIALECT_HOOKS, DIALECT_TARGETS);
     const refusal = async (target: string, event: unknown) => {
       const outcome = await dispatchEvents({
         config: join(dir, "hooknostic.config.ts"),

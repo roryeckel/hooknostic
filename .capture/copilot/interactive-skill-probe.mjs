@@ -8,6 +8,11 @@
 // command, and records the screen. `--headless` also runs the -p control that
 // names the skill: that path has no slash command and reaches the model-facing
 // skill tool, which excludes a gated skill.
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, mkdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
@@ -16,10 +21,15 @@ import { dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
+import { copilotCaptureEnv, helperScratch, runHelper, takePass } from "./isolation.mjs";
+
+// --pass names the provider variables this shell passes on (isolation.mjs);
+// each session runs under a scratch account and gets nothing else.
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const requireFromCli = createRequire(resolve(ROOT, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
 
 const PLUGIN_NAME = "hooknostic-interactive-skill-probe";
@@ -43,7 +53,8 @@ function copilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    roots.push(execFileSync("npm", ["root", "-g"], { encoding: "utf8", shell: true }).trim());
+    const lookup = helperScratch();
+    roots.push(runHelper("npm", ["root", "-g"], { scratch: lookup, cwd: lookup, encoding: "utf8", shell: true }).trim());
   } catch {
     // The platform root above covers an npm install without a spawnable shell.
   }
@@ -128,11 +139,9 @@ function prepare(mode) {
       writeFileSync(join(plugin, "skills", name, "SKILL.md"), skillText(name, gate));
     }
   }
-  execFileSync("git", ["init", "-q"], { cwd: scratch });
-  execFileSync("git", ["add", "-A"], { cwd: scratch });
-  execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-    cwd: scratch,
-  });
+  runHelper("git", ["init", "-q"], { scratch: scratch, cwd: scratch });
+  runHelper("git", ["add", "-A"], { scratch: scratch, cwd: scratch });
+  runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: scratch, cwd: scratch });
   return scratch;
 }
 
@@ -227,18 +236,18 @@ async function captureInteractive(mode, scratch) {
 
   const args = ["--disable-client-telemetry", "--no-auto-update"];
   if (mode === "plugin") args.push("--plugin-dir", join(scratch, "plugin"));
-  const child = pty.spawn(copilotBinary(), args, {
+  const child = startPtyHost(copilotBinary(), args, {
     name: "xterm-256color",
     cols: 120,
     rows: 40,
     cwd: scratch,
-    env: {
-      ...process.env,
-      COPILOT_HOME: join(scratch, ".copilot-home"),
-      COPILOT_ALLOW_ALL: "true",
-      COPILOT_AUTO_UPDATE: "false",
-      TERM: "xterm-256color",
-    },
+    env: copilotCaptureEnv({
+      scratch,
+      home: join(scratch, ".copilot-home"),
+      accountHome: join(scratch, ".copilot-account"),
+      pass: PASS,
+      extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" },
+    }),
   });
   const terminal = screen();
   const chunks = [];
@@ -326,12 +335,13 @@ function captureHeadless(mode, scratch) {
   ];
   const result = spawnSync(copilotBinary(), args, {
     cwd: scratch,
-    env: {
-      ...process.env,
-      COPILOT_HOME: home,
-      COPILOT_ALLOW_ALL: "true",
-      COPILOT_AUTO_UPDATE: "false",
-    },
+    env: copilotCaptureEnv({
+      scratch,
+      home,
+      accountHome: join(scratch, ".copilot-account-headless"),
+      pass: PASS,
+      extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false" },
+    }),
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -347,7 +357,7 @@ function captureHeadless(mode, scratch) {
   return result;
 }
 
-const mode = process.argv[2];
+const mode = ARGS[0];
 if (mode !== "project" && mode !== "plugin") {
   console.error("usage: node .capture/copilot/interactive-skill-probe.mjs project|plugin [--headless]");
   process.exit(2);
@@ -359,7 +369,7 @@ console.log(
   `evidence: skill=gated trigger=${interactive.evidence.skillInvoked.trigger} gate=${interactive.evidence.skillInvoked.disableModelInvocation} source=${interactive.evidence.skillInvoked.source}`,
 );
 console.log(interactive.screen.slice(-5000));
-if (process.argv.includes("--headless")) {
+if (ARGS.includes("--headless")) {
   const headless = captureHeadless(mode, scratch);
   console.log(`headless exit=${headless.status}`);
   console.log((headless.stdout ?? "").trim().slice(-2000));

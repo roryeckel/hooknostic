@@ -19,9 +19,15 @@ const CASES = [
   "pre-tool-write",
   "pre-tool-edit",
   "pre-tool-notebookedit",
+  "pre-tool-monitor",
+  "pre-tool-monitor-ws",
+  "pre-tool-mcp",
   "post-tool-bash",
+  "post-tool-mcp",
+  "post-tool-read",
   "post-tool-failure",
   "permission-request",
+  "permission-request-mcp",
   "pre-compact",
   "post-compact",
   "subagent-start",
@@ -57,6 +63,23 @@ describe("decodeClaude fixtures", () => {
     expect((decoded.raw as Record<string, unknown>)["brand_new_field"]).toEqual({
       future: true,
     });
+  });
+
+  it("keeps the mcp_server object in raw and reads tool.mcp from the tool name", () => {
+    // Captured on 2.1.337 (.capture/claude-hook-surface). Normalizing it would
+    // be a semantic-model decision (ADR-0032), so it stays raw for now.
+    for (const name of ["pre-tool-mcp", "permission-request-mcp"]) {
+      const input = loadFixture<Record<string, unknown>>("claude", "2.1", `${name}.input.json`);
+      const decoded = decodeClaude(input, INVOCATION);
+      expect((decoded.raw as Record<string, unknown>)["mcp_server"], name).toEqual({
+        name: "hooknostic_fixture",
+        source: "dynamic",
+      });
+      expect((decoded as { tool?: { mcp?: unknown } }).tool?.mcp, name).toEqual({
+        server: "hooknostic_fixture",
+        tool: "hooknostic_echo",
+      });
+    }
   });
 
   it("does not invent missing correlation identifiers", () => {

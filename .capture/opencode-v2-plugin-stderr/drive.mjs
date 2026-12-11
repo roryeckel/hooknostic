@@ -11,17 +11,27 @@
 //   standalone-print-logs  run --standalone --print-logs
 //   standalone-debug       run --standalone --log-level debug (no --print-logs)
 //
-// Every state directory is redirected into a fresh OS-temp root per mode, and
-// credential-shaped variables are removed. HKN_OPENCODE_BINARY selects the
+// Every state directory is redirected into a fresh OS-temp root per mode, in
+// a checked launch (scripts/isolated-launch.mjs). HKN_OPENCODE_BINARY selects the
 // binary; the default is `opencode` on PATH. Prints one JSON line per mode.
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { buildPlaybackArtifact, PLAYBACK_HANDLER_ERROR, PLAYBACK_HANDLER_ERROR_LINE, runProcess, startModelPlayback } =
-  await import("../../packages/cli/test/harness-playback.ts");
+const {
+  assertPlaybackLaunch,
+  buildPlaybackArtifact,
+  launchEnvironment,
+  playbackLaunch,
+  PLAYBACK_HANDLER_ERROR,
+  PLAYBACK_HANDLER_ERROR_LINE,
+  runProcess,
+  startModelPlayback,
+} = await import("../../packages/cli/test/harness-playback.ts");
 const { opencodeAdapter } = await import("../../packages/adapter-opencode/src/index.ts");
 const { resolveTargetAdapter } = await import("../../packages/core/src/index.ts");
 
@@ -44,24 +54,33 @@ for (const mode of modes) {
   const root = await mkdtemp(join(await realpath(tmpdir()), `hkn-v2-stderr-${mode}-`));
   const project = join(root, "project");
   await mkdir(project);
-  const env = {
-    ...process.env,
-    PWD: project,
-    HOME: root,
-    USERPROFILE: root,
-    XDG_CONFIG_HOME: join(root, "config"),
-    XDG_DATA_HOME: join(root, "data"),
-    XDG_CACHE_HOME: join(root, "cache"),
-    XDG_STATE_HOME: join(root, "state"),
-    HKN_PLAYBACK_KEY: "loopback",
-    HOOKNOSTIC_PLAYBACK_EFFECTS: "handler-error",
+  // A checked launch (scripts/isolated-launch.mjs): the homes in the root as
+  // before, and none of the host's credentials, OpenCode or other harness
+  // settings, GIT_*, NODE_* or proxies. Every child starts in the project.
+  const launch = playbackLaunch(project, "opencode", {
+    set: {
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CONFIG_HOME: join(root, "config"),
+      XDG_DATA_HOME: join(root, "data"),
+      XDG_CACHE_HOME: join(root, "cache"),
+      XDG_STATE_HOME: join(root, "state"),
+    },
+    roots: [root],
+  });
+  const settings = { PWD: project, HKN_PLAYBACK_KEY: "loopback", HOOKNOSTIC_PLAYBACK_EFFECTS: "handler-error" };
+  const checked = (extra) => {
+    const built = launchEnvironment(launch, extra);
+    assertPlaybackLaunch(launch, project, built.env, built.expected);
+    return built.env;
   };
-  for (const key of Object.keys(env)) if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|^OPENCODE/.test(key)) delete env[key];
-  const version = (await runProcess(binary, ["--version"], { cwd: root, env })).stdout.trim().replace(/^opencode v/, "");
+  let env = checked(settings);
+  const version = (await runProcess(binary, ["--version"], { cwd: project, env })).stdout.trim().replace(/^opencode v/, "");
   const adapter = resolveTargetAdapter(opencodeAdapter(), { id: "opencode", version, delivery: "project", output: "." })
     .adapter;
   const artifact = await buildPlaybackArtifact(adapter, project);
-  env.HOOKNOSTIC_PLAYBACK_TRACE = artifact.tracePath;
+  env = checked({ ...settings, HOOKNOSTIC_PLAYBACK_TRACE: artifact.tracePath });
+  reportProfileLimit("opencode-v2", project);
   const model = await startModelPlayback("openai-chat", "rewrite");
   try {
     await writeFile(

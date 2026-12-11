@@ -7,11 +7,11 @@ import {
   describeDecodedEvent,
   describeHookResult,
   dispatch,
-  formatHandlerErrors,
   formatInternalError,
   guardCommandShim,
   isInstance,
   loadCommandPlugin,
+  writeHandlerErrors,
 } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
@@ -72,7 +72,6 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
   const guard = guardCommandShim((error) =>
     formatInternalError(error, { ...(hook !== undefined ? { hook } : {}), stack: debugEnabled() }),
   );
-  let exitCode = 0;
   const stdout = claimProtocolStdout();
   const trace = debugTracer();
   try {
@@ -93,7 +92,7 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
     const event = decodeCopilot(nativeEvent, invocation, process.argv[2], {
       toolCallIds: options.toolCallIds === true,
     });
-    trace?.(describeDecodedEvent(event));
+    trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "copilot",
       harness: event.harness,
@@ -106,35 +105,32 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
       fileCodec: copilotFileCodec,
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
-    trace?.(describeHookResult(result));
+    trace?.(() => describeHookResult(result));
     const native = await applyCopilot(
       result,
       nativeEvent,
       invocation,
       options.promptContext !== undefined ? { promptContext: options.promptContext } : {},
     );
-    // The decision: a stray failure from here on keeps this code, so a block stays one.
-    exitCode = native.exitCode ?? 0;
-    guard.decide(exitCode);
+    // The decision, held by the guard alone: no failure from here on, stray or
+    // thrown, changes this code, so a block stays one.
+    guard.decide(native.exitCode ?? 0);
     if (native.body !== undefined) await stdout.writeReply(JSON.stringify(native.body));
     if (native.stderr !== undefined) await guard.write(native.stderr);
     // Handler failures go to stderr on the exit-0 path. Copilot surfaces hook
     // stderr, and nothing machine-readable belongs in the JSON body.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) {
-      const separator = native.stderr !== undefined && !native.stderr.endsWith("\n") ? "\n" : "";
-      await guard.write(`${separator}${diagnostics}\n`);
-    }
+    await writeHandlerErrors(guard, result, native.stderr);
   } catch (error) {
-    if (isInstance(error, CopilotDecodeError)) trace?.(`ignored payload: ${error.message}`);
+    if (isInstance(error, CopilotDecodeError)) trace?.(() => `ignored payload: ${error.message}`);
     else {
       // A Hooknostic defect, not a hook's: the same line the in-process shims report.
       await guard.report(error);
     }
-    exitCode = 0; // fail-open
+    // Fail open: before the decision the guard leaves with 0, and after it
+    // the decision stands.
   }
   await stdout.release().catch(() => {});
-  guard.finish(exitCode);
+  guard.finish();
 }
 
 // The generated entry resolves `pluginRoot` with this; it imports only the shim

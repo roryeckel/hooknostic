@@ -26,6 +26,9 @@ check that v1 remains unchanged.
 | Playback verify | `verify` | Free, secret-free | The newer build passes model-free playback (artifact discovery, rewrite/block markers, lifecycle events) |
 | Record | `record` | PAT job; never runs harness code | Pass → rolling `live-probe` record + PR; range exit → deduped issue |
 | Report | `report-failure` | `GITHUB_TOKEN` only | Deduped failure issue with a runbook |
+| Surface detect | `surface-detect` | Free, secret-free | npm dist-tag `latest` vs each lane's committed surface snapshot (not the playback baseline) |
+| Surface | `surface` | Free, secret-free, read-only | That build's published hook/plugin surface (declarations, schemas) vs the committed snapshot; never a gate |
+| Report surface | `report-surface` | `GITHUB_TOKEN` (issues) only | One issue per lane, commented when findings change; a lane-level incident for persistent extraction failure, closed on recovery |
 | Drift | `drift` | Free (playback transport) / paid (`force_llm`) | Capture-compare of a real harness session's native hook payloads against committed fixtures |
 | Publish | `publish-verdict` | `GITHUB_TOKEN` only | Verdict writer: step summary + PR/issue comment + reconciliation |
 | Merge | `automerge` | PAT; opt-in, never runs PR code | Validation-only diff gate, branch updates, required checks, serial squash merges |
@@ -85,6 +88,9 @@ Automation writes exactly two things on a pass:
    generate-harness-support.mjs`); it is generated, never hand-edited
    (ADR-0008).
 
+The surface lane writes nothing to the repository: its committed snapshots
+are refreshed only by reviewed human PRs.
+
 Automation never moves `referenceVersion`, `fixtureDir`, `recommendedRange`,
 or profile `range`. A build outside every profile range exits the record
 script with code 3 and files a **range-extension issue** instead — range
@@ -130,12 +136,12 @@ Per harness (matrix from detect's `--matrix` output):
    required by the isolation check that runs first ("Network isolation in
    CI" in `docs/testing.md`). It is CI's own playback job, in the same
    loopback-only namespace, except for the version override.
-   OpenCode additionally receives a scratch-only `XDG_CONFIG_HOME`; before
-   each drive, the exact-version `@opencode-ai/plugin` dependency is installed
-   `--offline`, from the prepared cache, into both its project `.opencode/`
-   directory and redirected config directory. This avoids OpenCode's
-   non-interactive dependency wait without changing the user's global
-   harness installation or config.
+   OpenCode additionally receives scratch-only XDG config, data, state and
+   cache homes; before each drive, the exact-version `@opencode-ai/plugin`
+   dependency is installed `--offline`, from the prepared cache, into both its
+   project `.opencode/` directory and redirected config directory. This avoids
+   OpenCode's non-interactive dependency wait without changing the user's
+   global harness installation, config or session store.
 6. Model credentials blanked; checkout runs `persist-credentials: false` so
    the installed package can never read a token.
 
@@ -201,10 +207,11 @@ read as text and never executed. Artifact reads and job re-runs use the job's
 permission; the PAT needs no additional permissions. It processes the detected
 lanes serially:
 
-1. Require this run's matching successful playback outcome. For non-patch
-   jumps or forced drift, require a matching `clean` drift artifact with exit
-   code 0. Missing, inconclusive, failed, or mismatched evidence holds the PR.
-   A supplied non-clean drift verdict also holds a patch update.
+1. Require this run's matching successful playback outcome and a matching
+   `clean` drift artifact with exit code 0, whatever the jump: drift runs for
+   every lane whose playback step ran, patch jumps included. Missing,
+   inconclusive, failed, or mismatched evidence holds the PR; the
+   [failure runbook](#failure-runbook) (item 7) says how to release a hold.
 2. Find the matching open, non-draft, same-repository `harness-watch/<harness>`
    PR with the generated title and `master` base. Compare its complete diff:
    exactly the lane's profile and `docs/harness-support.md` may change. The
@@ -254,13 +261,22 @@ or resolve drift issues such as unsupported major releases automatically.
 
 ## The drift lane, in detail
 
-Gate (per harness): playback failure, a non-`patch` jump, or a `force_llm`
-dispatch. `drift` runs with `contents: read` only — it posts nothing and
+Gate (per harness): every lane whose playback step ran, passed or failed,
+patch jumps included, and any rehearsal or `force_llm` dispatch; the free
+playback transport unless `force_llm`. A patch build can change a native
+payload as much as any other. Copilot added tool call ids to its tool events in
+1.0.106, a patch release, and the earlier gate (a playback failure or a
+non-patch jump) never compared that build's payloads. An install or prepare
+failure never started playback, so drift is skipped there, although verify
+uploads an outcome for it. A clean verdict is now part of every record PR's
+merge evidence (step 1 above). `drift` runs with `contents: read` only — it posts nothing and
 executes third-party harness code; `publish-verdict` owns every write. The
 job's steps:
 
-1. Gate on the verify outcome artifact (`pass==false || jump != 'patch' ||
-   inputs.force_llm == 'true'`).
+1. Gate on the verify outcome artifact's `stepOutcome`: run when the playback
+   step ran (`success` or `failure`), or for a `dry_run` or `force_llm`
+   dispatch. A skipped or absent playback step (an install or prepare
+   failure), or no artifact, does not run it.
 2. Bundle the workspace on the runner, install the pinned LiteLLM dependency
    before injecting its upstream key, then start the installed harness inside
    `node:<playback version>-bookworm` (from `.github/node/playback/.node-version`).
@@ -316,6 +332,14 @@ job's steps:
    Every consumer compares
    the verdict only with `clean`. Under `always()` the job uploads `drift-verdict-<harness>.json`,
    the complete driver report, and the raw captures.
+
+   Sessions run in the `--scratch` folder, except OpenCode v2's, which runs in
+   `<scratch>/project`. Every lane's records go to `<scratch>/captured`,
+   except OpenCode v1's, which go to `<scratch>/.opencode/plugins/captured`.
+   For the tees that record beside themselves, the driver clears any inherited
+   `HKN_CAPTURE_DIR`; the Pi and OpenCode v2 drives set it to
+   `<scratch>/captured`. The driver resolves a relative `--scratch` against its
+   own working folder (`.capture/README.md`).
 4. The driver reuses `startModelPlayback` from
    `packages/cli/test/harness-playback.ts` outside vitest via module-loader
    hooks (`scripts/ts-resolve-hook.mjs` + `scripts/vitest-stub.mjs`), copies
@@ -327,15 +351,95 @@ job's steps:
    the tee's `.jsonl` for the comparator, and exits
    with the comparator's verdict code.
 
-**Advisory only.** The drift lane never writes fixtures and never upgrades
-provenance — a "clean" verdict is a confidence note, not captured evidence;
-drift routes humans to the harness-capture skill. The procedure and its
+**Advisory for evidence, a gate for automerge.** The drift lane never writes
+fixtures and never upgrades provenance — a "clean" verdict is a confidence
+note, not captured evidence; drift routes humans to the harness-capture skill.
+It does gate automatic merging: the coordinator merges a record PR only with a
+matching clean verdict, so a drift, inconclusive or missing verdict holds the
+PR until a maintainer releases it ([failure runbook](#failure-runbook), item
+7). Advancing the baseline while only filing an issue would record
+compatibility before anyone reviewed the change. The procedure and its
 provenance boundary are recorded in `.capture/harness-drift/README.md`. The
 OpenCode 1.18 fixtures the drift session exercises (`chat-message`,
 `session-created`, `session-idle`, `tool-before`, `tool-after`) are captured
 on 1.18.33, promoted from a reviewed drift artifact
 (`.capture/harness-drift/promote-opencode-v1.mjs`); other 1.18 variants the
 session does not exercise keep their recorded provenance.
+
+## The surface lane, in detail
+
+Playback and drift replay what the adapters already use, so neither sees an
+upstream **addition**: a new hook event, output field, decision value, tool,
+or plugin context member. The surface lane reads a build's published hook
+surface and diffs it against a committed snapshot in
+`.capture/harness-surface/<lane>.json`. Sources, provenance classes,
+normalization, limits and measured cost are recorded in
+[that directory's README](../.capture/harness-surface/README.md).
+
+1. `surface-detect` plans the checks on its own, beside `detect`. It runs
+   `node scripts/harness-surface.mjs --matrix`, and a lane is included while
+   npm's `latest` is newer than the version of its committed snapshot. The
+   playback baseline is not consulted. A build that playback has already
+   recorded stays eligible until a human refreshes the snapshot, so a failed
+   surface check is retried on the next run. Dispatch inputs reach the step
+   as environment variables.
+2. `surface` runs once per planned lane with `contents: read`, no secrets, no
+   job token in its environment, and `persist-credentials: false`. Lane and
+   version arrive as environment variables and are checked before use.
+   The extractor fetches exact registry coordinates (`npm pack`, or a
+   lockfile checked registry-only and then `npm ci --ignore-scripts`) and the
+   Codex release tag's schema directory (one sparse Git fetch). It streams
+   every archive through bounded, validated readers into a fresh run
+   directory, and never runs the harness.
+3. `node scripts/harness-surface.mjs <lane> --version <latest> --compare
+   .capture/harness-surface/<lane>.json`: exit 0 `unchanged`, 4 `changed`,
+   anything else `extraction-failure`. Fetches retry three times inside the
+   extractor, and a failed extraction is attempted once more a minute later.
+   For 0, 4 and 6 the extractor writes `surface-verdict-<lane>.json` itself.
+   This small file holds the verdict, its exit code and, for a change, the
+   baseline, the entry count, the findings' fingerprint and a bounded
+   plain-data preview of the first findings. A verdict left by
+   an earlier attempt is removed before the next one. Any other exit, or no
+   verdict file, gets a failure verdict from the step. No outcome fails the
+   job. The extractor's output and the verdict, which hold package-derived
+   text, go to a log printed between `::stop-commands::` markers. The bounded
+   diff goes to the step summary. The fresh snapshot, the complete diff
+   entries (`surface-entries-<lane>.json`, for inspection only, never read by
+   the reporter), the rendered diff, the verdict and the log are uploaded as
+   `surface-<lane>`, kept for seven days.
+4. `report-surface` (`contents: read` to check out this run's reporter,
+   `issues: write`; the job token reaches the reporting step alone) runs one
+   leg per planned lane, each running `scripts/report-harness-surface.mjs`. It
+   skips cancelled runs and dry runs. Each leg downloads its own lane's
+   artifact with the exact name as the pattern, which matches that artifact or
+   nothing. download-artifact v8 extracts a single match directly into the
+   path given, so the files land in `surface-evidence/surface-<lane>/`
+   whatever the number of lanes in the run. No match means the leg uploaded
+   nothing, which counts as a missing verdict. A failed download reports
+   nothing and fails that leg. The reporter
+   treats every artifact value as untrusted and checks it. It posts no
+   Markdown from the artifact: it renders the checked preview itself, with
+   every package-derived string inside a code span, so links and mentions
+   in package text stay inert. Per lane it keeps
+   one `harness-watch: <lane> hook surface changed` issue, which a newer build
+   comments on only when its findings' fingerprint changes. It also keeps one
+   `… hook surface extraction failing` incident, for an extraction that still
+   failed after its retries or a leg that left no verdict; the next run that
+   extracts the lane closes it. Each body stays under GitHub's limit and
+   carries a triage checklist that points at the harness-capture skill.
+
+**Never a gate.** No playback, record or merge job needs `surface-detect`,
+`surface`, or `report-surface`. A changed surface or a failed extraction
+cannot hold a record PR, `publish-verdict`, or `automerge`.
+
+**What it establishes, and what it does not.** A surface change says what the
+published declarations or schemas of that build declare. It is a lead for a
+capture, never evidence of behaviour. A declared field may not be emitted,
+and a declared output may be accepted and then ignored. Copilot's SDK
+callback types are not its command-hook wire shape. Automation never writes a
+snapshot, a fixture, a range, or a `ValidationRecord`. After triage, a human
+refreshes the snapshot in a reviewed PR with `--out
+.capture/harness-surface/<lane>.json`, and closes the lane's issue.
 
 ## The publish leg, in detail
 
@@ -344,7 +448,14 @@ report-failure, drift]`, `if: always() && detect succeeded && count != '0'` —
 the `always()` also fires after a skipped/failed detect, where `count` is
 empty, so the guards exclude the fork no-op and detect failure). Per harness:
 
-1. Download `drift-verdict-<harness>` if present; absent → nothing to publish.
+1. Download `drift-verdict-<harness>` if present; absent → no verdict to
+   publish. After this run's matching passing playback (the outcome artifact
+   names this harness and version, outcome `pass`), a missing verdict means
+   the drift leg ran and left no artifact: a timeout, a cancellation or an
+   upload failure. The coordinator holds the PR without one, and automerge
+   may be off, so this step writes **`missing drift verdict`** into
+   `$GITHUB_STEP_SUMMARY`. It also comments it on the open record PR whose
+   title names this version.
 2. **Always write the verdict into `$GITHUB_STEP_SUMMARY`** — a forced run of
    an already-recorded version produces no PR and no failure issue, and a
    clean/inconclusive result must not vanish.
@@ -371,6 +482,14 @@ empty, so the guards exclude the fork no-op and detect failure). Per harness:
 - **Range extension** → same convention with its own title; it re-fires every
   week until resolved (out-of-range releases never advance the baseline), so
   the comment-or-create dedupe is what keeps it to one thread.
+- **Surface change** → `harness-watch: <lane> hook surface changed`: one
+  issue per lane, matched by exact title, filed by `report-surface` with the
+  diff against the committed snapshot. A newer build comments only when the
+  fingerprint of its findings differs from the last one recorded.
+- **Surface extraction failing** → `harness-watch: <lane> hook surface
+  extraction failing`: one incident per lane, opened only after the retries
+  failed (or a leg left no verdict), and closed by the next run that
+  extracts the lane.
 
 ## Repository configuration (ops, not commits)
 
@@ -464,10 +583,32 @@ before trusting a paid Claude run on a new Claude Code release.
    automatically (`publish-verdict`'s reconciliation step).
 6. If scheduled runs stop (60-day auto-disable): dispatch manually, then
    commit anything — a push re-arms the schedule.
-7. A drift or inconclusive verdict: download the run's
-   `drift-verdict-<harness>` artifact (raw captures + report), then follow
-   the harness-capture skill. Drift is advisory; ranges and fixtures extend
-   only with captured evidence.
+7. A drift, inconclusive or missing verdict holds the lane's record PR.
+   Download the run's `drift-verdict-<harness>` artifact (raw captures +
+   report), if any, and follow the harness-capture skill: the verdict is
+   advisory for fixtures and provenance, which extend only with captured
+   evidence, but it gates automerge. Release the hold one of two ways:
+   - **Expected drift** (the build legitimately changed a payload shape):
+     land the reviewed fixture variants, captured per the skill, on `master`.
+     Then dispatch the workflow pinned to the held version: `harness=<lane>`,
+     `version=<held version>`, `force_llm=false`, `dry_run=false`. Its
+     drift leg compares against the new fixtures, and a clean verdict lets
+     the coordinator merge the record PR. A missing verdict needs only the
+     fresh dispatch.
+   - **Benign exception** (understood, and no fixture should change): record
+     the rationale on the PR, verify its exact diff (only the lane's profile
+     record and `docs/harness-support.md`) and its required checks, then
+     merge it by hand. That advances the baseline without a clean verdict,
+     so the rationale on the PR is the record of why.
+8. A surface issue: read the diff. Then download `surface-<lane>` for the
+   full snapshot and the complete `surface-entries-<lane>.json`. Capture each
+   change that touches an adapter claim before implementing it
+   (harness-capture skill). Then refresh the committed snapshot in a reviewed
+   PR that closes the issue. For an extraction incident, reproduce with
+   `node scripts/harness-surface.mjs <lane> --version <version> --work
+   <dir>`. The artifact's `surface-log-<lane>.txt` has the error. Check
+   whether a source moved or a limit was reached
+   (`.capture/harness-surface/README.md`).
 
 
 ## OpenCode families

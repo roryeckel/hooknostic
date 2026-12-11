@@ -336,6 +336,14 @@ artifact writer pushes a refresh; that successor goes through readiness and the
 full matrix. An already reproducible update proceeds without waiting for the
 writer's no-op run. Build, install, and Git errors fail closed.
 
+`examples/local-project` is outside both the writer and readiness, which compare
+only the two `dist` directories. It also commits the bundled runtimes, so an
+update that changes them passes readiness (after the writer's refresh) and then
+fails each **lint + typecheck + test** job at **Committed example artifacts are
+reproducible**, which lists the changed `examples/local-project` files. Run
+`pnpm build:examples` at the repository root on the PR branch, commit what it
+changes there, and push; the new head runs readiness and the matrix again.
+
 An initial red readiness check is expected when artifacts need refreshing. If
 no successor arrives, inspect **Renovate artifacts** and **Apply Renovate artifacts**
 for failures or stale-head skips. A merge-base change can also cause reproducibility

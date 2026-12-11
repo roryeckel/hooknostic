@@ -34,17 +34,18 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+deleteClaudeNames(process.env, ["AI_AGENT"]);
 
 export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");
@@ -88,30 +89,39 @@ export function hookFile(variant, hookPath, nonce) {
   return { version: 1, hooks: { [event]: entries } };
 }
 
+/**
+ * The loopback session's environment. `home` is the case's COPILOT_HOME,
+ * `<root>/copilot-home` (prepareProject), and the case's root is its scratch
+ * folder: copilotCaptureEnv (isolation.mjs) strips every inherited COPILOT_*
+ * name, key, token and other harness setting, gives the case a scratch
+ * account home with Copilot's application data in it and no inherited XDG_*
+ * directory, and refuses a location outside the root. The loopback variables
+ * below are the whole configuration.
+ */
 export function copilotEnv(baseUrl, home, extra = {}) {
-  return {
-    // No inherited COPILOT_* (case-insensitive), key, token or other harness
-    // setting: the loopback variables below are the whole configuration.
-    ...withoutCredentials(),
-    COPILOT_HOME: home,
-    COPILOT_AUTO_UPDATE: "false",
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: "completions",
-    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-    COPILOT_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-    ...extra,
-  };
+  return copilotCaptureEnv({
+    scratch: dirname(home),
+    home,
+    extra: {
+      COPILOT_AUTO_UPDATE: "false",
+      COPILOT_ALLOW_ALL: "true",
+      COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_WIRE_API: "completions",
+      COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+      COPILOT_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+      COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+      ...extra,
+    },
+  });
 }
 
+/** `--version` under a session's isolation, in a scratch folder of its own (isolation.mjs). */
 export function copilotVersion() {
-  const env = { ...withoutCredentials(), COPILOT_AUTO_UPDATE: "false" };
-  return execFileSync(BIN, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  return isolatedVersion(BIN, tmpdir());
 }
 
 /** Prepare a scratch git project with the variant's hook file and a private COPILOT_HOME. */
@@ -122,7 +132,7 @@ export function prepareProject(variant, label) {
   mkdirSync(join(project, ".github", "hooks"), { recursive: true });
   mkdirSync(home, { recursive: true });
   writeFileSync(join(project, "README.md"), "# session start notice probe\n");
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
   const hookPath = join(root, "notify-hook.mjs");
   writeFileSync(hookPath, HOOK, "utf8");
   writeFileSync(join(project, ".github", "hooks", "notify.json"), JSON.stringify(hookFile(variant, hookPath, NONCE), null, 2));

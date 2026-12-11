@@ -20,14 +20,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { prepareScratch, withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { driveEnvironment, prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 // A drive started from inside a Claude Code session inherits that session's
-// CLAUDE*/CLAUDECODE variables, which make the probe a child session.
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+// CLAUDE*/CLAUDECODE variables, which make the probe a child session; on
+// Windows, in any spelling, but for the Git Bash locator.
+deleteClaudeNames(process.env, ["AI_AGENT"]);
 
 const OUT = join(REPO, ".capture/claude-output/captured/session-start");
 const NONCE = randomBytes(4).toString("hex");
@@ -58,7 +61,7 @@ process.stdout.write(JSON.stringify(body));
 
 function claudeEnv(baseUrl, variant) {
   return {
-    ...withoutCredentials(),
+    ...driveEnvironment(),
     ANTHROPIC_API_KEY: "hooknostic-playback",
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -152,8 +155,9 @@ async function run(scratch, variant, label, args) {
 }
 
 async function variantSession(variant) {
-  const scratch = join(mkdtempSync(join(tmpdir(), "hkn-session-start-")), "claude");
-  prepareScratch(REPO, "claude", scratch);
+  const root = mkdtempSync(join(tmpdir(), "hkn-session-start-"));
+  const scratch = join(root, "claude");
+  prepareScratch(REPO, "claude", scratch, { root });
   writeFileSync(join(scratch, "notify-probe.mjs"), PROBE, "utf8");
   const settingsPath = join(scratch, ".claude", "settings.json");
   const settings = JSON.parse(readFileSync(settingsPath, "utf8"));

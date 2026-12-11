@@ -38,8 +38,10 @@ import {
 } from "./toolmap.js";
 import { opencodeV2Harness } from "./v2/harness.js";
 import { opencodeV2Adapter } from "./v2/index.js";
+import { validateOpenCodeDispatchEffect } from "./validate.js";
 export { opencodeV2Harness } from "./v2/harness.js";
 export { opencodeV2CapabilityProfiles } from "./v2/profile.js";
+export { openCodeV2PluginId, promptContextKey, promptContextPlugin } from "./v2/shim.js";
 export { opencodeHarness } from "./harness.js";
 
 export { applyOpenCode, planOpenCodeApplication, serializeOpenCodeOutput } from "./apply.js";
@@ -273,6 +275,7 @@ export function opencodeV1Adapter(): HarnessAdapter {
         return decodeOpenCode(nativeEvent, invocation);
       },
       apply: applyOpenCode,
+      validateEffect: validateOpenCodeDispatchEffect,
     },
   };
 }

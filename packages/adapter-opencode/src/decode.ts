@@ -3,6 +3,11 @@ import type { HookEvent } from "@hooknostic/sdk";
 
 import { dialectOfStatedShell } from "./shell-statement.js";
 import { classifyOpenCodeTool } from "./toolmap.js";
+import { clone } from "./validate.js";
+
+// Taken when the shim loads, as the write's built-ins are (validate.ts, I2 and I4): a
+// hook that replaces one later cannot change how a tool input is decoded.
+const { isArray } = Array;
 
 export class OpenCodeDecodeError extends Error {}
 
@@ -40,6 +45,12 @@ export interface OpenCodeEnrichment {
    * interpreter, so this is the only source of `tool.shell.dialect` here.
    */
   shell?: unknown;
+  /**
+   * A tool call's `output.args`, as the shim read them: the one read of the
+   * slot, so the canonical input is a copy of the very object a rewrite is
+   * written into. Without it the decoder reads the slot itself.
+   */
+  toolInput?: { value: unknown };
 }
 
 interface ToolCallbackInput {
@@ -57,14 +68,14 @@ interface ToolCallbackInput {
  */
 function snapshotOpenCodeArgs(args: unknown): unknown {
   try {
-    return structuredClone(args);
+    return clone(args);
   } catch {
     throw new OpenCodeDecodeError("tool.execute.before arguments cannot be cloned");
   }
 }
 
 const record = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value !== null && typeof value === "object" && !isArray(value) ? (value as Record<string, unknown>) : {};
 
 /**
  * The finished turn's fields from a session read at `session.idle`, newest
@@ -75,7 +86,7 @@ const record = (value: unknown): Record<string, unknown> =>
  * the turn's, and the latest one with text is what the model said last.
  */
 function turnFields(messages: unknown): { lastMessage?: string; turnId?: string } {
-  if (!Array.isArray(messages)) return {};
+  if (!isArray(messages)) return {};
   let lastMessage: string | undefined;
   let turnId: string | undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -84,7 +95,7 @@ function turnFields(messages: unknown): { lastMessage?: string; turnId?: string 
     if (info["role"] !== "assistant") break;
     if (turnId === undefined && typeof info["parentID"] === "string") turnId = info["parentID"];
     if (lastMessage === undefined) {
-      const parts = Array.isArray(entry["parts"]) ? (entry["parts"] as unknown[]) : [];
+      const parts = isArray(entry["parts"]) ? (entry["parts"] as unknown[]) : [];
       const text = parts
         .map(record)
         // Reasoning, tool, step and patch parts are not what the model said;
@@ -146,7 +157,11 @@ export function decodeOpenCode(
       return {
         ...base,
         event: "tool.before",
-        tool: classifyOpenCodeTool(input.tool, snapshotOpenCodeArgs(output["args"]), reported),
+        tool: classifyOpenCodeTool(
+          input.tool,
+          snapshotOpenCodeArgs(enrichment.toolInput !== undefined ? enrichment.toolInput.value : output["args"]),
+          reported,
+        ),
       };
     }
     case "tool.execute.after": {
@@ -177,7 +192,7 @@ export function decodeOpenCode(
       };
     }
     case "chat.message": {
-      const parts = Array.isArray(output["parts"]) ? (output["parts"] as unknown[]) : [];
+      const parts = isArray(output["parts"]) ? (output["parts"] as unknown[]) : [];
       const prompt = parts
         .map((p) => (typeof (p as { text?: string }).text === "string" ? (p as { text: string }).text : ""))
         .filter(Boolean)
@@ -237,7 +252,8 @@ export function decodeOpenCode(
           // The active Permission module publishes this bus event instead of
           // triggering the documented `permission.ask` plugin hook (captured
           // live on 1.18.25: .capture/opencode-permission -- the callback
-          // never fires, upstream defect anomalyco/opencode #9229). The
+          // never fires; upstream anomalyco/opencode #7006, closed for 1.x as
+          // "The 1.x permission.ask hook still doesn't fire"). The
           // request's `permission` names the tool path; `metadata` carries the
           // tool's own input (e.g. {command}); `tool.callID` correlates.
           const properties = (busEvent.properties ?? {}) as {

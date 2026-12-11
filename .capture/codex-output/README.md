@@ -4,10 +4,17 @@ Provenance for the Codex cells of `turn.stop.notify` / `agent.stop.notify`, and 
 correction to how `preventStop` is understood to work.
 
 The `stop.command.output` wire schema accepts `systemMessage`. Accepting a field
-and rendering it are different things, and the 0.148.0 binary has no rendering
-path for it — the string appears only in serde field tables. This settles it.
+and rendering it are different things. A search of the 0.148.0 binary found the
+string only in serde field tables, and `codex exec` showed it nowhere.
 
 **Captured against codex-cli 0.148.0 on Windows, 2026-08-29.**
+
+**Superseded for the notice cells.** Only `codex exec` was driven here. The
+interactive TUI renders a `Stop` `systemMessage`, on 0.148.0 as on 0.171.0 and
+0.175.0, while `codex exec` still shows it nowhere, and `SubagentStop`'s renders
+on neither surface (`.capture/codex-stop-notice`). So `turn.stop.notify` is
+`approximate` on Codex and `agent.stop.notify` stays `unsupported`. The
+`codex exec` results below are unchanged.
 
 ## How to reproduce
 
@@ -40,20 +47,15 @@ default human-readable output.
 | `D-notify` | exit 0, `{systemMessage}` | 1 | no (correct) | **no** |
 | `E-compose` | exit 0, `decision`+`reason`+`systemMessage` | 2 | **yes** | notice not rendered |
 
-### `systemMessage` is accepted and discarded
+### `codex exec` accepts `systemMessage` and shows it nowhere
 
 The `D-notify` run completed cleanly — Codex logged `hook: Stop Completed`, so the
 response validated against the `additionalProperties: false` wire schema. The
 message itself appears **nowhere** in the output.
 
-So `turn.stop.notify` and `agent.stop.notify` on Codex are **unsupported**.
-Accepted-but-discarded is not support, and claiming it would mean a portable hook
-silently loses its notices on one target — the exact failure this capability was
-added to prevent.
-
-This is the one place the three harnesses genuinely diverge, and it is why the
-capability model is event-scoped and per-adapter rather than assumed from a shared
-wire format.
+This capture concluded that `turn.stop.notify` and `agent.stop.notify` on Codex
+were **unsupported**. The TUI, which it did not drive, does render the `Stop`
+notice (see the note at the top), so `turn.stop.notify` is now `approximate`.
 
 ### Exit 2 does **not** prevent a stop on Codex
 

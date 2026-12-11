@@ -14,7 +14,11 @@ binary's strings show what should happen at exit:
 - the command wrapper does `finally { await runPromise(store.dispose(ctx)) }`, and
   the CLI entry ends in `finally { process.exit() }`.
 
-`dispose` is not in `@opencode-ai/plugin`'s `Hooks` type. This capture checks that
+`@opencode-ai/plugin`'s published `dist/index.d.ts` declares
+`dispose?: () => Promise<void>` as the first member of `Hooks` from 1.15.11
+through 1.19.6, including the reference build 1.18.18 and the captured build
+1.18.33; 1.15.10 does not declare it (type-derived, unpkg, read 2026-12-08).
+The type says nothing about when the host calls it. This capture checks that
 it is called, awaited, and unbounded, and what that means for OpenCode 2.x.
 
 ## Method
@@ -106,3 +110,10 @@ OpenCode 2.0.18, times after `session.execution.succeeded`:
   terminated process has no channel left. The `turn.stop.observe` rationale
   records the limit: through the background service, a hook still running when
   `run` exits completes; under `--standalone` it is cut off.
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. The version probe now runs in the drive's own homes, and `drive-v2.mjs`
+drops the host's `OPENCODE*` variables in every spelling on Windows. The
+sessions it drives are unchanged.

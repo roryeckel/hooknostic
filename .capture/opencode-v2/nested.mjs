@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { launchHarness } from "../../scripts/harness-launch.mjs";
+
+import { writeOutput } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 // Two checkouts with generated project wiring, one nested inside the other as
@@ -9,7 +13,8 @@ export async function driveNested({ executable, root, project, env, build }) {
   const nested = join(project, ".claude", "worktrees", "nested");
   await build(project, "outer");
   await build(nested, "nested");
-  const server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+  const launch = launchHarness(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]);
+  const server = spawn(launch.command, launch.args, {
     cwd: nested, env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local" }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
   });
   let output = "";
@@ -53,7 +58,7 @@ export async function driveNested({ executable, root, project, env, build }) {
         dispatches: (await trace()).slice(before).map((row) => `${row.label}:${row.event}`),
       };
     }
-    await writeFile(join(root, "nested.json"), JSON.stringify(result, null, 2));
+    writeOutput(root, "nested.json", JSON.stringify(result, null, 2));
   } finally {
     server.kill();
     await done;

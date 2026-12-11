@@ -1,6 +1,13 @@
 import type { CapabilityProfile } from "@hooknostic/core";
 
 /**
+ * The first Claude Code build that runs this adapter's exec-form entries
+ * (`command` plus `args`): the version of the `.capture/claude-exec-form`
+ * record below. Earlier builds drop the `args`, so no generated hook runs.
+ */
+export const CLAUDE_EXEC_FORM_FLOOR = "2.1.139";
+
+/**
  * Claude Code capability data. Non-exact levels carry rationale; per-fixture
  * provenance (captured vs doc-derived cells) lives in
  * fixtures/claude/2.1/README.md. Version facts live in `source.validatedOn`,
@@ -8,10 +15,19 @@ import type { CapabilityProfile } from "@hooknostic/core";
  */
 export const claudeCapabilityProfiles: CapabilityProfile[] = [
   {
-    range: ">=2.0 <3",
+    // From the first build that runs this adapter's exec-form entries: the
+    // 2.1.139 record below. Below it no hook runs, so no capability holds.
+    range: ">=2.1.139 <3",
     source: {
       date: "2026-08-29",
       validatedOn: [
+        {
+          version: CLAUDE_EXEC_FORM_FLOOR,
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-exec-form",
+          what: 'Exec-form entries ({command: "node", args: [...]}, the form this adapter generates) ran on SessionStart, UserPromptSubmit and PreToolUse from project .claude/settings.json and from plugin hooks/hooks.json, with their args. On 2.1.138 and 2.1.100 the same entries never ran on either route: the args were dropped and node read the hook payload as a script ([stdin]:1 syntax error, a non-blocking hook failure), while a shell-form entry beside them ran. On 2.0.0 no exec-form entry ran while the shell form did, but its stream reported no hook error, and it has no --plugin-dir, so only the project route was tried. 2.1.200 and 2.1.238 ran them. The adapter\'s generated entries, args through ${CLAUDE_PROJECT_DIR} with the non-numeric timeoutSec in project settings and through ${CLAUDE_PLUGIN_ROOT} in a plugin, ran on SessionStart and PreToolUse on 2.1.139 and failed the same way on 2.1.138 (drive.mjs --generated, the runtime replaced by a probe). The CHANGELOG adds the args field in 2.1.139.',
+        },
         {
           version: "2.1.306",
           date: "2026-10-21",
@@ -62,6 +78,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "hook payload fixtures for every observable event, captured on Windows",
         },
         {
+          id: "claude-output-stop-2.1.250",
           version: "2.1.250",
           date: "2026-08-29",
           method: "live-probe",
@@ -180,6 +197,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "A -p run's first model request preceded a plugin stdio MCP server's connection: it listed WaitForMcpServers and the plugin's HTTP and SSE tools, and not the stdio tool. After a WaitForMcpServers call with no arguments the next request listed it, and the server had started with the projected root, working directory and data directory. The Claude playback lane passes on this build once its model makes that call.",
         },
         {
+          id: "claude-output-session-start-2.1.312",
           version: "2.1.312",
           date: "2026-10-29",
           method: "live-probe",
@@ -187,24 +205,310 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "SessionStart output over the loopback model: hookSpecificOutput.additionalContext reached the model's request for source startup, resume and compact; systemMessage reached no request, rendered under the input line of the interactive TUI at startup, and in headless -p streamed as a system informational notice only for source compact. The same held on 2.1.296 (2026-10-12).",
         },
         {
+          id: "claude-output-session-start-tui-2.1.238",
           version: "2.1.238",
           date: "2026-10-30",
           method: "live-probe",
           artifact: ".capture/claude-output",
           what: "Interactive TUI SessionStart over the loopback model, driven under node-pty: systemMessage rendered on screen for source startup, clear (/clear), compact (/compact) and resume (/resume and --resume), and no model request carried it. hookSpecificOutput.additionalContext reached the next model request after every source. The notice is stored in the transcript as a hook_system_message attachment and is redrawn when the session is resumed. The same held on 2.1.312 (2026-10-30).",
         },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Interactive pty over the loopback model (--permission-mode manual): hookSpecificOutput.additionalContext from a PermissionRequest hook reached no model request, beside an allow, beside a deny, or alone (the native prompt then rendered). The deny message and the UserPromptSubmit and PreToolUse context controls did, and the extra key left the decision in force.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "The same PermissionRequest additionalContext probe as on 2.1.238, with the same result: no model request carried it in any variant, and allow and deny beside it took effect.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "Interactive PermissionRequest payload over the loopback model (permission-request, replacing the doc-derived one): no tool_use_id; prompt_id, effort and permission_suggestions present.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Headless -p with no mode flag and with --permission-mode manual: PermissionRequest never fired, and the unanswered Bash call was denied as needing approval.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Headless -p over the loopback model: PermissionRequest fired with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions. Under auto the Bash call never reached a permission decision: auto mode's server-side check cannot pass through the loopback, so Claude refused the call first. That run does not establish what auto mode does with a call that would prompt when the check is available. Where it fired, an allow ran the command and a deny stopped it with the hook's message as the model-visible tool result. The payload has no tool_use_id.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/pre-tool-monitor.input.json",
+          what: "Monitor PreToolUse payload under a matcher naming Bash, Monitor and PowerShell: Monitor's own input, with its shell command under command beside the required description and timeout_ms.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "Monitor commands over the loopback model: a PreToolUse hook whose matcher named Bash and PowerShell received a Bash-named copy (command, description, the Monitor call's tool_use_id); its deny held and its updatedInput was ignored, bare or with allow, and PostToolUse never ran for Monitor. With Monitor named in the matcher the hook received Monitor's own input, a rewrite ran and a deny held, and PostToolUse and PermissionRequest received Monitor too. A Bash call under that matcher was rewritten as before.",
+        },
+        // Superseded in part on 2026-12-09 by the live-probe records for
+        // .capture/claude-auto-mode-rewrite below: a project-settings command
+        // hook's Bash rewrite, which this record calls exempt, was refused with
+        // CLAUDE_CODE_DISABLE_FEATURE_FLAGS set and ran with it unset, so the
+        // exemption did not hold in every session this record names. Kept as
+        // recorded: validation records are append-only.
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "doc-derived",
+          artifact: ".capture/claude-hook-surface",
+          what: "Hooks, permission-modes and errors reference: in auto mode a PreToolUse updatedInput without a permissionDecision can be denied as changed after the server's review; command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit in interactive terminal and VS Code sessions on a direct API connection, unless a hook changed an earlier call in the same response or a Bash command asks to leave the sandbox. Not observable over the loopback.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "MCP tool payloads from the playback fixture server in -p (pre-tool-mcp, permission-request-mcp): PreToolUse, PostToolUse and PermissionRequest carry mcp_server {name, source}, source dynamic for an --mcp-config server. Kept in raw; tool.mcp is still read from the name.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "The same MCP fixture call: PreToolUse and PostToolUse carry no mcp_server on the reference build.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/pre-tool-monitor-ws.input.json",
+          what: "Monitor WebSocket watch PreToolUse payload against a loopback server, which it reached: a ws source with url beside description and timeout_ms, and no command. A hook matched Bash and PowerShell did not run for it; hooks naming Monitor or no tool did.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-surface",
+          what: "A hook matched Bash alone behaves as one matched Bash and PowerShell: it received a Monitor command as a Bash-named copy, its deny held and its rewrite was ignored. Matched Bash and Monitor, it received Monitor's own input.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-auto-mode-rewrite",
+          what: "Supersedes the exemption claim of the 2026-12-08 doc-derived auto-mode record (that command hooks from settings or a plugin's hooks file are exempt for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit): in one interactive auto-mode session on the real API (Haiku 5.5, direct connection, feature-flag fetching off, project settings only) a project-settings command hook's bare updatedInput on Bash was denied with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), so the rewrite never ran. Whether either setting removed the exemption is not established. The MCP rewrite the run also aimed at was not reached.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "PostToolUse updatedToolOutput over the loopback model, by what the next model request carried: Bash took a replacement as {stdout, stderr, interrupted, isImage} or as its own tool_response with stdout changed, and kept the original for a bare string, {stdout} alone, a foreign object and updatedMCPToolOutput; Read took its own tool_response with file.content changed and kept the original for a string; the MCP fixture tool took a string, content blocks, updatedMCPToolOutput and an object, which reached the model JSON-encoded. No rejection was reported anywhere.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same updatedToolOutput probe on the reference build, with the same results except one: an object replacement for the MCP fixture tool failed the call, and the model read 'e.reduce is not a function' as an error result.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "PostToolUse payloads for the MCP fixture tool (post-tool-mcp: tool_response a content-block array) and Read (post-tool-read: tool_response {type text, file {filePath, content, numLines, startLine, totalLines}}), the shapes a replacement has to keep.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A manual /compact over the loopback model, headless (-p /compact on a resumed session) and in an interactive pty, by what the compaction request carried: a PreCompact hook's plain stdout on exit 0 appeared under Additional Instructions after the user's /compact text, JSON-shaped text included; a JSON hookSpecificOutput.additionalContext appeared nowhere. Stdout of 12,058 characters was cut at 10,000 and followed by a marker naming the hook's command. PostCompact fired.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same /compact probe on the reference build in an interactive pty, with the same placement of plain stdout and no trace of additionalContext. Headless -p /compact answered 'Not enough messages to compact.' after four exchanges, so the cap was not observed here.",
+        },
+        {
+          id: "claude-session-end-budget-2.1.337",
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A session.end hook built by the CLI, package-delivered with --plugin-dir (generated timeout 20 s), ended headless and by /exit in a pty: doing no work it finished 31 to 40 ms after its process started; 1 s of work finished; 3 s of work was cancelled, its last heartbeat 2.34 s after start, with SessionEnd hook ... failed: Hook cancelled. With CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=8000, and as a project-delivered settings-file hook, 3 s of work finished.",
+        },
+        {
+          id: "claude-session-end-budget-2.1.238",
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same SessionEnd budget probe on the reference build: no work finished 35 to 213 ms after start, 1 s of work finished, 3 s was cancelled (last heartbeat 2.45 to 2.57 s), and the variable and project delivery each let it finish.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: 'Headless manual /compact: PreCompact stdout that parses as a hook object, {"decision":"block","reason":...} with or without leading whitespace, blocked the compaction (Compaction blocked by PreCompact hook; no compaction request, no PostCompact). The adapter\'s encoding of the same text as context, with its plain-text prefix, compacted and reached Additional Instructions.',
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PreCompact decision probe in an interactive pty: the hook-object stdout, spaced or not, blocked the compaction; the adapter's prefixed encoding compacted, PostCompact fired and the text reached the compaction request.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "PostToolUse over the loopback model: a Bash replacement without isImage reached the model; one JSON answer carrying updatedToolOutput and a top-level decision block with a reason put the replacement in the tool result and the reason in the same request, for Bash and the MCP fixture tool; a text block without its text reached the model as given.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PostToolUse probe on the reference build: the same results, except that a text block without its text failed the call and the model read 'undefined is not an object (evaluating r.text.length)' as an error result.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "Headless manual /compact: a PreCompact hook that printed text on stdout and other text on stderr and exited 0 put the stdout in the compaction request and none of the stderr.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same PreCompact stdout-and-stderr probe in an interactive pty: the stdout reached the compaction request, the stderr did not.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A Bash replacement {stdout, stderr} without interrupted left the original output in front of the model, as {stdout} alone did again.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same: a Bash replacement {stdout, stderr} without interrupted, and {stdout} alone, left the original output in front of the model.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "schema-derived",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The binary's Bash output schema: stdout and stderr required strings, interrupted a required boolean, isImage an optional boolean, every other field optional.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "schema-derived",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same Bash output schema in the reference build's binary: stdout, stderr and interrupted required, isImage and the rest optional.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "A Bash replacement {stdout, stderr, interrupted} with noOutputExpected 'no' left the original in front of the model, as a wrong-typed optional field fails the whole object; with an extra field the schema does not name it reached the model, that field stripped.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: "The same: a wrong-typed noOutputExpected left the original in front of the model, and a field the schema does not name was stripped and the replacement taken.",
+        },
+        {
+          version: "2.1.295",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: 'Native onFailure "block" over the loopback model, headless -p: a hook exiting 1 blocked the PreToolUse call (plugin hooks.json and project settings alike), the UserPromptSubmit prompt (no model request) and the PreCompact compaction, and denied the PermissionRequest; unset and "continue" let the call run.',
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: "The same onFailure probe with every failure mode on PreToolUse: a timeout, exit 1, invalid JSON and a missing executable each blocked the call, and the model got the hook's command followed by 'failed; blocking because onFailure is \"block\"' (or 'timed out'); a hook that succeeded let it run. Stop and SessionStart were unaffected; PostToolUse reported a blocking error after the tool had run.",
+        },
+        {
+          version: "2.1.238",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: 'A handler carrying onFailure "block" on a build without the feature: it still loaded and its deny applied, the file\'s other entries ran, and a failing hook failed open; the same in plugin hooks.json and project settings.',
+        },
+        {
+          version: "2.1.294",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/tolerance.json",
+          what: "The onFailure tolerance probe on the last build before the feature: as 2.1.238, the key was ignored and the entry ran, in plugin hooks.json and project settings.",
+        },
+        {
+          version: "2.1.200",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure/exec-form.json",
+          what: "The onFailure probe's entries in exec form (command plus args, as this adapter generates) ran on 2.1.200 and 2.1.238, as they do from 2.1.139 (the .capture/claude-exec-form record). The builds below the range it also tried ran none of them.",
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/claude-hook-outputs",
+          what: 'Headless manual /compact with the generated PreCompact entry, built by the CLI under runtime.onHookError "block" so it carries onFailure "block": a hook adding context through context.compact.before compacted with compact_result success, Claude Code reported the hook completed successfully, the context reached the compaction request under Additional Instructions, and PostCompact fired. The same build with its runtime replaced by one exiting 1 blocked the compaction (failed; blocking because onFailure is "block"), and PostCompact did not fire.',
+        },
+        {
+          version: "2.1.337",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/claude-auto-mode-rewrite",
+          what: "A second paid session, run as the earlier one of this date but with CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset, with /status reading Auto mode server Enabled before the prompt. The project-settings command hook's bare updatedInput on Bash ran (PostToolUse saw the rewritten command, stdout HKN-BASH-REWRITTEN, 'Allowed by auto mode'). Its rewrite of an MCP tool call was refused with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), and the MCP server never ran.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
         // What Anthropic documents for a Windows host without Git for Windows; the sandbox capture agrees.
         "https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/tools-reference (fetched 2026-10-10): the Bash tool needs Git Bash, and a Windows host without Git for Windows runs shell commands through the PowerShell tool",
+        "https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode, https://code.claude.com/docs/en/permission-modes#server-side-classifier-review and https://code.claude.com/docs/en/errors#hook-changed-input-after-review (fetched 2026-12-08): auto mode can deny a call a hook changed after the server's review; the tool.before.input.replace rationale carries the exemptions",
+        "Superseded in part 2026-12-09: the 2026-12-08 doc-derived auto-mode record's exemption for Bash, PowerShell, Monitor, Edit, Write and NotebookEdit did not hold in the first paid live probe (.capture/claude-auto-mode-rewrite; 2.1.337, interactive, direct connection, project settings only, CLAUDE_CODE_DISABLE_FEATURE_FLAGS set), which refused a project-settings command hook's Bash rewrite. In the second, with CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset, the same Bash rewrite ran",
       ],
     },
     // Optional event fields (ADR-0027): exactly what the captured fixtures in
     // fixtures/claude/2.1 carry. prompt_id is on every payload except
     // SessionStart; agent_id is claimed only where a fixture shows it (the
     // subagent events), not on events fired inside a subagent, which no
-    // capture has recorded.
+    // capture has recorded. PermissionRequest carries no tool_use_id
+    // (captured on 2.1.238 and 2.1.337, .capture/claude-hook-surface), so its
+    // toolCallId is not claimed.
     fields: {
       "session.start.how": { level: "exact" },
       "session.end.reason": { level: "exact" },
@@ -218,7 +522,6 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.error.correlation.turnId": { level: "exact" },
       "tool.error.correlation.toolCallId": { level: "exact" },
       "permission.request.correlation.turnId": { level: "exact" },
-      "permission.request.correlation.toolCallId": { level: "exact" },
       "context.compact.before.trigger": { level: "exact" },
       "context.compact.before.correlation.turnId": { level: "exact" },
       "context.compact.after.correlation.turnId": { level: "exact" },
@@ -236,17 +539,31 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: {
       "session.start.observe": { level: "exact" },
-      "session.start.context.add": { level: "exact" },
+      // ADR-0043 worked examples: what establishes a rating, here
+      // and on prompt.before.block and turn.stop.prevent below.
+      "session.start.context.add": {
+        level: "exact",
+        evidence: [{ record: "claude-output-session-start-2.1.312" }, { scenario: "session-start-context-add" }],
+      },
       "session.start.notify": {
         level: "approximate",
         rationale:
           "systemMessage on SessionStart is user-only: it reached no model request on any source, and the interactive TUI shows it for startup, clear, compact and resume. Headless -p streams it only for source compact, so a startup or resume notice is lost to a -p or SDK consumer. The TUI redraws earlier notices when a session is resumed (.capture/claude-output).",
+        evidence: [
+          { record: "claude-output-session-start-2.1.312" },
+          { record: "claude-output-session-start-tui-2.1.238" },
+        ],
       },
 
-      "session.end.observe": { level: "exact" },
+      "session.end.observe": {
+        level: "exact",
+        rationale:
+          "The event is observed exactly, within Claude Code's SessionEnd time budget: by default 1.5 s shared by every SessionEnd hook, which a settings-file hook's timeout raises for the session up to 60 s (project delivery) and a plugin's does not (package delivery), unless the user sets CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS. A package-delivered generated hook doing no work finished 31 to 213 ms after its process started; one doing 3 s of work was cancelled, its last heartbeat 2.3 to 2.6 s after it started (no 1.5 s cutoff was measured), its timeout of 20 s notwithstanding, and Claude Code reported Hook cancelled (2.1.238 and 2.1.337, headless and on /exit).",
+        evidence: [{ record: "claude-session-end-budget-2.1.337" }, { record: "claude-session-end-budget-2.1.238" }],
+      },
 
       "prompt.before.observe": { level: "exact" },
-      "prompt.before.block": { level: "exact" },
+      "prompt.before.block": { level: "exact", evidence: [{ scenario: "prompt-before-block" }] },
       "prompt.before.context.add": { level: "exact" },
 
       // Claude Code exposes no per-model-request lifecycle point: no hook sits
@@ -258,16 +575,29 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "tool.before.observe": { level: "exact" },
       "tool.before.block": { level: "exact" },
       "tool.before.requestApproval": { level: "exact" },
-      "tool.before.input.replace": { level: "exact" },
+      // Owner decision, 2026-12-08: approximate, keeping a bare updatedInput on
+      // the wire, on the doc-derived auto-mode record above. The 2026-12-09
+      // live probes (.capture/claude-auto-mode-rewrite) saw an MCP rewrite
+      // refused, and a Bash rewrite refused in one run and run in the other,
+      // so the rationale does not treat the exemption as given. Still
+      // approximate: a rewritten call was observed refused, and did not run.
+      "tool.before.input.replace": {
+        level: "approximate",
+        rationale:
+          "hookSpecificOutput.updatedInput, emitted without a permissionDecision. In auto mode (the interactive default from 2.1.284) the server reviews the input the model wrote, so Claude Code can refuse rewritten calls instead of running them (fail-closed), including documented-exempt tools. Observed on 2.1.337 in two paid interactive sessions on a direct Anthropic API connection with project settings only (.capture/claude-auto-mode-rewrite): in the first, with CLAUDE_CODE_DISABLE_FEATURE_FLAGS set, a command hook's rewrite of a Bash call was refused with 'a hook changed this call's input after auto mode reviewed it' and did not run; in the second, with it unset, the same Bash rewrite ran, and the hook's rewrite of an MCP tool call was refused with that text and did not run. The hooks reference exempts rewrites of Bash, PowerShell, Monitor, Edit, Write and NotebookEdit by command hooks in settings or a plugin's hooks file in interactive terminal and VS Code sessions on a direct connection, and states no exemption for other tools or for -p, SDK, desktop, gateway or cloud-provider sessions under review. A refused call does not run; per the reference, when Claude reissues it the hook's new updatedInput is dropped, so the reviewed input runs without a fresh rewrite. Separately, from 2.1.314 a hook selecting Bash by nativeName without Monitor also receives Monitor commands as Claude's Bash-named copies, whose rewrite Claude ignores while a deny holds (captured 2.1.337); select kind shell, or name Monitor too, to rewrite them.",
+      },
       "tool.before.context.add": { level: "exact" },
 
       "tool.after.observe": { level: "exact" },
-      // No documented tool_response replacement channel on PostToolUse.
-      // (tool.after.output.replace intentionally absent → unsupported.)
+      "tool.after.output.replace": {
+        level: "approximate",
+        rationale:
+          "hookSpecificOutput.updatedToolOutput, for every tool across the supported range (the CHANGELOG extends it past MCP tools in 2.1.121, before the range starts), which Claude gives the model only in the tool's own output shape: anything else it silently ignores, and the model reads the original (2.1.238 and 2.1.337). MCP tools take a string or text blocks carrying their text; the adapter JSON-encodes any other value (2.1.238 failed the call on a text block without its text). For a built-in tool an object passes through as the author's native shape, except for Bash, where the adapter passes only fields it checks against both captured builds' schemas (stdout and stderr strings, an interrupted boolean, optional isImage and noOutputExpected booleans) and refuses any other object: Claude ignores one missing a required field or carrying a wrong-typed optional one; a string lands only where the tool's shape is captured: for Bash an allowlisted result (the string as stdout, stderr empty, the original's interrupted flag, isImage false), so no other field of the original, such as structuredContent or a persisted output path, rides along; for a text Read the file content. A value the adapter cannot shape, such as a string for any other built-in tool, is refused before it applies (HN401 under onHookError), so later handlers and the answer keep the last replacement that can be sent. With none, the original output reaches the model, and onHookError block cannot make a redaction fail closed: tool.after has no portable block.",
+      },
       "tool.after.blockContinuation": {
         level: "approximate",
         rationale:
-          "PostToolUse cannot block (the tool already ran, exit 2 is not honored); the reason is surfaced to the model via stderr, which usually but not deterministically stops continuation.",
+          "PostToolUse cannot block (the tool already ran, exit 2 is not honored); the reason is surfaced to the model via stderr, which usually but not deterministically stops continuation. When an output replacement is also recorded, the reason goes instead as a top-level decision block beside updatedToolOutput, one JSON answer that carried both to the model on 2.1.238 and 2.1.337, so the replacement is not discarded.",
       },
       "tool.after.context.add": { level: "exact" },
 
@@ -277,25 +607,38 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "permission.request.observe": {
         level: "exact",
         rationale:
-          "fires on interactive permission prompts; headless -p sessions decide without prompting, so coverage is interactive-only.",
+          "Fires where Claude Code would ask for permission: interactive sessions in a prompting mode, and from 2.1.268 headless -p too (CHANGELOG). On 2.1.337 -p fired it with no mode flag and under manual, default and acceptEdits, not under dontAsk or bypassPermissions; 2.1.238 never fired it in -p. It did not fire in the auto-mode runs captured: on 2.1.283 interactive the call was settled without a prompt, and on 2.1.337 -p the loopback, which cannot carry auto mode's server-side check, had the call refused before any permission decision; neither establishes every auto-mode prompt. A call nobody answers in -p is denied.",
       },
       "permission.request.block": { level: "exact" },
-      "permission.request.context.add": { level: "exact" },
+      // No context channel on PermissionRequest → context.add unsupported.
+      // hookSpecificOutput.additionalContext beside an allow, beside a deny, or
+      // alone reached no model request on 2.1.238 or 2.1.337, while the deny
+      // message and other events' contexts did (.capture/claude-hook-surface).
+      // The 2026-08-20 baseline listed this event; the current reference does not.
 
       "context.compact.before.observe": { level: "exact" },
       "context.compact.before.block": { level: "exact" },
-      // No context-injection channel at PreCompact → context.add unsupported.
+      "context.compact.before.context.add": {
+        level: "exact",
+        rationale:
+          'Plain stdout on exit 0, which Claude Code puts in the compaction request under Additional Instructions, after the user\'s own /compact text (2.1.238 and 2.1.337; a JSON additionalContext never reached it). Stdout opening with { (after whitespace) is read as a hook object instead, and a decision block in it stopped the compaction on both builds, so context starting with { or [ gets a plain-text prefix and stays instructions. Every portable hook\'s context joins into the one generated command\'s stdout, which from 2.1.314 Claude cuts at 10,000 characters with a marker (CHANGELOG; seen on 2.1.337), and whose excess could fail the compaction before it. The adapter cuts it there first, below the portable context budget, counting the line breaks between hooks and any prefix, and reports each hook that lost text as HN103 on stderr, which never reached the compaction request on either build. Under onHookError "block" the entry carries onFailure "block", and Claude Code still took this plain stdout as a successful reply: the context arrived and the compaction ran, while a failing process under the same entry blocked it (2.1.337).',
+      },
 
       "context.compact.after.observe": { level: "exact" },
 
       "agent.start.observe": { level: "exact" },
 
       "agent.stop.observe": { level: "exact" },
-      "agent.stop.prevent": { level: "exact" },
-      "agent.stop.notify": { level: "exact" },
+      // SubagentStop was driven on its own, with a forced subagent: a block
+      // gave two dispatches, and systemMessage the same user-only notice.
+      "agent.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
+      "agent.stop.notify": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
 
       "turn.stop.observe": { level: "exact" },
-      "turn.stop.prevent": { level: "exact" },
+      // Not the stop-prevent scenario: on Claude Code its drive accepts the two
+      // model requests its script produces without any prevention. The probe
+      // counts Stop dispatches against an exit-2 control.
+      "turn.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
       "turn.stop.notify": { level: "exact" },
     },
   },

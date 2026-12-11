@@ -1,0 +1,296 @@
+# Codex tool-event `cwd`: the session's directory, or the call's?
+
+Question: what directory does the `cwd` field of a Codex `PreToolUse` and
+`PostToolUse` payload name when the model gives the shell call a `workdir`
+different from the session's directory? The adapter decodes every payload's
+`cwd` as `session.cwd` (`packages/adapter-codex/src/decode.ts`), and the
+0.151.0 record says the hook boundary *drops* `workdir`. Upstream added a
+per-call cwd to hook input between 0.165.0 and 0.166.0
+(`pre_tool_use_cwd`/`post_tool_use_cwd` in `codex-rs/core/src/tools/registry.rs`;
+`common::command_input_cwd` in `codex-rs/hooks/src/events/`), and a schema
+snapshot of 0.175.0 lists four new input fields: `workspace_cwd`,
+`parent_tool_use_id`, `tool_target_is_remote` and `review_only`.
+
+**Captured against codex-cli 0.148.0, 0.165.0, 0.166.0, 0.174.0 and 0.175.0 on
+Windows, 2026-12-08, over the loopback playback model.** No model credits were
+spent.
+
+## Method
+
+The probe is `.capture/codex-hook-ask/drive.mjs`, whose scripted call sets
+`workdir` for this question: the discovery turn reads `exec_command {cmd,
+workdir, ...}` from each build's live schema, and the scripted call has
+`workdir` set to the project's `sub/` directory. Its `none` variant (the hook
+answers nothing) is the clean run; every hook event tees its stdin.
+
+```bash
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
+  --bin <path to codex.exe> --surface exec [--call shell|patch] none
+```
+
+- `--call shell` (the default) runs `node -e` writing `process.cwd()` to a
+  marker.
+- `--call patch` sends an `apply_patch <<'EOF' … EOF` heredoc that adds the
+  marker. Codex recognizes the heredoc in the command (its parser accepts that
+  form under a PowerShell wrapper too, `codex-rs/apply-patch/src/invocation.rs`)
+  and applies the patch itself instead of running the shell. Run on 0.174.0 and
+  0.175.0.
+
+The `native` TUI variant of the same drive fired a `PermissionRequest` with the
+same `workdir`, which is the row for that event below.
+
+## Observed
+
+`observations.json` lists each event's `cwd` (and `workspace_cwd`) relative to
+the project, and the payload's keys. Summarized for the shell call:
+
+| Build | SessionStart, UserPromptSubmit, Stop | PreToolUse | PostToolUse | PermissionRequest |
+| --- | --- | --- | --- | --- |
+| 0.148.0 | project | project | project | project |
+| 0.165.0 | project | project | project | not driven |
+| 0.166.0 | project | **project\sub** | **project\sub** | not driven |
+| 0.174.0 | project | **project\sub** | **project\sub** | **project\sub** |
+| 0.175.0 | project | **project\sub** | **project\sub** | **project\sub** |
+
+- The marker landed in `sub/` and held `project\sub` on every build, so the
+  call ran in its `workdir` throughout; only what the hook is told changed.
+- No build adds a key for the shell call, 0.175.0 included: `tool_input` is
+  still `{command}` with no `workdir`, and none of the four new 0.175.0 fields
+  appears. From 0.166.0 the one `cwd` field names the call's directory on tool
+  events and the session's on the others, so a hook cannot recover the session
+  directory from a shell tool event.
+- Upstream's tests (`command_input_uses_tool_cwd_with_its_own_path_convention`,
+  `command_input_uses_execution_cwd_path_convention`, 0.166.0 and 0.174.0) pin
+  the same behaviour and add two cases not driven here: the value is rendered in
+  the tool's own path convention, and a remote command keeps the host's cwd.
+  Without a `workdir`, `exec_command` resolves to the turn's directory, so the
+  field equals the session's (source-read; driven on 0.175.0 on 2026-12-10,
+  below).
+
+The intercepted patch (`--call patch`, `workdir` = `sub/`):
+
+| Build | Hook events for the one call | `cwd` | New fields |
+| --- | --- | --- | --- |
+| 0.174.0 | `Bash` PreToolUse only (the heredoc in `tool_input.command`); **no PostToolUse** | project\sub | none |
+| 0.175.0 | `Bash` PreToolUse, then `apply_patch` PreToolUse and `apply_patch` PostToolUse; no `Bash` PostToolUse | project\sub on all three | on the two `apply_patch` events only: `parent_tool_use_id` = the outer call's id, `workspace_cwd` = **project**, `tool_target_is_remote: false` |
+
+The patch was applied in `sub/` on both builds. On 0.175.0 the nested
+`apply_patch` events carry `tool_input: {command: <patch>}` (the heredoc body,
+without its final newline) and a fresh UUID as `tool_use_id`. `review_only` did
+not appear: the 0.175.0 binary's schema describes it as marking "a recorded
+review" in which nothing executes, which this probe did not produce. The same
+schema describes `workspace_cwd` as "the hook owner's workspace directory before
+workdir or cd for an intercepted patch", and 0.175.0's
+`hooks/src/events/pre_tool_use.rs` sets it only when `parent_tool_use_id` is set.
+
+Fixtures (captured; the call's arguments were scripted):
+`fixtures/codex/0.148/pre-tool-workdir` and `post-tool-workdir` (0.174.0), and
+`pre-tool-apply-patch-intercepted` and `post-tool-apply-patch-intercepted`
+(0.175.0).
+
+## What this establishes
+
+- On Codex 0.166.0 and later, a tool event's `cwd` is the tool call's working
+  directory, which can differ from the session's. `session.cwd` on those events
+  therefore carries the call's directory, while on every other event it carries
+  the session's.
+- 0.175.0's `workspace_cwd` is **not** a general session-directory field: it
+  appears only on an intercepted `apply_patch`, and there the patch's relative
+  paths resolve against `cwd` (`sub/`), not against `workspace_cwd`.
+- The 0.151.0 reading "workdir is dropped" holds for `tool_input`, and for the
+  envelope only before 0.166.0.
+- On 0.174.0 an intercepted patch is visible to hooks only as the shell command
+  that carries it, and no PostToolUse follows it. A `file.edit` matcher misses
+  it there; a shell guard sees the heredoc.
+
+## Consequences
+
+The decoder is unchanged, and this is recorded rather than fixed, because each
+fix changes the meaning of a normalized field or adds one:
+
+- mapping the tool-event `cwd` to `tool.shell.cwd` would derive a shell view
+  field from the envelope rather than the tool input, and dispatch's re-derive
+  after a rewrite would drop it;
+- keeping `session.cwd` the session's directory on tool events would need a
+  value the payload does not carry, except on 0.175.0's intercepted patch;
+- taking `session.cwd` from `workspace_cwd` where present would make it the
+  session's directory on exactly those events, and so change the base that
+  ADR-0026 gives for a Codex patch's relative paths ("relative to the session's
+  working directory"): those paths resolve against `cwd`;
+- `parent_tool_use_id` has no normalized counterpart (`correlation` has no
+  parent tool call id).
+
+That decision is open (it needs an ADR). The options on the table: document
+`session.cwd` as "the directory the harness reports for this event" and leave
+Codex as is; or add an optional, rated tool-scoped field for the call's working
+directory (ADR-0027 style), keep `session.cwd` for the session's directory
+where the payload states it (`workspace_cwd`), and amend ADR-0026's base for
+patch paths. Meanwhile the fixtures pin what hooks receive today, the new
+fields stay in `raw`, and the profile records the change.
+
+## Not established
+
+- macOS and Linux; MCP calls and direct `apply_patch` tool calls with a
+  `workdir` (the freeform tool has none); a remote executor; a `review_only`
+  review; builds between 0.148.0 and 0.174.0 for the intercepted patch.
+
+## 2026-12-10: no `workdir`, and a background command's completion (0.175.0)
+
+ADR-0045 lets `tool.cwd` land on 0.175.0's `Bash` PreToolUse and PostToolUse
+only after two captures: an unmarked call without a `workdir` (or with an
+empty one), and a background command whose completion a `write_stdin` poll
+observes. Both were run on Windows, codex-cli 0.175.0 (a scratch
+`npm install --prefix <dir> @openai/codex@0.175.0`, run from its `codex.exe`),
+over the loopback playback model. No model credits were spent.
+
+### Method
+
+The same drive gained two options:
+
+- `--workdir sub|omit|empty` (default `sub`, the runs above): `omit` sends no
+  `workdir` key, `empty` sends `workdir: ""`. The command is the same `node -e`
+  writing `process.cwd()` to the marker.
+- `--call background` (exec surface only): the command waits 15 s before
+  writing the marker, with `yield_time_ms: 1000` and `workdir` = `sub/`.
+  0.175.0 floors an exec call's first yield at 10 s on Windows
+  (`WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS` in `core/src/unified_exec/mod.rs`),
+  so the call returns a running session. The scripted model then sends empty
+  `write_stdin` polls (`chars: ""`, `yield_time_ms: 30000`) until the output
+  reports the process exited. The poll's `session_id` is read from the
+  previous call's output, because 0.175.0 draws it at random
+  (`allocate_process_id`). Each call has its own `call_id` (`call_exec`,
+  `call_poll_1`, ...), so the payload's `tool_use_id` names the call it
+  reports. The keys of both tools were read from the build's discovery turn:
+  `exec_command {cmd, workdir, yield_time_ms, ...}`,
+  `write_stdin {session_id, chars, yield_time_ms, ...}`.
+
+The playback model gained the two things the poll needs, `TurnAction.callId`
+and `TurnAction.resolve` (a step built from the request it answers), in
+`packages/cli/test/harness-playback.ts`. The call builders are in
+`.capture/codex-hook-ask/calls.mjs`, pinned by
+`scripts/codex-hook-ask-drive.test.mjs`. In the default `sub` mode, a build
+whose shell tool declares no `workdir` key gets the call without one, as
+before. `omit` needs no key, and `empty` refuses on such a build.
+
+The drive runs only a build from a scratch install the caller names with
+`--prefix`, the folder given to `npm install --prefix`. Before it starts the
+binary for the first time, `assertScratchInstall` (`scripts/isolated-launch.mjs`)
+requires two things. The binary's canonical location (links, junctions and
+short names followed) must lie inside `<prefix>/node_modules`. Its first
+bytes must also be a native executable's (PE, ELF or Mach-O). A link from the
+prefix into another install resolves outside it and is refused. A launcher
+shim such as an npm `.cmd`, which could start any install, is refused as not
+native. PATH plays no part, so a scratch install beneath a folder that holds
+a launcher passes. `<prefix>/node_modules` must also resolve inside the
+prefix, so a junction to another tree is refused. And it must not be, sit
+inside or contain the account's global modules folder (`npm root -g`, run as
+`node npm-cli.js root -g` with no shell), so the global prefix passed as
+`--prefix` is refused.
+
+```bash
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <prefix>/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe \
+  --out <dir> --surface exec --workdir omit none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <same codex.exe> --out <dir> --surface exec --workdir empty none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <same codex.exe> --out <dir> --surface exec --call background none
+```
+
+The first runs predate `--prefix` and passed `--bin` alone; the binary was
+the same scratch install.
+
+### Observed
+
+`observations.json` holds the three runs under `0.175.0`
+(`exec-none-workdir-omit`, `exec-none-workdir-empty`, `exec-none-background`),
+with each tool event's `tool_use_id` added.
+
+| Run | Calls the model made | `Bash` PreToolUse `cwd` | `Bash` PostToolUse `cwd` | Marker |
+| --- | --- | --- | --- | --- |
+| no `workdir` | `exec_command {cmd}` | project | project | project, holding project |
+| `workdir: ""` | `exec_command {cmd, workdir: ""}` | project | project | project, holding project |
+| background | `exec_command {cmd, yield_time_ms, workdir: sub/}` (output: "Process running with session ID …" after 10.0 s), then one `write_stdin` poll (output: "Process exited with code 0" after 5.0 s) | project\sub, `tool_use_id` `call_exec` | project\sub, `tool_use_id` **`call_exec`**, one event | sub, holding project\sub |
+
+- In all three, the tool events carry the same keys as the foreground runs
+  above: no `tool_target_is_remote`, no `review_only`, no `workspace_cwd`, no
+  `parent_tool_use_id`. `tool_input` is `{command}` in each; it does not say
+  whether a `workdir` was given, or that the command ran in the background.
+  `tool_response` was `""` (the commands print nothing).
+- No `workdir` and an empty one are indistinguishable at the hook boundary:
+  both report the project, the selected environment's directory (here also
+  the turn's), and the call ran there.
+
+### Excerpts of the no-`workdir` and empty-`workdir` runs (rerun, 2026-12-10)
+
+The first two runs kept only the payloads and summaries, with no request,
+output or marker times, so `excerpt.mjs` cannot build from them. Both were run
+again with the command lines above, under the isolated launch. They gave the
+same events, keys, `tool_use_id`s (`call_playback`) and directories.
+`workdir-omit-0.175.0.json` and `workdir-empty-0.175.0.json` are their
+excerpts, in the same format as the background one:
+
+| Run | Router arguments | `Bash` PreToolUse | Marker | `Bash` PostToolUse | Tool output |
+| --- | --- | --- | --- | --- | --- |
+| no `workdir` | `exec_command {cmd}` | 764 ms, `cwd` `<project>`, `tool_input` `{command: <cmd>}` | 980 ms, in the project, holding `<project>` | 1187 ms, `cwd` `<project>`, the same `tool_input`, `tool_response` `""` | "Process exited with code 0" (1223 ms) |
+| `workdir: ""` | `exec_command {cmd, workdir: ""}` | 448 ms, `cwd` `<project>`, `tool_input` `{command: <cmd>}` | 647 ms, in the project, holding `<project>` | 859 ms, `cwd` `<project>`, the same `tool_input`, `tool_response` `""` | "Process exited with code 0" (896 ms) |
+
+`<cmd>` is `node -e "require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())"`.
+
+### The background run's order (rerun, 2026-12-10)
+
+The first background run kept no model-request times, so it shows that one
+PostToolUse came, not when. The drive now records when each model request
+arrived (`ModelPlayback.requestTimes`), when each chunk of Codex's output
+arrived, and when the marker file was written, on the same `Date.now()` clock
+the hook tee stamps. The background capture was then run again, with the same
+command line. This time the drive also launched every child, `--version` and
+`--help` included, under `scripts/isolated-launch.mjs` (a home, temp, git and
+XDG folders inside the run folder). The rerun gave the same events, call ids,
+directories and keys as the first run (session ID 13276 this time).
+
+`background-0.175.0.json` is that run's excerpt, made by
+`node .capture/codex-tool-cwd/excerpt.mjs <out>/0.175.0/exec-none-background background-0.175.0.json`.
+The script writes the file as UTF-8 itself.
+It holds the router arguments (the calls the model made, echoed in the last
+request), each request's new tool output, every hook event the tee recorded
+with its `tool_input` and `tool_response`, Codex's `exec` and `hook:` lines,
+and the marker's contents and write time. The run folder is redacted to
+`<run>`, its project to `<project>`. Times are in ms after the first hook
+event:
+
+| t (ms) | Source | What |
+| --- | --- | --- |
+| 446 | hook tee | `Bash` PreToolUse, `call_exec`, `cwd` `<project>\sub` |
+| 632 | Codex stderr | `exec … in <project>\sub` |
+| 10665 | model request 2 | carries `call_exec`'s output, "Process running with session ID 13276"; the scripted reply is `write_stdin {session_id: 13276, chars: "", yield_time_ms: 30000}` as `call_poll_1` |
+| 15647 | marker file | written in `sub/`, holding `<project>\sub` |
+| 15674 | Codex stderr | `succeeded in 15035ms:`, `hook: PostToolUse` |
+| 15869 | hook tee | `Bash` PostToolUse, `tool_use_id` `call_exec`, `cwd` `<project>\sub`, `tool_response` `""` |
+| 15920 | model request 3 | carries `call_poll_1`'s output, "Process exited with code 0" |
+
+What the trace shows, and no more:
+
+- `exec_command` returned a running session at request 2 with no PostToolUse:
+  the tee recorded none between the PreToolUse (446 ms) and 15869 ms.
+- The one `Bash` PostToolUse came **on completion observed by the poll**: after
+  the model sent the `write_stdin` call (its reply to request 2) and before
+  the request that carried that poll's "exited" output (request 3). It names
+  the original call (`call_exec`) and its `tool_input`, and carries the `cwd`
+  the process ran in (`sub/`), not the turn's. The trace cannot place it
+  before or after the poll's handler returned inside Codex; only that the
+  model had not yet received the poll's output.
+- Hooks were configured on SessionStart, UserPromptSubmit, PreToolUse,
+  PermissionRequest, PostToolUse and Stop, each with no matcher. For those
+  events the tee recorded nothing naming `call_poll_1` or `write_stdin`: no
+  PreToolUse for the poll, and no second PostToolUse. Whether Codex runs other
+  hook events for a poll was not observed.
+
+### What this settles
+
+Both captures ADR-0045 names for the 0.175.0 `Bash` rating now exist, and both
+agree with its source read (`resolve_cwd`, and `write_stdin.rs`
+`post_tool_use_payload` reading the stored `tool_cwd`). Still not
+established: macOS and Linux, a background command without a `workdir`, a
+poll that sends input (`chars` not empty), and a command that is still
+running when the session ends.

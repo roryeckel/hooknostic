@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { launchHarness } from "../../scripts/harness-launch.mjs";
+
+import { writeOutput } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 export async function readEventRecords(path) {
@@ -12,15 +16,20 @@ export async function readEventRecords(path) {
     .map(JSON.parse);
 }
 
-export async function driveLifecycle({ executable, root, project, env, model, remote }) {
+// `launch`, when given (drive.mjs's isolated modes), checks the server's working
+// folder and environment before it starts, with what this file adds to it.
+export async function driveLifecycle({ executable, root, project, env, model, remote, launch }) {
   let server, done;
   let stdout = "",
     stderr = "";
+  const added = { OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "approval" ? "request-approval" : env.HKN_PROBE_EFFECT === "decline" ? "permission-deny,prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "decline-reply" ? "prevent-stop-once,notify" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" };
   // Started again, with the same state, by a drive that restarts the server (#236).
   const start = () => {
-    server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+    launch?.(project, { ...env, ...added }, added);
+    const serverStart = launchHarness(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]);
+    server = spawn(serverStart.command, serverStart.args, {
       cwd: project,
-      env: { ...env, OPENCODE_SERVER_PASSWORD: "hooknostic-local", HOOKNOSTIC_PLAYBACK_EFFECTS: env.HKN_PROBE_EFFECT === "sessions-deny" ? "permission-deny" : env.HKN_PROBE_EFFECT === "stop" || env.HKN_PROBE_EFFECT === "subagent-reload-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-restart-stop" || env.HKN_PROBE_EFFECT === "subagent-reload-running-steer" ? "prevent-stop-once,notify" : "context-add" },
+      env: { ...env, ...added },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -57,7 +66,13 @@ export async function driveLifecycle({ executable, root, project, env, model, re
           "x-opencode-directory": encodeURIComponent(project),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15000),
+        // A loaded machine can take longer to set plugins up at the first
+        // prompt; HKN_API_TIMEOUT_MS raises the bound for a local capture.
+        signal: AbortSignal.timeout(Number(process.env.HKN_API_TIMEOUT_MS ?? 15000)),
+      }).catch((error) => {
+        // Name the route and keep the server's own output: a bare
+        // TimeoutError says neither which call stalled nor why.
+        throw new Error(`${body === undefined ? "GET" : "POST"} /api${path}: ${error}\n${(stdout + stderr).slice(-3000)}`);
       });
       if (!result.ok) throw new Error(path + " " + result.status + " " + (await result.text()));
       return result.status === 204 ? undefined : result.json();
@@ -65,17 +80,48 @@ export async function driveLifecycle({ executable, root, project, env, model, re
     if (env.HKN_PROBE_EFFECT.startsWith("sessions")) {
       const { auditSessions } = await import("./session-audit.mjs");
       const outcomes = await auditSessions({ api, wait, records, model, project, denied: env.HKN_PROBE_EFFECT !== "sessions" });
-      await writeFile(join(root, "sessions.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "sessions.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
+    if (env.HKN_PROBE_EFFECT === "codemode-ask") {
+      const audit = await (await import("./codemode-audit.mjs")).auditCodeMode({ api, wait, records, model, project, root });
+      writeOutput(root, "codemode.json", JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
+    if (env.HKN_PROBE_EFFECT === "decline" || env.HKN_PROBE_EFFECT === "decline-reply") {
+      const outcomes = await (await import("./decline-audit.mjs")).auditDecline({
+        api, wait, records, model, project, root, reply: env.HKN_PROBE_EFFECT === "decline-reply",
+      });
+      writeOutput(root, "decline.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
+    if (env.HKN_PROBE_EFFECT === "prompt-context") {
+      const audit = await (await import("./prompt-context-audit.mjs")).auditPromptContext({ api, wait, records, model, project });
+      writeOutput(root, "prompt-context.json", JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
+    if (env.HKN_PROBE_EFFECT === "approval") {
+      const outcomes = await (await import("./approval-audit.mjs")).auditApproval({ api, wait, records, model, project });
+      writeOutput(root, "approval.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      return;
+    }
+    if (env.HKN_PROBE_EFFECT.startsWith("route-")) {
+      const outcomes = await (await import("../opencode-v2-routes/routes-audit.mjs")).auditRoutes({
+        api, wait, records, model, project, effect: env.HKN_PROBE_EFFECT,
+        // The file drive.mjs created as route-control.json (HKN_ROUTE_CONTROL), through the run's writer.
+        writeControl: (data) => writeOutput(root, "route-control.json", data),
+      });
+      writeOutput(root, "routes.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "stop") {
       const audit = await (await import("./stop-audit.mjs")).auditStops({ api, wait, records, model, project });
-      await writeFile(join(root, "stops.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "stops.json", JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.startsWith("subagent-reload") || env.HKN_PROBE_EFFECT === "subagent-api-child") {
       const audit = await (await import("./reload-audit.mjs")).auditReload({ api, wait, records, model, project, restart, mode: env.HKN_PROBE_EFFECT });
-      await writeFile(join(root, "reload.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "reload.json", JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.endsWith("-oauth")) {
@@ -123,8 +169,7 @@ export async function driveLifecycle({ executable, root, project, env, model, re
         audits[kind] = { error: String(error), requests: model.requests.length - before };
       }
     }
-    await writeFile(
-      join(root, "lifecycle.json"),
+    writeOutput(root, "lifecycle.json",
       JSON.stringify({ sessions, audits, records: await records(), requests: model.requests, urls: model.urls, errors: model.errors, stdout, stderr }, null, 2),
     );
     console.log(JSON.stringify({ lifecycle: "complete", sessions }));

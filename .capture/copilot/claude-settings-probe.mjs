@@ -5,7 +5,10 @@
 // surface-probe.mjs (private COPILOT_HOME, scratch LOCALAPPDATA, no inherited
 // COPILOT_* variables), so it needs no container and no credential.
 //
-//   node --experimental-strip-types .capture/copilot/claude-settings-probe.mjs [case...]
+//   node --experimental-strip-types .capture/copilot/claude-settings-probe.mjs [case...] [--scratch <dir>]
+//
+// --scratch <dir> names where the cases run, each in its own new folder
+// (surface-probe.mjs).
 //
 // Each case is a scratch git project holding only a Claude settings file. A
 // hook that runs appends its label to a log. The SessionStart cases need no
@@ -16,7 +19,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { BUILD, headless, prepareProject, save } from "./surface-probe.mjs";
+import { BUILD, headless, prepareProject, PROBE_ARGS, save } from "./surface-probe.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const { COPILOT_EXCLUSION, claudeAdapter } = await import(
@@ -94,7 +97,7 @@ const CASES = {
 
 const TOOL_CASES = new Set(["pretooluse-guarded", "pretooluse-unguarded"]);
 
-const only = process.argv.slice(2);
+const only = PROBE_ARGS;
 const results = {};
 console.log(`${BUILD}; guard value: ${JSON.stringify(COPILOT_EXCLUSION)}`);
 for (const [name, build] of Object.entries(CASES)) {

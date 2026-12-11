@@ -12,8 +12,13 @@ const expandEnvironment = (value, missing) =>
     missing.add(name);
     return reference;
   });
-const warnMissingEnvironment = (name, missing) =>
-  console.warn("Hooknostic disabled MCP " + JSON.stringify(name) + ": missing environment " + [...missing].sort().join(", "));
+const warnMissingEnvironment = (name, missing) => {
+  try {
+    console.warn("Hooknostic disabled MCP " + JSON.stringify(name) + ": missing environment " + [...missing].sort().join(", "));
+  } catch {
+    // The server is disabled either way.
+  }
+};
 const resolveRemote = (name, server) => {
   const missing = new Set();
   const resolved = { ...server,

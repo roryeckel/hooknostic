@@ -29,6 +29,7 @@ import {
   codexFileCodec,
   codexShellCodec,
 } from "./toolmap.js";
+import { validateCodexEffect } from "./validate.js";
 export { codexHarness } from "./harness.js";
 
 export { applyCodex } from "./apply.js";
@@ -41,7 +42,7 @@ export {
   CODEX_PLUGIN_RUNTIME_PATH,
   generateCodexArtifacts,
 } from "./generate.js";
-export { codexCapabilityProfiles } from "./profile.js";
+export { CODEX_LEGACY_RANGE, CODEX_MODEL_REQUEST_RANGE, codexCapabilityProfiles } from "./profile.js";
 export { codexAgentPluginProjector } from "./project-agent-plugin.js";
 export { runCodexCommandShim } from "./shim.js";
 export type { CodexShimOptions } from "./shim.js";
@@ -198,6 +199,7 @@ export function codexAdapter(): HarnessAdapter {
         return decodeCodex(nativeEvent, invocation);
       },
       apply: applyCodex,
+      validateEffect: validateCodexEffect,
     },
   };
 }

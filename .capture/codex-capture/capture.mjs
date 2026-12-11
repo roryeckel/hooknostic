@@ -1,4 +1,5 @@
-// Tee capture: append the hook's stdin JSON to a per-event file.
+// Tee capture: append the hook's stdin JSON to a per-event file, in
+// HKN_CAPTURE_DIR when it is set (.capture/README.md).
 //
 // Path-independent by design: the tee lives next to this script, wherever the
 // template was instantiated (`.capture/codex-capture/` in the repo, or a
@@ -10,7 +11,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const event = process.argv[2] ?? "unknown";
-const dir = join(import.meta.dirname, "captured");
+const dir = process.env.HKN_CAPTURE_DIR ?? join(import.meta.dirname, "captured");
 mkdirSync(dir, { recursive: true });
 
 let input = "";

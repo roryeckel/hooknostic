@@ -1,27 +1,48 @@
 // Credential-free native discovery controls for the generated v1 policy callback.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { runProcess, startModelPlayback, prepareOpenCodePluginDependency, openCodePlaybackConfigHome } =
-  await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials, writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
+const {
+  openCodeLaunch,
+  playbackLaunch,
+  runLaunched,
+  startModelPlayback,
+  prepareOpenCodePluginDependency,
+  openCodePlaybackConfigHome,
+} = await import("../../packages/cli/test/harness-playback.ts");
+const { writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
 const { skillPermissionSource, opencodeProjectSkillPolicyValidation } =
   await import("../../packages/adapter-opencode/src/skill-policy.ts");
 const binary = process.env.HKN_SKILL_HARNESS_BINARY;
 if (!binary) throw new Error("Set HKN_SKILL_HARNESS_BINARY to the reference v1 executable");
-const versionResult = await runProcess(binary, ["--version"], {
-  cwd: process.cwd(), env: withoutCredentials(), timeoutMs: 30000,
+// In a checked launch and a project folder of its own (scripts/isolated-launch.mjs):
+// `--version` alone makes OpenCode's folders in whatever homes it is given.
+const versionHome = mkdtempSync(join(tmpdir(), "hkn-skill-preservation-version-"));
+mkdirSync(join(versionHome, "project"));
+const versionResult = await runLaunched(openCodeLaunch(join(versionHome, "project")), binary, ["--version"], {
+  timeoutMs: 30000,
 });
+rmSync(versionHome, { recursive: true, force: true });
 const version = versionResult.stdout.trim();
 if (versionResult.code !== 0 || version !== opencodeProjectSkillPolicyValidation.version)
   throw new Error("Reference binary mismatch");
 const numeric = process.argv.includes("--numeric");
 const probe = numeric ? "permission-numeric" : "permission-preservation";
-const out = new URL(`captured/${probe}-${Date.now()}/`, import.meta.url);
+// `--out <dir>`: this run's records and its evidence file both go there.
+// Without it, the records go to the git-ignored captured/ and the evidence
+// replaces the committed evidence/opencode-v1-<probe>.json, as a capture that
+// promotes does.
+const outIndex = process.argv.indexOf("--out");
+if (outIndex !== -1 && !process.argv[outIndex + 1]) throw new Error("--out needs a folder");
+const outRoot = outIndex === -1 ? undefined : pathToFileURL(`${resolve(process.argv[outIndex + 1])}/`);
+const out = new URL(`${outRoot ? "" : "captured/"}${probe}-${Date.now()}/`, outRoot ?? import.meta.url);
+const evidenceFile = new URL(`${outRoot ? "" : "evidence/"}opencode-v1-${probe}.json`, outRoot ?? import.meta.url);
 mkdirSync(out, { recursive: true });
 const cases = [];
 const inputs = numeric ? [
@@ -47,12 +68,17 @@ for (const input of inputs) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: PRESERVE_DESCRIPTION_${name} capture control.\n---\nPRESERVE_BODY_${name}\n`);
     }
-    const env = { ...withoutCredentials(), HOME: root, USERPROFILE: root, PWD: project,
-      XDG_CONFIG_HOME: openCodePlaybackConfigHome(project), XDG_DATA_HOME: join(root, "data"),
-      XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
-    for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_BINARY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"]) delete env[key];
-    const git = await runProcess("git", ["init"], { cwd: project, env, timeoutMs: 30000 });
+    // git and OpenCode in one checked launch, the homes in the root as before;
+    // it removes ANTHROPIC_BASE_URL and OPENAI_BASE_URL with every other
+    // harness's setting (scripts/isolated-launch.mjs).
+    const launch = playbackLaunch(project, "opencode", {
+      set: { HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: openCodePlaybackConfigHome(project),
+        XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") },
+      roots: [root],
+    });
+    const git = await runLaunched(launch, "git", ["init"], { cwd: project, timeoutMs: 30000 });
     if (git.code !== 0) throw new Error("Could not initialize isolated project");
+    reportProfileLimit("opencode-v1", project);
     await prepareOpenCodePluginDependency(project, version);
     const server = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "capture complete" }]);
     let result;
@@ -69,7 +95,7 @@ for (const input of inputs) {
         writeFileSync(join(plugins, "policy.js"), generated);
         writeFileSync(new URL(`${label}.plugin.js`, out), generated);
       }
-      result = await runProcess(binary, ["run", "Reply with done.", "--model", "drift/hooknostic-playback"], { cwd: project, env, timeoutMs: 120000 });
+      result = await runLaunched(launch, binary, ["run", "Reply with done.", "--model", "drift/hooknostic-playback"], { cwd: project, timeoutMs: 120000, extra: { PWD: project } });
     } finally {
       await server.close();
     }
@@ -92,7 +118,7 @@ for (const input of inputs) {
       throw new Error(`Unexpected discovery: ${label}`);
   }
 }
-writeFileSync(new URL(`evidence/opencode-v1-${probe}.json`, import.meta.url), JSON.stringify({
+writeFileSync(evidenceFile, JSON.stringify({
   provenance: "live-probe", harness: "opencode-v1", version, platform: process.platform,
   scope: "Isolated project discovery through the generated callback; credential-free loopback with no model tool calls. No installed-package, forced-loading or command-menu behavior is inferred.",
   extraction: `Description marker presence summarizes the first recorded model request carrying tools. Raw requests and emitted callbacks remain in ignored captured/${probe}-*; hashes identify complete requests. Inputs and summaries contain no account paths.`,
