@@ -77,12 +77,23 @@ describe("Copilot stop prevention", () => {
   // there (the stop-prevent playback drive), so turn.stop.prevent cannot be
   // exact: a hook is told to check correlation.agentId, which the decoder sets
   // for exactly that case.
+  // A profile whose builds no agentStop observation names rates it
+  // unsupported (ADR-0043), not approximate.
   it("rates turn.stop.prevent approximate, naming the subagent agentStop a block cannot hold", async () => {
     for (const profile of copilotCapabilityProfiles) {
       const cell = profile.matrix["turn.stop.prevent"];
-      expect(cell?.level, profile.range).toBe("approximate");
-      expect(cell?.rationale, profile.range).toMatch(/subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/);
+      const observed = profile.source.validatedOn.some((record) => /agentStop/.test(record.what));
+      if (observed) {
+        expect(cell?.level, profile.range).toBe("approximate");
+        expect(cell?.rationale, profile.range).toMatch(/subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/);
+      } else {
+        expect(cell?.level, profile.range).toBe("unsupported");
+        expect(cell?.rationale, profile.range).toMatch(/Not observed/);
+      }
     }
+    expect(
+      copilotCapabilityProfiles.filter((profile) => profile.matrix["turn.stop.prevent"]?.level === "approximate"),
+    ).not.toEqual([]);
     const input = loadFixtureFrom(
       resolve(import.meta.dirname, "../../../fixtures/copilot/1.0/turn-stop-subagent.input.json"),
     ) as { agentId: string };
