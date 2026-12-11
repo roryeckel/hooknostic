@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import {
   assertCaseLaunch,
-  assertNotGlobalBinary,
+  assertScratchInstall,
   caseEnvironment,
   caseLaunch,
   reportProfileLimit,
@@ -37,26 +37,29 @@ export function codexLaunch({ root, home, cwd, extra = {}, env = process.env }) 
 }
 
 /**
- * The build's version and help text, read only after `bin` is shown not to be
- * the account's global install (assertNotGlobalBinary) and with a run folder
- * of its own: neither read starts the binary with the caller's environment.
+ * The build's version and help text, read only after `bin` is shown to be the
+ * native binary of the scratch install `prefix` (assertScratchInstall: its
+ * canonical location inside `<prefix>/node_modules`), and with a run folder of
+ * its own: neither read starts the binary with the caller's environment.
  *
  * @param {string} bin
+ * @param {string} prefix the folder the build was installed into with npm install --prefix
  * @param {{ env?: Record<string, string | undefined>, parent?: string, exec?: typeof execFileSync,
  *   reportLimit?: typeof reportProfileLimit }} [options] `reportLimit` prints what the launch cannot redirect.
  */
 export function probeBinary(
   bin,
+  prefix,
   { env = process.env, parent = tmpdir(), exec = execFileSync, reportLimit = reportProfileLimit } = {},
 ) {
-  assertNotGlobalBinary(bin, "codex", { env });
+  assertScratchInstall(bin, prefix);
   const root = mkdtempSync(join(parent, "hkn-codex-ask-version-"));
   const home = join(root, "codex-home");
   const cwd = join(root, "work");
   mkdirSync(home, { recursive: true });
   mkdirSync(cwd, { recursive: true });
   reportLimit("codex", cwd);
-  const options = { cwd, env: codexLaunch({ root, home, cwd, env }), encoding: "utf8", shell: /\.cmd$/i.test(bin) };
+  const options = { cwd, env: codexLaunch({ root, home, cwd, env }), encoding: "utf8" };
   const version = String(exec(bin, ["--version"], options)).trim().replace(/^codex-cli\s+/, "");
   const help = String(exec(bin, ["--help"], options));
   return { version, help, root };

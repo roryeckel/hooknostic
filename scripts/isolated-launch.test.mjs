@@ -2,6 +2,7 @@
 // drift driver and the capture runners use it: caseLaunch, caseEnvironment and
 // assertCaseLaunch. The #352 runner's forms of the same checks are pinned in
 // capture-conventions.test.mjs.
+import { Buffer } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -17,14 +18,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertCaseLaunch,
-  assertNotGlobalBinary,
+  assertScratchInstall,
   caseEnvironment,
   caseLaunch,
-  launcherFolders,
   npmCache,
   RECORD_LOCATIONS,
   runnerEnvironment,
@@ -362,53 +362,76 @@ describe("a case launch", () => {
   });
 });
 
-describe("refusing the account's global install of a harness", () => {
-  // .capture/codex-hook-ask/drive.mjs: a --bin must not be the codex PATH
-  // resolves to. The global folder mimics npm's: a launcher on PATH and the
-  // package's native binary beneath it.
-  const layout = () => {
-    const root = tempDir("hooknostic-global-bin-");
-    const global = join(root, "npm");
-    const nested = join(global, "node_modules", "@openai", "codex", "bin");
-    mkdirSync(nested, { recursive: true });
-    const launcher = join(global, process.platform === "win32" ? "codex.cmd" : "codex");
-    writeFileSync(launcher, "");
-    writeFileSync(join(nested, "codex.exe"), "");
-    const scratch = join(root, "scratch", "node_modules", "@openai", "codex", "bin");
-    mkdirSync(scratch, { recursive: true });
-    writeFileSync(join(scratch, "codex.exe"), "");
-    const env = { PATH: [join(root, "elsewhere"), global].join(process.platform === "win32" ? ";" : ":") };
-    return { root, global, launcher, nested: join(nested, "codex.exe"), scratch: join(scratch, "codex.exe"), env };
+describe("running only a build from a named scratch install", () => {
+  // .capture/codex-hook-ask/drive.mjs: --bin must be the native binary inside
+  // the --prefix folder it was installed into. PATH is set to the launcher's
+  // folder in each case, because the rule must not depend on it.
+  const PE = Buffer.from([0x4d, 0x5a, 0x90, 0x00]);
+  const separator = process.platform === "win32" ? ";" : ":";
+  const install = (prefix) => {
+    const bin = join(prefix, "node_modules", "@openai", "codex", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "codex.exe"), PE);
+    return join(bin, "codex.exe");
   };
+  const layout = () => {
+    const root = tempDir("hooknostic-scratch-install-");
+    // The account's install outside every PATH folder, reached from PATH by a
+    // launcher shim in its own folder: the case the launcher-folder rule missed.
+    const external = install(join(root, "tools", "codex"));
+    const launchers = join(root, "bin");
+    mkdirSync(launchers);
+    writeFileSync(join(launchers, "codex.cmd"), `@"${external}" %*\r\n`);
+    writeFileSync(join(launchers, "codex"), `#!/bin/sh\nexec "${external}" "$@"\n`);
+    vi.stubEnv("PATH", [launchers, process.env["PATH"] ?? ""].join(separator));
+    return { root, external, launchers };
+  };
+  afterEach(() => vi.unstubAllEnvs());
 
-  it("finds the PATH folders holding a launcher", () => {
-    const { global, env } = layout();
-    expect(launcherFolders("codex", { env })).toEqual([global]);
-    expect(launcherFolders("claude", { env })).toEqual([]);
-  });
-
-  it("refuses the launcher itself and a binary beneath its folder, and accepts a scratch install", () => {
-    const { launcher, nested, scratch, env } = layout();
-    expect(() => assertNotGlobalBinary(launcher, "codex", { env })).toThrow(/PATH folder holding a codex launcher/);
-    expect(() => assertNotGlobalBinary(nested, "codex", { env })).toThrow(/PATH folder holding a codex launcher/);
-    expect(() => assertNotGlobalBinary(scratch, "codex", { env })).not.toThrow();
-    expect(() => assertNotGlobalBinary("codex.exe", "codex", { env })).toThrow(/not an absolute path/);
-  });
-
-  it("refuses a link into the global folder by where it leads", (context) => {
-    const { root, global, env } = layout();
-    const link = join(root, "linked");
+  it("refuses an install outside the prefix, whether named directly or through a link from inside it", (context) => {
+    const { root, external } = layout();
+    const prefix = join(root, "scratch");
+    mkdirSync(join(prefix, "node_modules"), { recursive: true });
+    expect(() => assertScratchInstall(external, prefix)).toThrow(/outside the install prefix/);
     try {
-      symlinkSync(global, link, process.platform === "win32" ? "junction" : "dir");
+      symlinkSync(
+        join(root, "tools", "codex", "node_modules", "@openai"),
+        join(prefix, "node_modules", "@openai"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
     } catch (error) {
       if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
       context.skip(`this host cannot create a link: ${error.code}`);
     }
-    const through = join(link, "node_modules", "@openai", "codex", "bin", "codex.exe");
-    expect(() => assertNotGlobalBinary(through, "codex", { env })).toThrow(/PATH folder holding a codex launcher/);
+    const through = join(prefix, "node_modules", "@openai", "codex", "bin", "codex.exe");
+    expect(() => assertScratchInstall(through, prefix)).toThrow(/outside the install prefix/);
+  });
+
+  it("refuses a launcher shim inside the prefix, which could start any install", () => {
+    const { root, external } = layout();
+    const prefix = join(root, "scratch");
+    install(prefix);
+    const shim = join(prefix, "node_modules", ".bin", "codex.cmd");
+    mkdirSync(join(prefix, "node_modules", ".bin"));
+    writeFileSync(shim, `@"${external}" %*\r\n`);
+    expect(() => assertScratchInstall(shim, prefix)).toThrow(/not a native executable/);
+  });
+
+  it("accepts the native binary of a scratch install beneath a folder that holds a launcher", () => {
+    const { launchers } = layout();
+    const prefix = join(launchers, "builds", "0.175.0");
+    expect(() => assertScratchInstall(install(prefix), prefix)).not.toThrow();
+  });
+
+  it("needs absolute paths and an npm prefix folder", () => {
+    const { root } = layout();
+    const prefix = join(root, "scratch");
+    const bin = install(prefix);
+    expect(() => assertScratchInstall("codex.exe", prefix)).toThrow(/not an absolute path/);
+    expect(() => assertScratchInstall(bin, join(root, "missing"))).toThrow(/does not exist/);
+    expect(() => assertScratchInstall(bin, join(prefix, "node_modules", "@openai"))).toThrow(/holds no node_modules/);
   });
 });
-
 describe("a runner's environment and the stand-in recorder", () => {
   const host = {
     PATH: "/usr/bin",

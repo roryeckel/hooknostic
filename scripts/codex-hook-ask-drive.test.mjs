@@ -1,6 +1,7 @@
 // .capture/codex-hook-ask/calls.mjs: what the Codex ask/cwd drive launches and
 // what its scripted model calls. The drive itself runs a real binary; these
 // pin its launch isolation and its call builders without one.
+import { Buffer } from "node:buffer";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -85,15 +86,16 @@ describe("the background command's polls", () => {
 
 describe("reading the build's version and help", () => {
   const host = (root) => {
-    // npm's global layout: a launcher on PATH, the native binary beneath it.
+    // The account's npm install, and a scratch install made with --prefix.
+    const PE = Buffer.from([0x4d, 0x5a, 0x90, 0x00]);
+    const install = (prefix) => {
+      const bin = join(prefix, "node_modules", "@openai", "codex", "bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "codex.exe"), PE);
+      return join(bin, "codex.exe");
+    };
     const global = join(root, "npm");
-    const nested = join(global, "node_modules", "@openai", "codex", "bin");
-    mkdirSync(nested, { recursive: true });
-    writeFileSync(join(global, process.platform === "win32" ? "codex.cmd" : "codex"), "");
-    writeFileSync(join(nested, "codex.exe"), "");
-    const scratch = join(root, "scratch");
-    mkdirSync(scratch);
-    writeFileSync(join(scratch, "codex.exe"), "");
+    const prefix = join(root, "scratch");
     const env = {
       PATH: global,
       HOME: join(root, "account"),
@@ -102,28 +104,32 @@ describe("reading the build's version and help", () => {
       OPENAI_API_KEY: "sk-host",
       NODE_OPTIONS: "--import=/host/preload.mjs",
     };
-    return { global: join(nested, "codex.exe"), scratch: join(scratch, "codex.exe"), env };
+    return { global: install(global), scratch: install(prefix), prefix, env };
   };
-
   it("refuses the account's global install before starting anything", () => {
     const root = tempDir("hooknostic-ask-global-");
-    const { global, env } = host(root);
+    const { global, prefix, env } = host(root);
     const calls = [];
     expect(() =>
-      probeBinary(global, { env, parent: root, exec: (...args) => calls.push(args), reportLimit: () => undefined }),
-    ).toThrow(/PATH folder holding a codex launcher/);
+      probeBinary(global, prefix, {
+        env,
+        parent: root,
+        exec: (...args) => calls.push(args),
+        reportLimit: () => undefined,
+      }),
+    ).toThrow(/outside the install prefix/);
     expect(calls).toEqual([]);
   });
 
   it("runs --version and --help in a run folder of their own, with the caller's settings removed", () => {
     const root = tempDir("hooknostic-ask-version-");
-    const { scratch, env } = host(root);
+    const { scratch, prefix, env } = host(root);
     const calls = [];
     const exec = (file, args, options) => {
       calls.push({ file, args, options });
       return args[0] === "--version" ? "codex-cli 9.9.9\n" : "help text";
     };
-    const read = probeBinary(scratch, { env, parent: root, exec, reportLimit: () => undefined });
+    const read = probeBinary(scratch, prefix, { env, parent: root, exec, reportLimit: () => undefined });
     expect(read).toMatchObject({ version: "9.9.9", help: "help text" });
     expect(calls.map((call) => call.args)).toEqual([["--version"], ["--help"]]);
     for (const { options } of calls) {

@@ -4,8 +4,12 @@
 // call that writes a marker file, and a project PreToolUse hook answers it.
 //
 //   node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-//     --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [--call shell|patch|background]
-//     [--workdir sub|omit|empty] [variant...]
+//     --prefix <install prefix> --bin <native codex binary> [--out <dir>] [--surface exec|tui|all]
+//     [--call shell|patch|background] [--workdir sub|omit|empty] [variant...]
+//
+//   --prefix is the folder the build was installed into with
+//   `npm install --prefix <dir> @openai/codex@<version>`; --bin is the native
+//   binary inside it (codex.exe under node_modules/@openai/codex-<platform>/vendor).
 //   variant: ask | deny | none | native   (default: all four)
 //
 //   ask    -- hookSpecificOutput.permissionDecision "ask" + a reason (the question)
@@ -31,8 +35,10 @@
 // never read or written. Every child, `--version`, `--help` and `git init`
 // included, runs with a home, temp, git and XDG folders inside its run folder
 // and the caller's credentials and harness settings removed
-// (scripts/isolated-launch.mjs, via calls.mjs). A --bin that is the account's
-// install (on PATH's codex folder, or beneath it) is refused before it runs.
+// (scripts/isolated-launch.mjs, via calls.mjs). Before the binary first runs,
+// the drive requires it to be a native executable whose canonical location
+// (links and junctions followed) lies inside <prefix>/node_modules
+// (assertScratchInstall); anything else, a launcher shim included, is refused.
 // Writes <out>/<codex-version>/<surface>-<variant>/.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -57,14 +63,14 @@ const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
-if (BIN === undefined) {
+const PREFIX = option("--prefix") ? resolve(option("--prefix")) : undefined;
+if (BIN === undefined || PREFIX === undefined) {
   console.error(
-    "usage: drive.mjs --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] " +
+    "usage: drive.mjs --prefix <install prefix> --bin <native codex binary> [--out <dir>] [--surface exec|tui|all] " +
       "[--call shell|patch|background] [--workdir sub|omit|empty] [variant...]",
   );
   process.exit(2);
 }
-const isCmd = /\.cmd$/i.test(BIN);
 const SURFACE = option("--surface") ?? "all";
 // `shell` (default): a node command writing the marker. `patch`: the same
 // exec_command carrying an `apply_patch <<'EOF'` heredoc that adds the marker,
@@ -81,11 +87,12 @@ const WORKDIR = option("--workdir") ?? "sub";
 if (!["shell", "patch", "background"].includes(CALL)) throw new Error(`unknown --call ${CALL}`);
 if (!["sub", "omit", "empty"].includes(WORKDIR)) throw new Error(`unknown --workdir ${WORKDIR}`);
 if (CALL === "background" && SURFACE !== "exec") throw new Error("--call background runs on --surface exec only");
-// Refuses the account's global codex before the binary first runs, then reads
-// its version and help in a run folder of its own (calls.mjs probeBinary).
-const { version: VERSION, help: HELP } = probeBinary(BIN);
+// Runs only the native binary of the named scratch install, checked before it
+// first runs; then reads its version and help in a run folder of its own
+// (calls.mjs probeBinary).
+const { version: VERSION, help: HELP } = probeBinary(BIN, PREFIX);
 const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/codex-hook-ask/captured")), VERSION);
-const flagValues = new Set([option("--bin"), option("--out"), option("--surface"), option("--call"), option("--workdir")]);
+const flagValues = new Set([option("--bin"), option("--prefix"), option("--out"), option("--surface"), option("--call"), option("--workdir")]);
 const VARIANTS = argv.filter((arg) => !arg.startsWith("--") && !flagValues.has(arg));
 const NONCE = randomBytes(4).toString("hex");
 const MODEL = "hooknostic-playback";
@@ -336,7 +343,7 @@ async function tuiSurface(found, variant) {
   const extra = HELP.includes("--no-daemon") ? ["--no-daemon"] : [];
   const args = ["--dangerously-bypass-hook-trust", ...extra];
   const options = { name: "xterm-256color", cols: COLS, rows: ROWS, cwd: scratch.project, env: environment(scratch, variant) };
-  const child = isCmd ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", BIN, ...args], options) : pty.spawn(BIN, args, options);
+  const child = pty.spawn(BIN, args, options);
   const screen = screenReader();
   let raw = "";
   let exited = false;

@@ -19,8 +19,10 @@ install, run directly from its `codex.exe`. No model credits were spent.
 
 ```bash
 node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-  --bin <path to codex.exe> [--out <dir>] [--surface exec|tui|all] [variant...]
+  --prefix <install prefix> --bin <codex.exe inside it> [--out <dir>] [--surface exec|tui|all] [variant...]
 ```
+
+(`--prefix` from 2026-12-10; the runs below passed `--bin` alone.)
 
 Each run gets a fresh scratch project and a fresh `CODEX_HOME` holding the
 playback provider, a trust entry for the project and `[windows] sandbox =
@@ -80,8 +82,12 @@ belong to `.capture/codex-tool-cwd`; they do not change this probe.
 
 From 2026-12-10, every child the drive starts gets a home, temp, git and XDG
 folders inside its run folder, `--version` and `--help` included
-(`scripts/isolated-launch.mjs`). A `--bin` that is the account's install is
-refused before it runs. The runs recorded above predate this: those children
+(`scripts/isolated-launch.mjs`). The drive now takes `--prefix <install
+prefix>` beside `--bin`. It runs `--bin` only if that is a native executable
+whose canonical location lies inside `<prefix>/node_modules`
+(`assertScratchInstall`), and checks this before the binary first runs, so a
+link or launcher shim to another install is refused. The runs recorded above
+predate this: those children
 had the caller's home, with credentials and `CLAUDE*`/`CODEX_*` names removed
 and a scratch `CODEX_HOME`.
 

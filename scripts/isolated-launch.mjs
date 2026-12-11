@@ -17,7 +17,19 @@
 // Moved from .capture/codex-model-request/runner.mjs (#352), which re-exports
 // its Codex-specific forms. Plain JavaScript with no side effects, so tests and
 // runners load it without a build step.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { Buffer } from "node:buffer";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -580,53 +592,63 @@ export function reportProfileLimit(harness, project, print = (line) => console.l
   return limit;
 }
 
-/**
- * The folders on `env`'s PATH that hold a launcher named `name` (on Windows,
- * `name` itself or with any PATHEXT extension, `.ps1` included, as npm writes
- * its shims). An account's global install puts its launcher in such a folder
- * and the package beneath it (npm's `%APPDATA%\npm\node_modules`, a pnpm or
- * Bun global folder).
- *
- * @param {string} name
- * @param {{ env?: Record<string, string | undefined>, platform?: string }} [options]
- * @returns {string[]}
- */
-export function launcherFolders(name, { env = process.env, platform = process.platform } = {}) {
-  const separator = platform === "win32" ? ";" : ":";
-  const extensions =
-    platform === "win32"
-      ? ["", ...(readSetting(env, "PATHEXT", platform) ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean), ".PS1"]
-      : [""];
-  return (readSetting(env, "PATH", platform) ?? "")
-    .split(separator)
-    .map((folder) => folder.trim().replace(/^"(.*)"$/, "$1"))
-    .filter((folder) => folder !== "" && isAbsolute(folder))
-    .filter((folder) => extensions.some((extension) => existsSync(join(folder, `${name}${extension.toLowerCase()}`))));
-}
+/** The first bytes of a native executable: PE (MZ), ELF, and Mach-O (thin and fat, either byte order). */
+const NATIVE_MAGIC = Object.freeze([
+  [0x4d, 0x5a],
+  [0x7f, 0x45, 0x4c, 0x46],
+  [0xfe, 0xed, 0xfa, 0xce],
+  [0xfe, 0xed, 0xfa, 0xcf],
+  [0xce, 0xfa, 0xed, 0xfe],
+  [0xcf, 0xfa, 0xed, 0xfe],
+  [0xca, 0xfe, 0xba, 0xbe],
+]);
 
 /**
- * Throws if `binary` is the account's install of `name`, by one rule: its
- * canonical location (junctions, links and short names followed) is a folder
- * on PATH that holds a `name` launcher, or inside one. A drive that must never
- * run the account's global harness calls this before it starts `binary` for
- * the first time, `--version` included; a build installed with
- * `npm install --prefix <scratch>` outside PATH passes.
+ * Throws unless `binary` is a native executable inside the scratch install
+ * `prefix` names, the folder a caller passed to `npm install --prefix`. The
+ * rule is an allow-list: the binary's canonical location (links, junctions and
+ * short names followed, canonicalPath) must lie inside the canonical
+ * `<prefix>/node_modules`, and its first bytes must be a native executable's
+ * (PE, ELF or Mach-O). A link from the prefix into another install resolves
+ * to that install and is refused; a launcher script (an npm `.cmd`, `.ps1` or
+ * shell shim), which could start any install, is refused for not being native.
+ * Where the prefix sits does not matter, so a scratch install under a folder
+ * that also holds a launcher passes. A drive that must never run the
+ * account's install calls this before it starts `binary` for the first time,
+ * `--version` included.
  *
  * @param {string} binary
- * @param {string} name
- * @param {{ env?: Record<string, string | undefined>, platform?: string }} [options]
+ * @param {string} prefix
  */
-export function assertNotGlobalBinary(binary, name, options = {}) {
-  if (!isAbsolute(binary)) throw new Error(`${binary} is not an absolute path`);
-  if (!existsSync(binary)) throw new Error(`${binary} does not exist`);
-  for (const folder of launcherFolders(name, options)) {
-    if (atOrInsideCanonical(binary, folder)) {
-      throw new Error(
-        `${binary} is inside ${folder}, a PATH folder holding a ${name} launcher: the account's install is never used. ` +
-          `Install a build with npm install --prefix <scratch folder> and pass its binary.`,
-      );
-    }
+export function assertScratchInstall(binary, prefix) {
+  for (const [what, path] of [
+    ["binary", binary],
+    ["install prefix", prefix],
+  ]) {
+    if (typeof path !== "string" || !isAbsolute(path)) throw new Error(`the ${what} ${path} is not an absolute path`);
+    if (!existsSync(path)) throw new Error(`the ${what} ${path} does not exist`);
   }
+  const modules = join(prefix, "node_modules");
+  if (!existsSync(modules)) throw new Error(`${prefix} holds no node_modules: not an npm install --prefix folder`);
+  const real = canonicalPath(binary);
+  if (!insideCanonical(real, modules)) {
+    throw new Error(
+      `${binary} resolves to ${real}, outside the install prefix ${prefix}: only a build installed there with ` +
+        `npm install --prefix ${prefix} is run`,
+    );
+  }
+  const head = Buffer.alloc(4);
+  const fd = openSync(real, "r");
+  let read;
+  try {
+    read = readSync(fd, head, 0, 4, 0);
+  } finally {
+    closeSync(fd);
+  }
+  const native = NATIVE_MAGIC.some(
+    (magic) => magic.length <= read && magic.every((byte, index) => head[index] === byte),
+  );
+  if (!native) throw new Error(`${real} is not a native executable (a launcher script can start any install)`);
 }
 
 /** What a system tool (where, which, reg, taskkill, tar) needs of the environment to find and run programs. */

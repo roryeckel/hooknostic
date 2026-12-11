@@ -248,12 +248,12 @@ const INVENTORY = {
     [
       'const version = String(exec(bin, ["--version"], options))',
       1,
-      "checked: probeBinary, after assertNotGlobalBinary, with codexLaunch's env (assertCaseLaunch) and work folder",
+      "checked: probeBinary, after assertScratchInstall, with codexLaunch's env (assertCaseLaunch) and work folder",
     ],
     [
       'const help = String(exec(bin, ["--help"], options));',
       1,
-      "checked: probeBinary, after assertNotGlobalBinary, with codexLaunch's env (assertCaseLaunch) and work folder",
+      "checked: probeBinary, after assertScratchInstall, with codexLaunch's env (assertCaseLaunch) and work folder",
     ],
   ],
   ".capture/codex-hook-ask/drive.mjs": [
@@ -263,7 +263,11 @@ const INVENTORY = {
       "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project",
     ],
     ["runProcess(BIN, [", 2, "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project"],
-    ["const child = isCmd ? pty.spawn(", 1, "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project"],
+    [
+      "const child = pty.spawn(BIN, args, options);",
+      1,
+      "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project",
+    ],
   ],
   ".capture/opencode-disabled-mcp/drive.mjs": [
     [
