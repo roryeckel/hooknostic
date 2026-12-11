@@ -95,12 +95,17 @@ function runHarness(launch, harness, args, options = {}) {
 }
 
 /**
- * Credential-scrubbed environment: the drive must never see model tokens. On
- * Windows every spelling goes, since a child reads an inherited
- * `Openai_Api_Key` as OPENAI_API_KEY.
+ * Credential-scrubbed environment: the drive must never see model tokens.
+ * Every spelling goes, under every platform's rules, whatever host this runs
+ * on: a Windows child reads an inherited `Openai_Api_Key` as OPENAI_API_KEY,
+ * and on POSIX the other spellings are variables no harness needs.
+ * `platform` names whose rules apply (this host's by default); every
+ * spelling goes under each.
+ *
+ * @param {{ platform?: string }} [options]
  */
-export function withoutCredentials() {
-  return withoutNames(process.env, CREDENTIAL_NAMES);
+export function withoutCredentials({ platform = process.platform } = {}) {
+  return withoutNames(process.env, CREDENTIAL_NAMES, { platform, caseInsensitive: true });
 }
 
 /**
