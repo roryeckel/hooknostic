@@ -692,7 +692,8 @@ const NPM_PREFIX_NAMES = Object.freeze([
  * The account's global npm modules folder, as `npm root -g` reports it. npm
  * runs as `node <npm-cli.js> root -g`, the npm bundled beside `node` (no
  * shell, no `npm.cmd`), from {@link toolFolder}. The environment is
- * {@link toolEnvironment} plus only {@link NPM_PREFIX_NAMES} from `env`.
+ * {@link toolEnvironment} plus only {@link NPM_PREFIX_NAMES} from `env`, with
+ * npm's cache and log folder in the tool folder and its update notifier off.
  * This is not the scratch environment: a scratch home would change the answer,
  * because npm derives the global prefix from the account's home and npmrc.
  * Nothing is printed. Throws when npm cannot be found or reports no absolute
@@ -711,6 +712,19 @@ export function npmGlobalModules({ env = process.env, node = process.execPath, e
   for (const [name, value] of Object.entries(env)) {
     if (value !== undefined && NPM_PREFIX_NAMES.some((pattern) => pattern.test(name))) lookup[name] = value;
   }
+  // npm may write debug logs to its cache and prune old ones there: give it a
+  // cache and a log folder of its own in the tool folder, and no update check,
+  // so the lookup writes nothing in the account's npm cache. The environment
+  // beats any npmrc setting of these; the home and prefix names stay real.
+  const cache = join(toolFolder(), "npm-root-cache");
+  const logs = join(toolFolder(), "npm-root-logs");
+  mkdirSync(cache, { recursive: true });
+  mkdirSync(logs, { recursive: true });
+  Object.assign(lookup, {
+    npm_config_cache: cache,
+    npm_config_logs_dir: logs,
+    npm_config_update_notifier: "false",
+  });
   const root = String(
     exec(node, [resolve(cli), "root", "-g"], { cwd: toolFolder(), env: lookup, encoding: "utf8", shell: false }),
   ).trim();

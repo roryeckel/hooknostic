@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -511,6 +511,38 @@ describe("finding the account's global npm modules folder", () => {
     });
     for (const name of ["OPENAI_API_KEY", "NODE_OPTIONS", "GITHUB_TOKEN"])
       expect(options.env[name], name).toBeUndefined();
+  });
+
+  it("gives npm a scratch cache and log folder and no update check, keeping the real home and prefix", () => {
+    // Review finding: npm root -g can write debug logs to the account's npm
+    // cache and prune old ones there.
+    const calls = [];
+    const env = {
+      PATH: "/usr/bin",
+      APPDATA: "/account/AppData/Roaming",
+      HOME: "/account",
+      npm_config_prefix: "/account/npm",
+      npm_config_cache: "/account/.npm",
+      npm_config_logs_dir: "/account/.npm/_logs",
+    };
+    npmGlobalModules({
+      env,
+      exec: (file, args, options) => {
+        calls.push(options);
+        return `${join(tmpdir(), "npm", "node_modules")}\n`;
+      },
+    });
+    const [{ cwd, env: lookup }] = calls;
+    const inScratch = (path) => {
+      const rest = relative(cwd, path ?? "");
+      return path !== undefined && rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
+    };
+    expect(inScratch(lookup["npm_config_cache"]), lookup["npm_config_cache"]).toBe(true);
+    expect(inScratch(lookup["npm_config_logs_dir"]), lookup["npm_config_logs_dir"]).toBe(true);
+    expect(existsSync(lookup["npm_config_cache"])).toBe(true);
+    expect(existsSync(lookup["npm_config_logs_dir"])).toBe(true);
+    expect(lookup["npm_config_update_notifier"]).toBe("false");
+    expect(lookup).toMatchObject({ APPDATA: env.APPDATA, HOME: env.HOME, npm_config_prefix: env.npm_config_prefix });
   });
 
   it("refuses an answer that is not an absolute folder", () => {
