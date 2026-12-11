@@ -23,6 +23,7 @@ import {
   copilotAdapter,
   copilotCapabilityProfiles,
 } from "./index.js";
+import { COPILOT_LEGACY_TOOL_CALL_ID_RANGE, COPILOT_NO_TOOL_CALL_ID_RANGE, COPILOT_RANGE } from "./profile.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
@@ -77,23 +78,29 @@ describe("Copilot stop prevention", () => {
   // there (the stop-prevent playback drive), so turn.stop.prevent cannot be
   // exact: a hook is told to check correlation.agentId, which the decoder sets
   // for exactly that case.
-  // A profile whose builds no agentStop observation names rates it
-  // unsupported (ADR-0043), not approximate.
+  // Each profile's rating and the records it cites, stated directly. The
+  // 1.0.106 to 1.0.110 line has no stop observation, so it is unsupported
+  // there (ADR-0043), an interim rating until the stop probe runs on it
+  // (.capture/copilot/README.md, "Approval and stop on 1.0.106 and 1.0.110").
   it("rates turn.stop.prevent approximate, naming the subagent agentStop a block cannot hold", async () => {
+    const expected: Record<string, { level: string; records: string[] }> = {
+      [COPILOT_NO_TOOL_CALL_ID_RANGE]: { level: "approximate", records: ["copilot-effect-channels-1.0.101"] },
+      [COPILOT_LEGACY_TOOL_CALL_ID_RANGE]: { level: "unsupported", records: [] },
+      [COPILOT_RANGE]: { level: "approximate", records: [] },
+    };
+    expect(copilotCapabilityProfiles.map((profile) => profile.range).sort()).toEqual(Object.keys(expected).sort());
     for (const profile of copilotCapabilityProfiles) {
       const cell = profile.matrix["turn.stop.prevent"];
-      const observed = profile.source.validatedOn.some((record) => /agentStop/.test(record.what));
-      if (observed) {
-        expect(cell?.level, profile.range).toBe("approximate");
-        expect(cell?.rationale, profile.range).toMatch(/subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/);
-      } else {
-        expect(cell?.level, profile.range).toBe("unsupported");
-        expect(cell?.rationale, profile.range).toMatch(/Not observed/);
-      }
+      const want = expected[profile.range]!;
+      expect(cell?.level, profile.range).toBe(want.level);
+      expect(
+        (cell?.evidence ?? []).map((item) => ("record" in item ? item.record : `scenario:${item.scenario}`)),
+        profile.range,
+      ).toEqual(want.records);
+      expect(cell?.rationale, profile.range).toMatch(
+        want.level === "approximate" ? /subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/ : /^Not observed/,
+      );
     }
-    expect(
-      copilotCapabilityProfiles.filter((profile) => profile.matrix["turn.stop.prevent"]?.level === "approximate"),
-    ).not.toEqual([]);
     const input = loadFixtureFrom(
       resolve(import.meta.dirname, "../../../fixtures/copilot/1.0/turn-stop-subagent.input.json"),
     ) as { agentId: string };

@@ -85,9 +85,9 @@ export const COPILOT_LEGACY_RANGE = ">=1.0.101 <1.0.111";
  */
 export const COPILOT_TOOL_CALL_ID_RANGE = ">=1.0.106 <2";
 /** The legacy builds before the tool call id. */
-const COPILOT_NO_TOOL_CALL_ID_RANGE = ">=1.0.101 <1.0.106";
+export const COPILOT_NO_TOOL_CALL_ID_RANGE = ">=1.0.101 <1.0.106";
 /** The legacy builds with the tool call id. */
-const COPILOT_LEGACY_TOOL_CALL_ID_RANGE = ">=1.0.106 <1.0.111";
+export const COPILOT_LEGACY_TOOL_CALL_ID_RANGE = ">=1.0.106 <1.0.111";
 /** From 1.0.111: native prompt context (captured on 1.0.111 and 1.0.123). */
 export const COPILOT_RANGE = ">=1.0.111 <2";
 /**
