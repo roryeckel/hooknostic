@@ -398,10 +398,11 @@ const launch = playbackLaunch(project, "opencode", {
   set: {
     HOME: root,
     USERPROFILE: root,
-    XDG_DATA_HOME: join(root, "data"),
-    XDG_CONFIG_HOME: join(root, "config"),
-    XDG_CACHE_HOME: join(root, "cache"),
-    XDG_STATE_HOME: join(root, "state"),
+    // Claimed as they are created, and checked at exit (run-files.mjs, ownFolder).
+    XDG_DATA_HOME: ownFolder("data"),
+    XDG_CONFIG_HOME: ownFolder("config"),
+    XDG_CACHE_HOME: ownFolder("cache"),
+    XDG_STATE_HOME: ownFolder("state"),
   },
   roots: [root],
   // The route modes also remove an enclosing agent session's AGENT marker and

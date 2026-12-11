@@ -107,7 +107,9 @@ export async function driveLifecycle({ executable, root, project, env, model, re
     }
     if (env.HKN_PROBE_EFFECT.startsWith("route-")) {
       const outcomes = await (await import("../opencode-v2-routes/routes-audit.mjs")).auditRoutes({
-        api, wait, records, model, project, effect: env.HKN_PROBE_EFFECT, controlPath: env.HKN_ROUTE_CONTROL,
+        api, wait, records, model, project, effect: env.HKN_PROBE_EFFECT,
+        // The file drive.mjs created as route-control.json (HKN_ROUTE_CONTROL), through the run's writer.
+        writeControl: (data) => writeOutput(root, "route-control.json", data),
       });
       writeOutput(root, "routes.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;

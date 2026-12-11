@@ -250,6 +250,11 @@ describe("OpenCode v2's drive and its case root", () => {
     ["package-source", "package"],
     ["relocated", "package"],
     ["npm-cache", "package-registry"],
+    // OpenCode's XDG folders, in the root.
+    ["data", "observe"],
+    ["config", "observe"],
+    ["cache", "observe"],
+    ["state", "observe"],
   ])(
     "refuses %s when it appears after the absent-outputs check, and writes nothing in it",
     async ([name, effect]) => {
@@ -481,6 +486,23 @@ describe("OpenCode v2's drive and its case root", () => {
     );
     expect(readFileSync(join(result.root, "package-source", "caller.txt"), "utf8")).toBe("the caller's\n");
     expect(existsSync(join(result.root, "package-source-aside")), "the run's own folder, renamed aside").toBe(true);
+  }, 400_000);
+
+  // The same for OpenCode's XDG folders: state/, claimed before the launch,
+  // replaced as soon as it exists.
+  it("fails a run whose XDG folder another replaced while it ran", async () => {
+    const caseRoot = join(root, "case-xdg-replaced");
+    const caller = callerWhen(
+      "xdg",
+      "state",
+      'fs.renameSync(path.join(root, "state"), path.join(root, "state-aside")); fs.mkdirSync(path.join(root, "state")); fs.writeFileSync(path.join(root, "state", "caller.txt"), "the caller\'s\\n");',
+    );
+    const result = await runDrive("xdg-replaced", caseRoot, "observe", { preload: caller });
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toMatch(
+      /Refusing to accept this run's records: state is no longer the folder this run created/,
+    );
+    expect(readFileSync(join(result.root, "state", "caller.txt"), "utf8")).toBe("the caller's\n");
   }, 400_000);
 
   // The launch check runs when the drive starts; the start comes later. The
