@@ -74,20 +74,22 @@ export function harnessStarts(source, callees = ["spawn"]) {
 }
 
 // Each OpenCode v2 launch site that takes the checked executable and starts
-// it itself: how many harness starts it has. Each one must start the command
-// and arguments launchHarness returned for that executable. A site is pinned
-// by name, so one that stops calling launchHarness fails here rather than
-// dropping out of the scan above.
+// it itself: how many harness starts it has, and what it starts them with.
+// Each one must start the command and arguments launchHarness returned for
+// that executable. A site is pinned by name, so one that stops calling
+// launchHarness fails here rather than dropping out of the scan above.
 const V2_SITES = [
-  [".capture/opencode-v2/nested.mjs", 1],
-  [".capture/opencode-v2/lifecycle.mjs", 1],
-  [".capture/opencode-v2/notification-drive.mjs", 1],
-  [".capture/opencode-v2/drive.mjs", 1],
+  [".capture/opencode-v2/nested.mjs", 1, ["spawn"]],
+  [".capture/opencode-v2/lifecycle.mjs", 1, ["spawn"]],
+  [".capture/opencode-v2/notification-drive.mjs", 1, ["spawn"]],
+  [".capture/opencode-v2/drive.mjs", 1, ["spawn"]],
+  // The route modes' TUI, through the shared PTY host.
+  [".capture/opencode-v2-routes/tui-probe.mjs", 1, ["startPtyHost"]],
 ];
 
 describe("each OpenCode v2 launch site", () => {
-  it.each(V2_SITES)("%s starts the harness only as launchHarness returned it", (path, count) => {
-    const starts = harnessStarts(readFileSync(join(REPO, path), "utf8"));
+  it.each(V2_SITES)("%s starts the harness only as launchHarness returned it", (path, count, callees) => {
+    const starts = harnessStarts(readFileSync(join(REPO, path), "utf8"), callees);
     expect(
       starts.map(({ call }) => call),
       "its harness starts",

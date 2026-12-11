@@ -18,6 +18,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { launchHarness } from "../../scripts/harness-launch.mjs";
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 
 // `write(name, data)` writes a transcript into `root`; a drive that guards its
@@ -40,7 +41,11 @@ export async function driveTui({
   const terminal = new Terminal({ cols: 140, rows: 40, allowProposedApi: true });
   let transcript = "";
   const errors = [];
-  const child = startPtyHost(executable, args, {
+  // Decided immediately before the start: a real harness as given; a
+  // registered test stand-in, still the file registered, with its prefix
+  // (scripts/harness-launch.mjs, launchHarness).
+  const tui = launchHarness(executable, args);
+  const child = startPtyHost(tui.command, tui.args, {
     env,
     cwd: project,
     cols: 140,
