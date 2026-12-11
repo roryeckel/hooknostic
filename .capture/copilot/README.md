@@ -39,6 +39,21 @@ folder, and it refuses to start otherwise. A probe that drives a real provider
 endpoint. The scratch account holds no login, so a run without `--pass` has
 no provider.
 
+**Known limit: a stored GitHub login on Windows.** The scratch homes do not
+keep Copilot away from every login on the machine. On 2026-12-11, on Windows,
+the loopback runs of `interactive-approval-probe.mjs` (1.0.106, 1.0.110) and
+`surface-probe.mjs tools call-ids` (1.0.108) logged
+`Signed in to https://github.com as <account>` or a managed-settings fetch for
+the account. No `GH_*`, `GITHUB_*` or Copilot token variable was set, so
+Copilot found a stored login outside its home folders, probably in Windows
+Credential Manager (not confirmed). Copilot was signed in to the account
+through a stored login, and fetched its managed-settings policy (empty). Every
+model request went to the local playback model; no Copilot model credit was
+spent. From then on, local Copilot runs happen only under a Windows user with
+no stored login; check each run's Copilot process log
+(`<COPILOT_HOME>/logs/process-*.log`) and require that `Signed in to` does not
+appear. CI runners hold no stored login.
+
 The runners that drive a terminal (`surface-probe-pty.mjs`,
 `session-start-notify-pty.mjs`, and the interactive approval, compact and
 skill probes) own none themselves. A host process of its own, the shared one
@@ -192,7 +207,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | Does a camelCase payload name its event? | No `hook_event_name`; `permissionRequest` uniquely carries `hookName: "permissionRequest"`; `notification` carries `hook_event_name: "Notification"`. | The generated entry passes its native event as argv[1] (the shim's `process.argv[2]`), and decode treats it as a hint. `raw` is untouched. |
 | PascalCase tool names | `PreToolUse.tool_name` is the Claude name: the runtime `powershell` call arrives as `Bash`; `create`/`view`/`edit` become `Write`/`Read`/`Edit`, while the input keys stay native (`path`, `file_text`, `old_str`, `new_str`). | Pascal shapes map the file keys and the shell `command`; `Bash` carries no dialect because it aliases both runtime tools. |
 | PascalCase subagent payload | `SubagentStart` is hybrid: camelCase base (`sessionId`, `transcriptPath`) with snake agent fields (`agent_id`, `agent_type`, `parent_agent_id`), and no `hook_event_name`. `SubagentStop` is fully snake. | Reader accepts either spelling per field. |
-| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. 1.0.123 adds `toolCallId` / `tool_use_id` to tool events other than `permissionRequest`. | Only the stated ids are surfaced; `toolCallId`/`turnId` stay absent (the 1.0.123 id is not read yet). |
+| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. From 1.0.106 `preToolUse` and `postToolUse` carry `toolCallId` / `tool_use_id`; the captured `permissionRequest` payloads (1.0.123 writes) do not ([Tool call ids](#tool-call-ids-tools-call-ids)). | Only the stated ids are surfaced. `toolCallId` is read from 1.0.106 where the target's range rates it; `turnId` stays absent. |
 | Timeout | `timeoutSec` (seconds), default 30. | Emitted from the portable runtime budget. |
 | `command` fallback vs `exec` | The cross-platform `command` form reached the shell in a probe but failed under our quoting; `exec` + `args` ran every probe. | Generated artifacts use `exec`/`args` only. |
 
@@ -530,9 +545,9 @@ applied, by effect on the project files.
 | `rg` | `toolName: "rg"`, `toolArgs: {pattern, paths, output_mode}` | `tool_name: "Grep"` | none (read tools short-circuit) |
 | `create`, `edit` (`claude-sonnet-4.5`) | as on 1.0.101 (`path`) | `Write`, `Edit` | `toolName: "edit"`, `toolInput: {file_path, diff}`, for the create too |
 
-Every 1.0.123 tool event except `permissionRequest` now carries the tool call's
-id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones.
-1.0.101 carried none. See "Tool call ids" below for the build that added it.
+The 1.0.123 `preToolUse` and `postToolUse` payloads now carry the tool call's
+id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones;
+the captured `permissionRequest` payloads do not. 1.0.101 carried none. See "Tool call ids" below for the build that added it.
 
 Consequences:
 
@@ -566,10 +581,20 @@ scratch `LOCALAPPDATA`.
 | 1.0.106, 1.0.108, 1.0.110, 1.0.123 | `toolCallId`: each call's own, the same on its pre and post event | `tool_use_id`: the same |
 
 On every build that carries it, the id is the one the model gave the call,
-passed through, so how unique it is depends on the model provider. The reads drew no `permissionRequest`. On 1.0.123
-`permissionRequest` carries no id for a write either (`tools` above). The
-first build was bisected among npm releases: 1.0.105 sent none and 1.0.106 did
-(1.0.108 and 1.0.110 too).
+passed through, so how unique it is depends on the model provider. The two
+`view` reads drew no `permissionRequest`, so these runs say nothing about one.
+The only permission requests captured with these builds are 1.0.123's writes
+(`tools` above), and they carry no id. Whether a permission request carries one
+on any other build or tool is not established. The first build was bisected
+among npm releases: 1.0.105 sent none and 1.0.106 did (1.0.108 and 1.0.110
+too).
+
+1.0.108 was run again on 2026-12-11 (`tools call-ids`, Windows) to give that
+step a record of its own. It matched 1.0.106: each call's own id before and
+after, in both spellings, and no `permissionRequest`. Copilot was signed in to
+the account through a stored login, and fetched its managed-settings policy
+(empty). Every model request went to the local playback model; no Copilot
+model credit was spent ([Account isolation](#account-isolation)).
 
 Without those settings, a run can test a different build than the one named.
 The npm launcher, and also the native executable when auto-update is on,
@@ -582,7 +607,8 @@ Consequences:
 
 - `tool.before.correlation.toolCallId` and `tool.after.correlation.toolCallId`
   are rated `exact` from 1.0.106 (`COPILOT_TOOL_CALL_ID_RANGE`), in a profile
-  split there. `permission.request` stays unrated.
+  split there, each citing that profile's `call-ids` records
+  (`copilot-tool-call-ids-<build>`). `permission.request` stays unrated.
 - A target range reaching back before 1.0.106 resolves both fields absent.
   The adapter's decoder reads the id only where the target's range rates it:
   the generated shim settles this at build time, and `runtime.decode` from the
@@ -819,6 +845,43 @@ Consequence: `tool.before.requestApproval` stays `exact`. Each choice is the
 user's, as the cell promises; the rationale now says No denies and lets the
 agent continue while Esc denies and ends the turn.
 
+### Approval and stop on 1.0.106 and 1.0.110 (2026-12-11)
+
+Question: the profile for 1.0.106 to 1.0.110 inherited `tool.before.requestApproval`
+`exact` and `turn.stop.prevent` `approximate` from the matrix the other lines
+share, but no record observed either cell on those builds (ADR-0043).
+
+Method: `interactive-approval-probe.mjs allow|no|esc --loopback` on Windows,
+each build installed into a scratch npm prefix and selected with
+`COPILOT_BINARY` (its native `copilot.exe`). The VS Code terminal this ran
+from set `TERM_PROGRAM` and `VSCODE_*`, and Copilot then opened a
+"Set up terminal" dialog before its prompt, so the probe never started. The
+runs that completed removed those variables from the probe's shell first.
+
+| Build | Yes (`allow`) | Esc (`esc`) | No (`no`) |
+| --- | --- | --- | --- |
+| 1.0.106, 1.0.110 | `approved`, the command ran, one more model request | `denied-interactively-by-user`, the command did not run, one more request carrying the denial: the agent continued | incomplete, twice: after Down and Enter the dialog stayed open on No |
+
+So Esc on these builds denies and lets the agent continue, as 1.0.101 did, and
+the 1.0.115 change (Esc ends the turn) is not yet in them. Copilot was signed
+in to the account through a stored login, and fetched its managed-settings
+policy (empty). Every model request went to the local playback model; no
+Copilot model credit was spent ([Account isolation](#account-isolation); the
+1.0.106 session logs show it, and 1.0.110's were overwritten by them).
+
+No stop probe ran. `turn.stop.prevent`'s evidence, the 1.0.101 effect probe
+and the `stop-prevent` playback drive, is from 1.0.101 and 1.0.123 only.
+
+Consequence: `tool.before.requestApproval` stays `exact` in that profile,
+citing `copilot-interactive-approval-1.0.106` and `-1.0.110` (Yes runs the
+call, Esc refuses it). `turn.stop.prevent` is rated `unsupported` there,
+which a target range reaching into those builds, the recommended one among
+them, resolves to. **That rating is interim**, and No is still unobserved
+here. Local Copilot runs are paused until a Windows user with no stored login
+exists. Before #356 merges, the stop drive and the No mode are to be run on
+1.0.106 and 1.0.110 under that user, and both cells settled from what they
+observe.
+
 ### Plugin hooks and the sandbox (`plugin-env`)
 
 Question: the hooks reference says repository, user and plugin command hooks
@@ -904,5 +967,8 @@ policy that was not:
 - From the 1.0.123 re-probe: why a custom agent's frontmatter `Stop` hook did
   not run for it as a `-p` subagent; prompt hooks on a message steered into a
   running turn (changelog 1.0.115); progress lines, the sandbox and the
-  Claude-settings exclusion on Linux; enterprise managed settings; and the
-  first build that states `toolCallId`, which the decoder does not read yet.
+  Claude-settings exclusion on Linux; and enterprise managed settings.
+- On 1.0.106 to 1.0.110: No on the hook permission dialog, and stop
+  prevention (`turn.stop.prevent`), both to be run before #356 merges.
+- Whether any `permissionRequest` other than 1.0.123's captured writes
+  carries a tool call id.
