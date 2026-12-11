@@ -69,6 +69,7 @@ const {
   runLaunched,
   startModelPlayback,
   runProcess,
+  writeCodexAccountSkillRules,
   writePiProviderExtension,
 } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 
@@ -602,6 +603,14 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
     keep,
   });
   reportLimit("codex", scratch);
+  // On Windows the account's own skills, disabled by rule in the drive's
+  // CODEX_HOME/config.toml (writeCodexAccountSkillRules): the limit above says
+  // Codex reads them; the rules keep them out of the session.
+  writeCodexAccountSkillRules({
+    codexHome: codexHome ?? launch.values.CODEX_HOME,
+    projectDir: scratch,
+    root: codexHome === undefined ? launch.root : [launch.root, codexHome],
+  });
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
   // playback lane. In the launch: git reads no global or system config.

@@ -991,6 +991,15 @@ function codexLaunch(projectDir: string): PlaybackLaunch {
     own: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
   });
   recordProfileLimit("codex", projectDir);
+  // On Windows, a rule in the launch's CODEX_HOME/config.toml disabling each
+  // skill under the profile's .agents\skills, which Codex reads whatever HOME
+  // says: they reach no request (writeCodexAccountSkillRules). Elsewhere it
+  // writes nothing.
+  writeCodexAccountSkillRules({
+    codexHome: launch.values["CODEX_HOME"]!,
+    projectDir,
+    root: launch.root,
+  });
   return launch;
 }
 
@@ -5268,7 +5277,9 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     async () => {
       const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-claude-settings-"));
       tempDirs.push(dir);
-      const build = await buildPlaybackArtifact(adapter!, join(dir, "artifact"));
+      // The artifact in `dir`, the launch's project, so each session's own
+      // project folder below it is inside the launch (assertPlaybackLaunch).
+      const build = await buildPlaybackArtifact(adapter!, dir);
       // The entry exactly as the Claude project integration writes it.
       const manifest = {
         path: "hooks/hooks.json",
