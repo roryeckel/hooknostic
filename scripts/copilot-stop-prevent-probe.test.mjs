@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  blockTag,
   checkSessionRun,
   decideStop,
   evaluateStopPrevent,
@@ -23,6 +24,14 @@ const RUNNER = fileURLToPath(new URL("../.capture/copilot/stop-prevent-probe.mjs
 const top = (extra = {}) => ({ subagent: false, ...extra });
 const sub = (extra = {}) => ({ subagent: true, ...extra });
 const REASON = "HKN-STOP-test";
+/** A top-level block record whose answer carries block `n`'s tagged reason. */
+const blocked = (n, extra = {}) =>
+  top({ blocked: true, answer: { decision: "block", reason: `${REASON} ${blockTag(n)}` }, ...extra });
+/** blocksCarried for `baseline` requests without a block, then continuations carrying blocks 1..k in turn. */
+const chain = (baseline, k) => [
+  ...Array.from({ length: baseline }, () => []),
+  ...Array.from({ length: k }, (_, index) => Array.from({ length: index + 1 }, (__, n) => n + 1)),
+];
 
 describe("the hook's decision", () => {
   it("never blocks in none", () => {
@@ -34,7 +43,7 @@ describe("the hook's decision", () => {
     expect(decideStop("top-once", {}, [], REASON)).toEqual({
       subagent: false,
       block: true,
-      answer: { decision: "block", reason: REASON },
+      answer: { decision: "block", reason: `${REASON} ${blockTag(1)}` },
     });
     expect(decideStop("top-once", {}, [top({ blocked: true })], REASON).block).toBe(false);
     expect(decideStop("top-once", { agentId: "a" }, [], REASON).block).toBe(false);
@@ -45,6 +54,14 @@ describe("the hook's decision", () => {
     expect(decideStop("top-all", {}, blocked(39), REASON).block).toBe(true);
     expect(decideStop("top-all", {}, blocked(40), REASON).block).toBe(false);
     expect(decideStop("top-all", { agentId: "a" }, [], REASON).block).toBe(false);
+  });
+
+  it("numbers each block's reason, so a request can be matched to its block", () => {
+    const blocked = (n) => Array.from({ length: n }, () => top({ blocked: true }));
+    expect(decideStop("top-all", {}, blocked(0), REASON).answer.reason).toBe(`${REASON} [block 1]`);
+    expect(decideStop("top-all", {}, blocked(7), REASON).answer.reason).toBe(`${REASON} [block 8]`);
+    // No tag is contained in another's, so [block 1] is not found inside [block 10].
+    expect(`${REASON} ${blockTag(10)}`.includes(`${REASON} ${blockTag(1)}`)).toBe(false);
   });
 
   it("blocks only a payload naming an agentId in subagent", () => {
@@ -65,7 +82,7 @@ describe("one hook call", () => {
       decide: decideStop,
       now: "t1",
     });
-    expect(JSON.parse(first.output)).toEqual({ decision: "block", reason: REASON });
+    expect(JSON.parse(first.output)).toEqual({ decision: "block", reason: `${REASON} [block 1]` });
     expect(JSON.parse(first.record)).toEqual({
       at: "t1",
       call: 1,
@@ -75,7 +92,7 @@ describe("one hook call", () => {
       agentId: "a",
       agentType: "explore",
       parentAgentId: "p",
-      answer: { decision: "block", reason: REASON },
+      answer: { decision: "block", reason: `${REASON} [block 1]` },
       received: payload,
     });
     const second = runStopHook({
@@ -105,17 +122,27 @@ describe("a session's observation", () => {
       requests: [
         { tools, messages: [] },
         { messages: [{ role: "user", content: `title ${REASON}` }] },
-        { tools, messages: [{ role: "user", content: REASON }] },
+        { tools, messages: [{ role: "user", content: `${REASON} [block 1]` }] },
+        {
+          tools,
+          messages: [
+            { role: "user", content: `${REASON} [block 1]` },
+            { role: "user", content: `${REASON} [block 2]` },
+          ],
+        },
       ],
-      hookLines: [JSON.stringify(top({ blocked: true })), ""],
+      hookLines: [JSON.stringify(blocked(1)), JSON.stringify(blocked(2)), JSON.stringify(top()), ""],
       reason: REASON,
+      errors: ["boom"],
     });
     expect(observation).toEqual({
       exit: 0,
-      agentRequests: 2,
-      reasonInAgentRequests: [1],
+      playbackErrors: 1,
+      agentRequests: 3,
+      reasonInAgentRequests: [1, 2],
       reasonInAnyRequest: true,
-      records: [top({ blocked: true })],
+      blocksCarried: [[], [1], [1, 2]],
+      records: [blocked(1), blocked(2), top()],
     });
   });
 });
@@ -124,7 +151,9 @@ describe("a session's observation", () => {
 function passing() {
   const subagentStop = (extra = {}) =>
     sub({ agentType: "explore", parentAgentId: "p", stopHookActive: false, ...extra });
-  const guardCalls = Array.from({ length: 9 }, (_, index) => top({ blocked: true, stopHookActive: index > 0 }));
+  // Nine top-level stops, all blocked; the first eight blocks each forced a
+  // continuation carrying its own reason, the ninth forced none.
+  const guardCalls = Array.from({ length: 9 }, (_, index) => blocked(index + 1, { stopHookActive: index > 0 }));
   return {
     "top-baseline": {
       exit: 0,
@@ -145,6 +174,8 @@ function passing() {
       agentRequests: 9,
       reasonInAgentRequests: [1, 2, 3, 4, 5, 6, 7, 8],
       reasonInAnyRequest: true,
+      playbackErrors: 0,
+      blocksCarried: chain(1, 8),
       records: guardCalls,
     },
     "sub-baseline": {
@@ -176,7 +207,15 @@ describe("the verdict", () => {
       topBlockHolds: true,
       subagentBlockIgnored: true,
       turnStopPrevent: "approximate",
-      guard: { calls: 9, blocksEmitted: 9, forcedTurns: 8, verified: true },
+      guard: {
+        calls: 9,
+        blocksEmitted: 9,
+        continuations: 8,
+        correlatedPairs: 8,
+        playbackErrors: 0,
+        verified: true,
+        unverified: [],
+      },
     });
   });
 
@@ -255,17 +294,74 @@ describe("the verdict", () => {
     expect(verdict.problems.join("\n")).toMatch(message);
   });
 
+  // Each of these keeps eight requests beyond the baseline's, eight or more
+  // blocks and stop_hook_active set, which the earlier rule (forced turns
+  // counted as extra requests) took as a verified guard.
   it.each([
-    ["more than eight forced turns", (s) => (s["top-guard"].agentRequests = 13)],
-    ["fewer than eight", (s) => (s["top-guard"].agentRequests = 5)],
-    ["stop_hook_active unset after the first call", (s) => (s["top-guard"].records[3].stopHookActive = false)],
-    ["fewer than eight blocks emitted", (s) => (s["top-guard"].records = s["top-guard"].records.slice(0, 7))],
-  ])("leaves the guard unverified, without failing the run, on %s", (_, change) => {
+    [
+      "eight extra requests that carry no block reason",
+      (s) => (s["top-guard"].blocksCarried = chain(9, 0)),
+      /0 correlated block→continuation pairs/,
+    ],
+    [
+      "a retry counted as a turn",
+      (s) => (s["top-guard"].blocksCarried = [[], [1], [1], ...chain(0, 7).slice(1)]),
+      /1 correlated block→continuation pairs/,
+    ],
+    [
+      "a continuation missing its block's reason",
+      (s) => (s["top-guard"].blocksCarried[5] = [1, 2, 3, 4]),
+      /4 correlated block→continuation pairs/,
+    ],
+    [
+      "a request before the first block carrying a block reason",
+      (s) => (s["top-guard"].blocksCarried[0] = [1]),
+      /before the first block carried a block reason/,
+    ],
+    [
+      "fewer than eight blocks emitted",
+      (s) => (s["top-guard"].records = s["top-guard"].records.slice(0, 7)),
+      /the hook emitted 7 blocks/,
+    ],
+    [
+      "stop_hook_active unset after the first call",
+      (s) => (s["top-guard"].records[3].stopHookActive = false),
+      /stop_hook_active was not set/,
+    ],
+  ])("leaves the guard unverified, without failing the run, on %s", (_, change, reason) => {
     const sessions = passing();
     change(sessions);
     const verdict = evaluateStopPrevent(sessions);
+    expect(sessions["top-guard"].blocksCarried).toHaveLength(9); // still eight beyond the baseline's one
     expect(verdict.ok).toBe(true);
     expect(verdict.guard.verified).toBe(false);
+    expect(verdict.guard.unverified.join("\n")).toMatch(reason);
+  });
+
+  it("does not verify the guard when the turn goes on after eight", () => {
+    const sessions = passing();
+    sessions["top-guard"].agentRequests = 10;
+    sessions["top-guard"].blocksCarried = chain(1, 9);
+    const verdict = evaluateStopPrevent(sessions);
+    expect(verdict.guard).toMatchObject({ verified: false, correlatedPairs: 9, continuations: 9 });
+  });
+
+  it("does not verify the guard when a request follows the eighth continuation, a resend of it", () => {
+    const sessions = passing();
+    sessions["top-guard"].agentRequests = 10;
+    sessions["top-guard"].blocksCarried = [...chain(1, 8), [1, 2, 3, 4, 5, 6, 7, 8]];
+    const verdict = evaluateStopPrevent(sessions);
+    expect(verdict.guard).toMatchObject({ verified: false, correlatedPairs: 8, continuations: 9 });
+    expect(verdict.guard.unverified.join("\n")).toMatch(/9 requests after the baseline's, not 8/);
+  });
+
+  it("rejects a playback error rather than counting its request as a turn", () => {
+    const sessions = passing();
+    sessions["top-guard"].playbackErrors = 1;
+    const verdict = evaluateStopPrevent(sessions);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems.join("\n")).toMatch(/top-guard: the playback served 1 error/);
+    expect(verdict.guard?.verified ?? false).toBe(false);
   });
 });
 

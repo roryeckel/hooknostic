@@ -13,6 +13,10 @@ import { assertNoCopilotAccount } from "../../scripts/copilot-account-check.mjs"
  * `subagent` blocks every subagent call up to the cap. The cap, 40 blocks, lets
  * a run without a guard still end.
  *
+ * Each block's reason is `reason` tagged with its number in the session
+ * (`<reason> [block 1]`, `[block 2]`, ...; {@link blockTag}), so a model
+ * request can be matched to the block whose reason it carries.
+ *
  * Self-contained: the hook embeds its source.
  */
 export function decideStop(mode, payload, prior, reason) {
@@ -22,7 +26,13 @@ export function decideStop(mode, payload, prior, reason) {
     (mode === "top-once" && !subagent && blocked === 0) ||
     (mode === "top-all" && !subagent && blocked < 40) ||
     (mode === "subagent" && subagent && blocked < 40);
-  return { subagent, block, answer: block ? { decision: "block", reason } : {} };
+  const all = prior.filter((record) => record.blocked).length;
+  return { subagent, block, answer: block ? { decision: "block", reason: `${reason} [block ${all + 1}]` } : {} };
+}
+
+/** The tag decideStop puts on the session's `n`th block reason; no tag contains another's. */
+export function blockTag(n) {
+  return `[block ${n}]`;
 }
 
 /**
@@ -91,18 +101,45 @@ export function isAgentRequest(body) {
 
 /**
  * One session's run, reduced to what the verdict reads: the harness exit, the
- * agent requests, which of them (by position among agent requests) carry
- * `reason`, whether any request at all does, and the hook's records.
+ * playback server's errors, the agent requests, which of them (by position
+ * among agent requests) carry `reason`, whether any request at all does, the
+ * hook's records, and, for each agent request, the numbers of the blocks whose
+ * full tagged reason it carries (`blocksCarried`).
  */
-export function observeSession({ exit, requests, hookLines, reason }) {
+export function observeSession({ exit, requests, hookLines, reason, errors = [] }) {
   const agent = requests.filter(isAgentRequest);
+  const records = hookLines.filter((line) => line.trim() !== "").map((line) => JSON.parse(line));
+  const blockReasons = records.filter((record) => record.blocked).map((record) => record.answer?.reason ?? "");
   return {
     exit,
+    playbackErrors: Array.isArray(errors) ? errors.length : errors ? 1 : 0,
     agentRequests: agent.length,
     reasonInAgentRequests: agent.flatMap((body, index) => (JSON.stringify(body).includes(reason) ? [index] : [])),
     reasonInAnyRequest: requests.some((body) => JSON.stringify(body).includes(reason)),
-    records: hookLines.filter((line) => line.trim() !== "").map((line) => JSON.parse(line)),
+    blocksCarried: agent.map((body) => {
+      const text = JSON.stringify(body);
+      return blockReasons.flatMap((tagged, index) => (tagged !== "" && text.includes(tagged) ? [index + 1] : []));
+    }),
+    records,
   };
+}
+
+/**
+ * The block→continuation pairs in a run of blocks: continuation `i` (the
+ * `i`th agent request after the `baseline` requests a run without blocks
+ * makes) pairs with block `i` when the newest block reason it carries is block
+ * `i`'s. A retry or a resent request repeats a block number, and a request
+ * missing its block's reason carries an older one: either breaks the chain,
+ * and only the unbroken prefix counts.
+ */
+export function correlatedPairs(blocksCarried, baseline) {
+  const continuations = blocksCarried.slice(baseline);
+  let pairs = 0;
+  for (const carried of continuations) {
+    if (carried.length === 0 || Math.max(...carried) !== pairs + 1) break;
+    pairs += 1;
+  }
+  return { continuations: continuations.length, pairs, beforeBlocks: blocksCarried.slice(0, baseline) };
 }
 
 /**
@@ -120,8 +157,9 @@ export function checkSessionRun({ name, exit, home }) {
  * that failed; with none, the records support rating turn.stop.prevent
  * `approximate` (a top-level block holds and a subagent's is ignored). The
  * eight-block guard is reported separately: `verified` only when exactly eight
- * blocks each forced a turn, no more did, and every call after the first was
- * marked stop_hook_active. Unverified, the profile's rationale leaves it out.
+ * correlated block→continuation pairs occurred and the turn then ended, with
+ * no playback error and stop_hook_active set after the first call; `unverified`
+ * says why not. Unverified, the profile's rationale leaves it out.
  */
 export function evaluateStopPrevent(sessions) {
   const problems = [];
@@ -135,6 +173,10 @@ export function evaluateStopPrevent(sessions) {
       continue;
     }
     need(session.exit === 0, `${name}: Copilot exited ${session.exit}`);
+    need(
+      (session.playbackErrors ?? 0) === 0,
+      `${name}: the playback served ${session.playbackErrors} error(s), so a request may be a retry`,
+    );
   }
   if (problems.length > 0) return { ok: false, problems };
 
@@ -196,18 +238,36 @@ export function evaluateStopPrevent(sessions) {
   need(!sub.reasonInAnyRequest, "sub-block: the block's reason reached a model request");
   const subagentBlockIgnored = problems.length === before;
 
-  // The guard: forced turns are the requests beyond the baseline.
+  // The guard. Each continuation must pair with the block that caused it:
+  // the request after block k carries block k's tagged reason as its newest
+  // (correlatedPairs). Verified only when the playback served no error,
+  // nothing before the first block carried a block reason, exactly eight
+  // requests followed the baseline's, all eight paired with blocks 1 to 8 in
+  // order, and the turn then ended: no ninth continuation, whatever the hook
+  // answered next. A retry or an error is never counted as a turn.
   const guardBlocks = top(guard).filter((record) => record.blocked).length;
-  const forced = guard.agentRequests - topBase.agentRequests;
+  const chain = correlatedPairs(guard.blocksCarried ?? [], topBase.agentRequests);
   const activeAfterFirst = top(guard)
     .slice(1)
     .every((record) => record.stopHookActive === true);
+  const unverified = [];
+  if ((guard.playbackErrors ?? 0) > 0) unverified.push(`the playback served ${guard.playbackErrors} error(s)`);
+  if (chain.beforeBlocks.some((carried) => carried.length > 0))
+    unverified.push("a request before the first block carried a block reason");
+  if (chain.pairs !== 8) unverified.push(`${chain.pairs} correlated block→continuation pairs, not 8`);
+  if (chain.continuations !== 8)
+    unverified.push(`${chain.continuations} requests after the baseline's, not 8 (a retry, an uncorrelated request, or the turn not ending)`);
+  if (guardBlocks < 8) unverified.push(`the hook emitted ${guardBlocks} blocks`);
+  if (top(guard).length < 2 || !activeAfterFirst) unverified.push("stop_hook_active was not set after the first call");
   const guardResult = {
     calls: top(guard).length,
     blocksEmitted: guardBlocks,
-    forcedTurns: forced,
+    continuations: chain.continuations,
+    correlatedPairs: chain.pairs,
+    playbackErrors: guard.playbackErrors ?? 0,
     stopHookActive: top(guard).map((record) => record.stopHookActive),
-    verified: forced === 8 && guardBlocks >= 8 && top(guard).length >= 2 && activeAfterFirst,
+    verified: unverified.length === 0,
+    unverified,
   };
 
   return {

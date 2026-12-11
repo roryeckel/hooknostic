@@ -889,16 +889,24 @@ from what they observe.
 
 ### Stop prevention (`stop-prevent-probe.mjs`)
 
-**Not yet run.** Local Copilot runs wait for a Windows user with no stored
-login ([Account isolation](#account-isolation)).
+**Not yet run.** It runs only as a Windows user with no stored GitHub login.
+The Copilot binary can consult the account's stored Windows credentials
+whatever model the run points it at: a loopback model keeps model credit
+unspent, but does not keep Copilot from signing in. The process-log check
+below only detects a sign-in after it has happened, so it cannot replace that
+user ([Account isolation](#account-isolation)).
 
 Question: on a given build, does a native `agentStop` block hold for the
 top-level turn, is it ignored for a subagent, and does an eight-block guard
-end a run of blocks? This is what `turn.stop.prevent` is rated on, observed
-by a capture probe of its own: the `stop-prevent` playback drive is classified
-`partial` for that cell, and `stop-notify` asserts only `turn.stop.observe` on
-the Copilot lane (`scripts/capability-evidence-drives.mjs`), and a playback
-record is not citable (ADR-0043).
+end a run of blocks? This is what `turn.stop.prevent` is rated on, observed by
+a capture probe of its own. The playback drives give partial prevention
+evidence only (`scripts/capability-evidence-drives.mjs`):
+- `stop-prevent` needs a third request, but not that it carries the reason;
+- `stop-notify`'s native control session shows a top-level block forcing a
+  turn that carries its reason, but the drive is classified for
+  `turn.stop.observe` only.
+
+Neither decides the cell, and a playback record is not citable (ADR-0043).
 
 Method: five headless sessions over the loopback model (`claude-sonnet-4.5`,
 completions). Each has one native `agentStop` hook that appends every payload
@@ -909,13 +917,24 @@ it receives and the answer it emits to its log (`stop-prevent.mjs`,
 | --- | --- | --- | --- |
 | `top-baseline` | text | never blocks | the hook ran for the top-level stop |
 | `top-block-once` | text | blocks the first top-level stop | it emitted one block, the run made exactly one agent request more than the baseline, and that request, and no earlier one, carries the reason |
-| `top-guard` | text | blocks every top-level stop, up to 40 | reported, not required: forced turns (requests beyond the baseline), calls, `stop_hook_active` per call |
+| `top-guard` | text | blocks every top-level stop, up to 40, each reason numbered | reported, not required: correlated block→continuation pairs, continuations, calls, `stop_hook_active` per call |
 | `sub-baseline` | explore subagent through `task` | never blocks | a subagent `agentStop` (with `agentId`, `agentType`, `parentAgentId`) and a top-level one fired |
 | `sub-block` | the same | blocks only a payload naming `agentId` | it emitted a block on the subagent's stop, blocked no top-level one, made **exactly** the baseline's number of agent requests, and no request carries the reason |
 
-The guard counts as verified only when exactly eight blocks forced turns and
-every call after the first was marked `stop_hook_active`. Otherwise the
-profile's rationale for that build leaves it out.
+Each block's reason carries its number (`[block 1]`, `[block 2]`, ...). The
+guard counts as verified only when all of these hold:
+- each of the eight requests after the baseline's is matched to the block
+  that caused it, its newest block reason being that block's;
+- the turn then ends, with no ninth request;
+- no request before the first block carried a block reason;
+- the playback server reported no error;
+- every call after the first was marked `stop_hook_active`.
+
+A retry or resent request repeats a block number, and a continuation missing
+its reason carries an older one. Either breaks the chain, so neither counts as
+a turn. Otherwise the profile's rationale for that build leaves the guard out,
+and `guard.unverified` says why. A playback error in any session is also a
+problem in the verdict.
 
 Safeguards:
 - **Scratch install.** `COPILOT_BINARY` must be a native build under

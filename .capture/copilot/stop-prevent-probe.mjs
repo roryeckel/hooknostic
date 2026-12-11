@@ -11,9 +11,10 @@
 // - top-baseline: no block;
 // - top-block-once: the first top-level agentStop blocked; the next model
 //   request must carry the reason, and it must be the only extra request;
-// - top-guard: every top-level agentStop blocked (up to 40); how many turns
-//   that forces, and stop_hook_active on each call, decide the eight-block
-//   guard;
+// - top-guard: every top-level agentStop blocked (up to 40), each reason
+//   numbered. The guard is verified only by exactly eight block→continuation
+//   pairs, each continuation carrying its block's reason, then the turn's end,
+//   with no playback error and stop_hook_active on every later call;
 // - sub-baseline / sub-block: an explore subagent through `task`; sub-block
 //   blocks only the subagent's agentStop, the hook must have emitted it, and
 //   the requests must equal sub-baseline's, none carrying the reason.
@@ -91,6 +92,7 @@ for (const session of STOP_SESSIONS) {
     requests: outcome.requests,
     hookLines: existsSync(hookLog) ? readFileSync(hookLog, "utf8").split("\n") : [],
     reason,
+    errors: outcome.errors ?? [],
   });
   observations[session.name] = observation;
   writeFileSync(
