@@ -287,7 +287,11 @@ function leaker(name, marker, { hang = false } = {}) {
  * is awaited, so the child is still running: that pid is looked up then
  * (`identify`), and taken in only if its parent is this runner. Otherwise
  * nothing is tracked and nothing is ended, and `rootProblem` says why, so the
- * case fails: what the drive left is unknown. Each listing first drops every member
+ * case fails: what the drive left is unknown. A drive found to have exited
+ * before that lookup (its handle saw the exit, or processRunning says its pid
+ * runs no more) is not a failure by itself: nothing is tracked or ended, and
+ * driveVerdict fails the case only on a process naming the case root. Each
+ * listing first drops every member
  * that is gone or whose pid now names another process (another start time),
  * then adds every process whose parent is a member still running as itself
  * and that started no earlier than that parent. A pid an exited parent left
@@ -296,13 +300,34 @@ function leaker(name, marker, { hang = false } = {}) {
  * Listing starts only after the drive is bound, so no listing taken before it
  * started can drop it. A limit: a process is linked only through a parent seen
  * running as itself in the same listing, so a descendant whose parent had
- * already exited by the first listing that shows it is not taken in.
+ * already exited by the first listing that shows it is not taken in; and a
+ * drive that exited before its lookup is not tracked at all, so what it left
+ * is found only if its command line names the case, and then fails the case
+ * without being ended.
  * `finish()` lists once more and returns that listing; it throws if any
  * listing failed.
  */
-function watchTree(lister, { identify = identifyProcess } = {}) {
+/**
+ * Whether `pid` names a running process: process.kill(pid, 0). For a child
+ * whose handle this process holds, it answers for that child, not for a later
+ * process given its pid: on Windows the open handle keeps the pid from being
+ * reused, and libuv reports ESRCH once the exit code is no longer
+ * STILL_ACTIVE; on POSIX the child stays a zombie, holding its pid, until this
+ * process's event loop reaps it.
+ */
+function processRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function watchTree(lister, { identify = identifyProcess, alive = processRunning } = {}) {
   const tree = new Map();
   let rootProblem = "the drive's process was never identified";
+  let exitedBeforeBind = false;
   let failure;
   let stopped = false;
   const absorb = (listed) => {
@@ -334,9 +359,13 @@ function watchTree(lister, { identify = identifyProcess } = {}) {
   };
   let rooted = false;
   return {
-    root(pid) {
+    root(pid, child) {
       if (rooted) throw new Error("watchTree's root is bound once");
       rooted = true;
+      // The drive's exit, as its handle has seen it, or as the operating system
+      // reports it for that handle's process (processRunning), all before this
+      // process's event loop runs again.
+      const exited = () => child?.exitCode != null || child?.signalCode != null || !alive(pid);
       let self;
       try {
         self = identify(pid);
@@ -345,7 +374,14 @@ function watchTree(lister, { identify = identifyProcess } = {}) {
         return;
       }
       if (self === undefined) {
-        rootProblem = `the drive's process ${pid} was not listed as it started`;
+        // Not listed: if it had already exited, its pid was free to be reused,
+        // so nothing is taken in, nothing is ended, and that alone fails
+        // nothing (driveVerdict). If it still ran, the lookup missed it, and
+        // the case fails closed.
+        if (exited()) {
+          exitedBeforeBind = true;
+          rootProblem = undefined;
+        } else rootProblem = `the drive's process ${pid} was not listed while it was still running`;
       } else if (self.ppid !== process.pid) {
         rootProblem = `the drive's pid ${pid} belongs to a process whose parent is ${self.ppid}, not this runner (${process.pid})`;
       } else {
@@ -354,9 +390,13 @@ function watchTree(lister, { identify = identifyProcess } = {}) {
         loop = poll();
       }
     },
-    /** Why the drive's process tree is unknown, or undefined once it was bound. */
+    /** Why the drive's process tree is unknown, or undefined once it was bound or had exited before. */
     get rootProblem() {
       return rootProblem;
+    },
+    /** Whether the drive had exited before it could be bound, so nothing was tracked. */
+    get exitedBeforeBind() {
+      return exitedBeforeBind;
     },
     /** Whether `entry` is a process this tree took in (the same pid and start). */
     holds: ({ pid, started }) => tree.get(pid) === started,
@@ -410,6 +450,37 @@ function endSurvivors(
   return survivors;
 }
 
+/**
+ * A case's verdict on what its drive left, from the last listing: the
+ * failures (none when the case passes) and the processes ended. Tree members
+ * still running are ended and fail it (endSurvivors); a tree that could not be
+ * bound fails it. A drive that had exited before it could be bound tracked
+ * nothing: then a process naming the case root fails it, reported and not
+ * ended (a command line is no identity).
+ */
+function driveVerdict(tree, listed, caseRoot, options = {}) {
+  const ended = endSurvivors(tree, listed, caseRoot, options);
+  const failures = [];
+  if (tree.exitedBeforeBind) {
+    const fold = (text) => (process.platform === "win32" ? text.toLowerCase() : text);
+    const named = listed.filter((entry) => entry.pid !== process.pid && fold(entry.command).includes(fold(caseRoot)));
+    if (named.length > 0) {
+      failures.push(
+        `the drive exited before it could be bound, and a process naming the case outlived it (not ended): ${JSON.stringify(named.map(({ pid, command }) => `${pid} ${command.slice(0, 300)}`))}`,
+      );
+    }
+  }
+  if (tree.rootProblem !== undefined) {
+    failures.push(`the drive's process tree is unknown, so it may have left processes running: ${tree.rootProblem}`);
+  }
+  if (ended.length > 0) {
+    failures.push(
+      `a process the drive started outlived it: ${JSON.stringify(ended.map(({ command }) => command.slice(0, 300)))}`,
+    );
+  }
+  return { failures, ended };
+}
+
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
 async function runDrive(
   name,
@@ -433,7 +504,7 @@ async function runDrive(
     result = await runProcess(process.execPath, ["--experimental-strip-types", ...imports, drive, effect], {
       cwd: REPO,
       timeoutMs,
-      onSpawn: (pid) => tree.root(pid),
+      onSpawn: (pid, child) => tree.root(pid, child),
       env: {
         // No NODE_OPTIONS, in any spelling: nothing reaches the stand-in through it.
         ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
@@ -452,19 +523,9 @@ async function runDrive(
   // now is ended here, so it never outlives the case, and fails the case.
   // Another process naming the case is reported (endSurvivors). A listing that
   // fails fails the case.
-  const survivors = endSurvivors(tree, await tree.finish(), caseRoot);
-  // A tree never bound tracked nothing and ended nothing: the drive may have
-  // left processes running, so the case fails.
-  if (tree.rootProblem !== undefined)
-    process.stderr.write(`[containment] ${tree.rootProblem}; nothing tracked or ended\n`);
-  expect(
-    tree.rootProblem,
-    "the drive's process tree is unknown, so it may have left processes running",
-  ).toBeUndefined();
-  expect(
-    survivors.map(({ command }) => command.slice(0, 300)),
-    "a process the drive started outlived it",
-  ).toEqual([]);
+  const verdict = driveVerdict(tree, await tree.finish(), caseRoot);
+  for (const failure of verdict.failures) process.stderr.write(`[containment] ${failure}\n`);
+  if (verdict.failures.length > 0) throw new Error(verdict.failures.join("\n"));
   if (failed !== undefined) throw failed.error;
   // The fresh run folder the drive made under the caller's root and printed.
   const printed = result.stdout.split("\n").find((line) => line.startsWith('{"root"'));
@@ -561,6 +622,72 @@ describe("the drive's process tree", () => {
     const killed = [];
     endSurvivors(tree, listed, join(root, "case-synthetic"), { kill: (pid) => killed.push(pid), report: () => {} });
     expect(killed, "ended").toEqual([leaked.pid]);
+  });
+
+  // A drive that had exited before root() looked it up: its pid was free to
+  // be reused, so nothing is taken in or ended, and the case is not failed for
+  // that alone; only a process left behind that names the case fails it.
+  const exitedBeforeBind = async ({ child, alive, listing }) => {
+    const self = { pid: process.pid, ppid: 1, started: Date.now() - 60_000, command: "the test runner" };
+    const tree = watchTree(
+      async () => {
+        await tick();
+        return [self, ...listing];
+      },
+      { identify: () => undefined, alive },
+    );
+    tree.root(900_301, child);
+    for (let index = 0; index < 5; index += 1) await tick();
+    const killed = [];
+    const reported = [];
+    const verdict = driveVerdict(tree, await tree.finish(), join(root, "case-exited"), {
+      kill: (pid) => killed.push(pid),
+      report: (line) => reported.push(line),
+    });
+    return { verdict, killed, reported };
+  };
+
+  it("passes a case whose drive exited before it could be bound, and ends nothing", async () => {
+    // The child handle had seen the exit; or it had not, but the pid no longer
+    // named a running process (process.kill(pid, 0) failed).
+    for (const [child, alive] of [
+      [{ exitCode: 0, signalCode: null }, () => true],
+      [{ exitCode: null, signalCode: null }, () => false],
+    ]) {
+      const unrelated = { pid: 900_302, ppid: 4, started: Date.now(), command: "an unrelated process" };
+      const { verdict, killed } = await exitedBeforeBind({ child, alive, listing: [unrelated] });
+      expect(verdict.failures).toEqual([]);
+      expect(killed).toEqual([]);
+    }
+  });
+
+  it("fails a case whose drive exited before the bind and left a process naming the case, and ends none", async () => {
+    const left = {
+      pid: 900_303,
+      ppid: 900_301,
+      started: Date.now(),
+      command: `node something ${join(root, "case-exited", "hooknostic-v2-x")}`,
+    };
+    const { verdict, killed, reported } = await exitedBeforeBind({
+      child: { exitCode: 0, signalCode: null },
+      alive: () => false,
+      listing: [left],
+    });
+    expect(verdict.failures.join("\n")).toMatch(
+      /exited before it could be bound, and a process naming the case outlived it/,
+    );
+    expect(killed).toEqual([]);
+    expect(reported.join("\n")).toMatch(/names the case; not ended: 900303/);
+  });
+
+  it("fails a case whose drive the lookup missed while it still ran, and ends none", async () => {
+    const { verdict, killed } = await exitedBeforeBind({
+      child: { exitCode: null, signalCode: null },
+      alive: () => true,
+      listing: [],
+    });
+    expect(verdict.failures.join("\n")).toMatch(/was not listed while it was still running/);
+    expect(killed).toEqual([]);
   });
 
   it("takes in no process holding the drive's pid whose parent is not this runner, and ends none", async () => {

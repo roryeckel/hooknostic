@@ -1519,8 +1519,12 @@ export function runProcess(
     input?: string;
     timeoutMs?: number;
     onOutput?: (stream: "stdout" | "stderr", chunk: string) => void;
-    /** The started process's pid, as soon as it has one: a caller that follows its process tree. */
-    onSpawn?: (pid: number) => void;
+    /**
+     * The started process's pid and its handle, as soon as it has a pid: a
+     * caller that follows its process tree (the handle says whether its exit
+     * has been seen).
+     */
+    onSpawn?: (pid: number, child: { exitCode: number | null; signalCode: NodeJS.Signals | null }) => void;
   },
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -1530,7 +1534,7 @@ export function runProcess(
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
-    if (child.pid !== undefined) options.onSpawn?.(child.pid);
+    if (child.pid !== undefined) options.onSpawn?.(child.pid, child);
     let stdout = "";
     let stderr = "";
     let settled = false;
