@@ -5,11 +5,19 @@
 // the shape hooknostic's Claude adapter emits:
 //   Bash `echo HKN-BASH-ORIGINAL`          -> HKN-BASH-REWRITTEN (documented exempt)
 //   mcp__hkn_echo__echo HKN-MCP-ORIGINAL   -> HKN-MCP-REWRITTEN  (not documented exempt)
-// Every dispatch is appended to <out>/<label>.jsonl.
+// Every dispatch is appended to <out>/<label>.jsonl, redacted before it is
+// written: a paid run passes the credential's digest and length
+// (--redact-sha256, --redact-length; redact-secret.mjs), never the credential.
+//
+//   node hook.mjs <out> <label> [--redact-sha256 <hex> --redact-length <n>]
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [out, label] = process.argv.slice(2);
+import { digestRedactor, readDigestArgs } from "./redact-secret.mjs";
+
+const { target, rest } = readDigestArgs(process.argv.slice(2));
+const redact = digestRedactor(target);
+const [out, label] = rest;
 let raw = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) raw += chunk;
@@ -26,5 +34,5 @@ if (label === "PreToolUse") {
     emitted = { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...input, text: text.replace("HKN-MCP-ORIGINAL", "HKN-MCP-REWRITTEN") } } };
   }
 }
-appendFileSync(join(out, `${label}.jsonl`), JSON.stringify({ at: Date.now(), received, emitted }) + "\n", "utf8");
+appendFileSync(join(out, `${label}.jsonl`), redact(JSON.stringify({ at: Date.now(), received, emitted })) + "\n", "utf8");
 if (emitted !== null) process.stdout.write(JSON.stringify(emitted));

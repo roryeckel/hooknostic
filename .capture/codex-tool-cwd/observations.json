@@ -753,6 +753,249 @@
           "last_assistant_message"
         ]
       }
+    ],
+    "exec-none-workdir-omit": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "tool_use_id": "call_playback",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "tool_use_id": "call_playback",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ],
+    "exec-none-workdir-empty": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "tool_use_id": "call_playback",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>",
+        "tool_use_id": "call_playback",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
+    ],
+    "exec-none-background": [
+      {
+        "event": "SessionStart",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "source"
+        ]
+      },
+      {
+        "event": "UserPromptSubmit",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "prompt"
+        ]
+      },
+      {
+        "event": "PreToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "tool_use_id": "call_exec",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "PostToolUse",
+        "tool": "Bash",
+        "cwd": "<project>\\sub",
+        "tool_use_id": "call_exec",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "tool_name",
+          "tool_input",
+          "tool_response",
+          "tool_use_id"
+        ]
+      },
+      {
+        "event": "Stop",
+        "cwd": "<project>",
+        "keys": [
+          "session_id",
+          "turn_id",
+          "transcript_path",
+          "cwd",
+          "hook_event_name",
+          "model",
+          "permission_mode",
+          "stop_hook_active",
+          "last_assistant_message"
+        ]
+      }
     ]
   }
 }

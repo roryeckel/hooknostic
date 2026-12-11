@@ -4,7 +4,12 @@
 // call that writes a marker file, and a project PreToolUse hook answers it.
 //
 //   node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-//     --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [--call shell|patch] [variant...]
+//     --prefix <install prefix> --bin <native codex binary> [--out <dir>] [--surface exec|tui|all]
+//     [--call shell|patch|background] [--workdir sub|omit|empty] [variant...]
+//
+//   --prefix is the folder the build was installed into with
+//   `npm install --prefix <dir> @openai/codex@<version>`; --bin is the native
+//   binary inside it (codex.exe under node_modules/@openai/codex-<platform>/vendor).
 //   variant: ask | deny | none | native   (default: all four)
 //
 //   ask    -- hookSpecificOutput.permissionDecision "ask" + a reason (the question)
@@ -27,44 +32,69 @@
 // Every hook event tees its stdin to a log, so the same runs record the tool
 // payloads. CODEX_HOME is a fresh directory per run holding the playback
 // provider, the project's trust entry and `[windows] sandbox`, so ~/.codex is
-// never read or written. Writes <out>/<codex-version>/<surface>-<variant>/.
+// never read or written. Every child, `--version`, `--help` and `git init`
+// included, runs with a home, temp, git and XDG folders inside its run folder
+// and the caller's credentials and harness settings removed
+// (scripts/isolated-launch.mjs, via calls.mjs). Before the binary first runs,
+// the drive requires it to be a native executable whose canonical location
+// (links and junctions followed) lies inside <prefix>/node_modules
+// (assertScratchInstall); anything else, a launcher shim included, is refused.
+// Writes <out>/<codex-version>/<surface>-<variant>/.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+
+import { backgroundScript, codexLaunch, MARKER, probeBinary, shellScript, toolOutputs } from "./calls.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
 const BIN = option("--bin") ? resolve(option("--bin")) : undefined;
-if (BIN === undefined) {
-  console.error("usage: drive.mjs --bin <codex.exe|codex.cmd> [--out <dir>] [--surface exec|tui|all] [variant...]");
+const PREFIX = option("--prefix") ? resolve(option("--prefix")) : undefined;
+if (BIN === undefined || PREFIX === undefined) {
+  console.error(
+    "usage: drive.mjs --prefix <install prefix> --bin <native codex binary> [--out <dir>] [--surface exec|tui|all] " +
+      "[--call shell|patch|background] [--workdir sub|omit|empty] [variant...]",
+  );
   process.exit(2);
 }
-const isCmd = /\.cmd$/i.test(BIN);
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", shell: isCmd }).trim().replace(/^codex-cli\s+/, "");
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", shell: isCmd });
-const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/codex-hook-ask/captured")), VERSION);
 const SURFACE = option("--surface") ?? "all";
 // `shell` (default): a node command writing the marker. `patch`: the same
 // exec_command carrying an `apply_patch <<'EOF'` heredoc that adds the marker,
 // which Codex intercepts and runs as a nested apply_patch (.capture/codex-tool-cwd).
+// `background` (exec surface only): the node command waits before writing the
+// marker, so exec_command returns a running session, and scripted write_stdin
+// polls see it finish (.capture/codex-tool-cwd, 2026-12-10).
 const CALL = option("--call") ?? "shell";
-const flagValues = new Set([option("--bin"), option("--out"), option("--surface"), option("--call")]);
+// The call's workdir: `sub` (default) the project's sub/ directory, `omit` no
+// workdir key, `empty` the key with "" (.capture/codex-tool-cwd). A build whose
+// shell tool has no workdir key gets `sub`'s call without one; `omit` and
+// `empty` refuse there (calls.mjs setWorkdir).
+const WORKDIR = option("--workdir") ?? "sub";
+if (!["shell", "patch", "background"].includes(CALL)) throw new Error(`unknown --call ${CALL}`);
+if (!["sub", "omit", "empty"].includes(WORKDIR)) throw new Error(`unknown --workdir ${WORKDIR}`);
+if (CALL === "background" && SURFACE !== "exec") throw new Error("--call background runs on --surface exec only");
+// Runs only the native binary of the named scratch install, checked before it
+// first runs; then reads its version and help in a run folder of its own
+// (calls.mjs probeBinary).
+const { version: VERSION, help: HELP } = probeBinary(BIN, PREFIX);
+const OUT = join(resolve(option("--out") ?? join(REPO, ".capture/codex-hook-ask/captured")), VERSION);
+const flagValues = new Set([option("--bin"), option("--prefix"), option("--out"), option("--surface"), option("--call"), option("--workdir")]);
 const VARIANTS = argv.filter((arg) => !arg.startsWith("--") && !flagValues.has(arg));
 const NONCE = randomBytes(4).toString("hex");
-const MARKER = "hkn-ask-marker.txt";
 const MODEL = "hooknostic-playback";
 const COLS = 160;
 const ROWS = 50;
@@ -105,8 +135,11 @@ function prepare(label) {
     EVENTS.map((event) => [event, [{ hooks: [{ type: "command", command: `node "${probe}" ${event}`, timeout: 30 }] }]]),
   );
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home, log: join(root, "ask-probe.jsonl") };
+  const scratch = { root, project, home, log: join(root, "ask-probe.jsonl") };
+  // What the launch cannot redirect (Codex reads the profile's .agents/skills on Windows).
+  reportProfileLimit("codex", project);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: environment(scratch, "none") });
+  return scratch;
 }
 
 function writeConfig(scratch, baseUrl, approvalPolicy, sandboxMode = "danger-full-access") {
@@ -140,13 +173,19 @@ function writeConfig(scratch, baseUrl, approvalPolicy, sandboxMode = "danger-ful
   );
 }
 
-function environment(scratch, variant) {
-  const env = {};
-  // A drive started from inside an agent session must not look like a child of it.
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if (!/^(?:CLAUDE|CODEX_)/.test(name) && name !== "AI_AGENT") env[name] = value;
-  }
-  return { ...env, CODEX_HOME: scratch.home, HKN_ASK_VARIANT: variant, HKN_ASK_NONCE: NONCE, HKN_ASK_LOG: scratch.log };
+/**
+ * The launch environment for one run folder (calls.mjs codexLaunch): a home,
+ * temp, git and XDG folders inside it, CODEX_HOME = its codex-home, and the
+ * caller's credentials and harness settings removed. Throws unless `cwd` is
+ * inside the run folder.
+ */
+function environment(scratch, variant, cwd = scratch.project, extra = {}) {
+  return codexLaunch({
+    root: scratch.root,
+    home: scratch.home,
+    cwd,
+    extra: { HKN_ASK_VARIANT: variant, HKN_ASK_NONCE: NONCE, HKN_ASK_LOG: scratch.log, ...extra },
+  });
 }
 
 const probeLog = (scratch) =>
@@ -179,32 +218,26 @@ async function discover() {
   const commandKey = ["cmd", "command"].find((key) => shell.properties.includes(key));
   const workdirKey = ["workdir", "cwd"].find((key) => shell.properties.includes(key));
   if (commandKey === undefined) throw new Error(`${shell.name} declares no command key: ${shell.properties}`);
-  return { tools, shell, commandKey, workdirKey };
+  const stdin = tools.find((tool) => tool.name === "write_stdin");
+  return { tools, shell, commandKey, workdirKey, stdin };
 }
 
-/**
- * One scripted call: write the marker, recording where the process ran. The
- * native control asks for escalation through the tool's own argument, which is
- * how a model makes Codex prompt under on-request.
- */
+/** The scripted calls for this run's --call and --workdir (calls.mjs). */
 function script(found, scratch, variant) {
-  const command =
-    CALL === "patch"
-      ? `apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ${MARKER}\n+hkn-patched\n*** End Patch\nEOF\n`
-      : `node -e "require('node:fs').writeFileSync('${MARKER}', process.cwd())"`;
-  const args = { [found.commandKey]: found.shell.name === "shell" ? ["node", "-e", `require('node:fs').writeFileSync('${MARKER}', process.cwd())`] : command };
-  if (found.workdirKey !== undefined) args[found.workdirKey] = join(scratch.project, "sub");
-  if (variant === "native") {
-    if (!found.shell.properties.includes("sandbox_permissions")) throw new Error(`${found.shell.name} has no sandbox_permissions`);
-    args["sandbox_permissions"] = "require_escalated";
-    if (found.shell.properties.includes("justification")) args["justification"] = "HKN native approval control";
-  }
-  return [{ kind: "tool", toolName: found.shell.name, arguments: args }, { kind: "text", text: "done" }];
+  const subdir = join(scratch.project, "sub");
+  if (CALL === "background") return backgroundScript(found, WORKDIR, subdir);
+  return shellScript(found, { call: CALL, mode: WORKDIR, subdir, variant });
 }
 
 function markers(scratch) {
   const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : null);
   return { project: read(join(scratch.project, MARKER)), sub: read(join(scratch.project, "sub", MARKER)) };
+}
+
+/** When each marker file was last written (ms since the epoch, the hook tee's clock), or null. */
+function markerTimes(scratch) {
+  const time = (path) => (existsSync(path) ? statSync(path).mtimeMs : null);
+  return { project: time(join(scratch.project, MARKER)), sub: time(join(scratch.project, "sub", MARKER)) };
 }
 
 function summarize(scratch, playback) {
@@ -217,6 +250,7 @@ function summarize(scratch, playback) {
     permissionRequests: log.filter((entry) => entry.event === "PermissionRequest").length,
     agentRequests: playback.requests.filter((entry) => describeTools(entry).length > 0).length,
     reasonInRequests: playback.requests.some((entry) => JSON.stringify(entry).includes(`HKN-ASK-${NONCE}`)),
+    toolOutputs: toolOutputs(playback.requests.findLast((entry) => describeTools(entry).length > 0) ?? {}),
   };
 }
 
@@ -227,12 +261,17 @@ async function execSurface(found, variant) {
   const playback = await startModelPlayback("openai-responses", "rewrite", script(found, scratch, variant));
   writeConfig(scratch, playback.baseUrl, "never");
   let result;
+  // Each output chunk with when it arrived, on the hook tee's clock: Codex's
+  // own `exec ... succeeded` and `hook:` lines, placed among the hooks and
+  // the model requests.
+  const chunks = [];
   try {
     result = await runProcess(BIN, ["exec", "-", "--dangerously-bypass-hook-trust", "--skip-git-repo-check", "--color", "never"], {
       cwd: scratch.project,
-      env: { ...environment(scratch, variant), RUST_LOG: "codex_hooks=debug,codex_core::hook_runtime=debug" },
+      env: environment(scratch, variant, scratch.project, { RUST_LOG: "codex_hooks=debug,codex_core::hook_runtime=debug" }),
       input: "Use the shell tool once to write the marker file, then stop.",
       timeoutMs: 180_000,
+      onOutput: (stream, chunk) => chunks.push({ at: Date.now(), stream, chunk }),
     });
   } finally {
     await playback.close();
@@ -243,7 +282,9 @@ async function execSurface(found, variant) {
     playback,
     stdout: result.stdout,
     stderr: result.stderr,
+    chunks,
     summary: {
+      markerWrittenAt: markerTimes(scratch),
       surface: "exec",
       variant,
       approvalPolicy: "never",
@@ -302,7 +343,7 @@ async function tuiSurface(found, variant) {
   const extra = HELP.includes("--no-daemon") ? ["--no-daemon"] : [];
   const args = ["--dangerously-bypass-hook-trust", ...extra];
   const options = { name: "xterm-256color", cols: COLS, rows: ROWS, cwd: scratch.project, env: environment(scratch, variant) };
-  const child = isCmd ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", BIN, ...args], options) : pty.spawn(BIN, args, options);
+  const child = pty.spawn(BIN, args, options);
   const screen = screenReader();
   let raw = "";
   let exited = false;
@@ -407,6 +448,8 @@ function save(label, run) {
   }
   for (const step of run.steps ?? []) writeFileSync(join(dest, `viewport-${step.step}.txt`), step.viewport, "utf8");
   writeFileSync(join(dest, "requests.json"), JSON.stringify(run.playback.requests, null, 2) + "\n");
+  writeFileSync(join(dest, "request-times.json"), JSON.stringify(run.playback.requestTimes) + "\n");
+  if (run.chunks !== undefined) writeFileSync(join(dest, "output-chunks.json"), JSON.stringify(run.chunks, null, 2) + "\n");
   writeFileSync(join(dest, "probe-log.json"), JSON.stringify(probeLog(run.scratch), null, 2) + "\n");
   writeFileSync(join(dest, "summary.json"), JSON.stringify({ codex: VERSION, nonce: NONCE, scratch: run.scratch.root, ...run.summary }, null, 2) + "\n");
   console.log(`[${VERSION} ${label}] ${JSON.stringify(run.summary)}`);
@@ -417,7 +460,7 @@ const found = await discover();
 writeFileSync(join(OUT, "discovery.json"), JSON.stringify(found, null, 2) + "\n");
 console.log(`[${VERSION}] shell tool ${found.shell.name} {${found.commandKey}${found.workdirKey ? `, ${found.workdirKey}` : ""}}`);
 const variants = VARIANTS.length > 0 ? VARIANTS : ["ask", "deny", "none", "native"];
-const suffix = CALL === "shell" ? "" : `-${CALL}`;
+const suffix = `${CALL === "shell" ? "" : `-${CALL}`}${WORKDIR === "sub" ? "" : `-workdir-${WORKDIR}`}`;
 for (const variant of variants) {
   if ((SURFACE === "exec" || SURFACE === "all") && variant !== "native") save(`exec-${variant}${suffix}`, await execSurface(found, variant));
   if (SURFACE === "tui" || SURFACE === "all") save(`tui-${variant}${suffix}`, await tuiSurface(found, variant));

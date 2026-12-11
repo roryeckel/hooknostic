@@ -14,6 +14,7 @@ import {
   preventStop,
   replaceInput,
   replaceOutput,
+  requestApproval,
 } from "@hooknostic/sdk";
 import { describeAdapterContract } from "@hooknostic/testkit";
 
@@ -21,7 +22,16 @@ import { opencodeHarness } from "../harness.js";
 import { opencodeAdapter } from "../index.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
-import { setupOpenCodeV2 } from "./shim.js";
+import { opencodeV2ShimEntrySource } from "./index.js";
+import {
+  APPROVAL_CONFIRM_MS,
+  openCodeV2PluginId,
+  PROMPT_CONTEXT_KEY,
+  promptContextKey,
+  promptContextPlugin,
+  promptMessageKey,
+  setupOpenCodeV2,
+} from "./shim.js";
 import { classifyOpenCodeV2Tool } from "./toolmap.js";
 
 const target = { id: "modern", version: opencodeV2Harness.recommendedRange, delivery: "project" as const, output: "." };
@@ -1278,6 +1288,929 @@ describe("v2 captured boundary", () => {
       expect(classifyOpenCodeV2Tool(tool.id, {})).toEqual({ kind: "other", nativeName: tool.id, input: {} });
     }
   });
+  describe("approval from a tool.before hook (tool.before.requestApproval)", () => {
+    type Callback = (event: Record<string, unknown>) => Promise<void>;
+    // What 2.0.29 and 2.4.6 handed a permission hook for the shim's own request
+    // (fixtures/opencode/2.0/approval, from `drive.mjs approval`).
+    const evaluation = (version: string) =>
+      structuredClone(JSON.parse(readFileSync(fixtures + `approval/evaluate-${version}.json`, "utf8")).event) as Record<
+        string,
+        unknown
+      >;
+    const asking = hook("tool.before", {
+      id: "ask",
+      capabilities: { "tool.before.requestApproval": "required" },
+      run: () => requestApproval("needs review"),
+    });
+    const rewrite = hook("tool.before", {
+      id: "rewrite",
+      capabilities: { "tool.before.input.replace": "required" },
+      run: () => replaceInput({ command: "echo rewritten" }),
+    });
+    // The fields of the captured shell execute.before (tool-before.input.json).
+    const call = () => ({
+      tool: "shell",
+      sessionID: "ses_a",
+      agent: "build",
+      messageID: "msg_a",
+      id: "call_a",
+      input: { command: "echo original" },
+    });
+    // The permission.asked the same drives published for that request.
+    const askedEvent = (version: string) =>
+      structuredClone(JSON.parse(readFileSync(fixtures + `approval/asked-${version}.json`, "utf8")).event) as {
+        type: string;
+        data: Record<string, unknown>;
+      };
+    // A hook that replaces the input with a value the shim cannot write in place.
+    const nullRewrite = hook("tool.before", {
+      id: "null-rewrite",
+      capabilities: { "tool.before.input.replace": "required" },
+      run: () => replaceInput(null),
+    });
+    // The plugin's event subscription: what the mock host publishes reaches it in order.
+    function subscription() {
+      const queue: Record<string, unknown>[] = [];
+      let wake: (() => void) | undefined;
+      return {
+        publish(event: Record<string, unknown>) {
+          queue.push(event);
+          wake?.();
+        },
+        async *subscribe({ signal }: { signal: AbortSignal }) {
+          while (!signal.aborted) {
+            const next = queue.shift();
+            if (next !== undefined) {
+              yield next;
+              continue;
+            }
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+              signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            wake = undefined;
+          }
+        },
+      };
+    }
+    type Assertion = {
+      sessionID: string;
+      action: string;
+      resources: string[];
+      metadata: Record<string, unknown>;
+      source?: { type: string; messageID: string; id: string };
+    };
+    type Host = (
+      callbacks: Record<string, Callback>,
+      publish: (event: Record<string, unknown>) => void,
+    ) => (input: never) => unknown;
+    async function approving(
+      hooks: Parameters<typeof definePlugin>[0]["hooks"],
+      options: { assert?: Host; level?: "approximate" | "unsupported" } = {},
+    ) {
+      const callbacks: Record<string, Callback> = {};
+      const register = (domain: string) => async (name: string, fn: Callback) => {
+        callbacks[`${domain}:${name}`] = fn;
+        return { dispose: async () => {} };
+      };
+      const events = subscription();
+      const cleanup = await setupOpenCodeV2(
+        definePlugin({ name: "approval", hooks }),
+        {
+          capabilities: {
+            "tool.before.observe": "exact",
+            "tool.before.input.replace": "exact",
+            "tool.before.requestApproval": options.level ?? "approximate",
+            "permission.request.observe": "approximate",
+            "permission.request.block": "approximate",
+          },
+        },
+        {
+          location: { directory: "." },
+          session: { hook: register("session") },
+          tool: { hook: register("tool") },
+          permission: {
+            hook: register("permission"),
+            ...(options.assert ? { assert: options.assert(callbacks, events.publish) } : {}),
+          },
+          event: { subscribe: events.subscribe },
+        },
+      );
+      return { callbacks, cleanup, publish: events.publish };
+    }
+    // A host like 2.0.29 and 2.4.6. assert hands the request's evaluation (the
+    // captured one, with this request's metadata, at allow under
+    // allow-everything rules) to the plugin's evaluate hook, and decides on the
+    // last evaluation's final effect: ask makes the request pending, which it
+    // publishes as permission.asked (the captured event, with this request's
+    // metadata) before resolving on the user's Allow once; allow resolves at
+    // once, unasked, as the route probe's allow-rules case did. Options make it
+    // hostile: `prepare` each evaluation, evaluate `twice`, run a later plugin's
+    // `after` callback, `deliver: false` never hands it over, publish the event
+    // `lateMs` after resolving, or `publish` other events besides.
+    function host(
+      version: string,
+      options: {
+        prepare?: (e: Record<string, unknown>, index: number) => Record<string, unknown>;
+        twice?: boolean;
+        after?: (e: Record<string, unknown>) => void;
+        deliver?: boolean;
+        lateMs?: number;
+        publish?: (input: Assertion) => Record<string, unknown>[];
+      } = {},
+    ) {
+      const effects: unknown[] = [];
+      const calls: Assertion[] = [];
+      const assert: Host = (callbacks, publish) => async (input: Assertion) => {
+        calls.push(input);
+        let final: unknown = "allow";
+        for (let index = 0; index < (options.twice ? 2 : 1); index++) {
+          const own = (options.prepare ?? ((e) => e))(
+            {
+              ...evaluation(version),
+              sessionID: input.sessionID,
+              resources: input.resources,
+              metadata: input.metadata,
+              source: input.source,
+              effect: "allow",
+            },
+            index,
+          );
+          if (options.deliver !== false) await callbacks["permission:evaluate"]!(own);
+          options.after?.(own);
+          effects.push(own.effect);
+          final = own.effect;
+        }
+        for (const event of options.publish?.(input) ?? []) publish(event);
+        if (final !== "ask") return;
+        const asked = askedEvent(version);
+        const event = {
+          ...asked,
+          data: {
+            ...asked.data,
+            sessionID: input.sessionID,
+            action: input.action,
+            resources: input.resources,
+            metadata: input.metadata,
+            source: input.source,
+          },
+        };
+        if (options.lateMs === undefined) publish(event);
+        else setTimeout(() => publish(event), options.lateMs);
+      };
+      return { assert, effects, calls };
+    }
+    const quietly = async (body: (reports: () => string[]) => Promise<void>) => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await body(() => spy.mock.calls.map((call) => String(call[0])));
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    // Where nothing confirms the request the shim waits out APPROVAL_CONFIRM_MS:
+    // run on fake timers, and say how the call settled.
+    async function settle(start: () => Promise<void>): Promise<unknown> {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const settled = start().then(
+          () => "released",
+          (error: unknown) => error,
+        );
+        await vi.advanceTimersByTimeAsync(APPROVAL_CONFIRM_MS + 100);
+        return await settled;
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    const blocked = (thrown: unknown) => {
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toBe("approval was requested, but OpenCode did not ask for it: needs review");
+    };
+
+    it("asks under its own action, for the call as rewritten, and runs the call once the host asked", async () => {
+      let inputWhenAsked: unknown;
+      const native = call();
+      const mock = host("2.4.6");
+      const { callbacks, cleanup } = await approving([rewrite, asking], {
+        assert: (cbs, publish) => async (input: Assertion) => {
+          inputWhenAsked = structuredClone(native.input);
+          await mock.assert(cbs, publish)(input as never);
+        },
+      });
+      await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+      await cleanup();
+      expect(mock.calls).toEqual([
+        {
+          sessionID: "ses_a",
+          agent: "build",
+          action: "hooknostic-approval",
+          resources: ["shell"],
+          source: { type: "tool", messageID: "msg_a", id: "call_a" },
+          metadata: { hooknostic: "approval", request: expect.any(String), reason: "needs review" },
+        },
+      ]);
+      expect(mock.effects).toEqual(["ask"]);
+      expect(inputWhenAsked).toEqual({ command: "echo rewritten" });
+    });
+
+    it.each(["2.0.29", "2.4.6"])(
+      "turns its own request's allow into ask on %s, and no other evaluation",
+      async (version) => {
+        const mock = host(version);
+        const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+        await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+        expect(mock.effects).toEqual(["ask"]);
+        // The tool's own evaluation of the same call stays as the rules made it.
+        const tool: Record<string, unknown> = { ...evaluation(version), action: "shell", metadata: undefined };
+        await callbacks["permission:evaluate"]!(tool);
+        expect(tool.effect).toBe("allow");
+        // So does a request this instance is not waiting for (another
+        // instance's, or one already settled).
+        const settled: Record<string, unknown> = {
+          ...evaluation(version),
+          metadata: { hooknostic: "approval", request: mock.calls[0]!.metadata.request },
+        };
+        await callbacks["permission:evaluate"]!(settled);
+        expect(settled.effect).toBe("allow");
+        await cleanup();
+      },
+    );
+
+    it("lets a request the session's rules already ask for through", async () => {
+      const mock = host("2.4.6", { prepare: (e) => ({ ...e, effect: "ask" }) });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+      await cleanup();
+      expect(mock.effects).toEqual(["ask"]);
+    });
+
+    it("runs the call when the host's permission.asked arrives after assert resolved, within the bound", async () => {
+      const mock = host("2.4.6", { lateMs: APPROVAL_CONFIRM_MS / 2 });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      expect(await settle(() => callbacks["tool:execute.before"]!(call()))).toBe("released");
+      await cleanup();
+    });
+
+    it("blocks the call when the host's permission.asked comes only after the bound", async () => {
+      const mock = host("2.4.6", { lateMs: APPROVAL_CONFIRM_MS * 2 });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+    });
+
+    it.each([
+      ["frozen", (e: Record<string, unknown>) => Object.freeze(e)],
+      ["ignoring writes", (e: Record<string, unknown>) => new Proxy(e, { set: () => true })],
+    ] as const)("blocks the call when its evaluation cannot be made to ask (%s)", async (_name, prepare) => {
+      await quietly(async () => {
+        const mock = host("2.4.6", { prepare });
+        const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+        blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+        await cleanup();
+        // assert resolved with the evaluation still at allow: the host would have run it unasked.
+        expect(mock.effects).toEqual(["allow"]);
+      });
+    });
+
+    it("blocks the call when its evaluation never reaches the hook", async () => {
+      const mock = host("2.4.6", { deliver: false });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+      expect(mock.calls).toHaveLength(1);
+    });
+
+    it("blocks the call when a second evaluation of the same request ends at allow", async () => {
+      // The first evaluation is made to ask; the second, which the host decides
+      // on, keeps allow. Any one ask seen on the way is no approval.
+      const mock = host("2.4.6", {
+        twice: true,
+        prepare: (e, index) => (index === 0 ? e : new Proxy(e, { set: () => true })),
+      });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+      expect(mock.effects).toEqual(["ask", "allow"]);
+    });
+
+    it("blocks the call when a later permission hook turns its ask back into allow", async () => {
+      const seen: unknown[] = [];
+      const mock = host("2.4.6", {
+        after: (e) => {
+          seen.push(e.effect);
+          e.effect = "allow";
+        },
+      });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+      // The shim's hook had made it ask; the host decided on allow.
+      expect(seen).toEqual(["ask"]);
+      expect(mock.effects).toEqual(["allow"]);
+    });
+
+    it("is not confirmed by a permission.asked for another session, request or action", async () => {
+      const mock = host("2.4.6", {
+        // The host does not ask (a later hook reverts it), but other asked
+        // events reach the subscription meanwhile.
+        after: (e) => void (e.effect = "allow"),
+        publish: (input) => {
+          const base = askedEvent("2.4.6");
+          const like = (data: Record<string, unknown>) => ({ ...base, data: { ...base.data, ...data } });
+          return [
+            like({ sessionID: "ses_other", action: input.action, metadata: input.metadata }),
+            like({
+              sessionID: input.sessionID,
+              action: input.action,
+              metadata: { ...input.metadata, request: "elsewhere-1" },
+            }),
+            like({ sessionID: input.sessionID, action: "shell", metadata: input.metadata }),
+            like({ sessionID: input.sessionID, action: input.action, metadata: { request: input.metadata.request } }),
+          ];
+        },
+      });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+    });
+
+    describe("beside a second Hooknostic plugin holding the same call", () => {
+      // Two generated plugins in one host. Every evaluation of either's request
+      // reaches both evaluate hooks (the other plugin's first), and every
+      // permission.asked reaches both subscriptions. `refuse` makes the host
+      // not ask for that plugin's request (as a later hook reverting it would),
+      // and publish `replay` instead: what the test hands it.
+      async function pair(options: { refuse?: number; replay?: () => Record<string, unknown>[] } = {}) {
+        const plugins: { callbacks: Record<string, Callback>; publish: (e: Record<string, unknown>) => void }[] = [];
+        const cleanups: (() => Promise<void>)[] = [];
+        const requests: { plugin: number; request: unknown; effects: unknown[]; asked?: Record<string, unknown> }[] =
+          [];
+        const assertFor = (index: number) => async (input: Assertion) => {
+          const own: Record<string, unknown> = {
+            ...evaluation("2.4.6"),
+            sessionID: input.sessionID,
+            resources: input.resources,
+            metadata: input.metadata,
+            source: input.source,
+            effect: "allow",
+          };
+          const effects: unknown[] = [];
+          for (const at of [1 - index, index]) {
+            await plugins[at]!.callbacks["permission:evaluate"]!(own);
+            effects.push(own.effect);
+          }
+          const entry: (typeof requests)[number] = { plugin: index, request: input.metadata.request, effects };
+          requests.push(entry);
+          if (options.refuse === index) {
+            for (const event of options.replay?.() ?? []) for (const plugin of plugins) plugin.publish(event);
+            return;
+          }
+          if (own.effect !== "ask") return;
+          const asked = askedEvent("2.4.6");
+          entry.asked = {
+            ...asked,
+            data: {
+              ...asked.data,
+              sessionID: input.sessionID,
+              action: input.action,
+              resources: input.resources,
+              metadata: input.metadata,
+              source: input.source,
+            },
+          };
+          for (const plugin of plugins) plugin.publish(entry.asked);
+        };
+        for (const index of [0, 1]) {
+          const callbacks: Record<string, Callback> = {};
+          const register = (domain: string) => async (name: string, fn: Callback) => {
+            callbacks[`${domain}:${name}`] = fn;
+            return { dispose: async () => {} };
+          };
+          const events = subscription();
+          plugins.push({ callbacks, publish: events.publish });
+          cleanups.push(
+            await setupOpenCodeV2(
+              definePlugin({ name: `approval-${index}`, hooks: [asking] }),
+              {
+                capabilities: {
+                  "tool.before.observe": "exact",
+                  "tool.before.requestApproval": "approximate",
+                },
+              },
+              {
+                location: { directory: "." },
+                session: { hook: register("session") },
+                tool: { hook: register("tool") },
+                permission: { hook: register("permission"), assert: assertFor(index) as never },
+                event: { subscribe: events.subscribe },
+              },
+            ),
+          );
+        }
+        return { plugins, requests, cleanup: () => Promise.all(cleanups.map((cleanup) => cleanup())) };
+      }
+
+      it("asks once for each plugin, each request made to ask by its own plugin only", async () => {
+        const { plugins, requests, cleanup } = await pair();
+        for (const plugin of plugins)
+          await expect(plugin.callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+        await cleanup();
+        expect(requests.map((r) => r.plugin)).toEqual([0, 1]);
+        expect(requests[0]!.request).not.toBe(requests[1]!.request);
+        // The other plugin's evaluate hook left the request at allow; its own made it ask.
+        for (const request of requests) expect(request.effects).toEqual(["allow", "ask"]);
+      });
+
+      it("is not confirmed by the other plugin's permission.asked for the same call", async () => {
+        // Plugin 1 asks and is confirmed. Then plugin 0's request goes unasked,
+        // while plugin 1's permission.asked for the very same call, session and
+        // action reaches both subscriptions again.
+        let replay: Record<string, unknown>[] = [];
+        const { plugins, requests, cleanup } = await pair({ refuse: 0, replay: () => replay });
+        await expect(plugins[1]!.callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+        replay = [requests[0]!.asked!];
+        blocked(await settle(() => plugins[0]!.callbacks["tool:execute.before"]!(call())));
+        await cleanup();
+      });
+    });
+
+    it("is not confirmed by a permission.asked for another tool call", async () => {
+      // The host does not ask for this call (a later hook reverts it), but in
+      // the same session, with this request's metadata and action, it asks
+      // about another call: another call id, another message, or no call.
+      const mock = host("2.4.6", {
+        after: (e) => void (e.effect = "allow"),
+        publish: (input) => {
+          const base = askedEvent("2.4.6");
+          const like = (source: unknown) => ({
+            ...base,
+            data: { ...base.data, sessionID: input.sessionID, action: input.action, metadata: input.metadata, source },
+          });
+          return [
+            like({ ...input.source, id: "call_other" }),
+            like({ ...input.source, messageID: "msg_other" }),
+            like({ ...input.source, type: "other" }),
+            like(undefined),
+          ];
+        },
+      });
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      blocked(await settle(() => callbacks["tool:execute.before"]!(call())));
+      await cleanup();
+    });
+
+    it("makes only the evaluation of its own call ask", async () => {
+      // With this request pending, the host also evaluates another call under
+      // the same metadata: that one keeps the effect the rules gave it.
+      const mock = host("2.4.6");
+      let other: Record<string, unknown> | undefined;
+      const { callbacks, cleanup } = await approving([asking], {
+        assert: (cbs, publish) => async (input: Assertion) => {
+          other = { ...evaluation("2.4.6"), sessionID: input.sessionID, metadata: input.metadata, effect: "allow" };
+          other.source = { ...input.source, id: "call_other" };
+          await cbs["permission:evaluate"]!(other);
+          await mock.assert(cbs, publish)(input as never);
+        },
+      });
+      await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+      await cleanup();
+      expect(other?.effect).toBe("allow");
+      expect(mock.effects).toEqual(["ask"]);
+    });
+
+    it("blocks without asking when the call carries no message or call id to ask by", async () => {
+      const mock = host("2.4.6");
+      const { callbacks, cleanup } = await approving([asking], { assert: mock.assert });
+      const { messageID: _messageID, ...native } = call();
+      await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+        "approval was requested, but the call carries no id to ask for it by: needs review",
+      );
+      await cleanup();
+      expect(mock.calls).toEqual([]);
+    });
+
+    it("blocks rather than release the original call when its rewrite cannot be applied", async () => {
+      await quietly(async (reports) => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([rewrite, asking], { assert: mock.assert });
+        const native = { ...call(), input: Object.freeze({ command: "echo original" }) };
+        await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+          "approval was requested, but the call's rewritten input could not be applied: needs review",
+        );
+        await cleanup();
+        expect(mock.calls).toEqual([]);
+        expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic internal \[execute\.before\]: /));
+      });
+    });
+
+    // Refused at dispatch (HN401) before the approval, a rewrite the shim
+    // cannot write in place leaves the call as it stands: that is the call the
+    // user is asked about, and the call that runs.
+    it("asks about the call as it stands when its rewrite is refused", async () => {
+      await quietly(async (reports) => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([nullRewrite, asking], { assert: mock.assert });
+        const native = call();
+        await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+        await cleanup();
+        expect(mock.calls).toHaveLength(1);
+        expect(native.input).toEqual({ command: "echo original" });
+        expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic HN401 \[null-rewrite\]: /));
+        expect(reports().filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      });
+    });
+
+    // Reporting never decides the call. With the report of an earlier hook's
+    // refused rewrite throwing, the call is still asked about as it stands,
+    // or blocked when the rewrite accepted after it cannot be written.
+    const throwingSink = async (body: () => Promise<void>) => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {
+        throw new Error("sink refused");
+      });
+      try {
+        await body();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    it("asks about the call as it stands though reporting its refused rewrite throws", async () => {
+      await throwingSink(async () => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([nullRewrite, asking], { assert: mock.assert });
+        const native = call();
+        await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+        await cleanup();
+        expect(mock.calls).toHaveLength(1);
+        expect(native.input).toEqual({ command: "echo original" });
+      });
+    });
+
+    it("blocks without asking a call whose rewrite cannot be written though reporting throws", async () => {
+      await throwingSink(async () => {
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([nullRewrite, rewrite, asking], { assert: mock.assert });
+        const native = { ...call(), input: Object.freeze({ command: "echo original" }) };
+        await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+          "approval was requested, but the call's rewritten input could not be applied: needs review",
+        );
+        await cleanup();
+        expect(mock.calls).toEqual([]);
+      });
+    });
+
+    // Written in place, an array into an object input would leave it "0" keys,
+    // and an object into an array input would keep the array: both are refused
+    // at dispatch (HN401) before the approval, so the call is asked about, and
+    // runs, as it stands, never in another shape.
+    it.each([
+      ["an array replacing an object input", ["echo rewritten"], { command: "echo original" }],
+      ["an object replacing an array input", { command: "echo rewritten" }, ["echo original"]],
+    ] as const)("asks about the call as it stands when its rewrite is %s", async (_name, replacement, input) => {
+      await quietly(async (reports) => {
+        const shaped = hook("tool.before", {
+          id: "shaped-rewrite",
+          capabilities: { "tool.before.input.replace": "required" },
+          run: () => replaceInput(structuredClone(replacement)),
+        });
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([shaped, asking], { assert: mock.assert });
+        const native = { ...call(), input: structuredClone(input) as unknown };
+        await expect(callbacks["tool:execute.before"]!(native)).resolves.toBeUndefined();
+        await cleanup();
+        expect(mock.calls).toHaveLength(1);
+        expect(native.input).toEqual(input);
+        expect(reports()).toContainEqual(expect.stringMatching(/^hooknostic HN401 \[shaped-rewrite\]: /));
+        expect(reports().filter((line) => line.startsWith("hooknostic internal"))).toEqual([]);
+      });
+    });
+
+    // The input decoded fine (the decoder clones it, which a proxy would fail);
+    // once the hooks have run, reading or inspecting it for the rewrite throws.
+    // With an approval due that must block, not fail open into the original call.
+    it.each([
+      // A different object in the slot than the one the callback was handed.
+      ["refuses to have its prototype inspected", false, "the tool input was replaced after the hooks were given it"],
+      ["throws when read again", true, "host refused the input"],
+    ] as const)("blocks without asking when the host's input %s", async (_name, rereadThrows, report) => {
+      await quietly(async (reports) => {
+        let armed = false;
+        const arming = hook("tool.before", {
+          id: "rewrite",
+          capabilities: { "tool.before.input.replace": "required" },
+          run: () => ((armed = true), replaceInput({ command: "echo rewritten" })),
+        });
+        const refuse = (): never => {
+          throw new Error("host refused the input");
+        };
+        const original = { command: "echo original" };
+        const inspected = new Proxy(original, { getPrototypeOf: refuse });
+        const native: Record<string, unknown> = call();
+        Object.defineProperty(native, "input", {
+          enumerable: true,
+          get: () => (!armed ? original : rereadThrows ? refuse() : inspected),
+        });
+        const mock = host("2.4.6");
+        const { callbacks, cleanup } = await approving([arming, asking], { assert: mock.assert });
+        await expect(callbacks["tool:execute.before"]!(native)).rejects.toThrow(
+          "approval was requested, but the call's rewritten input could not be applied: needs review",
+        );
+        await cleanup();
+        expect(mock.calls).toEqual([]);
+        expect(original).toEqual({ command: "echo original" });
+        expect(reports().some((line) => line.startsWith(`hooknostic internal [execute.before]: ${report}`))).toBe(true);
+      });
+    });
+
+    it("rethrows the host's answer as it came, and reports no internal error", async () => {
+      // The rejection 2.0.29 and 2.4.6 raised when the user rejected the request.
+      const declined = Object.assign(new Error(""), { _tag: "Permission.DeclinedError" });
+      await quietly(async (reports) => {
+        const { callbacks, cleanup } = await approving([asking], {
+          assert: () => async () => Promise.reject(declined),
+        });
+        const thrown = await callbacks["tool:execute.before"]!(call()).catch((error: unknown) => error);
+        await cleanup();
+        expect(thrown).toBe(declined);
+        expect(reports()).toEqual([]);
+      });
+    });
+
+    it("blocks the call, and reports it, when the request cannot be built", async () => {
+      await quietly(async (reports) => {
+        const callbacks: Record<string, Callback> = {};
+        const register = (domain: string) => async (name: string, fn: Callback) => {
+          callbacks[`${domain}:${name}`] = fn;
+          return { dispose: async () => {} };
+        };
+        // A host object that answers setup's feature test, then refuses.
+        let reads = 0;
+        const permission = {
+          hook: register("permission"),
+          get assert() {
+            if ((reads += 1) > 1) throw new Error("host refused assert");
+            return async () => {};
+          },
+        };
+        const cleanup = await setupOpenCodeV2(
+          definePlugin({ name: "approval", hooks: [asking] }),
+          { capabilities: { "tool.before.observe": "exact", "tool.before.requestApproval": "approximate" } },
+          {
+            location: { directory: "." },
+            session: { hook: register("session") },
+            tool: { hook: register("tool") },
+            permission,
+            event: { async *subscribe() {} },
+          },
+        );
+        await expect(callbacks["tool:execute.before"]!(call())).rejects.toThrow(
+          "approval was requested, but it could not be asked for: needs review",
+        );
+        await cleanup();
+        expect(reports()).toContainEqual(
+          expect.stringMatching(/^hooknostic internal \[execute\.before\]: .*host refused assert/),
+        );
+      });
+    });
+
+    it("blocks the call rather than run it unapproved on a build without assert", async () => {
+      const { callbacks, cleanup } = await approving([asking]);
+      await expect(callbacks["tool:execute.before"]!(call())).rejects.toThrow(
+        "approval was requested, but this OpenCode build cannot ask for it: needs review",
+      );
+      await cleanup();
+    });
+
+    it("keeps its own request from permission.request hooks", async () => {
+      const denies = vi.fn(() => block("denied by permission hook"));
+      const mock = host("2.4.6");
+      const { callbacks, cleanup } = await approving(
+        [asking, hook("permission.request", { id: "deny", capabilities: { block: "required" }, run: denies })],
+        { assert: mock.assert },
+      );
+      await expect(callbacks["tool:execute.before"]!(call())).resolves.toBeUndefined();
+      await cleanup();
+      expect(mock.effects).toEqual(["ask"]);
+      expect(denies).not.toHaveBeenCalled();
+    });
+
+    it("leaves every evaluation alone on a target without the capability", async () => {
+      const { callbacks, cleanup } = await approving([asking], { assert: host("2.4.6").assert, level: "unsupported" });
+      await cleanup();
+      expect(callbacks["permission:evaluate"]).toBeUndefined();
+    });
+  });
+
+  describe("prompt context as an instruction entry (prompt.before.context.add)", () => {
+    type Callback = (event: Record<string, unknown>) => Promise<void>;
+    // Two prompts' worth of what 2.2.0 and 2.4.6 rendered (drive.mjs
+    // prompt-context): each turn's message id, and the fragments its first
+    // agent request carried; plus the entry event the second prompt raised.
+    type Turn = { messageID: string; firstAgentRequest: { role: string; fragments: string[] }[] };
+    type Concurrent = {
+      timeline: { hook: string; messageID?: string }[];
+      requests: { role: string; fragments: string[] }[][];
+    };
+    const rendered = (version: string) =>
+      JSON.parse(readFileSync(fixtures + `instructions/prompt-context-${version}.json`, "utf8")) as {
+        turns: Turn[];
+        concurrent: Concurrent[];
+      };
+    const updated = (version: string) =>
+      JSON.parse(readFileSync(fixtures + `instructions/updated-${version}.json`, "utf8")).event as {
+        data: { delta: Record<string, string> };
+      };
+    const adding = (text: string) =>
+      hook("prompt.before", {
+        id: `context-${text}`,
+        capabilities: { "prompt.before.context.add": "required" },
+        run: () => addContext(text),
+      });
+    async function prompting(
+      hooks: Parameters<typeof definePlugin>[0]["hooks"],
+      options: {
+        put?: (input: unknown) => unknown;
+        level?: "approximate" | "unsupported";
+        name?: string;
+        targetId?: string;
+      } = {},
+    ) {
+      const callbacks: Record<string, Callback> = {};
+      const register = (domain: string) => async (name: string, fn: Callback) => {
+        callbacks[`${domain}:${name}`] = fn;
+        return { dispose: async () => {} };
+      };
+      const cleanup = await setupOpenCodeV2(
+        definePlugin({ name: options.name ?? "prompt-context", hooks }),
+        {
+          ...(options.targetId === undefined ? {} : { targetId: options.targetId }),
+          capabilities: {
+            "prompt.before.observe": "exact",
+            "prompt.before.context.add": options.level ?? "approximate",
+          },
+        },
+        {
+          location: { directory: "." },
+          session: {
+            hook: register("session"),
+            ...(options.put ? { instructions: { entry: { put: options.put } } } : {}),
+          },
+          tool: { hook: register("tool") },
+          event: { async *subscribe() {} },
+        },
+      );
+      return { callbacks, cleanup };
+    }
+
+    // The key of the plugin these tests set up, for a prompt.
+    const keyFor = (messageID: string, name = "prompt-context", targetId = "opencode") =>
+      promptContextKey(messageID, promptContextPlugin(openCodeV2PluginId(name, targetId)));
+
+    it("writes each prompt's part of the key as the host accepted it", () => {
+      // The captures were made before the key named the plugin, so they hold
+      // `hooknostic-prompt-` and the prompt's part alone; that part is unchanged.
+      const captured = (messageID: string) => `${PROMPT_CONTEXT_KEY}${promptMessageKey(messageID)}`;
+      for (const version of ["2.2.0", "2.4.6"]) {
+        const { turns } = rendered(version);
+        // The second prompt's entry, by the key the host itself reported.
+        expect(Object.keys(updated(version).data.delta)).toContain(`api/${captured(turns[1]!.messageID)}`);
+        // And every turn's context sat under its prompt's key in that turn.
+        for (const turn of turns) {
+          const fragments = turn.firstAgentRequest.flatMap((message) => message.fragments).join("\n");
+          expect(fragments, version).toContain(`key="${captured(turn.messageID)}"`);
+        }
+        // So did the prompts posted while an execution ran, steered and queued.
+        for (const { timeline, requests } of rendered(version).concurrent) {
+          const fragments = requests
+            .flat()
+            .flatMap((message) => message.fragments)
+            .join("\n");
+          const prompts = timeline.filter((row) => row.hook === "prompt");
+          expect(prompts, version).toHaveLength(2);
+          for (const { messageID } of prompts) expect(fragments, version).toContain(`key="${captured(messageID!)}"`);
+        }
+      }
+      // Only what the host's key pattern can carry, one to one.
+      expect(promptMessageKey("msg:odd")).toBeUndefined();
+      expect(promptMessageKey("msg_aB")).not.toBe(promptMessageKey("msg_ab"));
+    });
+
+    it("keys an entry by plugin and prompt, inside the captured grammar for any plugin name", () => {
+      const messageID = rendered("2.4.6").turns[1]!.messageID;
+      const names = ["prompt-context", "Combined Example", "@scope/plugin", "naïve:日本", "a.b", "x".repeat(300)];
+      const keys = names.map((name) => keyFor(messageID, name));
+      for (const key of keys) {
+        expect(key).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
+        // hooknostic-prompt-, 12 hex digits, -, then the prompt's part: no longer for a longer name.
+        expect(key!.length).toBe(PROMPT_CONTEXT_KEY.length + 13 + promptMessageKey(messageID)!.length);
+      }
+      expect(new Set(keys).size).toBe(names.length);
+      // The target is part of the plugin's id, as it is of the id OpenCode loads it by.
+      expect(keyFor(messageID, "same", "opencode")).not.toBe(keyFor(messageID, "same", "opencode-v2"));
+      // A lone surrogate and U+FFFD are one UTF-8 encoding apart, not one id:
+      // the digest is of the id's UTF-16 code units, so they stay distinct.
+      expect(keyFor(messageID, "plugin\uD800")).not.toBe(keyFor(messageID, "plugin�"));
+      // The same plugin, set up again, writes the same key.
+      expect(keyFor(messageID)).toBe(keyFor(messageID));
+      expect(promptContextKey("msg:odd", promptContextPlugin("x"))).toBeUndefined();
+      expect(promptContextKey(messageID, "NOT-HEX")).toBeUndefined();
+    });
+
+    it("names the plugin by the id the generated entry gives OpenCode", () => {
+      const entry = opencodeV2ShimEntrySource({
+        entryImportPath: "./plugin.js",
+        targetId: "opencode",
+        capabilities: {},
+      } as never);
+      expect(entry).toContain('id: "hooknostic." + plugin.name + ".opencode"');
+      expect(openCodeV2PluginId("combined-example", "opencode")).toBe("hooknostic.combined-example.opencode");
+    });
+
+    it("puts the prompt's context before the prompt goes on, joined across hooks", async () => {
+      const order: string[] = [];
+      const put = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push("put");
+      });
+      const { callbacks, cleanup } = await prompting([adding("first"), adding("second")], { put });
+      const messageID = rendered("2.4.6").turns[1]!.messageID;
+      await callbacks["session:prompt"]!({ sessionID: "ses_p", messageID, prompt: "hello", delivery: "steer" });
+      order.push("admitted");
+      await cleanup();
+      expect(put.mock.calls).toEqual([[{ sessionID: "ses_p", key: keyFor(messageID), value: "first\n\nsecond" }]]);
+      expect(order).toEqual(["put", "admitted"]);
+    });
+
+    // A host's entries for one session, as the route capture recorded them: a
+    // put under an existing key supersedes its value, and distinct keys
+    // coexist (.capture/opencode-v2-routes, "ctx.session.instructions").
+    function entries() {
+      const held = new Map<string, string>();
+      const put = vi.fn(async (input: unknown) => {
+        const { key, value } = input as { key: string; value: string };
+        if (!/^[a-z0-9][a-z0-9._-]*$/.test(key)) throw new Error("Expected a string matching the RegExp");
+        held.set(key, value);
+      });
+      return { held, put };
+    }
+
+    it("keeps each of two plugins' context for one prompt, under a key of its own", async () => {
+      const host = entries();
+      const messageID = rendered("2.4.6").turns[1]!.messageID;
+      const prompt = { sessionID: "ses_p", messageID, prompt: "hello", delivery: "steer" };
+      const first = await prompting([adding("from the first plugin")], { put: host.put, name: "first-plugin" });
+      const second = await prompting([adding("from the second plugin")], { put: host.put, name: "second-plugin" });
+      await first.callbacks["session:prompt"]!(prompt);
+      await second.callbacks["session:prompt"]!(prompt);
+      await first.cleanup();
+      await second.cleanup();
+      expect([...host.held.values()].sort()).toEqual(["from the first plugin", "from the second plugin"]);
+    });
+
+    it("writes the same entry again when one plugin is set up again, as on a reload", async () => {
+      const host = entries();
+      const prompt = { sessionID: "ses_p", messageID: "msg_a", prompt: "hello" };
+      for (let setup = 0; setup < 2; setup++) {
+        const { callbacks, cleanup } = await prompting([adding("context")], { put: host.put, name: "reloaded" });
+        await callbacks["session:prompt"]!(prompt);
+        await cleanup();
+      }
+      expect([...host.held.entries()]).toEqual([[keyFor("msg_a", "reloaded"), "context"]]);
+    });
+
+    it("lets the prompt through when the host refuses the entry, and reports it", async () => {
+      const reports = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const put = vi.fn(async () => Promise.reject(new Error("Expected a string matching the RegExp")));
+        const { callbacks, cleanup } = await prompting([adding("ctx")], { put });
+        await expect(
+          callbacks["session:prompt"]!({ sessionID: "ses_p", messageID: "msg_a", prompt: "hello" }),
+        ).resolves.toBeUndefined();
+        await cleanup();
+        expect(put).toHaveBeenCalledOnce();
+        expect(reports.mock.calls.map((call) => String(call[0]))).toContainEqual(
+          expect.stringMatching(/^hooknostic internal \[prompt\]: .*Expected a string matching/),
+        );
+      } finally {
+        reports.mockRestore();
+      }
+    });
+
+    it("puts nothing on a build without entries, and reports nothing", async () => {
+      const reports = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const { callbacks, cleanup } = await prompting([adding("ctx")]);
+        await expect(
+          callbacks["session:prompt"]!({ sessionID: "ses_p", messageID: "msg_a", prompt: "hello" }),
+        ).resolves.toBeUndefined();
+        await cleanup();
+        expect(reports).not.toHaveBeenCalled();
+      } finally {
+        reports.mockRestore();
+      }
+    });
+  });
+
   describe("the stated shell (ADR-0029)", () => {
     // The sentence as 2.0.20 delivered it for each configuration (.capture/shell-dialects).
     const context = (sessionID: string, shell?: string) => ({
@@ -1340,6 +2273,17 @@ describe("v2 captured boundary", () => {
       });
       await cleanup();
       expect(seen).toEqual([undefined, "posix", "cmd", undefined, "posix"]);
+    });
+
+    it("reaches the session's shell calls from the context payload 2.4.6 delivered", async () => {
+      // context-watch-linux-246: the whole callback as a harness-watch run on
+      // 2.4.6 captured it, not a constructed sentence.
+      const captured = JSON.parse(readFileSync(fixtures + "context-watch-linux-246.input.json", "utf8")).event;
+      const { seen, callbacks, call, cleanup } = await listening(["tool.before"]);
+      await callbacks["context"]!(captured);
+      await call(captured.sessionID);
+      await cleanup();
+      expect(seen).toEqual(["posix"]);
     });
 
     it("is replaced by every request, so an unmapped or missing statement leaves no dialect", async () => {

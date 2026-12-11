@@ -76,6 +76,14 @@ export const WRITTEN_FILES = [
   "decline.json",
   "stops.json",
   "reload.json",
+  "prompt-context.json",
+  "approval.json",
+  "routes.json",
+  // drive.mjs's route modes (../opencode-v2-routes): the probe's control file,
+  // and the TUI probe's outcome and transcripts.
+  "route-control.json",
+  "tui.json",
+  "terminal-plain.txt",
   // nested.mjs, notification-drive.mjs, oauth-audit.mjs
   "nested.json",
   "terminal.txt",

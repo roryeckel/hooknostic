@@ -362,4 +362,22 @@ export const OPENCODE_V2_ASSERTIONS = [
       ),
     ],
   },
+  {
+    // From the 2.0.29 approval capture's build (below it the cell is unclaimed,
+    // and the test checks only that): the shim's own request is asked under
+    // allow-everything rules each time; Allow once runs the call, Reject and
+    // Reject with a message do not (the model reads the message), and a deny
+    // rule for the action denies it unasked; four tool.before dispatches.
+    test: "asks the user to approve a call a tool.before hook holds, and runs it only when allowed",
+    asserts: effect("tool.before.requestApproval", "tool.before.observe"),
+  },
+  {
+    // From the 2.2.0 instruction-entry capture's build (below it the cell is
+    // unclaimed, and the test checks only that): the hook's context in the
+    // system message for the session's first prompt, announced just before a
+    // later or steered prompt, every entry in the system message after a
+    // compaction, and a queued prompt's announced a request early.
+    test: "puts each prompt's context where that turn's first request reads it",
+    asserts: effect("prompt.before.context.add", "prompt.before.observe"),
+  },
 ];

@@ -123,12 +123,16 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
       "asking for approval surfaces the harness's native interactive prompt (or stays rejected where explicitly unsupported)",
     covers: ["tool.before.requestApproval"],
     driver: "pty-approval",
+    // OpenCode v2 (2.0.29 and later): the prompt is a pending permission the
+    // serve lane answers through the reply API, as permission-request does
+    // (`drive.mjs approval`, run by opencode-v2-playback.test.ts). v1 has no
+    // such cell.
     // Live-probed on 0.148.0, 0.174.0 and 0.175.0, exec and TUI
     // (.capture/codex-hook-ask): Codex's hook engine rejects permissionDecision
     // "ask" (the hook run fails, no prompt, the call runs), so the cell is
     // unsupported. Its lane is a headless inverted watch over the native `ask`
     // wire under approval_policy "on-request"; a TUI-only change is outside it.
-    driverByHarness: { codex: "loopback" },
+    driverByHarness: { codex: "loopback", opencode: "opencode-serve" },
     inconclusiveByHarness: {
       copilot:
         "the scheduled playback suite has no captured Copilot interactive approval driver; a manual pty probe captured the prompt and the Yes, No and Esc answers",

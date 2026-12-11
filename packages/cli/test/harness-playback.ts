@@ -97,6 +97,11 @@ export type PlaybackScenario = "rewrite" | "block" | "fail" | "continuation";
 export interface ModelPlayback {
   baseUrl: string;
   requests: unknown[];
+  /**
+   * When each entry of `requests` arrived (`Date.now()`, the same index), so a
+   * capture can place model turns among hook events on one clock.
+   */
+  requestTimes: number[];
   errors: string[];
   urls: string[];
   /**
@@ -178,14 +183,19 @@ export function observedEvents(adapter: HarnessAdapter, version?: string): HookE
 }
 
 /**
- * Events whose `context.add` cell resolves at the adapter's referenceVersion.
- * The single source of truth for both the IR declarations and the generated
- * plugin source: `addContext` on an event outside this set is an HN401
- * unsupported-effect error at runtime (fail-open, unasserted), so both views
- * must limit the effect to this set.
+ * Events whose `context.add` cell resolves for the build's target: the
+ * adapter's referenceVersion, or the override's version. The single source of
+ * truth for both the IR declarations and the generated plugin source:
+ * `addContext` on an event outside this set is an HN401 unsupported-effect
+ * error at runtime (fail-open, unasserted), so both views must limit the
+ * effect to this set. It follows the same target as the capabilities the shim
+ * receives, so a cell claimed only above referenceVersion is driven too.
  */
-export function contextAddEvents(adapter: HarnessAdapter): ReadonlySet<HookEventName> {
-  const target = targetFor(adapter, ".");
+export function contextAddEvents(
+  adapter: HarnessAdapter,
+  override: PlaybackTargetOverride = {},
+): ReadonlySet<HookEventName> {
+  const target = targetFor(adapter, ".", override);
   const matrix = adapter.capabilities(target).matrix ?? {};
   return new Set(
     HOOK_EVENT_NAMES.filter((event) => matrix[`${event}.context.add` as keyof typeof matrix] !== undefined),
@@ -477,7 +487,7 @@ export async function buildPlaybackArtifact(
   }
 
   const events = observedEvents(adapter, override.version);
-  const contextAdd = contextAddEvents(adapter);
+  const contextAdd = contextAddEvents(adapter, override);
   const target = targetFor(adapter, artifactDir, override);
   const resolution = adapter.capabilities(target);
   const fields = (
@@ -2217,6 +2227,19 @@ export interface TurnAction {
   reportedInputTokens?: number;
   /** Extra nested `exec_command` arguments beside `cmd`; only for `kind: "code"`. */
   codeArgs?: Record<string, unknown>;
+  /**
+   * The Responses `call_id` of a scripted `function_call` (default
+   * `call_playback`). A drive that makes several calls in one session sets it
+   * so each tool output and hook payload names its own call.
+   */
+  callId?: string;
+  /**
+   * Decide the step from the request it answers, for arguments only the
+   * harness knows: Codex's `write_stdin` takes the `session_id` its
+   * `exec_command` reported, which 0.175.0 draws at random. The returned action
+   * replaces this one for that request.
+   */
+  resolve?: (request: Record<string, unknown>) => TurnAction;
 }
 
 /**
@@ -2369,8 +2392,8 @@ function responsesTurn(
       action.arguments,
     );
     const item = {
-      id: "fc_playback",
-      call_id: "call_playback",
+      id: action.callId === undefined ? "fc_playback" : `fc_${action.callId}`,
+      call_id: action.callId ?? "call_playback",
       type: "function_call",
       name: tool.name,
       ...(tool.namespace !== undefined ? { namespace: tool.namespace } : {}),
@@ -2571,6 +2594,7 @@ export async function startModelPlayback(
       : [{ kind: "text", text: "playback complete" }]);
   const auxiliaryAction: TurnAction = [...turns].reverse().find((action) => action.kind === "text") ?? { kind: "text" };
   const requests: unknown[] = [];
+  const requestTimes: number[] = [];
   const errors: string[] = [];
   const urls: string[] = [];
   let turn = 0;
@@ -2602,6 +2626,7 @@ export async function startModelPlayback(
       const body = Buffer.concat(chunks).toString("utf8");
       const parsed = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>);
       requests.push(parsed);
+      requestTimes.push(Date.now());
       if (request.url?.includes("count_tokens")) {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ input_tokens: 10 }));
@@ -2616,7 +2641,8 @@ export async function startModelPlayback(
         // Past the script's last turn the model keeps completing with text:
         // a harness that re-prompts (stop prevention) or retries gets a
         // defined response, never a 500.
-        const scripted = isAgentTurn ? (turns[Math.min(turn, turns.length) - 1] ?? auxiliaryAction) : auxiliaryAction;
+        const step = isAgentTurn ? (turns[Math.min(turn, turns.length) - 1] ?? auxiliaryAction) : auxiliaryAction;
+        const scripted = step.resolve === undefined ? step : step.resolve(parsed);
         // Discovery is a turn to the harness, not to the script. Keep the
         // named call pending, with a bounded budget even if discovery tools
         // change between requests. Auxiliary requests do not reset the budget.
@@ -2662,6 +2688,7 @@ export async function startModelPlayback(
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     requests,
+    requestTimes,
     errors,
     urls,
     get turnCount() {

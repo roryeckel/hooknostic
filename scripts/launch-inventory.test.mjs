@@ -69,6 +69,9 @@ const ALSO_PINNED = [
   ".capture/claude-hook-surface/permission-context-pty.mjs",
   ".capture/codex-model-request/drive.mjs",
   ".capture/file-tools/drive.mjs",
+  // Its call builders and version read (calls.mjs) are named by
+  // scripts/codex-hook-ask-drive.test.mjs; the sessions start here.
+  ".capture/codex-hook-ask/drive.mjs",
 ];
 
 const NAMED = /["'`]((?:\.capture|scripts)\/[\w./-]+\.(?:mjs|js|ts))["'`]/g;
@@ -210,7 +213,7 @@ const INVENTORY = {
   "packages/cli/test/opencode-v2-playback.test.ts": [
     [/^execFileSync\($/, 1, ARCHIVE],
     ['else execFileSync("tar"', 1, ARCHIVE],
-    [/runProcess\(process\.execPath, \["--experimental-strip-types", (?:V2_DRIVER|driver), /, 22, V2_RUNNER],
+    [/runProcess\(process\.execPath, \["--experimental-strip-types", (?:V2_DRIVER|driver), /, 24, V2_RUNNER],
     [
       /^const result = await runProcess\($/,
       3,
@@ -276,6 +279,31 @@ const INVENTORY = {
   ".capture/codex-model-request/drive.mjs": [
     ["return execFileSync(file, args, { ...options, cwd, env });", 1, "checked: runChecked, after assertLaunch (#352)"],
     ["result = await runProcess(", 1, "checked: after assertLaunch on the case's env and project (#352)"],
+  ],
+  ".capture/codex-hook-ask/calls.mjs": [
+    [
+      'const version = String(exec(bin, ["--version"], options))',
+      1,
+      "checked: probeBinary, after assertScratchInstall, with codexLaunch's env (assertCaseLaunch) and work folder",
+    ],
+    [
+      'const help = String(exec(bin, ["--help"], options));',
+      1,
+      "checked: probeBinary, after assertScratchInstall, with codexLaunch's env (assertCaseLaunch) and work folder",
+    ],
+  ],
+  ".capture/codex-hook-ask/drive.mjs": [
+    [
+      'execFileSync("git", ["init", "-q"]',
+      1,
+      "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project",
+    ],
+    ["runProcess(BIN, [", 2, "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project"],
+    [
+      "const child = pty.spawn(BIN, args, options);",
+      1,
+      "checked: environment(), codexLaunch's assertCaseLaunch, cwd the project",
+    ],
   ],
   ".capture/opencode-disabled-mcp/drive.mjs": [
     [
@@ -365,11 +393,19 @@ const INVENTORY = {
       "checked: the host's own env (the session environment startPty forked it with) and the cwd its caller sent (#362)",
     ],
   ],
+  "scripts/isolated-launch.mjs": [
+    [
+      'exec(node, [resolve(cli), "root", "-g"]',
+      1,
+      "excepted: npmGlobalModules runs `npm root -g` (node and npm-cli.js, no shell) from toolFolder() with " +
+        "toolEnvironment() and the npm prefix names only; it starts no harness",
+    ],
+  ],
   "scripts/pty-host.mjs": [
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",
       1,
-      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348)",
+      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364)",
     ],
   ],
   "scripts/harness-surface.mjs": [
@@ -485,9 +521,9 @@ const INVENTORY = {
   ],
   ".capture/opencode-v2/lifecycle.mjs": [
     [
-      "server = spawn(launch.command, launch.args, {",
+      "server = spawn(serverStart.command, serverStart.args, {",
       1,
-      "checked: launchHarness's command for the file drive.mjs checked, with env and project from drive.mjs's launch",
+      "checked: launchHarness's command for the file drive.mjs checked, with env and project from drive.mjs's launch (and, in the route modes, checkStart before each start)",
     ],
   ],
   ".capture/opencode-v2/nested.mjs": [
