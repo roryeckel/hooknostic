@@ -116,8 +116,19 @@ describe("reading the build's version and help", () => {
         parent: root,
         exec: (...args) => calls.push(args),
         reportLimit: () => undefined,
+        npmRoot: () => join(root, "npm", "node_modules"),
       }),
     ).toThrow(/outside the install prefix/);
+    // The global prefix itself, passed as --prefix: npm root -g names it.
+    expect(() =>
+      probeBinary(global, join(root, "npm"), {
+        env,
+        parent: root,
+        exec: (...args) => calls.push(args),
+        reportLimit: () => undefined,
+        npmRoot: () => join(root, "npm", "node_modules"),
+      }),
+    ).toThrow(/global npm modules folder/);
     expect(calls).toEqual([]);
   });
 
@@ -129,7 +140,13 @@ describe("reading the build's version and help", () => {
       calls.push({ file, args, options });
       return args[0] === "--version" ? "codex-cli 9.9.9\n" : "help text";
     };
-    const read = probeBinary(scratch, prefix, { env, parent: root, exec, reportLimit: () => undefined });
+    const read = probeBinary(scratch, prefix, {
+      env,
+      parent: root,
+      exec,
+      reportLimit: () => undefined,
+      npmRoot: () => join(root, "npm", "node_modules"),
+    });
     expect(read).toMatchObject({ version: "9.9.9", help: "help text" });
     expect(calls.map((call) => call.args)).toEqual([["--version"], ["--help"]]);
     for (const { options } of calls) {

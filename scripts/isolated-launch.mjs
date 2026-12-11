@@ -18,6 +18,7 @@
 // its Codex-specific forms. Plain JavaScript with no side effects, so tests and
 // runners load it without a build step.
 import { Buffer } from "node:buffer";
+import { execFileSync as childExecFileSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -613,14 +614,19 @@ const NATIVE_MAGIC = Object.freeze([
  * to that install and is refused; a launcher script (an npm `.cmd`, `.ps1` or
  * shell shim), which could start any install, is refused for not being native.
  * Where the prefix sits does not matter, so a scratch install under a folder
- * that also holds a launcher passes. A drive that must never run the
- * account's install calls this before it starts `binary` for the first time,
- * `--version` included.
+ * that also holds a launcher passes. Two more conditions, each by canonical
+ * location: `<prefix>/node_modules` must resolve inside the prefix (a junction
+ * or link to another tree is refused), and it must not be, lie inside or
+ * contain `globalModules`, the account's global npm modules folder
+ * ({@link npmGlobalModules}), so the global prefix passed as `--prefix` is
+ * refused. A drive that must never run the account's install calls this
+ * before it starts `binary` for the first time, `--version` included.
  *
  * @param {string} binary
  * @param {string} prefix
+ * @param {string} globalModules
  */
-export function assertScratchInstall(binary, prefix) {
+export function assertScratchInstall(binary, prefix, globalModules) {
   for (const [what, path] of [
     ["binary", binary],
     ["install prefix", prefix],
@@ -628,8 +634,23 @@ export function assertScratchInstall(binary, prefix) {
     if (typeof path !== "string" || !isAbsolute(path)) throw new Error(`the ${what} ${path} is not an absolute path`);
     if (!existsSync(path)) throw new Error(`the ${what} ${path} does not exist`);
   }
+  if (typeof globalModules !== "string" || !isAbsolute(globalModules))
+    throw new Error(`the global modules folder ${globalModules} is not an absolute path (npmGlobalModules)`);
   const modules = join(prefix, "node_modules");
   if (!existsSync(modules)) throw new Error(`${prefix} holds no node_modules: not an npm install --prefix folder`);
+  // The prefix's own node_modules, by where it really is: a junction or link
+  // that leads out of the prefix (into the global tree or any other) is refused.
+  const realModules = canonicalPath(modules);
+  if (!insideCanonical(realModules, prefix)) {
+    throw new Error(
+      `${modules} resolves to ${realModules}, outside the install prefix ${prefix}: not a scratch install`,
+    );
+  }
+  // The account's global modules folder is never a scratch install, wherever
+  // --prefix points (the global prefix itself, or a folder inside that tree).
+  if (atOrInsideCanonical(realModules, globalModules) || atOrInsideCanonical(globalModules, realModules)) {
+    throw new Error(`${modules} is the account's global npm modules folder ${globalModules}, or shares its tree`);
+  }
   const real = canonicalPath(binary);
   if (!insideCanonical(real, modules)) {
     throw new Error(
@@ -649,6 +670,52 @@ export function assertScratchInstall(binary, prefix) {
     (magic) => magic.length <= read && magic.every((byte, index) => head[index] === byte),
   );
   if (!native) throw new Error(`${real} is not a native executable (a launcher script can start any install)`);
+}
+
+/**
+ * The names npm reads to find the account's global prefix: the home folders
+ * (on Windows the default prefix is %APPDATA%\npm, and ~/.npmrc may set
+ * another), and the npm settings that move the prefix or its config files.
+ */
+const NPM_PREFIX_NAMES = Object.freeze([
+  /^HOME$/i,
+  /^USERPROFILE$/i,
+  /^APPDATA$/i,
+  /^LOCALAPPDATA$/i,
+  /^HOMEDRIVE$/i,
+  /^HOMEPATH$/i,
+  /^PREFIX$/i,
+  /^npm_config_(?:prefix|userconfig|globalconfig)$/i,
+]);
+
+/**
+ * The account's global npm modules folder, as `npm root -g` reports it. npm
+ * runs as `node <npm-cli.js> root -g`, the npm bundled beside `node` (no
+ * shell, no `npm.cmd`), from {@link toolFolder}. The environment is
+ * {@link toolEnvironment} plus only {@link NPM_PREFIX_NAMES} from `env`.
+ * This is not the scratch environment: a scratch home would change the answer,
+ * because npm derives the global prefix from the account's home and npmrc.
+ * Nothing is printed. Throws when npm cannot be found or reports no absolute
+ * folder, so a caller refuses rather than proceeds without the check.
+ *
+ * @param {{ env?: Record<string, string | undefined>, node?: string, exec?: typeof import("node:child_process").execFileSync }} [options]
+ * @returns {string}
+ */
+export function npmGlobalModules({ env = process.env, node = process.execPath, exec = childExecFileSync } = {}) {
+  const cli = [
+    join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js"),
+    join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+  ].find((candidate) => existsSync(candidate));
+  if (cli === undefined) throw new Error(`no npm-cli.js beside ${node}: cannot find the global npm modules folder`);
+  const lookup = { ...toolEnvironment(env) };
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && NPM_PREFIX_NAMES.some((pattern) => pattern.test(name))) lookup[name] = value;
+  }
+  const root = String(
+    exec(node, [resolve(cli), "root", "-g"], { cwd: toolFolder(), env: lookup, encoding: "utf8", shell: false }),
+  ).trim();
+  if (!isAbsolute(root)) throw new Error(`npm root -g reported no absolute folder: ${JSON.stringify(root)}`);
+  return root;
 }
 
 /** What a system tool (where, which, reg, taskkill, tar) needs of the environment to find and run programs. */

@@ -11,6 +11,7 @@ import {
   assertScratchInstall,
   caseEnvironment,
   caseLaunch,
+  npmGlobalModules,
   reportProfileLimit,
 } from "../../scripts/isolated-launch.mjs";
 
@@ -39,20 +40,27 @@ export function codexLaunch({ root, home, cwd, extra = {}, env = process.env }) 
 /**
  * The build's version and help text, read only after `bin` is shown to be the
  * native binary of the scratch install `prefix` (assertScratchInstall: its
- * canonical location inside `<prefix>/node_modules`), and with a run folder of
+ * canonical location inside `<prefix>/node_modules`, which is neither a link out of
+ * the prefix nor the account's global modules folder, `npm root -g`), and with a run folder of
  * its own: neither read starts the binary with the caller's environment.
  *
  * @param {string} bin
  * @param {string} prefix the folder the build was installed into with npm install --prefix
  * @param {{ env?: Record<string, string | undefined>, parent?: string, exec?: typeof execFileSync,
- *   reportLimit?: typeof reportProfileLimit }} [options] `reportLimit` prints what the launch cannot redirect.
+ *   reportLimit?: typeof reportProfileLimit, npmRoot?: typeof npmGlobalModules }} [options] `reportLimit` prints what the launch cannot redirect.
  */
 export function probeBinary(
   bin,
   prefix,
-  { env = process.env, parent = tmpdir(), exec = execFileSync, reportLimit = reportProfileLimit } = {},
+  {
+    env = process.env,
+    parent = tmpdir(),
+    exec = execFileSync,
+    reportLimit = reportProfileLimit,
+    npmRoot = npmGlobalModules,
+  } = {},
 ) {
-  assertScratchInstall(bin, prefix);
+  assertScratchInstall(bin, prefix, npmRoot({ env }));
   const root = mkdtempSync(join(parent, "hkn-codex-ask-version-"));
   const home = join(root, "codex-home");
   const cwd = join(root, "work");

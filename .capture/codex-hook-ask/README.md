@@ -86,7 +86,9 @@ folders inside its run folder, `--version` and `--help` included
 prefix>` beside `--bin`. It runs `--bin` only if that is a native executable
 whose canonical location lies inside `<prefix>/node_modules`
 (`assertScratchInstall`), and checks this before the binary first runs, so a
-link or launcher shim to another install is refused. The runs recorded above
+link or launcher shim to another install is refused. So is a prefix whose
+`node_modules` resolves outside it, or that is the account's global modules
+folder (`npm root -g`). The runs recorded above
 predate this: those children
 had the caller's home, with credentials and `CLAUDE*`/`CODEX_*` names removed
 and a scratch `CODEX_HOME`.

@@ -357,6 +357,14 @@ const INVENTORY = {
       "checked: the host's own env (the session environment startPty forked it with) and the cwd its caller sent (#362)",
     ],
   ],
+  "scripts/isolated-launch.mjs": [
+    [
+      'exec(node, [resolve(cli), "root", "-g"]',
+      1,
+      "excepted: npmGlobalModules runs `npm root -g` (node and npm-cli.js, no shell) from toolFolder() with " +
+        "toolEnvironment() and the npm prefix names only; it starts no harness",
+    ],
+  ],
   "scripts/pty-host.mjs": [
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",

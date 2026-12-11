@@ -181,7 +181,11 @@ bytes must also be a native executable's (PE, ELF or Mach-O). A link from the
 prefix into another install resolves outside it and is refused. A launcher
 shim such as an npm `.cmd`, which could start any install, is refused as not
 native. PATH plays no part, so a scratch install beneath a folder that holds
-a launcher passes.
+a launcher passes. `<prefix>/node_modules` must also resolve inside the
+prefix, so a junction to another tree is refused. And it must not be, sit
+inside or contain the account's global modules folder (`npm root -g`, run as
+`node npm-cli.js root -g` with no shell), so the global prefix passed as
+`--prefix` is refused.
 
 ```bash
 node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
