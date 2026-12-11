@@ -5,7 +5,7 @@
 // While a run goes, a file it writes that is a link out of the root, or a hard
 // link to a file outside it, is refused; and a file another puts at the name
 // of one the run created is never overwritten.
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
@@ -175,7 +175,47 @@ async function listProcesses() {
     timeout: 60_000,
     maxBuffer: 64 * 1024 * 1024,
   });
-  const listed = String(stdout)
+  const listed = parseListing(stdout);
+  if (!listed.some(({ pid }) => pid === process.pid)) {
+    throw new Error(
+      `listing the processes failed: this process (${process.pid}) is not among the ${listed.length} listed`,
+    );
+  }
+  return listed;
+}
+
+/**
+ * One process, by pid, listed synchronously (as listProcesses lists each), or
+ * undefined when no process has that pid. Throws when the lookup fails.
+ */
+function identifyProcess(pid) {
+  const result =
+    process.platform === "win32"
+      ? spawnSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}' | ForEach-Object { "$($_.ProcessId)\`t$($_.ParentProcessId)\`t$(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 })\`t$($_.CommandLine)" }`,
+          ],
+          { encoding: "utf8", windowsHide: true, timeout: 60_000 },
+        )
+      : spawnSync("ps", ["-o", "pid=,ppid=,lstart=,args=", "-p", String(Number(pid))], {
+          encoding: "utf8",
+          timeout: 60_000,
+        });
+  if (result.error !== undefined) throw result.error;
+  // ps exits 1 when no process has the pid; PowerShell lists nothing.
+  if (result.status !== 0 && !(process.platform !== "win32" && result.status === 1 && result.stdout.trim() === "")) {
+    throw new Error(`looking up process ${pid} failed (exit ${result.status}): ${String(result.stderr).slice(0, 300)}`);
+  }
+  return parseListing(result.stdout).find((entry) => entry.pid === Number(pid));
+}
+
+/** listProcesses's and identifyProcess's output, parsed. */
+function parseListing(stdout) {
+  return String(stdout)
     .split(/\r?\n/)
     .filter((line) => line.trim() !== "")
     .map((line) => {
@@ -195,12 +235,6 @@ async function listProcesses() {
         command: words.slice(7).join(" "),
       };
     });
-  if (!listed.some(({ pid }) => pid === process.pid)) {
-    throw new Error(
-      `listing the processes failed: this process (${process.pid}) is not among the ${listed.length} listed`,
-    );
-  }
-  return listed;
 }
 
 /** Ends every process whose command line holds `marker`, as a test's own cleanup. */
@@ -245,8 +279,12 @@ function leaker(name, marker, { hang = false } = {}) {
 
 /**
  * Follows a process tree while it runs, by identity: a pid with the start time
- * it was first recorded with. From `root(pid)` on, the drive is taken in once,
- * if it started no later than the spawn. Each listing first drops every member
+ * it was first recorded with. The drive's identity is bound in `root(pid)`,
+ * which runProcess's onSpawn calls as soon as spawn returns, before anything
+ * is awaited, so the child is still running: that pid is looked up then
+ * (`identify`), and taken in only if its parent is this runner. Otherwise
+ * nothing is tracked and nothing is ended, and `rootProblem` says why, so the
+ * case fails: what the drive left is unknown. Each listing first drops every member
  * that is gone or whose pid now names another process (another start time),
  * then adds every process whose parent is a member still running as itself
  * and that started no earlier than that parent. A pid an exited parent left
@@ -255,23 +293,13 @@ function leaker(name, marker, { hang = false } = {}) {
  * `finish()` lists once more and returns that listing; it throws if any
  * listing failed.
  */
-function watchTree(lister) {
+function watchTree(lister, { identify = identifyProcess } = {}) {
   const tree = new Map();
-  let rootPid;
-  let spawnedBy;
-  let rootTaken = false;
+  let rootProblem = "the drive's process was never identified";
   let failure;
   let stopped = false;
   const absorb = (listed) => {
     const now = new Map(listed.map((entry) => [entry.pid, entry]));
-    if (rootPid !== undefined && !rootTaken) {
-      const self = now.get(rootPid);
-      // Up to a second of slack between the two clocks.
-      if (self !== undefined && self.started <= spawnedBy + 1_000) {
-        tree.set(rootPid, self.started);
-        rootTaken = true;
-      }
-    }
     for (const [pid, started] of tree) if (now.get(pid)?.started !== started) tree.delete(pid);
     for (let grew = true; grew;) {
       grew = false;
@@ -296,8 +324,25 @@ function watchTree(lister) {
   })();
   return {
     root(pid) {
-      rootPid = pid;
-      spawnedBy = Date.now();
+      let self;
+      try {
+        self = identify(pid);
+      } catch (error) {
+        rootProblem = `the drive's process ${pid} could not be looked up as it started: ${error?.message ?? error}`;
+        return;
+      }
+      if (self === undefined) {
+        rootProblem = `the drive's process ${pid} was not listed as it started`;
+      } else if (self.ppid !== process.pid) {
+        rootProblem = `the drive's pid ${pid} belongs to a process whose parent is ${self.ppid}, not this runner (${process.pid})`;
+      } else {
+        tree.set(pid, self.started);
+        rootProblem = undefined;
+      }
+    },
+    /** Why the drive's process tree is unknown, or undefined once it was bound. */
+    get rootProblem() {
+      return rootProblem;
     },
     /** Whether `entry` is a process this tree took in (the same pid and start). */
     holds: ({ pid, started }) => tree.get(pid) === started,
@@ -394,6 +439,14 @@ async function runDrive(
   // Another process naming the case is reported (endSurvivors). A listing that
   // fails fails the case.
   const survivors = endSurvivors(tree, await tree.finish(), caseRoot);
+  // A tree never bound tracked nothing and ended nothing: the drive may have
+  // left processes running, so the case fails.
+  if (tree.rootProblem !== undefined)
+    process.stderr.write(`[containment] ${tree.rootProblem}; nothing tracked or ended\n`);
+  expect(
+    tree.rootProblem,
+    "the drive's process tree is unknown, so it may have left processes running",
+  ).toBeUndefined();
   expect(
     survivors.map(({ command }) => command.slice(0, 300)),
     "a process the drive started outlived it",
@@ -445,7 +498,7 @@ describe("the drive's process tree", () => {
       served += 1;
       return listing;
     };
-    const tree = watchTree(lister);
+    const tree = watchTree(lister, { identify: (pid) => (pid === drive.pid ? drive : undefined) });
     tree.root(drive.pid);
     while (served <= listings.length) await tick();
     const listed = await tree.finish();
@@ -460,6 +513,32 @@ describe("the drive's process tree", () => {
     expect(killed, "ended").not.toContain(child.pid);
     expect(killed, "ended").not.toContain(reused.pid);
     expect(reported).toEqual([]);
+  });
+
+  it("takes in no process holding the drive's pid whose parent is not this runner, and ends none", async () => {
+    const base = Date.now();
+    const self = { pid: process.pid, ppid: 1, started: base - 60_000, command: "the test runner" };
+    // The pid spawn returned, held by a process this runner did not start.
+    const imposter = { pid: 900_101, ppid: 4, started: base, command: "an unrelated process" };
+    const child = { pid: 900_102, ppid: 900_101, started: base + 10, command: "the unrelated process's child" };
+    const listing = [self, imposter, child];
+    let served = 0;
+    const lister = async () => {
+      await tick();
+      served += 1;
+      return listing;
+    };
+    const tree = watchTree(lister, { identify: (pid) => (pid === imposter.pid ? imposter : undefined) });
+    tree.root(imposter.pid);
+    while (served <= 2) await tick();
+    const listed = await tree.finish();
+    expect(tree.holds(imposter), "the process holding the pid is in the tree").toBe(false);
+    expect(tree.holds(child), "its child is in the tree").toBe(false);
+    const killed = [];
+    endSurvivors(tree, listed, join(root, "case-synthetic"), { kill: (pid) => killed.push(pid), report: () => {} });
+    expect(killed, "ended").toEqual([]);
+    // Reported, so runDrive fails the case: what the drive left is unknown.
+    expect(tree.rootProblem).toMatch(/whose parent is 4, not this runner/);
   });
 });
 
