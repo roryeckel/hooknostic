@@ -468,9 +468,8 @@ recorded runs shared one scratch `LOCALAPPDATA` and inherited the account's
 Claude Code session's variables are now removed with `deleteClaudeNames`,
 which on Windows also removes a mixed-case spelling such as
 `Claude_Code_Entrypoint`. The probe's `LOCALAPPDATA` and `TERM` now replace
-every inherited spelling of those names. The case rule of
-`withoutCredentials()` is the same one: any spelling on Windows, the exact name
-elsewhere. Earlier, the rule ignored case on every platform. On the Windows
+every inherited spelling of those names. `withoutCredentials()` removes a
+listed credential in any spelling on every platform, as it did before. On the Windows
 host that captured these runs, a child reads a name in any case, so the
 session environment differs only where the host held a second spelling of a
 name.
