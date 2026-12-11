@@ -19,8 +19,10 @@ install, run directly from its `codex.exe`. No model credits were spent.
 
 ```bash
 node --experimental-strip-types .capture/codex-hook-ask/drive.mjs \
-  --bin <path to codex.exe> [--out <dir>] [--surface exec|tui|all] [variant...]
+  --prefix <install prefix> --bin <codex.exe inside it> [--out <dir>] [--surface exec|tui|all] [variant...]
 ```
+
+(`--prefix` from 2026-12-10; the runs below passed `--bin` alone.)
 
 Each run gets a fresh scratch project and a fresh `CODEX_HOME` holding the
 playback provider, a trust entry for the project and `[windows] sandbox =
@@ -75,8 +77,21 @@ wording). The `ask` reason never
 reached the model or either output stream; with `ask` the turn continued
 exactly as with `none`.
 
-The drive's `--call patch` option belongs to `.capture/codex-tool-cwd`; it does
-not change this probe.
+The drive's `--call patch|background` and `--workdir sub|omit|empty` options
+belong to `.capture/codex-tool-cwd`; they do not change this probe.
+
+From 2026-12-10, every child the drive starts gets a home, temp, git and XDG
+folders inside its run folder, `--version` and `--help` included
+(`scripts/isolated-launch.mjs`). The drive now takes `--prefix <install
+prefix>` beside `--bin`. It runs `--bin` only if that is a native executable
+whose canonical location lies inside `<prefix>/node_modules`
+(`assertScratchInstall`), and checks this before the binary first runs, so a
+link or launcher shim to another install is refused. So is a prefix whose
+`node_modules` resolves outside it, or that is the account's global modules
+folder (`npm root -g`). The runs recorded above
+predate this: those children
+had the caller's home, with credentials and `CLAUDE*`/`CODEX_*` names removed
+and a scratch `CODEX_HOME`.
 
 Upstream source agrees at every tag checked (`rust-v0.148.0`, `0.165.0`,
 `0.166.0`, `0.174.0`): `codex-rs/hooks/src/engine/output_parser.rs` maps

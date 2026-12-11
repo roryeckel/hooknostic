@@ -580,3 +580,26 @@ intercepted patch.
     rated field.
 - Either way, PR #336's fixtures stay valid. They pin what Codex sends, and
   the decoder's `session.cwd` does not change.
+
+## Amendment, 2026-12-10: the two 0.175.0 captures
+
+The two captures the exception names were run on codex-cli 0.175.0, Windows,
+over the loopback playback model, and recorded in `.capture/codex-tool-cwd`
+(README section "2026-12-10", `observations.json`). Both agree with the source
+read above:
+
+- **An unmarked call without a `workdir`, and with `workdir: ""`:** stdin's
+  `cwd` on `Bash` PreToolUse and PostToolUse was the project, the selected
+  environment's directory, and the call's marker landed there (live-probe).
+  Neither event carried `tool_target_is_remote` or `review_only`.
+- **A background command's completion through `write_stdin`:** the
+  `exec_command` call (with `workdir` = `sub/`) returned a running session and
+  fired no PostToolUse. One `Bash` PostToolUse came on completion observed by
+  the `write_stdin` poll: after the model sent the poll, and before the model
+  received its "exited" output. It carried the original call's `tool_use_id`
+  and `tool_input`, and `cwd` = `sub/`, where the marker landed (live-probe).
+  No marker field appeared. The timed trace is
+  `.capture/codex-tool-cwd/background-0.175.0.json`.
+
+Nothing above is changed: the field, its name and its rating still land in a
+later change.
