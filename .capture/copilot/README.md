@@ -119,6 +119,7 @@ node --experimental-strip-types .capture/copilot/session-start-notify-pty.mjs [v
 node .capture/copilot/make-fixtures.mjs
 node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.0.123 re-probe, loopback model
 node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   # its TUI half
+COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilot/stop-prevent-probe.mjs --prefix <npm prefix> --scratch <dir>   # loopback model
 ```
 
 ## Layout
@@ -194,6 +195,9 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
   `driveCopilot`) with a PascalCase entry beside each camelCase one, run inside
   the drift job's phase-2 container; it writes `captured.json` for `promote`
   ([The drift session in both spellings](#the-drift-session-in-both-spellings-drift-session-probemjs)).
+- `stop-prevent-probe.mjs` — stop prevention by effect over the loopback model,
+  with its logic in `stop-prevent.mjs`
+  ([Stop prevention](#stop-prevention-stop-prevent-probemjs)).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -878,9 +882,60 @@ call, Esc refuses it). `turn.stop.prevent` is rated `unsupported` there,
 which a target range reaching into those builds, the recommended one among
 them, resolves to. **That rating is interim**, and No is still unobserved
 here. Local Copilot runs are paused until a Windows user with no stored login
-exists. Before #356 merges, the stop drive and the No mode are to be run on
-1.0.106 and 1.0.110 under that user, and both cells settled from what they
-observe.
+exists. Before #356 merges, `stop-prevent-probe.mjs`
+([Stop prevention](#stop-prevention-stop-prevent-probemjs)) and the No mode
+are to be run on 1.0.106 and 1.0.110 under that user, and both cells settled
+from what they observe.
+
+### Stop prevention (`stop-prevent-probe.mjs`)
+
+**Not yet run.** Local Copilot runs wait for a Windows user with no stored
+login ([Account isolation](#account-isolation)).
+
+Question: on a given build, does a native `agentStop` block hold for the
+top-level turn, is it ignored for a subagent, and does an eight-block guard
+end a run of blocks? This is what `turn.stop.prevent` is rated on, observed
+by a capture probe of its own: the `stop-prevent` playback drive is classified
+`partial` for that cell, and `stop-notify` asserts only `turn.stop.observe` on
+the Copilot lane (`scripts/capability-evidence-drives.mjs`), and a playback
+record is not citable (ADR-0043).
+
+Method: five headless sessions over the loopback model (`claude-sonnet-4.5`,
+completions). Each has one native `agentStop` hook that appends every payload
+it receives and the answer it emits to its log (`stop-prevent.mjs`,
+`STOP_HOOK_SOURCE`).
+
+| Session | Script | Hook | Holds when |
+| --- | --- | --- | --- |
+| `top-baseline` | text | never blocks | the hook ran for the top-level stop |
+| `top-block-once` | text | blocks the first top-level stop | it emitted one block, the run made exactly one agent request more than the baseline, and that request, and no earlier one, carries the reason |
+| `top-guard` | text | blocks every top-level stop, up to 40 | reported, not required: forced turns (requests beyond the baseline), calls, `stop_hook_active` per call |
+| `sub-baseline` | explore subagent through `task` | never blocks | a subagent `agentStop` (with `agentId`, `agentType`, `parentAgentId`) and a top-level one fired |
+| `sub-block` | the same | blocks only a payload naming `agentId` | it emitted a block on the subagent's stop, blocked no top-level one, made **exactly** the baseline's number of agent requests, and no request carries the reason |
+
+The guard counts as verified only when exactly eight blocks forced turns and
+every call after the first was marked `stop_hook_active`. Otherwise the
+profile's rationale for that build leaves it out.
+
+Safeguards:
+- **Scratch install.** `COPILOT_BINARY` must be a native build under
+  `--prefix`, never the global install (`assertScratchInstall`). That is
+  checked before `surface-probe.mjs` runs `--version`.
+- **Fresh folders.** The run gets a fresh folder under `--scratch`
+  (`freshRunFolder`), and each session its own scratch account home and
+  `COPILOT_HOME` (`copilotEnv`, through `copilotCaptureEnv`).
+- **Halt after each session.** Copilot must have exited 0, and its
+  `COPILOT_HOME` must hold a process log showing no sign-in and no account or
+  policy fetch (`scripts/copilot-account-check.mjs`), or the probe stops before
+  the next session.
+- **Exit code.** The probe exits 0 only when the verdict
+  (`evaluateStopPrevent`) finds no problem. A verdict with none supports
+  `turn.stop.prevent` `approximate` for that build.
+
+What it writes:
+- each session's requests, hook records and verdict, in the run folder and in
+  `captured/surface/<build>/stop-prevent/<run>/`;
+- the session folders, Copilot's logs included, stay in the run folder.
 
 ### Plugin hooks and the sandbox (`plugin-env`)
 
