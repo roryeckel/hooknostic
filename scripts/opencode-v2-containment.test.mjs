@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setImmediate } from "node:timers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -150,9 +151,10 @@ function callerAtCreation(name) {
 }
 
 /**
- * Every process on the machine: its pid, its parent's pid, when it started (a
- * number, to tell a process from a later one given the same pid) and its
- * command line. Throws when the listing fails or lists nothing.
+ * Every process on the machine: its pid, its parent's pid, when it started (in
+ * milliseconds since the epoch, to tell a process from a later one given the
+ * same pid) and its command line. Throws when the listing fails or lists
+ * nothing.
  */
 async function listProcesses() {
   const [command, args] =
@@ -179,7 +181,10 @@ async function listProcesses() {
     .map((line) => {
       if (process.platform === "win32") {
         const [pid, ppid, started, ...command] = line.split("\t");
-        return { pid: Number(pid), ppid: Number(ppid), started: Number(started), command: command.join("\t") };
+        // A FILETIME (100 ns since 1601), exact as a BigInt, in milliseconds since 1970.
+        const time =
+          /^\d+$/.test(started) && started !== "0" ? Number(BigInt(started) / 10_000n) - 11_644_473_600_000 : 0;
+        return { pid: Number(pid), ppid: Number(ppid), started: time, command: command.join("\t") };
       }
       // pid, ppid, then lstart's five words, then the arguments.
       const words = line.trim().split(/\s+/);
@@ -239,24 +244,35 @@ function leaker(name, marker, { hang = false } = {}) {
 }
 
 /**
- * Follows a process tree while it runs: from `root(pid)` on, each listing
- * adds every process whose parent is already in the tree and that started no
- * earlier than that parent (so a pid reused by an unrelated process is not
- * taken in). A child whose parent has already exited is still found, if a
- * listing saw it while the parent lived, so a descendant is found whatever
- * its command line says. `finish()` lists once more and returns that
- * listing; it throws if any listing failed.
+ * Follows a process tree while it runs, by identity: a pid with the start time
+ * it was first recorded with. From `root(pid)` on, the drive is taken in once,
+ * if it started no later than the spawn. Each listing first drops every member
+ * that is gone or whose pid now names another process (another start time),
+ * then adds every process whose parent is a member still running as itself
+ * and that started no earlier than that parent. A pid an exited parent left
+ * and an unrelated process reused admits nothing. A descendant is found
+ * whatever its command line says, if a listing saw it while its parent lived.
+ * `finish()` lists once more and returns that listing; it throws if any
+ * listing failed.
  */
 function watchTree(lister) {
   const tree = new Map();
   let rootPid;
+  let spawnedBy;
+  let rootTaken = false;
   let failure;
   let stopped = false;
   const absorb = (listed) => {
-    if (rootPid !== undefined && !tree.has(rootPid)) {
-      const self = listed.find(({ pid }) => pid === rootPid);
-      if (self !== undefined) tree.set(rootPid, self.started);
+    const now = new Map(listed.map((entry) => [entry.pid, entry]));
+    if (rootPid !== undefined && !rootTaken) {
+      const self = now.get(rootPid);
+      // Up to a second of slack between the two clocks.
+      if (self !== undefined && self.started <= spawnedBy + 1_000) {
+        tree.set(rootPid, self.started);
+        rootTaken = true;
+      }
     }
+    for (const [pid, started] of tree) if (now.get(pid)?.started !== started) tree.delete(pid);
     for (let grew = true; grew;) {
       grew = false;
       for (const { pid, ppid, started } of listed) {
@@ -281,6 +297,7 @@ function watchTree(lister) {
   return {
     root(pid) {
       rootPid = pid;
+      spawnedBy = Date.now();
     },
     /** Whether `entry` is a process this tree took in (the same pid and start). */
     holds: ({ pid, started }) => tree.get(pid) === started,
@@ -301,6 +318,37 @@ function watchTree(lister) {
       );
     },
   };
+}
+
+/**
+ * What the drive left running, from the last listing. Each process in its
+ * tree (the same pid and start time) is ended through `kill` and returned, so
+ * the case fails. A process outside the tree whose command line names the case
+ * is only reported: a command line is no identity, so nothing is ended on it.
+ */
+function endSurvivors(
+  tree,
+  listed,
+  caseRoot,
+  { kill = (pid) => process.kill(pid), report = (line) => process.stderr.write(`${line}\n`) } = {},
+) {
+  const fold = (text) => (process.platform === "win32" ? text.toLowerCase() : text);
+  const survivors = listed.filter((entry) => entry.pid !== process.pid && tree.holds(entry));
+  for (const { pid } of survivors) {
+    try {
+      kill(pid);
+    } catch {
+      // Already gone.
+    }
+  }
+  for (const entry of listed) {
+    if (entry.pid !== process.pid && !tree.holds(entry) && fold(entry.command).includes(fold(caseRoot))) {
+      report(
+        `[containment] a process outside the drive's tree names the case; not ended: ${entry.pid} ${entry.command.slice(0, 300)}`,
+      );
+    }
+  }
+  return survivors;
 }
 
 /** Runs the v2 drive in `caseRoot` against the stand-in. */
@@ -341,21 +389,11 @@ async function runDrive(
     failed = { error };
   }
   // Nothing the drive started may outlive it, whether it exited or timed out:
-  // each process in its tree (whatever its command line says), and each whose
-  // command line names the case, still running now is ended here, so it never
-  // outlives the case, and fails the case. A listing that fails fails the case.
-  const listed = await tree.finish();
-  const fold = (text) => (process.platform === "win32" ? text.toLowerCase() : text);
-  const survivors = listed.filter(
-    (entry) => entry.pid !== process.pid && (tree.holds(entry) || fold(entry.command).includes(fold(caseRoot))),
-  );
-  for (const { pid } of survivors) {
-    try {
-      process.kill(pid);
-    } catch {
-      // Already gone.
-    }
-  }
+  // each process in its tree (whatever its command line says) still running
+  // now is ended here, so it never outlives the case, and fails the case.
+  // Another process naming the case is reported (endSurvivors). A listing that
+  // fails fails the case.
+  const survivors = endSurvivors(tree, await tree.finish(), caseRoot);
   expect(
     survivors.map(({ command }) => command.slice(0, 300)),
     "a process the drive started outlived it",
@@ -382,6 +420,48 @@ function environmentWrites(source) {
   }
   return found;
 }
+
+// watchTree against a made-up listing: no process starts, and nothing is ended.
+describe("the drive's process tree", () => {
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("takes in no child of a process that reused an exited parent's pid, and ends neither", async () => {
+    const base = Date.now() - 60_000;
+    const self = { pid: process.pid, ppid: 1, started: base - 60_000, command: "the test runner" };
+    const drive = { pid: 900_001, ppid: process.pid, started: base, command: "node drive.mjs" };
+    const parent = { pid: 900_002, ppid: 900_001, started: base + 10, command: "node parent.js" };
+    // The parent has exited; an unrelated process now has its pid, and a child.
+    const reused = { pid: 900_002, ppid: 4, started: base + 5_000, command: "an unrelated process" };
+    const child = { pid: 900_003, ppid: 900_002, started: base + 5_010, command: "the unrelated process's child" };
+    const listings = [
+      [self, drive, parent],
+      [self, drive],
+      [self, drive, reused, child],
+    ];
+    let served = 0;
+    const lister = async () => {
+      await tick();
+      const listing = listings[Math.min(served, listings.length - 1)];
+      served += 1;
+      return listing;
+    };
+    const tree = watchTree(lister);
+    tree.root(drive.pid);
+    while (served <= listings.length) await tick();
+    const listed = await tree.finish();
+    expect(tree.holds(child), "the reused pid's child is in the tree").toBe(false);
+    expect(tree.holds(reused), "the process that reused the pid is in the tree").toBe(false);
+    const killed = [];
+    const reported = [];
+    endSurvivors(tree, listed, join(root, "case-synthetic"), {
+      kill: (pid) => killed.push(pid),
+      report: (line) => reported.push(line),
+    });
+    expect(killed, "ended").not.toContain(child.pid);
+    expect(killed, "ended").not.toContain(reused.pid);
+    expect(reported).toEqual([]);
+  });
+});
 
 describe("OpenCode v2's drive and its case root", () => {
   // The positive control for every "OpenCode was started" check below: from a
