@@ -4,21 +4,14 @@
 // the Codex account-skills control runs under a disposable profile, or not at
 // all where Codex would read the real one.
 import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
+
+import { profileReadLimit } from "./isolated-launch.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "hooknostic-capture-isolation-"));
@@ -289,19 +282,20 @@ describe("the Codex account-skills control", () => {
     });
   }
 
-  it.runIf(process.platform === "win32")("refuses to run on Windows, where Codex reads the real profile", () => {
-    const result = run(join(root, "win-scratch"));
-    expect(result.status, result.stderr).toBe(3);
-    expect(result.stderr).toMatch(/refuses to run on Windows/);
-    expect(existsSync(record), "a stand-in Codex was started").toBe(false);
-  });
-
-  it.skipIf(process.platform === "win32")(
-    "starts every Codex under a disposable profile inside its scratch folder",
-    () => {
-      const scratch = join(root, "posix-scratch");
-      const result = run(scratch);
-      expect(result.status, result.stderr).toBe(0);
+  // Warn and run (docs/testing.md, "Before you run a lane"): on Windows, where
+  // Codex reads the profile's .agents\skills whatever HOME says, the probe
+  // says so in a limit: line when that folder exists, and runs, as whichever
+  // account runs it.
+  it("starts every Codex under a disposable profile inside its scratch folder, on every platform", () => {
+    const scratch = join(root, "probe-scratch");
+    const result = run(scratch);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr + result.stdout).not.toMatch(/refuses to run/);
+    // The limit this account has, if any, as the probe would report it.
+    if (profileReadLimit("codex", scratch) !== undefined) {
+      expect(result.stdout).toMatch(/\[launch\] limit: on Windows Codex reads /);
+    }
+    {
       const starts = readFileSync(record, "utf8")
         .split("\n")
         .filter(Boolean)
@@ -313,7 +307,6 @@ describe("the Codex account-skills control", () => {
         }
         expect(Object.keys(env).filter((name) => name.startsWith("XDG_"))).toEqual([]);
       }
-    },
-    300_000,
-  );
+    }
+  }, 300_000);
 });

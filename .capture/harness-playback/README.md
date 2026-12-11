@@ -545,12 +545,15 @@ home. The runs in the table above were on Windows, and they read the real
 account's profile. The "Account home" column started Codex with this shell's
 own `HOME` and `USERPROFILE`, and every variant inherited the account's
 `APPDATA`, `LOCALAPPDATA` and any XDG directory. The two skills counted were
-the account's own. The probe now refuses to run on Windows, because Codex
-finds `~/.agents/skills` through the operating system's profile folder there,
-whatever `HOME` says. So a run there would read the real profile, and
-measuring that needs a separate, disposable operating system account, such as
-the one Windows CI's lane wrapper creates (`scripts/without-network.ps1`).
-Elsewhere, each case runs under a disposable profile in its own folder:
+the account's own. On Windows, Codex finds `~/.agents/skills` through the
+operating system's profile folder, whatever `HOME` says, so a run there also
+reads the real profile's skills. The probe warns and runs, as the lanes do
+(`docs/testing.md`, "Before you run a lane"): before each Codex starts it
+prints a `[launch] limit:` line naming that folder when it exists, and runs as
+whichever account runs it. A count measured without the real profile needs a
+separate, disposable operating system account, such as the one Windows CI's
+lane wrapper creates (`scripts/without-network.ps1`). On every platform, each
+case runs under a disposable profile in its own folder:
 scratch `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `CODEX_HOME`, and
 no inherited XDG directory. The probe checks all of these before Codex
 starts. The account's skills are two synthetic ones planted in that profile.

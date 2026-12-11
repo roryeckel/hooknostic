@@ -15,12 +15,14 @@
 // account's skills are synthetic ones planted in the disposable profile's
 // ~/.agents/skills. The account's own home is never read or written.
 //
-// Refused on Windows. There Codex finds ~/.agents/skills through the operating
-// system's profile folder, whatever HOME and USERPROFILE say
-// (.capture/harness-playback/README.md, "Account home"). So a run there would
-// read the real account's profile. Measuring that needs a separate operating
-// system account, such as the one Windows CI's lane wrapper creates
-// (scripts/without-network.ps1). This runner does not create one.
+// Warned, not refused, on Windows (docs/testing.md, "Before you run a lane").
+// There Codex finds ~/.agents/skills through the operating system's profile
+// folder, whatever HOME and USERPROFILE say (.capture/harness-playback/README.md,
+// "Account home"), so a run also reads that account's own skills. Before each
+// Codex starts, the runner prints a "[launch] limit:" line naming that folder
+// when it exists (reportProfileLimit, scripts/isolated-launch.mjs), and runs.
+// Measuring without it needs a separate operating system account, such as the
+// one Windows CI's lane wrapper creates (scripts/without-network.ps1).
 //
 // Part one: the planted account skills, with and without the rules the lane
 // writes into CODEX_HOME/config.toml (writeCodexAccountSkillRules), plus 100
@@ -36,14 +38,7 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-if (process.platform === "win32") {
-  console.error(
-    "codex-account-skills.mjs refuses to run on Windows: Codex reads ~/.agents/skills from the operating system's " +
-      "profile folder there, whatever HOME says, so the run would read this account's own profile. It needs a " +
-      "separate, disposable operating system account (.capture/harness-playback/README.md, \"Account home\").",
-  );
-  process.exit(3);
-}
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const {
@@ -116,6 +111,8 @@ async function drive(name, { prepare = () => {}, check = () => "" } = {}) {
   try {
     // Checked again as it starts: every home and state location in the case.
     assertScratchEnv(env, caseRoot, { required: ["CODEX_HOME", "APPDATA", "LOCALAPPDATA"] });
+    // What this launch cannot redirect, said in the run's own output.
+    reportProfileLimit("codex", project);
     const result = await runProcess(
       binary,
       [
