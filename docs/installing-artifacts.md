@@ -61,9 +61,13 @@ different: `plugin@marketplace` **copies** the package into
 `$COPILOT_HOME/installed-plugins/<marketplace>/<plugin>/`, so a rebuilt package
 reaches Copilot only after `copilot plugin update`. No route runs a dependency
 install; bundle a package's Node dependencies. A plugin's
-`com.github.copilot/hooks/hooks.json` runs even in `-p` sessions. Its MCP servers
-get `PLUGIN_ROOT` and `PLUGIN_DATA` in their environment; its hooks get
-`PLUGIN_ROOT` only.
+`com.github.copilot/hooks/hooks.json` runs even in `-p` sessions, and from
+1.0.119 also in a folder you have not trusted (captured on 1.0.123). Its MCP
+servers get `PLUGIN_ROOT` and `PLUGIN_DATA` in their environment; its hooks get
+`PLUGIN_ROOT`, and from 1.0.123 (not probed earlier) `COPILOT_PLUGIN_DATA`, but
+no `PLUGIN_DATA`. With Copilot's sandbox on (`--sandbox`), a plugin hook may
+write its data directory, the project and the temp directory, not its own
+plugin root; the generated dispatcher writes nothing.
 
 Project delivery writes `.github/hooks/hooknostic.json`, copies selected skills
 to `.agents/skills/`, and declares MCP servers in the root `.mcp.json`. Copilot
@@ -87,6 +91,16 @@ yourself are kept; `sync` removes only the ones it added (ADR-0033). Two harness
 - **Trust the folder.** Run with `--trust-folder` (for one prompt session) or
   set `COPILOT_ALLOW_ALL=true`; without trust the generated hooks are skipped
   silently. Restart the CLI after `hooknostic sync` — hook files load at startup.
+  Trust gates repository hooks only: a package loaded as a plugin runs its
+  hooks in an untrusted folder too (captured on 1.0.123).
+- **Check enterprise policy.** An enterprise's managed settings can refuse
+  project customizations outright, whatever the folder's trust:
+  `strictPluginOnlyCustomization` blocks standalone repository (and user)
+  hooks, skills, custom agents and MCP servers, all or the categories it names,
+  and `allowManagedHooksOnly` blocks repository hooks and the hooks of plugins
+  the user enabled. Under either, use package delivery through a plugin the
+  policy allows. This is from GitHub's documentation (the hooks reference and
+  the 2026-11-16 changelog) and was not probed; it needs managed settings.
 
 Claude Code hooks do not run under Copilot. Copilot also reads
 `.claude/settings.json` hooks, and Hooknostic's Claude entries cannot run there.
@@ -672,8 +686,9 @@ dependency-free by design, has to be on disk before a session starts, fails
 *silently* when it is missing, and committing is the only arrangement where the
 thing you reviewed is the thing that runs — which matters for files that execute
 on every session event and can block a shell command. This repository practises
-it too: `examples/rewrite-shell` and `examples/agent-plugin` commit their output
-and CI rebuilds both and fails on any diff.
+it too: `examples/rewrite-shell` and `examples/agent-plugin` commit their build
+output, `examples/local-project` commits what `hooknostic sync` writes into a
+project, and CI rebuilds all three and fails on any diff.
 
 Two things to set up alongside it:
 

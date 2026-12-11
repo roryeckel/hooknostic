@@ -1,12 +1,21 @@
-import { type ChildProcessWithoutNullStreams, spawn, type SpawnOptions } from "node:child_process";
-import { mkdirSync, realpathSync } from "node:fs";
+import { type ChildProcessWithoutNullStreams, execSync, spawn, type SpawnOptions, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, normalize, resolve } from "node:path";
+import { tmpdir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
@@ -23,11 +32,11 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { withoutNames } from "../../../scripts/environment-names.mjs";
+import { deleteNames, withoutNames } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
-import { npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
+import { CREDENTIALS, npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { accountProfile, profileReadLimit as sharedProfileReadLimit } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
@@ -730,6 +739,777 @@ export function spawnIntact(
   return spawn(parsed.command, parsed.args, parsed.options) as ChildProcessWithoutNullStreams;
 }
 
+/**
+ * Inherited names a harness-setting rule below matches but a drive needs: the
+ * suite's own variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, the
+ * HKN_OPENCODE_BINARY runner selector, ...), passed on deliberately, and the
+ * shell Claude Code needs on Windows, which is the host's configuration, not a
+ * setting of the run. Never a credential: INHERITED_CREDENTIALS applies after
+ * this, with no exception.
+ */
+const KEPT_INHERITED: readonly (string | RegExp)[] = [/^(?:HOOKNOSTIC|HKN)_/, "CLAUDE_CODE_GIT_BASH_PATH"];
+
+/**
+ * Inherited variables that configure a harness a drive starts, or that a hook
+ * or tool process below it would inherit: each can run a command, redirect the
+ * model or its endpoint, or carry a credential. Names are compared ignoring
+ * case on every platform (EVERY_SPELLING): on Windows a child reads an
+ * inherited `Copilot_Model` as COPILOT_MODEL, beside the drive's own, and
+ * leaves the harness to pick one; on POSIX another spelling is another
+ * variable, which no harness needs, and a strip that behaves the same on every
+ * platform removes more, never less. The names are from each harness's own build (`copilot help
+ * environment` on 1.0.123; the strings of Claude Code 2.1.337, Codex 0.169.0
+ * and OpenCode 2.4.5; Pi's package source), and every drive sets what it needs
+ * after this strip.
+ */
+/**
+ * Every strip in this module matches names ignoring case, whatever the
+ * platform (scripts/environment-names.mjs, caseInsensitive): the Windows rule,
+ * where a child reads every spelling as one name, applied everywhere.
+ */
+const EVERY_SPELLING = { caseInsensitive: true } as const;
+
+const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
+  // Copilot CLI: the BYOK provider and model (COPILOT_MODEL wins over a drive's
+  // COPILOT_PROVIDER_MODEL_ID), COPILOT_PROVIDER_API_KEY_COMMAND (run per
+  // request), COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_HEADERS and
+  // COPILOT_GITHUB_TOKEN.
+  /^COPILOT_/,
+  // Claude Code: ANTHROPIC_MODEL and the ANTHROPIC_DEFAULT_*_MODEL set, the
+  // *_BASE_URL endpoints, ANTHROPIC_CUSTOM_HEADERS.
+  /^ANTHROPIC_/,
+  // Claude Code: CLAUDE_CODE_SHELL_PREFIX (wraps every shell command),
+  // CLAUDE_ENV_FILE (sourced before each), CLAUDE_CODE_SHELL,
+  // CLAUDE_CODE_PLUGIN_DIRS, CLAUDE_CODE_SUBAGENT_MODEL,
+  // CLAUDE_CODE_API_BASE_URL, CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY, and an
+  // enclosing session's CLAUDECODE and CLAUDE_CODE_* markers.
+  /^CLAUDE/,
+  // Codex, OpenCode and Pi: OPENAI_BASE_URL and OPENAI_CUSTOM_HEADERS.
+  /^OPENAI_/,
+  // OpenCode: OPENCODE_CONFIG, OPENCODE_CONFIG_CONTENT (providers, MCP
+  // commands, plugins), OPENCODE_CONFIG_DIR, OPENCODE_MODELS_URL, and a host
+  // session's OPENCODE / OPENCODE_PID linkage.
+  /^OPENCODE(?:_|$)/,
+  // An OpenChamber agent host's own settings (OPENCHAMBER_RUNTIME, _HOST,
+  // _PORT, _CHATS_DIR, _INJECTED_ENV, its tool token), which an OpenCode run
+  // under it inherits.
+  /^OPENCHAMBER_/,
+  // Pi: PI_PROVIDER, PI_MODEL, PI_CODING_AGENT_DIR (settings, models.json,
+  // extensions).
+  /^PI_/,
+  // Codex: where it keeps its state databases, ahead of CODEX_HOME when no
+  // config setting names one (sqlite_home, codex-rs/config/src/config_toml.rs,
+  // rust-v0.148.0 and rust-v0.175.0). An inherited one is the account's.
+  /^CODEX_SQLITE_HOME$/,
+];
+
+/**
+ * Any credential, for any harness or the processes it starts: CODEX_API_KEY,
+ * GH_TOKEN and GITHUB_TOKEN (Copilot, Codex and OpenCode read both), AWS_*
+ * keys, GEMINI_API_KEY, GOOGLE_APPLICATION_CREDENTIALS, and the drift
+ * workflow's disposable proxy credential (docs/harness-watch.md), which the
+ * Codex llm drive restores for its own provider
+ * (scripts/drive-capture-session.mjs). No kept prefix exempts one: an
+ * inherited HKN_PRIVATE_TOKEN or HOOKNOSTIC_API_KEY goes too.
+ */
+const INHERITED_CREDENTIALS: readonly RegExp[] = [
+  /API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ACCESS_KEY/,
+  /^HARNESS_LLM_PROXY_KEY$/,
+];
+
+/**
+ * The inherited environment every harness process a drive or capture probe
+ * starts begins from: `base` (default this process's) without any
+ * INHERITED_HARNESS_SETTINGS name but those KEPT_INHERITED keeps, and then
+ * without any INHERITED_CREDENTIALS name at all, each in every spelling on
+ * every platform (EVERY_SPELLING; `caseInsensitive: false` gives exact names
+ * on POSIX only, since Windows always matches in any case). A developer's own
+ * harness configuration -- a model, a provider, a key command, a token -- must
+ * never run or override anything in a loopback session; the drive then sets
+ * the harness's own variables. The name predates the wider strip.
+ */
+export function withoutCredentials(
+  base: NodeJS.ProcessEnv = process.env,
+  {
+    platform = process.platform,
+    caseInsensitive = EVERY_SPELLING.caseInsensitive,
+  }: {
+    platform?: NodeJS.Platform;
+    /** Every spelling of each name on every platform (the default), or false for exact names on POSIX only. */
+    caseInsensitive?: boolean;
+  } = {},
+): NodeJS.ProcessEnv {
+  const settings = withoutNames(base, INHERITED_HARNESS_SETTINGS, {
+    except: KEPT_INHERITED,
+    platform,
+    caseInsensitive,
+  });
+  // Credentials last, with no exception, so a kept prefix never shelters one.
+  return withoutNames(settings, INHERITED_CREDENTIALS, { platform, caseInsensitive }) as NodeJS.ProcessEnv;
+}
+
+/**
+ * `base` with `own` set over it: every spelling of an `own` name is removed
+ * first, on every platform (deleteNames with EVERY_SPELLING), so an inherited
+ * `LocalAppData` or `Home` cannot stand beside the drive's value: on Windows
+ * the child would pick one, and on POSIX the twin would carry the account's
+ * path into the child. A setting whose value is
+ * `null` or `undefined` unsets the name: every spelling goes and nothing is
+ * set, as a capture case that runs without a variable needs.
+ */
+export type OwnSettings = Record<string, string | null | undefined>;
+export function withOwnSettings(base: NodeJS.ProcessEnv, ...own: OwnSettings[]): NodeJS.ProcessEnv {
+  const settings: OwnSettings = Object.assign({}, ...own);
+  const env = deleteNames({ ...base }, Object.keys(settings), EVERY_SPELLING) as NodeJS.ProcessEnv;
+  for (const [name, value] of Object.entries(settings)) if (typeof value === "string") env[name] = value;
+  return env;
+}
+
+/**
+ * A lane's `git init` in `project`, which must lie inside `scratch`, under a
+ * helper's checked environment: no inherited Git, Node or proxy setting, and
+ * Git's global and XDG configuration in scratch.
+ */
+export function initScratchRepository(project: string, scratch: string): void {
+  assertScratchFolder(project, scratch);
+  execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch }), stdio: "ignore" });
+}
+
+/**
+ * A scratch account home for a harness process: HOME and USERPROFILE (and on
+ * Windows HOMEDRIVE and HOMEPATH) name `home`, created if missing. A local
+ * run otherwise hands a harness, and every process it starts, the developer's
+ * own home, where each harness keeps user skills, instructions, settings and
+ * data. Windows CI's lane wrapper gives the whole lane a scratch profile
+ * (scripts/without-network.ps1) and a Linux runner's home starts empty, so
+ * this makes a local run match them. It does not move a home a harness
+ * resolves through the operating system rather than the environment: Codex on
+ * Windows finds the profile directory itself, so its drives also name a
+ * CODEX_HOME and disable the profile's skills (writeCodexAccountSkillRules;
+ * .capture/harness-playback/README.md, "Account home").
+ */
+export function scratchHomeEnv(home: string, { create = true }: { create?: boolean } = {}): NodeJS.ProcessEnv {
+  if (create) mkdirSync(home, { recursive: true });
+  const drive = /^[A-Za-z]:/.exec(home)?.[0];
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    ...(process.platform === "win32" && drive !== undefined ? { HOMEDRIVE: drive, HOMEPATH: home.slice(2) } : {}),
+  };
+}
+
+/**
+ * Copilot's Windows application-data directories, under a scratch account home
+ * `home`: 1.0.123 writes its search-index runtime and experiment cache under
+ * %LOCALAPPDATA%\copilot whatever COPILOT_HOME says (.capture/copilot/README.md,
+ * "Shared caches"). APPDATA moves with it, as Windows CI's lane wrapper moves
+ * both (scripts/without-network.ps1), so no per-user directory of the account
+ * reaches the drive. Elsewhere the scratch home already holds its caches.
+ */
+export function copilotCacheEnv(home: string, { create = true }: { create?: boolean } = {}): NodeJS.ProcessEnv {
+  if (process.platform !== "win32") return {};
+  const localAppData = join(home, "AppData", "Local");
+  const appData = join(home, "AppData", "Roaming");
+  if (create) {
+    mkdirSync(localAppData, { recursive: true });
+    mkdirSync(appData, { recursive: true });
+  }
+  return { LOCALAPPDATA: localAppData, APPDATA: appData };
+}
+
+/**
+ * Creates the folders a checked environment names (HOME, the application
+ * data folders, COPILOT_HOME, CODEX_HOME): only after assertScratchEnv has
+ * placed each inside the run's scratch folder, so nothing is ever created
+ * through a link that leads out of it.
+ */
+function createCheckedLocations(env: NodeJS.ProcessEnv, names: readonly string[]): void {
+  for (const name of names) {
+    const value = checkedEnvValue(env, name);
+    if (value !== undefined) mkdirSync(value, { recursive: true });
+  }
+}
+
+/**
+ * The value `env` gives `name`, in whichever spelling it holds it: on Windows a
+ * caller's setting may spell a name in any case (withOwnSettings).
+ */
+export function checkedEnvValue(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== "win32") return env[name];
+  const upper = name.toUpperCase();
+  return Object.entries(env).find(([key, value]) => key.toUpperCase() === upper && value !== undefined)?.[1];
+}
+
+/**
+ * The variables a caller named on purpose, read from this process's
+ * environment: the provider credentials and settings a capture that drives a
+ * real provider passes on (a probe's `--pass NAME`). Nothing else the shell
+ * holds reaches the harness. A name that is not set is an error, not an empty
+ * setting, so a run never silently goes without the credential it named.
+ */
+export function passedSettings(
+  names: readonly string[],
+  from: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const passed: Record<string, string> = {};
+  for (const name of names) {
+    const value = from[name];
+    if (value === undefined) throw new Error(`${name} was named to pass to the harness, but it is not set`);
+    passed[name] = value;
+  }
+  return passed;
+}
+
+/**
+ * The environment of every Copilot process this repository starts: the
+ * playback lane's, the drift driver's and every capture probe's. `base` (the
+ * stripped inheritance by default; the drift driver passes its
+ * driveEnvironment()) loses any inherited XDG_* directory, which would name
+ * the account's; then come a scratch account home `accountHome` with
+ * Copilot's Windows application data in it (copilotCacheEnv), the drive's own
+ * COPILOT_HOME `home`, the variables `pass` names (passedSettings), and the
+ * caller's `extra`. Every name set here replaces each inherited spelling of it
+ * (withOwnSettings), and `null` in `extra` unsets one.
+ */
+/**
+ * What a Copilot child, and every helper a Copilot run starts (Git included),
+ * inherits nothing of, in every spelling a Windows child reads:
+ * - the whole GIT_* family, which can name another repository, config or
+ *   hooks (GIT_DIR, GIT_CONFIG_GLOBAL, GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH);
+ * - the whole NODE_* family, which can preload code (NODE_OPTIONS), trust
+ *   other certificates or resolve other modules;
+ * - proxy variables, lowercase and uppercase on every platform;
+ * - cloud credential selectors and locators, which pick an account's
+ *   credentials without being credentials themselves;
+ * - GitHub host and gh configuration (GH_*), and the Azure OpenAI and GitHub
+ *   endpoint settings a provider reads.
+ * The test process keeps all of them: this applies only to the environment
+ * built for the harness child and its helpers.
+ */
+const HARNESS_CHILD_REMOVED: readonly (string | RegExp)[] = [
+  /^GIT_/,
+  /^NODE_/,
+  ...["http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy"].flatMap((name) => [name, name.toUpperCase()]),
+  "AWS_PROFILE",
+  "AWS_DEFAULT_PROFILE",
+  "AWS_CONFIG_FILE",
+  "AWS_SHARED_CREDENTIALS_FILE",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  /^AWS_CONTAINER_/,
+  /^AWS_EC2_METADATA_/,
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "CLOUDSDK_CONFIG",
+  "GOOGLE_CLOUD_PROJECT",
+  "AZURE_CONFIG_DIR",
+  /^AZURE_OPENAI_/,
+  /^GH_/,
+  "GITHUB_SERVER_URL",
+  "GITHUB_API_URL",
+];
+
+/**
+ * The settings every Copilot child, and its helpers, get in place of what
+ * HARNESS_CHILD_REMOVED takes away, under the scratch account home
+ * `accountHome`:
+ * - Git reads no system configuration (GIT_CONFIG_NOSYSTEM) and a global one
+ *   of its own (GIT_CONFIG_GLOBAL);
+ * - the XDG base directories are the account home's own, so Git's
+ *   $XDG_CONFIG_HOME/git/config and git/ignore, and anything else that
+ *   follows XDG, are scratch ones;
+ * - NODE_V8_COVERAGE is held empty. Node's spawn copies this process's value
+ *   into a child whose environment lacks that exact key
+ *   (packages/core/src/mcp-launcher.ts), and an empty one turns coverage off.
+ */
+function harnessChildSettings(accountHome: string): Record<string, string> {
+  return {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(accountHome, ".gitconfig"),
+    XDG_CONFIG_HOME: join(accountHome, ".config"),
+    XDG_DATA_HOME: join(accountHome, ".local", "share"),
+    XDG_CACHE_HOME: join(accountHome, ".cache"),
+    XDG_STATE_HOME: join(accountHome, ".local", "state"),
+    NODE_V8_COVERAGE: "",
+  };
+}
+
+export function copilotAccountEnv(options: {
+  /** The run's scratch folder, or folders: every home and state location must lie in one (assertScratchEnv). */
+  scratch: string | readonly string[];
+  home: string;
+  accountHome: string;
+  base?: NodeJS.ProcessEnv;
+  pass?: readonly string[];
+  extra?: OwnSettings;
+  /** Whose rules the name matching follows (this process's by default); paths are checked as this host's. */
+  platform?: NodeJS.Platform;
+}): NodeJS.ProcessEnv {
+  const platform = options.platform ?? process.platform;
+  const env = withOwnSettings(
+    // No inherited account location: XDG_*, and a CODEX_HOME, CLAUDE_CONFIG_DIR
+    // or the like another harness's run left set. Every family this strips
+    // (Git, Node, proxies, cloud selectors, XDG and account locations, and the
+    // credentials of the default base) goes in every spelling on every
+    // platform (EVERY_SPELLING).
+    // Then #368's credential filter (scripts/isolated-launch.mjs, CREDENTIALS:
+    // npm_config__auth and every other credential shape), on whichever base,
+    // the default or a caller's, before the names a caller passes are set back.
+    withoutNames(
+      options.base ?? withoutCredentials(process.env, { platform }),
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED, ...CREDENTIALS],
+      { platform, ...EVERY_SPELLING },
+    ) as NodeJS.ProcessEnv,
+    scratchHomeEnv(options.accountHome, { create: false }),
+    copilotCacheEnv(options.accountHome, { create: false }),
+    harnessChildSettings(options.accountHome),
+    { COPILOT_HOME: options.home },
+    passedSettings(options.pass ?? []),
+    options.extra ?? {},
+  );
+  // Checked before anything is created (assertScratchEnv).
+  assertScratchEnv(env, options.scratch, { required: ["COPILOT_HOME"] });
+  createCheckedLocations(env, [
+    "HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "COPILOT_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+  ]);
+  // An empty global Git configuration of the run's own.
+  const gitConfig = env["GIT_CONFIG_GLOBAL"];
+  if (gitConfig !== undefined && !existsSync(gitConfig)) writeScratchFile(gitConfig, "", options.scratch);
+  return env;
+}
+
+/**
+ * The environment of a helper process a run starts beside its harness: Git
+ * setup, a `--version` probe, a package lookup, a loopback server. It is
+ * checked as a harness's is (assertScratchEnv). It is the stripped inheritance
+ * without HARNESS_CHILD_REMOVED, under a scratch account home `home` (by
+ * default `.hooknostic-helper-home` in the first scratch folder) with the
+ * Windows application data, XDG base directories, Git's global configuration
+ * and an empty NODE_V8_COVERAGE all in it. Nothing is created. A helper needs
+ * none of these folders to exist, and Git reads a missing global
+ * configuration as empty. So a helper run inside a project before its first
+ * commit adds nothing to the project.
+ */
+export function helperProcessEnv(options: {
+  scratch: string | readonly string[];
+  home?: string;
+  base?: NodeJS.ProcessEnv;
+  extra?: OwnSettings;
+}): NodeJS.ProcessEnv {
+  const first = typeof options.scratch === "string" ? options.scratch : options.scratch[0]!;
+  const home = options.home ?? join(first, ".hooknostic-helper-home");
+  const env = withOwnSettings(
+    withoutNames(
+      options.base ?? withoutCredentials(),
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED],
+      EVERY_SPELLING,
+    ) as NodeJS.ProcessEnv,
+    scratchHomeEnv(home, { create: false }),
+    copilotCacheEnv(home, { create: false }),
+    harnessChildSettings(home),
+    options.extra ?? {},
+  );
+  assertScratchEnv(env, options.scratch);
+  return env;
+}
+
+/**
+ * The home variables each harness reads, which helperProcessEnv strips (the
+ * XDG base directories it sets in its scratch home are OpenCode's homes).
+ */
+const HARNESS_HOMES: Record<string, readonly string[]> = {
+  codex: ["CODEX_HOME"],
+  copilot: ["COPILOT_HOME"],
+  claude: ["CLAUDE_CONFIG_DIR"],
+  pi: ["PI_CODING_AGENT_DIR"],
+  opencode: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"],
+};
+
+/**
+ * The environment of a probe that starts `harness` itself, such as its
+ * `--version` or doctor's detect(): a helper's checked environment
+ * (helperProcessEnv), plus a scratch folder of its own for each home variable
+ * that harness reads, in place of the one the helper environment strips. Without
+ * one the probe would run the harness against its default home, the account's.
+ * Each is checked with the rest, then created. `harness` is an adapter id;
+ * `opencode-v1` and `opencode-v2` are OpenCode's.
+ */
+export function harnessProbeEnv(
+  harness: string,
+  options: { scratch: string | readonly string[]; extra?: OwnSettings },
+): NodeJS.ProcessEnv {
+  const first = typeof options.scratch === "string" ? options.scratch : options.scratch[0]!;
+  const homes = HARNESS_HOMES[harness.startsWith("opencode") ? "opencode" : harness] ?? [];
+  const own = Object.fromEntries(
+    homes
+      .filter((name) => !name.startsWith("XDG_"))
+      .map((name) => [name, join(first, ".hooknostic-helper-home", `${harness}-${name.toLowerCase()}`)]),
+  );
+  const env = helperProcessEnv({ scratch: options.scratch, extra: { ...own, ...options.extra } });
+  // Checked by helperProcessEnv before anything here is created.
+  createCheckedLocations(env, homes);
+  return env;
+}
+
+/**
+ * Where a harness keeps an account's settings, sessions, caches and state.
+ * Each that an environment sets, in any spelling a child on `platform` reads,
+ * must lie inside the run's scratch folder (assertScratchEnv).
+ */
+const ACCOUNT_LOCATIONS = [
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
+  "XDG_RUNTIME_DIR",
+  "COPILOT_HOME",
+  "CODEX_HOME",
+  "CODEX_SQLITE_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "PI_CODING_AGENT_DIR",
+  "GIT_CONFIG_GLOBAL",
+] as const;
+
+/**
+ * Where `path` is on disk: the nearest folder of it that exists, canonical
+ * (realpathSync.native: links and junctions followed, Windows 8.3 short names
+ * expanded, the disk's own case), and the rest of it as written. Throws for a
+ * path with a `..` component, and for one whose nearest existing entry is a
+ * link that leads nowhere, since creating through it could land anywhere.
+ */
+export function canonicalLocation(path: string): string {
+  if (path.split(/[\\/]/).includes("..")) throw new Error(`${path} climbs with ..`);
+  let existing = resolve(path);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      lstatSync(existing);
+      break;
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) break;
+      rest.unshift(basename(existing));
+      existing = parent;
+    }
+  }
+  let real: string;
+  try {
+    real = realpathSync.native(existing);
+  } catch (error) {
+    throw new Error(`${existing} cannot be resolved on disk: ${String(error)}`, { cause: error });
+  }
+  return rest.length === 0 ? real : join(real, ...rest);
+}
+
+/**
+ * Throws unless `path`, a file about to be written, may be written inside
+ * `root` (or one of the folders it lists), compared on disk
+ * (canonicalLocation). Its folder must lie inside the root. An existing file
+ * must be a plain file with one link: not a symbolic link, a junction or another
+ * reparse point (whose real location is not where it stands), and not a hard
+ * link, since writing through any of them could change a file outside the
+ * root. Its real location must lie inside the root as well. Every file a
+ * drive writes is checked so before the write (writeScratchFile).
+ */
+export function assertScratchFile(
+  path: string,
+  root: string | readonly string[],
+  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+): void {
+  const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
+  const roots = (typeof root === "string" ? [root] : root).map((folder) => fold(canonicalLocation(folder)));
+  const within = (location: string) =>
+    roots.some((folder) => location === folder || location.startsWith(folder.endsWith(sep) ? folder : folder + sep));
+  const refuse = (why: string) => {
+    throw new Error(
+      `Refusing to write ${path}: ${why}. A drive writes only plain files inside ${[root].flat().join(", ")}.`,
+    );
+  };
+  const standing = join(canonicalLocation(dirname(path)), basename(path));
+  if (!within(fold(standing))) refuse("it lies outside the scratch folder");
+  let stat: ReturnType<typeof lstatSync> | undefined;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (stat === undefined) return;
+  if (stat.isSymbolicLink()) refuse("it is a symbolic link or junction");
+  if (!stat.isFile()) refuse("it is not a plain file");
+  if (stat.nlink > 1) refuse(`it is a hard link (${stat.nlink} names for one file)`);
+  const real = realpathSync.native(path);
+  if (fold(real) !== fold(standing)) refuse(`it is a reparse point whose real location is ${real}`);
+  if (!within(fold(real))) refuse(`its real location ${real} lies outside the scratch folder`);
+}
+
+/** writeFileSync, after assertScratchFile has checked `path` against `root`. */
+export function writeScratchFile(path: string, data: string, root: string | readonly string[]): void {
+  assertScratchFile(path, root);
+  writeFileSync(path, data);
+}
+
+/**
+ * Throws unless `folder`, a child process's working folder, is given and lies
+ * inside `scratch` (or one of the folders it lists), where both are on disk
+ * (canonicalLocation). A child given none would run in this process's own
+ * folder, the checkout for a runner started from it.
+ */
+export function assertScratchFolder(
+  folder: string | undefined,
+  scratch: string | readonly string[],
+  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
+): void {
+  if (typeof folder !== "string" || folder === "") {
+    throw new Error("Refusing to start a child process with no working folder: every child gets a scratch one.");
+  }
+  const fold = (path: string) => (platform === "win32" ? path.toLowerCase() : path);
+  let location: string;
+  try {
+    location = fold(canonicalLocation(folder));
+  } catch (error) {
+    throw new Error(`Refusing to start a child process in working folder ${folder}: ${String(error)}`, {
+      cause: error,
+    });
+  }
+  const roots = (typeof scratch === "string" ? [scratch] : scratch).map((root) => fold(canonicalLocation(root)));
+  if (!roots.some((root) => location === root || location.startsWith(root.endsWith(sep) ? root : root + sep))) {
+    throw new Error(
+      `Refusing to start a child process in working folder ${folder}, outside its scratch folder ${[scratch].flat().join(", ")}.`,
+    );
+  }
+}
+
+/**
+ * Throws unless every home and state location `env` gives a harness lies
+ * inside `scratch` (or one of the folders it lists): each ACCOUNT_LOCATIONS
+ * name it sets, in every spelling a child reads, and on Windows HOMEDRIVE plus
+ * HOMEPATH. Both sides are compared where they are on disk (canonicalLocation),
+ * so a link inside the scratch folder that leads out of it does not pass, while
+ * the folder named through a link or by its 8.3 short name does; on Windows the
+ * comparison ignores case. A location with a `..` component is refused. HOME
+ * and USERPROFILE, on Windows APPDATA and LOCALAPPDATA, and `required` must be
+ * set, since an unset one falls back to the account's. Every builder of a
+ * harness environment calls this before it creates a folder, and every runner
+ * before it starts a harness, `--version` included.
+ */
+export function assertScratchEnv(
+  env: NodeJS.ProcessEnv,
+  scratch: string | readonly string[],
+  { required = [], platform = process.platform }: { required?: readonly string[]; platform?: NodeJS.Platform } = {},
+): void {
+  const folded = platform === "win32";
+  const same = (left: string, right: string) => (folded ? left.toUpperCase() === right.toUpperCase() : left === right);
+  const values = (name: string) =>
+    Object.entries(env).filter(([key, value]) => same(key, name) && value !== undefined) as [string, string][];
+  const fold = (path: string) => (folded ? path.toLowerCase() : path);
+  const roots = (typeof scratch === "string" ? [scratch] : scratch).map((root) => fold(canonicalLocation(root)));
+  const inside = (path: string) => {
+    let location: string;
+    try {
+      location = fold(canonicalLocation(path));
+    } catch {
+      return false;
+    }
+    return roots.some((root) => location === root || location.startsWith(root.endsWith(sep) ? root : root + sep));
+  };
+  const problems: string[] = [];
+  const mustBeSet = ["HOME", "USERPROFILE", ...(folded ? ["APPDATA", "LOCALAPPDATA"] : []), ...required];
+  for (const name of mustBeSet) if (values(name).length === 0) problems.push(`${name} is not set`);
+  for (const name of ACCOUNT_LOCATIONS) {
+    for (const [key, value] of values(name)) if (!inside(value)) problems.push(`${key}=${value}`);
+  }
+  if (folded) {
+    const drive = values("HOMEDRIVE")[0]?.[1];
+    const path = values("HOMEPATH")[0]?.[1];
+    if ((drive === undefined) !== (path === undefined) || (drive !== undefined && !inside(drive + path)))
+      problems.push(`HOMEDRIVE+HOMEPATH=${drive ?? ""}${path ?? ""}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `Refusing to start a harness outside its scratch folder ${[scratch].flat().join(", ")}: ${problems.join(", ")}. ` +
+        "A harness never runs against the account's own home or state.",
+    );
+  }
+}
+
+/**
+ * How Codex walks a user or repository skill root: discover_skills
+ * (codex-rs/ext/skills/src/loader/discovery.rs) passes MAX_SCAN_DEPTH (6),
+ * MAX_SKILLS_DIRS_PER_ROOT (2,000) and MAX_SKILLS_ENTRIES_PER_ROOT (20,000) to
+ * the file system's walk: walk_via_directory_reads in
+ * codex-rs/file-system/src/lib.rs at rust-v0.148.0, and the same algorithm as
+ * sync_walk in codex-rs/exec-server/src/local_file_system.rs at rust-v0.175.0.
+ */
+const CODEX_SKILL_WALK = { maxDepth: 6, maxDirectories: 2_000, maxEntries: 20_000 } as const;
+
+/** Rust's order for the names in a directory: by their UTF-8 bytes. */
+const byUtf8 = (left: string, right: string) => Buffer.compare(Buffer.from(left), Buffer.from(right));
+
+/**
+ * The SKILL.md documents Codex lists under a user or repository skill root, as
+ * canonical paths, found by Codex's own walk (CODEX_SKILL_WALK). It is
+ * breadth-first, each directory's entries in name order. A directory is
+ * queued, and only then marked visited by its canonical path, while its
+ * parent is shallower than the depth limit, so directories down to depth six
+ * are read. The shallowest path to a linked directory is the one that reads
+ * it, and one reached too deep to queue is not marked. Directory links,
+ * junctions included, are followed; file links are left out; hidden
+ * directories are listed but not read. Past a cap Codex stops listing, and so
+ * does this; its 4 MiB response cap is not modelled. A missing root holds
+ * none. Any other error is thrown, where Codex records it and goes on: a drive
+ * that disables the account's skills must not run on a partial list.
+ */
+export function codexSkillDocuments(root: string): string[] {
+  try {
+    statSync(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`Cannot read the Codex skill root ${root}: ${String(error)}`, { cause: error });
+  }
+  const documents = new Set<string>();
+  try {
+    const visited = new Set([realpathSync.native(root)]);
+    const queue: [directory: string, depth: number][] = [[root, 0]];
+    let directories = 1;
+    let entries = 0;
+    walk: for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      const [directory, depth] = next;
+      for (const name of readdirSync(directory).sort(byUtf8)) {
+        if (entries === CODEX_SKILL_WALK.maxEntries) break walk;
+        entries += 1;
+        const path = join(directory, name);
+        const link = lstatSync(path).isSymbolicLink();
+        const stats = statSync(path);
+        if (link && !stats.isDirectory()) continue;
+        if (stats.isFile()) {
+          if (name === "SKILL.md") documents.add(realpathSync.native(path));
+          continue;
+        }
+        if (!stats.isDirectory() || depth >= CODEX_SKILL_WALK.maxDepth || name.startsWith(".")) continue;
+        const identity = realpathSync.native(path);
+        if (visited.has(identity)) continue;
+        visited.add(identity);
+        if (directories < CODEX_SKILL_WALK.maxDirectories) {
+          directories += 1;
+          queue.push([path, depth + 1]);
+        }
+      }
+    }
+  } catch (error) {
+    throw new Error(`Cannot list the Codex skills under ${root}: ${String(error)}`, { cause: error });
+  }
+  return [...documents].sort();
+}
+
+/**
+ * The repository skill roots Codex lists for a session in `cwd`: .agents/skills
+ * in every directory from the project root down to `cwd`
+ * (repo_agents_skill_roots and dirs_between_project_root_and_cwd,
+ * codex-rs/ext/skills/src/host_roots.rs, rust-v0.148.0 and rust-v0.175.0), and
+ * each one's .codex/skills, a project config layer's skills.
+ */
+function codexProjectSkillRoots(projectDir: string, cwd: string): string[] {
+  const below = relative(projectDir, cwd);
+  // Outside the project only when the first component is "..": a directory
+  // named "..fixtures" is inside it.
+  const outside = below.split(/[\\/]/)[0] === ".." || isAbsolute(below);
+  const steps = below === "" || outside ? [] : below.split(/[\\/]/);
+  const directories = [projectDir, ...steps.map((_, index) => join(projectDir, ...steps.slice(0, index + 1)))];
+  if (steps.length === 0 && below !== "") directories.push(cwd);
+  return directories.flatMap((directory) => [
+    join(directory, ".agents", "skills"),
+    join(directory, ".codex", "skills"),
+  ]);
+}
+
+const ACCOUNT_SKILL_RULES_BEGIN = "# >>> hooknostic: the account's own skills, disabled for this drive";
+const ACCOUNT_SKILL_RULES_END = "# <<< hooknostic: the account's own skills";
+
+/**
+ * Keeps the account's own skills out of a Codex drive on Windows: writes a
+ * `[[skills.config]]` rule disabling each SKILL.md Codex would list under the
+ * profile's ~/.agents/skills into the drive's CODEX_HOME/config.toml, replacing
+ * any it wrote there before, and returns their paths. Codex lists that root
+ * from dirs::home_dir() (codex-rs/ext/skills/src/host_roots.rs,
+ * rust-v0.148.0), which on Windows asks the operating system for the profile
+ * folder, so neither a scratch home nor CODEX_HOME moves it. The rules live in
+ * the config, not on the command line, which a .cmd launcher caps. Codex
+ * matches a rule to a skill's canonical path, so an account skill that
+ * resolves to the same SKILL.md as a skill of the project, listed from
+ * `projectDir` for a session in `cwd` (codexProjectSkillRoots), would
+ * disable the project's own; the drive stops instead, wherever that document
+ * lies. On other platforms Codex follows HOME, which the drive's
+ * scratch home moves, and this writes nothing
+ * (.capture/harness-playback/README.md, "Account home").
+ */
+export function writeCodexAccountSkillRules(options: {
+  codexHome: string;
+  projectDir: string;
+  /** The session's directory, in `projectDir`; `projectDir` itself by default. */
+  cwd?: string;
+  profile?: string;
+  platform?: NodeJS.Platform;
+  /** The scratch folder config.toml must lie in (assertScratchFile); `codexHome` by default. */
+  root?: string | readonly string[];
+}): string[] {
+  if ((options.platform ?? process.platform) !== "win32") return [];
+  const root = join(options.profile ?? userInfo().homedir, ".agents", "skills");
+  const documents = codexSkillDocuments(root);
+  const project = new Set(
+    codexProjectSkillRoots(options.projectDir, options.cwd ?? options.projectDir).flatMap(codexSkillDocuments),
+  );
+  const shared = documents.filter((path) => project.has(path));
+  if (shared.length > 0) {
+    throw new Error(
+      `An account skill under ${root} and a project skill resolve to the same SKILL.md: ${shared.join(", ")}. ` +
+        "Codex matches a skill rule to its canonical path, so the rule disabling the account skill would disable " +
+        "the project's too. Remove that link from the account's skills, or run the lane from an account without it.",
+    );
+  }
+  mkdirSync(options.codexHome, { recursive: true });
+  const config = join(options.codexHome, "config.toml");
+  // Before reading it too: a link would read, and then write, another file.
+  assertScratchFile(config, options.root ?? options.codexHome);
+  let existing = "";
+  try {
+    existing = readFileSync(config, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const begin = existing.indexOf(ACCOUNT_SKILL_RULES_BEGIN);
+  const end = existing.indexOf(ACCOUNT_SKILL_RULES_END);
+  if (begin !== -1 && end > begin) {
+    existing = existing.slice(0, begin) + existing.slice(end + ACCOUNT_SKILL_RULES_END.length).replace(/^\r?\n/, "");
+  }
+  // JSON string syntax is a TOML basic string.
+  const block =
+    documents.length === 0
+      ? ""
+      : [
+          ACCOUNT_SKILL_RULES_BEGIN,
+          ...documents.map((path) => `[[skills.config]]\npath = ${JSON.stringify(path)}\nenabled = false`),
+          ACCOUNT_SKILL_RULES_END,
+          "",
+        ].join("\n");
+  const separator = existing === "" || existing.endsWith("\n") ? "" : "\n";
+  writeScratchFile(config, existing + separator + block, options.root ?? options.codexHome);
+  return documents;
+}
+
 export function runProcess(
   command: string,
   args: string[],
@@ -739,6 +1519,12 @@ export function runProcess(
     input?: string;
     timeoutMs?: number;
     onOutput?: (stream: "stdout" | "stderr", chunk: string) => void;
+    /**
+     * The started process's pid and its handle, as soon as it has a pid: a
+     * caller that follows its process tree (the handle says whether its exit
+     * has been seen).
+     */
+    onSpawn?: (pid: number, child: { exitCode: number | null; signalCode: NodeJS.Signals | null }) => void;
   },
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -748,6 +1534,7 @@ export function runProcess(
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
+    if (child.pid !== undefined) options.onSpawn?.(child.pid, child);
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -762,7 +1549,17 @@ export function runProcess(
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      if (process.platform === "win32" || child.pid === undefined) {
+      if (process.platform === "win32" && child.pid !== undefined) {
+        // The whole tree: a .cmd shim (npm, pnpm, a harness) is what started,
+        // and what it started in turn would outlive child.kill().
+        const tool = toolOptions();
+        const killed = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+          ...tool,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        if (killed.status !== 0) child.kill();
+      } else if (child.pid === undefined) {
         child.kill();
       } else {
         try {
@@ -2280,6 +3077,7 @@ export async function writePiProviderExtension(
   const model = options.model ?? "hooknostic-playback";
   const apiKey = options.apiKey ?? "playback";
   const path = join(artifactDir, "playback-provider.js");
+  assertScratchFile(path, artifactDir);
   await writeFile(
     path,
     `export default function (pi) {

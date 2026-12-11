@@ -1,27 +1,29 @@
 // .capture/opencode-v2/drive.mjs works in a fresh run folder under the
 // caller's root (HKN_CAPTURE_ROOT), every run: it packs into and installs from
 // that folder only, and nothing the caller placed is read or touched. No
-// OpenCode runs here: Node stands in for it (HKN_OPENCODE_BINARY), so the
-// drive's package steps run for real and its harness step fails at once.
+// OpenCode runs here: a copy of Node stands in for it (HKN_OPENCODE_BINARY),
+// registered in the live run so the drive's launch check allows it
+// (scripts/harness-launch.mjs), and the drive's package steps run for real
+// and its harness step fails at once.
 // Stand-ins for every harness name go first on PATH and record any lookup
 // that reaches them; none may.
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
+
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const drive = join(repo, ".capture", "opencode-v2", "drive.mjs");
@@ -47,8 +49,12 @@ function tripwire(root, log) {
 
 describe("the v2 drive's run folder", () => {
   it("packs into and installs from a fresh folder under the caller's root, and leaves the caller's files alone", () => {
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-v2-fresh-")));
-    temp.push(root);
+    // Inside the live run's folder, where the stand-in for OpenCode is registered.
+    const root = standInTemp("v2-fresh-");
+    const opencode = join(root, process.platform === "win32" ? "opencode.exe" : "opencode");
+    copyFileSync(process.execPath, opencode);
+    chmodSync(opencode, 0o755);
+    registerStandIn(opencode);
     const caller = join(root, "caller");
     mkdirSync(join(caller, "captured"), { recursive: true });
     // The caller's own file, an earlier run's events, and an earlier tarball
@@ -74,7 +80,7 @@ describe("the v2 drive's run folder", () => {
       env: {
         ...process.env,
         [pathName]: `${tripwire(root, log)}${delimiter}${process.env[pathName] ?? ""}`,
-        HKN_OPENCODE_BINARY: process.execPath,
+        HKN_OPENCODE_BINARY: opencode,
         HKN_CAPTURE_ROOT: caller,
         HOOKNOSTIC_PLAYBACK: "",
         HKN_STAND_IN_PRELOAD: recorder,
@@ -86,8 +92,10 @@ describe("the v2 drive's run folder", () => {
     // A new folder directly under the caller's root, never the root itself.
     expect(dirname(printed.root)).toBe(caller);
     expect(printed.root).not.toBe(caller);
-    // The run's own tarball, packed there and installed from there.
-    expect(readdirSync(printed.root).filter((name) => name.endsWith(".tgz"))).toEqual([
+    // The run's own tarball, packed into a folder of its own there and installed from there.
+    const packed = readdirSync(printed.root).filter((name) => name.startsWith("packed-"));
+    expect(packed, output.slice(-3000)).toHaveLength(1);
+    expect(readdirSync(join(printed.root, packed[0])).filter((name) => name.endsWith(".tgz"))).toEqual([
       "hooknostic-probe-v2-1.0.0.tgz",
     ]);
     const installed = join(printed.root, "relocated", "node_modules", "@hooknostic-probe");

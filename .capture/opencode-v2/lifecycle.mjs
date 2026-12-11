@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { launchHarness } from "../../scripts/harness-launch.mjs";
+
+import { writeOutput } from "./run-files.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 export async function readEventRecords(path) {
@@ -22,7 +26,8 @@ export async function driveLifecycle({ executable, root, project, env, model, re
   // Started again, with the same state, by a drive that restarts the server (#236).
   const start = () => {
     launch?.(project, { ...env, ...added }, added);
-    server = spawn(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+    const serverStart = launchHarness(executable, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]);
+    server = spawn(serverStart.command, serverStart.args, {
       cwd: project,
       env: { ...env, ...added },
       windowsHide: true,
@@ -75,46 +80,48 @@ export async function driveLifecycle({ executable, root, project, env, model, re
     if (env.HKN_PROBE_EFFECT.startsWith("sessions")) {
       const { auditSessions } = await import("./session-audit.mjs");
       const outcomes = await auditSessions({ api, wait, records, model, project, denied: env.HKN_PROBE_EFFECT !== "sessions" });
-      await writeFile(join(root, "sessions.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "sessions.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "codemode-ask") {
       const audit = await (await import("./codemode-audit.mjs")).auditCodeMode({ api, wait, records, model, project, root });
-      await writeFile(join(root, "codemode.json"), JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "codemode.json", JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "decline" || env.HKN_PROBE_EFFECT === "decline-reply") {
       const outcomes = await (await import("./decline-audit.mjs")).auditDecline({
         api, wait, records, model, project, root, reply: env.HKN_PROBE_EFFECT === "decline-reply",
       });
-      await writeFile(join(root, "decline.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "decline.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "prompt-context") {
       const audit = await (await import("./prompt-context-audit.mjs")).auditPromptContext({ api, wait, records, model, project });
-      await writeFile(join(root, "prompt-context.json"), JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "prompt-context.json", JSON.stringify({ ...audit, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "approval") {
       const outcomes = await (await import("./approval-audit.mjs")).auditApproval({ api, wait, records, model, project });
-      await writeFile(join(root, "approval.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "approval.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.startsWith("route-")) {
       const outcomes = await (await import("../opencode-v2-routes/routes-audit.mjs")).auditRoutes({
-        api, wait, records, model, project, effect: env.HKN_PROBE_EFFECT, controlPath: env.HKN_ROUTE_CONTROL,
+        api, wait, records, model, project, effect: env.HKN_PROBE_EFFECT,
+        // The file drive.mjs created as route-control.json (HKN_ROUTE_CONTROL), through the run's writer.
+        writeControl: (data) => writeOutput(root, "route-control.json", data),
       });
-      await writeFile(join(root, "routes.json"), JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "routes.json", JSON.stringify({ outcomes, requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT === "stop") {
       const audit = await (await import("./stop-audit.mjs")).auditStops({ api, wait, records, model, project });
-      await writeFile(join(root, "stops.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "stops.json", JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.startsWith("subagent-reload") || env.HKN_PROBE_EFFECT === "subagent-api-child") {
       const audit = await (await import("./reload-audit.mjs")).auditReload({ api, wait, records, model, project, restart, mode: env.HKN_PROBE_EFFECT });
-      await writeFile(join(root, "reload.json"), JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
+      writeOutput(root, "reload.json", JSON.stringify({ ...audit, records: await records(), requests: model.requests, errors: model.errors }, null, 2));
       return;
     }
     if (env.HKN_PROBE_EFFECT.endsWith("-oauth")) {
@@ -162,8 +169,7 @@ export async function driveLifecycle({ executable, root, project, env, model, re
         audits[kind] = { error: String(error), requests: model.requests.length - before };
       }
     }
-    await writeFile(
-      join(root, "lifecycle.json"),
+    writeOutput(root, "lifecycle.json",
       JSON.stringify({ sessions, audits, records: await records(), requests: model.requests, urls: model.urls, errors: model.errors, stdout, stderr }, null, 2),
     );
     console.log(JSON.stringify({ lifecycle: "complete", sessions }));

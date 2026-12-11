@@ -16,7 +16,7 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
@@ -139,7 +139,7 @@ function casesFor(harness, tools, scratch) {
 async function session(harness, script, modelLabel = "hooknostic-playback") {
   const teeHarness = harness === "opencode-v1" ? "opencode" : harness;
   const scratch = join(mkdtempSync(join(tmpdir(), "hkn-file-tools-")), teeHarness);
-  prepareScratch(REPO, teeHarness, scratch);
+  prepareScratch(REPO, teeHarness, scratch, { root: dirname(scratch) });
   seed(scratch);
   if (harness === "opencode-v1") {
     const version = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
@@ -149,9 +149,12 @@ async function session(harness, script, modelLabel = "hooknostic-playback") {
   const server = await startModelPlayback(PROTOCOL[harness], "rewrite", typeof script === "function" ? script(scratch) : script);
   let result;
   try {
-    if (harness === "claude") result = await driveClaude(scratch, { url: server.baseUrl }, PROMPT);
+    if (harness === "claude")
+      result = await driveClaude(scratch, { url: server.baseUrl }, PROMPT, { scratchRoot: dirname(scratch) });
     else if (harness === "codex")
-      result = await driveCodex(scratch, { baseUrl: `${server.baseUrl}/v1`, name: "hooknostic-playback" }, PROMPT);
+      result = await driveCodex(scratch, { baseUrl: `${server.baseUrl}/v1`, name: "hooknostic-playback" }, PROMPT, {
+        scratchRoot: dirname(scratch),
+      });
     else {
       writeOpencodeConfig(scratch, server.baseUrl, "hooknostic-playback", modelLabel);
       result = await driveOpencode(scratch, modelLabel, PROMPT);

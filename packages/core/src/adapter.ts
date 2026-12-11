@@ -342,6 +342,14 @@ export type AdapterCompileWarning = Omit<Diagnostic, "severity" | "target">;
 export interface InvocationContext {
   targetId: string;
   harnessVersion?: string;
+  /**
+   * The target's harness version range, where the caller has one (`hooknostic
+   * dispatch` does). An adapter whose native encoding differs between version
+   * lines reads it here; a generated shim settles the same question at build
+   * time from `ShimEntryOptions.targetRange` instead, because it carries no
+   * semver library.
+   */
+  targetRange?: string;
 }
 
 export interface NativeHookResult {

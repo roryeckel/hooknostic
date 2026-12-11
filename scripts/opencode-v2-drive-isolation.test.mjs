@@ -12,21 +12,20 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
-  linkSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { realLocation } from "./drive-capture-session-utils.mjs";
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const temp = [];
@@ -85,22 +84,19 @@ const HOSTILE = {
 
 /** Runs drive.mjs in `mode` with the stand-in as its OpenCode; returns each recorded start. */
 function runDrive(mode) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "hkn-v2-routes-")));
+  // In the live stand-in run, where a registered stand-in may start under the
+  // test runner (scripts/harness-launch.mjs).
+  const dir = realpathSync(standInTemp("hkn-v2-routes-"));
   temp.push(dir);
   const preload = join(dir, "record-starts.mjs");
   writeFileSync(preload, RECORDER);
   const standIn = join(dir, "stand-in", process.platform === "win32" ? "opencode.exe" : "opencode");
   mkdirSync(dirname(standIn));
-  if (process.platform === "win32") {
-    try {
-      linkSync(process.execPath, standIn);
-    } catch {
-      copyFileSync(process.execPath, standIn);
-    }
-  } else {
-    writeFileSync(standIn, "#!/bin/sh\nexit 0\n");
-    chmodSync(standIn, 0o755);
-  }
+  // A copy of Node, registered as a stand-in: the drive checks the file it is
+  // given before it starts it; the preload then starts the answerer instead.
+  copyFileSync(process.execPath, standIn);
+  chmodSync(standIn, 0o755);
+  registerStandIn(standIn);
   const log = join(dir, "starts.jsonl");
   const callerRoot = join(dir, "captures");
   const env = {

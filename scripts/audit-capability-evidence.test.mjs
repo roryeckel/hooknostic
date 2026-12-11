@@ -714,6 +714,26 @@ describe("the drive table", () => {
     }
   });
 
+  it("credits exactly what Copilot's stop drives assert", () => {
+    const note = (pattern) => expect.stringMatching(pattern);
+    // copilotStopNoticeWatch: an inverted watch per event, the trace's two stop
+    // events, and each event's reply-only control block, a native entry.
+    expect(SCENARIO_ASSERTIONS["stop-notify"].lanes.copilot).toEqual([
+      { cell: "turn.stop.notify", kind: "inverted" },
+      { cell: "agent.stop.notify", kind: "inverted" },
+      { cell: "turn.stop.observe", kind: "effect" },
+      { cell: "agent.stop.observe", kind: "effect" },
+      { cell: "turn.stop.prevent", kind: "partial", note: note(/native agentStop entry.*one more turn.*reason/) },
+      { cell: "agent.stop.prevent", kind: "partial", note: note(/native subagentStop entry.*one more turn.*reason/) },
+    ]);
+    // The generated hook's third request, and copilotSubagentStopBlockWatch:
+    // a block on a subagent's agentStop adds no turn and reaches no request.
+    expect(SCENARIO_ASSERTIONS["stop-prevent"].lanes.copilot).toEqual([
+      { cell: "turn.stop.prevent", kind: "partial", note: note(/third model request.*subagent's agentStop.*no turn/) },
+      { cell: "turn.stop.observe", kind: "effect" },
+    ]);
+  });
+
   it("finds a drive and an evaluable skip predicate for every scenario on every lane", async () => {
     const skips = await driveSkips(readFileSync(join(ROOT, SCENARIO_SUITE), "utf8"));
     expect([...skips.keys()].sort()).toEqual(SCENARIOS.map((scenario) => scenario.id).sort());

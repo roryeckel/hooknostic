@@ -155,8 +155,9 @@ async function run(scratch, variant, label, args) {
 }
 
 async function variantSession(variant) {
-  const scratch = join(mkdtempSync(join(tmpdir(), "hkn-session-start-")), "claude");
-  prepareScratch(REPO, "claude", scratch);
+  const root = mkdtempSync(join(tmpdir(), "hkn-session-start-"));
+  const scratch = join(root, "claude");
+  prepareScratch(REPO, "claude", scratch, { root });
   writeFileSync(join(scratch, "notify-probe.mjs"), PROBE, "utf8");
   const settingsPath = join(scratch, ".claude", "settings.json");
   const settings = JSON.parse(readFileSync(settingsPath, "utf8"));

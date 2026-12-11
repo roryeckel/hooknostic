@@ -98,6 +98,32 @@ it.each([" M example", "?? example", " D example"])(
   },
 );
 
+// examples/local-project commits a generated runtime and manifest too
+// (.hooknostic/artifacts, integration.json). A stub git reports a change only
+// when its pathspec names that folder, so each check must name it to fail.
+const LOCAL_PROJECT_ONLY = `pnpm() { :; }
+git() {
+  if [[ "$1" == status && " $* " == *" examples/local-project"* ]]; then echo ' M examples/local-project/.hooknostic/integration.json'; fi
+}`;
+
+it("fails the reproducibility check when generation changes the committed examples/local-project", () => {
+  const result = runWatchStep("Committed example artifacts are reproducible", {}, LOCAL_PROJECT_ONLY, "ci", 1);
+  expect(result.stdout).toContain("examples/local-project/.hooknostic/integration.json");
+});
+
+// The Renovate-only check is as master has it: it compares only what the
+// Renovate artifact writer writes (scripts/renovate-artifacts.mjs). A stale
+// examples/local-project is caught by the reproducibility check above.
+it("leaves examples/local-project out of the Renovate-only check", () => {
+  runWatchStep("Require current generated artifacts", {}, LOCAL_PROJECT_ONLY, "ci", 0);
+});
+
+it("fails the reproducibility check when git status fails, rather than reading its empty output as clean", () => {
+  // A failing git with no output: under the step's set -e, a status that
+  // cannot be read must fail the step, never pass as "no changes".
+  runWatchStep("Committed example artifacts are reproducible", {}, "pnpm() { :; }\ngit() { return 25; }", "ci", 25);
+});
+
 it("allows the matrix for clean Renovate artifacts but fails closed on build or git errors", () => {
   runWatchStep("Require current generated artifacts", {}, "pnpm() { :; }\ngit() { :; }", "ci");
   runWatchStep("Require current generated artifacts", {}, "pnpm() { return 23; }", "ci", 23);
@@ -644,6 +670,8 @@ it.each([
   ["", "4", "drift"],
   ["", "5", "inconclusive"],
   ["", "6", "drive-failure"],
+  // The drive exited 0 but its records were missing or empty: never clean.
+  ["records", "0", "records-missing"],
 ])("writes drift's verdict (failed phase %j, code %s) as %s", (phase, code, verdict) => {
   const result = runWatchStep("Write the verdict artifact", {
     "steps.drive.outputs.code": code,

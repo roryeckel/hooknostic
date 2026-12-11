@@ -20,6 +20,50 @@ payload claim. No credential appears in a capture: the provider key was supplied
 through the environment (`COPILOT_PROVIDER_API_KEY`), and hook payloads do not
 carry it.
 
+### Account isolation
+
+Every Copilot process these runners start is isolated, `--version` included.
+They build the environment with `isolation.mjs`, through `copilotAccountEnv`,
+the builder the playback lane and the drift driver use. So nothing inherited
+reaches the process: no home, application data or XDG directory, no
+`COPILOT_*` setting, and no credential. Each case gets a scratch account home
+in its own folder. That holds `HOME`, `USERPROFILE`, and on Windows `APPDATA`
+and `LOCALAPPDATA`. `COPILOT_HOME` is private too. Before a runner starts
+Copilot, it checks that every home and state location lies in the case's
+folder, and it refuses to start otherwise. A probe that drives a real provider
+(`probe.mjs`, `transport-probe.mjs`, `project-transport-probe.mjs`,
+`interactive-skill-probe.mjs`, `interactive-compact-probe.mjs`,
+`installed-plugin-probe.mjs`, `interactive-approval-probe.mjs` without
+`--loopback`) gets only the variables named with `--pass NAME`, for example
+`--pass COPILOT_GITHUB_TOKEN` or the `COPILOT_PROVIDER_*` set of a BYOK
+endpoint. The scratch account holds no login, so a run without `--pass` has
+no provider.
+
+The runners that drive a terminal (`surface-probe-pty.mjs`,
+`session-start-notify-pty.mjs`, and the interactive approval, compact and
+skill probes) own none themselves. A host process of its own, the shared one
+(`scripts/pty-host.mjs`, started by `startPtyHost` in
+`scripts/pty-process.mjs`) with the session's checked environment in its
+folder, owns the terminal and talks to the runner over IPC. So node-pty's
+Windows teardown helper, which node-pty forks with no options, inherits
+those, not the runner's. The recorded runs created their terminals in the
+runner. On macOS the host first checks node-pty's `spawn-helper`, which
+node-pty 1.1.0 ships without the execute bit. If it can't run, the host
+refuses the session and names the fix (`docs/testing.md`, "node-pty on
+macOS").
+
+The observations committed here came from the probes as they were before this
+isolation, and none was re-run. Those runs inherited the shell's environment,
+except where a section below says otherwise. `HOME`, `USERPROFILE`, `APPDATA`
+and any `XDG_*` directory named the account's own. So did `LOCALAPPDATA`,
+except under `surface-probe.mjs` and its companions, which pointed it at a
+shared scratch folder. Only `COPILOT_HOME` was private. The provider-driven
+probes took their provider, `COPILOT_PROVIDER_*` or a GitHub login, from that
+environment and the account's state. `probe.mjs`'s `AMBIENT_COPY` and
+`transport-probe.mjs`'s `X-Probe-Ambient` expand `${USERPROFILE}`. In the
+recorded runs that was the account's profile, and in a run now it is the
+case's scratch home. The finding, that ambient variables expand, is the same.
+
 Capture uses `--trust-folder --allow-all-tools --disable-client-telemetry`,
 because repository hooks do not load otherwise. A session left to auto-update
 downloads a newer build into the shared `%LOCALAPPDATA%\copilot\pkg` cache (seen
@@ -35,6 +79,7 @@ node .capture/copilot/interactive-skill-probe.mjs project
 node .capture/copilot/interactive-skill-probe.mjs plugin
 node .capture/copilot/interactive-approval-probe.mjs allow
 node .capture/copilot/interactive-approval-probe.mjs deny
+node --experimental-strip-types .capture/copilot/interactive-approval-probe.mjs allow|no|esc|deny --loopback
 node .capture/copilot/interactive-compact-probe.mjs [observe|block-json|block-exit2|context]
 node .capture/copilot/probe.mjs hooks-malformed
 node .capture/copilot/probe.mjs plugin-hooks-malformed
@@ -47,6 +92,7 @@ docker run --rm ... bash /capture/linux-capture.sh
 docker run --rm ... bash /capture/workspace-probe.sh
 node .capture/copilot/installed-plugin-probe.mjs          # in the Linux container
 docker run --rm ... bash /capture/claude-settings-probe.sh
+node --experimental-strip-types .capture/copilot/claude-settings-probe.mjs [case...]   # any OS, loopback model
 node .capture/copilot/claude-tolerance-probe.mjs [claude-binary]
 docker run --rm ... bash /capture/foreign-components-probe.sh
 node .capture/copilot/probe.mjs mcp-permission
@@ -56,6 +102,8 @@ node .capture/copilot/probe.mjs notification-background-agent
 node --experimental-strip-types .capture/copilot/session-start-notify.mjs [variant...]
 node --experimental-strip-types .capture/copilot/session-start-notify-pty.mjs [variant...]
 node .capture/copilot/make-fixtures.mjs
+node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.0.123 re-probe, loopback model
+node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   # its TUI half
 ```
 
 ## Layout
@@ -74,9 +122,13 @@ node .capture/copilot/make-fixtures.mjs
   `headless-evidence.json`; it fails on a nonzero exit or if the log lacks the
   `skill(gated)` call and its not-found result.
 - `interactive-approval-probe.mjs` — pty driver for `permissionDecision: "ask"`.
-  `allow` selects Yes and requires the command to run; `deny` selects No/Esc and
-  requires the structured session log to record an interactive denial with no
-  marker file.
+  `allow` selects Yes and requires the command to run; `no` selects No, `esc`
+  presses Esc on the dialog, and `deny` (the 1.0.101 run) selects No and then
+  presses Esc; each refusal requires the structured session log to record it
+  with no marker file. Each run records how many model requests followed the
+  answer. `--loopback` scripts the call from the loopback model, drops every
+  inherited `COPILOT_*` variable and spends nothing; without it the session
+  uses the environment's provider, as the 1.0.101 capture did.
 - `interactive-compact-probe.mjs` — pty driver for a manual `/compact`; it
   attaches a `preCompact` tee and captures the real payload. A mode makes the
   tee answer with a JSON block, exit 2 or `additionalContext`; the probe then
@@ -93,6 +145,10 @@ node .capture/copilot/make-fixtures.mjs
 - `claude-settings-probe.sh` — whether Copilot runs Claude Code's
   `.claude/settings*.json` hooks, in which entry forms, and which keys make it
   drop them (Linux container, no model needed).
+- `claude-settings-probe.mjs` — the same question on any OS against the
+  loopback model, plus the entry the Claude project integration generates
+  and a `PreToolUse` pair (guarded, unguarded) observed by effect on a
+  scripted shell call.
 - `foreign-components-probe.sh` — which of Claude's project skills and MCP
   servers Copilot loads beside its own, which file wins, and which fences it
   honours (Linux container, no model needed).
@@ -107,8 +163,17 @@ node .capture/copilot/make-fixtures.mjs
 - `session-start-notify.mjs` / `session-start-notify-pty.mjs` — the
   session-start notice probe, headless and TUI, against the loopback model
   (no model spend). `COPILOT_BINARY` selects the build.
-- `make-fixtures.mjs` — redacts the account name to `user` and writes input
-  fixtures plus the native-event hints the camelCase payloads need.
+- `make-fixtures.mjs` — redacts the account name to `user` and writes the
+  1.0.101 input fixtures plus the native-event hints the camelCase payloads
+  need. It clears the fixture directory first, so run `surface-probe.mjs
+  promote` with the 1.0.123 build afterwards to restore that build's fixtures.
+- `surface-probe.mjs` — the 1.0.123 re-probe against a loopback model, one
+  mode per question ([Re-probe on 1.0.123](#re-probe-on-10123)); its
+  `promote` mode writes the reviewed 1.0.123 fixtures, redacted the same way,
+  each with an enrichment naming the build it was captured on, without
+  touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
+  (node-pty, an `@xterm/headless` screen sampled while hooks run; modes
+  `progress` and `session-end`).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -116,13 +181,13 @@ node .capture/copilot/make-fixtures.mjs
 | Question | Observation on 1.0.101 | Consequence |
 | --- | --- | --- |
 | Where do repository hooks live? | `.github/hooks/*.json`, `{version: 1, hooks: {...}}`; loaded at CLI start. User hooks are `$COPILOT_HOME/hooks/*.json`. | Project integration writes one whole file at `.github/hooks/hooknostic.json`. |
-| Are repository hooks gated? | Without `--trust-folder` (or `COPILOT_ALLOW_ALL=true`) they silently do not run: same project, same prompt, zero payloads. | Documented human prerequisite. |
+| Are repository hooks gated? | Without `--trust-folder` (or `COPILOT_ALLOW_ALL=true`) they silently do not run: same project, same prompt, zero payloads. On 1.0.123 a `--plugin-dir` hook runs untrusted while the repository hook still does not ([Lifecycle and trust notes](#lifecycle-and-trust-notes-trust-surface-probe-ptymjs-session-end-subagent-response)). | Documented human prerequisite, for project delivery. |
 | Which directory do they load from? | A session started in `nested/` loaded only `nested/.github/hooks`, not the repo root's file. A linked worktree loaded the worktree's own file. | Project guidance: start Copilot at the project root. No `rootCheckoutProjectPaths` quirk. |
 | CamelCase vs PascalCase events | Configuring `sessionStart` and `SessionStart` for one event fires both entries. CamelCase payloads use `sessionId`/`toolName`/`toolArgs`; PascalCase payloads state `hook_event_name` and use `session_id`/`tool_name`/`tool_input`. | Decoder accepts both. Generation uses camelCase, which keeps `powershell` beside `bash`. |
 | Does a camelCase payload name its event? | No `hook_event_name`; `permissionRequest` uniquely carries `hookName: "permissionRequest"`; `notification` carries `hook_event_name: "Notification"`. | The generated entry passes its native event as argv[1] (the shim's `process.argv[2]`), and decode treats it as a hint. `raw` is untouched. |
 | PascalCase tool names | `PreToolUse.tool_name` is the Claude name: the runtime `powershell` call arrives as `Bash`; `create`/`view`/`edit` become `Write`/`Read`/`Edit`, while the input keys stay native (`path`, `file_text`, `old_str`, `new_str`). | Pascal shapes map the file keys and the shell `command`; `Bash` carries no dialect because it aliases both runtime tools. |
 | PascalCase subagent payload | `SubagentStart` is hybrid: camelCase base (`sessionId`, `transcriptPath`) with snake agent fields (`agent_id`, `agent_type`, `parent_agent_id`), and no `hook_event_name`. `SubagentStop` is fully snake. | Reader accepts either spelling per field. |
-| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. | Only the stated ids are surfaced; `toolCallId`/`turnId` stay absent. |
+| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. 1.0.123 adds `toolCallId` / `tool_use_id` to tool events other than `permissionRequest`. | Only the stated ids are surfaced; `toolCallId`/`turnId` stay absent (the 1.0.123 id is not read yet). |
 | Timeout | `timeoutSec` (seconds), default 30. | Emitted from the portable runtime budget. |
 | `command` fallback vs `exec` | The cross-platform `command` form reached the shell in a probe but failed under our quoting; `exec` + `args` ran every probe. | Generated artifacts use `exec`/`args` only. |
 
@@ -132,7 +197,7 @@ node .capture/copilot/make-fixtures.mjs
 | --- | --- | --- |
 | `preToolUse` deny | `{permissionDecision:"deny", permissionDecisionReason}` blocked the call and the reason reached the model. Exit 2 also blocks (a bare exit-2 probe denied). | Encode the deny as JSON on exit 0; exit 2 remains a harness-side fail-closed path for crashes. |
 | `preToolUse` rewrite | `modifiedArgs` replaced the arguments at execution: the tool result was `marker-modified-args` although the timeline showed the original. | `replaceInput`/`updateShell` lower to `modifiedArgs`. |
-| `preToolUse` ask | `{permissionDecision:"ask"}` denied in `-p` with "unable to ask user for confirmation". Interactively, it surfaced the native "Hook permission request" dialog with the hook reason; Yes ran the command and No/Esc denied it. | Exact: both user choices and the headless deny are captured. |
+| `preToolUse` ask | `{permissionDecision:"ask"}` denied in `-p` with "unable to ask user for confirmation". Interactively, it surfaced the native "Hook permission request" dialog with the hook reason; Yes ran the command and No/Esc denied it. On 1.0.123 Esc ends the turn while No lets the agent continue ([Interactive approval](#interactive-approval-interactive-approval-probemjs---loopback)). | Exact: every user choice and the headless deny are captured. |
 | `preToolUse` context | `{additionalContext}` on the same event reached the model (it quoted the token), though the hook reference does not list the field. | `tool.before.context.add` exact. |
 | Multiple `preToolUse` entries | The first entry's deny short-circuited; the second entry never ran. | A deny is terminal across entries, matching one-dispatcher composition. |
 | `postToolUse` output | `{modifiedResult:{resultType:"success",textResultForLlm}}` replaced what the model saw. `additionalContext` rides beside it. | `tool.after.output.replace` exact, text-encoded. |
@@ -140,13 +205,13 @@ node .capture/copilot/make-fixtures.mjs
 | `postToolUseFailure` context | `{additionalContext}` on exit 0 reached the model. Plain stdout with exit 2 did **not**, contrary to the reference's exit-code table. | `tool.error.context.add` uses the JSON field on exit 0. |
 | `permissionRequest` | Fires before the permission service even in `-p` with `--allow-all-tools`. `{behavior:"allow"}` let the call run; `{behavior:"deny",message}` blocked it and the message reached the model. `{additionalContext}` beside an allow did not reach it. | Observe and block exact; `permission.request.context.add` unsupported. |
 | `userPromptSubmitted` block | Exit 2 did not stop the turn. `{decision:"block",reason}` on exit 0 did: the session log has no user message and no model turn, `-p` exited 1, and the reason was printed. | `prompt.before.block` exact, JSON on exit 0. |
-| `userPromptSubmitted` context | `{additionalContext}` was not delivered. `{modifiedPrompt}` was, although the hook reference says config-file output is dropped: the model answered the replacement, and the session log kept the typed prompt as `content` with the replacement in `transformedContent`. | `prompt.before.context.add` emulated: the context is appended to the native `prompt` as `modifiedPrompt`. |
+| `userPromptSubmitted` context | `{additionalContext}` was not delivered. `{modifiedPrompt}` was, although the hook reference says config-file output is dropped: the model answered the replacement, and the session log kept the typed prompt as `content` with the replacement in `transformedContent`. From 1.0.111 `additionalContext` is delivered ([Prompt context](#prompt-context-prompt-context)). | `prompt.before.context.add` emulated before 1.0.111: the context is appended to the native `prompt` as `modifiedPrompt`; native from 1.0.111. |
 | `userPromptTransformed` output | `{modifiedTransformedPrompt}` replaced what the model saw. `{additionalContext}` and a JSON block with exit 2 were ignored. | Declined: `modifiedPrompt` covers the context case on the event `prompt.before` already uses. |
 | `preCompact` | Interactive `/compact` produced `{trigger:"manual", transcriptPath, customInstructions:""}`. A `{decision:"block"}` answer and an exit 2 both left `session.compaction_complete` in the log, and `{additionalContext}` did not reach the model afterwards. Neither a `postCompact` entry nor `sessionStart` fired after compaction. | `context.compact.before.observe` and the `trigger` field exact; block, context and `context.compact.after` unsupported. |
 | `sessionStart` context | `{additionalContext}` was injected verbatim; the model quoted the token. | `session.start.context.add` exact. |
-| `agentStop` prevent | `{decision:"block",reason}` forced another turn. The harness stopped after eight consecutive blocks; later calls had `stop_hook_active:true`. | `turn.stop.prevent` exact. |
-| `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
-| User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. | `*.notify` unsupported. |
+| `agentStop` prevent | `{decision:"block",reason}` forced another turn. The harness stopped after eight consecutive blocks; later calls had `stop_hook_active:true`. A subagent's `agentStop` also decodes to `turn.stop`, and a block there is ignored ([Top-level and subagent `agentStop`](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `turn.stop.prevent` approximate. |
+| `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. 1.0.123 allowed forty in a row as well ([Subagent stop guard](#subagent-stop-guard-subagent-stop)). | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
+| User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. 1.0.123's progress lines show only from a shell-form entry ([Hook progress lines](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `*.notify` unsupported. |
 | User-facing notice at session start | `{systemMessage}` on `sessionStart` was shown nowhere and never reached the model. A `type:"prompt"` entry is an auto-submitted user turn, not a notice. See [Session-start notice](#session-start-notice). | No `session.start.notify` channel. |
 
 ## Session-start notice
@@ -229,8 +294,11 @@ that reaches anything is `additionalContext`, which is model-visible.
 | `task` | `{name, agent_type, description, prompt}` | agent |
 | `skill` | `{skill}` | other |
 | `list_powershell`, `read_powershell`, `stop_powershell`, `run_dynamic_workflow` | background-session/dynamic-workflow controls | other |
+| `apply_patch` (1.0.123, GPT-5 ids on the Responses wire) | the patch text itself, a bare string (`toolArgs` / `tool_input`); PascalCase name `Edit` | file.edit, no file view |
+| `rg` (1.0.123, GPT-5 ids) | `{pattern, paths, output_mode}`; PascalCase name `Grep` | file.read, no file view |
 
-A Windows host advertised no `bash` tool; a Linux host advertised no
+The 1.0.123 rows come from `surface-probe.mjs` (see
+[Re-probe on 1.0.123](#re-probe-on-10123)). A Windows host advertised no `bash` tool; a Linux host advertised no
 `powershell` tool. macOS was captured separately in `.capture/shell-dialects`
 (the arm64 `bash` tool ran `/bin/bash`). An MCP call arrives as
 `<server>-<tool>` (`probe-probe_echo`); the built-in GitHub server's tools are
@@ -308,7 +376,9 @@ always 2025-06-18. These observations predate that change and were not re-run
   `--plugin-dir` control copied nothing. A hook's environment carried
   `PLUGIN_ROOT` but not `PLUGIN_DATA` on all three routes; a stdio server's
   carried both. A copied install is a snapshot, so a rebuilt package reaches
-  Copilot only through `copilot plugin update`.
+  Copilot only through `copilot plugin update`. On 1.0.123 a `--plugin-dir`
+  hook also gets `COPILOT_PLUGIN_DATA` and `CLAUDE_PLUGIN_DATA`, still no bare
+  `PLUGIN_DATA` ([Plugin hooks and the sandbox](#plugin-hooks-and-the-sandbox-plugin-env)).
 - **A malformed hook entry rejects a plugin's whole hooks file**, while a
   `.github/hooks/*.json` file drops only that entry (`hooks-malformed`,
   `plugin-hooks-malformed`): in the plugin no entry beside the fault ran, on
@@ -340,6 +410,382 @@ project that also targets Claude Code, **Copilot denied every shell call**.
 | Does Hooknostic's Claude entry run there? | No. Copilot runs `command` as a shell command and ignores `args`, so `{command:"node", args:[<dispatcher>]}` ran a bare `node` that read the payload as a script and exited 1. On `preToolUse` that failed closed: an allowed `echo` was refused with `Denied by preToolUse hook from "repo settings" (hook errored)`. The PascalCase tool name `Bash` matched the entry's `Bash\|PowerShell` matcher. | The entry must not reach Copilot at all. Copilot runs Hooknostic's own Copilot target from `.github/hooks`. |
 | Can a settings file opt out? | One entry with `exec` beside `command`, or a non-numeric `timeoutSec`, made Copilot drop the file's whole `hooks` field: neither that entry, a valid sibling, nor a second event ran, and nothing failed closed. No Copilot setting turns off reading Claude's settings; `disableAllHooks` would also turn off Hooknostic's Copilot hooks. | |
 | Does Claude tolerate the key? | `claude-tolerance-probe.mjs` on 2.1.238 and 2.1.306: an entry carrying either key still ran, and the same file's `env` value reached it, so the settings file was not rejected. | The Claude project integration writes `timeoutSec: "hooknostic: Claude Code only; …"` on every entry. A hand-written hook in the same `.claude/settings.json` therefore no longer runs under Copilot either. |
+| Does it still hold on 1.0.123? | Changelog 1.0.115 changed how `.claude/settings.json` hooks load. `claude-settings-probe.mjs`, a cross-platform port of the shell probe (Windows, loopback model, isolated home), repeated every case and added two. Shell-string entries in `settings.json` and `settings.local.json` ran; the generated `command`+`args` form did not run as written; `exec` beside `command`, a non-numeric `timeoutSec`, and the entry the Claude project integration generates (its real code path) each dropped the file's whole `hooks` field, a sibling on another event included. By effect on a scripted shell call: with the generated entry the call ran; with the same entry minus `timeoutSec`, Copilot denied it, `Denied by preToolUse hook from "repo settings" (hook errored)`. | The guard is still load-bearing. A Copilot playback test now builds the entry through the Claude integration and asserts both halves (a control sibling runs, and beside the guarded entry nothing runs and the shell call is not denied), so a harness-watch build that changes either fails. |
+
+## Re-probe on 1.0.123
+
+`surface-probe.mjs` re-asks the hook-surface questions that the changelog
+and hooks reference say moved after 1.0.101, with no model spend. Each mode runs
+`@github/copilot@1.0.123` (a scratch `npm install --prefix`, selected with
+`COPILOT_BINARY`) against a loopback model, with a private `COPILOT_HOME`, a
+disposable git repository per session, `COPILOT_AUTO_UPDATE=false`, and BYOK
+variables pointed at `127.0.0.1`. Captured 2026-12-08 on Windows 11.
+
+```
+node --experimental-strip-types .capture/copilot/surface-probe.mjs discover [modelId...] [--responses] [--experimental]
+node --experimental-strip-types .capture/copilot/surface-probe.mjs tools [case...]
+node --experimental-strip-types .capture/copilot/surface-probe.mjs promote
+```
+
+Three driver facts, each found by a run that went wrong first:
+
+- **Inherited BYOK variables.** A `COPILOT_MODEL` other than the wire model
+  replaces both `COPILOT_PROVIDER_WIRE_MODEL` and `COPILOT_PROVIDER_MODEL_ID`:
+  the request names it and the tool set is the unknown id's, with or without
+  a key command. One equal to the wire model, as the playback lane sets, leaves
+  `COPILOT_PROVIDER_MODEL_ID` in effect (`gpt-5.4` got the GPT-5 tool set).
+  `COPILOT_PROVIDER_API_KEY_COMMAND` is run per request beside an explicit
+  `COPILOT_PROVIDER_API_KEY`. The first discovery runs inherited an account's
+  `COPILOT_MODEL` and all reported its model id and one tool set; every drive
+  and probe now starts from `withoutCredentials()` in
+  `packages/cli/test/harness-playback.ts`, which drops every inherited
+  `COPILOT_*` variable, in every spelling a child reads (any case on Windows),
+  before setting its own. The
+  exceptions are deliberate: `probe.mjs`, `interactive-skill-probe.mjs`,
+  `interactive-compact-probe.mjs`, `transport-probe.mjs`,
+  `project-transport-probe.mjs` and `interactive-approval-probe.mjs` without
+  `--loopback` take their model from the environment's provider, which is
+  their only route to one, so they still inherit it.
+- **Shared caches.** The binary writes its search-index runtime and experiment
+  cache under `%LOCALAPPDATA%\copilot` whatever `COPILOT_HOME` says, so the
+  probe points `LOCALAPPDATA` at a scratch directory.
+- **Responses wire.** The shared playback server's Responses stream follows
+  Codex. Copilot answered every turn of it, text or tool, with "The model
+  returned an empty response": its client reads the finished
+  `response.output` of `response.completed`, which that stream leaves out. The
+  probe has its own small Responses server that states each item in both
+  places.
+
+**Changed after the 1.0.123 observations.** To follow the shared capture
+conventions (`.capture/README.md`), `surface-probe.mjs`,
+`surface-probe-pty.mjs` and `claude-settings-probe.mjs` changed after the runs
+recorded here, which were not repeated. They take `--scratch <dir>`, and each
+case's folder goes there; the recorded runs used the temporary folder, as a
+run without `--scratch` still does. Each case now also has its own scratch
+account home in its folder, as "Account isolation" above describes; the
+recorded runs shared one scratch `LOCALAPPDATA` and inherited the account's
+`HOME`, `USERPROFILE`, `APPDATA` and XDG directories. An enclosing
+Claude Code session's variables are now removed with `deleteClaudeNames`,
+which on Windows also removes a mixed-case spelling such as
+`Claude_Code_Entrypoint`. The probe's `LOCALAPPDATA` and `TERM` now replace
+every inherited spelling of those names. `withoutCredentials()` removes a
+listed credential in any spelling on every platform, as it did before. On the Windows
+host that captured these runs, a child reads a name in any case, so the
+session environment differs only where the host held a second spelling of a
+name.
+
+The hook commands changed after these runs too. The recorded runs quoted each
+word of a shell-form progress entry and of the `subagent-stop` agent's scoped
+Stop hook in double quotes, and spliced the agent's commands into single-quoted
+YAML. A scratch path holding an apostrophe broke that YAML, and one holding a
+double quote split a word. `hook-files.mjs` now quotes each word for the shell
+that runs it, with POSIX or PowerShell single quotes, and writes JSON-encoded
+YAML values. The recorded paths held neither character, so their commands ran
+the same words.
+
+### Tool sets per model id (`discover`)
+
+The advertised tools depend on `COPILOT_PROVIDER_MODEL_ID` and the wire API:
+
+| Model id | Wire | File edit tools | Search |
+| --- | --- | --- | --- |
+| `gpt-5.4`, `gpt-5.3-codex`, `gpt-5-codex` | completions | none (no `create`, `edit` or patch tool) | `rg` |
+| `gpt-5.4`, `gpt-5.3-codex` | responses | `apply_patch`, a `custom` (freeform, lark grammar) tool | `rg` |
+| `gpt-5-mini`, `gpt-4.1`, `gemini-2.5-pro`, `grok-code-fast-1`, an unknown id | completions | `create`, `edit` | `grep` |
+| `claude-sonnet-4.5`, `claude-opus-4.5` | completions | `create`, `edit` | `grep`, plus `tool_search_tool` |
+
+Every set also listed `powershell` and its background controls, `view`,
+`glob`, `web_fetch`, `web_search`, `task`, `skill` and these tools that
+1.0.101 did not: `lexical_code_search` and `semantic_code_search` (searches of
+GitHub's remote code index, not the checkout), `read_agent`, `write_agent` and
+`list_agents` (background agents), `fetch_copilot_cli_documentation`,
+`dynamic_workflows_manage` and `session_store_sql`. They classify as `other`.
+Every set also listed `run_dynamic_workflow`, a control 1.0.101 had too (tool
+table above), and `sql`, which no 1.0.101 record mentions; both classify as
+`other`, as any name the tool map does not list and that carries no `-` or `/`
+does. Four tools of the built-in GitHub MCP server
+(`github-mcp-server-get_copilot_space`, `-get_file_contents`,
+`-list_copilot_spaces`, `-search_users`) carry MCP's `<server>-<tool>` form and
+classify as `mcp`.
+`--experimental` added `read_resource`, `extensions_reload` and
+`extensions_manage`. The hooks reference's `str_replace_editor` was never
+advertised. The full tool schemas are kept per run under
+`captured/surface/1.0.123/discover/`.
+
+### Tool payloads (`tools`)
+
+One scripted call per case under `gpt-5.4` (the `apply_patch` cases on the
+Responses wire), with camelCase and PascalCase tees on `preToolUse`,
+`postToolUse`, `postToolUseFailure` and `permissionRequest`. Each patch
+applied, by effect on the project files.
+
+| Case | `preToolUse` | `PreToolUse` | `permissionRequest` |
+| --- | --- | --- | --- |
+| `apply_patch` add, update, update with move, delete, two files, an absolute path | `toolName: "apply_patch"`, `toolArgs` the patch string | `tool_name: "Edit"`, `tool_input` the patch string | one per file, `toolName: "edit"`, `toolInput: {file_path, diff}`; `file_path` absolute, the move's is the destination |
+| `rg` | `toolName: "rg"`, `toolArgs: {pattern, paths, output_mode}` | `tool_name: "Grep"` | none (read tools short-circuit) |
+| `create`, `edit` (`claude-sonnet-4.5`) | as on 1.0.101 (`path`) | `Write`, `Edit` | `toolName: "edit"`, `toolInput: {file_path, diff}`, for the create too |
+
+Every 1.0.123 tool event except `permissionRequest` now carries the tool call's
+id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones.
+1.0.101 carried none. The decoder does not read it yet (see the open questions
+in `fixtures/copilot/1.0/README.md`).
+
+Consequences:
+
+- `apply_patch` classifies as `file.edit` and `rg` as `file.read`
+  (`toolmap.ts`). Before this, a GPT-5 session on the Responses wire edited
+  files through a tool that classified as `other`, so a portable
+  `match: { kind: "file.edit" }` guard never ran on it. The PascalCase names
+  were already mapped.
+- Neither gets a file view. `apply_patch`'s hook input is the patch text, not
+  an object holding it, and `FileShapes` has no form for that; a PascalCase
+  `Edit` carrying the string yields no view rather than a wrong one. A form
+  for a whole-input patch would change what `tool.file`'s keys mean, so it
+  is a proposal, not a change here.
+- On `permission.request` every file write is `edit` with `file_path`, so
+  the `edit` entry (`path`) gives no view there, and a create classifies as
+  `file.edit` because that is the name the event states.
+
+### Hook progress lines (`progress`, `surface-probe-pty.mjs progress`)
+
+Question: the hooks reference documents `{"type":"progress","message",
+"temporary"?}` stdout lines as display-only timeline status, stripped before
+the final answer is parsed. Is that a user-only notice channel for
+`session.start.notify`, `turn.stop.notify` and `agent.stop.notify`?
+
+Method: hooks on `sessionStart`, `preToolUse`, `subagentStop` and `agentStop`
+print one kept and one temporary progress line, each carrying a nonce and
+the hook's name, then a final answer. Only `sessionStart`'s answer carries
+anything, an `additionalContext` marker, so only there does a run show
+whether the answer was parsed; the other three answer `{}`. The first prompt runs an `explore` subagent through `task`. Headless
+(`-p`, camelCase and PascalCase) and in the TUI (node-pty, the screen sampled
+every 120 ms while each hook held its answer back for 2.5 s); each marker was
+searched in stdout and stderr, on every sampled screen and the raw terminal
+stream, in every file under `COPILOT_HOME`, and in every model request. The
+hook ran in the form Hooknostic generates (`exec` + `args`, Node writing LF),
+in that form with CRLF, and as a shell-form control (`powershell: & "node"
+...`), the same command through the entry's shell string.
+
+| Entry form | Progress lines | Model requests, session log | `sessionStart`'s answer after them |
+| --- | --- | --- | --- |
+| `powershell` (shell form) | shown: TUI timeline as `● <message>`, `-p` stdout | absent | applied (`additionalContext` reached the model) |
+| `exec`, LF | shown nowhere | absent | dropped: no `hook.end` output, no context |
+| `exec`, CRLF | shown nowhere | absent | dropped |
+| `exec`, answer alone (control) | — | — | applied |
+
+The progress lines behaved the same for every event and in both spellings.
+Kept lines stayed in the timeline after the turn; the temporary ones from
+different hooks did too, except that `sessionStart`'s temporary line was
+replaced. The answer column is `sessionStart`'s alone: this probe cannot say
+whether the `{}` the other events printed was parsed.
+
+The `agentStop` and `subagentStop` answers are covered by the stop-notify
+playback watch (`packages/cli/test/harness-playback.test.ts`,
+`copilotStopNoticeWatch`), headless only, run on 1.0.101 and 1.0.123 on Windows
+and in a Debian `node:24.23.0-bookworm` container on 2026-12-08. Each event has
+a pair of sessions; the `subagentStop` pair runs an explore subagent through
+`task`. In the watch session an `exec` entry printing a kept and a temporary
+progress line and then `{decision: "block", reason}` showed neither line in
+`-p` stdout or stderr or any model request, and its block forced no further
+turn; a sibling answering `{systemMessage}` showed nothing either. In the
+control session the same block alone, beside the same `systemMessage` sibling,
+forced one more turn (a parent turn for `agentStop`, a subagent turn for
+`subagentStop`) whose request carried the reason. So on `agentStop` and
+`subagentStop` too, from an `exec` entry, a progress line is shown nowhere and
+costs the hook its answer, on both builds and both platforms. `preToolUse`
+answers after progress lines are unobserved. The same `subagentStop` entries in
+the `powershell` shell form showed their progress line in `-p` output on
+1.0.123 (`● <message>`).
+
+The `subagentStop` sessions also showed that Copilot fires `agentStop` when a
+subagent finishes, before `subagentStop`, on both builds; the payload, logged
+on 1.0.123, carries the subagent's `agentId` as `sessionId`, with `agentType:
+"explore"` and `parentAgentId`. A `{decision: "block"}` answer to that
+`agentStop` did not keep the subagent going on either build: `subagentStop`
+followed at once, no turn was added, and the reason reached no request. The `agentStop` pair therefore runs no subagent,
+and the `subagentStop` pair registers no `agentStop` entry.
+
+**Top-level and subagent `agentStop` (`turn.stop.prevent`).** The decoder maps
+both `agentStop` calls to `turn.stop`; the subagent's carries
+`correlation.agentId` and `parentAgentId` (fixture `turn-stop-subagent`, 1.0.101),
+the top-level turn's neither. The `stop-prevent` playback drive
+(`copilotSubagentStopBlockWatch`) pins the difference on 1.0.101 and 1.0.123, on
+Windows and in a Debian container (2026-12-09). Two sessions run an explore
+subagent, each with a native `agentStop` hook; one never blocks, the other blocks
+only the subagent's `agentStop`. That block added no turn against the baseline,
+and its reason reached no model request. Blocking the top-level `agentStop`
+instead forced a turn that carried its reason. So `turn.stop.prevent` is
+`approximate`: a prevention holds on the top-level turn only. A handler should
+check `correlation.agentId`, and use `agent.stop.prevent` (`subagentStop`) to keep
+a subagent going.
+
+Consequence: the channel is user-only, but on 1.0.123 Copilot strips progress
+lines only from a shell-form entry. Hooknostic generates `exec` entries, where
+a progress line is never shown and, on `sessionStart`, `agentStop` and
+`subagentStop`, costs the hook its answer, so the three `*.notify` cells stay
+`unsupported`, now
+with explicit rationales. Using the channel would mean generating a
+shell-form entry for those events, which the 1.0.101 quoting failure of the
+`command` form argued against; that is a decision for the owner, not a change
+here. The shell form was probed on Windows only (`powershell`); Linux's `bash`
+form was not.
+
+### Prompt context (`prompt-context`)
+
+Question: 1.0.101 dropped `userPromptSubmitted` `additionalContext`, so
+`prompt.before.context.add` is emulated through `modifiedPrompt`. The
+changelog says context from several such hooks reaches the model from 1.0.111,
+and the hooks reference still says config-file `modifiedPrompt` is dropped.
+What does each build deliver?
+
+Method: one headless session per variant (`claude-sonnet-4.5`, completions),
+a hook answering with nonce-marked fields, the first model request inspected
+for each marker and its message, and the session log read. Variants:
+`additionalContext` alone; two hooks each with one; `modifiedPrompt` alone;
+both fields; the PascalCase top-level field; and the PascalCase
+`hookSpecificOutput.additionalContext`. Run on 1.0.123, then on 1.0.111 and
+1.0.110 (scratch installs) to place the change.
+
+| Build | `additionalContext`, one hook | two hooks | `modifiedPrompt` | PascalCase top-level | `hookSpecificOutput` |
+| --- | --- | --- | --- | --- | --- |
+| 1.0.110 | reached the model | only the second hook's | replaced the prompt text | reached it | not probed |
+| 1.0.111 | reached the model | both, in order | replaced the prompt text | reached it | not probed |
+| 1.0.123 | reached the model | both, in order | replaced the prompt text | reached it | did not reach it |
+
+Where it reached the model, the context was appended to the user's own message
+as `\n\n<system_reminder>\n<context>\n</system_reminder>`, several hooks'
+contexts joined by a blank line inside one reminder, after a `modifiedPrompt`
+replacement when both were given. The session log recorded it in `hook.end`
+and `user.message`.
+
+Consequence: the profile splits at 1.0.111, the build that delivers every
+hook's context and the first one these captures prove. From 1.0.111
+`prompt.before.context.add` is `exact`, lowered to `additionalContext`; the
+legacy profile keeps the `modifiedPrompt` emulation, which every probed build
+still honours. Capability resolution takes the least capable level over a
+range, so a target reaching back before 1.0.111 (the recommended
+`>=1.0.101 <2` among them) stays emulated, and the generated shim decides its
+channel at build time by the same test: native only for a range within
+`>=1.0.111 <2`. `hooknostic dispatch` makes the same choice from the target's
+range. A playback drive checks the native channel whenever the lane verifies
+a build of 1.0.111 or later. Messages steered into a running turn (changelog
+1.0.115) were not probed.
+
+### Subagent stop guard (`subagent-stop`)
+
+Question: the hooks reference says a custom agent's own scoped `Stop` hooks
+stop counting after eight consecutive blocks, and its decision-control section
+describes an eight-block runaway guard. On 1.0.101 a session-scoped
+`subagentStop` hook blocked more than forty times. Does 1.0.123 bound it?
+
+Method: the parent runs an `explore` subagent through `task`; a repository
+`subagentStop` hook answers `{decision: "block", reason}` for its first forty
+calls and `{}` after. The loopback model answers every subagent turn with
+text, so only the hook keeps the subagent going. A second session gives a
+custom agent (`.github/agents/probe.agent.md`) the same blocking hook as a
+frontmatter `Stop` hook and runs it as the subagent.
+
+Observation (1.0.123, Windows): the session-scoped hook was called 41 times,
+and forty subagent requests followed a block; `stop_hook_active` was `false`
+on the first call and `true` on every later one. The custom agent was
+selected and ran, but its frontmatter `Stop` hook never started, so the
+scoped guard could not be observed from `-p`; why it did not run is not
+established.
+
+Consequence: `agent.stop.prevent` stays `approximate`, its rationale now
+naming 1.0.123: the eight-block guard does not bound the session-scoped hook
+Hooknostic generates, and the canonical event has no `stop_hook_active`.
+
+### Interactive approval (`interactive-approval-probe.mjs --loopback`)
+
+Question: changelog 1.0.115 says Esc on a hook permission prompt now stops the
+turn instead of letting the agent continue. What do Yes, No and Esc do on
+1.0.123?
+
+Method: the 1.0.101 pty driver, now able to script the call from the loopback
+model. A `preToolUse` hook answers `permissionDecision: "ask"`; the scripted
+shell call writes a marker file; the driver answers the dialog (`1. Yes`,
+`2. No (Esc to stop)`) and reads the session log and the loopback's request
+count. The loopback answers at once, so the driver no longer sends its second
+Enter once the dialog is up: on the first loopback runs that Enter selected
+Yes before the mode's own answer.
+
+| Answer | Permission result | Command | After the answer |
+| --- | --- | --- | --- |
+| Yes | `approved` | ran | one more model request; the agent finished |
+| No | `denied-interactively-by-user` | did not run | one more model request carrying "Denied by user via preToolUse hook prompt: approval probe"; the agent finished |
+| Esc | `cancelled` ("Session aborted"), with an `abort` event (`user_initiated`) | did not run | no further request; the screen showed "Operation cancelled by user" |
+| No, then Esc | as No | did not run | as No: the agent had continued before the Esc |
+
+Consequence: `tool.before.requestApproval` stays `exact`. Each choice is the
+user's, as the cell promises; the rationale now says No denies and lets the
+agent continue while Esc denies and ends the turn.
+
+### Plugin hooks and the sandbox (`plugin-env`)
+
+Question: the hooks reference says repository, user and plugin command hooks
+run inside the session sandbox, and that "a plugin hook can write to its data
+directory (`$COPILOT_PLUGIN_DATA`)". On 1.0.101 a plugin hook saw
+`PLUGIN_ROOT` but no `PLUGIN_DATA`. What does the generated dispatcher's
+process get on 1.0.123, and what may it write?
+
+Method: a `--plugin-dir` package laid out as Hooknostic generates one
+(Agent Plugins `plugin.json`, `com.github.copilot/hooks/hooks.json` running
+`exec: "node"` with `${PLUGIN_ROOT}/runtime/env-probe.mjs <event>`). On
+`sessionStart` and `preToolUse` the script records its environment and cwd
+and tries a write in the data directory, the plugin root, the project, the
+temp directory, and a directory outside all of them (this checkout's ignored
+`captured/`). Its record also rides back as `sessionStart`
+`additionalContext`, so a blocked log write still leaves the result in the
+model request. Run once plain and once with `--sandbox` (Windows 11; the
+`EPERM` results show the sandbox was enforced).
+
+| | Plain | `--sandbox` |
+| --- | --- | --- |
+| `PLUGIN_ROOT`, `COPILOT_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT` | the plugin directory | the same |
+| `COPILOT_PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA` | `$COPILOT_HOME/plugin-data/_direct/<hash>` | the same |
+| `PLUGIN_DATA` | unset | unset |
+| also set | `COPILOT_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, `COPILOT_HOOK_DIR` (the hooks file's folder), `COPILOT_HOOK_DEPTH=1`, `COPILOT_CLI=1` | the same |
+| cwd | the plugin root | the plugin root |
+| write: data directory, project, temp | ok | ok |
+| write: plugin root, outside | ok | `EPERM` |
+
+Consequence: no code change. The generated dispatcher reads the plugin root
+and writes nothing, so it runs as before inside the sandbox, as it did here.
+A portable handler that writes files is held to the data directory, the
+project and temp when the user turns the sandbox on; Hooknostic surfaces
+`ctx.plugin.root` but no data directory to handlers, so naming one for hooks
+(from `COPILOT_PLUGIN_DATA`) would be a proposal of its own. Copied installs
+(`installed-plugin-probe.mjs`) and Linux were not re-probed.
+
+### Lifecycle and trust notes (`trust`, `surface-probe-pty.mjs session-end`, `subagent-response`)
+
+Three changelog claims, each checked on 1.0.123 by effect, and one documented
+policy that was not:
+
+- **Plugin hooks in an untrusted folder** (changelog 1.0.119). A repository
+  `sessionStart` hook and a `--plugin-dir` one, run once with `--trust-folder`
+  and `COPILOT_ALLOW_ALL=true`, once with neither (`COPILOT_ALLOW_ALL=1`
+  approves tools without trusting the folder): trusted, both ran; untrusted,
+  only the plugin's did. Trust stays a prerequisite of project delivery only;
+  `docs/installing-artifacts.md` says so.
+- **`sessionEnd` before the first prompt** (changelog 1.0.115). A TUI session
+  closed with `/exit` before any prompt fired neither `sessionStart` nor
+  `sessionEnd`; a control that sent one prompt fired both, `reason:
+  "user_exit"`. The pair stays balanced; the `session.end.observe` rationale
+  says so.
+- **`subagentStop` `modifiedResponse`** (hooks reference only). A hook
+  answering `{modifiedResponse: <marker>}` replaced the subagent's own text in
+  the task result the parent's next request carried; the original was absent
+  from it, and `-p` printed the replacement. No capability id names a
+  subagent-result rewrite, so this stays evidence for a proposal.
+- **Enterprise policy.** The hooks reference documents
+  `strictPluginOnlyCustomization` (blocks standalone user and repository
+  hooks; the 2026-11-16 changelog extends it to skills, custom agents, MCP
+  servers and extensions) and `allowManagedHooksOnly` (only managed hooks and
+  hooks of plugins managed settings require). Probing them needs managed
+  settings, so they are recorded as doc-derived prerequisites in
+  `docs/installing-artifacts.md` and `docs/project-integration.md`.
 
 ## Declined events
 
@@ -357,3 +803,8 @@ project that also targets Claude Code, **Copilot denied every shell call**.
 - Any host without a native platform package.
 - The `permission_prompt`, `elicitation_dialog` and `shell_detached_completed`
   notification types; the event is declined whatever its type.
+- From the 1.0.123 re-probe: why a custom agent's frontmatter `Stop` hook did
+  not run for it as a `-p` subagent; prompt hooks on a message steered into a
+  running turn (changelog 1.0.115); progress lines, the sandbox and the
+  Claude-settings exclusion on Linux; enterprise managed settings; and the
+  first build that states `toolCallId`, which the decoder does not read yet.

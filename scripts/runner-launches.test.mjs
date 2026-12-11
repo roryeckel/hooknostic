@@ -35,6 +35,7 @@ import { piHarness } from "../packages/adapter-pi/src/harness.ts";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { realLocation } from "./drive-capture-session-utils.mjs";
 import { REQUIRED_VALUES, runnerEnvironment } from "./isolated-launch.mjs";
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const OPENCODE_V2 = opencodeV2Harness.referenceVersion;
@@ -524,8 +525,9 @@ describe("what a capture runner does to a location its caller names", () => {
 // its first launch, and writes only under --out.
 describe("file-tools", () => {
   it("imports, reaches its first launch (a stand-in claude), and writes only under --out", () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hooknostic-file-tools-")));
-    temp.push(dir);
+    // Inside the live run's folder, where the stand-ins written here are
+    // registered: the launch check starts no other (scripts/harness-launch.mjs).
+    const dir = standInTemp("file-tools-");
     const log = join(dir, "starts.jsonl");
     const standIn = join(dir, "stand-in.mjs");
     writeFileSync(
@@ -547,6 +549,7 @@ describe("file-tools", () => {
         );
         chmodSync(join(bin, name), 0o755);
       }
+      registerStandIn(join(bin, process.platform === "win32" ? `${name}.cmd` : name));
     }
     const work = join(dir, "temp");
     mkdirSync(work);

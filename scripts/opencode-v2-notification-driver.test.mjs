@@ -6,6 +6,9 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { expect, it, vi } from "vitest";
 
 import { driveNotifications } from "../.capture/opencode-v2/notification-drive.mjs";
+import { checkHarnessLaunch } from "./harness-launch.mjs";
+import { writeStandIns } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
 
 it("waits for terminal exit after one interrupt without writing to a closing input pipe", async () => {
   // Constructed transport regression: ConPTY can report exit after its input
@@ -26,8 +29,17 @@ it("waits for terminal exit after one interrupt without writing to a closing inp
   try {
     const trace = join(root, "trace.jsonl");
     await writeFile(trace, JSON.stringify({ phase: "client-received" }) + "\n");
+    // Every v2 launch starts only what the launch check approved: a stand-in
+    // here, which the fake terminal never runs.
+    const stand = writeStandIns(standInTemp("notification-stand-in-"), join(root, "never-run.mjs"), {
+      names: ["opencode"],
+    });
+    const executable = checkHarnessLaunch(
+      "opencode",
+      join(stand, process.platform === "win32" ? "opencode.cmd" : "opencode"),
+    );
     await driveNotifications({
-      executable: "fake",
+      executable,
       root,
       project: root,
       env: { HKN_NOTIFICATION_TRACE: trace },

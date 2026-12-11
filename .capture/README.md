@@ -116,14 +116,18 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   `except` option keeps a name that a pattern would remove.
 - On Windows a child reads a name in any case, so an inherited
   `Openai_Api_Key` reaches it as `OPENAI_API_KEY`. There, both functions
-  remove every spelling, and a pattern ignores case. Elsewhere, names are exact.
+  remove every spelling, and a pattern ignores case. Elsewhere, names are exact
+  unless the caller passes `caseInsensitive: true`, which removes every
+  spelling on every platform.
 - For an enclosing Claude Code session's variables, use one of the two shared
   filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
   TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`
   removes every name that starts CLAUDE, plus `others`. Both keep Claude Code's
   Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
   because it is the host's shell configuration, not session state. Elsewhere,
-  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has.
+  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has. With
+  `caseInsensitive: true` both remove every spelling on POSIX as well, as the
+  playback lane's Claude PTY drives and the Copilot surface probe ask.
 - The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,
   so a runner that reuses either one follows the same rule. Its credential
   list is `CREDENTIAL_NAMES` there. The driver's own drives no longer use

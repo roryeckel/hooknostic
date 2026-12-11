@@ -47,6 +47,7 @@ import {
 } from "./drive-capture-session-utils.mjs";
 import { CREDENTIAL_NAMES, deleteNames, withoutNames } from "./environment-names.mjs";
 import { harnessFixtureDirs } from "./harness-fixture-dirs.mjs";
+import { checkHarnessLaunch, launchHarness } from "./harness-launch.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -64,9 +65,11 @@ const {
   playbackLaunch,
   prepareOpenCodePluginDependency,
   profileReadLimit,
+  launchEnvironment,
   runLaunched,
   startModelPlayback,
   runProcess,
+  writeCodexAccountSkillRules,
   writePiProviderExtension,
 } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 
@@ -74,12 +77,35 @@ const DRIVE_PROMPT = "Use the shell tool exactly once to print the word drift-pr
 const DRIVE_TIMEOUT_MS = 120_000;
 
 /**
- * Credential-scrubbed environment: the drive must never see model tokens. On
- * Windows every spelling goes, since a child reads an inherited
- * `Openai_Api_Key` as OPENAI_API_KEY.
+ * Starts the harness `harness` (its binary's name) in `launch`, as
+ * runLaunched would, after checkHarnessLaunch has resolved the exact file a
+ * launch with the launch's environment in its working folder starts and
+ * allowed it (scripts/harness-launch.mjs): under a test runner a registered
+ * stand-in, or the real one a case granted while its playback lane is
+ * selected. It starts what launchHarness decides immediately before the spawn:
+ * a registered stand-in with its prefix, still the file approved. Every drive
+ * here starts its harness through this.
  */
-export function withoutCredentials() {
-  return withoutNames(process.env, CREDENTIAL_NAMES);
+function runHarness(launch, harness, args, options = {}) {
+  const cwd = options.cwd ?? launch.project;
+  const { env } = launchEnvironment(launch, options.extra);
+  const file = checkHarnessLaunch(harness, harness, { env, cwd });
+  const started = launchHarness(file, args);
+  return runLaunched(launch, started.command, started.args, options);
+}
+
+/**
+ * Credential-scrubbed environment: the drive must never see model tokens.
+ * Every spelling goes, under every platform's rules, whatever host this runs
+ * on: a Windows child reads an inherited `Openai_Api_Key` as OPENAI_API_KEY,
+ * and on POSIX the other spellings are variables no harness needs.
+ * `platform` names whose rules apply (this host's by default); every
+ * spelling goes under each.
+ *
+ * @param {{ platform?: string }} [options]
+ */
+export function withoutCredentials({ platform = process.platform } = {}) {
+  return withoutNames(process.env, CREDENTIAL_NAMES, { platform, caseInsensitive: true });
 }
 
 /**
@@ -484,7 +510,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { confi
     prepared: { CLAUDE_CONFIG_DIR: configDir },
     keep: ["CLAUDE_CODE_GIT_BASH_PATH", ...keep],
   });
-  const result = await runLaunched(
+  const result = await runHarness(
     launch,
     "claude",
     [
@@ -537,7 +563,7 @@ async function drivePi(scratch, model, toolName) {
     set: { HOME: scratch, USERPROFILE: scratch },
     roots: [scratch],
   });
-  return runLaunched(
+  return runHarness(
     launch,
     "pi",
     [
@@ -582,11 +608,19 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
     keep,
   });
   reportLimit("codex", scratch);
+  // On Windows the account's own skills, disabled by rule in the drive's
+  // CODEX_HOME/config.toml (writeCodexAccountSkillRules): the limit above says
+  // Codex reads them; the rules keep them out of the session.
+  writeCodexAccountSkillRules({
+    codexHome: codexHome ?? launch.values.CODEX_HOME,
+    projectDir: scratch,
+    root: codexHome === undefined ? launch.root : [launch.root, codexHome],
+  });
   // Codex refuses to run outside a git repo ("Not inside a trusted directory")
   // — git init in the scratch dir is a capture-skill trap, same as the
   // playback lane. In the launch: git reads no global or system config.
   await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
-  const result = await runLaunched(
+  const result = await runHarness(
     launch,
     "codex",
     [
@@ -646,7 +680,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
   const launch = openCodeLaunch(scratch, { keep });
   await runLaunched(launch, "git", ["init"], { timeoutMs: 30_000 });
   reportLimit("opencode-v1", scratch);
-  const result = await runLaunched(
+  const result = await runHarness(
     launch,
     "opencode",
     ["run", prompt, "--model", `drift/${modelLabel}`, "--print-logs", "--log-level", "DEBUG"],
@@ -690,7 +724,7 @@ export async function driveCopilot(
   });
   const copilotHome = launch.values.COPILOT_HOME;
   const localAppData = platform === "win32" ? launch.values.LOCALAPPDATA : undefined;
-  const result = await runLaunched(launch, "copilot", args, {
+  const result = await runHarness(launch, "copilot", args, {
     timeoutMs: DRIVE_TIMEOUT_MS,
     extra: {
       // BYOK: no GitHub login; chat completions against the loopback or proxy.

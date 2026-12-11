@@ -2,7 +2,10 @@
 // environment reads those names. On Windows names are case-insensitive: a child
 // reading OPENAI_API_KEY gets an inherited `Openai_Api_Key`, so a variable is
 // gone only once every spelling of its name is. Elsewhere another spelling is
-// another variable, and names stay exact.
+// another variable, and names stay exact, unless a caller asks for
+// `caseInsensitive` matching: every spelling on every platform. Windows
+// always folds, whatever a caller asks, since its child reads every spelling
+// as one name.
 //
 // Plain JavaScript with no dependencies, so the drift driver, the capture
 // runners under .capture/ and the tests import it without a build step.
@@ -15,10 +18,12 @@
  *
  * @param {Iterable<string | RegExp>} names
  * @param {string} platform
+ * @param {boolean} [caseInsensitive] ignore case on POSIX too (Windows always does)
  * @returns {(name: string) => boolean}
  */
-function nameTest(names, platform) {
-  const folded = platform === "win32";
+function nameTest(names, platform, caseInsensitive = false) {
+  // Windows names are case-insensitive whatever a caller asks.
+  const folded = platform === "win32" || caseInsensitive === true;
   const fold = (name) => (folded ? name.toUpperCase() : name);
   const exact = new Set();
   const patterns = [];
@@ -40,14 +45,16 @@ function nameTest(names, platform) {
  * @template {Record<string, string | undefined>} Env
  * @param {Env} env
  * @param {Iterable<string | RegExp>} names exact names, or patterns
- * @param {{ except?: Iterable<string | RegExp>, platform?: string }} [options]
+ * @param {{ except?: Iterable<string | RegExp>, platform?: string, caseInsensitive?: boolean }} [options]
  *   `except` keeps what it matches even where `names` matches too; `platform`
- *   is whose rules apply, this process's by default.
+ *   is whose rules apply, this process's by default; `caseInsensitive` matches
+ *   names ignoring case on POSIX as well. Windows always ignores case: false
+ *   there still removes every spelling.
  * @returns {Env}
  */
-export function deleteNames(env, names, { except = [], platform = process.platform } = {}) {
-  const removed = nameTest(names, platform);
-  const kept = nameTest(except, platform);
+export function deleteNames(env, names, { except = [], platform = process.platform, caseInsensitive } = {}) {
+  const removed = nameTest(names, platform, caseInsensitive);
+  const kept = nameTest(except, platform, caseInsensitive);
   for (const name of Object.keys(env)) {
     if (removed(name) && !kept(name)) delete env[name];
   }
@@ -61,7 +68,7 @@ export function deleteNames(env, names, { except = [], platform = process.platfo
  *
  * @param {Record<string, string | undefined>} env
  * @param {Iterable<string | RegExp>} names
- * @param {{ except?: Iterable<string | RegExp>, platform?: string }} [options]
+ * @param {{ except?: Iterable<string | RegExp>, platform?: string, caseInsensitive?: boolean }} [options]
  * @returns {Record<string, string | undefined>}
  */
 export function withoutNames(env, names, options) {
@@ -163,7 +170,8 @@ export const CREDENTIAL_SELECTORS = Object.freeze([
  * {@link CREDENTIAL_NAMES}, any {@link CREDENTIAL_SHAPE} name,
  * {@link CREDENTIAL_SELECTORS}, and an enclosing Claude Code session's
  * variables ({@link withoutClaudeSession}), each in every spelling on Windows.
- * The drift driver's `withoutCredentials()` removes only CREDENTIAL_NAMES.
+ * The drift driver's `withoutCredentials()` removes CREDENTIAL_NAMES and the
+ * playback lane's strip (packages/cli/test/harness-playback.ts).
  *
  * @param {Record<string, string | undefined>} env
  * @param {{ platform?: string }} [options]
@@ -187,16 +195,19 @@ const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
  * processes it starts, so a harness started from inside one does not run as
  * its child: CLAUDECODE, AI_AGENT, TRACEPARENT, and every CLAUDE_* name but
  * the Git Bash locator, which stays on every platform (in any spelling on
- * Windows).
+ * Windows). `caseInsensitive` removes every spelling on POSIX too, as the
+ * playback lane's Claude PTY drives and the Copilot surface probe ask; by
+ * default POSIX names are exact, as the standalone capture runners have them.
  *
  * @param {Record<string, string | undefined>} env
- * @param {{ platform?: string }} [options]
+ * @param {{ platform?: string, caseInsensitive?: boolean }} [options]
  * @returns {Record<string, string | undefined>}
  */
-export function withoutClaudeSession(env, { platform = process.platform } = {}) {
+export function withoutClaudeSession(env, { platform = process.platform, caseInsensitive } = {}) {
   return withoutNames(env, ["CLAUDECODE", "AI_AGENT", "TRACEPARENT", /^CLAUDE_/], {
     except: [GIT_BASH_LOCATOR],
     platform,
+    caseInsensitive,
   });
 }
 
@@ -205,17 +216,19 @@ export function withoutClaudeSession(env, { platform = process.platform } = {}) 
  * every one `others` matches, and returns `env`: the wider filter some runners
  * apply for an enclosing Claude Code session. On Windows it keeps the Git Bash
  * locator, in any spelling. Elsewhere it deletes exactly what `/^CLAUDE/` and
- * `others` match, the locator included.
+ * `others` match, the locator included, or every spelling of each with
+ * `caseInsensitive`.
  *
  * @template {Record<string, string | undefined>} Env
  * @param {Env} env
  * @param {Iterable<string | RegExp>} [others]
- * @param {{ platform?: string }} [options]
+ * @param {{ platform?: string, caseInsensitive?: boolean }} [options]
  * @returns {Env}
  */
-export function deleteClaudeNames(env, others = [], { platform = process.platform } = {}) {
+export function deleteClaudeNames(env, others = [], { platform = process.platform, caseInsensitive } = {}) {
   return deleteNames(env, [/^CLAUDE/, ...others], {
     except: platform === "win32" ? [GIT_BASH_LOCATOR] : [],
     platform,
+    caseInsensitive,
   });
 }

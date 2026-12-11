@@ -127,6 +127,12 @@ const SCOPE = deriveScope();
  */
 const INVENTORY = {
   "packages/cli/test/harness-playback.ts": [
+    ['const killed = spawnSync("taskkill"', 1, KILL_TREE],
+    [
+      'execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch }), stdio: "ignore" });',
+      1,
+      "excepted: git init in a scratch project under helperProcessEnv (no account Git configuration); it starts no harness",
+    ],
     [
       "const child = spawn(process.execPath, args, {",
       1,
@@ -145,6 +151,36 @@ const INVENTORY = {
     ],
   ],
   "packages/cli/test/harness-playback.test.ts": [
+    [
+      'const short = spawnSync("cmd.exe", ["/d", "/c",',
+      1,
+      "excepted: cmd expands the scratch folder's 8.3 short name; it starts no harness",
+    ],
+    [
+      'const result = spawnSync("git", ["config", "--show-origin",',
+      1,
+      "checked: copilotAccountEnv's environment, the builder under test; git reads its configuration only",
+    ],
+    [
+      'const child = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]',
+      1,
+      "checked: copilotAccountEnv's environment, the builder under test; Node prints its pid",
+    ],
+    [
+      'const result = spawnSync(process.execPath, ["--experimental-strip-types", parent, home("inherit")]',
+      1,
+      "excepted: a Node parent that collects coverage, to test copilotAccountEnv's child; it starts no harness",
+    ],
+    [
+      'const npmCache = execSync("npm config get cache"',
+      1,
+      "excepted: npm reads its cache setting; it starts no harness",
+    ],
+    [
+      'execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch: dir }) });',
+      2,
+      "excepted: git init in a scratch project under helperProcessEnv (no account Git configuration); it starts no harness",
+    ],
     [
       'const result = await runProcess("node", [script, ...ARGS]',
       1,
@@ -301,9 +337,9 @@ const INVENTORY = {
   ],
   ".capture/opencode-v2/drive.mjs": [
     [
-      "const result = await runProcess(command, args, {",
+      "const result = await runProcess(launch.command, launch.args, {",
       1,
-      "checked: runCaptureProcess, whose callers pass the drive's launch env or packageStepEnv",
+      "checked: runCaptureProcess, whose callers pass the drive's launch env or packageStepEnv; a harness start's command is launchHarness's",
     ],
     ['await runCaptureProcess("pnpm-pack"', 1, 'checked: packageStepEnv("pnpm") (assertPlaybackLaunch)'],
     [/^await runCaptureProcess\($/, 1, 'checked: packageStepEnv("npm") (assertPlaybackLaunch)'],
@@ -484,17 +520,25 @@ const INVENTORY = {
     ],
   ],
   ".capture/opencode-v2/lifecycle.mjs": [
-    ['server = spawn(executable, ["serve"', 1, "checked: env and project from drive.mjs's launch"],
+    [
+      "server = spawn(serverStart.command, serverStart.args, {",
+      1,
+      "checked: launchHarness's command for the file drive.mjs checked, with env and project from drive.mjs's launch (and, in the route modes, checkStart before each start)",
+    ],
   ],
   ".capture/opencode-v2/nested.mjs": [
     [
-      'const server = spawn(executable, ["serve"',
+      "const server = spawn(launch.command, launch.args, {",
       1,
-      "checked: env from drive.mjs's launch, cwd a folder in its project",
+      "checked: launchHarness's command for the file drive.mjs checked, with env and project from drive.mjs's launch",
     ],
   ],
   ".capture/opencode-v2/notification-drive.mjs": [
-    ['const child = spawn(executable, ["--standalone"', 1, "checked: env and project from drive.mjs's launch"],
+    [
+      "const child = spawn(launch.command, launch.args, {",
+      1,
+      "checked: launchHarness's command for the file drive.mjs checked, with env and project from drive.mjs's launch",
+    ],
   ],
   ".capture/pi/run-capture.mjs": [
     ['const result = await runProcess("pi", args, { cwd, env,', 1, "checked: the run's caseLaunch (assertCaseLaunch)"],
@@ -524,11 +568,121 @@ const INVENTORY = {
       "excepted: the claude mode's paid frontmatter turn, as the account (README)",
     ],
   ],
+  ".capture/copilot/installed-plugin-probe.mjs": [
+    [
+      'const child = spawn("copilot", args, {',
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/interactive-skill-probe.mjs": [
+    [
+      "const result = spawnSync(copilotBinary(), args, {",
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/isolation.mjs": [
+    [
+      "return execFileSync(command, args, { ...options, env });",
+      1,
+      "excepted: a Copilot capture helper (git, npm, a server, a --version) under helperEnv or harnessProbeEnv (.capture/copilot/isolation.mjs) in a scratch folder; not yet on isolated-launch.mjs",
+    ],
+    [
+      "return spawn(command, args, { ...options, env: helperEnv(scratch, extra) });",
+      1,
+      "excepted: a Copilot capture helper (git, npm, a server, a --version) under helperEnv or harnessProbeEnv (.capture/copilot/isolation.mjs) in a scratch folder; not yet on isolated-launch.mjs",
+    ],
+    [
+      'return execFileSync(bin, ["--version"], { cwd: scratch, env,',
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/probe.mjs": [
+    [/\bentry: exec\("shape-/, 6, "excepted: exec builds a hook entry's object for the hook file; it starts nothing"],
+    [
+      /^const result = spawnSync\($/,
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/project-transport-probe.mjs": [
+    [
+      /^const result = spawnSync\($/,
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/session-start-notify.mjs": [
+    [
+      /^result = await runProcess\($/,
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/surface-probe.mjs": [
+    [
+      /^result = await runProcess\($/,
+      2,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/transport-probe.mjs": [
+    [
+      /^const result = spawnSync\($/,
+      1,
+      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/harness-playback/codex-account-skills.mjs": [
+    [
+      'await runProcess("git", ["init", "-q"], {',
+      1,
+      "excepted: git init in a scratch project under helperProcessEnv (no account Git configuration); it starts no harness",
+    ],
+    [
+      /^const result = await runProcess\($/,
+      1,
+      "excepted: the Codex account-skills control, in its disposable profile (assertScratchEnv); refused on Windows; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/interrupt/copilot-pty.mjs": [
+    [
+      /^const [ab] = await runProcess\("[AB]", /,
+      2,
+      "excepted: the runner's own runProcess(label, args, cases), which starts each case's PTY in copilotCaptureEnv",
+    ],
+  ],
+  ".capture/reply-surrogates/drive.mjs": [
+    [
+      "result = await runProcess(BIN, args, { cwd: project, env: environment(root, home, playback.baseUrl),",
+      1,
+      "excepted: a reply-surrogate case, in surrogateEnvironment (and copilotCaptureEnv for Copilot) in its own root; not yet on isolated-launch.mjs",
+    ],
+  ],
+  "scripts/stand-in-run.mjs": [
+    [
+      "out = execFileSync(",
+      1,
+      "excepted: PowerShell reads a process's start time, with toolEnvironment(); it starts no harness",
+    ],
+    [
+      'const result = spawnSync("/bin/ps", ["-o", "lstart=",',
+      1,
+      "excepted: ps reads a process's start time, with toolEnvironment(); it starts no harness",
+    ],
+  ],
 };
 
 /** file -> [pattern, count, reason] for lines that hand this process's environment on whole. */
 const WHOLE_ENV_ALLOWED = {
   "packages/cli/test/harness-playback.test.ts": [
+    [
+      "env: { ...process.env, NODE_V8_COVERAGE: coverage },",
+      1,
+      "a Node parent that collects coverage, to test copilotAccountEnv's child",
+    ],
     ['await runProcess("node", [script, ...ARGS], { cwd: dir, env: process.env', 1, "runProcess's own quoting test"],
     ["const env = { ...process.env, PATH:", 1, "runProcess's own lookup test, with a stand-in folder first on PATH"],
     ["resolveNativeExecutable(name, { ...process.env, PATH:", 1, "a lookup; nothing starts"],

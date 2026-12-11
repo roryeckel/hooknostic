@@ -768,7 +768,9 @@ export function toolFolder() {
 /**
  * The settings a caller hands a runner it starts (a capture runner, drive.mjs),
  * by exact name, when it has them: the lane and the harness build it selects,
- * the selected binary, the network mode, and the ripgrep cache.
+ * the selected binary, the network mode, and the ripgrep cache; and, under the
+ * test runner, the live stand-in run and a case's real-harness grant, which the
+ * runner's launch check reads (scripts/harness-launch.mjs).
  */
 export const RUNNER_SETTINGS = Object.freeze([
   "HOOKNOSTIC_PLAYBACK",
@@ -776,6 +778,8 @@ export const RUNNER_SETTINGS = Object.freeze([
   "HOOKNOSTIC_PLAYBACK_NETWORK",
   "HKN_OPENCODE_BINARY",
   "HKN_RIPGREP_DIR",
+  "HKN_STAND_IN_RUN",
+  "HKN_REAL_HARNESS",
 ]);
 
 /**

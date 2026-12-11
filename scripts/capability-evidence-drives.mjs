@@ -49,6 +49,28 @@ const STOP_PREVENT_THREE =
   "requires a third model request, but not that it carries the prevention reason, and runs no no-prevention control";
 
 /**
+ * Copilot's stop-prevent drive: the generated hook's third request, then
+ * copilotSubagentStopBlockWatch, the gap turn.stop.prevent's approximate
+ * rating documents, checked against a session that never blocks.
+ */
+const COPILOT_STOP_PREVENT =
+  `${STOP_PREVENT_THREE}. It then checks the gap the approximate rating documents: a native block on a ` +
+  "subagent's agentStop, which also decodes to turn.stop, adds no turn and reaches no request against a " +
+  "session that never blocks, and both the subagent's and the top-level agentStop fire";
+
+/**
+ * The prevention controls of Copilot's stop-notify watch. Each is a native
+ * exec entry answering the generated hook's encoding ({decision: "block",
+ * reason} on exit 0), checked against the watch session, whose identical block
+ * is lost after progress lines. The generated hook's preventStop is not what
+ * runs.
+ */
+const copilotStopControl = (event) =>
+  `the reply-only control: a native ${event} entry in the generated exec form answering {decision: "block", reason} ` +
+  "must force exactly one more turn than the watch session, whose same block follows progress lines and is lost, " +
+  "and its reason must reach a model request; the generated hook's own preventStop is not what runs";
+
+/**
  * Per registry scenario: what its drive asserts on every lane (`default`),
  * with `lanes` replacing it where the drive branches by harness. `fields`
  * lists optional event fields (ADR-0027) the drive asserts where they are
@@ -122,12 +144,10 @@ export const SCENARIO_ASSERTIONS = {
   // never exercised.
   "stop-prevent": {
     default: [...partial(STOP_PREVENT_TWO, "turn.stop.prevent"), ...effect("turn.stop.observe")],
-    lanes: Object.fromEntries(
-      ["copilot", "opencode-v1"].map((lane) => [
-        lane,
-        [...partial(STOP_PREVENT_THREE, "turn.stop.prevent"), ...effect("turn.stop.observe")],
-      ]),
-    ),
+    lanes: {
+      "opencode-v1": [...partial(STOP_PREVENT_THREE, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+      copilot: [...partial(COPILOT_STOP_PREVENT, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+    },
   },
   // The notice must reach no model request and no headless output. That it is
   // shown to the user rests on each harness's .capture probe (ADR-0036).
@@ -156,6 +176,17 @@ export const SCENARIO_ASSERTIONS = {
           "turn.stop.notify",
         ),
         ...effect("turn.stop.observe"),
+      ],
+      // copilotStopNoticeWatch, a watch and a control session per event
+      // (agentStop, and subagentStop around an explore subagent): no native
+      // progress line or systemMessage, and no dropped notify marker, may reach
+      // headless output or a model request (inverted); the trace must hold both
+      // turn.stop and agent.stop; and each control's block must take effect.
+      copilot: [
+        ...inverted("turn.stop.notify", "agent.stop.notify"),
+        ...effect("turn.stop.observe", "agent.stop.observe"),
+        ...partial(copilotStopControl("agentStop"), "turn.stop.prevent"),
+        ...partial(copilotStopControl("subagentStop"), "agent.stop.prevent"),
       ],
     },
   },

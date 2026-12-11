@@ -16,7 +16,7 @@ import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core"
 import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
-import { applyCopilot } from "./apply.js";
+import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { decodeCopilot } from "./decode.js";
 import { copilotHookRuntimePath, copilotHooksPath, generateCopilotArtifacts } from "./generate.js";
 import { copilotHarness } from "./harness.js";
@@ -35,7 +35,8 @@ import {
 
 export { copilotHarness } from "./harness.js";
 export { copilotHookEntryProblem } from "./hook-entries.js";
-export { copilotCapabilityProfiles } from "./profile.js";
+export { COPILOT_LEGACY_RANGE, COPILOT_PROMPT_CONTEXT_RANGE, copilotCapabilityProfiles } from "./profile.js";
+export type { CopilotApplyOptions, CopilotPromptContextChannel } from "./apply.js";
 export { copilotAgentPluginProjector, nativeCopilotAgentPluginProjector } from "./project-agent-plugin.js";
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyCopilot } from "./apply.js";
@@ -91,6 +92,7 @@ export function copilotShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  promptContext?: CopilotPromptContextChannel;
 }): string {
   return [
     `import { runCopilotCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-copilot/shim";`,
@@ -106,9 +108,30 @@ export function copilotShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.promptContext !== undefined ? [`  promptContext: ${JSON.stringify(options.promptContext)},`] : []),
     `});`,
     "",
   ].join("\n");
+}
+
+/**
+ * The prompt.before context channel a resolved `prompt.before.context.add`
+ * rating describes. The rating is the one source: `exact` is the native
+ * `additionalContext` lowering of the profile from 1.0.111, and every other
+ * level (the legacy profile's `emulated`, or the least capable rating of a
+ * range that reaches back before 1.0.111) is the `modifiedPrompt` emulation.
+ * The build hands the shim its resolved levels, and `hooknostic dispatch`
+ * resolves the target's range the same way, so neither can encode a channel
+ * the rating does not claim (a prerelease target included).
+ */
+function copilotPromptContextChannel(level: SupportLevel | undefined): CopilotPromptContextChannel {
+  return level === "exact" ? "additionalContext" : "modifiedPrompt";
+}
+
+/** The channel for a target range, through the capability resolution a build uses. */
+function promptContextChannelFor(range: string): CopilotPromptContextChannel {
+  const resolved = resolveCapabilityMatrix("copilot", copilotCapabilityProfiles, range);
+  return copilotPromptContextChannel(resolved.matrix?.["prompt.before.context.add"]?.level);
 }
 
 export function copilotAdapter(): HarnessAdapter {
@@ -158,7 +181,11 @@ export function copilotAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return copilotShimEntrySource(options);
+      // The channel follows the rating the build resolved for this target.
+      return copilotShimEntrySource({
+        ...options,
+        promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
+      });
     },
 
     shimAliases() {
@@ -244,7 +271,17 @@ export function copilotAdapter(): HarnessAdapter {
       async decode(nativeEvent, invocation, nativeEventName?: string) {
         return decodeCopilot(nativeEvent, invocation, nativeEventName);
       },
-      apply: applyCopilot,
+      // The encoding a shim built for the same range uses; without a range,
+      // the emulation every supported build honours.
+      apply: (result, nativeEvent, invocation) =>
+        applyCopilot(
+          result,
+          nativeEvent,
+          invocation,
+          invocation.targetRange === undefined
+            ? {}
+            : { promptContext: promptContextChannelFor(invocation.targetRange) },
+        ),
     },
   };
 }

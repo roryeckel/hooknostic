@@ -15,7 +15,14 @@ their native binaries. Each case had a disposable home (`CLAUDE_CONFIG_DIR`,
 The 2026-12-09 runs removed those names only as spelled in upper case. The
 driver now removes every spelling on Windows, and every inherited spelling of a
 name a case sets, and it removes an inherited `HKN_CAPTURE_DIR` too
-(`environment.mjs`, `scripts/environment-names.mjs`).
+(`environment.mjs`, `scripts/environment-names.mjs`). A Copilot case, and the
+Copilot `--version` call, now also go through `.capture/copilot/isolation.mjs`.
+That gives a scratch account home in the case's folder, with `HOME`,
+`USERPROFILE`, and on Windows `APPDATA` and `LOCALAPPDATA`, and no inherited
+XDG directory, and it is checked before Copilot starts. The recorded Copilot
+runs inherited the account's `HOME`, `USERPROFILE`, application data and any
+XDG directory, and their `--version` ran with the shell's whole environment.
+The Claude Code branch's `--version` still does.
 
 ## Method
 

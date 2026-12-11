@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.123",
+    "nativeEvent": "permissionRequest"
+  },
+  "session": {
+    "id": "0f9ae571-691c-4fff-84d1-775566e655ef",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-create-claude-BnpNBB\\project"
+  },
+  "correlation": {},
+  "event": "permission.request",
+  "tool": {
+    "kind": "file.edit",
+    "nativeName": "edit",
+    "input": {
+      "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-create-claude-BnpNBB\\project\\created.txt",
+      "diff": "\ndiff --git a/C:/Users/user/AppData/Local/Temp/hkn-copilot-surface-create-claude-BnpNBB/project/created.txt b/C:/Users/user/AppData/Local/Temp/hkn-copilot-surface-create-claude-BnpNBB/project/created.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/C:/Users/user/AppData/Local/Temp/hkn-copilot-surface-create-claude-BnpNBB/project/created.txt\n@@ -1,0 +1,1 @@\n+created\n"
+    }
+  }
+}

@@ -99,6 +99,60 @@ describe("deleteNames", () => {
 /** `env` without the names `removed` tests true for: a filter as the runners wrote it before it ignored case. */
 const filteredBefore = (env, removed) => Object.fromEntries(Object.entries(env).filter(([name]) => !removed(name)));
 
+describe("caseInsensitive", () => {
+  const inherited = { Git_Config_Parameters: "a", GIT_CONFIG_PARAMETERS: "b", node_options: "c", Kept: "d" };
+  const names = ["GIT_CONFIG_PARAMETERS", /^NODE_/];
+
+  it("keeps a POSIX name's other spellings by default, as other variables", () => {
+    expect(Object.keys(withoutNames(inherited, names, { platform: "linux" })).sort()).toEqual(
+      ["Git_Config_Parameters", "Kept", "node_options"].sort(),
+    );
+  });
+
+  it("removes every spelling on every platform when asked, and keeps what except names in any spelling", () => {
+    for (const platform of ["linux", "darwin", "win32"]) {
+      expect(Object.keys(withoutNames(inherited, names, { platform, caseInsensitive: true })), platform).toEqual([
+        "Kept",
+      ]);
+      expect(
+        Object.keys(
+          withoutNames(inherited, names, { platform, caseInsensitive: true, except: ["git_config_parameters"] }),
+        ).sort(),
+        platform,
+      ).toEqual(["GIT_CONFIG_PARAMETERS", "Git_Config_Parameters", "Kept"].sort());
+    }
+  });
+});
+
+describe("caseInsensitive: false", () => {
+  // Windows names are case-insensitive whatever a caller asks: there a child
+  // reads every spelling as one name, so matching always folds. The option
+  // asks for exact names on POSIX only.
+  const inherited = { Git_Config_Parameters: "a", node_options: "b", Kept: "c" };
+  const names = ["GIT_CONFIG_PARAMETERS", /^NODE_/];
+
+  it("still removes every spelling under Windows rules", () => {
+    expect(Object.keys(withoutNames(inherited, names, { platform: "win32", caseInsensitive: false }))).toEqual([
+      "Kept",
+    ]);
+    expect(
+      Object.keys(
+        withoutNames(inherited, names, {
+          platform: "win32",
+          caseInsensitive: false,
+          except: ["git_config_parameters"],
+        }),
+      ),
+    ).toEqual(["Git_Config_Parameters", "Kept"]);
+  });
+
+  it.for(["linux", "darwin"])("keeps another spelling under %s rules, as another variable", (platform) => {
+    expect(Object.keys(withoutNames(inherited, names, { platform, caseInsensitive: false })).sort()).toEqual(
+      ["Git_Config_Parameters", "Kept", "node_options"].sort(),
+    );
+  });
+});
+
 describe("withoutClaudeSession", () => {
   // The pty runner's and the playback pty lane's own test, before either ignored case.
   const before = (name) =>
@@ -260,10 +314,16 @@ export async function startModelPlayback() {
 
 describe("the drift driver's withoutCredentials", () => {
   const driver = pathToFileURL(fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url))).href;
-  // Prints which of the planted names withoutCredentials() keeps: names only.
-  const KEPT = `const { withoutCredentials } = await import(process.argv[1]);
+  // Prints which of the planted names withoutCredentials() keeps, under the
+  // name rules of the platform it is given ("-": none given, as its callers
+  // call it): names only. A fourth argument stands in for the host's own
+  // process.platform, set before the driver loads.
+  const KEPT = `if (process.argv[4]) Object.defineProperty(process, "platform", { value: process.argv[4] });
+const { withoutCredentials } = await import(process.argv[1]);
 const planted = JSON.parse(process.argv[2]);
-process.stdout.write(JSON.stringify(Object.keys(withoutCredentials()).filter((name) => planted.includes(name)).sort()));
+const rules = process.argv[3];
+const kept = Object.keys(rules === "-" ? withoutCredentials() : withoutCredentials({ platform: rules }));
+process.stdout.write(JSON.stringify(kept.filter((name) => planted.includes(name)).sort()));
 `;
   const planted = {
     Openai_Api_Key: "synthetic-mixed",
@@ -273,7 +333,7 @@ process.stdout.write(JSON.stringify(Object.keys(withoutCredentials()).filter((na
   };
 
   /** The planted names withoutCredentials() keeps, run in a Node child that inherits them. */
-  function keptByDriver() {
+  function keptByDriver(platform, hostPlatform = "") {
     // None of the host's credential-shaped variables reaches the child, in any
     // spelling: Windows hands a child one value per name, so a host's
     // OPENAI_API_KEY would stand in for the planted `Openai_Api_Key`.
@@ -284,21 +344,39 @@ process.stdout.write(JSON.stringify(Object.keys(withoutCredentials()).filter((na
     );
     const result = spawnSync(
       process.execPath,
-      ["--experimental-strip-types", "--input-type=module", "-e", KEPT, driver, JSON.stringify(Object.keys(planted))],
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        KEPT,
+        driver,
+        JSON.stringify(Object.keys(planted)),
+        platform,
+        hostPlatform,
+      ],
       { env: { ...host, ...planted }, encoding: "utf8", timeout: 60_000 },
     );
     expect(result.status, result.stderr).toBe(0);
     return JSON.parse(result.stdout);
   }
 
-  it.runIf(process.platform === "win32")("removes a credential in any spelling on Windows", () => {
-    expect(keptByDriver()).toEqual(["Hkn_Unrelated_Name"]);
+  // The same on every platform: a Windows child reads every spelling as one
+  // name, and on POSIX the other spellings are variables no harness needs.
+  // Each platform's rules run on every host.
+  it.for(["win32", "linux", "darwin"])("removes a credential in any spelling, under %s name rules", (platform) => {
+    expect(keptByDriver(platform)).toEqual(["Hkn_Unrelated_Name"]);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "removes the exact name elsewhere, and leaves the other spellings, which are other variables",
-    () => {
-      expect(keptByDriver()).toEqual(["Hkn_Unrelated_Name", "Openai_Api_Key", "anthropic_auth_token"].sort());
+  // Whatever host it runs on: a Windows host folds names whatever it is asked,
+  // so only a POSIX host shows a driver that follows the host's own rules. The
+  // host's platform is set in the child, so a Windows run catches that too.
+  it.for(["win32", "linux", "darwin"])(
+    "removes a credential in any spelling on a %s host, as its callers call it and under each platform's rules",
+    (host) => {
+      expect(keptByDriver("-", host), "no platform given").toEqual(["Hkn_Unrelated_Name"]);
+      for (const platform of ["win32", "linux", "darwin"]) {
+        expect(keptByDriver(platform, host), `${platform} rules`).toEqual(["Hkn_Unrelated_Name"]);
+      }
     },
   );
 });

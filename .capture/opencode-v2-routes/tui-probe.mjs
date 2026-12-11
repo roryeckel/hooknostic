@@ -18,9 +18,22 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { launchHarness } from "../../scripts/harness-launch.mjs";
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 
-export async function driveTui({ executable, root, project, env, args, prompt, markers, keys = [] }) {
+// `write(name, data)` writes a transcript into `root`; a drive that guards its
+// run's files passes its own writer.
+export async function driveTui({
+  executable,
+  root,
+  project,
+  env,
+  args,
+  prompt,
+  markers,
+  keys = [],
+  write = (name, data) => writeFile(join(root, name), data),
+}) {
   const load = createRequire(new URL("../../packages/cli/package.json", import.meta.url));
   // The screen as a terminal would show it: the TUI draws with cursor moves,
   // so its stream read as text is not what the user sees.
@@ -28,7 +41,11 @@ export async function driveTui({ executable, root, project, env, args, prompt, m
   const terminal = new Terminal({ cols: 140, rows: 40, allowProposedApi: true });
   let transcript = "";
   const errors = [];
-  const child = startPtyHost(executable, args, {
+  // Decided immediately before the start: a real harness as given; a
+  // registered test stand-in, still the file registered, with its prefix
+  // (scripts/harness-launch.mjs, launchHarness).
+  const tui = launchHarness(executable, args);
+  const child = startPtyHost(tui.command, tui.args, {
     env,
     cwd: project,
     cols: 140,
@@ -82,8 +99,8 @@ export async function driveTui({ executable, root, project, env, args, prompt, m
     }
     outcome.elapsedMs = Date.now() - outcome.startedAt;
     outcome.exitedEarly = exit !== undefined;
-    await writeFile(join(root, "terminal.txt"), transcript);
-    await writeFile(join(root, "terminal-plain.txt"), plain());
+    await write("terminal.txt", transcript);
+    await write("terminal-plain.txt", plain());
     child.write("\x03");
     await Promise.race([exited, delay(3000)]);
   } finally {

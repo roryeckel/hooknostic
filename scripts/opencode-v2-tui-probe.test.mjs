@@ -4,15 +4,16 @@
 // A real terminal, and Node standing in for the TUI: no harness runs. The
 // host's own lifetime (natural exit, a kill, the caller dying) is
 // scripts/pty-process.test.mjs's.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { driveTui } from "../.capture/opencode-v2-routes/tui-probe.mjs";
+import { checkHarnessLaunch } from "./harness-launch.mjs";
 import { spawnHelperCheck } from "./pty-helper.mjs";
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 // Only on macOS can node-pty fail to open a terminal here: its 1.1.0
 // spawn-helper ships without execute permission (docs/testing.md, "node-pty
@@ -20,7 +21,9 @@ import { spawnHelperCheck } from "./pty-helper.mjs";
 const ptyUnavailable = spawnHelperCheck();
 if (ptyUnavailable !== undefined) console.warn(`Skipping the TUI probe's PTY test: ${ptyUnavailable}`);
 
-const scratch = mkdtempSync(join(tmpdir(), "hkn-v2-tui-"));
+// In the live stand-in run, where a registered stand-in may start under the
+// test runner (scripts/harness-launch.mjs).
+const scratch = standInTemp("hkn-v2-tui-");
 afterAll(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 5 }));
 
 /** Whether `pid` has ended within `ms`. */
@@ -62,9 +65,17 @@ describe.skipIf(ptyUnavailable !== undefined)("the TUI probe's terminal", () => 
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => keep.test(name)));
     env.HKN_TUI_CASE = "case";
     process.env.HKN_TUI_RUNNER_ONLY = "runner";
+    // The TUI's executable, as a drive hands it: a file the launch check
+    // approved (here a registered copy of Node), which the probe starts as
+    // launchHarness returns it.
+    const tui = join(root, process.platform === "win32" ? "opencode.exe" : "opencode");
+    copyFileSync(process.execPath, tui);
+    chmodSync(tui, 0o755);
+    registerStandIn(tui);
+    const executable = checkHarnessLaunch("opencode", tui);
     try {
       const outcome = await driveTui({
-        executable: process.execPath,
+        executable,
         root,
         project,
         env,

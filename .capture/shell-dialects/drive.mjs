@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
 import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const { checkHarnessLaunch, launchHarness } = await import("../../scripts/harness-launch.mjs");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { describeTools, openCodeLaunch, playbackLaunch, prepareOpenCodePluginDependency, runLaunched, startModelPlayback } =
+const { describeTools, launchEnvironment, openCodeLaunch, playbackLaunch, prepareOpenCodePluginDependency, runLaunched, startModelPlayback } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, writeOpencodeConfig } =
   await import("../../scripts/drive-capture-session.mjs");
@@ -75,7 +76,19 @@ const harnessState = {
 const versionLaunch = harness.startsWith("opencode")
   ? openCodeLaunch(versionProject)
   : playbackLaunch(versionProject, harness, { own: harnessState[harness] });
-const versionResult = await runLaunched(versionLaunch, versionCommand, ["--version"], { timeoutMs: 30000 });
+// Copilot's without auto-update: a bare --version can download a newer build and
+// report it, so the recorded version would not be the one the drive then runs.
+const versionExtra = harness === "copilot" ? { COPILOT_AUTO_UPDATE: "false" } : {};
+if (harness === "opencode-v2" && !versionCommand) throw new Error("HKN_OPENCODE_BINARY is required for v2");
+// The exact file this starts, checked as every harness launch is (scripts/harness-launch.mjs).
+const versionFile = checkHarnessLaunch(harness.startsWith("opencode") ? "opencode" : harness, versionCommand, {
+  env: launchEnvironment(versionLaunch, versionExtra).env,
+  cwd: versionProject,
+});
+// Started as launchHarness decides, immediately before the spawn: a registered
+// stand-in with its prefix, still the file approved.
+const versionStart = launchHarness(versionFile, harness === "copilot" ? ["--version", "--no-auto-update"] : ["--version"]);
+const versionResult = await runLaunched(versionLaunch, versionStart.command, versionStart.args, { timeoutMs: 30000, extra: versionExtra });
 rmSync(versionRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 if (versionResult.code !== 0) throw new Error("Version detection failed");
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
@@ -211,10 +224,12 @@ async function session(label, script, configuration = {}) {
         roots: [root],
         keep,
       });
-      const executable = process.env.HKN_OPENCODE_BINARY;
-      if (!executable) throw new Error("HKN_OPENCODE_BINARY is required for v2");
       reportProfileLimit("opencode-v2", scratch);
-      result = await runLaunched(launch, executable, ["run", "--standalone", "--auto", "--format", "json", prompt], {
+      // The file the version check resolved and checked (scripts/harness-launch.mjs),
+      // never HKN_OPENCODE_BINARY read again: a case's host configuration may
+      // have changed it since.
+      const session = launchHarness(versionFile, ["run", "--standalone", "--auto", "--format", "json", prompt]);
+      result = await runLaunched(launch, session.command, session.args, {
         timeoutMs: 120000,
         extra: { PWD: scratch, HKN_CAPTURE_DIR: join(root, "captured"), HKN_PROBE_EFFECT: "observe", HKN_PLAYBACK_KEY: "local-playback" },
       });

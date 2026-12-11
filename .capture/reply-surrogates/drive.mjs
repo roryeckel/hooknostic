@@ -11,13 +11,13 @@
 //   node .capture/reply-surrogates/drive.mjs --harness claude|copilot --bin <exe>
 //
 // Writes captured/<harness>/<version>/<case>/ (git-ignored) and results-<harness>-<version>.json beside this script.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { copilotSurrogateEnvironment } from "./copilot-env.mjs";
 import { surrogateEnvironment } from "./environment.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -25,6 +25,9 @@ const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
 const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { copilotVersion, runHelper } = await import(
+  pathToFileURL(join(REPO, ".capture/copilot/isolation.mjs")).href
+);
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -44,7 +47,14 @@ if (argv.includes("--scratch") && !option("--scratch")) {
 }
 const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
-const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
+// The version in a scratch folder of its own: Copilot's under a session's
+// isolation, Claude's under a helper's checked environment (isolation.mjs).
+function claudeVersion() {
+  const scratch = mkdtempSync(join(SCRATCH, "hkn-surrogate-version-"));
+  return runHelper(BIN, ["--version"], { scratch, cwd: scratch, encoding: "utf8", harness: "claude" });
+}
+const VERSION =
+  /\d+\.\d+\.\d+/.exec(HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : claudeVersion())?.[0] ?? "unknown";
 const OUT = join(HERE, "captured", HARNESS, VERSION);
 const MARKER = "hkn-surrogate-marker.txt";
 const HIGH = "\ud83d";
@@ -96,7 +106,11 @@ function seenAs(requests, marker) {
 
 /** The case's environment, without any spelling of an inherited session name (environment.mjs). */
 function environment(root, home, baseUrl) {
-  return surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });
+  const env = surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });
+  // A Copilot case also gets a scratch account home in its root, and no
+  // inherited XDG_* directory, through the builder every Copilot process uses;
+  // it refuses a home or state location outside the root (isolation.mjs).
+  return HARNESS === "copilot" ? copilotSurrogateEnvironment({ root, home, baseUrl }) : env;
 }
 
 const results = [];
@@ -106,7 +120,8 @@ for (const c of CASES) {
   const home = join(root, "home");
   mkdirSync(project);
   mkdirSync(home);
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  // Every case's Git setup under a helper's checked environment.
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
   const probe = join(root, "probe.mjs");
   writeFileSync(probe, probeSource(c.reply), "utf8");
   if (HARNESS === "claude") {

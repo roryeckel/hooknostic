@@ -500,6 +500,96 @@ if (${JSON.stringify(when)} === "start") say({ host: term.hostPid });
   });
 });
 
+describe("a send to the pty host that fails", () => {
+  // A host process whose channel fails every send, as Node's does when the
+  // host disconnects between the caller's check and the write: with a
+  // callback the error goes to it, without one Node emits "error" on the
+  // child process, and with no listener that error is unhandled.
+  class FailingHost extends EventEmitter {
+    connected = true;
+    pid = 4242;
+    unhandled = [];
+    send(message, callback) {
+      const error = Object.assign(new Error(`write EPIPE (${message.type})`), { code: "EPIPE" });
+      process.nextTick(() => {
+        if (typeof callback === "function") callback(error);
+        else if (this.listenerCount("error") > 0) this.emit("error", error);
+        else this.unhandled.push(error);
+      });
+      return true;
+    }
+    disconnect() {
+      this.connected = false;
+    }
+    unref() {}
+  }
+
+  it("reaches onError for a write, a resize and a kill racing the disconnect, never unhandled", async () => {
+    const host = new FailingHost();
+    const errors = [];
+    const term = startPtyHost("x", [], {
+      env: {},
+      cwd: tmpdir(),
+      startProcess: () => host,
+      onError: (message) => errors.push(message),
+    });
+    term.write("late");
+    term.resize(80, 24);
+    term.kill();
+    await delay(50);
+    expect(host.unhandled.map((error) => error.message)).toEqual([]);
+    expect(errors.filter((message) => /EPIPE/.test(message))).toHaveLength(3);
+    // An error the host process itself reports goes the same way.
+    expect(() => host.emit("error", new Error("channel closed"))).not.toThrow();
+    expect(errors.at(-1)).toMatch(/channel closed/);
+  });
+});
+
+describe.runIf(terminalSkip === undefined)("a late send to a real pty host", () => {
+  const session = (args) => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-late-"));
+    made.push(scratch);
+    const errors = [];
+    const term = startPtyHost(process.execPath, args, {
+      env: process.env,
+      cwd: scratch,
+      onError: (message) => errors.push(message),
+    });
+    started.push(term.hostPid);
+    let screen = "";
+    term.onData((data) => (screen += data));
+    const exited = new Promise((resolve) => term.onExit(resolve));
+    return { term, exited, errors, screen: () => screen };
+  };
+
+  it("does nothing for a write, a resize and a kill after the host has gone", async () => {
+    const { term, exited } = session(["-e", "process.stdout.write('hkn-pty-done')"]);
+    await settles(exited, 20_000);
+    await until(() => !alive(term.hostPid), 15_000, "the host to end");
+    expect(() => {
+      term.write("late");
+      term.resize(40, 10);
+      term.kill();
+    }).not.toThrow();
+    await delay(200);
+  }, 40_000);
+
+  it("leaves nothing unhandled for writes and resizes during the disconnect after a kill", async () => {
+    const { term, exited, screen } = session(["-e", "process.stdout.write('hkn-pty-up'); setInterval(() => {}, 1000)"]);
+    await until(() => screen().includes("hkn-pty-up"), 20_000, "the terminal's program");
+    started.push(term.pid);
+    term.kill();
+    // Keep writing while the kill and the disconnect after it go through.
+    for (let index = 0; index < 40 && alive(term.hostPid); index += 1) {
+      term.write("late");
+      term.resize(40 + (index % 2), 10);
+      await delay(25);
+    }
+    await settles(exited, 20_000);
+    await until(() => !alive(term.hostPid), 15_000, "the host to end");
+  }, 60_000);
+});
+
 // The private environment's handshake, against a stand-in host process: no
 // process starts. Its send behaves as a ChildProcess's does: a refused send
 // goes to the callback when one is given, and otherwise becomes an `error`

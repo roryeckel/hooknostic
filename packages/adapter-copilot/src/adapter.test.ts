@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { rangeCoversVersion } from "@hooknostic/core";
+import type { HookResult } from "@hooknostic/sdk";
 import {
   batchFile,
   batchWord,
@@ -14,11 +16,36 @@ import {
 } from "@hooknostic/testkit";
 
 import { copilotHarness } from "./harness.js";
-import { copilotAdapter } from "./index.js";
+import {
+  COPILOT_LEGACY_RANGE,
+  COPILOT_PROMPT_CONTEXT_RANGE,
+  copilotAdapter,
+  copilotCapabilityProfiles,
+} from "./index.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
   version: copilotHarness.recommendedRange,
+});
+
+describe("Copilot stop prevention", () => {
+  // Copilot fires agentStop for a finished subagent too, and ignores a block
+  // there (the stop-prevent playback drive), so turn.stop.prevent cannot be
+  // exact: a hook is told to check correlation.agentId, which the decoder sets
+  // for exactly that case.
+  it("rates turn.stop.prevent approximate, naming the subagent agentStop a block cannot hold", async () => {
+    for (const profile of copilotCapabilityProfiles) {
+      const cell = profile.matrix["turn.stop.prevent"];
+      expect(cell?.level, profile.range).toBe("approximate");
+      expect(cell?.rationale, profile.range).toMatch(/subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/);
+    }
+    const input = loadFixtureFrom(
+      resolve(import.meta.dirname, "../../../fixtures/copilot/1.0/turn-stop-subagent.input.json"),
+    ) as { agentId: string };
+    const event = await copilotAdapter().runtime.decode(input, { targetId: "copilot" }, "agentStop");
+    expect(event.event).toBe("turn.stop");
+    expect(event.correlation.agentId).toBe(input.agentId);
+  });
 });
 
 describe("Copilot public runtime", () => {
@@ -29,6 +56,57 @@ describe("Copilot public runtime", () => {
     const event = await copilotAdapter().runtime.decode(input, { targetId: "copilot" }, "sessionStart");
     expect(event.event).toBe("session.start");
     expect(event.harness.nativeEvent).toBe("sessionStart");
+  });
+
+  // The shim, `hooknostic dispatch` and the capability rating must agree on
+  // which prompt.before context channel a target range gets: native
+  // additionalContext only where every admitted build delivers it (1.0.111+),
+  // the modifiedPrompt emulation for any range reaching back before that.
+  it("lowers prompt.before context to the channel its target range's profile rates", async () => {
+    const adapter = copilotAdapter();
+    const context: HookResult = {
+      schemaVersion: 1,
+      event: "prompt.before",
+      effects: [{ hookId: "context", effect: { kind: "addContext", context: "ctx" } }],
+      errors: [],
+    };
+    // Capability resolution admits an explicit prerelease of a build the
+    // current profile holds, so the encoding must follow it there too.
+    const current = copilotCapabilityProfiles.find((profile) => profile.range === COPILOT_PROMPT_CONTEXT_RANGE)!;
+    const prerelease = current.source.validatedOn
+      .map((record) => `${record.version}-beta.1`)
+      .find((version) => rangeCoversVersion(COPILOT_PROMPT_CONTEXT_RANGE, version));
+    expect(prerelease, "a current-profile build to take a prerelease of").toBeDefined();
+    for (const [range, channel, level] of [
+      [COPILOT_PROMPT_CONTEXT_RANGE, "additionalContext", "exact"],
+      [prerelease!, "additionalContext", "exact"],
+      [COPILOT_LEGACY_RANGE, "modifiedPrompt", "emulated"],
+      [copilotHarness.recommendedRange, "modifiedPrompt", "emulated"],
+    ] as const) {
+      const resolved = adapter.capabilities({ id: "copilot", version: range, delivery: "package", output: "dist" });
+      expect(resolved.matrix?.["prompt.before.context.add"]?.level, range).toBe(level);
+      // The levels a build hands the shim entry for this target.
+      const entry = adapter.shimEntry!({
+        entryImportPath: "./hooks.ts",
+        capabilities: Object.fromEntries(Object.entries(resolved.matrix ?? {}).map(([id, cell]) => [id, cell.level])),
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        targetRange: range,
+      });
+      expect(entry, range).toContain(`promptContext: "${channel}"`);
+      const native = await adapter.runtime.apply(
+        context,
+        { prompt: "deploy" },
+        { targetId: "copilot", targetRange: range },
+      );
+      expect(native.body, range).toEqual(
+        channel === "additionalContext" ? { additionalContext: "ctx" } : { modifiedPrompt: "deploy\n\nctx" },
+      );
+    }
+    // Without a range (a caller that has none), the emulation every build honours.
+    expect((await adapter.runtime.apply(context, { prompt: "deploy" }, { targetId: "copilot" })).body).toEqual({
+      modifiedPrompt: "deploy\n\nctx",
+    });
   });
 });
 

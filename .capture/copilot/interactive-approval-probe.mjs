@@ -1,34 +1,77 @@
 // Interactive approval capture for GitHub Copilot CLI.
 //
-// usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny
+// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--pass NAME[,NAME...]]
 //
 // A preToolUse hook returns permissionDecision "ask". The probe drives the
-// real TUI under node-pty, selects Yes or No in the native "Hook permission
-// request" dialog, and asserts the structured session log: an approved ask
-// runs the command, a denied ask does not.
-import { createRequire } from "node:module";
+// real TUI under node-pty, answers the native "Hook permission request"
+// dialog, and asserts the structured session log: an approved ask runs the
+// command, a denied ask does not. `allow` selects Yes; `no` selects No;
+// `esc` presses Esc on the dialog; `deny` (the 1.0.101 run) selects No and
+// then presses Esc. Each run also records how many model requests followed
+// the answer, which shows whether the agent kept going.
+//
+// Without --loopback the session uses the model provider the variables named
+// with --pass configure; the 1.0.101 capture, before this isolation, used the
+// one the shell configured. Either way the session runs under a scratch account
+// (isolation.mjs) and gets nothing else from the shell. With --loopback the model
+// is the loopback playback server, which scripts the shell call, every
+// inherited COPILOT_* variable is dropped and nothing is spent; it needs
+// --experimental-strip-types. COPILOT_BINARY selects the build.
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { startPtyHost } from "../../scripts/pty-process.mjs";
+import { createRequire, register } from "node:module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const requireFromCli = createRequire(resolve(REPO, "packages/cli/package.json"));
-const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
-const BIN = resolveCopilotBinary();
+const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 const TEE = resolve(import.meta.dirname, "tee.mjs");
 
-const mode = process.argv[2];
-if (mode !== "allow" && mode !== "deny") {
-  console.error("usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny");
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
+const mode = ARGS[0];
+const loopback = ARGS.includes("--loopback");
+if (!["allow", "deny", "no", "esc"].includes(mode)) {
+  console.error("usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback]");
   process.exit(2);
 }
 
 const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}`);
 const SCRATCH = join(ROOT, "project");
-const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}`);
+const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}${loopback ? "-loopback" : ""}`);
+
+// The loopback model: one scripted shell call that writes approval.txt, then
+// text. Loaded only for --loopback, which also supplies the environment.
+if (loopback) register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
+const playback = loopback
+  ? await (async () => {
+      const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
+      const shell = process.platform === "win32" ? "powershell" : "bash";
+      return startModelPlayback("openai-chat", "rewrite", [
+        {
+          kind: "tool",
+          toolName: shell,
+          arguments: { command: `node -e "require('fs').writeFileSync('approval.txt','approval-ok')"`, description: "approval probe" },
+        },
+        { kind: "text", text: "DONE" },
+      ]);
+    })()
+  : undefined;
+const loopbackEnv = loopback
+  ? await (async () => {
+      const { copilotEnv } = await import(pathToFileURL(join(import.meta.dirname, "surface-probe.mjs")).href);
+      return (home, extra) => copilotEnv(playback.baseUrl, home, { modelId: "claude-sonnet-4.5", extra });
+    })()
+  : undefined;
 
 function screenReader() {
   const terminal = new Terminal({ cols: 120, rows: 40, allowProposedApi: true });
@@ -90,8 +133,9 @@ function permissionEvidence(home, toolCallId) {
   const tool = events.find((event) => event.type === "tool.execution_complete" && event.data?.toolCallId === toolCallId);
   if (requested === undefined) throw new Error("no permission.requested event");
   if (completed === undefined) throw new Error("no permission.completed event");
-  if (tool === undefined) throw new Error("no tool.execution_complete event");
-  return { requested: requested.data, completed: completed.data, tool: tool.data };
+  // Esc may end the turn before the call is completed; that absence is data.
+  if (tool === undefined && mode !== "esc") throw new Error("no tool.execution_complete event");
+  return { requested: requested.data, completed: completed.data, tool: tool?.data ?? null };
 }
 
 rmSync(ROOT, { recursive: true, force: true });
@@ -141,18 +185,17 @@ writeFileSync(
 );
 
 const home = join(SCRATCH, ".copilot-home");
-const child = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
+const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
   rows: 40,
   cwd: SCRATCH,
-  env: {
-    ...process.env,
-    COPILOT_HOME: home,
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_AUTO_UPDATE: "false",
-    TERM: "xterm-256color",
-  },
+  env: (() => {
+    const own = { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" };
+    return loopbackEnv !== undefined
+      ? loopbackEnv(home, own)
+      : copilotCaptureEnv({ scratch: SCRATCH, home, accountHome: join(SCRATCH, ".copilot-account"), pass: PASS, extra: own });
+  })(),
 });
 const terminal = screenReader();
 const chunks = [];
@@ -177,7 +220,10 @@ try {
   await sleep(400);
   child.write("\r");
   await sleep(700);
-  child.write("\r");
+  // A second Enter, for a prompt the first did not submit. Never into the
+  // dialog itself: the loopback model answers at once, and an Enter there
+  // selects Yes before the mode's own answer.
+  if (!/Hook permission request|Do you want to allow this tool call/i.test(terminal.plain())) child.write("\r");
   await waitFor(
     () => terminal.plain(),
     (text) => /Hook permission request|Do you want to allow this tool call/i.test(text),
@@ -185,6 +231,7 @@ try {
     "native approval prompt",
   );
   writeFileSync(join(OUT, "prompt.txt"), terminal.plain());
+  const requestsAtDialog = playback?.requests.length;
   if (mode === "allow") {
     child.write("\r");
     await waitFor(
@@ -193,13 +240,18 @@ try {
       60_000,
       "approved command to run",
     );
+  } else if (mode === "esc") {
+    // Esc on the dialog itself, with nothing selected.
+    child.write("\u001b");
+    await sleep(5000);
   } else {
     child.write("\u001b[B");
     await sleep(300);
     child.write("\r");
     await sleep(500);
-    // "No (Esc to stop)" is the native stop path for a denied hook ask.
-    child.write("\u001b");
+    // "No (Esc to stop)" is the native stop path for a denied hook ask; the
+    // `no` mode stops at No to see what No alone does.
+    if (mode === "deny") child.write("\u001b");
     await sleep(5000);
   }
   await waitFor(
@@ -210,10 +262,12 @@ try {
   );
   await waitFor(
     () => readEvents(home),
-    (events) => events.some((event) => event.type === "tool.execution_complete"),
+    (events) => events.some((event) => event.type === (mode === "esc" ? "permission.completed" : "tool.execution_complete")),
     30_000,
     "tool completion event",
   );
+  // Long enough for a continuing agent's next request to reach the loopback.
+  await sleep(6000);
   const toolCallId = (() => {
     const events = readEvents(home);
     const start = events.find((event) => event.type === "tool.execution_start");
@@ -222,22 +276,34 @@ try {
   })();
   const evidence = permissionEvidence(home, toolCallId);
   const exists = existsSync(join(SCRATCH, "approval.txt"));
+  const after = readEvents(home);
+  const sinceAnswer = after.slice(after.findIndex((event) => event.type === "permission.completed"));
+  const continuation = {
+    // Model requests after the dialog opened: 1 means the agent made one more
+    // request with the result; 0 means the turn ended there.
+    modelRequestsAfterAnswer: playback === undefined ? null : playback.requests.length - requestsAtDialog,
+    eventTypesAfterAnswer: [...new Set(sinceAnswer.map((event) => event.type))],
+    assistantMessagesAfterAnswer: sinceAnswer.filter((event) => event.type === "assistant.message").length,
+  };
   if (mode === "allow") {
     if (evidence.completed.result?.kind !== "approved") throw new Error("ask was not approved");
     if (evidence.tool.success !== true) throw new Error("approved tool did not succeed");
     if (!exists) throw new Error("approved command did not create approval.txt");
   } else {
-    if (evidence.completed.result?.kind !== "denied-interactively-by-user")
-      throw new Error("ask was not denied interactively");
-    if (evidence.tool.success !== false) throw new Error("denied tool unexpectedly succeeded");
+    // 1.0.123 records Esc as a cancelled permission and an aborted turn.
+    const refused = mode === "esc" ? /^(denied|cancelled)/ : /^denied/;
+    if (!refused.test(evidence.completed.result?.kind ?? "")) throw new Error("ask was not denied");
+    if (evidence.tool !== null && evidence.tool.success !== false) throw new Error("denied tool unexpectedly succeeded");
     if (exists) throw new Error("denied command created approval.txt");
   }
   writeFileSync(
     join(OUT, "evidence.json"),
-    `${JSON.stringify({ mode, approvalFile: exists, ...evidence }, null, 2)}\n`,
+    `${JSON.stringify({ mode, loopback, approvalFile: exists, ...evidence, continuation }, null, 2)}\n`,
   );
-  console.log(`mode=${mode} approvalFile=${exists} permission=${JSON.stringify(evidence.completed.result)}`);
-  console.log(terminal.plain().slice(-4000));
+  console.log(
+    `mode=${mode} approvalFile=${exists} permission=${JSON.stringify(evidence.completed.result)} tool=${JSON.stringify(evidence.tool?.error ?? evidence.tool?.success ?? null)} continuation=${JSON.stringify(continuation)}`,
+  );
+  console.log(terminal.plain().slice(-2500));
 } finally {
   writeFileSync(join(OUT, "final.ansi"), chunks.join(""));
   writeFileSync(join(OUT, "final.txt"), terminal.plain());
@@ -253,6 +319,10 @@ try {
     } catch {
       // ConPTY teardown is best effort.
     }
+  }
+  if (playback !== undefined) {
+    writeFileSync(join(OUT, "requests.json"), `${JSON.stringify(playback.requests, null, 2)}\n`);
+    await playback.close();
   }
 }
 process.exit(0);

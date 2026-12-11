@@ -463,3 +463,311 @@ or auxiliary requests replenished the budget. Each mutated source was restored
 byte for byte. Lint, formatting, build and example regeneration exited zero;
 the committed examples were unchanged. The full repository suite passed
 2,405 tests with 98 skips after registering the new capture with Git.
+
+## Account home (Windows, 2026-12-09)
+
+Since this record, the lanes and the drift driver run every harness in the
+shared launch (`playbackLaunch`, `scripts/isolated-launch.mjs`), which replaced
+the per-lane builders this section names (`codexPlaybackEnv`,
+`openCodeV1PlaybackEnv` and the drift driver's own homes). What a launch cannot
+redirect, Codex's `.agents\skills` on Windows among it, is reported as a
+`limit:` line before the session starts, and the run goes ahead; nothing is
+refused (`docs/testing.md`, "Before you run a lane: what a launch cannot
+redirect"). The Copilot capture runners keep their own builder
+(`.capture/copilot/isolation.mjs`, `copilotAccountEnv`).
+
+A local lane run starts from the developer's account. Windows CI's wrapper
+gives the whole lane a scratch profile (`scripts/without-network.ps1`), and a
+Linux runner's home starts empty, so only a local run can show a drive reading
+or writing the account's home. The lane test "reads and writes nothing in the
+account's home" simulates one. It points HOME and USERPROFILE (on Windows also
+HOMEDRIVE and HOMEPATH) at a fresh directory holding a marker skill and
+instruction file wherever each harness looks for user ones, unsets CODEX_HOME
+and the XDG directories, and drives the rewrite scenario. No marker may reach
+the model, no request may name a harness directory (`.agents`, `.claude`,
+`.codex`, `.copilot`, `.config/opencode`, `.pi`) in that home or in the
+profile the operating system reports, and the home's file listing must not
+change. Every request went to the loopback model server; no paid model was
+used.
+
+Against the drives as they were, three lanes failed:
+
+| Harness | Build | Observed |
+| --- | --- | --- |
+| Codex | 0.148.0 | Wrote into the home: logs from an MCP server named in the account's real `~/.codex/config.toml`, and an empty `AppData\Roaming` |
+| Copilot | 1.0.123 | Wrote an empty `AppData\Roaming` into the home |
+| OpenCode v1 | 1.18.18 | Sent the home's marker skill and `AGENTS.md` instructions to the model |
+
+Claude Code passed, because its drives already name a scratch
+`CLAUDE_CONFIG_DIR`. Pi passed, because its drives already point HOME and
+USERPROFILE at scratch.
+
+Moving the home does not move Codex's own. Without CODEX_HOME, Codex 0.148.0 on
+Windows listed skill roots under the profile's `~/.codex` (its system skills
+and plugin cache) and `~/.agents/skills`, whether HOME and USERPROFILE were
+moved or not. That run was ad hoc and is not kept, because running against the
+account's `~/.codex` starts any MCP servers its config names;
+`.capture/codex-isolated-home` already records that CODEX_HOME relocates
+Codex's own state. With a scratch CODEX_HOME, Codex still listed the profile's
+`~/.agents/skills` by full path, whatever HOME, USERPROFILE, HOMEDRIVE and
+HOMEPATH said. The source agrees. At rust-v0.148.0,
+`codex-rs/ext/skills/src/host_roots.rs` adds `<home>/.agents/skills` as a user
+root, taking `<home>` from the `dirs` crate's `home_dir()`. On Windows that is
+the profile folder the operating system reports, not an environment variable;
+on Linux and macOS it is HOME (the crate's documented behaviour, not run here).
+
+Codex has no setting for that root. Its session flags do accept
+`skills.config` rules that disable a skill by its document's path
+(`codex-rs/config/src/skills_config.rs`). One rule per `SKILL.md` under the
+profile's `~/.agents/skills` removed every mention of the account's skill
+roots, and a project skill stayed listed. The probe is
+[codex-account-skills.mjs](codex-account-skills.mjs); every variant has a
+scratch CODEX_HOME, and the account held two skills.
+
+| Build | Account home | Scratch home | Scratch home and rules |
+| --- | --- | --- | --- |
+| 0.148.0 | 2 mentions | 2 mentions | 0 mentions |
+| 0.175.0 | 1 mention | 1 mention | 0 mentions |
+
+The project skill was listed in all six runs. An earlier ad hoc run on both
+builds got the same result whether the rules' paths used native separators or
+forward slashes.
+
+The probe changed after these runs, which were not repeated, to follow the
+shared capture conventions (`.capture/README.md`). It takes `--scratch <dir>`,
+and its run folder goes there instead of the temporary folder. Its `CODEX_HOME`,
+`HOME` and `USERPROFILE` now replace every inherited spelling of those names
+(`withOwnSettings`). The strip it starts from changed too. It removes a name in
+any case on Windows, as before, and only the exact name elsewhere.
+
+Since then it has changed again, so that it never runs against an account's own
+home. The runs in the table above were on Windows, and they read the real
+account's profile. The "Account home" column started Codex with this shell's
+own `HOME` and `USERPROFILE`, and every variant inherited the account's
+`APPDATA`, `LOCALAPPDATA` and any XDG directory. The two skills counted were
+the account's own. On Windows, Codex finds `~/.agents/skills` through the
+operating system's profile folder, whatever `HOME` says, so a run there also
+reads the real profile's skills. The probe warns and runs, as the lanes do
+(`docs/testing.md`, "Before you run a lane"): before each Codex starts it
+prints a `[launch] limit:` line naming that folder when it exists, and runs as
+whichever account runs it. A count measured without the real profile needs a
+separate, disposable operating system account, such as the one Windows CI's
+lane wrapper creates (`scripts/without-network.ps1`). On every platform, each
+case runs under a disposable profile in its own folder:
+scratch `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `CODEX_HOME`, and
+no inherited XDG directory. The probe checks all of these before Codex
+starts. The account's skills are two synthetic ones planted in that profile.
+The "account home" and "scratch home" variants are now one, "account skills",
+because Codex follows `HOME` there.
+
+OpenCode 1.18.18 on Windows ran with HOME, USERPROFILE, APPDATA and
+LOCALAPPDATA all moved to fresh directories and no XDG directory set. It
+wrote its data (`.local/share/opencode`: log, repos, snapshot), state
+(`.local/state/opencode`), cache (`.cache/opencode/bin`) and Bun's install
+cache (`.bun/install/cache`) under the home, along with an empty
+`AppData\Roaming`. It wrote nothing under APPDATA or LOCALAPPDATA; the only
+entries there were the test tooling's npm, pnpm and vitest caches.
+
+The correction:
+
+- Every Codex process that the lane or the drift driver starts gets its own
+  CODEX_HOME and a scratch home outside the project (`codexPlaybackEnv`). Every
+  `exec` also passes the rules above, on its command line at first and in
+  its `config.toml` since the second pass below.
+- OpenCode v1 drives get a scratch home with XDG data, cache and state
+  directories under it, outside the project, because OpenCode snapshots the
+  project into its data directory. Config stays in the project, where the
+  plugin dependency is installed (`openCodeV1HomeEnv`).
+- Copilot drives get a scratch home beside their COPILOT_HOME.
+- The strip also drops `OPENCHAMBER_*` names: an agent host's own settings,
+  which an OpenCode run under it would otherwise inherit.
+
+With the correction, the test passes on all five lanes, and each lane passes
+in full from the developer's own environment:
+
+| Lane | Build | Passed | Skipped |
+| --- | --- | --- | --- |
+| Codex | 0.148.0 | 68 | 22 |
+| Copilot | 1.0.123 | 70 | 20 |
+| Copilot | 1.0.101 | 69 | 21 |
+| OpenCode v1 | 1.18.18 | 62 | 28 |
+| Claude Code | 2.1.340 | 68, plus the version pin on rerun | 21 |
+| Pi | 1.3.0 | 69 | 21 |
+
+The Codex lane's passes include "runs repository-local integration". Before
+the correction, that test failed from the developer's environment, because
+the project skill was missing from the listing beside the account's skills.
+Claude Code's version pin failed only because the run named 2.1.337 while
+the install had updated itself to 2.1.340. Rerun with the installed version,
+the pin passed.
+
+The drift driver's Codex, OpenCode and Copilot 1.0.101 drives each reported a
+clean verdict. Each assertion was shown to fail against the defect it pins:
+
+- the marker check, on OpenCode v1;
+- the listing check, on Codex and Copilot;
+- the request-path check, on Codex without the rules.
+
+Mutants of each builder failed the environment tests, and each mutant was
+restored.
+
+Not established: Linux and macOS were not run locally. There Codex's home
+follows HOME, and a runner's home starts empty.
+
+### Second pass: application data, Codex state, `serve`, and the skill rules (Windows, 2026-12-09)
+
+Review found three more ways a local drive reached account state, all of
+which Windows CI's scratch profile and application-data directories hide. The
+account-home test now simulates them: `LOCALAPPDATA` inside the simulated
+home, and an inherited `CODEX_SQLITE_HOME` naming a directory there. It also
+runs OpenCode v1's `serve` drive, which builds its own environment, as a test
+of its own. Against the drives as they were, each failed by effect:
+
+| Harness | Build | Drive | Observed |
+| --- | --- | --- | --- |
+| Codex | 0.148.0 | `exec` | Wrote its state databases (`goals_1`, `logs_2`, `memories_1` and their journals) into the inherited `CODEX_SQLITE_HOME` |
+| Copilot | 1.0.123 | `-p` | Wrote 303 entries under `LOCALAPPDATA\copilot` |
+| OpenCode v1 | 1.18.18 | `serve` | Sent the home's marker skill and `AGENTS.md` instructions to the model; its `run` test passed |
+
+Sources for the first two:
+
+- **Codex:** `CODEX_SQLITE_HOME` comes ahead of `CODEX_HOME` when no
+  `sqlite_home` setting names one (`codex-rs/config/src/config_toml.rs`, and
+  `SQLITE_HOME_ENV` in `codex-rs/state/src/lib.rs`, at rust-v0.148.0 and
+  rust-v0.175.0).
+- **Copilot:** it keeps its search-index runtime and experiment cache under
+  `%LOCALAPPDATA%\copilot` whatever `COPILOT_HOME` says
+  ([../copilot/README.md](../copilot/README.md), "Shared caches").
+
+The corrections:
+
+- The strip drops `CODEX_SQLITE_HOME`.
+- Copilot drives on Windows point `LOCALAPPDATA` into their scratch home
+  (`copilotCacheEnv`).
+- The `serve` drive uses `openCodeV1PlaybackEnv` with a scratch home outside
+  the project.
+
+With them, all four tests pass: Codex 0.148.0, Copilot 1.0.123, and OpenCode
+v1 1.18.18 under both `run` and `serve`. Claude Code 2.1.340 and pi 1.3.0 pass
+the extended test unchanged.
+
+The account-skill rules also changed in three ways.
+
+**Where the rules live.** One command-line argument carried every rule. With
+100 simulated skills, the Windows `.cmd` launcher refused the command ("The
+command line is too long"), so the drive never started. Codex reads
+`skills.config` rules from the user layer, which is `CODEX_HOME/config.toml`,
+as well as from session flags (`skill_config_rules_from_stack`,
+`codex-rs/config/src/skills_config.rs`). Each `exec` now writes them there
+(`writeCodexAccountSkillRules`), after any plugin install, replacing a block
+it wrote before. [codex-account-skills.mjs](codex-account-skills.mjs) captures
+the effect on 0.148.0 and 0.175.0, with the account holding two skills. With
+the rules in the config, plus 100 more that match nothing, no request
+mentioned an account skill root; without them, 2 did on 0.148.0 and 1 on
+0.175.0. The project skill was listed in every run.
+
+**Which skills, and errors.** The rules cover exactly the `SKILL.md` documents
+Codex lists, each by its canonical path. User and repository roots follow
+directory links, junctions included, skip hidden directories below the root,
+leave file links out of the walk, and scan six levels deep (`MAX_SCAN_DEPTH`
+and `DirectorySymlinkPolicy` in `codex-rs/ext/skills/src/loader`, the same at
+both tags). A missing root means no skills. Any other error stops the drive,
+naming the root, where it previously meant "no skills" and let the account's
+skills through.
+
+**Links into the project.** The same probe drove a project skill reached
+through a junction to a directory outside the project, on both builds:
+
+| Rule | The linked skill |
+| --- | --- |
+| None | Listed |
+| By the path it was found by | Not listed |
+| By its canonical path | Not listed |
+
+Codex resolves a rule to the skill's canonical document. So a rule disabling
+an account skill that resolves into the project would disable the project's
+own skill. The drive refuses that case with a message naming both, and a
+distinct account skill of the same name is disabled by its own path.
+
+**Tests:**
+
+- Unit tests cover the writer: the walk, the error policy, the refusal, and
+  replacement of an earlier block.
+- The drift driver's Codex drive is driven with 100 simulated account skills
+  through the stand-in `.cmd` launcher.
+
+**Mutants:** each of these failed its test, and each was restored:
+
+- rules back on the command line, which failed with "The command line is too
+  long.";
+- any listing error read as no skills;
+- no refusal for links into the project;
+- directory links not followed;
+- hidden directories walked.
+
+### Third pass: Codex's walk, and overlaps with project skills (Windows, 2026-12-09)
+
+Review found two defects in the second pass's rules, and reproduced both.
+
+- **Depth and order.** The scan was depth-first and stopped a level short: it
+  read directories down to depth five, where Codex reads down to depth six. It
+  also marked a linked directory visited when it reached it, even where that
+  was too deep to read the directory's children. A shallower link to the same
+  directory was then skipped, along with the skills below it.
+- **Overlaps outside the project.** The refusal checked whether an account
+  skill's canonical document lay inside the project. When an account junction
+  and a project junction both lead to one `SKILL.md` outside the project, the
+  writer emitted a rule that disabled both.
+
+The scan is now a port of Codex's own walk, and the comment above
+`codexSkillDocuments` cites it:
+
+- `discover_skills` (`codex-rs/ext/skills/src/loader/discovery.rs`) passes
+  `MAX_SCAN_DEPTH` (6), `MAX_SKILLS_DIRS_PER_ROOT` (2,000) and
+  `MAX_SKILLS_ENTRIES_PER_ROOT` (20,000) to the file system's walk.
+- That walk is `walk_via_directory_reads` (`codex-rs/file-system/src/lib.rs`)
+  at rust-v0.148.0, and the same algorithm as `sync_walk`
+  (`codex-rs/exec-server/src/local_file_system.rs`) at rust-v0.175.0.
+
+The walk is breadth-first, with each directory's entries in name order. A
+directory is queued, and only then marked visited by its canonical path,
+while its parent is shallower than the depth limit. So directories down to
+depth six are read, and the shallowest link to a directory is the one that
+reads it. Codex's 4 MiB response cap is not modelled.
+
+The refusal now compares documents. It walks the project's skill roots the
+same way: `.agents/skills` in each directory from the project root down to
+the session's directory (`repo_agents_skill_roots` in
+`codex-rs/ext/skills/src/host_roots.rs`, both tags), and each one's
+`.codex/skills`. Any document that the account and the project share stops
+the drive, wherever it lies. An account skill under the project that is not
+one of its skills no longer does.
+
+Part three of [codex-account-skills.mjs](codex-account-skills.mjs) checks the
+port by effect, through a project root, which Codex walks as it walks a user
+root. The scratch tree holds:
+
+- skills at depth six and seven;
+- a skill in a hidden directory;
+- two targets, each linked at depth five or six and again from the top, each
+  with a nested skill.
+
+On 0.148.0 and 0.175.0, Codex listed exactly the skills `codexSkillDocuments`
+predicts: the depth-six skill and both targets with their nested skills, but
+not the depth-seven or hidden skills.
+
+**Tests.** One test for each defect failed against the second pass's code:
+
+- the depth-six skill;
+- the aliases, which fail on the old scan and on a depth-first scan with only
+  the depth fixed;
+- a shared document outside the project, together with a repository root
+  between the project root and the session's directory.
+
+**Mutants.** Each of these failed its own test, and each was restored:
+
+- the depth limit one level short;
+- a depth-first walk marked when read;
+- containment in place of the overlap check;
+- the session's directory ignored;
+- hidden directories read.

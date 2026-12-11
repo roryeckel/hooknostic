@@ -157,6 +157,11 @@ worktree. A session there runs the root checkout's file instead
 write the file into the worktree, since it takes effect once it reaches the root
 checkout, but they warn HN107 and name the root checkout. Launch Claude MCP sessions from the project root; restart
 harnesses after changing registrations and review their trust prompts.
+Copilot runs the project's hooks only in a trusted folder, and an enterprise's
+`strictPluginOnlyCustomization` or `allowManagedHooksOnly` managed setting
+refuses project hooks (the first also project skills and MCP servers) whatever
+the trust; under such a policy only package delivery through an allowed plugin
+reaches Copilot ([installing artifacts](installing-artifacts.md#github-copilot-cli)).
 
 Claude skills use `.claude/skills`; Codex and OpenCode use `.agents/skills`;
 Pi uses `.pi/skills`. Sources already in their destination are discovered directly.

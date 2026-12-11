@@ -22,6 +22,11 @@
 // probe.
 //
 // Writes .capture/interrupt/captured/copilot/<version>/ (git-ignored).
+// The terminal is owned by a host process of its own (scripts/pty-host.mjs,
+// started by startPtyHost in scripts/pty-process.mjs),
+// started with the session's checked environment in its folder, so nothing it
+// starts, node-pty's Windows teardown helper included, inherits this runner's.
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
@@ -30,15 +35,17 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
-import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until, withOverrides } from "./lib.mjs";
+import { copilotInterruptEnvironment } from "./copilot-env.mjs";
+import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { copilotVersion, runHelper } = await import(
+  pathToFileURL(join(REPO, ".capture/copilot/isolation.mjs")).href
+);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 
 const argv = process.argv.slice(2);
@@ -51,7 +58,8 @@ if (BIN === undefined) {
 }
 // "GitHub Copilot CLI 1.0.123." ends the version with a full stop, and a
 // directory name ending in "." needs an extended path to remove on Windows.
-const VERSION = /\d+\.\d+\.\d+/.exec(execFileSync(BIN, ["--version"], { encoding: "utf8" }))?.[0] ?? "unknown";
+// Under a session's isolation, in a scratch folder of its own (isolation.mjs).
+const VERSION = /\d+\.\d+\.\d+/.exec(copilotVersion(BIN, tmpdir()))?.[0] ?? "unknown";
 const OUT = join(REPO, ".capture/interrupt/captured/copilot", VERSION);
 const COLS = 160;
 const ROWS = 50;
@@ -82,27 +90,13 @@ function prepare(label) {
   // camelCase payloads carry no event name, so each entry passes its own.
   const hooks = Object.fromEntries(EVENTS.map((event) => [event, [{ type: "command", exec: "node", args: [probe, event], timeoutSec: 10 }]]));
   writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
   return { root, project, home, captureDir };
 }
 
+// The case's environment (copilot-env.mjs).
 function environment(scratch, baseUrl) {
-  // No credentials, no GitHub token, and no enclosing agent session's
-  // variables, in every spelling a Windows child reads.
-  const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, /^COPILOT_/, /^GH_/, /^GITHUB_/, "AI_AGENT"]);
-  return withOverrides(env, {
-    COPILOT_HOME: scratch.home,
-    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: "completions",
-    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-    COPILOT_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-    HKN_CAPTURE_DIR: scratch.captureDir,
-  });
+  return copilotInterruptEnvironment(scratch, baseUrl);
 }
 
 function screenReader() {
@@ -147,9 +141,8 @@ async function runProcess(label, extraArgs, cases) {
       }
     },
   });
-  const pty = requireFromCli("node-pty");
   // --trust-folder is prompt-mode only; the TUI asks instead (walked below).
-  const term = pty.spawn(BIN, ["--disable-client-telemetry", "--no-auto-update", ...extraArgs], {
+  const term = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", ...extraArgs], {
     name: "xterm-256color",
     cols: COLS,
     rows: ROWS,

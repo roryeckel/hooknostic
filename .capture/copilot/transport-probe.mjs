@@ -1,6 +1,11 @@
 // Remote MCP transport probe for the GitHub Copilot capture project.
 //
-// usage: node .capture/copilot/transport-probe.mjs [streamable-http|sse]
+// usage: node .capture/copilot/transport-probe.mjs [streamable-http|sse] [--pass NAME[,NAME...]]
+//
+// The session runs under a scratch account (isolation.mjs): no inherited home,
+// application data, XDG directory, COPILOT_* setting or credential reaches
+// it. The provider is the one the variables named with --pass configure (for
+// example --pass COPILOT_GITHUB_TOKEN); nothing else the shell holds is passed on.
 //
 // Starts the loopback MCP transports in a child process, projects an Agent
 // Plugins 1.0 plugin whose mcp.json points at them with placeholders in the
@@ -12,6 +17,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { copilotCaptureEnv, runHelper, spawnHelper, takePass } from "./isolation.mjs";
+
+const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEE = join(HERE, "tee.mjs");
@@ -33,9 +42,18 @@ function resolveCopilotBinary() {
   return process.platform === "win32" ? "copilot.cmd" : "copilot";
 }
 
-async function startRunner(logPath) {
+/**
+ * Starts the loopback MCP server (`runner`, the real one by default) as a
+ * helper: under a checked environment, in the case's own scratch folder.
+ * `logPath` may lie elsewhere, in the capture folder.
+ */
+export async function startRunner(logPath, scratch, runner = RUNNER) {
   rmSync(logPath, { force: true });
-  const child = spawn(process.execPath, [RUNNER, logPath], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawnHelper(process.execPath, [runner, logPath], {
+    scratch,
+    cwd: scratch,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   const port = await new Promise((resolvePort, reject) => {
     let buffered = "";
     const timer = setTimeout(() => reject(new Error("transport runner did not start")), 10_000);
@@ -48,12 +66,17 @@ async function startRunner(logPath) {
       resolvePort(JSON.parse(line).port);
     });
     child.on("exit", (code) => reject(new Error(`transport runner exited early (${code})`)));
+    // A spawn that fails (a missing working folder, say) is reported, not left unhandled.
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`transport runner did not start: ${error.message}`));
+    });
   });
   return { child, port };
 }
 
 async function main() {
-  const transports = process.argv[2] === undefined ? ["streamable-http", "sse"] : [process.argv[2]];
+  const transports = ARGS[0] === undefined ? ["streamable-http", "sse"] : [ARGS[0]];
   for (const transport of transports) {
     const name = `mcp-${transport}`;
     const scratch = join(tmpdir(), "hooknostic-copilot-capture", name);
@@ -66,7 +89,7 @@ async function main() {
     mkdirSync(join(scratch, ".copilot-home"), { recursive: true });
 
     const logPath = join(captured, "requests.jsonl");
-    const { child, port } = await startRunner(logPath);
+    const { child, port } = await startRunner(logPath, scratch);
     try {
       const tee = (label) => ({
         type: "command",
@@ -120,11 +143,9 @@ async function main() {
         )}\n`,
       );
       writeFileSync(join(scratch, "README.md"), "# copilot transport probe\n");
-      execFileSync("git", ["init", "-q"], { cwd: scratch });
-      execFileSync("git", ["add", "-A"], { cwd: scratch });
-      execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-        cwd: scratch,
-      });
+      runHelper("git", ["init", "-q"], { scratch: scratch, cwd: scratch });
+      runHelper("git", ["add", "-A"], { scratch: scratch, cwd: scratch });
+      runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: scratch, cwd: scratch });
 
       const result = spawnSync(
         resolveCopilotBinary(),
@@ -147,11 +168,13 @@ async function main() {
         ],
         {
           cwd: scratch,
-          env: {
-            ...process.env,
-            HOOKNOSTIC_PROBE_SET: "set-value",
-            COPILOT_HOME: join(scratch, ".copilot-home"),
-          },
+          env: copilotCaptureEnv({
+            scratch,
+            home: join(scratch, ".copilot-home"),
+            accountHome: join(scratch, ".copilot-account"),
+            pass: PASS,
+            extra: { HOOKNOSTIC_PROBE_SET: "set-value" },
+          }),
           encoding: "utf8",
           maxBuffer: 64 * 1024 * 1024,
           timeout: 120000,
@@ -171,4 +194,5 @@ async function main() {
   }
 }
 
-await main();
+// Only as the entry point, so a test can import startRunner without starting a probe.
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) await main();

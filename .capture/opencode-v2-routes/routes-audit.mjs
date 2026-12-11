@@ -2,14 +2,18 @@
 // probe plugin's control file before each session, drives it through the API,
 // and keeps what the session recorded. Constructed loopback replies; the hook
 // payloads, permission requests and bus events are the harness's own.
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const TERMINAL = ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"];
 
-export async function auditRoutes({ api, wait, records, model, project, effect, controlPath }) {
-  const setControl = (value) => writeFile(controlPath, JSON.stringify(value));
+// `writeControl(data)` writes the probe plugin's control file: the drive's
+// held-file writer (run-files.mjs, writeOutput), so a file someone swapped in
+// at that name is refused before anything is written through it.
+export async function auditRoutes({ api, wait, records, model, project, effect, writeControl }) {
+  if (typeof writeControl !== "function") throw new Error("auditRoutes needs writeControl, the run's writer for route-control.json");
+  const setControl = async (value) => writeControl(JSON.stringify(value));
   const executed = async () =>
     (await readFile(join(project, "permission-executed.txt"), "utf8").catch(() => "")).split("\n").filter(Boolean).length;
   const create = async (permissions) =>

@@ -31,7 +31,9 @@ installed harness binaries and no model credentials.
    Codex each generated hook process also loads a test-only Node preload that
    records its exit code, wall time, stdout and stderr without altering any of
    them, and a failed drive prints those records beside the events Codex said
-   failed (`.capture/codex-hook-failure`).
+   failed (`.capture/codex-hook-failure`). A real harness starts only in a
+   case that asks for it while `HOOKNOSTIC_PLAYBACK` selects its lane (see
+   "Which harness a test may start" below).
 3. **Opt-in live smoke tests** remain available through
    `HOOKNOSTIC_SMOKE=<harness> pnpm test`. They use a real model and are for
    deliberate recapture or behavioral validation only, never normal CI.
@@ -147,12 +149,19 @@ Copilot's lane loads the package delivery through `--plugin-dir` and points
 or provider key is involved. The runtime tool name pins the dialect: `bash` on
 Linux and `powershell` on Windows. `permissionRequest` fires in `-p` sessions, so
 its observe/deny path is driven without a pty. The interactive
-`permissionDecision: "ask"` prompt and both user choices are captured by
-`.capture/copilot/interactive-approval-probe.mjs`; the scheduled suite still has
-no Copilot pty-approval driver, so that scenario remains inconclusive on the
-automated lane. Copilot's MCP fixture call is classified as `mcp` from the
+`permissionDecision: "ask"` prompt and its Yes, No and Esc answers are captured
+by `.capture/copilot/interactive-approval-probe.mjs` (`--loopback` for no model
+spend); the scheduled suite still has no Copilot pty-approval driver, so that
+scenario remains inconclusive on the automated lane. Copilot's MCP fixture call is classified as `mcp` from the
 server-tool separator, while `tool.mcp` stays absent because the payload never
-states the split.
+states the split. When the lane verifies a build of 1.0.111 or later
+(`HOOKNOSTIC_PLAYBACK_VERSION`), one more drive builds the artifact for that
+build and requires `prompt.before` context to arrive through native
+`additionalContext`, as a system reminder; the reference build predates it.
+Every Copilot run also checks the Claude-settings exclusion (ADR-0033): in a
+project whose `.claude/settings.json` holds the entry the Claude project
+integration generates, a hand-written sibling must not run and the scripted
+shell call must not be denied, while the sibling alone must run.
 
 The loopback suite never switches to a paid model. Every declared driver
 limitation is written to the harness-watch workflow summary as an
@@ -217,10 +226,16 @@ Mac, `chmod +x` the helper the message names to run those tests, or a capture
 that needs a terminal.
 
 The general PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
-`scripts/pty-process.mjs`, used by the `.capture/claude-hook-outputs`
-runners) does the same with `scripts/pty-helper.mjs`, and the tests that open
-a real terminal through it (`scripts/pty-process.test.mjs`, and the coverage
-test in `scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
+`scripts/pty-process.mjs`) does the same with `scripts/pty-helper.mjs`. It is
+the one host every capture runner that drives a terminal uses: the
+`.capture/claude-hook-outputs` runners, and the Copilot terminal runners
+(`.capture/copilot`'s surface, session-start, approval, compact and skill
+probes, and `.capture/interrupt/copilot-pty.mjs`). A terminal that cannot
+start ends the host, and its report reaches the runner's `onError` (stderr by
+default) with the file, the working folder and the helper, and no environment
+value. The tests that open a real terminal through it
+(`scripts/pty-process.test.mjs`, and the coverage test in
+`scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
 
 ### The shared PTY host
 
@@ -448,6 +463,54 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
+### Which harness a test may start
+
+Every harness launch in the drift driver's drives, in OpenCode v2's drive and
+in shell-dialects' version check goes through `scripts/harness-launch.mjs`. It
+resolves the exact file the launch would start (on Windows the working folder
+first, then `PATH` with `PATHEXT`; an override such as `HKN_OPENCODE_BINARY`
+as given), and that file is what starts. Under vitest (`VITEST` or
+`VITEST_WORKER_ID`, which every worker and every process it starts carries) the
+file must be a stand-in from `scripts/harness-stand-ins.mjs`. The one exception
+is a case that grants one real harness by name (`withRealHarness`, which sets
+`HKN_REAL_HARNESS` in its own child's environment) while `HOOKNOSTIC_PLAYBACK`
+selects that harness's lane. `vitest.config.ts` removes an inherited
+`HKN_REAL_HARNESS`, so a grant never comes from the shell, and a grant for one
+harness covers no other. Anything else, or a name that resolves to nothing, is
+refused.
+
+Every candidate is made absolute first, a relative `PATH` folder from the
+child's working folder, and the launch starts that absolute path, so what is
+checked is what runs. A stand-in is registered, never recognised: each run
+(`vitest.config.ts`, `scripts/stand-in-run.mjs`) creates a fresh folder,
+replacing any inherited `HKN_STAND_IN_RUN`, with a registry and the main
+process's pid. The helper writes each launcher inside it and registers its real
+path. The check accepts only a resolved file whose real location
+(`realpathSync.native`) is registered there, inside that folder, while that
+process lives, and only while the file there is still the one registered: its
+device and inode, size and SHA-256 are recorded at registration and compared at
+every launch, so another executable later put at that path is refused, and
+never handed the stand-in's argument prefix. The identity is read again immediately before each spawn (`launchHarness`), which refuses a file changed since the check rather than starting it. The launch starts
+that real path. A link, or a folder
+reached through a junction, that leads to an installed harness is not
+registered. A child without a live run, and a leftover run from a crashed
+process, have no stand-ins. A run removes its own folder when it ends normally,
+and this code never removes any other. A killed run's folder
+(`hooknostic-stand-in-run-*`) stays in the test temp folder, the real
+`os.tmpdir()` of the vitest run (`TMPDIR`, `TMP` or `TEMP`), refused by the
+identity check; removing such folders is the developer's to do. The identity check asks the OS for the run process's start time at every check (Windows PowerShell under `SystemRoot` on Windows, `/proc/<pid>/stat` on Linux, `/bin/ps -o lstart=` elsewhere). A host where that cannot be read says so once, on stderr, when the run starts, and every stand-in launch is then refused with the reason. A Windows `.cmd` shim is itself the file started,
+so a shim must be registered, and what a registered shim starts in turn is
+outside the check. A `.ps1` override is refused, since `cmd` does not run one.
+On POSIX a candidate without an execute bit is passed over, as the shell does.
+
+The cases that grant one are `scripts/pi-drift-driver.test.mjs`'s three pi
+playback cases and the OpenCode v2 lane's drive cases in
+`packages/cli/test/opencode-v2-playback.test.ts`. They run wherever their lane
+is selected, locally as in CI, with or without the offline wrapper. The harness
+lanes in `packages/cli/test/harness-playback.test.ts` start their harness
+themselves when `HOOKNOSTIC_PLAYBACK` selects their lane: through the checked
+environment builders, but not through this launch check.
+
 Each package's bundle builds into a staging directory beside its `dist/`,
 holding the package's `.dist.lock` (`scripts/dist-output.mjs`). A second
 bundle in the same checkout waits for the first. Before anything reaches
@@ -617,6 +680,17 @@ clears a dead break once it holds the lock.
 or suite is running in that checkout. After a dead lock and dead break,
 deleting the break is enough; the next bundle then reclaims the dead lock.
 
+**OpenCode v2's case roots are single-use.** `.capture/opencode-v2/drive.mjs`
+makes a fresh case root for every run, `hooknostic-v2-XXXXXX` under the
+caller's root (`HKN_CAPTURE_ROOT`, else `HKN_PLAYBACK_ARTIFACT_DIR`, else the
+temporary folder), and never deletes or resets anything in it. It still
+refuses, before writing or starting anything, a case root that already holds
+any name a run would create, and it creates each folder exclusively, holds
+each file it writes open for the run, and fails a run whose files or folders
+were replaced while it ran ("Refusing to accept this run's records"). Old case
+roots are the developer's to remove. The names are in
+`.capture/opencode-v2/README.md`, "A case root is single-use".
+
 Use `claude`, `codex`, `copilot`, `opencode-v1`, `opencode-v2`, or `pi`. The historical
 `opencode` lane selector remains a v1 alias. V2 uses
 `packages/cli/test/opencode-v2-playback.test.ts`; see
@@ -661,6 +735,31 @@ mode is one. A launch gives its child:
 
 The child is refused before it starts if its working folder or any of these
 names is not the launch's.
+
+**Which file starts, under a test runner.** Every harness launch in the drift
+driver, the OpenCode v2 drive (version check, native run, `serve --stdio` and
+the TUI) and shell-dialects' version check also passes
+`scripts/harness-launch.mjs`, which resolves the exact file the launch would
+start and checks it. Under a test runner that file must be a stand-in the live
+run registered (`scripts/stand-in-run.mjs`), bound to its identity, or the
+real harness in a case that granted it by name while `HOOKNOSTIC_PLAYBACK`
+selects its lane; anything else is refused. Each start uses the command and
+arguments `launchHarness` returns immediately before the spawn
+(`scripts/harness-launch-sites.test.mjs` pins this).
+
+**The Copilot capture runners** (`.capture/copilot/`) build each Copilot
+process's environment through `.capture/copilot/isolation.mjs`
+(`copilotAccountEnv` in `packages/cli/test/harness-playback.ts`), `--version`
+calls included: a scratch account home beside the case's `COPILOT_HOME`,
+Copilot's Windows caches in it, and every home and state location checked to
+be a scratch one where it is on disk before Copilot starts (`assertScratchEnv`).
+A Copilot child and every helper it starts also inherit none of the `GIT_*`
+and `NODE_*` families, proxy variables, cloud-credential selectors and
+locators, or `GH_*`, in any spelling on any platform. Whatever base a runner
+starts from, the launch's credential filter (`CREDENTIALS` in
+`scripts/isolated-launch.mjs`, which removes `npm_config__auth` among others)
+runs on it before any `--pass` name is set back, so a runner's own settings,
+such as a loopback provider key, go in as `extra`, after the filter.
 
 **The runner itself.** A process that starts a runner (the v2 lane starting
 `.capture/opencode-v2/drive.mjs`, the drift driver starting it, the hosted

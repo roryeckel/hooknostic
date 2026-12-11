@@ -22,11 +22,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { readProjectToml } from "../packages/core/src/project-toml.js";
-import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
 import { recordEvidence } from "./collect-drift-capture.mjs";
 import { readCaptureManifest, realLocation } from "./drive-capture-session-utils.mjs";
 import { withoutNames } from "./environment-names.mjs";
+import { assertHarnessesShadowed, DRIFT_HARNESS_BINARIES, writeStandIns } from "./harness-stand-ins.mjs";
 import { stageDriftCapture } from "./stage-drift-capture.mjs";
+import { registerStandIn, standInTemp } from "./stand-in-run.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const tempDirs = [];
@@ -220,8 +222,10 @@ process.exit(result.code ?? 1);
     inherited,
     { expectFailure = false, root: reused, cli = false, anyStatus = false, args: extra = [] } = {},
   ) => {
-    // A reused root runs the drive again in the same scratch folder.
-    const root = reused ?? tempDir("hooknostic-drift-records-");
+    // A reused root runs the drive again in the same scratch folder. A new one
+    // is inside the live run's folder, where the stand-ins written here are
+    // registered (scripts/stand-in-run.mjs).
+    const root = reused ?? standInTemp("drift-records-");
     const account = join(root, "account");
     const accountHomes = {
       HOME: join(account, "home"),
@@ -241,19 +245,15 @@ process.exit(result.code ?? 1);
     writeFileSync(standIn, STAND_IN);
     const drive = join(root, "drive.mjs");
     writeFileSync(drive, DRIVE);
-    // `bin` is the whole PATH: the harness and the `git init` before it.
-    for (const name of [harness, "git"]) {
-      if (process.platform === "win32") {
-        writeFileSync(
-          join(bin, `${name}.cmd`),
-          batchFile(`@${batchWord(process.execPath)} ${batchWord(standIn)} ${name} %*`),
-        );
-      } else {
-        const launcher = join(bin, name);
-        writeFileSync(launcher, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(standIn)} ${name} "$@"\n`);
-        chmodSync(launcher, 0o755);
-      }
-    }
+    // `bin` is the whole PATH: a stand-in for every harness the driver can
+    // start, and the `git init` before a drive (scripts/harness-stand-ins.mjs).
+    writeStandIns(bin, standIn, { names: [...DRIFT_HARNESS_BINARIES, "git"], withName: true });
+    const env = withCommandLookupIn(bin, {
+      ...withoutNames(withoutCaptureDir(), Object.keys(accountHomes)),
+      ...accountHomes,
+      ...inherited,
+    });
+    assertHarnessesShadowed(env);
     const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
     const args = cli
       ? [
@@ -269,11 +269,7 @@ process.exit(result.code ?? 1);
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
-      env: withCommandLookupIn(bin, {
-        ...withoutNames(withoutCaptureDir(), Object.keys(accountHomes)),
-        ...accountHomes,
-        ...inherited,
-      }),
+      env,
     });
     if (anyStatus) {
       // The caller checks what the run left, whatever its verdict.
@@ -285,12 +281,29 @@ process.exit(result.code ?? 1);
     return { root, scratch, account, result };
   };
 
+  // The owner's rule for the real Windows profile: a run whose harness still
+  // reads it (Codex's .agents\skills there) prints a limit: line, where that
+  // folder exists, and runs; nothing is refused, whichever account runs it.
+  // This drive runs as this test's own account, which is no lane account.
+  it.runIf(process.platform === "win32")(
+    "starts a Codex drive on Windows as whichever account runs it, and refuses nothing",
+    () => {
+      // driveStandIn requires the drive to exit 0.
+      const { result, scratch } = driveStandIn("codex", {});
+      expect(result.stdout + result.stderr).not.toMatch(/Refusing to start Codex/);
+      // The stand-in ran: its tee recorded the session.
+      expect(readdirSync(join(scratch, "captured")).filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(
+        0,
+      );
+    },
+  );
+
   // A --scratch is the caller's: main runs each drive in a fresh folder under
   // it, so the caller's own files, and an earlier run's records, stay as they were.
   it.each(["claude", "codex", "copilot"])(
     "leave the caller's files in a --scratch a %s drift run is given",
     (harness) => {
-      const root = tempDir("hooknostic-drift-caller-");
+      const root = standInTemp("drift-caller-");
       const caller = join(root, "scratch");
       mkdirSync(join(caller, "captured"), { recursive: true });
       writeFileSync(join(caller, "captured", "caller.txt"), "the caller's\n");
@@ -319,7 +332,7 @@ process.exit(result.code ?? 1);
   ])(
     "name the %s run's own capture folder in the manifest its caller chose, and stage only that one",
     (harness, label, sink) => {
-      const root = tempDir("hooknostic-drift-manifest-");
+      const root = standInTemp("drift-manifest-");
       const caller = join(root, "scratch");
       // An earlier run's folder and records, and a caller's file at the old export name.
       const older = join(caller, `${label}-older`, ...sink);
@@ -327,9 +340,18 @@ process.exit(result.code ?? 1);
       writeFileSync(join(older, "earlier.jsonl"), "{}\n");
       writeFileSync(join(caller, "drift-capture.json"), "the caller's\n");
       const manifest = join(root, "manifests", `${harness}.json`);
+      // For v2, a copy of this Node standing in for OpenCode, registered in the
+      // live run, which the drive's launch check allows (scripts/harness-launch.mjs).
+      const nodeStandIn = () => {
+        const file = join(root, process.platform === "win32" ? "opencode.exe" : "opencode");
+        copyFileSync(process.execPath, file);
+        chmodSync(file, 0o755);
+        registerStandIn(file);
+        return file;
+      };
       const inherited =
         harness === "opencode-v2"
-          ? { HKN_OPENCODE_BINARY: process.execPath, HOOKNOSTIC_PLAYBACK_VERSION: "" }
+          ? { HKN_OPENCODE_BINARY: nodeStandIn(), HOOKNOSTIC_PLAYBACK_VERSION: "" }
           : { HOOKNOSTIC_PLAYBACK_VERSION: "" };
       const { result } = driveStandIn(harness, inherited, {
         root,
@@ -357,7 +379,7 @@ process.exit(result.code ?? 1);
   );
 
   it("keep each invocation's manifest its own when two share a root", () => {
-    const root = tempDir("hooknostic-drift-manifests-");
+    const root = standInTemp("drift-manifests-");
     const first = join(root, "first.json");
     const second = join(root, "second.json");
     driveStandIn("claude", {}, { root, cli: true, anyStatus: true, args: ["--capture-manifest", first] });
@@ -369,7 +391,7 @@ process.exit(result.code ?? 1);
   }, 120_000);
 
   it("refuse a manifest path that already exists, before anything runs", () => {
-    const root = tempDir("hooknostic-drift-manifest-taken-");
+    const root = standInTemp("drift-manifest-taken-");
     const manifest = join(root, "taken.json");
     writeFileSync(manifest, "someone else's\n");
     const { result } = driveStandIn(

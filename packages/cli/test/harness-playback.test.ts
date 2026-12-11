@@ -1,11 +1,22 @@
-import { execSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { execSync, spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { Terminal } from "@xterm/headless";
@@ -13,8 +24,9 @@ import type { IPty, spawn as ptySpawn } from "node-pty";
 import semver from "semver";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
+import { claudeAdapter, claudeAgentPluginProjector } from "@hooknostic/adapter-claude";
 import { applyCodex, CODEX_MODEL_REQUEST_RANGE, codexAgentPluginProjector } from "@hooknostic/adapter-codex";
+import { copilotCapabilityProfiles } from "@hooknostic/adapter-copilot";
 import { opencodeAgentPluginProjector, opencodeV1Adapter } from "@hooknostic/adapter-opencode";
 import { piCapabilityProfiles } from "@hooknostic/adapter-pi";
 import { AGENT_PLUGIN_MANIFEST_SCHEMA, AGENT_PLUGIN_MCP_SCHEMA, loadAgentPlugin } from "@hooknostic/agent-plugin";
@@ -42,14 +54,19 @@ import { requirePackageSupport } from "../../../scripts/verify-marketplaces.mjs"
 import { defaultAdapterRegistry } from "../src/registry.js";
 import {
   assertPlaybackLaunch,
+  assertScratchEnv,
   buildPlaybackArtifact,
+  canonicalLocation,
   codexFailedHooks,
   codexHookTimeouts,
+  copilotAccountEnv,
   expectOpenCodeShellDialect,
   freePort,
+  helperProcessEnv,
   hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
+  initScratchRepository,
   launchEnvironment,
   openCodeLaunch,
   openCodePlaybackHomeRoot,
@@ -57,6 +74,7 @@ import {
   openCodeShellDialectExpectation,
   packageToolLaunch,
   packageToolSettings,
+  passedSettings,
   playbackHomesRoot,
   type PlaybackLaunch,
   playbackLaunch,
@@ -77,8 +95,11 @@ import {
   startModelPlayback,
   toolOptions,
   traceEvents,
+  withoutCredentials,
   withoutOpenCodeHostConfig,
+  writeCodexAccountSkillRules,
   writePiProviderExtension,
+  writeScratchFile,
 } from "./harness-playback.js";
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
 import { report } from "./report.js";
@@ -1034,6 +1055,15 @@ function codexLaunch(projectDir: string): PlaybackLaunch {
     own: { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" },
   });
   recordProfileLimit("codex", projectDir);
+  // On Windows, a rule in the launch's CODEX_HOME/config.toml disabling each
+  // skill under the profile's .agents\skills, which Codex reads whatever HOME
+  // says: they reach no request (writeCodexAccountSkillRules). Elsewhere it
+  // writes nothing.
+  writeCodexAccountSkillRules({
+    codexHome: launch.values["CODEX_HOME"]!,
+    projectDir,
+    root: launch.root,
+  });
   return launch;
 }
 
@@ -2075,6 +2105,728 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
     : ptyModule!.spawn(binary, argv, options);
 }
 
+describe("harness process environment", () => {
+  // Scratch directories the builders under test create; the account home the
+  // drive must replace comes from this process's HOME and USERPROFILE.
+  const scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
+  const home = (name: string) => join(scratch, name);
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  describe("the account's Codex skills", () => {
+    // Forced to "win32" so they run everywhere: only there does Codex read the
+    // profile's ~/.agents/skills whatever HOME says.
+    const platform = "win32" as const;
+    const skill = async (dir: string, name: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}.\n---\n`);
+    };
+    const rulesIn = async (codexHome: string) => {
+      const config = await readFile(join(codexHome, "config.toml"), "utf8");
+      return [...config.matchAll(/\[\[skills\.config\]\]\npath = ("(?:[^"\\]|\\.)*")\nenabled = false/g)].map(
+        (match) => JSON.parse(match[1]!) as string,
+      );
+    };
+
+    it("writes a rule disabling each skill Codex would list into the drive's CODEX_HOME", async () => {
+      const root = home("listed");
+      const skills = join(root, "profile", ".agents", "skills");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      await skill(join(skills, "one"), "one");
+      await skill(join(skills, "group", "two"), "two");
+      await writeFile(join(skills, "one", "notes.md"), "not a skill");
+      // Skipped as Codex skips it: a hidden directory.
+      await skill(join(skills, ".hidden", "three"), "three");
+      // Followed as Codex follows it, and named by its canonical path.
+      await skill(join(root, "elsewhere", "linked"), "linked");
+      symlinkSync(join(root, "elsewhere", "linked"), join(skills, "linked"), "junction");
+      const codexHome = join(root, "codex-home");
+      await mkdir(codexHome, { recursive: true });
+      await writeFile(join(codexHome, "config.toml"), '[windows]\nsandbox = "unelevated"\n');
+
+      const written = writeCodexAccountSkillRules({
+        codexHome,
+        projectDir: project,
+        profile: join(root, "profile"),
+        platform,
+      });
+      const expected = [
+        join(skills, "one", "SKILL.md"),
+        join(skills, "group", "two", "SKILL.md"),
+        join(root, "elsewhere", "linked", "SKILL.md"),
+      ]
+        .map((path) => realpathSync.native(path))
+        .sort();
+      expect(written).toEqual(expected);
+      expect((await rulesIn(codexHome)).sort()).toEqual(expected);
+      // The caller's own settings stay, and a second write replaces the first.
+      writeCodexAccountSkillRules({ codexHome, projectDir: project, profile: join(root, "profile"), platform });
+      const config = await readFile(join(codexHome, "config.toml"), "utf8");
+      expect(config.startsWith('[windows]\nsandbox = "unelevated"\n')).toBe(true);
+      expect((await rulesIn(codexHome)).sort()).toEqual(expected);
+      // None off Windows, where the scratch home moves the root.
+      const elsewhere = join(root, "codex-home-linux");
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: elsewhere,
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform: "linux",
+        }),
+      ).toEqual([]);
+      await expect(access(join(elsewhere, "config.toml"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("reads skill directories down to Codex's depth limit, and no further", async () => {
+      const root = home("depth");
+      const skills = join(root, "profile", ".agents", "skills");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      // Codex reads every directory down to depth six below the root: a
+      // SKILL.md in the sixth level is listed, one in the seventh is not.
+      await skill(join(skills, "1", "2", "3", "4", "5", "six"), "six");
+      await skill(join(skills, "1", "2", "3", "4", "5", "6", "seven"), "seven");
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "codex-home"),
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform,
+        }),
+      ).toEqual([realpathSync.native(join(skills, "1", "2", "3", "4", "5", "six", "SKILL.md"))]);
+    });
+
+    it("scans a linked directory from its shallowest alias, as Codex's breadth-first walk does", async () => {
+      const root = home("aliases");
+      const skills = join(root, "profile", ".agents", "skills");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      // Two targets, each linked from deep in the tree, at depth five and at
+      // depth six, and from the top. A walk that reaches a target first through
+      // its deep alias cannot read its nested skill there, and must not then
+      // skip the shallow alias, from which Codex reads it.
+      const expected: string[] = [];
+      for (const depth of [5, 6]) {
+        const target = join(root, `target-${depth}`);
+        await skill(target, `target-${depth}`);
+        await skill(join(target, "nested"), `nested-${depth}`);
+        const parent = join(skills, ...["a", "b", "c", "d", "e"].slice(0, depth - 1));
+        await mkdir(parent, { recursive: true });
+        symlinkSync(target, join(parent, `deep-${depth}`), "junction");
+        symlinkSync(target, join(skills, `z-${depth}`), "junction");
+        expected.push(
+          realpathSync.native(join(target, "SKILL.md")),
+          realpathSync.native(join(target, "nested", "SKILL.md")),
+        );
+      }
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "codex-home"),
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform,
+        }),
+      ).toEqual(expected.sort());
+    });
+
+    it("stops a drive when an account skill and a project skill resolve to the same document anywhere", async () => {
+      const root = home("shared-document");
+      const project = join(root, "project");
+      const account = join(root, "profile", ".agents", "skills");
+      await mkdir(account, { recursive: true });
+      // An account junction and a project junction to one SKILL.md outside the
+      // project: a rule for the account's would disable the project's.
+      await skill(join(root, "outside", "shared"), "shared");
+      await mkdir(join(project, ".agents", "skills"), { recursive: true });
+      symlinkSync(join(root, "outside", "shared"), join(project, ".agents", "skills", "shared"), "junction");
+      symlinkSync(join(root, "outside", "shared"), join(account, "shared-link"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-a"),
+          projectDir: project,
+          profile: join(root, "profile"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
+
+      // A repository skill root between the project root and the working
+      // directory counts too, as Codex lists one from each of them.
+      const other = join(root, "other");
+      const otherAccount = join(other, "profile", ".agents", "skills");
+      const otherProject = join(other, "project");
+      await skill(join(other, "outside", "nested"), "nested");
+      await mkdir(join(otherProject, "sub", ".agents", "skills"), { recursive: true });
+      await mkdir(otherAccount, { recursive: true });
+      symlinkSync(
+        join(other, "outside", "nested"),
+        join(otherProject, "sub", ".agents", "skills", "nested"),
+        "junction",
+      );
+      symlinkSync(join(other, "outside", "nested"), join(otherAccount, "nested-link"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(other, "home-a"),
+          projectDir: otherProject,
+          cwd: join(otherProject, "sub"),
+          profile: join(other, "profile"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
+      // From the project root alone that skill is not listed, so its rule disables nothing there.
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(other, "home-b"),
+          projectDir: otherProject,
+          profile: join(other, "profile"),
+          platform,
+        }),
+      ).toEqual([realpathSync.native(join(other, "outside", "nested", "SKILL.md"))]);
+
+      // A directory whose name merely starts with ".." is inside the project,
+      // and Codex lists its skill root like any other.
+      const dotted = join(root, "dotted");
+      const dottedAccount = join(dotted, "profile", ".agents", "skills");
+      const dottedProject = join(dotted, "project");
+      await skill(join(dotted, "outside", "fixture"), "fixture");
+      await mkdir(join(dottedProject, "..fixtures", "session"), { recursive: true });
+      await mkdir(join(dottedProject, "..fixtures", ".agents", "skills"), { recursive: true });
+      await mkdir(dottedAccount, { recursive: true });
+      symlinkSync(
+        join(dotted, "outside", "fixture"),
+        join(dottedProject, "..fixtures", ".agents", "skills", "fixture"),
+        "junction",
+      );
+      symlinkSync(join(dotted, "outside", "fixture"), join(dottedAccount, "fixture-link"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(dotted, "home-a"),
+          projectDir: dottedProject,
+          cwd: join(dottedProject, "..fixtures", "session"),
+          profile: join(dotted, "profile"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
+    });
+
+    it("treats only a missing skill root as empty", async () => {
+      const root = home("errors");
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      expect(
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-a"),
+          projectDir: project,
+          profile: join(root, "none"),
+          platform,
+        }),
+      ).toEqual([]);
+      // A root that cannot be listed, here a file where the directory belongs,
+      // stops the drive rather than letting it run with the skills enabled.
+      await mkdir(join(root, "broken", ".agents"), { recursive: true });
+      await writeFile(join(root, "broken", ".agents", "skills"), "not a directory");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-b"),
+          projectDir: project,
+          profile: join(root, "broken"),
+          platform,
+        }),
+      ).toThrow(/Cannot list the Codex skills under/);
+    });
+
+    it("stops a drive whose account skill is a project skill, and leaves a same-named one alone", async () => {
+      const root = home("ambiguous");
+      const project = join(root, "project");
+      await skill(join(project, ".agents", "skills", "shared"), "shared");
+      // An account junction to the project's own skill: a rule for it would
+      // disable the project skill too.
+      const linked = join(root, "linked", ".agents", "skills");
+      await mkdir(linked, { recursive: true });
+      symlinkSync(join(project, ".agents", "skills", "shared"), join(linked, "shared"), "junction");
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(root, "home-a"),
+          projectDir: project,
+          profile: join(root, "linked"),
+          platform,
+        }),
+      ).toThrow(/resolve to the same SKILL\.md/);
+      // A distinct account skill of the same name is disabled by its own path.
+      const distinct = join(root, "distinct", ".agents", "skills");
+      await skill(join(distinct, "shared"), "shared");
+      const codexHome = join(root, "home-b");
+      expect(
+        writeCodexAccountSkillRules({ codexHome, projectDir: project, profile: join(root, "distinct"), platform }),
+      ).toEqual([realpathSync.native(join(distinct, "shared", "SKILL.md"))]);
+      expect(await rulesIn(codexHome)).toEqual([realpathSync.native(join(distinct, "shared", "SKILL.md"))]);
+    });
+  });
+
+  it("refuses a harness environment whose home or state location leaves the scratch folder", () => {
+    const scratch = home("assert-scratch");
+    const inside = (name: string) => join(scratch, name);
+    const windows = {
+      HOME: inside("home"),
+      USERPROFILE: inside("home"),
+      HOMEDRIVE: inside("home").slice(0, 2),
+      HOMEPATH: inside("home").slice(2),
+      APPDATA: inside("roaming"),
+      LOCALAPPDATA: inside("local"),
+      COPILOT_HOME: inside("copilot"),
+    };
+    const win32 = { platform: "win32" as const, required: ["COPILOT_HOME"] };
+    expect(() => assertScratchEnv(windows, scratch, win32)).not.toThrow();
+    // An account location in any spelling a Windows child reads.
+    expect(() =>
+      assertScratchEnv(
+        { ...windows, LocalAppData: undefined, Xdg_Config_Home: "C:\\account\\.config" },
+        scratch,
+        win32,
+      ),
+    ).toThrow(/Xdg_Config_Home=C:\\account/);
+    expect(() => assertScratchEnv({ ...windows, CODEX_HOME: home("elsewhere") }, scratch, win32)).toThrow(
+      /CODEX_HOME=/,
+    );
+    // A sibling whose name merely starts like the scratch folder is outside it.
+    expect(() => assertScratchEnv({ ...windows, APPDATA: `${scratch}-account` }, scratch, win32)).toThrow(/APPDATA=/);
+    // An unset home falls back to the account's.
+    const { APPDATA: _appData, ...withoutAppData } = windows;
+    expect(() => assertScratchEnv(withoutAppData, scratch, win32)).toThrow(/APPDATA is not set/);
+    expect(() => assertScratchEnv({ ...windows, COPILOT_HOME: undefined }, scratch, win32)).toThrow(
+      /COPILOT_HOME is not set/,
+    );
+    expect(() => assertScratchEnv({ ...windows, HOMEPATH: "\\Users\\account" }, scratch, win32)).toThrow(
+      /HOMEDRIVE\+HOMEPATH/,
+    );
+    // Elsewhere only the exact name is the variable, and application data is not required.
+    const posix = { HOME: inside("home"), USERPROFILE: inside("home"), Xdg_Config_Home: "/account/.config" };
+    expect(() => assertScratchEnv(posix, scratch, { platform: "linux" })).not.toThrow();
+    expect(() =>
+      assertScratchEnv({ ...posix, XDG_CONFIG_HOME: "/account/.config" }, scratch, { platform: "linux" }),
+    ).toThrow(/XDG_CONFIG_HOME=\/account/);
+  });
+
+  describe("scratch locations on disk", () => {
+    // A real link inside the scratch folder that leads outside it: a junction on
+    // Windows, a directory symlink elsewhere.
+    const link = (target: string, path: string) =>
+      symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+    const layout = () => {
+      const scratch = mkdtempSync(join(home("disk"), "scratch-folder-with-a-long-name-"));
+      const outside = mkdtempSync(join(home("disk"), "outside-"));
+      link(outside, join(scratch, "escape"));
+      return { scratch, outside };
+    };
+    const located = (dir: string) => ({
+      HOME: join(dir, "home"),
+      USERPROFILE: join(dir, "home"),
+      ...(process.platform === "win32" ? { APPDATA: join(dir, "roaming"), LOCALAPPDATA: join(dir, "local") } : {}),
+    });
+    beforeAll(() => mkdirSync(home("disk"), { recursive: true }));
+
+    it("refuses a location reached through a link inside the scratch folder that leads outside it", () => {
+      const { scratch } = layout();
+      expect(() => assertScratchEnv(located(scratch), scratch)).not.toThrow();
+      expect(() => assertScratchEnv({ ...located(scratch), HOME: join(scratch, "escape", "home") }, scratch)).toThrow(
+        /HOME=/,
+      );
+      // A location that does not exist yet is judged by its nearest existing folder.
+      expect(() =>
+        assertScratchEnv({ ...located(scratch), COPILOT_HOME: join(scratch, "escape", "not", "yet") }, scratch),
+      ).toThrow(/COPILOT_HOME=/);
+    });
+
+    it("accepts the scratch folder named through a link, and a location named through one", () => {
+      const { scratch } = layout();
+      const alias = join(home("disk"), `alias-${basename(scratch)}`);
+      link(scratch, alias);
+      expect(() => assertScratchEnv(located(scratch), alias)).not.toThrow();
+      expect(() => assertScratchEnv(located(alias), scratch)).not.toThrow();
+    });
+
+    it("refuses a location that climbs with ..", () => {
+      const { scratch } = layout();
+      expect(() => assertScratchEnv({ ...located(scratch), HOME: join(scratch, "a") + "/../home" }, scratch)).toThrow(
+        /\.\./,
+      );
+    });
+
+    it.runIf(process.platform === "win32")("accepts the scratch folder's 8.3 short name, in any case", (context) => {
+      const { scratch } = layout();
+      // cmd's own expansion; passed verbatim, since Node would quote the quotes.
+      const short = spawnSync("cmd.exe", ["/d", "/c", `for %I in ("${scratch}") do @echo %~sI`], {
+        encoding: "utf8",
+        windowsVerbatimArguments: true,
+      }).stdout.trim();
+      expect(existsSync(short), `cmd reported ${short}`).toBe(true);
+      // Volumes with short names turned off have none to test.
+      if (short === "" || short.toLowerCase() === scratch.toLowerCase()) context.skip();
+      expect(() => assertScratchEnv(located(short), scratch)).not.toThrow();
+      expect(() => assertScratchEnv(located(scratch), short.toUpperCase())).not.toThrow();
+    });
+
+    it("checks a builder's locations before it creates any of them", () => {
+      const { scratch, outside } = layout();
+      expect(() =>
+        copilotAccountEnv({
+          scratch,
+          home: join(scratch, "copilot-home"),
+          accountHome: join(scratch, "escape", "account"),
+        }),
+      ).toThrow(/Refusing to start a harness outside its scratch folder/);
+      expect(existsSync(join(outside, "account"))).toBe(false);
+    });
+  });
+
+  describe("what a Copilot child inherits", () => {
+    const account = () => {
+      const dir = mkdtempSync(join(home("inherit"), "account-"));
+      mkdirSync(join(dir, ".config", "git"), { recursive: true });
+      writeFileSync(join(dir, ".gitconfig"), "[user]\n\tname = leaked-global\n");
+      writeFileSync(join(dir, ".config", "git", "config"), "[user]\n\tname = leaked-xdg\n");
+      return dir;
+    };
+    beforeAll(() => mkdirSync(home("inherit"), { recursive: true }));
+    const build = (base: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform) => {
+      const scratch = mkdtempSync(join(home("inherit"), "scratch-"));
+      return {
+        scratch,
+        env: copilotAccountEnv({
+          scratch,
+          home: join(scratch, "copilot-home"),
+          accountHome: join(scratch, "account-home"),
+          base,
+          platform,
+        }),
+      };
+    };
+
+    // Under each platform's name rules, whichever host runs it: the POSIX rule
+    // runs on Windows too, and the Windows rule on Linux and macOS.
+    it.for(["win32", "linux"] as const)(
+      "keeps no Git, Node, proxy or cloud-credential selector, and redirects XDG into scratch, under %s name rules",
+      (platform) => {
+        const dir = account();
+        const inherited = {
+          PATH: process.env["PATH"],
+          SystemRoot: process.env["SystemRoot"],
+          GIT_DIR: join(dir, ".git"),
+          Git_Config_Parameters: "'core.fsmonitor=evil'",
+          GIT_CONFIG_GLOBAL: join(dir, ".gitconfig"),
+          GIT_EXEC_PATH: dir,
+          NODE_OPTIONS: "--require evil.cjs",
+          Node_Extra_Ca_Certs: join(dir, "ca.pem"),
+          NODE_PATH: dir,
+          http_proxy: "http://proxy.invalid",
+          HTTPS_PROXY: "http://proxy.invalid",
+          https_proxy: "http://proxy.invalid",
+          ALL_PROXY: "socks5://proxy.invalid",
+          no_proxy: "*",
+          FTP_PROXY: "http://proxy.invalid",
+          AWS_PROFILE: "account",
+          AWS_DEFAULT_PROFILE: "account",
+          Aws_Config_File: join(dir, "aws-config"),
+          AWS_SHARED_CREDENTIALS_FILE: join(dir, "aws-credentials"),
+          AWS_ROLE_ARN: "arn:aws:iam::1:role/account",
+          AWS_WEB_IDENTITY_TOKEN_FILE: join(dir, "token"),
+          AWS_CONTAINER_CREDENTIALS_FULL_URI: "http://169.254.170.2/creds",
+          AWS_EC2_METADATA_SERVICE_ENDPOINT: "http://169.254.169.254",
+          GOOGLE_APPLICATION_CREDENTIALS: join(dir, "gcloud.json"),
+          CLOUDSDK_CONFIG: join(dir, "gcloud"),
+          GOOGLE_CLOUD_PROJECT: "account",
+          AZURE_CONFIG_DIR: join(dir, "azure"),
+          GH_HOST: "github.invalid",
+          GH_CONFIG_DIR: join(dir, "gh"),
+          XDG_CONFIG_HOME: join(dir, ".config"),
+          XDG_DATA_HOME: join(dir, ".local", "share"),
+        };
+        const { scratch, env } = build(inherited, platform);
+        const removed = Object.keys(inherited).filter((name) => !["PATH", "SystemRoot"].includes(name));
+        const spellings = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
+        const own = new Set(["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]);
+        for (const name of removed) {
+          // Gone in every spelling (proxies in both cases on every platform), or replaced by the builder's own.
+          if (own.has(name)) expect(env[name], name).not.toBe(inherited[name as keyof typeof inherited]);
+          else expect(spellings(name), name).toEqual([]);
+        }
+        expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+        for (const name of [
+          "GIT_CONFIG_GLOBAL",
+          "XDG_CONFIG_HOME",
+          "XDG_DATA_HOME",
+          "XDG_CACHE_HOME",
+          "XDG_STATE_HOME",
+        ]) {
+          expect(canonicalLocation(env[name]!).startsWith(canonicalLocation(scratch)), `${name}=${env[name]}`).toBe(
+            true,
+          );
+        }
+        // The exact key, held empty, so Node's spawn does not copy a parent's in.
+        expect(Object.hasOwn(env, "NODE_V8_COVERAGE")).toBe(true);
+        expect(env["NODE_V8_COVERAGE"]).toBe("");
+      },
+    );
+
+    // The surface probe's own case (scripts/copilot-surface-probe-environment.test.mjs),
+    // whose child runs under this host's rules only: an account location in a
+    // mixed-case spelling, under each platform's rules.
+    it.for(["win32", "linux"] as const)(
+      "names nothing in the account's home, in any spelling of an account location, under %s name rules",
+      (platform) => {
+        const dir = account();
+        const { env } = build(
+          {
+            PATH: process.env["PATH"],
+            HOME: dir,
+            UserProfile: dir,
+            AppData: join(dir, "AppData", "Roaming"),
+            LocalAppData: join(dir, "AppData", "Local"),
+            XDG_CONFIG_HOME: join(dir, ".config"),
+            Xdg_State_Home: join(dir, ".local", "state"),
+            Codex_Home: join(dir, ".codex"),
+            Copilot_Home: join(dir, ".copilot"),
+          },
+          platform,
+        );
+        expect(Object.entries(env).filter(([, value]) => value?.startsWith(dir))).toEqual([]);
+      },
+    );
+
+    it("gives a Git child none of the account's Git configuration", () => {
+      const dir = account();
+      const { scratch, env } = build({
+        PATH: process.env["PATH"],
+        SystemRoot: process.env["SystemRoot"],
+        GIT_CONFIG_GLOBAL: join(dir, ".gitconfig"),
+        XDG_CONFIG_HOME: join(dir, ".config"),
+      });
+      const result = spawnSync("git", ["config", "--show-origin", "--get-all", "user.name"], {
+        cwd: scratch,
+        env,
+        encoding: "utf8",
+      });
+      expect(result.stdout, result.stderr).not.toMatch(/leaked/);
+    });
+
+    it("keeps Node's coverage from a child whose parent collects it", () => {
+      const coverage = mkdtempSync(join(home("inherit"), "coverage-"));
+      const parent = join(home("inherit"), "coverage-parent.mjs");
+      const helpers = pathToFileURL(fileURLToPath(new URL("./harness-playback.ts", import.meta.url))).href;
+      const hook = pathToFileURL(fileURLToPath(new URL("../../../scripts/ts-resolve-hook.mjs", import.meta.url))).href;
+      writeFileSync(
+        parent,
+        `import { register } from "node:module";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+register(${JSON.stringify(hook)});
+const { copilotAccountEnv } = await import(${JSON.stringify(helpers)});
+const scratch = mkdtempSync(join(process.argv[2], "scratch-"));
+const env = copilotAccountEnv({ scratch, home: join(scratch, "copilot-home"), accountHome: join(scratch, "account-home") });
+const child = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { cwd: scratch, env, encoding: "utf8" });
+process.stdout.write(child.stdout);
+`,
+      );
+      const result = spawnSync(process.execPath, ["--experimental-strip-types", parent, home("inherit")], {
+        cwd: home("inherit"),
+        env: { ...process.env, NODE_V8_COVERAGE: coverage },
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const childPid = result.stdout.trim();
+      expect(childPid).toMatch(/^\d+$/);
+      // The parent writes its own coverage there; the child must write none.
+      expect(readdirSync(coverage).filter((name) => name.includes(`-${childPid}-`))).toEqual([]);
+    }, 150_000);
+  });
+
+  describe("a file a drive writes", () => {
+    const scratchFolder = () => {
+      const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-file-destination-")));
+      tempDirs.push(folder);
+      return folder;
+    };
+    /** A file outside every scratch folder, holding "outside". */
+    const outsideFile = () => {
+      const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "hooknostic-outside-")));
+      tempDirs.push(folder);
+      const file = join(folder, "outside.txt");
+      writeFileSync(file, "outside\n");
+      return file;
+    };
+    /** `at` as a real file symbolic link to `target`, or the test skips where this host cannot make one. */
+    const fileLink = (ctx: { skip: (note?: string) => void }, target: string, at: string) => {
+      mkdirSync(dirname(at), { recursive: true });
+      try {
+        symlinkSync(target, at, "file");
+      } catch (error) {
+        ctx.skip(
+          `this host cannot create a file symbolic link (${(error as NodeJS.ErrnoException).code}); on Windows that takes Developer Mode or an administrator`,
+        );
+      }
+    };
+    const profileWithSkill = (scratch: string) => {
+      const skill = join(scratch, "profile", ".agents", "skills", "one");
+      mkdirSync(skill, { recursive: true });
+      writeFileSync(join(skill, "SKILL.md"), "---\nname: one\n---\n");
+      mkdirSync(join(scratch, "project"));
+      return join(scratch, "profile");
+    };
+
+    it("refuses the skill rules' config.toml when it is a symbolic link out of scratch, and leaves its target", (ctx) => {
+      const scratch = scratchFolder();
+      const profile = profileWithSkill(scratch);
+      const outside = outsideFile();
+      fileLink(ctx, outside, join(scratch, "codex-home", "config.toml"));
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(scratch, "codex-home"),
+          projectDir: join(scratch, "project"),
+          profile,
+          platform: "win32",
+          root: scratch,
+        }),
+      ).toThrow(/symbolic link/);
+      expect(readFileSync(outside, "utf8")).toBe("outside\n");
+    });
+
+    it("refuses the skill rules' config.toml when it is a hard link to a file out of scratch", () => {
+      const scratch = scratchFolder();
+      const profile = profileWithSkill(scratch);
+      const outside = outsideFile();
+      mkdirSync(join(scratch, "codex-home"));
+      linkSync(outside, join(scratch, "codex-home", "config.toml"));
+      expect(() =>
+        writeCodexAccountSkillRules({
+          codexHome: join(scratch, "codex-home"),
+          projectDir: join(scratch, "project"),
+          profile,
+          platform: "win32",
+          root: scratch,
+        }),
+      ).toThrow(/hard link/);
+      expect(readFileSync(outside, "utf8")).toBe("outside\n");
+    });
+
+    // One check per test. copilotAccountEnv checks GIT_CONFIG_GLOBAL's location
+    // (assertScratchEnv) before it writes anything, and that check refuses a
+    // dangling link there wherever it points, so the write check behind it is
+    // tested on its own, through writeScratchFile.
+    it("refuses a Git config file that is a dangling symbolic link out of scratch, by its location, and creates nothing there", (ctx) => {
+      const scratch = scratchFolder();
+      const made = join(dirname(outsideFile()), "made-through-the-link");
+      fileLink(ctx, made, join(scratch, "account", ".gitconfig"));
+      expect(() =>
+        copilotAccountEnv({ scratch, home: join(scratch, "copilot-home"), accountHome: join(scratch, "account") }),
+      ).toThrow(/Refusing to start a harness outside its scratch folder .*GIT_CONFIG_GLOBAL/);
+      expect(existsSync(made)).toBe(false);
+    });
+
+    it("refuses to write a file that is a dangling symbolic link inside scratch, and creates nothing through it", (ctx) => {
+      const scratch = scratchFolder();
+      // Its target is inside scratch: the link itself is the only fault.
+      const made = join(scratch, "made-through-the-link");
+      fileLink(ctx, made, join(scratch, ".gitconfig"));
+      expect(() => writeScratchFile(join(scratch, ".gitconfig"), "", scratch)).toThrow(
+        /Refusing to write .*it is a symbolic link or junction/,
+      );
+      expect(existsSync(made)).toBe(false);
+    });
+  });
+
+  it("passes on only the variables a caller names, and refuses one that is not set", () => {
+    vi.stubEnv("COPILOT_GITHUB_TOKEN", "named-token");
+    vi.stubEnv("GH_TOKEN", "unnamed-token");
+    vi.stubEnv("COPILOT_PROVIDER_BASE_URL", "https://unnamed.invalid/v1");
+    try {
+      const env = copilotAccountEnv({
+        scratch,
+        home: home("pass-copilot-home"),
+        accountHome: home("pass-account"),
+        pass: ["COPILOT_GITHUB_TOKEN"],
+      });
+      const read = (name: string) =>
+        Object.entries(env).find(([key]) => (process.platform === "win32" ? key.toUpperCase() : key) === name)?.[1];
+      expect(read("COPILOT_GITHUB_TOKEN")).toBe("named-token");
+      expect(read("GH_TOKEN")).toBeUndefined();
+      expect(read("COPILOT_PROVIDER_BASE_URL")).toBeUndefined();
+      expect(() => passedSettings(["HKN_NEVER_SET_FOR_THIS_TEST"])).toThrow(
+        /named to pass to the harness, but it is not set/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // #368's credential filter (scripts/isolated-launch.mjs, CREDENTIALS) runs on
+  // whatever base the environment starts from, the default or a caller's, and
+  // before the names a caller passes are set back.
+  it("removes an inherited npm auth value from the default and a caller's base, and still passes a named one", () => {
+    vi.stubEnv("npm_config__auth", "inherited-auth");
+    vi.stubEnv("NPM_CONFIG__AUTHTOKEN", "inherited-auth-token");
+    vi.stubEnv("COPILOT_GITHUB_TOKEN", "named-token");
+    try {
+      const read = (env: NodeJS.ProcessEnv, name: string) =>
+        Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+      const defaults = copilotAccountEnv({
+        scratch,
+        home: home("auth-default-copilot-home"),
+        accountHome: home("auth-default-account"),
+      });
+      const based = copilotAccountEnv({
+        scratch,
+        home: home("auth-base-copilot-home"),
+        accountHome: home("auth-base-account"),
+        base: { PATH: process.env["PATH"], npm_config__auth: "base-auth", Npm_Config__AuthToken: "base-auth-token" },
+        pass: ["COPILOT_GITHUB_TOKEN"],
+      });
+      for (const env of [defaults, based]) {
+        expect(read(env, "npm_config__auth")).toBeUndefined();
+        expect(read(env, "npm_config__authtoken")).toBeUndefined();
+      }
+      expect(read(based, "COPILOT_GITHUB_TOKEN")).toBe("named-token");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("removes a credential-shaped name under the suite's own prefixes, and keeps the runner selectors", () => {
+    const host = {
+      PATH: "/bin",
+      HKN_API_KEY: "planted",
+      HKN_PRIVATE_TOKEN: "planted",
+      HKN_DB_PASSWORD: "planted",
+      HKN_CLIENT_SECRET: "planted",
+      HKN_SERVICE_CREDENTIALS: "planted",
+      HKN_AWS_ACCESS_KEY_ID: "planted",
+      HOOKNOSTIC_PROJECT_TOKEN: "planted",
+      HOOKNOSTIC_API_KEY: "planted",
+      Hkn_Private_Token: "planted",
+      Hooknostic_Api_Key: "planted",
+      HKN_OPENCODE_BINARY: "opencode-2.4.6",
+      HKN_PLAYBACK_KEY: "loopback",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+      Hkn_Ripgrep_Dir: "ripgrep",
+    };
+    const selectors = {
+      PATH: "/bin",
+      HKN_OPENCODE_BINARY: "opencode-2.4.6",
+      HKN_PLAYBACK_KEY: "loopback",
+      HOOKNOSTIC_PLAYBACK_TRACE: "trace.jsonl",
+    };
+    // Any spelling, on every platform: the mixed-case credentials go, and the
+    // mixed-case selector, which no rule names, stays.
+    for (const platform of ["win32", "linux", "darwin"] as const) {
+      expect(withoutCredentials(host, { platform }), platform).toEqual({ ...selectors, Hkn_Ripgrep_Dir: "ripgrep" });
+    }
+  });
+});
+
 /*
  * A pty drive's environment is its launch's (claudeLaunch, launchedEnv): no
  * credentials, and none of an enclosing Claude session's variables, so the drive starts a fresh top-level
@@ -2856,6 +3608,122 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       expect(shells.every((entry) => entry.shellDialect === undefined)).toBe(true);
     },
     120_000,
+  );
+
+  // A local run starts from the developer's account: its home holds each
+  // harness's user skills, instructions and settings, and its data and cache
+  // directories. Windows CI's lane wrapper gives the lane a scratch profile and
+  // application-data directories (scripts/without-network.ps1), and a Linux
+  // runner's home starts empty, so only a local run can show a drive reading
+  // or writing the account's. These simulate such an account: a home holding
+  // marker skills and instruction files where each harness looks, Windows'
+  // per-user application data inside it, and a Codex state directory the
+  // account named (CODEX_SQLITE_HOME), with no CODEX_HOME or XDG directory of
+  // its own. No marker may reach the model, no request may name a harness
+  // directory in it or in the real profile, and the home must be left as it
+  // was.
+  async function expectAccountHomeUntouched(
+    drive: (build: Awaited<ReturnType<typeof buildPlaybackArtifact>>) => Promise<readonly unknown[]>,
+  ): Promise<void> {
+    const account = await mkdtemp(join(tmpdir(), "hooknostic-account-home-"));
+    tempDirs.push(account);
+    const marker = `hooknostic-account-home-${Math.random().toString(36).slice(2, 10)}`;
+    const skill = `---\nname: account-skill\ndescription: Account skill ${marker}.\n---\n${marker}\n`;
+    const planted: Record<string, string> = {
+      ".agents/skills/account-skill/SKILL.md": skill,
+      ".claude/skills/account-skill/SKILL.md": skill,
+      ".claude/CLAUDE.md": `${marker}\n`,
+      ".codex/skills/account-skill/SKILL.md": skill,
+      ".codex/AGENTS.md": `${marker}\n`,
+      ".copilot/skills/account-skill/SKILL.md": skill,
+      ".copilot/copilot-instructions.md": `${marker}\n`,
+      ".config/opencode/skill/account-skill/SKILL.md": skill,
+      ".config/opencode/skills/account-skill/SKILL.md": skill,
+      ".config/opencode/AGENTS.md": `${marker}\n`,
+      ".pi/agent/skills/account-skill/SKILL.md": skill,
+      ".pi/agent/AGENTS.md": `${marker}\n`,
+    };
+    for (const [path, contents] of Object.entries(planted)) {
+      await mkdir(dirname(join(account, path)), { recursive: true });
+      await writeFile(join(account, path), contents);
+    }
+    // Where Copilot keeps caches whatever COPILOT_HOME says
+    // (.capture/copilot/README.md, "Shared caches"), and where Codex keeps its
+    // state databases ahead of CODEX_HOME.
+    const localAppData = join(account, "AppData", "Local");
+    const sqliteHome = join(account, ".codex-sqlite");
+    await mkdir(localAppData, { recursive: true });
+    await mkdir(sqliteHome, { recursive: true });
+    const listing = async () => ((await readdir(account, { recursive: true })) as string[]).map(normalize).sort();
+    const before = await listing();
+    const dir = await mkdtemp(join(tmpdir(), `hooknostic-account-${adapter!.id}-`));
+    tempDirs.push(dir);
+    const build = await buildPlaybackArtifact(adapter!, dir);
+    // npm, which the OpenCode drive runs for its plugin dependency, keeps the
+    // cache it was prepared with (offline in CI); only the harness is moved.
+    const npmCache = execSync("npm config get cache", { encoding: "utf8" }).trim();
+    vi.stubEnv("npm_config_cache", npmCache);
+    for (const name of ["HOME", "USERPROFILE"]) vi.stubEnv(name, account);
+    if (process.platform === "win32") {
+      vi.stubEnv("HOMEDRIVE", account.slice(0, 2));
+      vi.stubEnv("HOMEPATH", account.slice(2));
+    }
+    vi.stubEnv("LOCALAPPDATA", localAppData);
+    vi.stubEnv("CODEX_SQLITE_HOME", sqliteHome);
+    for (const name of ["CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
+      vi.stubEnv(name, undefined);
+    }
+    let requests: readonly unknown[] = [];
+    try {
+      requests = await drive(build);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(
+      requestContents(requests).filter((text) => text.includes(marker)),
+      "the drive read the account home's skills or instructions",
+    ).toEqual([]);
+    // Codex on Windows finds the profile through the operating system, not
+    // HOME, so a stubbed home cannot show it reading the real one; no request
+    // may name a harness directory in either.
+    const slashed = (text: string) => text.replaceAll("\\", "/").toLowerCase();
+    const harnessDirs = [".agents", ".claude", ".codex", ".copilot", ".config/opencode", ".pi"].flatMap((name) =>
+      [account, userInfo().homedir].map((home) => slashed(join(home, name))),
+    );
+    expect(
+      requestContents(requests).flatMap((text) => harnessDirs.filter((path) => slashed(text).includes(path))),
+      "a request names a harness directory in the account home or the operating system's profile",
+    ).toEqual([]);
+    expect(await listing(), "the drive wrote into the account home").toEqual(before);
+  }
+
+  it("reads and writes nothing in the account's home", async () => {
+    await expectAccountHomeUntouched(async (build) => {
+      let requests: readonly unknown[] = [];
+      await runInstalledHarness(build, "rewrite", {
+        verify: async ({ server }) => {
+          requests = server.requests;
+        },
+      });
+      return requests;
+    });
+  });
+
+  // OpenCode's serve drive builds its own environment, so it is a boundary of
+  // its own.
+  it.skipIf(adapter?.id !== "opencode")(
+    "reads and writes nothing in the account's home through opencode serve",
+    async () => {
+      await expectAccountHomeUntouched(async (build) => {
+        let requests: readonly unknown[] = [];
+        await runOpenCodeServePlayback(build, "rewrite", {
+          verify: async ({ server }) => {
+            requests = server.requests;
+          },
+        });
+        return requests;
+      });
+    },
   );
 
   it("uses exactly the captured reference harness version", async () => {
@@ -4430,6 +5298,143 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     }
   });
 
+  // From 1.0.111 Copilot delivers userPromptSubmitted additionalContext from
+  // every hook, and the profile holding those builds rates
+  // prompt.before.context.add exact, lowered to it. 1.0.110 delivered only the
+  // last of two hooks' contexts, so the drive runs a second, native hook beside
+  // the generated one and needs both. Gated on the profile rating for the
+  // build under test, not on the encoder, so a wrong encoding fails here
+  // instead of skipping. The reference build predates it: this runs when the
+  // lane verifies a newer build, against an artifact built for that build.
+  it.skipIf(
+    adapter?.id !== "copilot" ||
+      playbackVersion === undefined ||
+      !copilotCapabilityProfiles.some(
+        (profile) =>
+          profile.matrix["prompt.before.context.add"]?.level === "exact" &&
+          rangeCoversVersion(profile.range, playbackVersion),
+      ),
+  )("delivers prompt.before context as native additionalContext beside another hook's", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-promptctx-native-"));
+    tempDirs.push(dir);
+    const build = await buildPlaybackArtifact(adapter!, join(dir, "artifact"), { version: playbackVersion! });
+    const project = join(dir, "project");
+    await mkdir(join(project, ".github", "hooks"), { recursive: true });
+    const second = join(dir, "second-prompt-hook.mjs");
+    await writeFile(
+      second,
+      'for await (const _ of process.stdin);\nprocess.stdout.write(JSON.stringify({ additionalContext: "hooknostic-second-prompt-hook" }));\n',
+    );
+    await writeFile(
+      join(project, ".github", "hooks", "second.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: { userPromptSubmitted: [{ type: "command", exec: process.execPath, args: [second], timeoutSec: 30 }] },
+      }),
+    );
+    initScratchRepository(project, dir);
+    let recordedRequests: readonly unknown[] = [];
+    await runInstalledHarness(build, "rewrite", {
+      harnessCwd: project,
+      effects: ["context-add"],
+      verify: async ({ server }) => {
+        recordedRequests = server.requests;
+      },
+    });
+    // The native channel appends one system reminder after the prompt holding
+    // every hook's context (.capture/copilot/README.md); the emulation would
+    // append the generated hook's context bare.
+    const reminders = requestContents(recordedRequests).flatMap((text) =>
+      [...text.matchAll(/<system_reminder>([\s\S]*?)<\/system_reminder>/g)].map((match) => match[1]!),
+    );
+    expect(
+      reminders.some(
+        (reminder) =>
+          reminder.includes("hooknostic-context [prompt.before]") && reminder.includes("hooknostic-second-prompt-hook"),
+      ),
+      `both hooks' prompt context did not arrive in one system reminder: ${JSON.stringify(
+        requestContents(recordedRequests)
+          .filter((text) => text.includes("prompt"))
+          .slice(0, 3),
+        null,
+        2,
+      )}`,
+    ).toBe(true);
+  });
+
+  // Copilot also runs a repository's .claude/settings.json hooks, as shell
+  // strings that ignore `args`, so Hooknostic's Claude entry would fail closed
+  // on every shell call there. The non-numeric timeoutSec the Claude project
+  // integration writes makes Copilot drop the file's whole hooks field
+  // (.capture/copilot/README.md, ADR-0033). Both halves are pinned here, on the
+  // build under test, so a newer build that changes either fails harness-watch.
+  it.skipIf(adapter?.id !== "copilot")(
+    "keeps Hooknostic's Claude project entry from running while Copilot still reads .claude/settings.json",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-claude-settings-"));
+      tempDirs.push(dir);
+      // The artifact in `dir`, the launch's project, so each session's own
+      // project folder below it is inside the launch (assertPlaybackLaunch).
+      const build = await buildPlaybackArtifact(adapter!, dir);
+      // The entry exactly as the Claude project integration writes it.
+      const manifest = {
+        path: "hooks/hooks.json",
+        contents: JSON.stringify({
+          hooks: {
+            PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: "node", timeout: 10 }] }],
+          },
+        }),
+      };
+      const generated = claudeAdapter().projectIntegration!(
+        [manifest],
+        ".hooknostic/artifacts/claude",
+        "hooknostic.config.ts",
+      ).entries.find((entry) => entry.key.join(".") === "hooks.PreToolUse")!.value;
+      // A hand-written hook in the same file, as a project's own would be.
+      const sibling = { hooks: [{ type: "command", command: "node claude-sibling.mjs" }] };
+      const run = async (name: string, hooks: Record<string, unknown>) => {
+        const project = join(dir, name);
+        await mkdir(join(project, ".claude"), { recursive: true });
+        await writeFile(
+          join(project, "claude-sibling.mjs"),
+          'import { writeFileSync } from "node:fs";\nwriteFileSync("claude-sibling-ran.txt", "ran");\n',
+        );
+        await writeFile(join(project, ".claude/settings.json"), JSON.stringify({ hooks }, null, 2));
+        initScratchRepository(project, dir);
+        let contents: string[] = [];
+        await runInstalledHarness(build, "rewrite", {
+          harnessCwd: project,
+          verify: async ({ server }) => {
+            contents = requestContents(server.requests);
+          },
+        });
+        return {
+          siblingRan: await access(join(project, "claude-sibling-ran.txt")).then(
+            () => true,
+            () => false,
+          ),
+          denied: contents.filter((text) => text.includes('preToolUse hook from "repo settings"')),
+        };
+      };
+
+      const control = await run("control", { SessionStart: [sibling] });
+      expect(
+        control.siblingRan,
+        "Copilot ran no .claude/settings.json hook: the exclusion guard may no longer be needed (ADR-0033)",
+      ).toBe(true);
+      const guarded = await run("guarded", { PreToolUse: [generated], SessionStart: [sibling] });
+      expect(guarded.denied, "Copilot ran Hooknostic's Claude entry and failed the shell call closed").toEqual([]);
+      expect(
+        guarded.siblingRan,
+        "Copilot kept the settings file's hooks beside the guarded entry: the guard no longer drops them",
+      ).toBe(false);
+      // One shell call per run, and both completed: the guarded one too.
+      const completed = (await traceEvents(build.tracePath)).filter((event) => event === "tool.after");
+      expect(completed.length, "a scripted shell call did not complete").toBeGreaterThanOrEqual(2);
+    },
+    240_000,
+  );
+
   // Claude takes a replacement only in each tool's own output shape and gives
   // the model the original otherwise (.capture/claude-hook-outputs). The
   // shell drive (tool-after-output-replace) covers Bash's stdout; these cover
@@ -4881,6 +5886,80 @@ scenarioDrive(
   () => cellLevel("tool.after.context.add") === undefined,
 );
 
+/**
+ * A native Copilot agentStop hook: `node <hook> <log> <reason>` logs whether
+ * the payload is a subagent's (it carries agentId) and answers decision block
+ * with `reason` to a subagent's first agentStop only; an empty reason never
+ * blocks. Bounded: a continued subagent stops again with stop_hook_active.
+ */
+const COPILOT_SUBAGENT_STOP_BLOCK_HOOK = `import { appendFileSync } from "node:fs";
+const [log, reason] = process.argv.slice(2);
+let raw = "";
+for await (const chunk of process.stdin) raw += chunk;
+const payload = JSON.parse(raw);
+const subagent = typeof payload.agentId === "string";
+appendFileSync(log, JSON.stringify({ subagent, active: payload.stop_hook_active === true }) + "\\n");
+const answer = reason && subagent && payload.stop_hook_active !== true ? { decision: "block", reason } : {};
+process.stdout.write(JSON.stringify(answer) + "\\n");
+`;
+
+/**
+ * Why Copilot's turn.stop.prevent is approximate. Copilot fires agentStop for
+ * the top-level turn, where decision block forces another turn (the drive
+ * above), and also when a subagent finishes, with the subagent's agentId,
+ * agentType and parentAgentId; the decoder maps both to turn.stop, the
+ * subagent's with correlation.agentId set (fixture turn-stop-subagent). A block
+ * on the subagent's agentStop is ignored. Two sessions run an explore subagent
+ * through `task` with a native agentStop hook: one never blocks (the baseline),
+ * the other blocks only the subagent's agentStop. That block must add no turn
+ * and its reason must reach no request (.capture/copilot/README.md).
+ */
+async function copilotSubagentStopBlockWatch(build: Awaited<ReturnType<typeof buildPlaybackArtifact>>, dir: string) {
+  const hook = join(dir, "subagent-stop-block-hook.mjs");
+  await writeFile(hook, COPILOT_SUBAGENT_STOP_BLOCK_HOOK);
+  const reason = `hkn-subagent-stop-block-${Math.random().toString(36).slice(2, 10)}`;
+  const session = async (name: string, answer: string) => {
+    const project = join(dir, name);
+    const log = join(dir, `${name}.log`);
+    await mkdir(join(project, ".github", "hooks"), { recursive: true });
+    await writeFile(
+      join(project, ".github", "hooks", "stop-block.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: { agentStop: [{ type: "command", exec: process.execPath, args: [hook, log, answer], timeoutSec: 30 }] },
+      }),
+    );
+    execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch: dir }) });
+    let requests: readonly unknown[] = [];
+    let turns = 0;
+    await runInstalledHarness(build, "rewrite", {
+      harnessCwd: project,
+      // As the agent-subagent drive: the parent runs an explore subagent.
+      script: [{ kind: "tool", toolName: "task" }, { kind: "text" }],
+      verify: async ({ server }) => {
+        requests = server.requests;
+        turns = server.turnCount;
+      },
+    });
+    const calls = (await readFile(log, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { subagent: boolean; active: boolean });
+    return { contents: requestContents(requests), turns, calls };
+  };
+  const baseline = await session("subagent-stop-baseline", "");
+  const blocked = await session("subagent-stop-blocked", reason);
+  expect(
+    blocked.calls.map((call) => call.subagent),
+    "agentStop did not fire for both the subagent and the top-level turn",
+  ).toEqual(expect.arrayContaining([true, false]));
+  expect(
+    blocked.contents.filter((text) => text.includes(reason)),
+    "a block on a subagent's agentStop reached the model: turn.stop.prevent may now be exact there",
+  ).toEqual([]);
+  expect(blocked.turns, "a block on a subagent's agentStop added a turn").toBe(baseline.turns);
+}
+
 scenarioDrive(
   "stop-prevent",
   async () => {
@@ -4944,6 +6023,9 @@ scenarioDrive(
     // event exists -- see DriveOptions.awaitTraceEvent -- so on that lane this
     // re-reads a trace that is already complete.)
     expect(await waitForTraceEvent(build.tracePath, "turn.stop")).toContain("turn.stop");
+    // Copilot also fires agentStop, decoded as turn.stop, when a subagent
+    // finishes, and ignores a block there: the cell is approximate.
+    if (adapter!.id === "copilot") await copilotSubagentStopBlockWatch(build, dir);
   },
   () => cellLevel("turn.stop.prevent") === undefined,
 );
@@ -4988,6 +6070,163 @@ scenarioDrive(
   },
   () => cellLevel("session.start.notify") === undefined,
 );
+
+/**
+ * A native Copilot hook for the stop-notify watch: `node <hook> <log> <label>
+ * <specs.json>` appends its label to the log and prints the label's lines,
+ * each LF-terminated as `.capture/copilot/surface-probe.mjs progress` printed
+ * them, on its first call and `{}` after, so a stop block cannot loop.
+ */
+const COPILOT_STOP_WATCH_HOOK = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const [log, label, specs] = process.argv.slice(2);
+for await (const _ of process.stdin);
+const seen = existsSync(log) && readFileSync(log, "utf8").split("\\n").includes(label);
+appendFileSync(log, label + "\\n");
+const lines = seen ? [{}] : JSON.parse(readFileSync(specs, "utf8"))[label];
+process.stdout.write(lines.map((line) => JSON.stringify(line) + "\\n").join(""));
+`;
+
+/**
+ * Copilot's stop-notify inverted watch (ADR-0010 §4), for both cells the
+ * scenario covers: agentStop (turn.stop.notify) and subagentStop
+ * (agent.stop.notify). The generated hook drops a notify effect, because the
+ * cells are unsupported, so its marker cannot show drift. Native entries in
+ * the `exec` form Hooknostic generates carry markers of their own, and each
+ * event gets a pair of sessions:
+ *
+ * - The watch session's `progress` entry prints a kept and a temporary
+ *   `{"type":"progress"}` line, the hooks reference's user-only channel, then
+ *   a stop block. 1.0.123 showed such lines nowhere from an exec entry and
+ *   dropped sessionStart's answer after them (.capture/copilot/README.md, Hook
+ *   progress lines); the block shows whether the stop's answer is dropped too.
+ *   Its `system` entry answers with a systemMessage, which 1.0.101 showed
+ *   nowhere.
+ * - The control session has the same entries without the progress lines: the
+ *   block alone and the same systemMessage sibling, so the progress lines are
+ *   the only difference. Its block must take effect, as turn.stop.prevent and
+ *   agent.stop.prevent rate it: one more turn, carrying its reason.
+ *
+ * The subagentStop pair runs an explore subagent through `task`, and registers
+ * no agentStop entry: Copilot also fires agentStop when the subagent finishes
+ * (carrying agentId, agentType and parentAgentId), and a block there did not
+ * keep the subagent going, so an agentStop entry in that session would spend
+ * its one block on the subagent. No notice may reach headless output or a
+ * model request. A headless drive sees stdout and stderr only; the TUI half is
+ * the capture probe's (`surface-probe-pty.mjs progress`).
+ */
+async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlaybackArtifact>>, dir: string) {
+  const nonce = Math.random().toString(36).slice(2, 10);
+  const marker = (name: string) => `hkn-stop-watch-${nonce}-${name}`;
+  const hook = join(dir, "stop-watch-hook.mjs");
+  await writeFile(hook, COPILOT_STOP_WATCH_HOOK);
+  const session = async (name: string, event: string, specs: Record<string, unknown[]>, subagent: boolean) => {
+    const project = join(dir, name);
+    const log = join(dir, `${name}.log`);
+    const specPath = join(dir, `${name}.specs.json`);
+    await mkdir(join(project, ".github", "hooks"), { recursive: true });
+    await writeFile(specPath, JSON.stringify(specs));
+    const entries = Object.keys(specs).map((label) => ({
+      type: "command",
+      exec: process.execPath,
+      args: [hook, log, label, specPath],
+      timeoutSec: 30,
+    }));
+    await writeFile(
+      join(project, ".github", "hooks", "stop-watch.json"),
+      JSON.stringify({ version: 1, hooks: { [event]: entries } }),
+    );
+    execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch: dir }) });
+    let output = "";
+    let requests: readonly unknown[] = [];
+    let turns = 0;
+    await runInstalledHarness(build, "rewrite", {
+      harnessCwd: project,
+      effects: ["notify"],
+      // As the agent-subagent drive: the parent runs an explore subagent.
+      ...(subagent ? { script: [{ kind: "tool", toolName: "task" }, { kind: "text" }] as const } : {}),
+      capture: (raw) => {
+        output = raw.stdout + raw.stderr;
+      },
+      verify: async ({ server }) => {
+        requests = server.requests;
+        turns = server.turnCount;
+      },
+    });
+    const fired = await readFile(log, "utf8").then(
+      (text) => text.split("\n").filter(Boolean),
+      () => [],
+    );
+    return { output, contents: requestContents(requests), turns, fired };
+  };
+
+  const block = (reason: string) => ({ decision: "block", reason });
+  for (const [event, cell, subagent] of [
+    ["agentStop", "turn.stop.notify", false],
+    ["subagentStop", "agent.stop.notify", true],
+  ] as const) {
+    const watch = await session(
+      `${event}-watch`,
+      event,
+      {
+        progress: [
+          { type: "progress", message: marker(`${event}-progress-keep`) },
+          { type: "progress", message: marker(`${event}-progress-temp`), temporary: true },
+          block(marker(`${event}-after-progress`)),
+        ],
+        system: [{ systemMessage: marker(`${event}-system`) }],
+      },
+      subagent,
+    );
+    const control = await session(
+      `${event}-control`,
+      event,
+      {
+        reply: [block(marker(`${event}-reply-only`))],
+        system: [{ systemMessage: marker(`${event}-system`) }],
+      },
+      subagent,
+    );
+    expect(watch.fired, `the watch's ${event} entries did not run`).toEqual(
+      expect.arrayContaining(["progress", "system"]),
+    );
+    expect(control.fired, `the control's ${event} entries did not run`).toEqual(
+      expect.arrayContaining(["reply", "system"]),
+    );
+    for (const [label, run] of [
+      ["watch", watch],
+      ["control", control],
+    ] as const) {
+      for (const name of [`${event}-progress-keep`, `${event}-progress-temp`, `${event}-system`]) {
+        expect(
+          run.output,
+          `${cell} is rated unsupported but a native ${name} notice reached the ${label} session's headless ` +
+            `output; revisit the cell with fresh evidence: ${JSON.stringify(run.output.slice(0, 2000))}`,
+        ).not.toContain(marker(name));
+        expect(
+          run.contents.filter((text) => text.includes(marker(name))),
+          `a native ${name} notice reached a model request in the ${label} session`,
+        ).toEqual([]);
+      }
+      expect(run.output, "the generated hook's dropped notify marker surfaced").not.toContain(
+        "hooknostic-notify-marker",
+      );
+    }
+    // The answer after the progress lines is lost, and the same answer alone
+    // takes effect: the progress lines are the difference.
+    expect(
+      watch.contents.filter((text) => text.includes(marker(`${event}-after-progress`))),
+      `the ${event} stop block after progress lines reached the model`,
+    ).toEqual([]);
+    expect(
+      control.contents.some((text) => text.includes(marker(`${event}-reply-only`))),
+      `the reply-only ${event} stop block's reason did not reach the model`,
+    ).toBe(true);
+    expect(control.turns - watch.turns, `turns the reply-only ${event} block forced beyond the watch session's`).toBe(
+      1,
+    );
+  }
+  expect(await traceEvents(build.tracePath)).toEqual(expect.arrayContaining(["turn.stop", "agent.stop"]));
+}
 
 scenarioDrive(
   "stop-notify",
@@ -5058,6 +6297,10 @@ scenarioDrive(
       expect(servedTurns, `notify posted with noReply but drove an extra agent request (${servedTurns} served)`).toBe(
         2,
       );
+      return;
+    }
+    if (adapter!.id === "copilot") {
+      await copilotStopNoticeWatch(build, dir);
       return;
     }
     let driveStdout = "";

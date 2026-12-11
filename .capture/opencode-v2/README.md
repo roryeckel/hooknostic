@@ -28,6 +28,73 @@ The driver strips model credentials, redirects all four XDG homes, and uses
 `run --standalone` with the loopback model server. It does not use the user's
 background service. The model replies are constructed; hook payloads are live.
 
+### A case root is single-use
+
+Every run makes a fresh folder of its own, its case root,
+`hooknostic-v2-XXXXXX`, under the caller's root (`HKN_CAPTURE_ROOT`, else
+`HKN_PLAYBACK_ARTIFACT_DIR`, else the OS temp folder), and prints it
+(`{"root": ...}`). Nothing else in the caller's root is read or touched. The
+drive never deletes anything in a case root, and never resets one for another
+run. A run starts only in a root that holds none of the names it would create
+(`.capture/opencode-v2/run-files.mjs`), which a fresh folder does unless
+something puts one there first:
+
+- every output any mode writes: the sinks (`trace.jsonl`, `mcp-calls.jsonl`,
+  `results.jsonl`, `notifications.jsonl`, `guard.jsonl`),
+  `captured/events.jsonl`, the diagnostics (`phases.jsonl`,
+  `current-phase.json`, `failure.json`, `<phase>.stdout.log` and
+  `<phase>.stderr.log`), and each mode's files (`result.json`, `model.json`,
+  `oauth.json` and the rest of `WRITTEN_FILES`);
+- the folders it creates: `project`, `package-source`, `relocated`,
+  `npm-cache`, and any `packed-*`; and OpenCode's XDG homes, `data`,
+  `config`, `cache` and `state`, which its launch names in the case root and
+  OpenCode creates;
+- in `package-registry` mode, `.npmrc`.
+
+What a caller keeps, notes, settings, an archive, an `.npmrc`, stays in the
+caller's root, beside the case roots, and is left alone. `package-registry`
+mode writes its own `.npmrc` in the case root, pointing npm at the run's
+loopback registry.
+
+A root holding any of those names is refused before anything is written or
+started, and nothing in it changes:
+
+```text
+Refusing to run in the case root <root>: it already holds phases.jsonl, relocated, which this run would create. A case root is single-use: nothing in it was deleted or changed. Use a fresh case root.
+```
+
+The drift driver hands its `--scratch` folder to the drive as the caller's
+root and reads the case root the drive printed. Old case roots are the
+developer's to remove (`.capture/README.md`, "What a run keeps").
+
+While a run goes, the drive creates each output exclusively when it first
+writes it, keeps that file's descriptor open for the run, and writes through
+it. Before every later write it checks that the path is still that file
+(the held file still has a link, and the path has its device and inode),
+stopping with a refusal that names it if not. Every folder it creates in the
+root (`project`, the XDG homes, `npm-cache`, `package-source`, `relocated`,
+`packed-*`) is created exclusively too, as it is first needed: one that
+appeared after the start is refused. Its device and inode are recorded then
+and checked at exit, not before each later write into it. No descriptor is
+held for a folder, so a folder removed and recreated with the same inode
+number is not detected.
+
+OpenCode, the tee and the MCP servers append to the sinks and
+`captured/events.jsonl` by name, through their own handles, and nothing makes
+them check. So the drive creates those files exclusively when it starts, and
+when it exits checks that each file it created is still the file it created
+(device, inode, a link, and the held descriptor's size equal to the path's),
+and each folder it created is still that folder (device and inode). A file or
+folder replaced or removed while the run went fails the run: exit code 1, and
+"Refusing to accept this run's records: …" on stderr and in `failure.json`.
+That run's records are not to be used; nothing is deleted. The check is made
+once, at exit: a sink replaced and then put back before the end passes it,
+and what OpenCode wrote to the replacement meanwhile is not seen. Package
+mode still packs into a `packed-<uuid>` folder it creates and installs that
+archive only. And a link out of the root, or a hard link to a file outside
+it, is still refused before anything is written and before each child starts
+(`outward-links.mjs`).
+
 ## Observations (Windows, 2.0.17, 2026-09-26)
 
 | Probe | Observable result |

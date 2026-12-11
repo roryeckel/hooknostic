@@ -25,6 +25,8 @@ import { readEventRecords } from "../../../.capture/opencode-v2/lifecycle.mjs";
 import * as ripgrepSeed from "../../../.capture/opencode-v2/ripgrep.mjs";
 // @ts-expect-error The constructed loopback model is plain JavaScript.
 import { startToolModel } from "../../../.capture/opencode-v2/tool-model.mjs";
+// @ts-expect-error The harness stand-ins are plain JavaScript.
+import { withRealHarness } from "../../../scripts/harness-stand-ins.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { readSetting, runnerEnvironment } from "../../../scripts/isolated-launch.mjs";
 import {
@@ -57,6 +59,9 @@ const {
   verifyRipgrepSeed,
 } = ripgrepSeed;
 const enabled = process.env["HOOKNOSTIC_PLAYBACK"] === "opencode-v2";
+// Each lane case below asks for the real OpenCode at its own launch of the v2
+// drive; the launch check allows it while this lane is selected
+// (scripts/harness-launch.mjs).
 const version = process.env["HOOKNOSTIC_PLAYBACK_VERSION"] ?? opencodeV2Harness.referenceVersion;
 const adapter = resolveTargetAdapter(opencodeAdapter(), {
   id: "opencode",
@@ -828,7 +833,9 @@ describe.skipIf(!enabled)("OpenCode v2 offline playback", () => {
   const scratch = scratchParent("hooknostic-v2-suite-", process.env["HKN_PLAYBACK_ARTIFACT_DIR"]);
   afterAll(() => scratch.remove(), 60000);
   /** drive.mjs makes its root in HKN_PLAYBACK_ARTIFACT_DIR. */
-  const driveEnv = (): NodeJS.ProcessEnv => v2DriveEnv(process.env, scratch.dir());
+  // The real OpenCode, granted to the drive by name (withRealHarness): its
+  // launch check allows it while HOOKNOSTIC_PLAYBACK selects this lane.
+  const driveEnv = (): NodeJS.ProcessEnv => v2DriveEnv(withRealHarness("opencode"), scratch.dir());
   /**
    * Where drive.mjs starts: a folder in the suite's own, never the checkout.
    * Every call names the script by absolute path (V2_DRIVER or `driver`).

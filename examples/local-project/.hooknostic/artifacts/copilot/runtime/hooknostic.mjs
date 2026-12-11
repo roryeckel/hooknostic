@@ -8233,7 +8233,7 @@ function isRecord(value) {
 function textResult(output) {
   return typeof output === "string" ? output : JSON.stringify(output) ?? "";
 }
-function applyCopilot(result, nativeEvent, _invocation) {
+function applyCopilot(result, nativeEvent, _invocation, options = {}) {
   const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
   const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
   const replacedOutput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceOutput")?.effect;
@@ -8273,6 +8273,10 @@ function applyCopilot(result, nativeEvent, _invocation) {
     case "prompt.before": {
       if (terminal?.kind === "block") {
         return Promise.resolve({ exitCode: 0, body: { decision: "block", reason: terminal.reason } });
+      }
+      if (options.promptContext === "additionalContext") {
+        addContext();
+        break;
       }
       const prompt = isRecord(nativeEvent) ? nativeEvent["prompt"] : void 0;
       if (context.length > 0 && typeof prompt === "string") {
@@ -8321,7 +8325,10 @@ var COPILOT_TOOL_KINDS = {
   view: "file.read",
   create: "file.write",
   edit: "file.edit",
+  // Adds, updates, moves and deletes files (fixture tool-before-apply-patch).
+  apply_patch: "file.edit",
   grep: "file.read",
+  rg: "file.read",
   glob: "file.read",
   web_fetch: "web.fetch",
   web_search: "web.search",
@@ -8554,7 +8561,12 @@ async function runCopilotCommandShim(source, options) {
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     trace?.(() => describeHookResult(result));
-    const native = await applyCopilot(result, nativeEvent, invocation);
+    const native = await applyCopilot(
+      result,
+      nativeEvent,
+      invocation,
+      options.promptContext !== void 0 ? { promptContext: options.promptContext } : {}
+    );
     guard.decide(native.exitCode ?? 0);
     if (native.body !== void 0) await stdout.writeReply(JSON.stringify(native.body));
     if (native.stderr !== void 0) await guard.write(native.stderr);
@@ -8573,9 +8585,10 @@ async function runCopilotCommandShim(source, options) {
 // hooknostic-shim-entry.ts
 await runCopilotCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "copilot",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "unsupported", "session.end.observe": "exact", "context.compact.before.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "emulated", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "approximate", "turn.stop.observe": "exact", "turn.stop.prevent": "exact" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "unsupported", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "emulated", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "approximate", "agent.stop.notify": "unsupported", "turn.stop.observe": "exact", "turn.stop.prevent": "approximate", "turn.stop.notify": "unsupported" },
   minimumCapabilityLevel: "emulated",
-  policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
+  policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
+  promptContext: "modifiedPrompt"
 });
 /*!
 Bundled package notices

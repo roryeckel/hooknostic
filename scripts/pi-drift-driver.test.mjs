@@ -16,11 +16,29 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 
 import { runCaptureArgs } from "../.capture/pi/run-capture-args.mjs";
 import { runProcess, startModelPlayback } from "../packages/cli/test/harness-playback.js";
 import { batchFile, batchWord, shellWord, withCommandLookupIn } from "../packages/testkit/src/command-lookup.js";
+import { shadowHarnesses, withRealHarness } from "./harness-stand-ins.mjs";
+import { standInTemp } from "./stand-in-run.mjs";
+
+// Every harness the driver can start has a stand-in first on this process's
+// PATH, which every drive here inherits (scripts/harness-stand-ins.mjs). Pi
+// runs for real only in the three playback cases, each of which grants it by
+// name (withRealHarness); the launch check allows that while HOOKNOSTIC_PLAYBACK
+// selects the pi lane (scripts/harness-launch.mjs).
+const standIns = standInTemp("pi-drift-stand-ins-");
+writeFileSync(
+  join(standIns, "stand-in.mjs"),
+  'process.stderr.write("a harness stand-in: no real harness runs here\\n");\nprocess.exit(1);\n',
+);
+const restorePath = shadowHarnesses(join(standIns, "bin"), join(standIns, "stand-in.mjs"));
+afterAll(() => {
+  restorePath();
+  rmSync(standIns, { recursive: true, force: true });
+});
 import { withoutNames } from "./environment-names.mjs";
 
 const driver = fileURLToPath(new URL("./drive-capture-session.mjs", import.meta.url));
@@ -525,13 +543,14 @@ it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi")(
         [...nodeArgs, driver, "pi", "--transport", "llm", "--scratch", scratch],
         {
           cwd: fileURLToPath(new URL("..", import.meta.url)),
-          env: {
+          // This case asks for the real pi (scripts/harness-launch.mjs).
+          env: withRealHarness("pi", {
             ...process.env,
             HARNESS_LLM_MODEL: "hooknostic-drift-test",
             HARNESS_LLM_PROXY_URL: server.baseUrl,
             HARNESS_LLM_PROXY_KEY: "playback",
             HARNESS_LLM_API_KEY: "never-pass-to-pi",
-          },
+          }),
           timeoutMs: 150_000,
         },
       );
@@ -565,8 +584,9 @@ it.skipIf(process.env.HOOKNOSTIC_PLAYBACK !== "pi").each(["ancestor", "home"])(
         join(skill, "SKILL.md"),
         "---\nname: isolation-probe\ndescription: Drift isolation marker\n---\nOnly a harmless marker.\n",
       );
+      // This case asks for the real pi (scripts/harness-launch.mjs).
       const result = run(
-        { ...process.env, HOME: home, USERPROFILE: home },
+        withRealHarness("pi", { ...process.env, HOME: home, USERPROFILE: home }),
         "--transport",
         "playback",
         "--scratch",
