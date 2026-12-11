@@ -22,7 +22,7 @@ import { setImmediate } from "node:timers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { CAPTURE_DIR, OUTPUT_PHASES, outputFiles, RUN_FOLDERS, SINKS } from "../.capture/opencode-v2/run-files.mjs";
 import { runProcess } from "../packages/cli/test/harness-playback.js";
@@ -308,19 +308,23 @@ function leaker(name, marker, { hang = false } = {}) {
  * listing failed.
  */
 /**
- * Whether `pid` names a running process: process.kill(pid, 0). For a child
- * whose handle this process holds, it answers for that child, not for a later
- * process given its pid: on Windows the open handle keeps the pid from being
- * reused, and libuv reports ESRCH once the exit code is no longer
- * STILL_ACTIVE; on POSIX the child stays a zombie, holding its pid, until this
- * process's event loop reaps it.
+ * Whether `pid` may still name a running process: process.kill(pid, 0). Only
+ * ESRCH says it is gone; EPERM, or any other error, leaves it possibly
+ * running, so a caller fails closed. For a child whose handle this process
+ * holds, the answer is about that child, not a later process given its pid.
+ * On Windows kill(pid, 0) opens the pid afresh, but this process's open handle
+ * to the child keeps the pid from being reused during this synchronous check,
+ * and libuv reports ESRCH once the child's exit code is no longer
+ * STILL_ACTIVE. On POSIX an exited child this process has not reaped is a
+ * zombie that keeps its pid and passes kill(pid, 0): it counts as running,
+ * which only fails closed.
  */
 function processRunning(pid) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error?.code === "EPERM";
+    return error?.code !== "ESRCH";
   }
 }
 
@@ -688,6 +692,38 @@ describe("the drive's process tree", () => {
     });
     expect(verdict.failures.join("\n")).toMatch(/was not listed while it was still running/);
     expect(killed).toEqual([]);
+  });
+
+  // processRunning (the default alive check) reads only ESRCH as gone: any
+  // other error from process.kill(pid, 0) leaves the drive possibly running,
+  // so an empty lookup fails the case.
+  it.for([
+    ["EINVAL", Object.assign(new Error("kill EINVAL"), { code: "EINVAL" })],
+    ["no code", new Error("something else")],
+  ])("fails a case whose empty lookup is followed by a kill check that errs (%s), and ends none", async ([, error]) => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw error;
+    });
+    try {
+      const self = { pid: process.pid, ppid: 1, started: Date.now() - 60_000, command: "the test runner" };
+      const tree = watchTree(
+        async () => {
+          await tick();
+          return [self];
+        },
+        { identify: () => undefined },
+      );
+      tree.root(900_401, { exitCode: null, signalCode: null });
+      const killed = [];
+      const verdict = driveVerdict(tree, await tree.finish(), join(root, "case-kill-errs"), {
+        kill: (pid) => killed.push(pid),
+        report: () => {},
+      });
+      expect(verdict.failures.join("\n")).toMatch(/was not listed while it was still running/);
+      expect(killed).toEqual([]);
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("takes in no process holding the drive's pid whose parent is not this runner, and ends none", async () => {
