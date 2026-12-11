@@ -902,9 +902,10 @@ end a run of blocks? This is what `turn.stop.prevent` is rated on, observed by
 a capture probe of its own. The playback drives give partial prevention
 evidence only (`scripts/capability-evidence-drives.mjs`):
 - `stop-prevent` needs a third request, but not that it carries the reason;
-- `stop-notify`'s native control session shows a top-level block forcing a
-  turn that carries its reason, but the drive is classified for
-  `turn.stop.observe` only.
+- `stop-notify` is partial evidence for `turn.stop.prevent`. Its native
+  control session shows a top-level block forcing a turn that carries its
+  reason, but it runs no subagent and no guard, and the drive table records
+  it for `turn.stop.observe` only.
 
 Neither decides the cell, and a playback record is not citable (ADR-0043).
 
