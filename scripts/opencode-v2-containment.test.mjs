@@ -253,7 +253,7 @@ async function endMarked(marker) {
 /**
  * A preload for the drive's process that leaves a process behind whose
  * command line does not name the case: a child that starts a detached
- * grandchild (holding `marker`) and exits after a few seconds, so the
+ * grandchild (holding `marker`) and exits after 15 s (time for the first listings\n * after the drive is bound, under load), so the
  * grandchild's parent is gone and a tree kill from the drive cannot reach it.
  * With `hang`, the drive itself never gets past the preload.
  */
@@ -262,7 +262,7 @@ function leaker(name, marker, { hang = false } = {}) {
   const child = [
     'const { spawn } = require("node:child_process");',
     `spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { detached: true, stdio: "ignore", windowsHide: true }).unref();`,
-    "setTimeout(() => {}, 6000);",
+    "setTimeout(() => {}, 15000);",
   ].join(" ");
   const file = join(root, `leaker-${name}.mjs`);
   writeFileSync(
@@ -290,6 +290,8 @@ function leaker(name, marker, { hang = false } = {}) {
  * and that started no earlier than that parent. A pid an exited parent left
  * and an unrelated process reused admits nothing. A descendant is found
  * whatever its command line says, if a listing saw it while its parent lived.
+ * Listing starts only after the drive is bound, so no listing taken before it
+ * started can drop it.
  * `finish()` lists once more and returns that listing; it throws if any
  * listing failed.
  */
@@ -312,7 +314,10 @@ function watchTree(lister, { identify = identifyProcess } = {}) {
       }
     }
   };
-  const loop = (async () => {
+  // Polling starts only once the drive is bound (root): a listing taken
+  // before that need not hold it, and would drop it from the tree for good.
+  let loop = Promise.resolve();
+  const poll = async () => {
     while (!stopped) {
       try {
         absorb(await lister());
@@ -321,9 +326,12 @@ function watchTree(lister, { identify = identifyProcess } = {}) {
         return;
       }
     }
-  })();
+  };
+  let rooted = false;
   return {
     root(pid) {
+      if (rooted) throw new Error("watchTree's root is bound once");
+      rooted = true;
       let self;
       try {
         self = identify(pid);
@@ -338,6 +346,7 @@ function watchTree(lister, { identify = identifyProcess } = {}) {
       } else {
         tree.set(pid, self.started);
         rootProblem = undefined;
+        loop = poll();
       }
     },
     /** Why the drive's process tree is unknown, or undefined once it was bound. */
@@ -515,6 +524,40 @@ describe("the drive's process tree", () => {
     expect(reported).toEqual([]);
   });
 
+  it("lets no listing taken before the drive is bound drop it, and still ends what it leaks", async () => {
+    const base = Date.now();
+    const self = { pid: process.pid, ppid: 1, started: base - 60_000, command: "the test runner" };
+    const drive = { pid: 900_201, ppid: process.pid, started: base, command: "node drive.mjs" };
+    const leaked = { pid: 900_202, ppid: 900_201, started: base + 10, command: "a descendant it leaks" };
+    // A listing taken before the bind does not hold the drive yet; those after
+    // it show the drive with its child, then the child alone.
+    let bound = false;
+    const after = [
+      [self, drive, leaked],
+      [self, leaked],
+    ];
+    let served = 0;
+    const lister = () => {
+      const listing = bound ? after[Math.min(served++, after.length - 1)] : [self];
+      return tick().then(() => listing);
+    };
+    // The bind is the lookup: from then on, listings are taken after it.
+    const identify = (pid) => {
+      bound = true;
+      return pid === drive.pid ? drive : undefined;
+    };
+    const tree = watchTree(lister, { identify });
+    await tick();
+    tree.root(drive.pid);
+    while (served <= after.length) await tick();
+    const listed = await tree.finish();
+    expect(tree.rootProblem).toBeUndefined();
+    expect(tree.holds(leaked), "the leaked descendant is in the tree").toBe(true);
+    const killed = [];
+    endSurvivors(tree, listed, join(root, "case-synthetic"), { kill: (pid) => killed.push(pid), report: () => {} });
+    expect(killed, "ended").toEqual([leaked.pid]);
+  });
+
   it("takes in no process holding the drive's pid whose parent is not this runner, and ends none", async () => {
     const base = Date.now();
     const self = { pid: process.pid, ppid: 1, started: base - 60_000, command: "the test runner" };
@@ -522,15 +565,14 @@ describe("the drive's process tree", () => {
     const imposter = { pid: 900_101, ppid: 4, started: base, command: "an unrelated process" };
     const child = { pid: 900_102, ppid: 900_101, started: base + 10, command: "the unrelated process's child" };
     const listing = [self, imposter, child];
-    let served = 0;
     const lister = async () => {
       await tick();
-      served += 1;
       return listing;
     };
     const tree = watchTree(lister, { identify: (pid) => (pid === imposter.pid ? imposter : undefined) });
     tree.root(imposter.pid);
-    while (served <= 2) await tick();
+    // An unbound tree takes no listings while the drive runs; finish takes one.
+    for (let index = 0; index < 5; index += 1) await tick();
     const listed = await tree.finish();
     expect(tree.holds(imposter), "the process holding the pid is in the tree").toBe(false);
     expect(tree.holds(child), "its child is in the tree").toBe(false);
@@ -573,7 +615,7 @@ describe("OpenCode v2's drive and its case root", () => {
       await expect(
         runDrive("leak-timeout", join(root, "case-leak-timeout"), "observe", {
           preload: leaker("leak-timeout", marker, { hang: true }),
-          timeoutMs: 20_000,
+          timeoutMs: 30_000,
         }),
       ).rejects.toThrow(/a process the drive started outlived it/);
       expect((await listProcesses()).filter(({ command }) => command.includes(marker))).toEqual([]);
