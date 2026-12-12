@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { copilotSurrogateEnvironment } from "./copilot-env.mjs";
-import { surrogateEnvironment, VERSION_UNSET } from "./environment.mjs";
+import { surrogateEnvironment } from "./environment.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -49,22 +49,13 @@ const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
 // The version in a scratch folder of its own: Copilot's under a session's
 // isolation, Claude's under a helper's checked environment (isolation.mjs).
-// Neither builder drops TRACEPARENT or AI_AGENT; both unset them through
-// VERSION_UNSET (environment.mjs).
+// Both builders drop an enclosing session's AI_AGENT and TRACEPARENT.
 function claudeVersion() {
   const scratch = mkdtempSync(join(SCRATCH, "hkn-surrogate-version-"));
-  return runHelper(BIN, ["--version"], {
-    scratch,
-    cwd: scratch,
-    encoding: "utf8",
-    harness: "claude",
-    extra: VERSION_UNSET,
-  });
+  return runHelper(BIN, ["--version"], { scratch, cwd: scratch, encoding: "utf8", harness: "claude" });
 }
 const VERSION =
-  /\d+\.\d+\.\d+/.exec(
-    HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH, { extra: VERSION_UNSET }) : claudeVersion(),
-  )?.[0] ?? "unknown";
+  /\d+\.\d+\.\d+/.exec(HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : claudeVersion())?.[0] ?? "unknown";
 const OUT = join(HERE, "captured", HARNESS, VERSION);
 const MARKER = "hkn-surrogate-marker.txt";
 const HIGH = "\ud83d";

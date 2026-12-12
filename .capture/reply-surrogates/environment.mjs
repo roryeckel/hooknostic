@@ -15,16 +15,6 @@ import { withoutClaudeSession, withoutNames } from "../../scripts/environment-na
  */
 const INHERITED = [/^(?:CODEX_|COPILOT_|GH_|GITHUB_)/, "HKN_CAPTURE_DIR"];
 
-/**
- * What the driver's `--version` reads unset, as `extra` to the shared builders
- * they run under (isolation.mjs: harnessProbeEnv for Claude Code,
- * copilotCaptureEnv for Copilot). Those already drop every CLAUDE* name but
- * the locator, and COPILOT_* and GH_*, but not these two of an enclosing Claude
- * Code session's markers, which withoutClaudeSession removes. `null` unsets a
- * name in every spelling.
- */
-export const VERSION_UNSET = Object.freeze({ AI_AGENT: null, TRACEPARENT: null });
-
 /** The settings a surrogate case sets for `harness`, over the base surrogateEnvironment strips. */
 export function surrogateSettings({ harness, root, home, baseUrl }) {
   return {

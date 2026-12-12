@@ -71,7 +71,8 @@ const run = spawnSync(CLAUDE, ["-p", "Reply OK.", "--max-turns", "1"], {
   env: { ...env, ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" },
 });
 const launched = existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
-const version = spawnSync(CLAUDE, ["--version"], { encoding: "utf8" }).stdout?.trim();
+// Without an enclosing session's variables, as the run (deleteClaudeNames).
+const version = spawnSync(CLAUDE, ["--version"], { encoding: "utf8", env }).stdout?.trim();
 console.log(
   JSON.stringify(
     {

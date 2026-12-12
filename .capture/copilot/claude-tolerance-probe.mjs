@@ -66,7 +66,8 @@ for (const [label, extra] of Object.entries(VARIANTS)) {
   results[label] = { exit: run.status, output: `${run.stdout ?? ""}${run.stderr ?? ""}`.trim().slice(0, 400) };
 }
 const ran = existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
-const version = spawnSync(CLAUDE, ["--version"], { encoding: "utf8" }).stdout?.trim();
+// Without an enclosing session's variables, as the runs (deleteClaudeNames).
+const version = spawnSync(CLAUDE, ["--version"], { encoding: "utf8", env }).stdout?.trim();
 for (const label of Object.keys(VARIANTS)) {
   const line = ran.find((entry) => entry.label === label);
   results[label] = { ran: line !== undefined, env: line?.env ?? null, ...results[label] };

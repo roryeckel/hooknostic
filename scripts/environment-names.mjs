@@ -191,6 +191,18 @@ export function withoutSecrets(env, { platform = process.platform } = {}) {
 const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
 
 /**
+ * What an enclosing agent session sets in the processes it starts, whatever
+ * the harness: AI_AGENT names the agent, and TRACEPARENT carries its trace
+ * context (W3C Trace Context). A harness started with either looks like a
+ * child of that session. The shared builders of a harness's environment
+ * remove both (.capture/README.md); scripts/isolated-launch.mjs removes them
+ * too.
+ *
+ * @type {readonly string[]}
+ */
+export const SESSION_MARKERS = Object.freeze(["AI_AGENT", "TRACEPARENT"]);
+
+/**
  * A copy of `env` without the variables a Claude Code session hands the
  * processes it starts, so a harness started from inside one does not run as
  * its child: CLAUDECODE, AI_AGENT, TRACEPARENT, and every CLAUDE_* name but
@@ -204,7 +216,7 @@ const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
  * @returns {Record<string, string | undefined>}
  */
 export function withoutClaudeSession(env, { platform = process.platform, caseInsensitive } = {}) {
-  return withoutNames(env, ["CLAUDECODE", "AI_AGENT", "TRACEPARENT", /^CLAUDE_/], {
+  return withoutNames(env, ["CLAUDECODE", ...SESSION_MARKERS, /^CLAUDE_/], {
     except: [GIT_BASH_LOCATOR],
     platform,
     caseInsensitive,
@@ -212,12 +224,12 @@ export function withoutClaudeSession(env, { platform = process.platform, caseIns
 }
 
 /**
- * Deletes from `env`, in place, every variable whose name starts CLAUDE and
- * every one `others` matches, and returns `env`: the wider filter some runners
- * apply for an enclosing Claude Code session. On Windows it keeps the Git Bash
- * locator, in any spelling. Elsewhere it deletes exactly what `/^CLAUDE/` and
- * `others` match, the locator included, or every spelling of each with
- * `caseInsensitive`.
+ * Deletes from `env`, in place, every variable whose name starts CLAUDE, an
+ * enclosing agent session's markers AI_AGENT and TRACEPARENT, and every one
+ * `others` matches, and returns `env`: the wider filter some runners apply for
+ * an enclosing Claude Code session. It keeps the Git Bash locator on every
+ * platform, in any spelling on Windows, as {@link withoutClaudeSession} does.
+ * Names are exact on POSIX, or every spelling of each with `caseInsensitive`.
  *
  * @template {Record<string, string | undefined>} Env
  * @param {Env} env
@@ -226,8 +238,8 @@ export function withoutClaudeSession(env, { platform = process.platform, caseIns
  * @returns {Env}
  */
 export function deleteClaudeNames(env, others = [], { platform = process.platform, caseInsensitive } = {}) {
-  return deleteNames(env, [/^CLAUDE/, ...others], {
-    except: platform === "win32" ? [GIT_BASH_LOCATOR] : [],
+  return deleteNames(env, [/^CLAUDE/, ...SESSION_MARKERS, ...others], {
+    except: [GIT_BASH_LOCATOR],
     platform,
     caseInsensitive,
   });

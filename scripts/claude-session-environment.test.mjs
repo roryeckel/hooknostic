@@ -15,7 +15,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { execFormEnvironment, queryEnvironment } from "../.capture/claude-exec-form/environment.mjs";
 import { cleanEnv } from "../.capture/claude-hook-surface/environment.mjs";
-import { VERSION_UNSET } from "../.capture/reply-surrogates/environment.mjs";
 import { copilotAccountEnv, harnessProbeEnv } from "../packages/cli/test/harness-playback.ts";
 
 /** An enclosing Claude session's markers, a mixed-case spelling among them. */
@@ -137,11 +136,12 @@ const DRIVES = [
   {
     file: ".capture/reply-surrogates/drive.mjs",
     // isolation.mjs's starts: under harnessProbeEnv and copilotCaptureEnv, which
-    // keep TRACEPARENT unless told to unset it.
+    // drop an enclosing session's markers themselves (below, and
+    // scripts/session-markers.test.mjs).
     helpers: ["runHelper", "copilotVersion"],
     // Claude's and Copilot's version reads, and the session.
     harness: 3,
-    env: /extra: VERSION_UNSET|env: environment\(root, home, playback\.baseUrl\)/,
+    env: /^runHelper\(BIN, \["--version"\], \{[^}]*harness: "claude"|^copilotVersion\(BIN, SCRATCH\)$|env: environment\(root, home, playback\.baseUrl\)/,
     builds: [
       "const env = surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });",
       'return HARNESS === "copilot" ? copilotSurrogateEnvironment({ root, home, baseUrl }) : env;',
@@ -186,7 +186,7 @@ describe("reply-surrogates' version reads", () => {
   beforeEach(() => {
     saved = Object.fromEntries([...Object.keys(MARKERS), LOCATOR_NAME].map((name) => [name, process.env[name]]));
     Object.assign(process.env, MARKERS, { [LOCATOR_NAME]: "/placeholder/bash" });
-    scratch = mkdtempSync(join(tmpdir(), "hkn-version-unset-"));
+    scratch = mkdtempSync(join(tmpdir(), "hkn-version-markers-"));
   });
   afterEach(() => {
     for (const [name, value] of Object.entries(saved)) {
@@ -197,7 +197,7 @@ describe("reply-surrogates' version reads", () => {
   });
 
   const reads = [
-    ["Claude Code's", () => harnessProbeEnv("claude", { scratch, extra: VERSION_UNSET })],
+    ["Claude Code's", () => harnessProbeEnv("claude", { scratch })],
     [
       "Copilot's",
       () =>
@@ -205,7 +205,7 @@ describe("reply-surrogates' version reads", () => {
           scratch,
           home: join(scratch, "copilot-home"),
           accountHome: join(scratch, "account-home"),
-          extra: { COPILOT_AUTO_UPDATE: "false", ...VERSION_UNSET },
+          extra: { COPILOT_AUTO_UPDATE: "false" },
         }),
     ],
   ];

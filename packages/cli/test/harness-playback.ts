@@ -32,7 +32,7 @@ import { DEFAULT_RUNTIME, definePlugin, hook, HOOK_EVENT_NAMES } from "@hooknost
 import { declinedFixtures } from "@hooknostic/testkit/fixtures";
 
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
-import { deleteNames, withoutNames } from "../../../scripts/environment-names.mjs";
+import { deleteNames, SESSION_MARKERS, withoutNames } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { assertCaseLaunch, caseEnvironment, caseLaunch } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
@@ -801,6 +801,9 @@ const INHERITED_HARNESS_SETTINGS: readonly RegExp[] = [
   // config setting names one (sqlite_home, codex-rs/config/src/config_toml.rs,
   // rust-v0.148.0 and rust-v0.175.0). An inherited one is the account's.
   /^CODEX_SQLITE_HOME$/,
+  // An enclosing agent session's AI_AGENT and TRACEPARENT, which would make
+  // the harness look like that session's child (scripts/environment-names.mjs).
+  ...SESSION_MARKERS.map((name: string) => new RegExp(`^${name}$`)),
 ];
 
 /**
@@ -1055,12 +1058,14 @@ export function copilotAccountEnv(options: {
     // (Git, Node, proxies, cloud selectors, XDG and account locations, and the
     // credentials of the default base) goes in every spelling on every
     // platform (EVERY_SPELLING).
+    // An enclosing agent session's AI_AGENT and TRACEPARENT (SESSION_MARKERS)
+    // go from a caller's base as from the default one.
     // Then #368's credential filter (scripts/isolated-launch.mjs, CREDENTIALS:
     // npm_config__auth and every other credential shape), on whichever base,
     // the default or a caller's, before the names a caller passes are set back.
     withoutNames(
       options.base ?? withoutCredentials(process.env, { platform }),
-      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED, ...CREDENTIALS],
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED, ...SESSION_MARKERS, ...CREDENTIALS],
       { platform, ...EVERY_SPELLING },
     ) as NodeJS.ProcessEnv,
     scratchHomeEnv(options.accountHome, { create: false }),
@@ -1092,7 +1097,8 @@ export function copilotAccountEnv(options: {
  * The environment of a helper process a run starts beside its harness: Git
  * setup, a `--version` probe, a package lookup, a loopback server. It is
  * checked as a harness's is (assertScratchEnv). It is the stripped inheritance
- * without HARNESS_CHILD_REMOVED, under a scratch account home `home` (by
+ * without HARNESS_CHILD_REMOVED or an enclosing agent session's AI_AGENT and
+ * TRACEPARENT (from a caller's base too), under a scratch account home `home` (by
  * default `.hooknostic-helper-home` in the first scratch folder) with the
  * Windows application data, XDG base directories, Git's global configuration
  * and an empty NODE_V8_COVERAGE all in it. Nothing is created. A helper needs
@@ -1111,7 +1117,7 @@ export function helperProcessEnv(options: {
   const env = withOwnSettings(
     withoutNames(
       options.base ?? withoutCredentials(),
-      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED],
+      [/^XDG_/, ...ACCOUNT_LOCATIONS, ...HARNESS_CHILD_REMOVED, ...SESSION_MARKERS],
       EVERY_SPELLING,
     ) as NodeJS.ProcessEnv,
     scratchHomeEnv(home, { create: false }),

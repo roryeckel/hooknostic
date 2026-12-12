@@ -64,6 +64,25 @@ environment and the account's state. `probe.mjs`'s `AMBIENT_COPY` and
 recorded runs that was the account's profile, and in a run now it is the
 case's scratch home. The finding, that ambient variables expand, is the same.
 
+**Session markers (2026-12-11).** Copilot's builder (`copilotAccountEnv`,
+under `isolation.mjs`) and the helper builders now remove an enclosing agent
+session's `AI_AGENT` and `TRACEPARENT`, from a runner's own base too, and
+`deleteClaudeNames` (`scripts/environment-names.mjs`) removes both for the
+Claude Code probes here. No environment these runners used before then
+removed `TRACEPARENT`. `AI_AGENT` was already removed, from this process's
+environment as the module loads, by `session-start-notify.mjs` and
+`surface-probe.mjs`, and so by every runner that loads one of them:
+`session-start-notify-pty.mjs`, `surface-probe-pty.mjs`,
+`claude-settings-probe.mjs`, and `interactive-approval-probe.mjs` under
+`--loopback`. The other runners did not remove it.
+`claude-mcp-fence-probe.mjs` and `claude-tolerance-probe.mjs` removed
+`CLAUDE*` and `ANTHROPIC*` names only, and their `--version` reads, which had
+the shell's whole environment, now get the run's filtered one. So in every run
+recorded here an inherited `TRACEPARENT`, and outside the runners listed above
+an inherited `AI_AGENT`, would have reached the harness had the shell set it;
+the records do not say whether either was set. The observations are
+unchanged; nothing was recaptured.
+
 Capture uses `--trust-folder --allow-all-tools --disable-client-telemetry`,
 because repository hooks do not load otherwise. A session left to auto-update
 downloads a newer build into the shared `%LOCALAPPDATA%\copilot\pkg` cache (seen

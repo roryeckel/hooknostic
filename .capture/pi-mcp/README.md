@@ -25,6 +25,14 @@ directory, and project with a repository boundary; the passive tee from
 `tool_result`, the tools `pi.getAllTools()` lists under the event's tool name
 with each one's `sourceInfo`; and the loopback model, scripted to call the
 probe tool.
+
+**Session markers (2026-12-11).** pi's session and `--version` environments
+(`isolatedPiEnvironment` in `.capture/pi/isolated-pi.mjs`) now remove an
+enclosing agent session's `AI_AGENT` and `TRACEPARENT`. The runs recorded here
+removed neither, so either would have reached pi, and the recording server
+under it, had the shell set it; the records do not say whether either was set.
+The observations are unchanged; nothing was recaptured.
+
 `recording-server.mjs` is a constructed stdio MCP server. It records its argv,
 cwd, the presence of `PATH`, the environment size, and a watched set of
 variables before serving its tools: `probe_echo`; `probe_structured`, which

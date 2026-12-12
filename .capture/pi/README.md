@@ -1124,3 +1124,19 @@ recorded, and they were not captured again. `run-capture.mjs` now needs a captur
 and runs Pi on a disposable copy of it, in a home of its own; the sessions
 recorded here ran on the account's `~/.pi/agent` and home. It also refuses
 to replace earlier records. The probes' prompts and the tee are unchanged.
+
+**Session markers (2026-12-11).** `isolatedPiEnvironment` (and so
+`teeEnvironment` and `isolatedPiVersion`) now removes an enclosing agent
+session's `AI_AGENT` and `TRACEPARENT`, and so does `probe-features.mjs`'s own
+session environment. Before then, `probe-console-close.mjs`,
+`probe-tool-failures.mjs`, `probe-settle-delivery.mjs` and `probe-features.mjs`
+removed neither, and `probe-session-start-notice.mjs` removed `AI_AGENT` from
+its sessions (`deleteClaudeNames`, which now also removes `TRACEPARENT`) but
+neither from its `--version` read. So in those probes' recorded runs an
+inherited `TRACEPARENT`, and outside `probe-session-start-notice.mjs`'s
+sessions an inherited `AI_AGENT`, would have reached pi had the shell set it;
+the records do not say whether either was set. This change leaves
+`run-capture.mjs`, `probe-abort-prevent.mjs`, `probe-completion.mjs` and
+`probe-sessions.mjs` as they were: they start pi through a launch
+(`scripts/isolated-launch.mjs`) or `withoutSecrets`, which remove both. The
+observations are unchanged; nothing was recaptured.
