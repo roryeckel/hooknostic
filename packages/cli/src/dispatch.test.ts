@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { claudeHarness } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE, codexHarness } from "@hooknostic/adapter-codex";
+import { COPILOT_TOOL_CALL_ID_RANGE, copilotHarness } from "@hooknostic/adapter-copilot";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import {
   createHooknosticExtension,
@@ -992,6 +993,70 @@ export default definePlugin({
     ];
     expect(await refused(undefined)).toEqual(expected);
     expect(await refused("unsupported")).toEqual(expected);
+  });
+
+  it("takes Copilot's tool call id only for a target range whose builds all carry it", async () => {
+    // Copilot's tool events carry the model's call id within
+    // COPILOT_TOOL_CALL_ID_RANGE. The recommended range reaches back before it,
+    // where the decoder never sets the id, so a test may not hand it one there.
+    const dir = await project(
+      `
+import { block, definePlugin, hook } from "@hooknostic/sdk";
+
+export default definePlugin({
+  name: "dispatch-copilot-call-id",
+  hooks: [
+    hook("tool.before", {
+      id: "call-id",
+      capabilities: { "tool.before.block": "required" },
+      run(event) {
+        return block("call " + event.correlation.toolCallId);
+      },
+    }),
+    hook("tool.after", { id: "after", run() {} }),
+  ],
+});
+`,
+      `{
+  copilot: { version: ${JSON.stringify(copilotHarness.recommendedRange)}, delivery: "project", output: "./dist/copilot" },
+  ids: {
+    adapter: "copilot",
+    version: ${JSON.stringify(COPILOT_TOOL_CALL_ID_RANGE)},
+    delivery: "project",
+    output: "./dist/copilot-ids",
+  },
+}`,
+    );
+    const call = (
+      event: "tool.before" | "tool.after",
+      correlation: Record<string, string> = { toolCallId: "call_1" },
+    ) => ({
+      event,
+      session: { id: "s" },
+      tool: { nativeName: "bash", input: { command: "ls" } },
+      correlation,
+      ...(event === "tool.after" ? { output: "ok" } : {}),
+    });
+
+    const [before, after] = await dispatched(dir, "ids", [call("tool.before"), call("tool.after")]);
+    expect(before!.effects).toEqual([{ hookId: "call-id", effect: { kind: "block", reason: "call call_1" } }]);
+    expect(after!.effects).toEqual([]);
+
+    for (const event of ["tool.before", "tool.after"] as const) {
+      const outcome = await dispatchEvents({
+        config: join(dir, "hooknostic.config.ts"),
+        target: "copilot",
+        events: [call(event)],
+        registry: defaultAdapterRegistry(),
+        evaluate: EVALUATE,
+      });
+      expect(outcome.ok ? [] : outcome.errors).toEqual([
+        `event 1: ${event}.correlation.toolCallId is never produced by the copilot decoder for this target's version range; omit it (see \`hooknostic inspect copilot\`)`,
+      ]);
+    }
+    // The refusal is the field's: without it, the recommended range takes the call.
+    const [plain] = await dispatched(dir, "copilot", [call("tool.before", {})]);
+    expect(plain!.effects).toEqual([{ hookId: "call-id", effect: { kind: "block", reason: "call undefined" } }]);
   });
 
   it("refuses what build refuses, including a global problem outside the target", async () => {

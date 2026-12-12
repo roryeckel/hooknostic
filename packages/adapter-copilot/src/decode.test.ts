@@ -3,11 +3,13 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { type CapabilityProfile, rangeCoversVersion } from "@hooknostic/core";
 import { loadFixture, loadFixtureFrom } from "@hooknostic/testkit";
 
 import { CopilotDecodeError, decodeCopilot } from "./decode.js";
 import { copilotHarness } from "./harness.js";
-import { copilotCapabilityProfiles } from "./profile.js";
+import { copilotAdapter } from "./index.js";
+import { COPILOT_TOOL_CALL_ID_RANGE, copilotCapabilityProfiles } from "./profile.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../../fixtures/copilot/1.0");
 const INVOCATION = { targetId: "copilot", harnessVersion: copilotHarness.referenceVersion };
@@ -117,6 +119,94 @@ describe("decodeCopilot", () => {
       expect(event.correlation, stem).not.toHaveProperty("turnId");
       expect(event.correlation, stem).not.toHaveProperty("toolCallId");
     }
+  });
+
+  // From the first build of COPILOT_TOOL_CALL_ID_RANGE, preToolUse and
+  // postToolUse carry the model's tool call id, toolCallId or, in the
+  // PascalCase format, tool_use_id; earlier builds do not, and
+  // permissionRequest never did (.capture/copilot, "Tool call ids"). The
+  // decoder reads it where the target's range rates it, as the shim does, so a
+  // target reaching back before that build never sees it. Ranges and builds
+  // come from the profiles and their validation records, and each fixture's
+  // build from its enrichment.
+  it("reads the model's tool call id on tool events where the target's builds all carry it", async () => {
+    const adapter = copilotAdapter();
+    const decode = (stem: string, targetRange?: string) => {
+      const input = loadFixtureFrom(resolve(FIXTURES, `${stem}.input.json`));
+      const before = JSON.stringify(input);
+      return adapter.runtime
+        .decode(input, { targetId: "copilot", ...(targetRange !== undefined ? { targetRange } : {}) }, hintFor(stem))
+        .then((event) => {
+          // Additive: the raw payload is untouched.
+          expect(JSON.stringify(event.raw), stem).toBe(before);
+          return event;
+        });
+    };
+
+    const rated = ["tool.before.correlation.toolCallId", "tool.after.correlation.toolCallId"] as const;
+    const ratesId = (profile: CapabilityProfile) => rated.every((id) => profile.fields?.[id]?.level === "exact");
+    const withId = copilotCapabilityProfiles.filter(ratesId);
+    const withoutId = copilotCapabilityProfiles.filter((profile) => !ratesId(profile));
+    expect(withId.length, "a profile rates the id").toBeGreaterThan(0);
+    expect(withoutId.length, "a profile leaves it unrated").toBeGreaterThan(0);
+    const recorded = (profiles: CapabilityProfile[]) =>
+      profiles.flatMap((profile) => profile.source.validatedOn.map((record) => record.version));
+    // The exported range spans exactly the recorded builds of the rating profiles.
+    for (const version of recorded(withId)) expect(rangeCoversVersion(COPILOT_TOOL_CALL_ID_RANGE, version)).toBe(true);
+    for (const version of recorded(withoutId)) {
+      expect(rangeCoversVersion(COPILOT_TOOL_CALL_ID_RANGE, version), version).toBe(false);
+    }
+    const carrying = new Set([
+      COPILOT_TOOL_CALL_ID_RANGE,
+      ...withId.map((profile) => profile.range),
+      ...recorded(withId),
+    ]);
+    const lacking = new Set<string | undefined>([
+      ...withoutId.map((profile) => profile.range),
+      ...recorded(withoutId),
+      copilotHarness.referenceVersion,
+      copilotHarness.recommendedRange,
+      undefined,
+    ]);
+
+    // Every captured tool event and permission request, at the build it came from.
+    const toolEvents = new Set(["preToolUse", "postToolUse", "PreToolUse", "PostToolUse"]);
+    const captured = readdirSync(FIXTURES)
+      .filter((name) => name.endsWith(".input.json"))
+      .map((name) => {
+        const stem = name.slice(0, -".input.json".length);
+        const input = loadFixtureFrom(resolve(FIXTURES, name)) as Record<string, unknown>;
+        const nativeEvent = hintFor(stem) ?? (input["hook_event_name"] as string | undefined);
+        const id = (input["toolCallId"] ?? input["tool_use_id"]) as string | undefined;
+        return { stem, nativeEvent, id, build: invocationFor(stem).harnessVersion };
+      })
+      .filter(
+        ({ nativeEvent }) => nativeEvent !== undefined && /^(pre|post)tooluse$|^permissionrequest$/i.test(nativeEvent),
+      );
+    const profileFor = (build: string) =>
+      copilotCapabilityProfiles.find((profile) => rangeCoversVersion(profile.range, build));
+    for (const { stem, nativeEvent, id, build } of captured) {
+      // The captures bear the profiles out: a tool event carries an id exactly
+      // when its build's profile rates it, and a permission request never does.
+      const expected = toolEvents.has(nativeEvent!) && ratesId(profileFor(build)!);
+      expect(id !== undefined, `${stem} (${nativeEvent}, ${build})`).toBe(expected);
+      if (id === undefined) {
+        expect((await decode(stem, COPILOT_TOOL_CALL_ID_RANGE)).correlation, stem).not.toHaveProperty("toolCallId");
+        continue;
+      }
+      for (const range of carrying) {
+        expect((await decode(stem, range)).correlation.toolCallId, `${stem} for ${range}`).toBe(id);
+      }
+      for (const range of lacking) {
+        expect((await decode(stem, range)).correlation, `${stem} for ${range ?? "no range"}`).not.toHaveProperty(
+          "toolCallId",
+        );
+      }
+    }
+    // Both spellings of both events are among the captures that carry one.
+    expect(new Set(captured.filter(({ id }) => id !== undefined).map(({ nativeEvent }) => nativeEvent))).toEqual(
+      toolEvents,
+    );
   });
 
   it("fails on a payload that is not an object or has no cwd", () => {

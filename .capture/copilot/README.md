@@ -39,6 +39,21 @@ folder, and it refuses to start otherwise. A probe that drives a real provider
 endpoint. The scratch account holds no login, so a run without `--pass` has
 no provider.
 
+**Known limit: a stored GitHub login on Windows.** The scratch homes do not
+keep Copilot away from every login on the machine. On 2026-12-11, on Windows,
+the loopback runs of `interactive-approval-probe.mjs` (1.0.106, 1.0.110) and
+`surface-probe.mjs tools call-ids` (1.0.108) logged
+`Signed in to https://github.com as <account>` or a managed-settings fetch for
+the account. No `GH_*`, `GITHUB_*` or Copilot token variable was set, so
+Copilot found a stored login outside its home folders, probably in Windows
+Credential Manager (not confirmed). Copilot was signed in to the account
+through a stored login, and fetched its managed-settings policy (empty). Every
+model request went to the local playback model; no Copilot model credit was
+spent. From then on, local Copilot runs happen only under a Windows user with
+no stored login; check each run's Copilot process log
+(`<COPILOT_HOME>/logs/process-*.log`) and require that `Signed in to` does not
+appear. CI runners hold no stored login.
+
 The runners that drive a terminal (`surface-probe-pty.mjs`,
 `session-start-notify-pty.mjs`, and the interactive approval, compact and
 skill probes) own none themselves. A host process of its own, the shared one
@@ -104,6 +119,7 @@ node --experimental-strip-types .capture/copilot/session-start-notify-pty.mjs [v
 node .capture/copilot/make-fixtures.mjs
 node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.0.123 re-probe, loopback model
 node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   # its TUI half
+COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilot/stop-prevent-probe.mjs --prefix <npm prefix> --scratch <dir>   # loopback model
 ```
 
 ## Layout
@@ -174,6 +190,17 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
   touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
   (node-pty, an `@xterm/headless` screen sampled while hooks run; modes
   `progress` and `session-end`).
+- `drift-session-probe.mjs` — the harness-watch drift lane's own Copilot
+  session (the driver's `prepareScratch`, `rewrite` playback and
+  `driveCopilot`) with a PascalCase entry beside each camelCase one, run inside
+  the drift job's phase-2 container (`--scratch <dir>`, required); it writes
+  `captured.json` for `promote`
+  ([The drift session in both spellings](#the-drift-session-in-both-spellings-drift-session-probemjs)).
+- `scratch-option.mjs` — `takeScratch`, the Copilot runners' `--scratch <dir>`
+  parser, which loads and starts nothing.
+- `stop-prevent-probe.mjs` — stop prevention by effect over the loopback model,
+  with its logic in `stop-prevent.mjs`
+  ([Stop prevention](#stop-prevention-stop-prevent-probemjs)).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -187,7 +214,7 @@ node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   
 | Does a camelCase payload name its event? | No `hook_event_name`; `permissionRequest` uniquely carries `hookName: "permissionRequest"`; `notification` carries `hook_event_name: "Notification"`. | The generated entry passes its native event as argv[1] (the shim's `process.argv[2]`), and decode treats it as a hint. `raw` is untouched. |
 | PascalCase tool names | `PreToolUse.tool_name` is the Claude name: the runtime `powershell` call arrives as `Bash`; `create`/`view`/`edit` become `Write`/`Read`/`Edit`, while the input keys stay native (`path`, `file_text`, `old_str`, `new_str`). | Pascal shapes map the file keys and the shell `command`; `Bash` carries no dialect because it aliases both runtime tools. |
 | PascalCase subagent payload | `SubagentStart` is hybrid: camelCase base (`sessionId`, `transcriptPath`) with snake agent fields (`agent_id`, `agent_type`, `parent_agent_id`), and no `hook_event_name`. `SubagentStop` is fully snake. | Reader accepts either spelling per field. |
-| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. 1.0.123 adds `toolCallId` / `tool_use_id` to tool events other than `permissionRequest`. | Only the stated ids are surfaced; `toolCallId`/`turnId` stay absent (the 1.0.123 id is not read yet). |
+| Correlation ids | Every payload has `sessionId` and `cwd`. Subagent events and events fired inside a subagent add `agentId`/`agentType`/`parentAgentId`. No payload carries a turn id or a tool-call id. From 1.0.106 `preToolUse` and `postToolUse` carry `toolCallId` / `tool_use_id`; the captured `permissionRequest` payloads (1.0.123 writes) do not ([Tool call ids](#tool-call-ids-tools-call-ids)). | Only the stated ids are surfaced. `toolCallId` is read from 1.0.106 where the target's range rates it; `turnId` stays absent. |
 | Timeout | `timeoutSec` (seconds), default 30. | Emitted from the portable runtime budget. |
 | `command` fallback vs `exec` | The cross-platform `command` form reached the shell in a probe but failed under our quoting; `exec` + `args` ran every probe. | Generated artifacts use `exec`/`args` only. |
 
@@ -525,10 +552,9 @@ applied, by effect on the project files.
 | `rg` | `toolName: "rg"`, `toolArgs: {pattern, paths, output_mode}` | `tool_name: "Grep"` | none (read tools short-circuit) |
 | `create`, `edit` (`claude-sonnet-4.5`) | as on 1.0.101 (`path`) | `Write`, `Edit` | `toolName: "edit"`, `toolInput: {file_path, diff}`, for the create too |
 
-Every 1.0.123 tool event except `permissionRequest` now carries the tool call's
-id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones.
-1.0.101 carried none. The decoder does not read it yet (see the open questions
-in `fixtures/copilot/1.0/README.md`).
+The 1.0.123 `preToolUse` and `postToolUse` payloads now carry the tool call's
+id: `toolCallId` in camelCase payloads and `tool_use_id` in PascalCase ones;
+the captured `permissionRequest` payloads do not. 1.0.101 carried none. See "Tool call ids" below for the build that added it.
 
 Consequences:
 
@@ -545,6 +571,117 @@ Consequences:
 - On `permission.request` every file write is `edit` with `file_path`, so
   the `edit` entry (`path`) gives no view there, and a create classifies as
   `file.edit` because that is the name the event states.
+
+### Tool call ids (`tools call-ids`)
+
+Which builds' tool events carry the tool call's id, and is it the same id
+before and after one call? The `call-ids` case scripts two `view` calls in
+one turn over the loopback model (completions, `gpt-5.4`), the model giving
+them the ids `call_hkn_first` and `call_hkn_second`. camelCase and PascalCase
+tees run on every tool event. Each build ran from its native executable
+(`COPILOT_BINARY`), and the probe sets `COPILOT_AUTO_UPDATE=false` and a
+scratch `LOCALAPPDATA`.
+
+| Build | `preToolUse` / `postToolUse` | `PreToolUse` / `PostToolUse` |
+| --- | --- | --- |
+| 1.0.101, 1.0.105 | no id | no id |
+| 1.0.106, 1.0.108, 1.0.110, 1.0.123 | `toolCallId`: each call's own, the same on its pre and post event | `tool_use_id`: the same |
+
+On every build that carries it, the id is the one the model gave the call,
+passed through, so how unique it is depends on the model provider. The two
+`view` reads drew no `permissionRequest`, so these runs say nothing about one.
+The only permission requests captured with these builds are 1.0.123's writes
+(`tools` above), and they carry no id. Whether a permission request carries one
+on any other build or tool is not established. The first build was bisected
+among npm releases: 1.0.105 sent none and 1.0.106 did (1.0.108 and 1.0.110
+too).
+
+1.0.108 was run again on 2026-12-11 (`tools call-ids`, Windows) to give that
+step a record of its own. It matched 1.0.106: each call's own id before and
+after, in both spellings, and no `permissionRequest`. Copilot was signed in to
+the account through a stored login, and fetched its managed-settings policy
+(empty). Every model request went to the local playback model; no Copilot
+model credit was spent ([Account isolation](#account-isolation)).
+
+Without those settings, a run can test a different build than the one named.
+The npm launcher, and also the native executable when auto-update is on,
+starts the newest build cached under the account's
+`%LOCALAPPDATA%\copilot\pkg`. Here, every older launcher's `--version`
+reported 1.0.123 from the account's environment, and its own version under a
+scratch `LOCALAPPDATA`.
+
+Consequences:
+
+- `tool.before.correlation.toolCallId` and `tool.after.correlation.toolCallId`
+  are rated `exact` from 1.0.106 (`COPILOT_TOOL_CALL_ID_RANGE`), in a profile
+  split there, each citing that profile's `call-ids` records
+  (`copilot-tool-call-ids-<build>`). `permission.request` stays unrated.
+- A target range reaching back before 1.0.106 resolves both fields absent.
+  The adapter's decoder reads the id only where the target's range rates it:
+  the generated shim settles this at build time, and `runtime.decode` from the
+  invocation's `targetRange` (with none, it never reads it). So no target
+  receives a field its build calls absent. `hooknostic dispatch` decodes no
+  native payload: it takes a portable event, refuses a supplied
+  `correlation.toolCallId` where the target's resolved matrix leaves it
+  unrated (ADR-0027), and passes `targetRange` to `runtime.apply`. A test
+  cannot hand such a target the field either.
+- Fixtures `tool-after-rg` and `tool-after-pascal-rg` (1.0.123, the same
+  session as `tool-before-rg`) and `tool-before-view` and `tool-after-view`
+  (1.0.110, the first call of `call-ids`) pin the payloads. The playback lane
+  repeats this two-call drive on any build whose profile rates the field.
+
+### The drift session in both spellings (`drift-session-probe.mjs`)
+
+Question: what does the harness-watch drift lane see from Copilot on Linux
+now that tool events carry an id? The lane drives one session through
+`scripts/drive-capture-session.mjs copilot`: camelCase tees, and the `rewrite`
+playback, which makes one `bash` call. It compares each payload with every
+committed fixture of the same variant (event and tool name) in
+`fixtures/copilot/1.0`, the adapter's `fixtureDir`, whatever build the
+fixture came from.
+
+Procedure (2026-12-09, 1.0.123): the drift job's playback step as committed.
+It ran on Docker Desktop's Linux engine with the job's `node:24.23.0-bookworm`
+image, as the job's user, capabilities and mounts:
+- a workspace built in a Linux container from the branch
+  (`pnpm install --frozen-lockfile`, `pnpm run bundle`), mounted read-only;
+- phase 1, with network: `npm install --global --ignore-scripts
+  @github/copilot@1.0.123` into `/drift/prefix`, then
+  `prepare-offline-playback.mjs copilot --version 1.0.123 --check-online`;
+- phase 2, with `--network none`: `assert-no-network.mjs --offline`, then the
+  driver. For the fixtures it ran `drift-session-probe.mjs /drift/drift-session`
+  instead, which drives the same session with PascalCase entries added and
+  writes `captured.json`. That file was copied to
+  `captured/surface/1.0.123/drift-session/` for `surface-probe.mjs promote`.
+  That run worked in the folder it was given. The probe has changed since, and
+  the recorded run was not repeated:
+  - it works in a fresh `copilot-XXXXXX` folder under the folder it is given,
+    which it prints, as the driver does with a given `--scratch`, so the
+    payloads' `cwd` gains that segment;
+  - it takes that folder as `--scratch <dir>`, as the other Copilot runners
+    do. The same run today is
+    `drift-session-probe.mjs --scratch /drift/drift-session`, and a bare
+    folder gets the usage message.
+
+Results:
+- **Before**, against the fixtures then committed: drift (exit 4).
+  `preToolUse+bash` and `postToolUse+bash` each had `$.toolCallId` NEW.
+  `postToolUse+bash`'s `toolResult.textResultForLlm` also compared as a string
+  against `<volatile>` in `tool-after-bash`, whose command printed
+  `/usr/bin/bash`, a path-shaped value. sessionStart, userPromptSubmitted,
+  permissionRequest, agentStop and sessionEnd matched their 1.0.101 fixtures.
+- **The probe's session**: harness exit 0, both spellings of every event. The
+  `bash` call's `preToolUse` and `postToolUse` carried
+  `toolCallId: "call_playback"`, and `PreToolUse` and `PostToolUse`
+  `tool_use_id` the same, the playback model's id. `captured.json` SHA-256:
+  `d6059d23cea72fee15d0b45194c0d95e296a34e7d78f4cd5257b3856d2c211cb`.
+- **After** promoting `tool-before-watch-linux`, `tool-after-watch-linux` and
+  their PascalCase pair: clean (exit 0) on 1.0.123, the same seven payloads.
+
+Consequence: the four fixtures join `tool-before-bash` and `tool-after-bash`,
+which stay. They pin the `posix` dialect by effect and the reference build's
+shape. A Copilot record PR now needs the lane clean, and the Linux shell
+exchange is.
 
 ### Hook progress lines (`progress`, `surface-probe-pty.mjs progress`)
 
@@ -721,6 +858,114 @@ Consequence: `tool.before.requestApproval` stays `exact`. Each choice is the
 user's, as the cell promises; the rationale now says No denies and lets the
 agent continue while Esc denies and ends the turn.
 
+### Approval and stop on 1.0.106 and 1.0.110 (2026-12-11)
+
+Question: the profile for 1.0.106 to 1.0.110 inherited `tool.before.requestApproval`
+`exact` and `turn.stop.prevent` `approximate` from the matrix the other lines
+share, but no record observed either cell on those builds (ADR-0043).
+
+Method: `interactive-approval-probe.mjs allow|no|esc --loopback` on Windows,
+each build installed into a scratch npm prefix and selected with
+`COPILOT_BINARY` (its native `copilot.exe`). The VS Code terminal this ran
+from set `TERM_PROGRAM` and `VSCODE_*`, and Copilot then opened a
+"Set up terminal" dialog before its prompt, so the probe never started. The
+runs that completed removed those variables from the probe's shell first.
+
+| Build | Yes (`allow`) | Esc (`esc`) | No (`no`) |
+| --- | --- | --- | --- |
+| 1.0.106, 1.0.110 | `approved`, the command ran, one more model request | `denied-interactively-by-user`, the command did not run, one more request carrying the denial: the agent continued | incomplete, twice: after Down and Enter the dialog stayed open on No |
+
+So Esc on these builds denies and lets the agent continue, as 1.0.101 did, and
+the 1.0.115 change (Esc ends the turn) is not yet in them. Copilot was signed
+in to the account through a stored login, and fetched its managed-settings
+policy (empty). Every model request went to the local playback model; no
+Copilot model credit was spent ([Account isolation](#account-isolation); the
+1.0.106 session logs show it, and 1.0.110's were overwritten by them).
+
+No stop probe ran. `turn.stop.prevent`'s evidence, the 1.0.101 effect probe
+and the `stop-prevent` playback drive, is from 1.0.101 and 1.0.123 only.
+
+Consequence: `tool.before.requestApproval` stays `exact` in that profile,
+citing `copilot-interactive-approval-1.0.106` and `-1.0.110` (Yes runs the
+call, Esc refuses it). `turn.stop.prevent` is rated `unsupported` there,
+which a target range reaching into those builds, the recommended one among
+them, resolves to. **That rating is interim**, and No is still unobserved
+here. Local Copilot runs are paused until a Windows user with no stored login
+exists. Before #356 merges, `stop-prevent-probe.mjs`
+([Stop prevention](#stop-prevention-stop-prevent-probemjs)) and the No mode
+are to be run on 1.0.106 and 1.0.110 under that user, and both cells settled
+from what they observe.
+
+### Stop prevention (`stop-prevent-probe.mjs`)
+
+**Not yet run.** It runs only as a Windows user with no stored GitHub login.
+The Copilot binary can consult the account's stored Windows credentials
+whatever model the run points it at: a loopback model keeps model credit
+unspent, but does not keep Copilot from signing in. The process-log check
+below only detects a sign-in after it has happened, so it cannot replace that
+user ([Account isolation](#account-isolation)).
+
+Question: on a given build, does a native `agentStop` block hold for the
+top-level turn, is it ignored for a subagent, and does an eight-block guard
+end a run of blocks? This is what `turn.stop.prevent` is rated on, observed by
+a capture probe of its own. The playback drives give partial prevention
+evidence only (`scripts/capability-evidence-drives.mjs`):
+- `stop-prevent` needs a third request, but not that it carries the reason;
+- `stop-notify` is partial evidence for `turn.stop.prevent`, as the drive
+  table lists it. Its native control session shows a top-level block forcing
+  one turn that carries its reason, and it runs an explore subagent for its
+  separate `subagentStop` control. It does not test the eight-block guard.
+
+Neither decides the cell, and a playback record is not citable (ADR-0043).
+
+Method: five headless sessions over the loopback model (`claude-sonnet-4.5`,
+completions). Each has one native `agentStop` hook that appends every payload
+it receives and the answer it emits to its log (`stop-prevent.mjs`,
+`STOP_HOOK_SOURCE`).
+
+| Session | Script | Hook | Holds when |
+| --- | --- | --- | --- |
+| `top-baseline` | text | never blocks | the hook ran for the top-level stop |
+| `top-block-once` | text | blocks the first top-level stop | it emitted one block, the run made exactly one agent request more than the baseline, and that request, and no earlier one, carries the reason |
+| `top-guard` | text | blocks every top-level stop, up to 40, each reason numbered | reported, not required: correlated block→continuation pairs, continuations, calls, `stop_hook_active` per call |
+| `sub-baseline` | explore subagent through `task` | never blocks | a subagent `agentStop` (with `agentId`, `agentType`, `parentAgentId`) and a top-level one fired |
+| `sub-block` | the same | blocks only a payload naming `agentId` | it emitted a block on the subagent's stop, blocked no top-level one, made **exactly** the baseline's number of agent requests, and no request carries the reason |
+
+Each block's reason carries its number (`[block 1]`, `[block 2]`, ...). The
+guard counts as verified only when all of these hold:
+- each of the eight requests after the baseline's is matched to the block
+  that caused it, its newest block reason being that block's;
+- the turn then ends, with no ninth request;
+- no request before the first block carried a block reason;
+- the playback server reported no error;
+- every call after the first was marked `stop_hook_active`.
+
+A retry or resent request repeats a block number, and a continuation missing
+its reason carries an older one. Either breaks the chain, so neither counts as
+a turn. Otherwise the profile's rationale for that build leaves the guard out,
+and `guard.unverified` says why. A playback error in any session is also a
+problem in the verdict.
+
+Safeguards:
+- **Scratch install.** `COPILOT_BINARY` must be a native build under
+  `--prefix`, never the global install (`assertScratchInstall`). That is
+  checked before `surface-probe.mjs` runs `--version`.
+- **Fresh folders.** The run gets a fresh folder under `--scratch`
+  (`freshRunFolder`), and each session its own scratch account home and
+  `COPILOT_HOME` (`copilotEnv`, through `copilotCaptureEnv`).
+- **Halt after each session.** Copilot must have exited 0, and its
+  `COPILOT_HOME` must hold a process log showing no sign-in and no account or
+  policy fetch (`scripts/copilot-account-check.mjs`), or the probe stops before
+  the next session.
+- **Exit code.** The probe exits 0 only when the verdict
+  (`evaluateStopPrevent`) finds no problem. A verdict with none supports
+  `turn.stop.prevent` `approximate` for that build.
+
+What it writes:
+- each session's requests, hook records and verdict, in the run folder and in
+  `captured/surface/<build>/stop-prevent/<run>/`;
+- the session folders, Copilot's logs included, stay in the run folder.
+
 ### Plugin hooks and the sandbox (`plugin-env`)
 
 Question: the hooks reference says repository, user and plugin command hooks
@@ -806,5 +1051,8 @@ policy that was not:
 - From the 1.0.123 re-probe: why a custom agent's frontmatter `Stop` hook did
   not run for it as a `-p` subagent; prompt hooks on a message steered into a
   running turn (changelog 1.0.115); progress lines, the sandbox and the
-  Claude-settings exclusion on Linux; enterprise managed settings; and the
-  first build that states `toolCallId`, which the decoder does not read yet.
+  Claude-settings exclusion on Linux; and enterprise managed settings.
+- On 1.0.106 to 1.0.110: No on the hook permission dialog, and stop
+  prevention (`turn.stop.prevent`), both to be run before #356 merges.
+- Whether any `permissionRequest` other than 1.0.123's captured writes
+  carries a tool call id.

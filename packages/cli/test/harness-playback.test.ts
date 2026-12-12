@@ -43,6 +43,8 @@ import {
 
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
+// @ts-expect-error The Copilot account check is plain JavaScript.
+import { laneScratchRetention } from "../../../scripts/copilot-account-check.mjs";
 // @ts-expect-error The shared environment-name helper is plain JavaScript.
 import { withoutClaudeSession } from "../../../scripts/environment-names.mjs";
 // @ts-expect-error Repository lane metadata is plain JavaScript.
@@ -112,6 +114,15 @@ const adapter =
       ? undefined
       : defaultAdapterRegistry()[selected];
 const tempDirs: string[] = [];
+/**
+ * HOOKNOSTIC_PLAYBACK_KEEP_SCRATCH, the Copilot lane's opt-in retention:
+ * undefined when unset. Set, it refuses here, before any drive, another lane or
+ * a destination that exists, and afterAll copies every scratch folder there
+ * (Copilot's process logs included) and fails the run on missing logs or an
+ * account in them (scripts/copilot-account-check.mjs).
+ */
+const scratchRetention = laneScratchRetention(process.env, selected) as
+  { destination: string; keep: (dirs: readonly string[]) => unknown } | undefined;
 /** The newer build harness-watch names when it verifies one; unset on the reference lane. */
 const playbackVersion = process.env["HOOKNOSTIC_PLAYBACK_VERSION"];
 /** The shell calls' dialects from the lifecycle scenario's trace, once it has run. */
@@ -1902,6 +1913,17 @@ afterAll(async () => {
   // down. Retry briefly before giving up — a leaked scratch dir must not turn
   // a passing drive into a suite failure. It is reported, though: a folder left
   // behind is named with the error that kept it.
+  // An opt-in retention copies and checks every folder first; its failure is
+  // raised once the folders are removed, and fails the run.
+  let retentionError: unknown;
+  if (scratchRetention !== undefined) {
+    try {
+      scratchRetention.keep(tempDirs);
+      console.log(`harness playback: kept ${tempDirs.length} scratch folder(s) in ${scratchRetention.destination}`);
+    } catch (error) {
+      retentionError = error;
+    }
+  }
   const left = await removeScratchDirs(tempDirs);
   if (left.length > 0) {
     console.warn(
@@ -1917,6 +1939,7 @@ afterAll(async () => {
   // default reported `Failed Suites 1` with every test passing — precisely the
   // "a leaked scratch dir must not fail a passing drive" outcome this hook
   // exists to prevent, arrived at through the cleanup rather than the leak.
+  if (retentionError !== undefined) throw retentionError;
 }, 120_000);
 
 /**
@@ -5296,6 +5319,42 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
         { event: "tool.after", toolMcp: { server: "hooknostic_fixture", tool: "hooknostic_echo" } },
       ]);
     }
+  });
+
+  // From 1.0.106 Copilot's preToolUse and postToolUse carry the model's tool
+  // call id, and the profiles holding those builds rate
+  // tool.before/tool.after.correlation.toolCallId exact; the shim built for
+  // such a build reads it. Two calls in one turn, the model giving each its own
+  // id: each call's tool.before and tool.after must carry that call's id. Gated
+  // on the profile rating for the build under test; the reference build
+  // predates it, so this runs when the lane verifies a newer build, against an
+  // artifact built for that build.
+  it.skipIf(
+    adapter?.id !== "copilot" ||
+      playbackVersion === undefined ||
+      !copilotCapabilityProfiles.some(
+        (profile) =>
+          profile.fields?.["tool.before.correlation.toolCallId"]?.level === "exact" &&
+          rangeCoversVersion(profile.range, playbackVersion),
+      ),
+  )("carries each tool call's own id on its tool.before and tool.after", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-tool-call-id-"));
+    tempDirs.push(dir);
+    const build = await buildPlaybackArtifact(adapter!, dir, { version: playbackVersion! });
+    await runInstalledHarness(build, "rewrite", {
+      script: [
+        { kind: "tool", disposition: "rewrite", callId: "call_hkn_first" },
+        { kind: "tool", disposition: "rewrite", callId: "call_hkn_second" },
+        { kind: "text" },
+      ],
+    });
+    const trace = (await readFile(build.tracePath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event: string; toolCallId?: string });
+    const ids = (event: string) => trace.filter((entry) => entry.event === event).map((entry) => entry.toolCallId);
+    expect(ids("tool.before")).toEqual(["call_hkn_first", "call_hkn_second"]);
+    expect(ids("tool.after")).toEqual(["call_hkn_first", "call_hkn_second"]);
   });
 
   // From 1.0.111 Copilot delivers userPromptSubmitted additionalContext from

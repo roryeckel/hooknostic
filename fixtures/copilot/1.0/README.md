@@ -2,8 +2,8 @@
 
 Captured from a real **GitHub Copilot CLI 1.0.101** session on 2026-10-20 via
 stdin-teeing command hooks, on Windows except `tool-before-bash`, which is from a
-Debian container. Rows marked 1.0.123 were captured from that build on
-2026-12-08. See [`.capture/copilot/README.md`](../../../.capture/copilot/README.md)
+Debian container. Rows naming another build were captured from that build on
+the date given. See [`.capture/copilot/README.md`](../../../.capture/copilot/README.md)
 for the procedure and the effect probes.
 
 - `*.input.json` — native hook stdin payload, verbatim as captured.
@@ -44,7 +44,22 @@ path, and every other path shape stay as captured, because the shape is evidence
 | notification-shell-completed, notification-agent-idle | **captured** 1.0.101 (2026-10-21) in a Debian container and **declined**: `notification_type` `shell_completed` (a background shell finished while the agent was busy) and `agent_idle` (a background subagent). Linux paths carry no account name |
 | tool-before-apply-patch, tool-before-pascal-apply-patch, permission-request-apply-patch | **captured** 1.0.123 (2026-12-08), Windows, `surface-probe.mjs tools` case `patch-multi`: model id `gpt-5.4` on the Responses wire against a loopback model, which scripted the call, so the patch text is ours while the payloads are native. They pin `apply_patch` as `file.edit` with the bare patch string as input and no file view, its PascalCase name `Edit` carrying the same string, and `permissionRequest` reporting the first file as `edit` with `{file_path, diff}` |
 | permission-request-create | **captured** 1.0.123 (2026-12-08), Windows, case `create-claude` (`claude-sonnet-4.5`, completions, scripted `create`): `permissionRequest` names a create `edit` with `{file_path, diff}`, so it classifies as `file.edit` with no file view |
+| tool-after-rg, tool-after-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg`, the same session as tool-before-rg: `postToolUse` carries `toolCallId` and `PostToolUse` `tool_use_id`, the same id as that call's `preToolUse`, beside `toolResult` / `tool_result` |
+| tool-before-view, tool-after-view | **captured** 1.0.110 (2026-12-09), Windows, `surface-probe.mjs tools` case `call-ids`: the first of two `view` calls in one turn, its `preToolUse` and `postToolUse` both carrying `toolCallId: "call_hkn_first"`, the id the model gave it |
 | tool-before-rg, tool-before-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg` (`gpt-5.4`, completions, scripted call): `rg` replaces `grep` under GPT-5 ids with the same `{pattern, paths, output_mode}` input; PascalCase name `Grep`; `file.read`, no file view |
+| tool-before-watch-linux, tool-after-watch-linux, tool-before-pascal-watch-linux, tool-after-pascal-watch-linux | **captured** 1.0.123 (2026-12-09), Debian `node:24.23.0-bookworm` container as the drift job runs it, the session under `--network none`: the drift lane's own session (`drift-session-probe.mjs`, the driver's `rewrite` playback) with PascalCase entries beside its camelCase ones. The `bash` call's `preToolUse` and `postToolUse` carry `toolCallId`, and `PreToolUse` and `PostToolUse` `tool_use_id`, all `call_playback`, the playback model's id; `cwd` is the container's scratch. The camelCase pair is the Linux exchange the drift lane compares, beside its 1.0.101 shapes `tool-before-bash` and `tool-after-bash` |
+
+**The Windows loopback captures and a stored login.** The 1.0.110 and 1.0.123
+Windows fixtures above were captured over the loopback model from scratch
+homes. Later loopback runs on the same machine (2026-12-11) showed that such
+a run still finds the account's stored GitHub login
+(`.capture/copilot/README.md`, "Account isolation"). In those runs Copilot was
+signed in to the account through a stored login, and fetched its
+managed-settings policy (empty). Every model request went to the local
+playback model; no Copilot model credit was spent. Whether the 2026-12-08 and
+2026-12-09 runs signed in too is not known, since their Copilot logs were not
+kept; their model requests also went only to the loopback model. The payloads
+carry no account data beyond the redacted paths.
 
 `tool.shell.dialect` is not in any payload. The decoder derives it from the
 runtime tool name (ADR-0029): `powershell` ran Windows PowerShell 5.1, `bash`
@@ -54,8 +69,19 @@ runtime tools, so its shape entry carries no dialect.
 The `permissionRequest` payload is the one camelCase shape with `toolInput`
 instead of `toolArgs`, and it omits the shell `description` sibling.
 
-The 1.0.123 tool payloads carry `toolCallId` (camelCase) or `tool_use_id`
-(PascalCase), which 1.0.101's did not. The decoder does not read either, so
-their canonicals have no `correlation.toolCallId`. Rating that field would
-split the profile at 1.0.123, the build these captures prove; it is left for
-a change of its own.
+The harness-watch drift lane compares a capture with every `*.input.json` in
+this directory (the adapter's `fixtureDir`) of the same variant, the event and
+tool name, whatever build it came from. A captured payload is clean when its
+shape matches any of them, so a newer build's shape joins the older one
+rather than replacing it.
+
+From 1.0.106 the `preToolUse` and `postToolUse` payloads carry `toolCallId`
+(camelCase) or `tool_use_id` (PascalCase); 1.0.101's do not
+(`.capture/copilot/README.md`, "Tool call ids"). The only permission requests
+captured from those builds, 1.0.123's `permission-request-apply-patch` and
+`permission-request-create`, carry no id; no other build's permission request
+was captured, so nothing here says whether one carries an id. The decoder reads either into `correlation.toolCallId` on
+tool.before and tool.after where the target's range rates the field, which
+the profiles from 1.0.106 do. Canonical generation decodes without a target
+range, so these canonicals carry no `correlation.toolCallId`; `decode.test.ts`
+pins it for ranges from 1.0.106 and its absence before.

@@ -45,6 +45,7 @@ import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
 import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
+import { takeScratch } from "./scratch-option.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -57,16 +58,8 @@ const { describeTools, runProcess, startModelPlayback } = await import(
 // platform (.capture/README.md); the Git Bash locator stays on Windows.
 deleteClaudeNames(process.env, ["AI_AGENT"], { caseInsensitive: true });
 
-/**
- * `--scratch <dir>` taken out of `argv`, resolved against this process's
- * working folder; the other arguments in order.
- */
-export function takeScratch(argv) {
-  const at = argv.indexOf("--scratch");
-  if (at === -1) return { scratch: undefined, rest: argv };
-  if (argv[at + 1] === undefined || argv[at + 1].startsWith("--")) throw new Error("--scratch needs a folder");
-  return { scratch: resolve(argv[at + 1]), rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
-}
+// `--scratch <dir>`, read as every Copilot capture runner reads it.
+export { takeScratch };
 
 const { scratch: SCRATCH, rest } = takeScratch(process.argv.slice(2));
 /** This process's arguments without `--scratch <dir>`, for every runner that imports this module. */
@@ -530,6 +523,16 @@ async function tools(argv) {
       wire: "completions",
       script: ({ project }) => [
         { kind: "tool", toolName: "rg", arguments: { pattern: "alpha", paths: project, output_mode: "content" } },
+        { kind: "text", text: "done" },
+      ],
+    },
+    // Two calls in one turn, each with its own model call id: whether each
+    // tool event carries its own call's id, the same before and after.
+    "call-ids": {
+      wire: "completions",
+      script: ({ project }) => [
+        { kind: "tool", toolName: "view", arguments: { path: join(project, "seed.txt") }, callId: "call_hkn_first" },
+        { kind: "tool", toolName: "view", arguments: { path: join(project, "README.md") }, callId: "call_hkn_second" },
         { kind: "text", text: "done" },
       ],
     },
@@ -1015,10 +1018,11 @@ function redact(value) {
 
 /**
  * Reviewed captures -> fixtures/copilot/1.0 input and enrichment files: the
- * hint, and the build the captures came from (OUT_ROOT is that build's), which
- * canonical generation and the decode test decode them as. Writes only the
- * stems listed here and never removes a fixture; canonical files come from the
- * adapter's generate-canonical test afterwards.
+ * hint, and the build the captures came from (OUT_ROOT is that build's, unless
+ * a spec names its own `build`), which canonical generation and the decode
+ * test decode them as. Writes only the stems listed here and never removes a
+ * fixture; canonical files come from the adapter's generate-canonical test
+ * afterwards.
  */
 const PROMOTIONS = {
   "tool-before-apply-patch": { from: "tools/patch-multi", label: "camel-preToolUse", hint: "preToolUse" },
@@ -1027,6 +1031,16 @@ const PROMOTIONS = {
   "permission-request-create": { from: "tools/create-claude", label: "camel-permissionRequest", hint: "permissionRequest" },
   "tool-before-rg": { from: "tools/rg", label: "camel-preToolUse", hint: "preToolUse" },
   "tool-before-pascal-rg": { from: "tools/rg", label: "pascal-PreToolUse" },
+  "tool-after-rg": { from: "tools/rg", label: "camel-postToolUse", hint: "postToolUse" },
+  "tool-after-pascal-rg": { from: "tools/rg", label: "pascal-PostToolUse" },
+  // The first of two calls in one turn on 1.0.110, each with its own call id.
+  "tool-before-view": { build: "1.0.110", from: "tools/call-ids", label: "camel-preToolUse", hint: "preToolUse" },
+  "tool-after-view": { build: "1.0.110", from: "tools/call-ids", label: "camel-postToolUse", hint: "postToolUse" },
+  // The drift lane's own session on Linux (drift-session-probe.mjs), both spellings.
+  "tool-before-watch-linux": { build: "1.0.123", from: "drift-session", label: "preToolUse", hint: "preToolUse" },
+  "tool-after-watch-linux": { build: "1.0.123", from: "drift-session", label: "postToolUse", hint: "postToolUse" },
+  "tool-before-pascal-watch-linux": { build: "1.0.123", from: "drift-session", label: "pascal-PreToolUse" },
+  "tool-after-pascal-watch-linux": { build: "1.0.123", from: "drift-session", label: "pascal-PostToolUse" },
 };
 
 function promote(argv) {
@@ -1034,11 +1048,12 @@ function promote(argv) {
   const only = argv.filter((arg) => !arg.startsWith("--"));
   for (const [stem, spec] of Object.entries(PROMOTIONS)) {
     if (only.length > 0 && !only.includes(stem)) continue;
-    const captured = JSON.parse(readFileSync(join(OUT_ROOT, spec.from, "captured.json"), "utf8"));
+    const root = spec.build === undefined ? OUT_ROOT : join(HERE, "captured", "surface", spec.build);
+    const captured = JSON.parse(readFileSync(join(root, spec.from, "captured.json"), "utf8"));
     const record = captured[spec.label]?.[spec.index ?? 0];
     if (record === undefined) throw new Error(`${spec.from} has no ${spec.label}[${spec.index ?? 0}]`);
     writeFileSync(join(fixtures, `${stem}.input.json`), `${JSON.stringify(redact(record.input), null, 2)}\n`);
-    const enrichment = { ...(spec.hint === undefined ? {} : { nativeEvent: spec.hint }), harnessVersion: basename(OUT_ROOT) };
+    const enrichment = { ...(spec.hint === undefined ? {} : { nativeEvent: spec.hint }), harnessVersion: basename(root) };
     writeFileSync(join(fixtures, `${stem}.enrichment.json`), `${JSON.stringify(enrichment, null, 2)}\n`);
     console.log(`wrote ${stem} from ${spec.from}/${spec.label}`);
   }

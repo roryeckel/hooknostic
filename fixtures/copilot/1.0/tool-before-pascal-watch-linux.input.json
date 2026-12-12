@@ -1,0 +1,12 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "547cf2ae-1ebd-4584-a82f-3916d78fc155",
+  "timestamp": "2026-12-09T18:23:39.930Z",
+  "cwd": "/drift/drift-session",
+  "tool_use_id": "call_playback",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "node -e \"require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')\"",
+    "description": "Playback probe command"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.123",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "547cf2ae-1ebd-4584-a82f-3916d78fc155",
+    "cwd": "/drift/drift-session"
+  },
+  "correlation": {},
+  "event": "tool.before",
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')\"",
+      "description": "Playback probe command"
+    },
+    "shell": {
+      "command": "node -e \"require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')\"",
+      "commandKey": "command"
+    }
+  }
+}

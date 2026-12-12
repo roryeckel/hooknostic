@@ -19,13 +19,58 @@ import { copilotHarness } from "./harness.js";
 import {
   COPILOT_LEGACY_RANGE,
   COPILOT_PROMPT_CONTEXT_RANGE,
+  COPILOT_TOOL_CALL_ID_RANGE,
   copilotAdapter,
   copilotCapabilityProfiles,
 } from "./index.js";
+import { COPILOT_LEGACY_TOOL_CALL_ID_RANGE, COPILOT_NO_TOOL_CALL_ID_RANGE, COPILOT_RANGE } from "./profile.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
   version: copilotHarness.recommendedRange,
+});
+
+describe("Copilot tool call ids", () => {
+  const FIELDS = ["tool.before.correlation.toolCallId", "tool.after.correlation.toolCallId"] as const;
+  const fieldsAt = (version: string) =>
+    copilotAdapter().capabilities({ id: "copilot", version, delivery: "package", output: "dist" }).fields ?? {};
+
+  // Rated exact on every build that carries the id, and on no range that
+  // reaches a build without it: the recommended range resolves least capable.
+  it("rates the tool call id exact only where every build of the range carries it", () => {
+    const records = copilotCapabilityProfiles.flatMap((profile) =>
+      profile.source.validatedOn.map((record) => record.version),
+    );
+    const carrying = records.filter((version) => rangeCoversVersion(COPILOT_TOOL_CALL_ID_RANGE, version));
+    const without = records.filter((version) => !rangeCoversVersion(COPILOT_TOOL_CALL_ID_RANGE, version));
+    expect(carrying.length, "a recorded build that carries the id").toBeGreaterThan(0);
+    expect(without, "the reference build is one without it").toContain(copilotHarness.referenceVersion);
+    for (const version of [...carrying, COPILOT_TOOL_CALL_ID_RANGE]) {
+      for (const id of FIELDS) expect(fieldsAt(version)[id]?.level, `${id} at ${version}`).toBe("exact");
+    }
+    for (const version of [...without, copilotHarness.recommendedRange]) {
+      for (const id of FIELDS) expect(fieldsAt(version)[id], `${id} at ${version}`).toBeUndefined();
+    }
+    // No permissionRequest payload carried an id.
+    expect(fieldsAt(COPILOT_TOOL_CALL_ID_RANGE)["permission.request.correlation.toolCallId"]).toBeUndefined();
+    for (const id of FIELDS) {
+      expect(fieldsAt(COPILOT_TOOL_CALL_ID_RANGE)[id]?.rationale, id).toMatch(/model's[\s\S]*provider/);
+    }
+  });
+
+  it("builds a shim that reads the id only for a range every build of which carries it", () => {
+    const entry = (targetRange: string) =>
+      copilotAdapter().shimEntry!({
+        entryImportPath: "./hooks.ts",
+        capabilities: {},
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        targetRange,
+      });
+    expect(entry(COPILOT_TOOL_CALL_ID_RANGE)).toContain("toolCallIds: true");
+    expect(entry(copilotHarness.recommendedRange)).not.toContain("toolCallIds");
+    expect(entry(copilotHarness.referenceVersion)).not.toContain("toolCallIds");
+  });
 });
 
 describe("Copilot stop prevention", () => {
@@ -33,11 +78,28 @@ describe("Copilot stop prevention", () => {
   // there (the stop-prevent playback drive), so turn.stop.prevent cannot be
   // exact: a hook is told to check correlation.agentId, which the decoder sets
   // for exactly that case.
+  // Each profile's rating and the records it cites, stated directly. The
+  // 1.0.106 to 1.0.110 line has no stop observation, so it is unsupported
+  // there (ADR-0043), an interim rating until the stop probe runs on it
+  // (.capture/copilot/README.md, "Approval and stop on 1.0.106 and 1.0.110").
   it("rates turn.stop.prevent approximate, naming the subagent agentStop a block cannot hold", async () => {
+    const expected: Record<string, { level: string; records: string[] }> = {
+      [COPILOT_NO_TOOL_CALL_ID_RANGE]: { level: "approximate", records: ["copilot-effect-channels-1.0.101"] },
+      [COPILOT_LEGACY_TOOL_CALL_ID_RANGE]: { level: "unsupported", records: [] },
+      [COPILOT_RANGE]: { level: "approximate", records: [] },
+    };
+    expect(copilotCapabilityProfiles.map((profile) => profile.range).sort()).toEqual(Object.keys(expected).sort());
     for (const profile of copilotCapabilityProfiles) {
       const cell = profile.matrix["turn.stop.prevent"];
-      expect(cell?.level, profile.range).toBe("approximate");
-      expect(cell?.rationale, profile.range).toMatch(/subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/);
+      const want = expected[profile.range]!;
+      expect(cell?.level, profile.range).toBe(want.level);
+      expect(
+        (cell?.evidence ?? []).map((item) => ("record" in item ? item.record : `scenario:${item.scenario}`)),
+        profile.range,
+      ).toEqual(want.records);
+      expect(cell?.rationale, profile.range).toMatch(
+        want.level === "approximate" ? /subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/ : /^Not observed/,
+      );
     }
     const input = loadFixtureFrom(
       resolve(import.meta.dirname, "../../../fixtures/copilot/1.0/turn-stop-subagent.input.json"),

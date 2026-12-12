@@ -761,6 +761,28 @@ starts from, the launch's credential filter (`CREDENTIALS` in
 runs on it before any `--pass` name is set back, so a runner's own settings,
 such as a loopback provider key, go in as `extra`, after the filter.
 
+**Known limit: a stored GitHub login on Windows.** None of this keeps Copilot
+from a login stored outside its home folders. On Windows, loopback runs on
+2026-12-11 used the account's stored GitHub login, probably from Windows
+Credential Manager (not confirmed), with no token variable set. Copilot was
+signed in to the account through a stored login, and fetched its
+managed-settings policy (empty). Every model request went to the local
+playback model; no Copilot model credit was spent. Run Copilot locally, any
+runner or lane, only under a Windows user with no stored login, and check that
+its process log (`<COPILOT_HOME>/logs/process-*.log`) has no `Signed in to`
+line. CI runners hold no stored login (`.capture/copilot/README.md`, "Account
+isolation").
+
+The lane removes its scratch folders when it ends, Copilot's logs with them.
+`HOOKNOSTIC_PLAYBACK_KEEP_SCRATCH=<folder>` keeps them. Off when unset; on, it
+applies to the `copilot` lane only and refuses, before any drive, a folder that
+already exists. When the lane ends, it copies every scratch folder there
+(leaving out Copilot's unpacked runtime, `copilot/pkg`) with a `kept.json`. The
+run then fails if no Copilot process log was kept, if a Copilot home kept a
+session without one, or if a log shows `Signed in to` or an account or policy
+fetch (`scripts/copilot-account-check.mjs`). Name a new folder for each run,
+and do not start the next build's run until this one has passed.
+
 **The runner itself.** A process that starts a runner (the v2 lane starting
 `.capture/opencode-v2/drive.mjs`, the drift driver starting it, the hosted
 runners suite starting each `.capture/` runner) builds the runner's own

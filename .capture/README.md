@@ -40,6 +40,11 @@ A runner's `--scratch` option names the folder its harness process runs in.
 - `pi/probe-sessions.mjs` does the same, and its `stop-prevent-*` sessions
   require the option. Its version check, git check, and the generated
   extension's build also run in folders of their own under it.
+- `copilot/drift-session-probe.mjs --scratch <dir>` requires the option. As
+  the driver does, it works in a fresh `copilot-XXXXXX` folder under it and
+  prints it. It reads `--scratch` as the other Copilot runners do (`takeScratch`
+  in `copilot/scratch-option.mjs`), and a bare folder argument gets its usage
+  message.
 
 A runner resolves a relative `--scratch` and a relative record folder against
 its own working folder, then passes absolute paths to anything that runs

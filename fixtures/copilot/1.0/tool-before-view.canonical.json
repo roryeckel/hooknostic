@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.110",
+    "nativeEvent": "preToolUse"
+  },
+  "session": {
+    "id": "03935856-2f0c-4ce9-8cdd-4d817cdc592c",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-call-ids-f16ceE\\project"
+  },
+  "correlation": {},
+  "event": "tool.before",
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "view",
+    "input": {
+      "path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-call-ids-f16ceE\\project\\seed.txt"
+    },
+    "file": {
+      "paths": [
+        "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-call-ids-f16ceE\\project\\seed.txt"
+      ],
+      "pathKey": "path"
+    }
+  }
+}

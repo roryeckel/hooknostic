@@ -8414,6 +8414,10 @@ function inputAt(payload, canonical) {
   if (payload.tool_input !== void 0) return payload.tool_input;
   return void 0;
 }
+function withToolCallId(base, payload, options) {
+  const toolCallId = options.toolCallIds === true ? stringAt(payload, "toolCallId", "tool_use_id") : void 0;
+  return toolCallId === void 0 ? base : { ...base, correlation: { ...base.correlation, toolCallId } };
+}
 function toolAt(payload, canonical, nativeName) {
   const nativeTool = stringAt(payload, "toolName", "tool_name");
   if (nativeTool === void 0) {
@@ -8421,7 +8425,7 @@ function toolAt(payload, canonical, nativeName) {
   }
   return classifyCopilotTool(nativeTool, inputAt(payload, canonical));
 }
-function decodeCopilot(nativeEvent, invocation, nativeEventName) {
+function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CopilotDecodeError("native event is not an object");
   }
@@ -8470,10 +8474,19 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName) {
     case "prompt.before":
       return { ...base, event: "prompt.before", prompt: stringAt(payload, "prompt") ?? "" };
     case "tool.before":
-      return { ...base, event: "tool.before", tool: toolAt(payload, canonical, nativeName) };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.before",
+        tool: toolAt(payload, canonical, nativeName)
+      };
     case "tool.after": {
       const output = payload.toolResult ?? payload.tool_result;
-      return { ...base, event: "tool.after", tool: toolAt(payload, canonical, nativeName), output };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.after",
+        tool: toolAt(payload, canonical, nativeName),
+        output
+      };
     }
     case "tool.error": {
       const error2 = payload.error;
@@ -8548,7 +8561,9 @@ async function runCopilotCommandShim(source, options) {
       targetId: "copilot",
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
-    const event = decodeCopilot(nativeEvent, invocation, process.argv[2]);
+    const event = decodeCopilot(nativeEvent, invocation, process.argv[2], {
+      toolCallIds: options.toolCallIds === true
+    });
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "copilot",
@@ -8585,7 +8600,7 @@ async function runCopilotCommandShim(source, options) {
 // hooknostic-shim-entry.ts
 await runCopilotCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "copilot",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "unsupported", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "emulated", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "approximate", "agent.stop.notify": "unsupported", "turn.stop.observe": "exact", "turn.stop.prevent": "approximate", "turn.stop.notify": "unsupported" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "unsupported", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "emulated", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "approximate", "agent.stop.notify": "unsupported", "turn.stop.observe": "exact", "turn.stop.prevent": "unsupported", "turn.stop.notify": "unsupported" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   promptContext: "modifiedPrompt"
