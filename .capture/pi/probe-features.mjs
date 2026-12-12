@@ -10,6 +10,7 @@ register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
 const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
+const { SESSION_MARKERS, withoutNames } = await import("../../scripts/environment-names.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 // A scratch install only, every pi started without inherited PI_* variables
@@ -51,7 +52,8 @@ async function session(label, options = {}) {
     for (const path of [project, agent, capture, join(project, ".git"), join(project, ".pi")])
       mkdirSync(path, { recursive: true });
     const env = {
-      ...withoutPiVariables(withoutCredentials()),
+      // No enclosing agent session's AI_AGENT or TRACEPARENT either.
+      ...withoutPiVariables(withoutNames(withoutCredentials(), SESSION_MARKERS)),
       HOME: root,
       USERPROFILE: root,
       PI_CODING_AGENT_DIR: agent,

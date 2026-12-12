@@ -493,7 +493,21 @@ const INVENTORY = {
     [
       'const result = await runProcess(pi.command, [...pi.args, "--version"], {',
       1,
-      "checked: isolatedPiVersion's base comes from its caller; in this scope, a checked launch's (probe-abort-prevent)",
+      "checked: isolatedPiVersion's base comes from its caller; in this scope, a checked launch's (probe-abort-prevent) or withoutCredentials() (probe-features), each through isolatedPiEnvironment",
+    ],
+  ],
+  // scripts/session-markers.test.mjs requires the session environment to
+  // drop an enclosing session's AI_AGENT and TRACEPARENT.
+  ".capture/pi/probe-features.mjs": [
+    [
+      "result = await runProcess(",
+      1,
+      "excepted: a feature case's pi, with withoutPiVariables(withoutNames(withoutCredentials(), SESSION_MARKERS)) and its own home in a temporary root; not yet on isolated-launch.mjs",
+    ],
+    [
+      'const installed = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", pkg], { cwd: project, env });',
+      1,
+      "excepted: pi installs the case's package, with the same environment as the case; not yet on isolated-launch.mjs",
     ],
   ],
   ".capture/pi/probe-completion.mjs": [
@@ -673,6 +687,98 @@ const INVENTORY = {
       "excepted: the runner's own runProcess(label, args, cases), which starts each case's PTY in copilotCaptureEnv",
     ],
   ],
+  // scripts/session-markers.test.mjs requires these four runners' version and
+  // help reads to carry the runner's deleteClaudeNames environment.
+  ".capture/codex-session-start/drive.mjs": [
+    [
+      'const found = execSync(process.platform === "win32" ? "where codex" : "which codex", { encoding: "utf8" })',
+      1,
+      "excepted: a PATH lookup for codex, with this process's environment; it starts no harness",
+    ],
+    [
+      /^const (?:VERSION|HELP) = execFileSync\(BIN, \["--(?:version|help)"\], \{/,
+      2,
+      "excepted: Codex's --version and --help, with withoutSession(): deleteClaudeNames over withoutCredentials()",
+    ],
+    [
+      'execFileSync("git", ["init", "-q"], { cwd: project });',
+      1,
+      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+    ],
+    [
+      "const result = await runProcess(",
+      1,
+      "excepted: a codex exec case, with environment(): withoutSession() and the case's own CODEX_HOME; not yet on isolated-launch.mjs",
+    ],
+    [
+      /^(?:if \(\w+\) )?runs\.push\(await exec\(scratch, variant, playback, /,
+      4,
+      "runner: the runner's own exec(), whose one runProcess is listed above",
+    ],
+    [
+      /^[?:] pty\.spawn\(/,
+      2,
+      "excepted: a Codex TUI case, with environment() (withoutSession() and its own CODEX_HOME), directly or through cmd for a .cmd shim; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/interrupt/codex-pty.mjs": [
+    [
+      /^const (?:VERSION|HELP) = execFileSync\(BIN, \["--(?:version|help)"\], \{ encoding: "utf8", env: withoutSession\(\) \}\)/,
+      2,
+      "excepted: Codex's --version and --help, with withoutSession(): deleteClaudeNames over withoutCredentials()",
+    ],
+    [
+      'execFileSync("git", ["init", "-q"], { cwd: project });',
+      1,
+      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+    ],
+    [
+      'const term = pty.spawn(BIN, ["--dangerously-bypass-hook-trust", ...extra], {',
+      1,
+      "excepted: the Codex TUI, with environment(): withoutSession() and the case's own CODEX_HOME; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/interrupt/claude-pty.mjs": [
+    [
+      'const version = execFileSync(binary, ["--version"], {',
+      1,
+      "excepted: Claude Code's --version, with withoutClaudeSession(withoutCredentials())",
+    ],
+    [
+      "const term = pty.spawn(binary, argv, options);",
+      1,
+      "excepted: the Claude TUI, with environment(): withoutClaudeSession(withoutCredentials()) and its own CLAUDE_CONFIG_DIR; not yet on isolated-launch.mjs",
+    ],
+    [
+      /^const [ab] = await runProcess\(root, "[AB]", /,
+      2,
+      "runner: the runner's own runProcess(root, label, args, cases), whose one pty.spawn is listed above",
+    ],
+  ],
+  ".capture/copilot/claude-mcp-fence-probe.mjs": [
+    [
+      'spawnSync("git", ["init", "-q"], { cwd: PROJECT });',
+      1,
+      "excepted: git init in the probe's project, with this process's environment; it starts no harness",
+    ],
+    [
+      /^const (?:run|version) = spawnSync\(CLAUDE, /,
+      2,
+      "excepted: Claude Code's run and --version, with deleteClaudeNames over this process's environment; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/copilot/claude-tolerance-probe.mjs": [
+    [
+      'spawnSync("git", ["init", "-q"], { cwd: project });',
+      1,
+      "excepted: git init in a variant's project, with this process's environment; it starts no harness",
+    ],
+    [
+      /^const (?:run|version) = spawnSync\(CLAUDE, /,
+      2,
+      "excepted: Claude Code's runs and --version, with deleteClaudeNames over this process's environment; not yet on isolated-launch.mjs",
+    ],
+  ],
   // scripts/claude-session-environment.test.mjs also requires each start of a
   // harness in these three drivers to carry the driver's session filter
   // (environment.mjs).
@@ -758,6 +864,25 @@ const WHOLE_ENV_ALLOWED = {
   ],
   ".capture/mcp-child-path/probe.mjs": [
     ["...process.env,", 1, "the repository's own build of the probe's artifacts; it starts no harness"],
+  ],
+  ".capture/copilot/claude-mcp-fence-probe.mjs": [
+    [
+      "const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);",
+      1,
+      "a copy of this process's environment that deleteClaudeNames filters before Claude Code gets it",
+    ],
+  ],
+  ".capture/copilot/claude-tolerance-probe.mjs": [
+    [
+      "const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);",
+      1,
+      "a copy of this process's environment that deleteClaudeNames filters before Claude Code gets it",
+    ],
+    [
+      "appendFileSync(process.argv[2], JSON.stringify({ label: process.argv[3], env: process.env.HKN_PROBE_ENV ?? null })",
+      1,
+      "the probe hook's script records one variable, HKN_PROBE_ENV; it hands no environment on",
+    ],
   ],
   ".capture/pi/probe-sessions-runner.mjs": [
     ["const saved = { ...process.env };", 1, "withProcessEnvironment saves this process's environment to restore it"],

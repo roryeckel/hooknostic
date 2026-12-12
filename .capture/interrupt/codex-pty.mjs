@@ -48,8 +48,10 @@ if (BIN === undefined) {
   console.error("usage: codex-pty.mjs --bin <codex.exe>");
   process.exit(2);
 }
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8" }).trim().replace(/^codex-cli\s+/, "");
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8" });
+const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: withoutSession() })
+  .trim()
+  .replace(/^codex-cli\s+/, "");
+const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", env: withoutSession() });
 const OUT = join(REPO, ".capture/interrupt/captured/codex", VERSION);
 const NOTICE = `HKN-INTERRUPT-NOTICE-${NONCE}`;
 const COLS = 160;
@@ -107,11 +109,18 @@ function writeConfig(scratch, baseUrl) {
   );
 }
 
+/**
+ * This process's environment without credentials or an enclosing agent
+ * session's variables: a drive started from inside one must not look like a
+ * child of it. Those go in every spelling a Windows child reads;
+ * deleteClaudeNames also removes AI_AGENT and TRACEPARENT.
+ */
+function withoutSession() {
+  return deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
+}
+
 function environment(scratch) {
-  // A drive started from inside an agent session must not look like a child of
-  // it: those variables go in every spelling a Windows child reads.
-  const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
-  return withOverrides(env, { CODEX_HOME: scratch.home, HKN_CAPTURE_DIR: scratch.captureDir });
+  return withOverrides(withoutSession(), { CODEX_HOME: scratch.home, HKN_CAPTURE_DIR: scratch.captureDir });
 }
 
 function screenReader() {

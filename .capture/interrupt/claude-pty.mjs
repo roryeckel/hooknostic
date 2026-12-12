@@ -64,7 +64,13 @@ const SETTLE_MS = 600;
 const SCRATCH = scratchOption(process.argv.slice(2));
 const binary = process.env["HOOKNOSTIC_CLAUDE_BIN"];
 if (!binary) throw new Error("set HOOKNOSTIC_CLAUDE_BIN to the claude executable");
-const version = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim().split(" ")[0];
+// Without credentials or an enclosing session's variables, as the session.
+const version = execFileSync(binary, ["--version"], {
+  encoding: "utf8",
+  env: withoutClaudeSession(withoutCredentials()),
+})
+  .trim()
+  .split(" ")[0];
 const OUT = join(REPO, ".capture/interrupt/captured/claude", version);
 
 function environment(baseUrl, configDir, captureDir) {

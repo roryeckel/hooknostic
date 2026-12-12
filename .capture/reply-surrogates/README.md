@@ -29,9 +29,10 @@ environment.
 
 An enclosing Claude Code session's variables now go through the shared filter
 (`withoutClaudeSession`: `CLAUDECODE`, `AI_AGENT`, `TRACEPARENT` and every
-`CLAUDE_*` name bar the locator). Both `--version` reads unset `TRACEPARENT`
-and `AI_AGENT` (`VERSION_UNSET` in `environment.mjs`), which the shared helper
-builders keep. The recorded runs' filter did not remove `TRACEPARENT`, so it
+`CLAUDE_*` name bar the locator). Both `--version` reads run under the shared
+helper builders (`harnessProbeEnv` and `copilotCaptureEnv`, `isolation.mjs`),
+which remove `TRACEPARENT` and `AI_AGENT` themselves since 2026-12-11. The
+recorded runs' filter did not remove `TRACEPARENT`, so it
 would have reached each harness had the shell set it; the records do not say
 whether it was set. The results below come from those runs, unchanged;
 nothing was recaptured.

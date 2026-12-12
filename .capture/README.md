@@ -119,13 +119,23 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   remove every spelling, and a pattern ignores case. Elsewhere, names are exact
   unless the caller passes `caseInsensitive: true`, which removes every
   spelling on every platform.
+- An enclosing agent session marks the processes it starts with AI_AGENT and
+  TRACEPARENT (`SESSION_MARKERS`). The shared builders of a harness's
+  environment remove both, so the harness does not run as that session's
+  child: the two shared filters below, the launches
+  (`scripts/isolated-launch.mjs`), the Copilot and helper builders
+  (`copilot/isolation.mjs`, over `packages/cli/test/harness-playback.ts`), and
+  pi's `isolatedPiEnvironment`. Build a new runner's environment with one of
+  them. Some runners still build theirs inline, from this process's
+  environment or a list of their own, and do not yet remove the markers (a
+  follow-up changes them).
 - For an enclosing Claude Code session's variables, use one of the two shared
   filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
   TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`
-  removes every name that starts CLAUDE, plus `others`. Both keep Claude Code's
-  Git Bash locator, `CLAUDE_CODE_GIT_BASH_PATH`, on Windows in any spelling,
-  because it is the host's shell configuration, not session state. Elsewhere,
-  `deleteClaudeNames` removes the locator as `/^CLAUDE/` always has. With
+  removes every name that starts CLAUDE, AI_AGENT and TRACEPARENT, plus
+  `others`. Both keep Claude Code's Git Bash locator,
+  `CLAUDE_CODE_GIT_BASH_PATH`, on every platform (on Windows in any spelling),
+  because it is the host's shell configuration, not session state. With
   `caseInsensitive: true` both remove every spelling on POSIX as well, as the
   playback lane's Claude PTY drives and the Copilot surface probe ask.
 - The drift driver's `withoutCredentials()` and `driveEnvironment()` use them,

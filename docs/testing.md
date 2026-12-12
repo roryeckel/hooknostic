@@ -724,7 +724,8 @@ mode is one. A launch gives its child:
   selector (`scripts/environment-names.mjs`); every harness's and host's
   settings (`CLAUDE*`, `CODEX_*`, `OPENCODE*`, `OPENCHAMBER*`, `PI_*`,
   `COPILOT_*` and the rest), apart from names a launch keeps on purpose such
-  as `CLAUDE_CODE_GIT_BASH_PATH`; `GIT_*`, `NODE_*`, `XDG_*` and proxies; and
+  as `CLAUDE_CODE_GIT_BASH_PATH`; an enclosing agent session's markers,
+  `AI_AGENT` and `TRACEPARENT`; `GIT_*`, `NODE_*`, `XDG_*` and proxies; and
   the record locations `HKN_CAPTURE_DIR`, `HKN_CAPTURE_ROOT` and
   `HKN_PLAYBACK_ARTIFACT_DIR`, so a run started inside another records in its
   own folder. All of these go in every spelling a Windows child reads.
@@ -755,7 +756,8 @@ Copilot's Windows caches in it, and every home and state location checked to
 be a scratch one where it is on disk before Copilot starts (`assertScratchEnv`).
 A Copilot child and every helper it starts also inherit none of the `GIT_*`
 and `NODE_*` families, proxy variables, cloud-credential selectors and
-locators, or `GH_*`, in any spelling on any platform. Whatever base a runner
+locators, `GH_*`, or an enclosing agent session's `AI_AGENT` and
+`TRACEPARENT`, in any spelling on any platform. Whatever base a runner
 starts from, the launch's credential filter (`CREDENTIALS` in
 `scripts/isolated-launch.mjs`, which removes `npm_config__auth` among others)
 runs on it before any `--pass` name is set back, so a runner's own settings,
