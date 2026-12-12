@@ -45,6 +45,7 @@ import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
 import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
+import { takeScratch } from "./scratch-option.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -57,16 +58,8 @@ const { describeTools, runProcess, startModelPlayback } = await import(
 // platform (.capture/README.md); the Git Bash locator stays on Windows.
 deleteClaudeNames(process.env, ["AI_AGENT"], { caseInsensitive: true });
 
-/**
- * `--scratch <dir>` taken out of `argv`, resolved against this process's
- * working folder; the other arguments in order.
- */
-export function takeScratch(argv) {
-  const at = argv.indexOf("--scratch");
-  if (at === -1) return { scratch: undefined, rest: argv };
-  if (argv[at + 1] === undefined || argv[at + 1].startsWith("--")) throw new Error("--scratch needs a folder");
-  return { scratch: resolve(argv[at + 1]), rest: [...argv.slice(0, at), ...argv.slice(at + 2)] };
-}
+// `--scratch <dir>`, read as every Copilot capture runner reads it.
+export { takeScratch };
 
 const { scratch: SCRATCH, rest } = takeScratch(process.argv.slice(2));
 /** This process's arguments without `--scratch <dir>`, for every runner that imports this module. */

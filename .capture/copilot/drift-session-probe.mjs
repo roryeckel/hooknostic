@@ -2,14 +2,18 @@
 //
 // usage, inside the drift job's phase-2 container (README, "The drift session
 // in both spellings"):
-//   node --experimental-strip-types .capture/copilot/drift-session-probe.mjs <scratch>
+//   node --experimental-strip-types .capture/copilot/drift-session-probe.mjs --scratch <dir>
+//
+// --scratch is required and read as the other Copilot capture runners read it
+// (scratch-option.mjs, .capture/README.md); any other argument gets the usage
+// message, before anything loads or starts.
 //
 // Drives the session scripts/drive-capture-session.mjs drives for copilot (its
 // prepareScratch, the "rewrite" playback on openai-chat, and driveCopilot) and
 // adds a PascalCase tee entry beside its camelCase ones, so one session yields
 // both spellings of the payloads the lane compares. As the driver does with a
-// given --scratch, it works in a fresh <scratch>/copilot-XXXXXX folder
-// (freshRunFolder), printed first, so nothing already in <scratch> is emptied.
+// given --scratch, it works in a fresh <dir>/copilot-XXXXXX folder
+// (freshRunFolder), printed first, so nothing already in <dir> is emptied.
 // driveCopilot starts the harness through the driver's checked launch
 // (driveLaunch), with its own COPILOT_HOME. Writes the tees to
 // <run>/captured/ and, in surface-probe.mjs's readCaptured shape,
@@ -20,12 +24,21 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { freshRunFolder } from "../../scripts/drive-capture-session-utils.mjs";
+import { takeScratch } from "./scratch-option.mjs";
 
-const scratchArg = process.argv[2];
-if (scratchArg === undefined) {
-  console.error("usage: drift-session-probe.mjs <scratch>");
+const USAGE = "usage: drift-session-probe.mjs --scratch <dir>";
+let parsed;
+try {
+  parsed = takeScratch(process.argv.slice(2));
+} catch (error) {
+  console.error(`${error.message}\n${USAGE}`);
   process.exit(2);
 }
+if (parsed.scratch === undefined || parsed.rest.length > 0) {
+  console.error(USAGE);
+  process.exit(2);
+}
+const scratchArg = parsed.scratch;
 const drive = await import(new URL("../../scripts/drive-capture-session.mjs", import.meta.url).href);
 const { startModelPlayback } = await import(
   new URL("../../packages/cli/test/harness-playback.ts", import.meta.url).href

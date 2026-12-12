@@ -193,8 +193,11 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
 - `drift-session-probe.mjs` — the harness-watch drift lane's own Copilot
   session (the driver's `prepareScratch`, `rewrite` playback and
   `driveCopilot`) with a PascalCase entry beside each camelCase one, run inside
-  the drift job's phase-2 container; it writes `captured.json` for `promote`
+  the drift job's phase-2 container (`--scratch <dir>`, required); it writes
+  `captured.json` for `promote`
   ([The drift session in both spellings](#the-drift-session-in-both-spellings-drift-session-probemjs)).
+- `scratch-option.mjs` — `takeScratch`, the Copilot runners' `--scratch <dir>`
+  parser, which loads and starts nothing.
 - `stop-prevent-probe.mjs` — stop prevention by effect over the loopback model,
   with its logic in `stop-prevent.mjs`
   ([Stop prevention](#stop-prevention-stop-prevent-probemjs)).
@@ -650,9 +653,15 @@ image, as the job's user, capabilities and mounts:
   instead, which drives the same session with PascalCase entries added and
   writes `captured.json`. That file was copied to
   `captured/surface/1.0.123/drift-session/` for `surface-probe.mjs promote`.
-  That run worked in the folder it was given. The probe now works in a fresh
-  `copilot-XXXXXX` folder under it, which it prints, as the driver does with a
-  given `--scratch`; the payloads' `cwd` gains that segment.
+  That run worked in the folder it was given. The probe has changed since, and
+  the recorded run was not repeated:
+  - it works in a fresh `copilot-XXXXXX` folder under the folder it is given,
+    which it prints, as the driver does with a given `--scratch`, so the
+    payloads' `cwd` gains that segment;
+  - it takes that folder as `--scratch <dir>`, as the other Copilot runners
+    do. The same run today is
+    `drift-session-probe.mjs --scratch /drift/drift-session`, and a bare
+    folder gets the usage message.
 
 Results:
 - **Before**, against the fixtures then committed: drift (exit 4).
