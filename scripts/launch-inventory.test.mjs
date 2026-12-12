@@ -253,6 +253,25 @@ const INVENTORY = {
     ],
     ['spawnSync("taskkill"', 1, KILL_TREE],
   ],
+  // scripts/claude-session-environment.test.mjs also requires each start of
+  // Claude here to carry an environment from environment.mjs.
+  ".capture/claude-exec-form/drive.mjs": [
+    [
+      'execFileSync(...invoke(args), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) });',
+      1,
+      "excepted: Claude's --version and --help, with queryEnvironment (environment.mjs): no credentials or session variables",
+    ],
+    [
+      'execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), "build", "--config", config], {',
+      1,
+      "excepted: the CLI build of examples/context-injection for --generated; it starts no harness",
+    ],
+    [
+      "result = await runProcess(",
+      1,
+      "excepted: the session, with execFormEnvironment (environment.mjs) in its own CLAUDE_CONFIG_DIR, over the loopback model",
+    ],
+  ],
   ".capture/claude-hook-surface/common.mjs": [
     ['const found = execSync(process.platform === "win32" ? "where claude"', 1, LOOKUP],
     ['? execFileSync(process.env["ComSpec"]', 1, "checked: claudeVersion's launch (checkedEnv) and working folder"],
