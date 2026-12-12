@@ -5,17 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { claudeProbeEnvironment } from "../../scripts/probe-environments.mjs";
 import { answer } from "./mcp-answer.mjs";
 
-/** Without model credentials, in every spelling a Windows child reads. */
+/** Without model credentials or an enclosing agent session's markers, in every spelling a Windows child reads. */
 function withoutCredentials(): NodeJS.ProcessEnv {
-  return withoutNames(process.env, [
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AZURE_OPENAI_API_KEY",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_VERTEX",
-    "GOOGLE_APPLICATION_CREDENTIALS", "OPENAI_API_KEY", "OPENROUTER_API_KEY",
-  ]);
+  return claudeProbeEnvironment(process.env) as NodeJS.ProcessEnv;
 }
 
 test("captures Claude project MCP environment-reference behavior", async () => {

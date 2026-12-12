@@ -63,6 +63,8 @@ returned an empty success, and the HTTP server answers an unsupported
 change and were not re-run
 ([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
 
+**Session markers (2026-12-11).** `package-remote.test.ts` now also removes an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from Claude Code's environment, `--version` included. No version of that probe removed either, so in the runs recorded here an inherited marker would have reached Claude Code had the shell set it; the records do not say whether one was set. The observations are unchanged; nothing was recaptured.
+
 ## Observations
 
 - **Set references expand.** Claude expanded every set `${NAME}` it was given

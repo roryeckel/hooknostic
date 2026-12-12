@@ -161,6 +161,8 @@ reporting `Failed` under either policy. The header assertion is gated on the
 profile's 0.174.0 record: from that build it must read `on-request`, and below
 it `never`, which holds the recorded reason.
 
+**Session markers (2026-12-11).** `exec-approval.mjs` now removes an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from each case's Codex and from its `--version` read, which had the shell's whole environment and now has it less those two. No version of the runner removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The observations are unchanged; nothing was recaptured.
+
 ## Not established
 
 - macOS and Linux; the app-server and desktop surfaces.

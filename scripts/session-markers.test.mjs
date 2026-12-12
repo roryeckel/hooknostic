@@ -10,9 +10,22 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { clientProbeEnvironment } from "../.capture/codex-client-extension/probe/environment.mjs";
+import {
+  approvalCaseEnvironment,
+  approvalVersionEnvironment,
+} from "../.capture/codex-hook-ask/approval-environment.mjs";
+import { pluginProbeEnvironment } from "../.capture/codex-plugin-mcp-environment/environment.mjs";
+import { projectProbeEnvironment } from "../.capture/codex-project-mcp/environment.mjs";
 import { isolatedPiEnvironment, teeEnvironment } from "../.capture/pi/isolated-pi.mjs";
+import {
+  accountEnvironment,
+  compareBaseEnvironment,
+  controlBaseEnvironment,
+} from "../.capture/skill-directory/environment.mjs";
 import { copilotAccountEnv, helperProcessEnv, withoutCredentials } from "../packages/cli/test/harness-playback.ts";
-import { deleteClaudeNames, withoutClaudeSession } from "./environment-names.mjs";
+import { deleteClaudeNames, withoutClaudeSession, withoutSessionMarkers } from "./environment-names.mjs";
+import { claudeProbeEnvironment, claudeStdioEnvironment, codexProbeEnvironment } from "./probe-environments.mjs";
 
 const LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
 /** Every spelling a test plants of each marker. */
@@ -186,5 +199,289 @@ describe("pi's probe-features session", () => {
   it("removes both markers before withoutPiVariables", () => {
     const source = readFileSync(fileURLToPath(new URL("../.capture/pi/probe-features.mjs", import.meta.url)), "utf8");
     expect(source).toContain("...withoutPiVariables(withoutNames(withoutCredentials(), SESSION_MARKERS)),");
+  });
+});
+
+// The runners that build a harness's environment inline. Their builders live
+// in side-effect-free modules (each runner starts a harness as soon as it is
+// imported), so each is called here on a planted environment: both markers,
+// every spelling on Windows, removed; the locator kept; nothing else changed.
+const BUILDERS = [
+  ["withoutSessionMarkers", (base, platform) => withoutSessionMarkers(base, { platform })],
+  ["exec-approval's version read", (base, platform) => approvalVersionEnvironment(base, { platform })],
+  ["exec-approval's case", (base, platform) => approvalCaseEnvironment(base, "/scratch/home", { platform })],
+  ["codex-plugin-mcp-environment", (base, platform) => pluginProbeEnvironment(base, "/scratch/home", { platform })],
+  ["codex-project-mcp", (base, platform) => projectProbeEnvironment(base, { platform })],
+  ["skill-directory compare", (base, platform) => compareBaseEnvironment(base, { platform })],
+  ["skill-directory control", (base, platform) => controlBaseEnvironment(base, { platform })],
+  ["skill-directory claude mode", (base, platform) => accountEnvironment(base, { platform })],
+  ["codex-client-extension", (base, platform) => clientProbeEnvironment(base, { platform })],
+  ["the Codex Vitest probes", (base, platform) => codexProbeEnvironment(base, { platform })],
+  ["the remote Claude Vitest probes", (base, platform) => claudeProbeEnvironment(base, { platform })],
+  [
+    "the Claude stdio Vitest probe",
+    (base, platform) => claudeStdioEnvironment(base, { CLAUDE_CONFIG_DIR: "/scratch/config" }, { platform }),
+  ],
+];
+
+describe.each(["win32", "linux"])("on %s", (platform) => {
+  it.each(BUILDERS)("%s removes both markers, keeps the locator, and changes nothing else", (_, build) => {
+    const base = planted(platform);
+    const env = build(base, platform);
+    expect(Object.keys(env).filter((name) => isMarker(name, platform))).toEqual([]);
+    expect(env).toEqual(build(withoutMarkers(base, platform), platform));
+    expect(env[platform === "win32" ? "Claude_Code_Git_Bash_Path" : LOCATOR]).toBeDefined();
+  });
+});
+
+/** The text from `open` (an opening bracket's index in `code`) to its matching close. */
+function balanced(code, open) {
+  const [opener, closer] = code[open] === "{" ? ["{", "}"] : ["(", ")"];
+  let depth = 0;
+  let end = open;
+  for (; end < code.length; end += 1) {
+    if (code[end] === opener) depth += 1;
+    else if (code[end] === closer && --depth === 0) break;
+  }
+  return code.slice(open, end + 1);
+}
+
+/**
+ * Every raw process start in `source`, comment lines aside, with its whole
+ * argument list on one line. `helpers` names the runner's own start helpers.
+ * A start whose options are a name, such as `pty.spawn(binary, args,
+ * options)`, carries that name's nearest earlier `const` definition too, so
+ * the options it actually passes are what is checked.
+ */
+function rawStarts(source, helpers = []) {
+  const code = source
+    .split("\n")
+    .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line))
+    .join("\n");
+  const names = ["spawn", "spawnIntact", "spawnSync", "execFileSync", "execFile", "execSync", "runProcess", ...helpers];
+  const RAW = new RegExp(`(?:(?<![\\w.$])(?:${names.join("|")})|\\bpty\\.spawn)\\s*\\(`, "g");
+  return [...code.matchAll(RAW)].map((match) => {
+    const call = balanced(code, match.index + match[0].length - 1);
+    const text = code.slice(match.index, match.index + match[0].length - 1) + call;
+    const named = /,\s*(\w+)\s*\)$/.exec(call)?.[1];
+    const definedAt = named === undefined ? -1 : code.lastIndexOf(`const ${named} = {`, match.index);
+    const definition = definedAt === -1 ? "" : ` [${named}: ${balanced(code, code.indexOf("{", definedAt))}]`;
+    return (text + definition).replace(/\s+/g, " ");
+  });
+}
+
+/** The builders a runner may hand this process's environment to. */
+const BUILDER_CALL =
+  /\b(?:approvalVersionEnvironment|pluginProbeEnvironment|projectProbeEnvironment|compareBaseEnvironment|controlBaseEnvironment|withoutSession|clientProbeEnvironment|claudeProbeEnvironment|claudeStdioEnvironment|codexProbeEnvironment|withoutSessionMarkers|withoutClaudeSession)\(process\.env\b/;
+/** `process.env` itself, not one of its variables. */
+const BARE = /process\.env(?![\w$.[])/;
+
+/**
+ * Each inline runner's harness starts, in source. `harness` picks them out
+ * from the rest; each must match `env` and none may hand on `process.env`
+ * itself. `builds` are the lines that build what they get, from the builders
+ * above. Every other line that hands on `process.env` itself must be in
+ * `exempt`: a start of git, the repository's own CLI, or a server script's
+ * own text, none a harness. A start switched to `process.env`, or to an
+ * environment not built from a builder, fails here.
+ */
+const INLINE = [
+  {
+    file: ".capture/codex-hook-ask/exec-approval.mjs",
+    harness: /^\w+\( ?bin\b/,
+    count: 2,
+    env: /env: approval(?:Version|Case)Environment\((?:process\.env|withoutCredentials\(\), home)\)/,
+    builds: [],
+    exempt: [],
+  },
+  {
+    file: ".capture/codex-plugin-mcp-environment/probe.mjs",
+    harness: /^\w+\("codex"/,
+    count: 5,
+    env: /[{,] env ?[,}]/,
+    builds: ["const env = pluginProbeEnvironment(process.env, home);"],
+    // The MCP server's own script, which records the names it was given.
+    exempt: ["names: Object.keys(process.env).sort(),"],
+  },
+  {
+    // run(command, ...) starts codex and git alike, always with env.
+    file: ".capture/codex-project-mcp/probe.mjs",
+    harness: /^spawnSync\(command\b/,
+    count: 1,
+    env: /[{,] env ?[,}]/,
+    builds: ["const env = projectProbeEnvironment(process.env);"],
+    exempt: [],
+    helpers: ["run"],
+    helper: /^run\(/,
+  },
+  {
+    file: ".capture/codex-project-mcp/startup.mjs",
+    harness: /^spawn\("codex"/,
+    count: 1,
+    env: /[{,] env ?[,}]/,
+    builds: ["const env = projectProbeEnvironment(process.env);"],
+    exempt: [],
+  },
+  {
+    // run(command, args, cwd, env) starts codex, git and bash alike; each call
+    // must pass baseEnv or a case's env built from it.
+    file: ".capture/skill-directory/compare-codex-paths.mjs",
+    harness: /^spawn\(command\b/,
+    count: 1,
+    env: /[{,] env ?[,}]/,
+    builds: ["const baseEnv = compareBaseEnvironment(process.env);", "const env = { ...baseEnv, CODEX_HOME: home,"],
+    exempt: [],
+    helpers: ["run"],
+    helper: /^run\([^,]+, [^)]*, (?:baseEnv|env)(?:, |\))/,
+  },
+  {
+    file: ".capture/skill-directory/control-codex-execution.mjs",
+    harness: /^spawn\(binary\b/,
+    count: 1,
+    env: /[{,] env ?[,}]/,
+    builds: ["const env = controlBaseEnvironment(process.env);"],
+    exempt: [],
+  },
+  {
+    file: ".capture/codex-client-extension/probe/run.mts",
+    harness: /^runProcess\(command\b/,
+    count: 1,
+    env: /env: environment\b/,
+    builds: ["const withoutCredentials = clientProbeEnvironment(process.env);", "  ...withoutCredentials,"],
+    exempt: [],
+  },
+  {
+    // The claude mode runs as the account on purpose, without the markers.
+    file: ".capture/skill-directory/drive.mjs",
+    harness: /^runProcess\( ?"claude"/,
+    count: 3,
+    env: /env: accountEnvironment\(\)/,
+    builds: ["const accountEnvironment = () => withoutSession(process.env);"],
+    exempt: [],
+  },
+  {
+    file: ".capture/agent-plugin-mcp-placeholders/package-remote.test.ts",
+    harness: /^runProcess\( ?"claude"/,
+    count: 3,
+    env: /env: (?:\{ \.\.\.)?withoutCredentials\(\)/,
+    builds: ["return claudeProbeEnvironment(process.env) as NodeJS.ProcessEnv;"],
+    exempt: [],
+  },
+  {
+    file: ".capture/claude-project-mcp-environment/probe.test.ts",
+    harness: /^runProcess\( ?"claude"/,
+    count: 2,
+    env: /env: (?:\{ \.\.\.)?withoutCredentials\(\)/,
+    builds: ["return claudeProbeEnvironment(process.env) as NodeJS.ProcessEnv;"],
+    exempt: [],
+  },
+  {
+    file: ".capture/claude-project-mcp-environment/stdio.test.ts",
+    harness: /^runProcess\( ?"claude"/,
+    count: 2,
+    env: /[{,] env ?[,}]/,
+    builds: ["const env = claudeStdioEnvironment(process.env, {"],
+    // `hooknostic sync`, the repository's own CLI.
+    exempt: ["env: process.env,"],
+  },
+  ...[
+    [".capture/codex-code-mode/probe.test.ts", 2, /[{,] env ?[,}]/, ['await runProcess("git", ["init"]']],
+    [
+      ".capture/codex-hook-failure/probe.test.ts",
+      2,
+      /env: \{ \.\.\.withoutCredentials\(\)/,
+      ['await runProcess("git", ["init"]'],
+    ],
+    [
+      ".capture/codex-hook-matcher/probe.test.ts",
+      2,
+      /env: \{ \.\.\.withoutCredentials\(\)/,
+      ['await runProcess("git", ["init"]'],
+    ],
+    // Its git() helper.
+    [".capture/codex-worktree-hooks/probe.test.ts", 2, /env: \{ \.\.\.withoutCredentials\(\)/, ["env: process.env,"]],
+  ].map(([file, count, session, exempt]) => ({
+    file,
+    harness: /^(?:runProcess|spawn|spawnIntact)\( ?"codex"/,
+    count,
+    env: new RegExp(`env: withoutSessionMarkers\\(process\\.env\\)|${session.source}`),
+    builds: ["return codexProbeEnvironment(process.env) as NodeJS.ProcessEnv;"],
+    exempt,
+  })),
+  {
+    // The --version read, and each TUI session's pty.spawn (direct, or through
+    // cmd for a .cmd shim) with its options.
+    file: ".capture/claude-output/session-start-pty.mjs",
+    harness: /^(?:execSync\(`"\$\{binary\}" --version`|pty\.spawn\()/,
+    count: 3,
+    env: /env: (?:withoutSessionMarkers\(process\.env\)|environment\(playback\.baseUrl, configDir, variant\))/,
+    builds: ["...withoutClaudeSession(driveEnvironment()),"],
+    exempt: [],
+  },
+  {
+    file: ".capture/claude-permission-mode/probe.test.ts",
+    // Both --version branches, and each variant's pty.spawn with its options.
+    harness: /^(?:execFileSync\((?:binary|process\.env\["ComSpec"\])|pty\.spawn\()/,
+    count: 4,
+    env: /env: (?:versionEnv\b|\{ \.\.\.cleanEnv\(\),)/,
+    builds: [
+      "const versionEnv = withoutSessionMarkers(process.env);",
+      "return withoutNames(withoutClaudeSession(process.env), [",
+    ],
+    // git init, and cleanEnv's withoutClaudeSession(process.env) below.
+    exempt: ['await runProcess("git", ["init"]'],
+  },
+];
+
+describe.each(INLINE)(
+  "$file's harness starts",
+  ({ file, harness, count, env, builds, exempt, helpers = [], helper }) => {
+    const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
+
+    it("each carry an environment built without AI_AGENT or TRACEPARENT", () => {
+      const starts = rawStarts(source).filter((call) => harness.test(call));
+      expect(starts).toHaveLength(count);
+      for (const call of starts) {
+        expect(call).toMatch(env);
+        // process.env itself, other than as a builder's argument.
+        expect(call.replaceAll(new RegExp(BUILDER_CALL.source, "g"), "")).not.toMatch(BARE);
+      }
+      for (const line of builds) expect(source).toContain(line);
+    });
+
+    it("hand this process's environment itself only to a builder, or to no harness", () => {
+      const loose = source
+        .split("\n")
+        .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line) && BARE.test(line) && !BUILDER_CALL.test(line))
+        .filter((line) => !exempt.some((allowed) => line.includes(allowed)));
+      expect(loose).toEqual([]);
+    });
+
+    if (helper !== undefined)
+      it("pass a builder's environment to every call of the runner's own start helper", () => {
+        const calls = rawStarts(source, helpers).filter((call) => /^run\(/.test(call) && !/^run\(command\b/.test(call));
+        expect(calls.length).toBeGreaterThan(0);
+        for (const call of calls) expect(call).toMatch(helper);
+      });
+  },
+);
+
+describe.each([
+  ".capture/copilot/workspace-probe.sh",
+  ".capture/copilot/claude-settings-probe.sh",
+  ".capture/copilot/foreign-components-probe.sh",
+  ".capture/copilot/linux-capture.sh",
+])("%s", (file) => {
+  // A shell script exports no builder to call; it starts its harness in a
+  // Linux container, so the check stays on its source: the markers are gone
+  // from the script's own environment before its first command.
+  it("unsets AI_AGENT and TRACEPARENT before it starts anything", () => {
+    const lines = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8").split("\n");
+    const unset = lines.findIndex((line) => line === "unset AI_AGENT TRACEPARENT");
+    const first = lines.findIndex((line, index) => index > 0 && !/^\s*(?:#.*|set -.*|)$/.test(line) && index !== unset);
+    expect(unset).toBeGreaterThan(-1);
+    expect(unset).toBeLessThan(first);
+    // Nothing sets either marker again.
+    expect(lines.filter((line) => /\b(?:AI_AGENT|TRACEPARENT)=/.test(line))).toEqual([]);
   });
 });

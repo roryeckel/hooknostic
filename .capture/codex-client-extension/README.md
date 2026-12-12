@@ -114,6 +114,8 @@ the capturing account's home. The `undeclaredFile` and `inlineBesideFile`
 fields come from a second run of the same script on 2026-09-17, after the two
 plugins were added; every earlier field reproduced.
 
+**Session markers (2026-12-11).** `probe/run.mts` now also removes an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from the environment it hands Codex. No version of the probe removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The observations are unchanged; nothing was recaptured.
+
 ## Observation
 
 **Codex 0.154.0 does not honour the documented inline `hooks` field.** The

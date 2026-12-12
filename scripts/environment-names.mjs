@@ -203,6 +203,19 @@ const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
 export const SESSION_MARKERS = Object.freeze(["AI_AGENT", "TRACEPARENT"]);
 
 /**
+ * A copy of `env` without {@link SESSION_MARKERS}, every spelling on Windows,
+ * and otherwise unchanged: what a runner hands a harness when it otherwise
+ * passes this process's environment on, such as a `--version` read.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {{ platform?: string }} [options]
+ * @returns {Record<string, string | undefined>}
+ */
+export function withoutSessionMarkers(env, { platform = process.platform } = {}) {
+  return withoutNames(env, SESSION_MARKERS, { platform });
+}
+
+/**
  * A copy of `env` without the variables a Claude Code session hands the
  * processes it starts, so a harness started from inside one does not run as
  * its child: CLAUDECODE, AI_AGENT, TRACEPARENT, and every CLAUDE_* name but

@@ -77,7 +77,10 @@ environment as the module loads, by `session-start-notify.mjs` and
 `--loopback`. The other runners did not remove it.
 `claude-mcp-fence-probe.mjs` and `claude-tolerance-probe.mjs` removed
 `CLAUDE*` and `ANTHROPIC*` names only, and their `--version` reads, which had
-the shell's whole environment, now get the run's filtered one. So in every run
+the shell's whole environment, now get the run's filtered one. The shell
+probes (`workspace-probe.sh`, `claude-settings-probe.sh`,
+`foreign-components-probe.sh` and `linux-capture.sh`) removed neither marker;
+since 2026-12-11 each unsets both before it starts anything. So in every run
 recorded here an inherited `TRACEPARENT`, and outside the runners listed above
 an inherited `AI_AGENT`, would have reached the harness had the shell set it;
 the records do not say whether either was set. The observations are
