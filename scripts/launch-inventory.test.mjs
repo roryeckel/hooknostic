@@ -673,6 +673,43 @@ const INVENTORY = {
       "excepted: the runner's own runProcess(label, args, cases), which starts each case's PTY in copilotCaptureEnv",
     ],
   ],
+  // scripts/claude-session-environment.test.mjs also requires each start of a
+  // harness in these three drivers to carry the driver's session filter
+  // (environment.mjs).
+  ".capture/codex-reply-acceptance/drive.mjs": [
+    [
+      'const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })',
+      1,
+      "excepted: Codex's --version, with queryEnvironment (environment.mjs): no credentials or session variables",
+    ],
+    [
+      'execFileSync("git", ["init", "-q"], { cwd: project });',
+      1,
+      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+    ],
+    [
+      "result = await runProcess(BIN, [",
+      1,
+      "excepted: a reply case, with replyEnvironment (environment.mjs) in its own CODEX_HOME, over the loopback model; not yet on isolated-launch.mjs",
+    ],
+  ],
+  ".capture/hook-on-failure/drive.mjs": [
+    [
+      'const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })',
+      1,
+      "excepted: the harness's --version, with queryEnvironment (environment.mjs): no credentials or session variables",
+    ],
+    [
+      'execFileSync("git", ["init", "-q"], { cwd: project });',
+      1,
+      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+    ],
+    [
+      /^return runProcess\((?:$|BIN, \[)/,
+      2,
+      "excepted: a Claude or Codex case, with onFailureEnvironment (environment.mjs) in its own home, over the loopback model; not yet on isolated-launch.mjs",
+    ],
+  ],
   ".capture/reply-surrogates/drive.mjs": [
     [
       "result = await runProcess(BIN, args, { cwd: project, env: environment(root, home, playback.baseUrl),",

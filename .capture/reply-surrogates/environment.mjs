@@ -3,27 +3,28 @@
 // (scripts/capture-driver-environments.test.mjs).
 import { join } from "node:path";
 
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { withoutClaudeSession, withoutNames } from "../../scripts/environment-names.mjs";
 
 /**
- * What an enclosing agent session, Codex, Copilot or a GitHub login hands down:
- * a case starts each harness with none of it. HKN_CAPTURE_DIR goes too: the
+ * What an enclosing Codex or Copilot session, or a GitHub login, hands down: a
+ * case starts each harness with none of it. HKN_CAPTURE_DIR goes too: the
  * driver owns its run and names its probe's log itself (.capture/README.md).
- * Claude Code's Git Bash locator is host configuration and stays.
+ * An enclosing Claude Code session's variables go through the shared filter
+ * instead (withoutClaudeSession), which keeps Claude Code's Git Bash locator:
+ * host configuration, not session state.
  */
-const INHERITED = [/^(?:CLAUDE|CODEX_|COPILOT_|GH_|GITHUB_)/, "AI_AGENT", "HKN_CAPTURE_DIR"];
-const KEPT = ["CLAUDE_CODE_GIT_BASH_PATH"];
+const INHERITED = [/^(?:CODEX_|COPILOT_|GH_|GITHUB_)/, "HKN_CAPTURE_DIR"];
 
 /**
- * `base` (the driver passes `withoutCredentials()`) without the inherited
- * session and login variables, and without any spelling of a name the case
- * sets, then the case's own settings for `harness`. Names are removed as the
- * child reads them (scripts/environment-names.mjs): on Windows, every spelling.
- *
- * @param {Record<string, string | undefined>} base
- * @param {{ harness: "claude" | "copilot", root: string, home: string, baseUrl: string }} run
- * @param {{ platform?: string }} [options]
+ * What the driver's `--version` reads unset, as `extra` to the shared builders
+ * they run under (isolation.mjs: harnessProbeEnv for Claude Code,
+ * copilotCaptureEnv for Copilot). Those already drop every CLAUDE* name but
+ * the locator, and COPILOT_* and GH_*, but not these two of an enclosing Claude
+ * Code session's markers, which withoutClaudeSession removes. `null` unsets a
+ * name in every spelling.
  */
+export const VERSION_UNSET = Object.freeze({ AI_AGENT: null, TRACEPARENT: null });
+
 /** The settings a surrogate case sets for `harness`, over the base surrogateEnvironment strips. */
 export function surrogateSettings({ harness, root, home, baseUrl }) {
   return {
@@ -53,10 +54,23 @@ export function surrogateSettings({ harness, root, home, baseUrl }) {
   };
 }
 
+/**
+ * `base` (the driver passes `withoutCredentials()`) without an enclosing
+ * session's or login's variables (withoutClaudeSession's CLAUDECODE,
+ * AI_AGENT, TRACEPARENT and CLAUDE_* names but the locator, and INHERITED),
+ * and without any spelling of a name the case sets, then the case's own
+ * settings for `harness`. Names are removed as the child reads them
+ * (scripts/environment-names.mjs): on Windows, every spelling.
+ *
+ * @param {Record<string, string | undefined>} base
+ * @param {{ harness: "claude" | "copilot", root: string, home: string, baseUrl: string }} run
+ * @param {{ platform?: string }} [options]
+ */
 export function surrogateEnvironment(base, { harness, root, home, baseUrl }, { platform = process.platform } = {}) {
   const settings = surrogateSettings({ harness, root, home, baseUrl });
+  const inherited = withoutClaudeSession(withoutNames(base, INHERITED, { platform }), { platform });
   return {
-    ...withoutNames(base, [...INHERITED, ...Object.keys(settings)], { except: KEPT, platform }),
+    ...withoutNames(inherited, Object.keys(settings), { platform }),
     ...settings,
   };
 }

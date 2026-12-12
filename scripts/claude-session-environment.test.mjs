@@ -2,14 +2,21 @@
 // shared filters (.capture/README.md, "Removing variables from a harness's
 // environment"): an enclosing session's variables go in every spelling a child
 // reads, and Claude Code's Git Bash locator stays. Both once filtered with a
-// hand-written, case-sensitive loop. Every value here is a placeholder.
-import { readFileSync } from "node:fs";
+// hand-written, case-sensitive loop. Then the starts of three more drivers
+// (hook-on-failure, codex-reply-acceptance, reply-surrogates), each of which
+// once handed its harness an enclosing session's TRACEPARENT. Every value here
+// is a placeholder.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { execFormEnvironment, queryEnvironment } from "../.capture/claude-exec-form/environment.mjs";
 import { cleanEnv } from "../.capture/claude-hook-surface/environment.mjs";
+import { VERSION_UNSET } from "../.capture/reply-surrogates/environment.mjs";
+import { copilotAccountEnv, harnessProbeEnv } from "../packages/cli/test/harness-playback.ts";
 
 /** An enclosing Claude session's markers, a mixed-case spelling among them. */
 const SESSION = {
@@ -52,13 +59,19 @@ describe("the exec-form drive's version and help reads", () => {
   });
 });
 
-/** Every raw process start in `source`, comments aside, with its whole argument list. */
-function rawStarts(source) {
+/**
+ * Every raw process start in `source`, comments aside, with its whole argument
+ * list; `helpers` names further functions that start a process.
+ */
+function rawStarts(source, helpers = []) {
   const code = source
     .split("\n")
     .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line))
     .join("\n");
-  const RAW = /(?<![\w.$])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\s*\(/g;
+  const RAW = new RegExp(
+    `(?<![\\w.$])(?:${["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork", "runProcess", ...helpers].join("|")})\\s*\\(`,
+    "g",
+  );
   return [...code.matchAll(RAW)].map((match) => {
     let depth = 0;
     let end = match.index + match[0].length - 1;
@@ -91,6 +104,116 @@ describe("the exec-form drive's starts", () => {
     for (const call of claude)
       expect(call).toMatch(/env: (?:queryEnvironment\(withoutCredentials\(\)\)|environment\()/);
     expect(source).toContain("return execFormEnvironment(withoutCredentials(), { configDir, baseUrl });");
+  });
+});
+
+/**
+ * Three more drivers' starts (environment builders tested in
+ * scripts/capture-driver-environments.test.mjs). Each start of a harness, its
+ * `--version` read included, must carry the driver's session filter, which
+ * drops TRACEPARENT and keeps the Git Bash locator; the only other starts are
+ * `git init`. Source text only; nothing starts.
+ */
+const DRIVES = [
+  {
+    file: ".capture/hook-on-failure/drive.mjs",
+    helpers: [],
+    // The version read, and a Claude and a Codex session.
+    harness: 3,
+    env: /env: queryEnvironment\(withoutCredentials\(\)\)|[{,] env[,}]/,
+    builds: [
+      "const env = environment(scratch, playback.baseUrl);",
+      "return onFailureEnvironment(withoutCredentials(), {",
+    ],
+  },
+  {
+    file: ".capture/codex-reply-acceptance/drive.mjs",
+    helpers: [],
+    // The version read and the session.
+    harness: 2,
+    env: /env: (?:queryEnvironment\(withoutCredentials\(\)\)|environment\(scratch\))/,
+    builds: ["return replyEnvironment(withoutCredentials(), {"],
+  },
+  {
+    file: ".capture/reply-surrogates/drive.mjs",
+    // isolation.mjs's starts: under harnessProbeEnv and copilotCaptureEnv, which
+    // keep TRACEPARENT unless told to unset it.
+    helpers: ["runHelper", "copilotVersion"],
+    // Claude's and Copilot's version reads, and the session.
+    harness: 3,
+    env: /extra: VERSION_UNSET|env: environment\(root, home, playback\.baseUrl\)/,
+    builds: [
+      "const env = surrogateEnvironment(withoutCredentials(), { harness: HARNESS, root, home, baseUrl });",
+      'return HARNESS === "copilot" ? copilotSurrogateEnvironment({ root, home, baseUrl }) : env;',
+    ],
+  },
+];
+
+describe.each(DRIVES)("$file's starts", ({ file, helpers, harness, env, builds }) => {
+  const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
+  const starts = rawStarts(source, helpers);
+  const harnesses = starts.filter((call) => /\bBIN\b|invoke\(/.test(call));
+
+  it("starts nothing but its harness and git init", () => {
+    expect(starts.filter((call) => !harnesses.includes(call) && !/^\w+\("git", \["init"/.test(call))).toEqual([]);
+    expect(harnesses.length).toBe(harness);
+  });
+
+  it("gives every start of its harness the session filter", () => {
+    for (const call of harnesses) expect(call).toMatch(env);
+    for (const line of builds) expect(source).toContain(line);
+  });
+});
+
+describe("reply-surrogates' Copilot session environment", () => {
+  it("builds on surrogateEnvironment", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("../.capture/reply-surrogates/copilot-env.mjs", import.meta.url)),
+      "utf8",
+    );
+    expect(source).toContain("base: surrogateEnvironment(withoutCredentials(), where),");
+  });
+});
+
+describe("reply-surrogates' version reads", () => {
+  // The builders isolation.mjs runs them under: harnessProbeEnv for Claude Code
+  // (runHelper with `harness`), copilotAccountEnv for Copilot (copilotVersion,
+  // through copilotCaptureEnv). Both start from this process's environment.
+  const MARKERS = { TRACEPARENT: "00-placeholder-01", AI_AGENT: "placeholder" };
+  const LOCATOR_NAME = "CLAUDE_CODE_GIT_BASH_PATH";
+  let saved;
+  let scratch;
+  beforeEach(() => {
+    saved = Object.fromEntries([...Object.keys(MARKERS), LOCATOR_NAME].map((name) => [name, process.env[name]]));
+    Object.assign(process.env, MARKERS, { [LOCATOR_NAME]: "/placeholder/bash" });
+    scratch = mkdtempSync(join(tmpdir(), "hkn-version-unset-"));
+  });
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  const reads = [
+    ["Claude Code's", () => harnessProbeEnv("claude", { scratch, extra: VERSION_UNSET })],
+    [
+      "Copilot's",
+      () =>
+        copilotAccountEnv({
+          scratch,
+          home: join(scratch, "copilot-home"),
+          accountHome: join(scratch, "account-home"),
+          extra: { COPILOT_AUTO_UPDATE: "false", ...VERSION_UNSET },
+        }),
+    ],
+  ];
+
+  it.each(reads)("%s runs without the session's markers, and keeps the locator", (_, build) => {
+    const env = build();
+    for (const name of Object.keys(MARKERS)) expect(env[name], name).toBeUndefined();
+    expect(env[LOCATOR_NAME]).toBe("/placeholder/bash");
   });
 });
 
