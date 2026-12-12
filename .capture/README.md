@@ -125,10 +125,16 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   child: the two shared filters below, the launches
   (`scripts/isolated-launch.mjs`), the Copilot and helper builders
   (`copilot/isolation.mjs`, over `packages/cli/test/harness-playback.ts`), and
-  pi's `isolatedPiEnvironment`. Build a new runner's environment with one of
-  them. Some runners still build theirs inline, from this process's
-  environment or a list of their own, and do not yet remove the markers (a
-  follow-up changes them).
+  pi's `isolatedPiEnvironment`. A runner with a list of its own removes them
+  itself: `SESSION_MARKERS` in that list, in a builder exported from a module
+  without side effects (its `environment.mjs`, or
+  `scripts/probe-environments.mjs` for the Vitest probes), so a test can call
+  it. A read that otherwise passes this process's environment on, such as a
+  `--version`, gets `withoutSessionMarkers(process.env)`. A shell script runs
+  `unset AI_AGENT TRACEPARENT` before it starts anything.
+  `scripts/session-markers.test.mjs` calls each such builder and pins each
+  runner it lists to it. Build a new runner's environment with a shared
+  builder, or do the same.
 - For an enclosing Claude Code session's variables, use one of the two shared
   filters. `withoutClaudeSession(env)` removes CLAUDECODE, AI_AGENT,
   TRACEPARENT, and every CLAUDE_* name. `deleteClaudeNames(env, others)`

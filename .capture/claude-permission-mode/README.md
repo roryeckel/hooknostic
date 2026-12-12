@@ -58,6 +58,15 @@ Each run writes `observations-<version>.json`. The files record only
 `hook_event_name`, `permission_mode`, and `tool_name` from each hook payload,
 because full payloads carry local paths.
 
+**Session markers (2026-12-11).** The probe's sessions already removed
+`AI_AGENT` and `TRACEPARENT` (above). Its `--version` read, on either branch,
+had the shell's whole environment in every recorded run; it now has that
+environment less those two (`withoutSessionMarkers`,
+`scripts/environment-names.mjs`), the Git Bash locator kept. So in the
+recorded runs an inherited marker would have reached that read had the shell
+set it; the records do not say whether one was set. The observations are
+unchanged; nothing was recaptured.
+
 ## Observations
 
 | Variant | 2.1.238 `permission_mode` | 2.1.238 `PermissionRequest` | 2.1.283 `permission_mode` | 2.1.283 `PermissionRequest` |

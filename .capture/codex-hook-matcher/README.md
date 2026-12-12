@@ -32,6 +32,8 @@ holds Windows-native binaries. `observations-linux.json` is that record; its
 dispatch table is identical to Windows, and Codex ran the shell call through
 `/bin/bash -lc`.
 
+**Session markers (2026-12-11).** `probe.test.ts` now also removes an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from each Codex session, and from its `--version` read, which had the shell's whole environment and now has it less those two. No version of the probe removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The observations are unchanged; nothing was recaptured.
+
 ## Observations
 
 | Matcher | Dispatched |
