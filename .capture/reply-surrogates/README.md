@@ -10,8 +10,9 @@ whether the repair belongs in the shared runtime or in the Codex encoder.
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
 Claude Code 2.1.337 and GitHub Copilot CLI 1.0.123, scratch installs run from
 their native binaries. Each case had a disposable home (`CLAUDE_CONFIG_DIR`,
-`COPILOT_HOME`) and project, and no inherited `CLAUDE*`, `CODEX_*`,
-`COPILOT_*`, `GH_*` or `GITHUB_*` variables, or `AI_AGENT`. No model credits.
+`COPILOT_HOME`) and project, and no inherited `CLAUDE*` (bar Claude Code's
+Git Bash locator), `CODEX_*`, `COPILOT_*`, `GH_*` or `GITHUB_*` variables, or
+`AI_AGENT`. No model credits.
 The 2026-12-09 runs removed those names only as spelled in upper case. The
 driver now removes every spelling on Windows, and every inherited spelling of a
 name a case sets, and it removes an inherited `HKN_CAPTURE_DIR` too
@@ -21,8 +22,19 @@ That gives a scratch account home in the case's folder, with `HOME`,
 `USERPROFILE`, and on Windows `APPDATA` and `LOCALAPPDATA`, and no inherited
 XDG directory, and it is checked before Copilot starts. The recorded Copilot
 runs inherited the account's `HOME`, `USERPROFILE`, application data and any
-XDG directory, and their `--version` ran with the shell's whole environment.
-The Claude Code branch's `--version` still does.
+XDG directory. The Claude Code branch's `--version` now runs as a harness
+helper in a scratch home of its own (`isolation.mjs` `runHelper`). In the
+recorded runs, both harnesses' `--version` ran with the shell's whole
+environment.
+
+An enclosing Claude Code session's variables now go through the shared filter
+(`withoutClaudeSession`: `CLAUDECODE`, `AI_AGENT`, `TRACEPARENT` and every
+`CLAUDE_*` name bar the locator). Both `--version` reads unset `TRACEPARENT`
+and `AI_AGENT` (`VERSION_UNSET` in `environment.mjs`), which the shared helper
+builders keep. The recorded runs' filter did not remove `TRACEPARENT`, so it
+would have reached each harness had the shell set it; the records do not say
+whether it was set. The results below come from those runs, unchanged;
+nothing was recaptured.
 
 ## Method
 
