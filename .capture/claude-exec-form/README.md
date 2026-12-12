@@ -15,8 +15,17 @@ never need quoting".
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
 Claude Code 2.0.0 (`cli.js`, run under Node), 2.1.100, 2.1.138, 2.1.139,
 2.1.200 and 2.1.238, each a scratch `npm install --prefix` install, with an
-isolated `CLAUDE_CONFIG_DIR` and no inherited `CLAUDE*` variables. No model
-credits.
+isolated `CLAUDE_CONFIG_DIR`. No model credits.
+
+Every run recorded here, the 2.1.139 and 2.1.138 `--generated` runs
+included, used the drive's earlier environment filter. That filter was
+case-sensitive: it removed names starting `CLAUDE` (keeping the Git Bash
+locator, `CLAUDE_CODE_GIT_BASH_PATH`) and `AI_AGENT`. It would have passed a
+mixed-case spelling of a session marker, which a Windows child reads as the
+marker, and `TRACEPARENT`. Its `--version` and `--help` reads ran with the
+drive's full environment. The drive now filters every start of Claude through
+`withoutClaudeSession` (`environment.mjs`). The observations below are those
+earlier runs', unchanged and not recaptured.
 
 ## Method
 
