@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { pluginProbeEnvironment } from "./environment.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic plugin mcp env "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
@@ -16,8 +16,7 @@ mkdirSync(join(market, ".agents", "plugins"), { recursive: true });
 mkdirSync(join(plugin, ".codex-plugin"), { recursive: true });
 // The marker is set in Codex's own environment. Nothing here reads a real
 // credential: the probe asks only whether a named variable crosses the boundary.
-const env = withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME/i]);
-Object.assign(env, { CODEX_HOME: home, SYNTHETIC_MARKER: "synthetic-marker" });
+const env = pluginProbeEnvironment(process.env, home);
 const requests = [];
 const server = createServer(async (req, res) => {
   let body = "";

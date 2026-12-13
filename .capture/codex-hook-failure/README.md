@@ -81,6 +81,8 @@ The host had to be contended, because an idle host never timed out. A side
 process ran 96 busy-loop Node processes on the 32 logical processors for each
 batch of 15 drives.
 
+**Session markers (2026-12-11).** `probe.test.ts` now also removes an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from each Codex session, and from its `--version` read, which had the shell's whole environment and now has it less those two. No version of the probe removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The observations are unchanged; nothing was recaptured.
+
 ## Observations
 
 | Native timeout | Drives | Hook runs | Failed | Deny drives that failed open | Codex `durationMs` median / max | Hook code, in Node, median / max |

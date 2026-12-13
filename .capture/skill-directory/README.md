@@ -129,3 +129,5 @@ The runner's source changed after the observations committed here were
 recorded, and they were not captured again. OpenCode now starts without the host's `OPENCODE*` variables, and its
 version probe runs in the session's environment. The discovery cases are
 unchanged.
+
+**Session markers (2026-12-11).** `compare-codex-paths.mjs` and `control-codex-execution.mjs` now also remove an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from the environment they hand Codex, and `drive.mjs`'s claude mode, which runs Claude Code with the account's own environment on purpose, now runs it with that environment less those two. No version of these runners removed either, so in the runs recorded here an inherited marker would have reached the harness had the shell set it; the records do not say whether one was set. The observations are unchanged; nothing was recaptured.

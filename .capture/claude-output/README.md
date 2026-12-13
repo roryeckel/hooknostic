@@ -117,6 +117,18 @@ observed as the requests the playback server recorded. Each run uses its own
 `CLAUDE_CONFIG_DIR`, so the account's settings and installed plugins (and
 their SessionStart hooks) cannot reach the probe session.
 
+**Session markers (2026-12-11).** `session-start.mjs` removes an enclosing
+session's variables with `deleteClaudeNames` (`scripts/environment-names.mjs`),
+which now also removes `TRACEPARENT`. The headless runs recorded here removed
+`AI_AGENT` but not `TRACEPARENT`, so an inherited `TRACEPARENT` would have
+reached Claude Code had the shell set it; the records do not say whether it
+was set. `session-start-pty.mjs`'s `--version` read had the shell's whole
+environment in every recorded run; it now has that environment less
+`AI_AGENT` and `TRACEPARENT`, the Git Bash locator kept, so in those runs an
+inherited marker would have reached that read had the shell set it. Its
+sessions' environment is not changed here. The observations are unchanged;
+nothing was recaptured.
+
 ```bash
 node --experimental-strip-types .capture/claude-output/session-start.mjs       # headless, three variants
 node --experimental-strip-types .capture/claude-output/session-start-pty.mjs   # interactive TUI, every source, three variants

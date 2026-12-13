@@ -39,6 +39,8 @@ no longer echoes a version the server does not support. The observations
 below predate that change and were not re-run
 ([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
 
+**Session markers (2026-12-11).** `probe.mjs` and `startup.mjs` now also remove an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from the environment they hand Codex. No version of either probe removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The stdio servers receive a platform baseline, their configured `env` values and the variables `env_vars` names; neither marker was forwarded to them. The observations are unchanged; nothing was recaptured.
+
 ## Observations
 
 - Missing trust and explicit untrusted state exclude the project servers. Trusted

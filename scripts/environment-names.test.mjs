@@ -242,24 +242,32 @@ describe("deleteClaudeNames", () => {
     filters.flatMap(([site, others, before]) =>
       ["linux", "darwin"].map((platform) => [site, platform, others, before]),
     ),
-  )("%s: on %s, removes exactly what it removed before", (_, platform, others, before) => {
-    const env = {
-      CLAUDE_CODE_GIT_BASH_PATH: "/git/bash",
-      Claude_Code_Git_Bash_Path: "/git/bash",
-      CLAUDECODE: "1",
-      Claude_Code_Entrypoint: "synthetic",
-      AI_AGENT: "synthetic",
-      AI_AGENT_NAME: "synthetic",
-      Ai_Agent: "synthetic",
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
-      ANTHROPIC_MODEL: "synthetic",
-      CODEX_HOME: "/codex",
-      OPENCODE_CONFIG: "/opencode",
-      Opencode_Config: "/opencode",
-      PATH: "/bin",
-    };
-    expect(deleteClaudeNames({ ...env }, others, { platform })).toEqual(filteredBefore(env, before));
-  });
+  )(
+    "%s: on %s, removes exactly what it removed before, plus the session markers, and keeps the locator",
+    (_, platform, others, before) => {
+      const env = {
+        CLAUDE_CODE_GIT_BASH_PATH: "/git/bash",
+        Claude_Code_Git_Bash_Path: "/git/bash",
+        CLAUDECODE: "1",
+        Claude_Code_Entrypoint: "synthetic",
+        AI_AGENT: "synthetic",
+        AI_AGENT_NAME: "synthetic",
+        Ai_Agent: "synthetic",
+        TRACEPARENT: "synthetic",
+        Traceparent: "synthetic",
+        ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
+        ANTHROPIC_MODEL: "synthetic",
+        CODEX_HOME: "/codex",
+        OPENCODE_CONFIG: "/opencode",
+        Opencode_Config: "/opencode",
+        PATH: "/bin",
+      };
+      // Exact names on POSIX: AI_AGENT and TRACEPARENT as spelled, and the locator kept.
+      const now = (name) =>
+        (before(name) || name === "AI_AGENT" || name === "TRACEPARENT") && name !== "CLAUDE_CODE_GIT_BASH_PATH";
+      expect(deleteClaudeNames({ ...env }, others, { platform })).toEqual(filteredBefore(env, now));
+    },
+  );
 });
 
 describe("a capture runner whose HKN_REPO predates the helper", () => {

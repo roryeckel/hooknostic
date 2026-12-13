@@ -29,6 +29,26 @@ environment in the process's folder, so node-pty's Windows teardown helper
 inherits those rather than the runner's. The recorded runs created the
 terminal in the runner.
 
+**Session markers (2026-12-11).** What each runner's recorded runs removed of
+an enclosing agent session's `AI_AGENT` and `TRACEPARENT`, and what changed:
+
+- **Claude Code** (`claude-pty.mjs`): its sessions already removed both
+  (`withoutClaudeSession`), so nothing changes for them. Its `--version` read
+  had the shell's whole environment and now gets the session's filter.
+- **Codex** (`codex-pty.mjs`): its sessions removed `AI_AGENT` but not
+  `TRACEPARENT`, and its `--version` and `--help` reads had the shell's whole
+  environment. `deleteClaudeNames` (`scripts/environment-names.mjs`) now
+  removes both, and the reads get the session's environment.
+- **Copilot** (`copilot-pty.mjs`): its sessions removed `AI_AGENT` but not
+  `TRACEPARENT`, and its `--version` read removed neither. Copilot's builder
+  (`copilotAccountEnv`, under `isolation.mjs`) and `deleteClaudeNames` now
+  remove both.
+
+So in the recorded Codex and Copilot runs an inherited `TRACEPARENT`, and in
+their version and help reads an inherited `AI_AGENT`, would have reached the
+harness had the shell set it; the records do not say whether either was set.
+The observations are unchanged; nothing was recaptured.
+
 ## Method
 
 ```bash

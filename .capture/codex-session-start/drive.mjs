@@ -58,8 +58,12 @@ function codexBinary() {
   return found;
 }
 const BIN = codexBinary();
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", shell: /\.cmd$/i.test(BIN) }).trim();
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", shell: /\.cmd$/i.test(BIN) });
+const VERSION = execFileSync(BIN, ["--version"], {
+  encoding: "utf8",
+  shell: /\.cmd$/i.test(BIN),
+  env: withoutSession(),
+}).trim();
+const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", shell: /\.cmd$/i.test(BIN), env: withoutSession() });
 const OUT = join(REPO, ".capture/codex-session-start/captured", VERSION.replace(/^codex-cli\s+/, ""));
 /** The variant's output directory; TUI snapshots write into it as they are taken. */
 let DEST = OUT;
@@ -135,11 +139,18 @@ function writeConfig(scratch, baseUrl) {
   );
 }
 
+/**
+ * This process's environment without credentials or an enclosing agent
+ * session's variables: a drive started from inside one must not look like a
+ * child of it. deleteClaudeNames also removes AI_AGENT and TRACEPARENT.
+ */
+function withoutSession() {
+  return deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
+}
+
 function environment(scratch, variant) {
-  // A drive started from inside an agent session must not look like a child of it.
-  const env = deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
   return {
-    ...env,
+    ...withoutSession(),
     CODEX_HOME: scratch.home,
     HKN_NOTIFY_VARIANT: variant,
     HKN_NOTICE: NOTICE,

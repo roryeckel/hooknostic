@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { onFailureEnvironment } from "./environment.mjs";
+import { onFailureEnvironment, queryEnvironment } from "./environment.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -48,7 +48,8 @@ const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
 // Claude Code before the native builds shipped cli.js, which runs under Node.
 const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
-const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8" })
+// Without the host's credentials or an enclosing session's variables (environment.mjs).
+const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })
   .trim()
   .replace(/^codex-cli\s+/, "")
   .replace(/\s*\(Claude Code\)$/, "");

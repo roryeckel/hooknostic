@@ -34,6 +34,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { execFormEnvironment, queryEnvironment } from "./environment.mjs";
+
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
@@ -48,8 +50,12 @@ if (BIN === undefined) {
 }
 // Builds before the native packages ship cli.js, which runs under Node.
 const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
-const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8" }).trim().split(" ")[0];
-const HELP = execFileSync(...invoke(["--help"]), { encoding: "utf8" });
+// The version and help reads start Claude too: never with this process's
+// environment, but without the host's credentials and the session's variables.
+const query = (args) =>
+  execFileSync(...invoke(args), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) });
+const VERSION = query(["--version"]).trim().split(" ")[0];
+const HELP = query(["--help"]);
 const GENERATED = argv.includes("--generated");
 const OUT = join(
   resolve(option("--out") ?? join(REPO, ".capture/claude-exec-form/captured")),
@@ -163,22 +169,10 @@ function hooksFor(probe) {
   );
 }
 
+// A drive started from inside an agent session must not look like a child of
+// it: environment.mjs removes the session's variables in every spelling.
 function environment(configDir, baseUrl) {
-  const env = {};
-  // A drive started from inside an agent session must not look like a child of it.
-  for (const [name, value] of Object.entries(withoutCredentials())) {
-    if ((!name.startsWith("CLAUDE") || name === "CLAUDE_CODE_GIT_BASH_PATH") && name !== "AI_AGENT") env[name] = value;
-  }
-  return {
-    ...env,
-    CLAUDE_CONFIG_DIR: configDir,
-    ANTHROPIC_API_KEY: "hkn-exec-form",
-    ANTHROPIC_BASE_URL: baseUrl,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-    DISABLE_AUTOUPDATER: "1",
-    DISABLE_TELEMETRY: "1",
-  };
+  return execFormEnvironment(withoutCredentials(), { configDir, baseUrl });
 }
 
 async function probeRoute(route) {

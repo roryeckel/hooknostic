@@ -74,12 +74,27 @@ builds below the supported range (2.0.0 ships `cli.js`, and only shell form
 runs there).
 
 Each case gets a fresh scratch project and an isolated home (`CLAUDE_CONFIG_DIR`
-or `CODEX_HOME`), and an environment without inherited `CLAUDE*` (bar Claude
-Code's Git Bash locator), `CODEX_*`, `AI_AGENT` or `HKN_CAPTURE_DIR` variables
-or model credentials (`environment.mjs`). On Windows every spelling of those
-names, and of each name the case sets, is removed
-(`scripts/environment-names.mjs`). The recorded runs removed the session
-names only as spelled in upper case, and did not remove `HKN_CAPTURE_DIR`. It registers probe hooks on the events under test and scripts
+or `CODEX_HOME`), and an environment without an enclosing Claude Code
+session's variables (`withoutClaudeSession`: `CLAUDECODE`, `AI_AGENT`,
+`TRACEPARENT` and every `CLAUDE_*` name bar Claude Code's Git Bash locator),
+inherited `CODEX_*` or `HKN_CAPTURE_DIR` variables, or model credentials
+(`environment.mjs`). The driver's `--version` read runs without them too. On
+Windows every spelling of those names, and of each name the case sets, is
+removed (`scripts/environment-names.mjs`).
+
+This driver's own records (`tolerance.json`, `exec-form.json`, and the
+2026-12-08 and 2026-12-09 records in `observations.json`) came from an earlier
+filter. It removed model credentials, then every inherited name starting
+`CLAUDE` or `CODEX_` except the Git Bash locator, and `AI_AGENT`, each only as
+spelled in upper case. It did not remove `HKN_CAPTURE_DIR` or `TRACEPARENT`,
+so either would have reached the harness had the shell set it; the records do
+not say whether one was set. Its `--version` read ran with the shell's whole
+environment. Those records are unchanged; nothing was recaptured. The
+2026-12-10 Codex PreCompact records came from
+`.capture/codex-model-request/drive.mjs` (below), not this driver, and this
+note does not cover them.
+
+The driver registers probe hooks on the events under test and scripts
 one shell call that writes a marker file; the marker is the observation. Each
 probe hook logs that it started, then fails in its mode:
 

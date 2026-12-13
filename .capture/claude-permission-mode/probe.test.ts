@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { IPty } from "node-pty";
 import { afterAll, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
-import { withoutClaudeSession, withoutNames } from "../../scripts/environment-names.mjs";
+import { withoutClaudeSession, withoutNames, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
 
 // Which permission mode does an interactive Claude session start in, which
 // switches select the prompting mode, and which interstitials does the TUI
@@ -30,10 +30,15 @@ function claudeBinary(): string {
 
 const binary = claudeBinary();
 const viaShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary);
+// Without an enclosing agent session's AI_AGENT or TRACEPARENT; the Git Bash locator stays.
+const versionEnv = withoutSessionMarkers(process.env);
 const version = (
   viaShell
-    ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], { encoding: "utf8" })
-    : execFileSync(binary, ["--version"], { encoding: "utf8" })
+    ? execFileSync(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], {
+        encoding: "utf8",
+        env: versionEnv,
+      })
+    : execFileSync(binary, ["--version"], { encoding: "utf8", env: versionEnv })
 )
   .trim()
   .split(/\s/)[0]!;

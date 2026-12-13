@@ -10,10 +10,11 @@ import {
   type ScenarioScript,
   startModelPlayback,
 } from "../../packages/cli/test/harness-playback.js";
-import { deleteNames, withoutNames } from "../../scripts/environment-names.mjs";
+import { deleteNames, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+import { codexProbeEnvironment } from "../../scripts/probe-environments.mjs";
 
 function withoutCredentials(): NodeJS.ProcessEnv {
-  return withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i]);
+  return codexProbeEnvironment(process.env) as NodeJS.ProcessEnv;
 }
 
 const toml = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -230,7 +231,7 @@ function expectDispatch(id: string, spec: Drive, observed: Observed): void {
 }
 
 test("captures what Codex hooks receive for Code Mode exec and its nested exec_command", async () => {
-  const version = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: process.env, timeoutMs: 30_000 });
+  const version = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: withoutSessionMarkers(process.env), timeoutMs: 30_000 });
   const drives: Record<string, Observed> = {};
   for (const [id, spec] of Object.entries(DRIVES)) drives[id] = await drive(id, spec);
   const observations = {

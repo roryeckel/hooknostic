@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { accountEnvironment as withoutSession } from "./environment.mjs";
 import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -239,12 +240,15 @@ if (harness === "opencode-v1") {
   // design: this mode spends real Sonnet turns through the account's login
   // (README), which a launch would remove.
   await runLaunched(rootedLaunch("git"), "git", ["init"], { cwd: project, timeoutMs: 30_000 });
-  const version = (await runProcess("claude", ["--version"], { cwd: project, env: process.env })).stdout.trim();
+  // The account's environment, login included, without an enclosing agent
+  // session's AI_AGENT or TRACEPARENT.
+  const accountEnvironment = () => withoutSession(process.env);
+  const version = (await runProcess("claude", ["--version"], { cwd: project, env: accountEnvironment() })).stdout.trim();
   const skillText = async (args, prompt) => {
     const result = await runProcess(
       "claude",
       [...args, "-p", prompt, "--model", "sonnet", "--output-format", "stream-json", "--verbose"],
-      { cwd: project, env: process.env, timeoutMs: 300_000 },
+      { cwd: project, env: accountEnvironment(), timeoutMs: 300_000 },
     );
     return result.stdout
       .split("\n")
@@ -275,7 +279,7 @@ if (harness === "opencode-v1") {
       "--output-format",
       "json",
     ],
-    { cwd: project, env: process.env, timeoutMs: 300_000 },
+    { cwd: project, env: accountEnvironment(), timeoutMs: 300_000 },
   );
   // `json` output is a list of messages; the last one is the result.
   const messages = [JSON.parse(quoted.stdout)].flat();

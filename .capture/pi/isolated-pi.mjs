@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
+import { SESSION_MARKERS, withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const PACKAGE = "@earendil-works/pi-coding-agent";
@@ -194,7 +194,8 @@ export function withoutPiVariables(env, { platform = process.platform } = {}) {
 
 /**
  * The environment a pi process gets inside `root`: no inherited PI_* variable,
- * that home and agent directory, offline, and `set`. Every name it sets is
+ * no enclosing agent session's AI_AGENT or TRACEPARENT (SESSION_MARKERS), that
+ * home and agent directory, offline, and `set`. Every name it sets is
  * first removed as the child reads it (every spelling on Windows), so an
  * inherited `UserProfile` or `Hkn_Capture_Dir` cannot sit beside the value
  * the runner chose (.capture/README.md).
@@ -208,7 +209,7 @@ export function isolatedPiEnvironment(baseEnv, root, { set = {}, platform = proc
     PI_SKIP_VERSION_CHECK: "1",
     ...set,
   };
-  return { ...withoutNames(baseEnv, [/^PI_/, ...Object.keys(values)], { platform }), ...values };
+  return { ...withoutNames(baseEnv, [/^PI_/, ...SESSION_MARKERS, ...Object.keys(values)], { platform }), ...values };
 }
 
 /**

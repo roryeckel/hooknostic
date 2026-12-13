@@ -27,6 +27,13 @@ or `name-only`) and length of each listing entry, the probe's entry verbatim,
 the warning line, and a hash of the raw requests. It records no bundled skill
 text. Raw requests stay in the ignored `captured/` directory.
 
+**Session markers (2026-12-11).** The driver's `deleteClaudeNames`
+(`scripts/environment-names.mjs`) now also removes `TRACEPARENT`. The runs
+recorded here removed `AI_AGENT` but not `TRACEPARENT`, so an inherited
+`TRACEPARENT` would have reached Claude Code had the shell set it; the records
+do not say whether it was set. The evidence is unchanged; nothing was
+recaptured.
+
 ## Results
 
 | Build | Default listing | Probe: default | raised | tight | Default-session warning |

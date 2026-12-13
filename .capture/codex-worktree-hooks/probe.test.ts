@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
-import { withoutNames } from "../../scripts/environment-names.mjs";
+import { withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+import { codexProbeEnvironment } from "../../scripts/probe-environments.mjs";
 
 function withoutCredentials(): NodeJS.ProcessEnv {
-  return withoutNames(process.env, [/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i]);
+  return codexProbeEnvironment(process.env) as NodeJS.ProcessEnv;
 }
 
 const toml = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -133,7 +134,7 @@ function expectedDispatch(spec: Drive) {
 }
 
 test("captures which .codex/hooks.json Codex loads in a linked git worktree", async () => {
-  const version = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: process.env, timeoutMs: 30_000 });
+  const version = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: withoutSessionMarkers(process.env), timeoutMs: 30_000 });
   const drives: Record<string, Awaited<ReturnType<typeof drive>>> = {};
   for (const [id, spec] of Object.entries(DRIVES)) drives[id] = await drive(spec);
   const observations = {

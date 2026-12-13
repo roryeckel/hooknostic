@@ -27,6 +27,15 @@ HOOKNOSTIC_CODEX_BIN=<path to codex.exe> \
 Each variant gets a fresh scratch project and a fresh `CODEX_HOME`. The home
 holds a `config.toml` with the playback provider, a trust entry for the project
 and `[windows] sandbox = "unelevated"`, so `~/.codex` is never read or written.
+
+**Session markers (2026-12-11).** The driver removes an enclosing session's
+variables with `deleteClaudeNames` (`scripts/environment-names.mjs`), which
+now also removes `TRACEPARENT`, and its `--version` and `--help` reads now get
+that environment too. The runs recorded here removed `AI_AGENT` but not
+`TRACEPARENT` from each Codex session, so an inherited `TRACEPARENT` would
+have reached Codex had the shell set it, and their `--version` and `--help`
+reads had the shell's whole environment. The records do not say whether
+either marker was set. The results are unchanged; nothing was recaptured.
 The project's `.codex/hooks.json` has one SessionStart hook. Its answer depends
 on the variant, and every string in it carries a per-run nonce and the
 payload's `source`:

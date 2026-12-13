@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { withoutClaudeSession } from "../../scripts/environment-names.mjs";
+import { withoutClaudeSession, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -340,6 +340,7 @@ async function variantRun(binary, version, variant) {
 }
 
 const binary = claudeBinary();
-const version = execSync(`"${binary}" --version`, { encoding: "utf8" }).trim();
+// Without an enclosing agent session's AI_AGENT or TRACEPARENT; the Git Bash locator stays.
+const version = execSync(`"${binary}" --version`, { encoding: "utf8", env: withoutSessionMarkers(process.env) }).trim();
 const requested = process.argv.slice(2);
 for (const variant of requested.length > 0 ? requested : ["notify", "compose", "context"]) await variantRun(binary, version, variant);

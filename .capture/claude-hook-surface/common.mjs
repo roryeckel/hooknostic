@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
+import { cleanEnv } from "./environment.mjs";
 
 export const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -81,19 +82,11 @@ export function claudeVersion(binary) {
 
 /**
  * The inherited environment minus model credentials and an enclosing Claude
- * session's variables. Kept for ../claude-auto-mode-rewrite, whose paid mode
- * runs the account's Claude by design; this directory's probes use a launch.
+ * session's variables, in every spelling a child reads (./environment.mjs).
+ * Kept for ../claude-auto-mode-rewrite, whose paid mode runs the account's
+ * Claude by design; this directory's probes use a launch.
  */
-export function cleanEnv() {
-  const env = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    const session = name === "CLAUDECODE" || name === "AI_AGENT" || name === "TRACEPARENT" || name.startsWith("CLAUDE_");
-    if (session && name !== "CLAUDE_CODE_GIT_BASH_PATH") continue;
-    if (/^(?:ANTHROPIC|OPENAI|OPENROUTER|AZURE_OPENAI|AWS|GOOGLE_APPLICATION|HARNESS_LLM)_/.test(name)) continue;
-    env[name] = value;
-  }
-  return env;
-}
+export { cleanEnv };
 
 /**
  * A run's environment (`run` from prepareRun): its launch, checked for a child

@@ -560,6 +560,14 @@ starts. The account's skills are two synthetic ones planted in that profile.
 The "account home" and "scratch home" variants are now one, "account skills",
 because Codex follows `HOME` there.
 
+**Session markers (2026-12-11).** The probe builds each case's environment
+from the playback builders' `withoutCredentials()`
+(`packages/cli/test/harness-playback.ts`), which now removes an enclosing agent
+session's `AI_AGENT` and `TRACEPARENT` in every spelling. No version of the
+probe removed either, so in the runs in the table above an inherited marker
+would have reached Codex had the shell set it; the records do not say whether
+one was set. The counts are unchanged; nothing was recaptured.
+
 OpenCode 1.18.18 on Windows ran with HOME, USERPROFILE, APPDATA and
 LOCALAPPDATA all moved to fresh directories and no XDG directory set. It
 wrote its data (`.local/share/opencode`: log, repos, snapshot), state

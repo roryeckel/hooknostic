@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { replyEnvironment } from "./environment.mjs";
+import { queryEnvironment, replyEnvironment } from "./environment.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -42,7 +42,10 @@ if (argv.includes("--scratch") && !option("--scratch")) {
 }
 const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8" }).trim().replace(/^codex-cli\s+/, "");
+// Without the host's credentials or an enclosing session's variables (environment.mjs).
+const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })
+  .trim()
+  .replace(/^codex-cli\s+/, "");
 const OUT = join(REPO, ".capture/codex-reply-acceptance/captured", VERSION);
 const ONLY = option("--only");
 const MARKER = "hkn-reply-marker.txt";

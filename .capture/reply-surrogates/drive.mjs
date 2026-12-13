@@ -49,6 +49,7 @@ const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
 // The version in a scratch folder of its own: Copilot's under a session's
 // isolation, Claude's under a helper's checked environment (isolation.mjs).
+// Both builders drop an enclosing session's AI_AGENT and TRACEPARENT.
 function claudeVersion() {
   const scratch = mkdtempSync(join(SCRATCH, "hkn-surrogate-version-"));
   return runHelper(BIN, ["--version"], { scratch, cwd: scratch, encoding: "utf8", harness: "claude" });

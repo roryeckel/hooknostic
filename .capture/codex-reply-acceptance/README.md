@@ -33,12 +33,22 @@ parser. Every output struct is `deny_unknown_fields`.
 
 **Live-probed on Windows, 2026-12-09, over the loopback playback model**, on
 codex-cli 0.148.0 and 0.175.0, scratch `npm install --prefix` installs run from
-their native binaries, with an isolated `CODEX_HOME`, and no inherited
-`CLAUDE*`, `CODEX_*`, `AI_AGENT` or `HKN_CAPTURE_DIR` variables or model
-credentials (`environment.mjs`). On Windows the driver now removes every
-spelling (`scripts/environment-names.mjs`); the recorded runs removed the
-session names only as spelled in upper case, and did not remove
-`HKN_CAPTURE_DIR`. No model credits. The
+their native binaries, with an isolated `CODEX_HOME` and no model credentials.
+No model credits. The recorded runs' driver removed model credentials, then
+every inherited name starting `CLAUDE` or `CODEX_`, and `AI_AGENT`, each only
+as spelled in upper case. That removed Claude Code's Git Bash locator
+(`CLAUDE_CODE_GIT_BASH_PATH`) too. It did not remove `HKN_CAPTURE_DIR` or
+`TRACEPARENT`, so either would have reached Codex had the shell set it; the
+records do not say whether one was set. Its `--version` read ran with the
+shell's whole environment. The observations below come from those runs,
+unchanged; nothing was recaptured.
+
+The driver now removes an enclosing Claude Code session's variables through
+the shared filter (`withoutClaudeSession`: `CLAUDECODE`, `AI_AGENT`,
+`TRACEPARENT` and every `CLAUDE_*` name, keeping the locator), and inherited
+`CODEX_*` and `HKN_CAPTURE_DIR` variables (`environment.mjs`), on Windows in
+every spelling (`scripts/environment-names.mjs`). Its `--version` read runs
+without them and without model credentials. The
 U+0085, U+FEFF and surrogate cases were added the same day, after review, and
 the deny, rewrite and U+FFFD surrogate cases after a second review.
 

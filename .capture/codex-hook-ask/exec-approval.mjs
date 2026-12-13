@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { approvalCaseEnvironment, approvalVersionEnvironment } from "./approval-environment.mjs";
+
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -41,7 +43,10 @@ const VARIANTS = {
 const outPath = join(HERE, "exec-approval.json");
 const results = existsSync(outPath) ? JSON.parse(readFileSync(outPath, "utf8")) : {};
 for (const bin of bins) {
-  const version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim().replace(/^codex-cli\s+/, "");
+  // Without an enclosing agent session's AI_AGENT or TRACEPARENT (approval-environment.mjs).
+  const version = execFileSync(bin, ["--version"], { encoding: "utf8", env: approvalVersionEnvironment(process.env) })
+    .trim()
+    .replace(/^codex-cli\s+/, "");
   results[version] = {};
   for (const [name, variant] of Object.entries(VARIANTS)) {
     const root = mkdtempSync(join(tmpdir(), "hkn-exec-approval-"));
@@ -83,10 +88,7 @@ for (const bin of bins) {
           cwd: project,
           input: "Reply done.",
           timeoutMs: 60_000,
-          env: {
-            ...Object.fromEntries(Object.entries(withoutCredentials()).filter(([name]) => !name.startsWith("CODEX_"))),
-            CODEX_HOME: home,
-          },
+          env: approvalCaseEnvironment(withoutCredentials(), home),
         },
       );
       const output = `${result.stdout}\n${result.stderr}`;
