@@ -53,7 +53,13 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 
-import { hideForkedConsoles, spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
+import {
+  confirmedGone,
+  hideForkedConsoles,
+  killListsConsoleByProgramPid,
+  spawnFailureDetails,
+  spawnHelperCheck,
+} from "./pty-helper.mjs";
 
 // On Windows this process has no console (it is started detached), so a
 // console program it forks is given a new console, which Windows Terminal
@@ -90,26 +96,26 @@ const platform = spec.platform ?? process.platform;
 let term;
 let killedAt;
 let ended = false;
-/** Whether process `pid` is still running (a zombie not yet reaped counts as running). */
-const running = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-};
+// Windows ConPTY only (killListsConsoleByProgramPid): a program that has
+// exited, but whose exit node-pty has not reported yet, is not killed. There
+// node-pty reports an exit only once the console has been quiet for 1 s
+// (lib/windowsPtyAgent.js, FLUSH_DATA_INTERVAL), and a kill in that time forks
+// node-pty's console-list agent for a pid that has gone ("AttachConsole
+// failed" on stderr) and, 5 s later, kills that pid by number. Nothing is lost
+// by skipping it: the agent lists the console through that pid, so it cannot
+// list anything, and the pseudo-terminal, with anything still in it, closes
+// when this process ends (endSoon), as the kill would have closed it. Under
+// winpty, and on Linux and macOS, the kill is made as before.
+const skipKillAfterExit = killListsConsoleByProgramPid();
+// Once a probe has confirmed the program gone (ESRCH), that holds: a later
+// probe could find the number reused by an unrelated process.
+let programGone = false;
 const kill = () => {
-  if (term === undefined || killedAt !== undefined || ended) return;
-  // The program has exited, but node-pty has not reported it yet: on Windows
-  // it reports an exit only once the console has been quiet for 1 s
-  // (lib/windowsPtyAgent.js, FLUSH_DATA_INTERVAL). A kill then would fork
-  // node-pty's console-list agent for a pid that has gone ("AttachConsole
-  // failed" on stderr) and, 5 s later, kill that pid by number. Nothing is
-  // lost by skipping it: the agent cannot list a console through a pid that
-  // has gone, and the pseudo-terminal, with anything still in it, closes when
-  // this process ends (endSoon), as a kill would have closed it.
-  if (!running(term.pid)) return;
+  if (term === undefined || killedAt !== undefined || ended || programGone) return;
+  if (skipKillAfterExit && confirmedGone(term.pid)) {
+    programGone = true;
+    return;
+  }
   killedAt = Date.now();
   try {
     term.kill();
