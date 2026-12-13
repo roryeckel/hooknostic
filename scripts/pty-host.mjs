@@ -90,8 +90,26 @@ const platform = spec.platform ?? process.platform;
 let term;
 let killedAt;
 let ended = false;
+/** Whether process `pid` is still running (a zombie not yet reaped counts as running). */
+const running = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+};
 const kill = () => {
   if (term === undefined || killedAt !== undefined || ended) return;
+  // The program has exited, but node-pty has not reported it yet: on Windows
+  // it reports an exit only once the console has been quiet for 1 s
+  // (lib/windowsPtyAgent.js, FLUSH_DATA_INTERVAL). A kill then would fork
+  // node-pty's console-list agent for a pid that has gone ("AttachConsole
+  // failed" on stderr) and, 5 s later, kill that pid by number. Nothing is
+  // lost by skipping it: the agent cannot list a console through a pid that
+  // has gone, and the pseudo-terminal, with anything still in it, closes when
+  // this process ends (endSoon), as a kill would have closed it.
+  if (!running(term.pid)) return;
   killedAt = Date.now();
   try {
     term.kill();

@@ -346,8 +346,9 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
   // never answer, and report how the host ended. With `busy`, the preload keeps a timer pending
   // in the host: a host with no terminal and a closed channel otherwise exits
   // as soon as its event loop is empty, which would hide a wait that does not
-  // end itself.
-  const orphan = async (when, check, { hold = false, privateEnv = false, busy = false } = {}) => {
+  // end itself. With `holdExit`, the preload makes the host's process.exit
+  // record "exit held" and return, so the host does not end itself.
+  const orphan = async (when, check, { hold = false, privateEnv = false, busy = false, holdExit = false } = {}) => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-orphan-"));
     made.push(scratch);
     const log = join(scratch, "processes.jsonl");
@@ -368,6 +369,9 @@ if (${JSON.stringify(hold)} && isMainThread && /pty-host\\.mjs$/.test(script ?? 
 // A pending handle in the host for its whole life, so the host ends only by
 // ending itself, never because its event loop ran out of work.
 if (${JSON.stringify(busy)} && isMainThread && /pty-host\\.mjs$/.test(script ?? "")) setInterval(() => {}, 1000);
+// The host never ends itself: its exit closes the pseudo-terminal, which stops
+// the program too, so a test of the host's own kill must take that away.
+if (${JSON.stringify(holdExit)} && isMainThread && /pty-host\\.mjs$/.test(script ?? "")) process.exit = () => record("exit held");
 `,
     );
     const caller = join(scratch, "caller.mjs");
@@ -458,6 +462,80 @@ if (${JSON.stringify(when)} === "start") say({ host: term.hostPid });
       await until(() => !alive(pids.host), 15_000, "the host to end");
     });
   }, 60_000);
+
+  it("stops the terminal's program itself when the caller dies, while the host still runs", async () => {
+    // Follow-up from PR #376: with the kill in the host's `disconnect`
+    // handling removed, no test failed. The host's own exit, 250 ms later,
+    // closes the pseudo-terminal, and that stops the program as well. With
+    // that exit held back here, only the host's kill can stop the program:
+    // a pending timer keeps the host running, and process.exit returns.
+    // Without the kill, the program runs on beside the live host.
+    await orphan(
+      "ready",
+      async ({ pids }) => {
+        await until(() => !alive(pids.program), 30_000, "the terminal's program to be stopped by the host's kill");
+        // The program was stopped while the host still ran, not by its end.
+        expect(alive(pids.host), "the host, kept running by the preload").toBe(true);
+      },
+      { holdExit: true, busy: true },
+    );
+  }, 90_000);
+
+  it.runIf(process.platform === "win32")(
+    "does not kill a terminal whose program has exited but is not yet reported (no console-list agent)",
+    async () => {
+      // On Windows node-pty reports a program's exit only once the console has
+      // been quiet for 1 s. A kill in that time forked node-pty's console-list
+      // agent for a pid that had gone, which printed "AttachConsole failed",
+      // and killed that pid by number 5 s later. Here a child of the program
+      // keeps writing to the console, so the program's exit stays unreported
+      // for as long as the test needs. The child must still end with the
+      // host. A preload in the environment records the agent's fork.
+      const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-exited-"));
+      made.push(scratch);
+      const forksLog = join(scratch, "forks.jsonl");
+      const probe = join(scratch, "probe.cjs");
+      writeFileSync(
+        probe,
+        `const cp = require("node:child_process"); const fork = cp.fork;\n` +
+          `cp.fork = function (modulePath) { require("node:fs").appendFileSync(${JSON.stringify(forksLog)}, JSON.stringify({ pid: process.pid, modulePath: String(modulePath) }) + "\\n"); return fork.apply(this, arguments); };\n`,
+      );
+      // The child is started through cmd's `start /b`, sharing the console. A
+      // child Node starts directly is put in Node's kill-on-close job and ends
+      // with the program; cmd's child leaves that job (silent breakaway).
+      const child = join(scratch, "child.cjs");
+      writeFileSync(
+        child,
+        "process.stdout.write('hkn-child ' + process.pid + ' '); setInterval(() => process.stdout.write('.'), 50);\n",
+      );
+      const program = `const c = require("node:child_process").spawn(process.env.ComSpec || "cmd.exe", ["/d", "/c", "start", "", "/b", process.execPath, ${JSON.stringify(child)}], { stdio: "inherit" }); c.on("exit", () => setTimeout(() => process.exit(0), 300));`;
+      const term = startPtyHost(process.execPath, ["-e", program], {
+        env: { ...process.env, NODE_OPTIONS: `--require=${probe}` },
+        cwd: scratch,
+      });
+      started.push(term.hostPid);
+      let screen = "";
+      term.onData((data) => (screen += data));
+      let exit;
+      term.onExit((value) => (exit = value));
+      // ConPTY can draw the space after the pid as a cursor move.
+      await until(() => /hkn-child (\d+)\D/.test(screen), 30_000, "the program's child");
+      const childPid = Number(/hkn-child (\d+)\D/.exec(screen)[1]);
+      started.push(childPid);
+      await until(() => term.pid !== undefined && !alive(term.pid), 30_000, "the program to exit");
+      expect(exit, "the program's exit is not reported yet (the child keeps the console busy)").toBeUndefined();
+      term.kill();
+      await until(() => !alive(term.hostPid), 30_000, "the host to end");
+      await until(() => !alive(childPid), 30_000, "the program's child to end with the host");
+      const agentForks = existsSync(forksLog)
+        ? readFileSync(forksLog, "utf8")
+            .split("\n")
+            .filter((line) => /conpty_console_list_agent/.test(line))
+        : [];
+      expect(agentForks, "console-list agent forks").toEqual([]);
+    },
+    90_000,
+  );
 
   it("ends the terminal's program and the host when the caller dies before ready", async () => {
     await orphan("start", async ({ pids, programs }) => {
