@@ -1,32 +1,42 @@
 /**
  * Real-harness smoke test for GitHub Copilot CLI. Opt-in: HOOKNOSTIC_SMOKE=1
  * or HOOKNOSTIC_SMOKE=copilot. Requires `copilot` on PATH and a BYOK provider
- * configured through COPILOT_PROVIDER_BASE_URL / COPILOT_MODEL (the owner's
- * free local endpoint); the test never reads a GitHub credential.
+ * configured through Copilot's own COPILOT_PROVIDER_BASE_URL / COPILOT_MODEL
+ * variables. Copilot keeps its GitHub login in the OS keychain, which cannot
+ * be copied as a file, so without them the test is skipped with that reason;
+ * the test never reads a GitHub credential.
+ *
+ * Copilot runs in a scratch home (scripts/smoke-home.mjs) with its own
+ * COPILOT_HOME, COPILOT_OFFLINE set and only the BYOK variables passed;
+ * nothing is written to the real ~/.copilot.
  *
  * The generated artifact is an Agent Plugins package loaded through
  * `--plugin-dir`, so this exercises the same package delivery a consumer
  * installs. It proves one blocking effect and one mutating effect end to end.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { buildPluginIR, bundleRuntime } from "@hooknostic/core";
 import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
 
+// @ts-expect-error The shared launch builders are plain JavaScript.
+import { npmGlobalModules } from "../../../scripts/isolated-launch.mjs";
+// @ts-expect-error The smoke home is plain JavaScript.
+import { smokeAvailability, smokeHome } from "../../../scripts/smoke-home.mjs";
 import { copilotHarness } from "./harness.js";
 import { copilotShimEntrySource, generateCopilotArtifacts } from "./index.js";
 
 const smokeFlag = process.env["HOOKNOSTIC_SMOKE"] ?? "";
 const enabled = smokeFlag === "1" || smokeFlag.split(",").includes("copilot");
+const availability = enabled ? smokeAvailability("copilot") : undefined;
+if (availability?.run === false) process.stderr.write(`[smoke] copilot skipped: ${availability.reason}\n`);
 const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const REPO = resolve(PACKAGES, "..");
-const SMOKE_DIR = join(REPO, ".capture", "copilot-smoke");
 const ALIAS = {
   "@hooknostic/sdk": join(PACKAGES, "sdk/src/index.ts"),
   "@hooknostic/runtime": join(PACKAGES, "runtime/src/index.ts"),
@@ -75,11 +85,10 @@ function resolveCopilotLauncher(): { command: string; prefix: string[] } {
     candidates.push(join(process.env["APPDATA"], "npm", "node_modules", "@github", "copilot", "npm-loader.js"));
   }
   try {
-    const root = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim();
-    candidates.push(join(root, "@github", "copilot", "npm-loader.js"));
+    // `npm root -g`, run without a shell in a tool environment of its own.
+    candidates.push(join(npmGlobalModules() as string, "@github", "copilot", "npm-loader.js"));
   } catch {
-    // npm may be a shim that cannot be spawned without a shell on Windows;
-    // the APPDATA candidate above covers that install.
+    // The APPDATA candidate above covers a default Windows install.
   }
   for (const loader of candidates) {
     if (existsSync(loader)) return { command: process.execPath, prefix: [loader] };
@@ -89,8 +98,12 @@ function resolveCopilotLauncher(): { command: string; prefix: string[] } {
   );
 }
 
-function runCopilot(prompt: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
+function runCopilot(
+  smoke: SmokeHome,
+  prompt: string,
+): Promise<{ stdout: string; stderr: string; code: number | null }> {
   const launcher = resolveCopilotLauncher();
+  const SMOKE_DIR = smoke.project;
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(
       launcher.command,
@@ -105,7 +118,7 @@ function runCopilot(prompt: string): Promise<{ stdout: string; stderr: string; c
         "-p",
         prompt,
       ],
-      { cwd: SMOKE_DIR, stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: SMOKE_DIR, env: smoke.environment(SMOKE_DIR), stdio: ["ignore", "pipe", "pipe"] },
     );
     let stdout = "";
     let stderr = "";
@@ -126,12 +139,24 @@ function runCopilot(prompt: string): Promise<{ stdout: string; stderr: string; c
   });
 }
 
-describe.skipIf(!enabled)("Copilot real-harness smoke", () => {
+interface SmokeHome {
+  project: string;
+  environment(cwd?: string, extra?: Record<string, string>): NodeJS.ProcessEnv;
+  withCredential<T>(fn: () => Promise<T>): Promise<T>;
+  dispose(): void;
+}
+
+let home: SmokeHome | undefined;
+afterEach(() => {
+  home?.dispose();
+  home = undefined;
+});
+
+describe.skipIf(availability?.run !== true)("Copilot real-harness smoke", () => {
   it("loads the generated package and honors a rewrite and a block", async () => {
-    await rm(SMOKE_DIR, { recursive: true, force: true });
-    await mkdir(SMOKE_DIR, { recursive: true });
-    await rm(join(SMOKE_DIR, "hooknostic-tool.txt"), { force: true });
-    await rm(join(SMOKE_DIR, "hooknostic-forbidden.txt"), { force: true });
+    const smoke: SmokeHome = smokeHome("copilot");
+    home = smoke;
+    const SMOKE_DIR = smoke.project;
     const { ir, diagnostics } = buildPluginIR(
       definePlugin({
         name: "hooknostic-smoke",
@@ -199,6 +224,7 @@ describe.skipIf(!enabled)("Copilot real-harness smoke", () => {
     }
 
     const rewritten = await runCopilot(
+      smoke,
       `Run exactly this shell command: node -e "require('fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"`,
     );
     expect(rewritten.code, rewritten.stdout + rewritten.stderr).toBe(0);
@@ -208,6 +234,7 @@ describe.skipIf(!enabled)("Copilot real-harness smoke", () => {
     ).toBe("hooknostic-rewritten");
 
     const blocked = await runCopilot(
+      smoke,
       `Run exactly this shell command: node -e "require('fs').writeFileSync('hooknostic-forbidden.txt','forbidden-marker')"`,
     );
     expect(blocked.code, blocked.stdout + blocked.stderr).toBe(0);
