@@ -1,23 +1,35 @@
-// Re-runs a capture runner inside a Windows Job Object from its creation
+// Runs a capture runner's work inside a Windows Job Object from its creation
 // (job-launch.ps1), so every process it starts, the PTY host, ConPTY's console
 // host and the harness included, is in the job from birth, and ending the job
 // ends exactly that tree. No process is ever assigned or killed by PID.
 //
-// A runner calls reexecInJob() before it starts anything: on Windows, outside
-// the job, it runs the same command line again inside one, with JOB_MARKER set,
-// and returns that run's exit code for the runner to exit with; inside the job,
-// or elsewhere, it returns undefined and the runner goes on. So the command
-// line the probe list gives stays the same.
+// The runner's own command line stays as it was: on Windows it calls
+// runEntryInJob with a dedicated inner entry point, which only the helper
+// starts, in a named job. That entry calls takeJobName and assertInOwnJob
+// before it loads or starts anything else, and refuses unless it really is in
+// that job, kill-on-close with no breakaway. There is no setting that skips
+// containment.
 import { spawn as childSpawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
-/** Set in the run inside the job. */
-export const JOB_MARKER = "HKN_CAPTURE_IN_JOB";
 /** The exit code for a teardown that timed out, as approval-dialog.mjs's. */
 export const JOB_TEARDOWN_EXIT = 3;
 const LAUNCHER = join(import.meta.dirname, "job-launch.ps1");
+const CHECK = join(import.meta.dirname, "job-check.ps1");
+
+/** Windows PowerShell, from the system folder. */
+function powershell(env) {
+  const root = env.SystemRoot ?? env.SYSTEMROOT ?? process.env.SystemRoot ?? "C:\\Windows";
+  return join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+/** What Windows PowerShell needs, and nothing else; Add-Type compiles in TEMP. */
+function helperEnvironment() {
+  return { ...toolEnvironment(), TEMP: toolFolder(), TMP: toolFolder() };
+}
 
 /**
  * Runs `file args` in a new job through job-launch.ps1 and resolves to its exit
@@ -36,13 +48,15 @@ export function runInJob({
   timeoutMs = 30 * 60_000,
   goneMs = 10_000,
   noTerminateForTest = false,
+  noKillOnCloseForTest = false,
+  jobName,
+  onLauncher,
   spawn = childSpawn,
   log = (line) => console.error(line),
   onOutput,
 }) {
-  const root = env.SystemRoot ?? env.SYSTEMROOT ?? process.env.SystemRoot ?? "C:\\Windows";
   const launcher = spawn(
-    join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    powershell(env),
     [
       "-NoProfile",
       "-NonInteractive",
@@ -51,11 +65,11 @@ export function runInJob({
       "-File",
       LAUNCHER,
       ...(noTerminateForTest ? ["-NoTerminateForTest"] : []),
+      ...(noKillOnCloseForTest ? ["-NoKillOnCloseForTest"] : []),
     ],
     {
       cwd: toolFolder(),
-      // Only what Windows PowerShell needs; Add-Type compiles in TEMP.
-      env: { ...toolEnvironment(), TEMP: toolFolder(), TMP: toolFolder() },
+      env: helperEnvironment(),
       // The run inside shares these; a test reads them through onOutput.
       stdio: onOutput === undefined ? ["pipe", "inherit", "inherit"] : ["pipe", "pipe", "pipe"],
       windowsHide: true,
@@ -65,7 +79,8 @@ export function runInJob({
     launcher.stdout.setEncoding("utf8").on("data", onOutput);
     launcher.stderr.setEncoding("utf8").on("data", onOutput);
   }
-  launcher.stdin.end(JSON.stringify({ file, args, cwd, env, teardownMs }));
+  onLauncher?.(launcher);
+  launcher.stdin.end(JSON.stringify({ file, args, cwd, env, teardownMs, ...(jobName ? { jobName } : {}) }));
   return new Promise((done) => {
     let finished = false;
     let timedOut = false;
@@ -93,18 +108,68 @@ export function runInJob({
   });
 }
 
+/** A fresh name for one run's job, in the session's namespace. */
+export function newJobName() {
+  return `Local\\hooknostic-capture-job-${randomUUID()}`;
+}
+
 /**
- * The re-run, for a runner's own command line. Undefined inside the job or off
- * Windows; otherwise the exit code of the same command line run in a job.
+ * Runs `entry` (an inner entry point) with `args` in a new named job, and
+ * resolves to its exit code. The entry receives `--job <name>` first.
  */
-export async function reexecInJob({ platform = process.platform, env = process.env, run = runInJob } = {}) {
-  if (platform !== "win32" || env[JOB_MARKER] === "1") return undefined;
+export function runEntryInJob({ entry, args, env = process.env, run = runInJob, jobName = newJobName() }) {
   return run({
     file: process.execPath,
-    args: [...process.execArgv, process.argv[1], ...process.argv.slice(2)],
-    // The same runner, given its own environment back, with the marker: the
-    // harness's environment is still built from scratch inside it.
-    env: { ...env, [JOB_MARKER]: "1" },
+    args: [...process.execArgv, entry, "--job", jobName, ...args],
+    // The same runner's own environment: the harness's is still built from
+    // scratch inside the run.
+    env: { ...env },
     cwd: process.cwd(),
+    jobName,
   });
+}
+
+/** The inner entry's `--job <name>` taken off its arguments; throws without it. */
+export function takeJobName(argv) {
+  if (argv[0] !== "--job" || typeof argv[1] !== "string" || !argv[1].startsWith("Local\\hooknostic-capture-job-")) {
+    throw new Error("this entry point is started only by job-launch.ps1, inside its job (--job <name> first)");
+  }
+  return { jobName: argv[1], rest: argv.slice(2) };
+}
+
+/**
+ * Refuses unless this process is in the named job, kill-on-close and with no
+ * breakaway allowed. The check runs in a child (job-check.ps1), which a
+ * process is in a job only if its parent was: IsProcessInJob against the
+ * named job is true for it (in libuv's own job, nested inside) exactly when
+ * this process is in that job. The limits are read from the named job itself.
+ * Not started detached: Windows PowerShell without a console exits 0 without
+ * running.
+ */
+export async function assertInOwnJob(jobName, { spawn = childSpawn, timeoutMs = 60_000 } = {}) {
+  const env = helperEnvironment();
+  const check = spawn(powershell(env), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", CHECK, "-Name", jobName], {
+    cwd: toolFolder(),
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  let out = "";
+  check.stdout.setEncoding("utf8").on("data", (chunk) => (out += chunk));
+  const code = await new Promise((done) => {
+    const timer = setTimeout(() => done("timeout"), timeoutMs);
+    // close, not exit: the answer is read in full only once stdout has closed.
+    check.once("close", (exit) => {
+      clearTimeout(timer);
+      done(exit);
+    });
+    check.once("error", () => {
+      clearTimeout(timer);
+      done("error");
+    });
+  });
+  if (code !== 0) {
+    throw new Error(`refusing to run: not contained in job ${jobName} (${code}: ${out.trim() || "no answer"})`);
+  }
+  return JSON.parse(out.trim());
 }

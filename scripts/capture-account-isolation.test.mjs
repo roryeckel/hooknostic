@@ -35,7 +35,7 @@ const COPILOT_RUNNERS = {
   ".capture/copilot/project-transport-probe.mjs": 0,
   ".capture/copilot/interactive-skill-probe.mjs": 0,
   ".capture/copilot/interactive-compact-probe.mjs": 0,
-  ".capture/copilot/interactive-approval-probe.mjs": 0,
+  ".capture/copilot/interactive-approval-run.mjs": 0,
   ".capture/copilot/installed-plugin-probe.mjs": 0,
   ".capture/copilot/stop-prevent-probe.mjs": 0,
   ".capture/interrupt/copilot-pty.mjs": 0,
@@ -228,7 +228,7 @@ child.kill();
 const COPILOT_PTY_RUNNERS = [
   ".capture/interrupt/copilot-pty.mjs",
   ".capture/copilot/surface-probe-pty.mjs",
-  ".capture/copilot/interactive-approval-probe.mjs",
+  ".capture/copilot/interactive-approval-run.mjs",
   ".capture/copilot/interactive-compact-probe.mjs",
   ".capture/copilot/interactive-skill-probe.mjs",
   ".capture/copilot/session-start-notify-pty.mjs",

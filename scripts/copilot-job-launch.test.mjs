@@ -4,15 +4,19 @@
 // PTY host is started), and ending the job ends them all. No Copilot runs, and
 // nothing here kills by PID: every stand-in is ended by its job, and a test
 // only looks whether a pid is still running.
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout } from "node:timers";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { clearProbeRoot } from "../.capture/copilot/approval-dialog.mjs";
-import { JOB_MARKER, reexecInJob, runInJob } from "../.capture/copilot/job-launch.mjs";
+import { assertInOwnJob, newJobName, runEntryInJob, runInJob, takeJobName } from "../.capture/copilot/job-launch.mjs";
+
+const CAPTURE = fileURLToPath(new URL("../.capture/copilot/", import.meta.url));
 
 const windows = process.platform === "win32";
 const made = [];
@@ -99,7 +103,7 @@ describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", {
       `require("node:fs").writeFileSync(process.argv[2], JSON.stringify({ argv: process.argv.slice(3), env: process.env, cwd: process.cwd() }));`,
     );
     const args = [out, "plain", "with space", 'quote"inside', "trailing\\", 'back\\\\"slash', "", "ü"];
-    const env = { SystemRoot: process.env.SystemRoot, [JOB_MARKER]: "1", Odd: "a=b ü" };
+    const env = { SystemRoot: process.env.SystemRoot, KEEP: "x", Odd: "a=b ü" };
     expect(await runInJob({ file: process.execPath, args: [script, ...args], env, cwd: dir, onOutput: () => {} })).toBe(
       0,
     );
@@ -129,28 +133,236 @@ describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", {
   });
 });
 
-describe("re-running a runner in a job", () => {
-  it("does nothing off Windows or inside the job", async () => {
-    const run = () => {
-      throw new Error("ran");
-    };
-    expect(await reexecInJob({ platform: "linux", env: {}, run })).toBeUndefined();
-    expect(await reexecInJob({ platform: "win32", env: { [JOB_MARKER]: "1" }, run })).toBeUndefined();
+describe("the launcher's creation of the run", () => {
+  const source = readFileSync(join(CAPTURE, "job-launch.ps1"), "utf8");
+
+  it("creates the run already in the job, atomically, and never suspended or assigned afterwards", () => {
+    expect(source).toContain("new IntPtr(0x2000D)"); // PROC_THREAD_ATTRIBUTE_JOB_LIST
+    expect(source).toMatch(/CreateProcessW\(file, cmd, IntPtr\.Zero, IntPtr\.Zero, true, 0x80000 \| 0x400,/);
+    expect(source).not.toMatch(/AssignProcessToJobObject|ResumeThread|0x4 \| 0x400/);
+  });
+});
+
+describe("the inner entry point", () => {
+  it("takes --job first, and nothing else", () => {
+    const name = newJobName();
+    expect(takeJobName(["--job", name, "no", "--loopback"])).toEqual({ jobName: name, rest: ["no", "--loopback"] });
+    expect(() => takeJobName(["no", "--loopback"])).toThrow(/started only by job-launch\.ps1/);
+    expect(() => takeJobName(["--job", "Global\\other", "no"])).toThrow(/started only by job-launch\.ps1/);
   });
 
-  it("runs the same command line in a job, with the marker, and returns its exit code", async () => {
+  it("runs a dedicated entry in a named job, with the runner's own environment and no marker", async () => {
     let seen;
-    const code = await reexecInJob({
-      platform: "win32",
+    const code = await runEntryInJob({
+      entry: "C:\\x\\inner.mjs",
+      args: ["no", "--loopback"],
       env: { KEEP: "x" },
+      jobName: "Local\\hooknostic-capture-job-test",
       run: async (spec) => {
         seen = spec;
         return 5;
       },
     });
     expect(code).toBe(5);
-    expect(seen.file).toBe(process.execPath);
-    expect(seen.args).toEqual([...process.execArgv, process.argv[1], ...process.argv.slice(2)]);
-    expect(seen.env).toEqual({ KEEP: "x", [JOB_MARKER]: "1" });
+    expect(seen.args).toEqual([
+      ...process.execArgv,
+      "C:\\x\\inner.mjs",
+      "--job",
+      "Local\\hooknostic-capture-job-test",
+      "no",
+      "--loopback",
+    ]);
+    expect(seen.env).toEqual({ KEEP: "x" });
+    expect(seen.jobName).toBe("Local\\hooknostic-capture-job-test");
+  });
+
+  it.skipIf(!windows)(
+    "refuses to run, before it loads the probe, when started any other way, a former marker included",
+    { timeout: 120_000 },
+    () => {
+      const dir = scratch();
+      const env = {
+        SystemRoot: process.env.SystemRoot,
+        PATH: dirname(process.execPath),
+        TEMP: dir,
+        TMP: dir,
+        COPILOT_BINARY: join(dir, "no-such-copilot.exe"),
+        HKN_CAPTURE_IN_JOB: "1",
+      };
+      for (const args of [["no"], ["--job", newJobName(), "no"]]) {
+        const result = spawnSync(process.execPath, [join(CAPTURE, "interactive-approval-inner.mjs"), ...args], {
+          cwd: dir,
+          env,
+          encoding: "utf8",
+          timeout: 90_000,
+        });
+        expect(result.status, result.stderr).toBe(2);
+        expect(result.stderr).toMatch(/started only by job-launch\.ps1|refusing to run: not contained in job/);
+      }
+      // The probe would have made its folder in TEMP first thing.
+      expect(readdirSync(dir)).toEqual([]);
+    },
+  );
+});
+
+describe.skipIf(!windows)("checking the job from inside (Windows)", { timeout: 180_000 }, () => {
+  /** An inner run that reports what assertInOwnJob says for its first argument into `out`, then exits. */
+  function checker(dir) {
+    const script = join(dir, "check.mjs");
+    const out = join(dir, "check.json");
+    writeFileSync(
+      script,
+      `import { writeFileSync } from "node:fs";
+const { assertInOwnJob } = await import(${JSON.stringify(pathToFileURL(join(CAPTURE, "job-launch.mjs")).href)});
+try { writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ok: true, result: await assertInOwnJob(process.argv[2]) })); }
+catch (error) { writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ok: false, message: error.message })); }`,
+    );
+    return { script, out };
+  }
+
+  it("passes in its own job, and refuses a name that is not its job", async () => {
+    const dir = scratch();
+    const own = newJobName();
+    const { script, out } = checker(dir);
+    const env = { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH };
+    expect(
+      await runInJob({ file: process.execPath, args: [script, own], env, cwd: dir, jobName: own, onOutput: () => {} }),
+    ).toBe(0);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
+      ok: true,
+      result: { ok: true, inJob: true, killOnClose: true, breakaway: false },
+    });
+    const other = newJobName();
+    expect(
+      await runInJob({
+        file: process.execPath,
+        args: [script, newJobName()],
+        env,
+        cwd: dir,
+        jobName: other,
+        onOutput: () => {},
+      }),
+    ).toBe(0);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/no job named/),
+    });
+  });
+
+  it("refuses its own job when that job is not kill-on-close", async () => {
+    const dir = scratch();
+    const own = newJobName();
+    const { script, out } = checker(dir);
+    const env = { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH };
+    // The run itself exits at once; terminating the job ends whatever is left.
+    expect(
+      await runInJob({
+        file: process.execPath,
+        args: [script, own],
+        env,
+        cwd: dir,
+        jobName: own,
+        noKillOnCloseForTest: true,
+        onOutput: () => {},
+      }),
+    ).toBe(0);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/"inJob":true,"killOnClose":false/),
+    });
+  });
+
+  it("refuses outside any job of its own, even with a real job's name", async () => {
+    await expect(assertInOwnJob(newJobName())).rejects.toThrow(/refusing to run: not contained/);
+  });
+});
+
+describe.skipIf(!windows)("abrupt death (Windows)", { timeout: 180_000 }, () => {
+  /** Processes whose command line names `dir`, as the system lists them (a look, not a kill). */
+  function processesNaming(dir) {
+    const marker = basename(dir);
+    const result = spawnSync(
+      join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      [
+        "-NoProfile",
+        "-Command",
+        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.Name -ne 'powershell.exe' } | ForEach-Object { $_.ProcessId }`,
+      ],
+      { encoding: "utf8" },
+    );
+    return result.stdout.split(/\s+/).filter(Boolean).map(Number);
+  }
+  async function noneLeft(dir) {
+    const deadline = Date.now() + 15_000;
+    let left = processesNaming(dir);
+    while (left.length > 0 && Date.now() < deadline) {
+      await new Promise((wake) => setTimeout(wake, 300));
+      left = processesNaming(dir);
+    }
+    return left;
+  }
+  async function waitFor(path) {
+    const deadline = Date.now() + 60_000;
+    while (!existsSync(path)) {
+      if (Date.now() > deadline) throw new Error(`no ${path}`);
+      await new Promise((wake) => setTimeout(wake, 100));
+    }
+  }
+
+  /** An outer probe stand-in: a Node process that runs the tree in a job, and waits. */
+  function outer(dir) {
+    const script = join(dir, "tree.cjs");
+    writeFileSync(script, TREE);
+    const pids = join(dir, "pids.json");
+    const driver = join(dir, "outer.mjs");
+    writeFileSync(
+      driver,
+      `const { runInJob, newJobName } = await import(${JSON.stringify(pathToFileURL(join(CAPTURE, "job-launch.mjs")).href)});
+process.exit(await runInJob({ file: process.execPath, args: [${JSON.stringify(script)}, ${JSON.stringify(pids)}, "stay"], env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH }, cwd: ${JSON.stringify(dir)}, jobName: newJobName(), onOutput: () => {} }));`,
+    );
+    const child = spawn(process.execPath, [driver], {
+      cwd: dir,
+      stdio: "ignore",
+      env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH },
+    });
+    return { child, pids };
+  }
+
+  it.each([
+    ["while the helper is still starting", false],
+    ["with the run's whole tree running", true],
+  ])("leaves nothing when the outer probe dies %s", async (_, running) => {
+    const dir = scratch();
+    const { child, pids } = outer(dir);
+    if (running) await waitFor(pids);
+    else await new Promise((wake) => setTimeout(wake, 150));
+    child.kill();
+    expect(await noneLeft(dir)).toEqual([]);
+    if (existsSync(pids)) expect(await settle(JSON.parse(readFileSync(pids, "utf8")))).toEqual([]);
+  });
+
+  it.each([
+    ["before it creates the run", false],
+    ["with the run's whole tree running", true],
+  ])("leaves nothing when the helper dies %s", async (_, running) => {
+    const dir = scratch();
+    const script = join(dir, "tree.cjs");
+    writeFileSync(script, TREE);
+    const pids = join(dir, "pids.json");
+    let launcher;
+    const run = runInJob({
+      file: process.execPath,
+      args: [script, pids, "stay"],
+      env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH },
+      cwd: dir,
+      jobName: newJobName(),
+      onOutput: () => {},
+      onLauncher: (spawned) => (launcher = spawned),
+    });
+    if (running) await waitFor(pids);
+    launcher.kill();
+    expect(await run).not.toBe(0);
+    expect(await noneLeft(dir)).toEqual([]);
+    if (existsSync(pids)) expect(await settle(JSON.parse(readFileSync(pids, "utf8")))).toEqual([]);
   });
 });

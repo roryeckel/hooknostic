@@ -178,20 +178,31 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
     `evidence.json`, and the screen into `after-no.txt`, the moment it is
     known. No reason is typed. Anything but a confirmed close fails the run,
     and `deny`'s Esc follows only a confirmed close.
-  - **Containment, from creation.** On Windows the probe re-runs itself, the
-    same command line, inside a Windows Job Object before it starts anything
-    (`job-launch.mjs`, `job-launch.ps1`). It uses Windows PowerShell and the
-    Win32 API through Add-Type, with no added dependency:
-    - the launcher creates the inner run with `CREATE_SUSPENDED`, assigns it to
-      a kill-on-close job whose only handle it holds, and only then resumes
-      it, so the PTY host, ConPTY's console host, Copilot and everything they
-      start are in the job from birth. No process is assigned or ended by PID;
+  - **Containment, from creation.** On Windows the command line
+    (`interactive-approval-probe.mjs`, unchanged) runs the probe inside a
+    named Windows Job Object before it starts anything (`job-launch.mjs`,
+    `job-launch.ps1`). It uses Windows PowerShell and the Win32 API through
+    Add-Type, with no added dependency:
+    - the launcher creates the run already in a kill-on-close job whose only
+      handle it holds: `PROC_THREAD_ATTRIBUTE_JOB_LIST` through
+      `STARTUPINFOEX` (Windows 10 or later). There is no moment when the run
+      is outside the job, nothing is left suspended, and nothing is assigned
+      or ended by PID. The PTY host, ConPTY's console host, Copilot and
+      everything they start are in the job from birth;
+    - the run is a dedicated entry, `interactive-approval-inner.mjs`, which
+      only the launcher starts, with `--job <name>` first. Before it loads or
+      starts anything else, it checks (`job-check.ps1`) that it is in that
+      named job, kill-on-close with no breakaway allowed, and exits 2
+      otherwise. No setting skips the check. The probe's body,
+      `interactive-approval-run.mjs`, only defines `runApproval`, so loading
+      it runs nothing;
     - the job allows no breakaway. libuv's own job for a run's children nests
       inside it, and a detached child (how the PTY host starts) stays in it.
       `scripts/copilot-job-launch.test.mjs` shows both by effect on Node
-      stand-in trees;
-    - the inner run gets exactly the environment the outer one had, plus
-      `HKN_CAPTURE_IN_JOB=1`, and nothing of the launcher's PowerShell.
+      stand-in trees, and that killing the outer process, or the launcher,
+      at any stage leaves no stand-in running;
+    - the run gets exactly the environment the outer one had, and nothing of
+      the launcher's PowerShell.
   - **Teardown** runs on every path inside the run, after the evidence writes
     even if one fails. `/exit` is sent only when the dialog is known to be
     resolved; it is never typed into an open dialog or a reason field. Then

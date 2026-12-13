@@ -607,6 +607,11 @@ const INVENTORY = {
       1,
       "excepted: the Job Object launcher (job-launch.ps1), Windows PowerShell from toolFolder() with toolEnvironment(); it starts the same runner again inside the job, whose harness launch is built and checked there",
     ],
+    [
+      "const check = spawn(",
+      1,
+      "excepted: the job check (job-check.ps1), Windows PowerShell from toolFolder() with toolEnvironment(); it starts no harness",
+    ],
   ],
   ".capture/copilot/installed-plugin-probe.mjs": [
     [

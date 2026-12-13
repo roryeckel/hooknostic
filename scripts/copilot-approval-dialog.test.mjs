@@ -23,6 +23,8 @@ import {
 } from "../.capture/copilot/approval-dialog.mjs";
 
 const PROBE = fileURLToPath(new URL("../.capture/copilot/interactive-approval-probe.mjs", import.meta.url));
+const INNER = fileURLToPath(new URL("../.capture/copilot/interactive-approval-inner.mjs", import.meta.url));
+const RUN = fileURLToPath(new URL("../.capture/copilot/interactive-approval-run.mjs", import.meta.url));
 
 // The dialog as 1.0.106 drew it on 2026-12-12 (kept final.txt), frame trimmed.
 const dialog = (cursor, extra = []) =>
@@ -349,19 +351,36 @@ describe("clearing the probe's folder", () => {
 });
 
 describe("the probe", () => {
-  const source = readFileSync(PROBE, "utf8");
+  const source = readFileSync(RUN, "utf8");
+  const outer = readFileSync(PROBE, "utf8");
+  const inner = readFileSync(INNER, "utf8");
 
-  it("runs itself in a job from creation, confirms No by the log, and ends through finishRun", () => {
-    const reexec = source.indexOf("const jobExit = await reexecInJob();");
-    expect(reexec).toBeGreaterThan(-1);
-    // Before anything starts: the playback server, the folder, the terminal.
-    for (const later of ["startModelPlayback", "clearProbeRoot(ROOT);", "startPtyHost(BIN"]) {
-      expect(source.indexOf(later), later).toBeGreaterThan(reexec);
-    }
+  it("runs, on Windows, only through the dedicated inner entry, which checks its job before anything else", () => {
+    expect(outer).toContain("process.exit(await runEntryInJob({ entry, args }));");
+    expect(outer).not.toMatch(/HKN_CAPTURE_IN_JOB|reexecInJob/);
+    const check = inner.indexOf("await assertInOwnJob(taken.jobName);");
+    expect(check).toBeGreaterThan(-1);
+    expect(inner.indexOf("interactive-approval-run.mjs")).toBeGreaterThan(check);
+    // The inner entry imports nothing at load but the job check.
+    expect(inner.match(/^import .*$/gm)).toEqual(['import { assertInOwnJob, takeJobName } from "./job-launch.mjs";']);
+  });
+
+  it("does nothing when the probe's body is loaded, so it cannot be run around the job", () => {
+    // Everything but the header comment and the import statements.
+    const afterImports = source
+      .replace(/^\/\/.*\n/gm, "")
+      .replace(/^import [^;]*?from\s+"[^"]+";\n/gm, "")
+      .trim();
+    expect(afterImports.startsWith("/** One probe run")).toBe(true);
+    expect(afterImports).toMatch(/^\/\*\*[^]*?\*\/\nexport async function runApproval\(argv\) \{[^]*\n\}$/);
+    expect(source).not.toMatch(/process\.argv|process\.exit\(/);
+  });
+
+  it("confirms No by the log, and ends through finishRun", () => {
     expect(source).toContain("denied: () => deniedInLog((callId ??= requestedCallId())),");
     expect(source).toContain("await endSession(child, () => exited, { confirmed: resolved });");
     expect(source).toContain("const done = await finishRun({");
-    expect(source).toContain("process.exit(done.exitCode);");
+    expect(source).toContain("return done.exitCode;");
   });
 
   it("assigns nothing by PID, and retries the prompt only through retrySubmit", () => {
