@@ -300,10 +300,11 @@ describe("OpenCode project components", () => {
           url: "https://example.invalid/mcp",
           headers: { Authorization: "Bearer ${HOOKNOSTIC_PROJECT_TOKEN}" },
         },
-        signsIn: {
+        // The same header and no override: the switch is never read off a declared Authorization.
+        unnamed: {
           type: "streamable-http",
           url: "https://example.invalid/oauth",
-          headers: { "X-Tenant": "${HOOKNOSTIC_PROJECT_TOKEN}" },
+          headers: { Authorization: "Bearer ${HOOKNOSTIC_PROJECT_TOKEN}" },
         },
         absent: { type: "sse", url: "https://example.invalid/${HOOKNOSTIC_PROJECT_ABSENT}/sse" },
         local: { type: "stdio", command: "node" },
@@ -319,7 +320,12 @@ describe("OpenCode project components", () => {
       headers: { Authorization: "Bearer project-token" },
       oauth: false,
     });
-    expect(config.mcp?.["signsIn"]).not.toHaveProperty("oauth");
+    expect(config.mcp?.["unnamed"]).toEqual({
+      type: "remote",
+      url: "https://example.invalid/oauth",
+      headers: { Authorization: "Bearer project-token" },
+      enabled: true,
+    });
     expect(config.mcp?.["absent"]).toMatchObject({ enabled: false, oauth: false });
     expect(config.mcp?.["local"]).not.toHaveProperty("oauth");
   });

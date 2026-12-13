@@ -251,14 +251,15 @@ because Codex has no equivalent native field.
   with its declared headers only.** OpenCode keeps OAuth auto-detection on for
   every remote server unless its entry carries `oauth: false`, and the generated
   module had no way to write that. A server whose only credential is a static
-  header therefore ended `needs_auth`, with an OAuth sign-in offered, when the
-  header was rejected, where its author meant it to fail
+  header therefore ended `needs_auth` when the header was rejected, and on 2.x
+  with an OAuth sign-in listed for it, where its author meant it to fail
   (`.capture/mcp-header-auth`, issue #374).
 - **It is an override, not a portable declaration.** The source is the Agent
   Plugins `mcp.json`, which Hooknostic validates and does not redefine, so the
   setting cannot live there. `components.mcpOverrides` already holds what one
   target needs said that the standard has no word for, and it is keyed by
-  target, which is how far the evidence reaches: only OpenCode has a switch.
+  target, which is how far the evidence reaches: only OpenCode documents a
+  switch, and only OpenCode's was run.
 - **A target without the switch fails the build.** An adapter declares
   `projectMcpOptions.oauthOptOut`, as it declares startup timeouts, and core
   raises HN205 for any other target. Dropping the setting would ship a server
@@ -279,12 +280,17 @@ because Codex has no equivalent native field.
   setting states it in its own override.
 - **Packages are unchanged.** `mcpOverrides` is direct-source-only, and a
   package's remote declaration stays as the standard defines it.
-- **The other targets, for the record.** Claude Code 2.1.345, Codex 0.177.3 and
-  pi 1.3.0 each treat a declared `Authorization` header as the server's whole
-  credential and look for no sign-in when it is rejected; for another header
-  name they do look. GitHub Copilot CLI 1.0.102 and 1.0.123 look in both cases.
-  Their documentation names no per-server switch to turn that off, so there is
-  nothing for the override to write, and it is refused there.
+- **The other targets, for the record.** With a declared `Authorization` header
+  rejected, Claude Code 2.1.345 and pi 1.3.0 reported the server failed and
+  made no OAuth request, and Codex 0.177.3 made none either, though its session
+  said to sign in where the 401 carried a challenge. With an `x-api-key`
+  header, or none, all three looked for a sign-in: Codex from `mcp list` only.
+  GitHub Copilot CLI 1.0.102 and 1.0.123 requested OAuth metadata in both
+  cases. Their documentation names no per-server switch to turn that off, so
+  there is nothing for the override to write, and it is refused there. It is
+  refused even where an `Authorization` header already has the effect: one
+  header name on three harnesses is not evidence the setting is a no-op, and a
+  refusal is something an author can act on.
 
 ## Boundaries
 

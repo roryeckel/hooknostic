@@ -2,8 +2,14 @@
   "harness": "copilot",
   "version": "1.0.123",
   "platform": "win32",
-  "command": "copilot -p, one print-mode session against a loopback model",
+  "command": "copilot mcp list, then copilot -p, one print-mode session against a loopback model",
+  "list": {
+    "exitCode": 0,
+    "requests": 0
+  },
   "exitCode": 0,
+  "printed": "DONE",
+  "modelRequests": 1,
   "cases": {
     "accepted": {
       "peer": "header-only",

@@ -3,17 +3,18 @@
   "version": "0.177.3",
   "platform": "win32",
   "command": "codex mcp list --json, then codex exec against a loopback model answering 503",
+  "exitCode": 0,
   "session": {
     "exitCode": 1,
-    "modelAnswered503": true,
+    "modelRequests": 1,
     "reported": [
-      "WARN codex_mcp_startup: MCP server unavailable server_name=\"authRejected\" reason=\"HTTP response error\"",
-      "WARN codex_mcp_startup: MCP server unavailable server_name=\"authRejectedChallenge\" reason=\"authentication required; sign in to the MCP server\"",
-      "WARN codex_mcp_startup: MCP server unavailable server_name=\"issuerAuthRejected\" reason=\"authentication required; sign in to the MCP server\"",
       "WARN codex_mcp_startup: MCP server unavailable server_name=\"bearerEnvRejected\" reason=\"HTTP response error\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"authRejectedChallenge\" reason=\"authentication required; sign in to the MCP server\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"authRejected\" reason=\"HTTP response error\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"issuerAuthRejected\" reason=\"authentication required; sign in to the MCP server\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"noHeaders\" reason=\"HTTP response error\"",
       "WARN codex_mcp_startup: MCP server unavailable server_name=\"issuerApiKeyRejected\" reason=\"authentication required; sign in to the MCP server\"",
-      "WARN codex_mcp_startup: MCP server unavailable server_name=\"apiKeyRejected\" reason=\"HTTP response error\"",
-      "WARN codex_mcp_startup: MCP server unavailable server_name=\"noHeaders\" reason=\"HTTP response error\""
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"apiKeyRejected\" reason=\"HTTP response error\""
     ],
     "requests": {
       "accepted": [

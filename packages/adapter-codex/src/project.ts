@@ -220,7 +220,7 @@ const nativeProjectComponentProfiles: readonly AgentPluginProjectionProfile[] = 
           date: "2026-12-13",
           method: "live-probe",
           artifact: ".capture/mcp-header-auth",
-          what: "codex mcp list --json and one codex exec against a loopback model, with an isolated CODEX_HOME: a Streamable HTTP server declaring an Authorization header, in http_headers or as bearer_token_env_var, reported auth_status bearer_token with no request sent, and the session's connect sent one initialize, got 401 and requested no OAuth metadata. A server declaring an x-api-key header, or none, got OAuth metadata requests from mcp list (auth_status unsupported, or not_logged_in against a peer with an issuer) and none from the session.",
+          what: "codex mcp list --json and one codex exec against a loopback model, with an isolated CODEX_HOME: a Streamable HTTP server declaring an Authorization header, in http_headers or as bearer_token_env_var, reported auth_status bearer_token with no request sent, and the session's connect sent one initialize, got 401 and requested no OAuth metadata. The session reported each rejected server unavailable, and said to sign in to it where the 401 carried a WWW-Authenticate challenge. A server declaring an x-api-key header, or none, got OAuth metadata requests from mcp list (auth_status unsupported, or not_logged_in against a peer with an issuer) and none from the session.",
         },
         {
           version: "0.156.1",

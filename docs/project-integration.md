@@ -236,29 +236,39 @@ declared headers only:
 
 ```ts
 mcpOverrides: {
-  opencode: { servers: { search: { oauth: false } } },
+  opencode: { servers: { tracker: { oauth: false } } },
 },
 ```
 
 OpenCode keeps OAuth auto-detection on for every remote server, declared headers
-or not. When the server rejects its header, OpenCode reports `needs_auth` and
-offers an OAuth sign-in; 1.18.18 and 2.0.17 first ask the server for OAuth
-metadata it may not have, and 2.5.1 does not. Nobody can complete a sign-in in
-an unattended run. With the override the generated module writes OpenCode's own
-`oauth: false`, and no sign-in is offered. 1.18.18 and 2.0.17 then report the
-server `failed`; 2.5.1 still reports `needs_auth`, with an error that names the
-401. The setting is never inferred from the headers, because a server may send
-a header and still sign in with OAuth. It is `false` or absent, remote servers
-only, and a package source has no equivalent.
+or not. When the server rejects its header, OpenCode reports `needs_auth`
+instead of failing the server. 1.18.18 and 2.0.17 first ask the server for OAuth
+metadata it may not have; 2.5.1 does not. On 2.x the status API also lists an
+OAuth sign-in for the server, which nobody can complete in an unattended run.
 
-Only OpenCode has such a switch, so the override fails the build on every other
-target instead of being dropped. For an `Authorization` header none is needed
-there: Claude Code, Codex and pi each treat a declared `Authorization` header as
-the server's whole credential and look for no OAuth sign-in when it is rejected.
-For any other header name they do look, and GitHub Copilot CLI looks even with an
-`Authorization` header. Evidence, builds and limits:
+With the override the generated module writes OpenCode's own `oauth: false`.
+1.18.18 and 2.0.17 then make no OAuth request and report the server `failed`.
+2.5.1 still reports `needs_auth`, with an error that names the 401. Neither 2.x
+build lists a sign-in. The setting is never inferred from the headers, because a
+server may send a header and still sign in with OAuth. It is `false` or absent,
+remote servers only, and a package source has no equivalent.
+
+OpenCode is the only target whose documentation names a per-server switch, so
+the override fails the build on every other target instead of being dropped.
+What the others did with a rejected header, in the builds probed:
+
+- Claude Code and pi reported the server failed and made no OAuth request when
+  the declared header was `Authorization`. With an `x-api-key` header, or none,
+  they looked for a sign-in.
+- Codex made no OAuth request for a declared `Authorization` header, from
+  `codex mcp list` or from a session. Its session still said to sign in where
+  the server's 401 carried a `WWW-Authenticate` challenge. With an `x-api-key`
+  header, or none, `codex mcp list` requested OAuth metadata and the session
+  did not.
+- GitHub Copilot CLI requested OAuth metadata whichever header was declared.
+
+Evidence, builds and limits:
 [`.capture/mcp-header-auth`](../.capture/mcp-header-auth/README.md).
-
 Codex must trust the project before it reads project MCP configuration. Same-named
 servers merge across home, project, nested, and command-line configuration;
 Hooknostic refuses local unowned collisions but does not read or change personal

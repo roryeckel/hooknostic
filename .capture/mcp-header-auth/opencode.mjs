@@ -4,30 +4,35 @@
 //
 // usage: HKN_OPENCODE_BINARY=<native opencode> node .capture/mcp-header-auth/opencode.mjs [--scratch <dir>] [--out <file>]
 //
-// One run declares every case three ways, each against a loopback peer of its
-// own so its requests are attributable:
-// - a host layer (OPENCODE_CONFIG_CONTENT), as a user would write the entry;
+// One run declares its cases by three routes, each case against a loopback peer
+// of its own so its requests are attributable:
+// - a host layer (OPENCODE_CONFIG_CONTENT), as a user would write the entry:
+//   every combination, the accepted-header controls included;
 // - a probe plugin, through the route a generated module uses (the v2 MCP
-//   editor, the v1 config hook);
+//   editor, the v1 config hook): a rejected header with and without the switch;
 // - the real projection: `hooknostic sync` over a direct MCP source, with and
 //   without `components.mcpOverrides.opencode.servers.<name>.oauth: false`.
+// Two more cases replace a host entry carrying `oauth: false`, one by each of
+// the other routes. A run that did not observe every case writes no record.
 // The build's family (1.x or 2.x) is read from `--version`. Run
 // `pnpm run bundle` first: the projection is the bundled CLI's.
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  accountProfile,
   assertCaseLaunch,
   caseEnvironment,
   caseLaunch,
+  npmCache,
+  PACKAGE_TOOL_SETTINGS,
   reportProfileLimit,
-  toolEnvironment,
-  toolFolder,
 } from "../../scripts/isolated-launch.mjs";
+import { reap, reapOnExit, spawnOwned } from "../opencode-permission/process-tree.mjs";
 import { startOAuthMcp } from "../opencode-v2/oauth-mcp.mjs";
 import { startHeaderPeer, summarize, TOKEN, WRONG_TOKEN } from "./peer.mjs";
 
@@ -51,6 +56,18 @@ const project = join(root, "project");
 await mkdir(join(project, ".opencode/plugins"), { recursive: true });
 await mkdir(join(project, "portable"), { recursive: true });
 console.log(JSON.stringify({ root }));
+// However this run ends, the `serve` it started is stopped first, tree and all,
+// and then a temporary root is removed. A folder the caller named is the
+// caller's and stays for inspection.
+reapOnExit();
+process.on("exit", () => {
+  if (scratch !== undefined) return;
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // Left for the next cleanup: a harness can still hold a file on Windows.
+  }
+});
 
 const dirs = Object.fromEntries(["home", "config", "data", "cache", "state"].map((name) => [name, join(root, name)]));
 for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
@@ -176,15 +193,14 @@ await writeFile(
   )};\n`,
 );
 
-/** A tool this runner starts itself (git, npm, the bundled CLI): no harness, no inherited secret. */
-function tool(command, commandArgs, { shell = false } = {}) {
-  const result = spawnSync(command, commandArgs, {
-    cwd: project,
-    env: toolEnvironment(),
-    encoding: "utf8",
-    timeout: 180000,
-    shell,
-  });
+// The tools this runner starts itself (git, the bundled CLI, npm) get a checked
+// launch of their own, as the playback lane's package steps do: homes inside the
+// run, no inherited credential, and npm's and pnpm's inherited settings dropped.
+const toolLaunch = caseLaunch({ scratch: root, caseRoot: join(root, "tools"), drop: [...PACKAGE_TOOL_SETTINGS] });
+function tool(command, commandArgs, extra = {}) {
+  const { env, expected } = caseEnvironment(toolLaunch, { PWD: project, ...extra });
+  assertCaseLaunch(toolLaunch, project, env, expected);
+  const result = spawnSync(command, commandArgs, { cwd: project, env, encoding: "utf8", timeout: 180000 });
   if (result.status !== 0) {
     throw new Error(`${command} ${commandArgs.join(" ")} exited ${result.status}\n${result.stdout}${result.stderr}`);
   }
@@ -222,19 +238,27 @@ if (family === "v1") {
   // OpenCode 1.x installs @opencode-ai/plugin into every config folder that holds
   // a plugin before it loads one, and waits on it; the playback lane prepares it
   // the same way (packages/cli/test/harness-playback.ts).
+  // npm's own script under this Node, so no shell assembles the command line
+  // and a scratch path with a space in it stays one argument.
+  const npm = [
+    join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js"),
+    join(dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js"),
+  ].find((path) => existsSync(path));
+  if (npm === undefined) throw new Error(`no npm-cli.js beside ${process.execPath}; OpenCode 1.x needs its plugin dependency installed`);
   for (const dir of [join(project, ".opencode"), join(dirs.config, "opencode")]) {
     await mkdir(dir, { recursive: true });
     tool(
-      "npm",
-      ["install", "--prefix", dir, "--ignore-scripts", "--no-fund", "--no-audit", "--save-exact", `@opencode-ai/plugin@${version}`],
-      { shell: process.platform === "win32" },
+      process.execPath,
+      [npm, "install", "--prefix", dir, "--ignore-scripts", "--no-fund", "--no-audit", "--save-exact", `@opencode-ai/plugin@${version}`],
+      // Only the cache is set back, where the outer environment names it.
+      { npm_config_cache: npmCache(process.env, { home: accountProfile() }) },
     );
   }
 }
 
 reportProfileLimit(family === "v1" ? "opencode-v1" : "opencode-v2", project);
 const port = 47800 + Math.floor(Math.random() * 180);
-const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+const child = spawnOwned(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
   cwd: project,
   env: environment({
     HKN_HEADER_AUTH_TRACE: trace,
@@ -310,7 +334,10 @@ try {
     for (const [name, status] of Object.entries(statuses)) {
       if (!status.integrationID) continue;
       const integration = (await get(`/api/integration/${encodeURIComponent(status.integrationID)}`))?.data;
-      integrations[name] = (integration?.methods ?? []).map((method) => method.type);
+      // A lookup that failed is not an integration with no method.
+      integrations[name] = Array.isArray(integration?.methods)
+        ? integration.methods.map((method) => method.type)
+        : "lookup failed";
     }
   }
   pluginTrace = (await readFile(trace, "utf8").catch(() => ""))
@@ -319,10 +346,8 @@ try {
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 } finally {
-  child.kill();
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore" });
-  }
+  // The whole tree, before anything else looks at the folder it holds.
+  reap(child);
   for (const peer of Object.values(peers)) await peer.close();
 }
 
@@ -361,11 +386,24 @@ const record = {
 };
 const text = JSON.stringify(record, null, 2) + "\n";
 console.log(text);
-if (out !== undefined) await writeFile(out, text, { flag: "wx" });
-// A folder the caller named is the caller's and stays for inspection; a temporary one is removed.
-if (scratch === undefined) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
-const unlisted = Object.entries(record.cases).filter(([, entry]) => entry.status === "not listed");
-if (unlisted.length > 0) {
-  console.error(`not listed: ${unlisted.map(([name]) => name).join(", ")}\n${output.slice(-2000)}`);
+// A run is a record only if it observed every case: each one listed and
+// settled, every sign-in lookup answered, and the control whose header the
+// peer accepts connected. Anything else is a failed run, never a negative
+// observation, and writes no record.
+const problems = [
+  ...Object.entries(record.cases)
+    .filter(([, entry]) => entry.status === "not listed" || entry.status === "pending")
+    .map(([name, entry]) => `${name} is ${entry.status}`),
+  ...Object.entries(record.cases)
+    .filter(([, entry]) => entry.signIn === "lookup failed")
+    .map(([name]) => `${name}: its integration could not be read`),
+  ...Object.entries(record.cases)
+    .filter(([, entry]) => entry.credential === "accepted" && entry.status !== "connected")
+    .map(([name, entry]) => `${name}, whose header the peer accepts, is ${entry.status}`),
+];
+if (problems.length > 0) {
+  console.error(`no record written: ${problems.join("; ")}\n${output.slice(-2000)}`);
   process.exitCode = 1;
+} else if (out !== undefined) {
+  await writeFile(out, text, { flag: "wx" });
 }

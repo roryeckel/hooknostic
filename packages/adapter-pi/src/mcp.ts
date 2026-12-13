@@ -97,7 +97,7 @@ export const nativePiMcpValidations: AgentPluginProjectionProfile["source"]["val
     date: "2026-12-13",
     method: "live-probe",
     artifact: ".capture/mcp-header-auth",
-    what: "pi mcp list with an isolated agent directory, no model: a user-level mcp.json HTTP server whose declared Authorization header a loopback peer rejected with 401 was reported failed (MCP server requires authentication) after one request, with or without an issuer behind the peer; one declaring an x-api-key header, or none, was reported needs sign-in. pi mcp list loads no extension, so a server registered with pi.registerMcpServer, the projection's own route, was not run",
+    what: "pi mcp list with an isolated agent directory, no model: a user-level mcp.json HTTP server whose declared Authorization header a loopback peer rejected with 401 was reported failed (MCP server requires authentication) after one request, with or without an issuer behind the peer; one declaring an x-api-key header, or none, was reported needs sign-in. The servers were declared in mcp.json; one registered with pi.registerMcpServer, the projection's own route, was not run",
   },
 ];
 

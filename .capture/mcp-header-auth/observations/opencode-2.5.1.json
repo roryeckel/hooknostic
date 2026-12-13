@@ -34,7 +34,6 @@
         "POST /mcp server/discover [Authorization]",
         "POST /mcp initialize [Authorization]",
         "POST /mcp notifications/initialized [Authorization]",
-        "GET /mcp [Authorization]",
         "POST /mcp initialize [Authorization]",
         "POST /mcp notifications/initialized [Authorization]",
         "GET /mcp [Authorization]",

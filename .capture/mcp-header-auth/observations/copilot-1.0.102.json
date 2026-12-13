@@ -2,8 +2,14 @@
   "harness": "copilot",
   "version": "1.0.102",
   "platform": "win32",
-  "command": "copilot -p, one print-mode session against a loopback model",
+  "command": "copilot mcp list, then copilot -p, one print-mode session against a loopback model",
+  "list": {
+    "exitCode": 0,
+    "requests": 0
+  },
   "exitCode": 0,
+  "printed": "DONE",
+  "modelRequests": 1,
   "cases": {
     "accepted": {
       "peer": "header-only",
@@ -26,6 +32,10 @@
         "POST /mcp server/discover [Authorization]",
         "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
         "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /mcp/.well-known/oauth-protected-resource [Authorization]",
+        "POST /mcp server/discover [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
         "GET /mcp/.well-known/oauth-protected-resource [Authorization]"
       ]
     },
@@ -35,10 +45,6 @@
       "credential": "rejected",
       "status": "no tool offered to the model",
       "requests": [
-        "POST /mcp server/discover [Authorization]",
-        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
-        "GET /.well-known/oauth-protected-resource [Authorization]",
-        "GET /mcp/.well-known/oauth-protected-resource [Authorization]",
         "POST /mcp server/discover [Authorization]",
         "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
         "GET /.well-known/oauth-protected-resource [Authorization]",
@@ -89,6 +95,8 @@
       "credential": "rejected",
       "status": "no tool offered to the model",
       "requests": [
+        "POST /http server/discover [x-api-key]",
+        "GET /.well-known/oauth-protected-resource [x-api-key]",
         "POST /http server/discover [x-api-key]",
         "GET /.well-known/oauth-protected-resource [x-api-key]"
       ]

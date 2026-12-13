@@ -1124,7 +1124,12 @@ describe("complete project integration", { timeout: PROJECT_CYCLES_TIMEOUT_MS },
           url: "https://example.invalid/mcp",
           headers: { Authorization: "Bearer literal" },
         },
-        signsIn: { type: "streamable-http", url: "https://example.invalid/oauth" },
+        // The same header and no override: the setting is never read off a declared Authorization.
+        unnamed: {
+          type: "streamable-http",
+          url: "https://example.invalid/oauth",
+          headers: { Authorization: "Bearer literal" },
+        },
       },
     });
     await writeFile(join(root, "mcp.json"), source);
@@ -1149,10 +1154,49 @@ describe("complete project integration", { timeout: PROJECT_CYCLES_TIMEOUT_MS },
       });
     }
     expect(servers["headerOnly"]).toMatchObject({ type: "remote", url: "https://example.invalid/mcp", oauth: false });
-    expect(servers["signsIn"]).toMatchObject({ type: "remote", url: "https://example.invalid/oauth" });
-    expect(servers["signsIn"]).not.toHaveProperty("oauth");
+    expect(servers["unnamed"]).toMatchObject({
+      type: "remote",
+      url: "https://example.invalid/oauth",
+      headers: { Authorization: "Bearer literal" },
+    });
+    expect(servers["unnamed"]).not.toHaveProperty("oauth");
     expect(await readFile(join(root, "mcp.json"), "utf8")).toBe(source);
     expect((await runProject({ ...options, command: "verify" })).ok).toBe(true);
+  });
+  // The refusal is HN205 on the target, and not an omission `onUnsupported`
+  // can accept: a declared Authorization header does not make the setting a
+  // no-op Hooknostic may assume (.capture/mcp-header-auth).
+  it("refuses the oauth switch as a fatal HN205 on a target without one, whatever onUnsupported says", async () => {
+    const { root, options } = await fixture({
+      components: {
+        mcp: "./mcp.json",
+        onUnsupported: "warn",
+        mcpOverrides: { claude: { servers: { remote: { oauth: false } } } },
+      },
+    });
+    await writeFile(
+      join(root, "mcp.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MCP_SCHEMA,
+        mcpServers: {
+          remote: {
+            type: "streamable-http",
+            url: "https://example.invalid/mcp",
+            headers: { Authorization: "Bearer literal" },
+          },
+        },
+      }),
+    );
+    const synced = await runProject({ ...options, command: "sync" });
+    expect(synced.ok).toBe(false);
+    expect(synced.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN205",
+        severity: "error",
+        target: "claude",
+        message: expect.stringContaining("cannot turn OAuth auto-detection off"),
+      }),
+    );
   });
   // Assigning to `__proto__` on a plain object is silently ignored, so a
   // target-wide timeout used to be lost for a server of that name (#200).

@@ -9,31 +9,27 @@
 // - codex:   `codex mcp list --json`, then one `codex exec` whose model is a
 //            loopback listener answering 503, for the session's own connect.
 //            HKN_CODEX_BINARY, else `codex` on PATH.
-// - pi:      `pi mcp list`, which connects to every enabled server.
+// - pi:      `pi mcp list`, which connects to every enabled server in mcp.json.
 //            HKN_PI_SCRATCH_ROOT and HKN_PI_BINARY (../pi/README.md, "Scratch installs").
-// - copilot: one print-mode session against a loopback model (BYOK), since no
-//            `copilot mcp` command connects. COPILOT_BINARY, else `copilot` on PATH.
+// - copilot: `copilot mcp list`, recorded for whether it contacts a server at
+//            all, then one print-mode session against a loopback model (BYOK).
+//            COPILOT_BINARY, else `copilot` on PATH.
 //
 // No model credential is read and no paid model is called. Each case has a
-// loopback peer of its own, so its requests are attributable; the declarations
-// are the harness's own user-level file, in the shape Hooknostic writes for
-// project delivery. Each harness runs in homes of its own
-// (scripts/isolated-launch.mjs).
-import { spawn, spawnSync } from "node:child_process";
+// loopback peer of its own, so its requests are attributable. The declarations
+// go in each harness's own user-level file: a url and its headers, which is
+// not the route every project projection takes (pi's registers from an
+// extension). Each harness runs in homes of its own
+// (scripts/isolated-launch.mjs). A run that did not observe its control case,
+// the server whose header the peer accepts, writes no record.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { resolveExecutable } from "../../scripts/harness-launch.mjs";
-import {
-  assertCaseLaunch,
-  caseEnvironment,
-  caseLaunch,
-  reportProfileLimit,
-  toolEnvironment,
-  toolFolder,
-} from "../../scripts/isolated-launch.mjs";
+import { assertCaseLaunch, caseEnvironment, caseLaunch, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { reap, reapOnExit, spawnOwned } from "../opencode-permission/process-tree.mjs";
 import { startOAuthMcp } from "../opencode-v2/oauth-mcp.mjs";
 import { startHeaderPeer, summarize, TOKEN, WRONG_TOKEN } from "./peer.mjs";
 
@@ -56,6 +52,18 @@ const root = mkdtempSync(join(realpathSync(scratch ?? tmpdir()), `hooknostic-hea
 const project = join(root, "project");
 mkdirSync(project);
 console.log(JSON.stringify({ root }));
+// However this run ends, every harness tree it started is stopped first, and
+// then a temporary root is removed. A folder the caller named is the caller's
+// and stays for inspection.
+reapOnExit();
+process.on("exit", () => {
+  if (scratch !== undefined) return;
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // Left for the next cleanup: a harness can still hold a file on Windows.
+  }
+});
 
 // Every case has a peer of its own. `header` is the one its declaration carries.
 const peers = {};
@@ -131,14 +139,22 @@ if (harness === "claude") {
     join(state, "mcp-config.json"),
     JSON.stringify({
       mcpServers: Object.fromEntries(
-        Object.entries(declarations).map(([name, server]) => [name, { type: "http", tools: ["*"], ...server }]),
+        Object.entries(declarations).map(([name, server]) => [name, { type: "http", ...server }]),
       ),
     }),
   );
   binary = process.env.COPILOT_BINARY ?? "copilot";
 }
 
-const launch = caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set });
+// GitHub host and gh configuration are dropped as the playback lane drops them
+// for a Copilot child (packages/cli/test/harness-playback.ts): an inherited
+// GH_CONFIG_DIR names gh's real configuration, outside the run.
+const launch = caseLaunch({
+  scratch: root,
+  caseRoot: join(root, "launch"),
+  set,
+  drop: [/^GH_/i, "GITHUB_SERVER_URL", "GITHUB_API_URL"],
+});
 /** A checked launch's environment: the run's homes, no inherited credential or harness setting. */
 function environment(more = {}) {
   const { env, expected } = caseEnvironment(launch, { PWD: project, ...extra, ...more });
@@ -158,24 +174,26 @@ function run(harnessArgs, { env = environment(), input, timeoutMs = 150000 } = {
   const command = shim ? (process.env.ComSpec ?? "cmd.exe") : file;
   const commandArgs = shim ? ["/d", "/s", "/c", file, ...prefix, ...harnessArgs] : [...prefix, ...harnessArgs];
   return new Promise((done, fail) => {
-    const child = spawn(command, commandArgs, { cwd: project, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnOwned(command, commandArgs, { cwd: project, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
     child.stdout.on("data", (chunk) => (stdout += String(chunk)));
     child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    // The whole tree: a shim's child would otherwise keep these pipes open.
     const timer = setTimeout(() => {
-      child.kill();
-      if (process.platform === "win32") {
-        spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore" });
-      }
+      timedOut = true;
+      reap(child);
     }, timeoutMs);
     child.on("error", (error) => {
       clearTimeout(timer);
+      reap(child);
       fail(error);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code, stdout, stderr });
+      reap(child);
+      done({ code, stdout, stderr, timedOut });
     });
     child.stdin.end(input ?? "");
   });
@@ -222,10 +240,17 @@ const mark = () => Object.fromEntries(Object.keys(cases).map((name) => [name, pe
 const record = { harness, version, platform: process.platform };
 let statuses = {};
 let model;
+/** Why this run is no record: a start that timed out, or a control that was not observed. */
+const problems = [];
+const started = (what, result) => {
+  if (result.timedOut) problems.push(`${what} timed out`);
+  return result;
+};
 try {
   if (harness === "claude") {
     record.command = "claude mcp list";
-    const listed = await run(["mcp", "list"]);
+    const listed = started("claude mcp list", await run(["mcp", "list"]));
+    record.exitCode = listed.code;
     // `<name>: <url> (HTTP) - <status>`
     for (const line of listed.stdout.split(/\r?\n/)) {
       const match = /^(\w+): \S+ \(HTTP\) - (.*)$/.exec(line.trim());
@@ -234,7 +259,7 @@ try {
     record.requests = since({});
   } else if (harness === "pi") {
     record.command = "pi mcp list";
-    const listed = await run(["mcp", "list"]);
+    const listed = started("pi mcp list", await run(["mcp", "list"]));
     record.exitCode = listed.code;
     // `<name>: <state>[, n tools] (<exposure>)`, then indented detail lines.
     const lines = listed.stdout.split(/\r?\n/);
@@ -278,14 +303,20 @@ try {
       ].join("\n"),
     );
     record.command = "codex mcp list --json, then codex exec against a loopback model answering 503";
-    const listed = await run(["mcp", "list", "--json"]);
+    const listed = started("codex mcp list", await run(["mcp", "list", "--json"]));
+    record.exitCode = listed.code;
     for (const server of JSON.parse(listed.stdout)) statuses[server.name] = `auth_status ${server.auth_status}`;
     record.requests = since({});
     const from = mark();
-    const session = await run(["exec", "--skip-git-repo-check", "-"], { input: "Synthetic MCP startup probe.\n", timeoutMs: 90000 });
+    const session = started(
+      "codex exec",
+      await run(["exec", "--skip-git-repo-check", "-"], { input: "Synthetic MCP startup probe.\n", timeoutMs: 90000 }),
+    );
     record.session = {
+      // 1 is expected: the model answers 503.
       exitCode: session.code,
-      modelAnswered503: session.stderr.includes("503"),
+      // What the loopback listener itself received, not what the session printed.
+      modelRequests: model.requests.length,
       // Lines of the session's own output that name a case.
       reported: portless(session.stderr)
         .split(/\r?\n/)
@@ -320,8 +351,18 @@ try {
         );
       }
     });
-    record.command = "copilot -p, one print-mode session against a loopback model";
-    const session = await run(
+    record.command = "copilot mcp list, then copilot -p, one print-mode session against a loopback model";
+    // Whether the list command contacts a server at all: it decides that a
+    // session is needed to observe a connection.
+    const listed = started("copilot mcp list", await run(["mcp", "list"], { timeoutMs: 60000 }));
+    record.list = {
+      exitCode: listed.code,
+      requests: Object.values(since({})).reduce((total, requests) => total + requests.length, 0),
+    };
+    const from = mark();
+    const session = started(
+      "copilot -p",
+      await run(
       ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", "--disable-builtin-mcps", "-p", "Reply DONE."],
       {
         env: environment({
@@ -336,10 +377,15 @@ try {
           COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
         }),
       },
+      ),
     );
     record.exitCode = session.code;
-    // Print mode shows no MCP status, so the effect stands in for one: which
-    // case's tool the model was offered.
+    // Everything the session printed, so the record shows whether it reported
+    // any MCP status. The effect stands in for one: which case's tool the model
+    // was offered.
+    record.printed = portless(session.stdout).trim().slice(0, 400);
+    record.modelRequests = model.requests.length;
+    if (model.requests.length === 0) problems.push("the loopback model received no request, so nothing was offered or withheld");
     const offered = new Set(
       model.requests.flatMap((request) => (request.body.tools ?? []).map((entry) => entry.function?.name ?? entry.name)),
     );
@@ -348,7 +394,7 @@ try {
         ? "tool offered to the model"
         : "no tool offered to the model";
     }
-    record.requests = since({});
+    record.requests = since(from);
   }
 } finally {
   for (const peer of Object.values(peers)) await peer.close();
@@ -364,12 +410,25 @@ record.cases = Object.fromEntries(
 delete record.requests;
 const text = JSON.stringify(record, null, 2) + "\n";
 console.log(text);
-if (out !== undefined) writeFileSync(out, text, { flag: "wx" });
-// A folder the caller named is the caller's and stays for inspection; a temporary one is removed.
-if (scratch === undefined) {
-  try {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
-  } catch {
-    // Left for the next cleanup: a harness can still hold a file on Windows.
-  }
+// A run is a record only if it observed every case and its control: the server
+// whose header the peer accepts connected, by this harness's own report.
+// Anything else is a failed run, never a negative observation.
+for (const [name, entry] of Object.entries(record.cases)) {
+  if (entry.status === "not reported") problems.push(`${name} was not reported`);
+}
+const control = record.cases.accepted;
+const connected =
+  harness === "claude"
+    ? /Connected/.test(control.status)
+    : harness === "pi"
+      ? control.status.startsWith("connected")
+      : harness === "codex"
+        ? record.session.requests.accepted.some((line) => line.includes("tools/list"))
+        : control.status === "tool offered to the model";
+if (!connected) problems.push(`the control did not connect (accepted: ${control.status})`);
+if (problems.length > 0) {
+  console.error(`no record written: ${problems.join("; ")}`);
+  process.exitCode = 1;
+} else if (out !== undefined) {
+  writeFileSync(out, text, { flag: "wx" });
 }

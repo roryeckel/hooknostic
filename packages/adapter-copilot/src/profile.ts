@@ -199,7 +199,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     date: "2026-12-13",
     method: "live-probe",
     artifact: ".capture/mcp-header-auth",
-    what: "One print-mode session over a loopback model with isolated state: a user-level http MCP server whose declared Authorization header a loopback peer rejected with 401 got requests for OAuth protected-resource metadata, the header sent along, and its tool was not offered to the model. A server declaring an x-api-key header, or none, was treated the same. Print mode shows no MCP status, so none was read.",
+    what: "copilot mcp list contacted no server, so one print-mode session was run over a loopback model, with isolated state: a user-level http MCP server whose declared Authorization header a loopback peer rejected with 401 got requests for OAuth protected-resource metadata, the header sent along, and its tool was not offered to the model. A server declaring an x-api-key header, or none, was treated the same. The session printed only the model's reply, so no MCP status was read.",
   },
   stopNoticeWatch("1.0.101"),
   subagentStopBlock("1.0.101"),

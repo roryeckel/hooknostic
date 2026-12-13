@@ -183,7 +183,14 @@ describe("OpenCode v2 header-authenticated MCP servers", () => {
       base,
       "header",
       true,
-      { signsIn: { type: "streamable-http", url: "https://signs-in.invalid/mcp" } },
+      {
+        // A declared Authorization header and no override: the switch is never read off the header.
+        unnamed: {
+          type: "streamable-http",
+          url: "https://unnamed.invalid/mcp",
+          headers: { Authorization: "Bearer literal" },
+        },
+      },
       { mcpOAuthDisabledServers: ["probe"] },
     );
     const { registered } = await serve([components], base);
@@ -193,6 +200,11 @@ describe("OpenCode v2 header-authenticated MCP servers", () => {
       disabled: false,
       oauth: false,
     });
-    expect(registered["signsIn"]).toEqual({ type: "remote", url: "https://signs-in.invalid/mcp", disabled: false });
+    expect(registered["unnamed"]).toEqual({
+      type: "remote",
+      url: "https://unnamed.invalid/mcp",
+      headers: { Authorization: "Bearer literal" },
+      disabled: false,
+    });
   });
 });

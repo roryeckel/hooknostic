@@ -3,6 +3,7 @@
   "version": "2.1.345",
   "platform": "win32",
   "command": "claude mcp list",
+  "exitCode": 0,
   "cases": {
     "accepted": {
       "peer": "header-only",
