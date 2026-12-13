@@ -26,6 +26,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { checkHarnessLaunch, launchHarness, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
 import {
+  liveStandInRun,
   processStartTime,
   registeredStandIns,
   registerStandIn,
@@ -358,6 +359,46 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     expect(() => checkHarnessLaunch("codex", file, { cwd: root, self: { VITEST: "true", ...env } })).toThrow(
       /no Windows PowerShell at C:\\nowhere/,
     );
+  });
+
+  it("takes a run as live exactly while its process lives", async () => {
+    const base = join(root, "lifetime");
+    mkdirSync(base);
+    const child = runChild(base, "wait");
+    const folder = await folderOf(child);
+    try {
+      expect(liveStandInRun({ HKN_STAND_IN_RUN: folder })).toEqual({ folder });
+    } finally {
+      child.kill("SIGKILL");
+      await ended(child);
+    }
+    expect(liveStandInRun({ HKN_STAND_IN_RUN: folder }).problem).toMatch(/the process that started .* has ended/);
+  }, 60_000);
+
+  // CI's flake: a PowerShell started for every check, timing out under load,
+  // left a live run looking dead. On Windows the run is its owner pipe, looked
+  // up by one stat, so no process is started: none can be slow, or missing.
+  it.runIf(process.platform === "win32")("identifies a live run on Windows without starting any process", () => {
+    const saved = { SystemRoot: process.env.SystemRoot, windir: process.env.windir };
+    const nowhere = join(root, "no-system-root");
+    try {
+      process.env.SystemRoot = nowhere;
+      process.env.windir = nowhere;
+      const env = {};
+      const run = startStandInRun(env, { base: root });
+      expect(liveStandInRun(env)).toEqual({ folder: run });
+      const folder = join(run, "bin");
+      mkdirSync(folder);
+      const file = join(folder, cmd("codex"));
+      writeFileSync(file, "@exit /b 0\r\n");
+      expect(() => registerStandIn(file, env)).not.toThrow();
+      expect(checkHarnessLaunch("codex", file, { cwd: root, self: { VITEST: "true", ...env } })).toBe(
+        realpathSync.native(file),
+      );
+    } finally {
+      process.env.SystemRoot = saved.SystemRoot;
+      process.env.windir = saved.windir;
+    }
   });
 
   it("starts what the launch check approved: a stand-in with its prefix, a granted real harness as given, nothing else", () => {

@@ -7,11 +7,15 @@
 // its name or content. scripts/harness-launch.mjs accepts a launch under the
 // test runner only for a registered file of a live run.
 //
-// The run is its process instance: the pid and the start time the OS reports
-// for it (probeStartTime), recorded together, and asked again at every check:
-// a process that now holds a recycled pid has another start time, so it is
-// not the run. A host that cannot tell start times is reported when the run
-// starts, and every stand-in launch is then refused with the reason.
+// The run is its process instance, asked again at every check. On Windows it
+// is a named pipe with a random name that the run's process listens on: the
+// pipe exists exactly while that process lives (no child inherits it), so a
+// check is one stat of its name, with no process started and no pid involved
+// (ownerPipe). Elsewhere it is the pid and the start time the OS reports for
+// it (probeStartTime), recorded together: a process that now holds a recycled
+// pid has another start time, so it is not the run. A host that can tell
+// neither is reported when the run starts, and every stand-in launch is then
+// refused with the reason.
 //
 // A messy environment refuses rather than accepts: a stale HKN_STAND_IN_RUN from
 // the developer's shell is replaced when the run starts; a child given no run,
@@ -25,7 +29,7 @@
 //
 // Plain JavaScript with no side effects on import.
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -41,6 +45,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -168,32 +173,101 @@ export function processStartTime(pid, platform = process.platform) {
 let own;
 const ownStartTime = () => (own ??= probeStartTime(process.pid, process.platform));
 
+/** The Windows named-pipe path of a run's owner pipe, by its recorded name. */
+const PIPE_NAME = /^hooknostic-stand-in-run-[0-9a-f-]{36}$/;
+const pipePath = (name) => `\\\\.\\pipe\\${name}`;
+
+/**
+ * Whether the owner pipe `name` exists now, by one stat of its path: no process
+ * is started. Answers `{ live: true }` (it exists; EBUSY, every instance busy,
+ * is also only said of a pipe that exists), `{ gone: true }` (no such pipe), or
+ * `{ unavailable }`, which is never taken as live or as dead.
+ */
+export function probeOwnerPipe(name) {
+  if (typeof name !== "string" || !PIPE_NAME.test(name))
+    return { unavailable: `${JSON.stringify(name)} is no owner pipe name` };
+  try {
+    statSync(pipePath(name));
+    return { live: true };
+  } catch (error) {
+    if (error?.code === "EBUSY") return { live: true };
+    if (error?.code === "ENOENT") return { gone: true };
+    return {
+      unavailable: `the owner pipe ${pipePath(name)} could not be looked up (${error?.code ?? firstLine(error)})`,
+    };
+  }
+}
+
+/**
+ * On Windows, a named pipe this process listens on for as long as it lives,
+ * created and seen to exist before this returns: `{ pipe }`, its name, or
+ * `{ unavailable }`, why there is none. Connections to it (each lookup is one)
+ * are closed at once; it keeps nothing alive.
+ */
+function ownerPipe() {
+  const name = `${PREFIX}${randomUUID()}`;
+  const server = createServer((socket) => socket.destroy());
+  let failed;
+  server.on("error", (error) => {
+    failed ??= error;
+  });
+  try {
+    server.listen(pipePath(name));
+  } catch (error) {
+    return { unavailable: `could not listen on ${pipePath(name)} (${firstLine(error)})` };
+  }
+  server.unref();
+  // The listen binds synchronously; a bind that failed is seen here as no pipe.
+  const seen = probeOwnerPipe(name);
+  if (!seen.live) {
+    server.close();
+    return {
+      unavailable: `the owner pipe ${pipePath(name)} does not exist after listening on it (${
+        failed?.code ?? seen.unavailable ?? "not found"
+      })`,
+    };
+  }
+  return { pipe: name };
+}
+
 /**
  * Starts a run in `env` (vitest.config.ts passes process.env): removes every
  * inherited spelling of STAND_IN_RUN; creates a fresh folder in `base` with an
- * empty registry and this process's pid and start time; names it in `env`;
- * and removes that folder, and only it, when this process exits. Returns it.
+ * empty registry and this process's identity (its pid, and on Windows the name
+ * of its owner pipe, elsewhere its start time); names it in `env`; and removes
+ * that folder, and only it, when this process exits. Returns it.
  *
- * The start time comes from this host's probe, whatever `platform` (which
- * sets only the rules for variable names). If the host cannot tell, the run
- * says so once, here, on stderr, with what was tried, and records the reason:
- * every stand-in of the run is then refused with it. `probe` replaces the
- * host's probe for this process, for a test.
+ * The identity comes from this host, whatever `platform` (which sets only the
+ * rules for variable names). If the host cannot give one, the run says so
+ * once, here, on stderr, with what was tried, and records the reason: every
+ * stand-in of the run is then refused with it. `probe` replaces the host's
+ * method with a start-time probe for this process, for a test.
  */
 export function startStandInRun(env = process.env, { base = tmpdir(), platform = process.platform, probe } = {}) {
   for (const name of Object.keys(env)) if (sameName(name, STAND_IN_RUN, platform)) delete env[name];
   const folder = realpathSync.native(mkdtempSync(join(base, PREFIX)));
   writeFileSync(join(folder, REGISTRY), "");
-  const self = probe ? probe(process.pid) : ownStartTime();
-  const owner =
-    self.started !== undefined
-      ? { pid: process.pid, started: self.started }
-      : { pid: process.pid, unavailable: self.unavailable ?? "the probe found no such process" };
+  let owner;
+  if (probe === undefined && process.platform === "win32") {
+    const self = ownerPipe();
+    owner =
+      self.pipe !== undefined
+        ? { pid: process.pid, pipe: self.pipe }
+        : { pid: process.pid, unavailable: `the run's owner pipe cannot be read on this host: ${self.unavailable}` };
+  } else {
+    const self = probe ? probe(process.pid) : ownStartTime();
+    owner =
+      self.started !== undefined
+        ? { pid: process.pid, started: self.started }
+        : {
+            pid: process.pid,
+            unavailable: `process start times cannot be read on this host: ${self.unavailable ?? "the probe found no such process"}`,
+          };
+  }
   writeFileSync(join(folder, OWNER), JSON.stringify(owner));
   if (owner.unavailable !== undefined) {
     process.stderr.write(
-      `hooknostic: process start times cannot be read on this host: ${owner.unavailable}. ` +
-        `Every stand-in launch in this run (${folder}) will be refused.\n`,
+      `hooknostic: ${owner.unavailable}. Every stand-in launch in this run (${folder}) will be refused.\n`,
     );
   }
   env[STAND_IN_RUN] = folder;
@@ -210,8 +284,9 @@ export function startStandInRun(env = process.env, { base = tmpdir(), platform =
 /**
  * The live run `env` names, as `{ folder }` by real location, or `{ problem }`
  * saying why there is none: none named; its folder, registry or owner record
- * missing; its host unable to tell process start times; or its recorded
- * process instance (pid and start time) gone, or not shown to be there.
+ * missing; its host unable to identify the run's process; or its recorded
+ * process instance (its owner pipe, or its pid and start time) gone, or not
+ * shown to be there.
  */
 export function liveStandInRun(env = process.env, { platform = process.platform } = {}) {
   const named = valueOf(env, STAND_IN_RUN, platform);
@@ -227,7 +302,14 @@ export function liveStandInRun(env = process.env, { platform = process.platform 
     return { problem: `${named} is not a run folder with a registry and an owner record` };
   }
   if (typeof owner?.unavailable === "string") {
-    return { problem: `process start times cannot be read on this host: ${owner.unavailable}` };
+    return { problem: owner.unavailable };
+  }
+  if (typeof owner?.pipe === "string") {
+    // The same process instance: the pipe it listens on for as long as it lives.
+    const now = probeOwnerPipe(owner.pipe);
+    if (now.unavailable !== undefined) return { problem: `the run's owner pipe cannot be read: ${now.unavailable}` };
+    if (now.gone) return { problem: `the process that started ${folder} has ended` };
+    return { folder };
   }
   if (!Number.isInteger(owner?.pid) || typeof owner?.started !== "string") {
     return { problem: `${join(folder, OWNER)} records no process instance` };
