@@ -62,7 +62,15 @@ beforeAll(() => {
     while (!existsSync(t.out) && !ended) await new Promise((wake) => setTimeout(wake, 100));
     return existsSync(t.out) ? JSON.parse(readFileSync(t.out, "utf8")) : undefined;
   })();
-  bounded = { code, whole, logged, end: () => launcher?.kill() };
+  // Its pids are looked at the moment the bound has ended the run, not when
+  // the last test gets to them: a pid freed then and reused by a later test's
+  // process would read as one the bound left running.
+  const checked = (async () => {
+    const pids = await whole;
+    const exit = await code;
+    return { pids, exit, left: pids === undefined ? undefined : await settle(pids) };
+  })();
+  bounded = { checked, code, logged, end: () => launcher?.kill() };
 });
 // A run of part of the file (-t) ends before the bound: end the launcher, and
 // with it the job, rather than leave the tree to outlive the worker. Hooks
@@ -164,9 +172,9 @@ describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", {
     const given = JSON.parse(readFileSync(`${t.out}.given.json`, "utf8"));
     expect(given.argv).toEqual(extraArgs);
     expect(given.cwd.toLowerCase()).toBe(dir.toLowerCase());
-    // Nothing of the launcher's own PowerShell environment.
-    expect(Object.keys(given.env).sort()).toEqual(Object.keys(env).sort());
-    expect(given.env.Odd).toBe("a=b ü");
+    // Exactly the given environment, names and values: nothing of the
+    // launcher's own, whose TEMP and TMP (its tool folder) differ from these.
+    expect(given.env).toEqual(env);
   });
 
   it("fails nonzero and labelled when the job is not empty within the bound, and still ends the tree", async () => {
@@ -466,13 +474,14 @@ process.exit(await runInJob({ file: process.execPath, args: [${JSON.stringify(sc
 
 describe.skipIf(!windows)("the launcher's own bound (Windows)", { timeout: 120_000 }, () => {
   it("bounds the launcher itself: past the timeout it is ended, the tree with it, and the run fails labelled", async () => {
-    const pids = await bounded.whole;
+    const { pids, exit, left } = await bounded.checked;
     expect(pids, "the tree was not whole before the launcher's bound ended it").toBeDefined();
     expect(pids).toHaveLength(5);
-    expect(await bounded.code).toBe(3);
+    expect(exit).toBe(3);
     expect(bounded.logged.join("\n")).toMatch(
       new RegExp(`TEARDOWN TIMED OUT: the job launcher had not finished after ${BOUND_MS} ms`),
     );
-    expect(await settle(pids)).toEqual([]);
+    // Looked at as soon as the bound ended the run.
+    expect(left).toEqual([]);
   });
 });
