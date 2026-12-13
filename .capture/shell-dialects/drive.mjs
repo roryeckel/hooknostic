@@ -65,7 +65,27 @@ const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINA
 // The version probe runs as the drives do, in a launch of its own and a
 // project folder outside the checkout: `--version` alone makes OpenCode's
 // folders in the homes it is given.
-const versionRoot = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"));
+// Every temporary folder this run makes is removed when it ends, however it
+// ends (an uncaught error or a refused launch included): what a session
+// records is copied into `out` first. One a harness still holds stays, named.
+const temporary = new Set();
+function temporaryFolder(prefix) {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  temporary.add(folder);
+  return folder;
+}
+function removeTemporary(folder) {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    temporary.delete(folder);
+  } catch (error) {
+    console.error("Could not remove " + folder + " (" + (error.code ?? error.message) + "); remove it by hand");
+  }
+}
+process.on("exit", () => {
+  for (const folder of [...temporary]) removeTemporary(folder);
+});
+const versionRoot = temporaryFolder("hkn-shell-dialect-version-");
 const versionProject = join(versionRoot, "project");
 mkdirSync(versionProject);
 const harnessState = {
@@ -89,7 +109,7 @@ const versionFile = checkHarnessLaunch(harness.startsWith("opencode") ? "opencod
 // stand-in with its prefix, still the file approved.
 const versionStart = launchHarness(versionFile, harness === "copilot" ? ["--version", "--no-auto-update"] : ["--version"]);
 const versionResult = await runLaunched(versionLaunch, versionStart.command, versionStart.args, { timeoutMs: 30000, extra: versionExtra });
-rmSync(versionRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+removeTemporary(versionRoot);
 if (versionResult.code !== 0) throw new Error("Version detection failed");
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (!version) throw new Error("No version in binary output");
@@ -138,7 +158,15 @@ function pwshOnPath() {
 }
 
 async function session(label, script, configuration = {}) {
-  const root = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-"));
+  const root = temporaryFolder("hkn-shell-dialect-");
+  try {
+    return await sessionIn(root, label, script, configuration);
+  } finally {
+    removeTemporary(root);
+  }
+}
+
+async function sessionIn(root, label, script, configuration) {
   const scratch = join(root, "project");
   if (harness === "opencode-v2") {
     mkdirSync(join(scratch, ".opencode/plugins"), { recursive: true });
@@ -292,7 +320,7 @@ function configuredCases(name) {
     // The nearest this host comes to having no Git for Windows: every variable an
     // install location could be derived from names an empty directory.
     const hidden = () => {
-      const empty = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-empty-"));
+      const empty = temporaryFolder("hkn-shell-dialect-empty-");
       return { SHELL: null, PATH: withoutGit, ProgramFiles: empty, "ProgramFiles(x86)": empty, ProgramW6432: empty, LOCALAPPDATA: empty };
     };
     const elsewhere = [

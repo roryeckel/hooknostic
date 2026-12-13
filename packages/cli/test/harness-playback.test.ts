@@ -2148,12 +2148,18 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
 describe("harness process environment", () => {
   // Scratch directories the builders under test create; the account home the
   // drive must replace comes from this process's HOME and USERPROFILE.
-  const scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
-  const home = (name: string) => join(scratch, name);
+  // Made when the first of these tests starts, not when the file is collected:
+  // a run that filters them all out (-t) runs no afterAll here, and the folder
+  // would stay.
+  let scratch: string | undefined;
+  const home = (name: string) => join(scratch!, name);
+  beforeAll(() => {
+    scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
+  });
 
   afterAll(() => {
     vi.unstubAllEnvs();
-    rmSync(scratch, { recursive: true, force: true });
+    if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
   });
 
   describe("the account's Codex skills", () => {
