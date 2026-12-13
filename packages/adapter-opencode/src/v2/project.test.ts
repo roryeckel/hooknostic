@@ -28,6 +28,7 @@ async function checkout(
   label: string,
   integrated = true,
   extraServers: Record<string, unknown> = {},
+  options: { mcpOAuthDisabledServers?: string[] } = {},
 ): Promise<{ plugin: Plugin; components: Plugin }> {
   const artifact = ".opencode/plugins/hooknostic.js";
   await mkdir(join(root, output, ".opencode/plugins"), { recursive: true });
@@ -54,7 +55,7 @@ async function checkout(
     root,
     output,
     "hooknostic.config.ts",
-    {},
+    options,
   );
   for (const file of [...integration.files, ...components.files].filter((f) => f.path.startsWith(".opencode/"))) {
     await mkdir(join(root, file.path, ".."), { recursive: true });
@@ -88,9 +89,10 @@ async function serve(
   copies: Plugin[],
   directory: string,
   inherited: Record<string, { url?: string; disabled?: boolean }> = {},
-): Promise<{ urls: string[]; sets: string[] }> {
+): Promise<{ urls: string[]; sets: string[]; registered: Record<string, unknown> }> {
   const urls: string[] = [];
   const sets: string[] = [];
+  const registered: Record<string, unknown> = {};
   const ctx = {
     location: { directory },
     mcp: {
@@ -102,12 +104,13 @@ async function serve(
           set: (name, server) => {
             sets.push(name);
             urls.push(server.url);
+            registered[name] = server;
           },
         }),
     },
   };
   for (const copy of copies) await copy.setup(ctx);
-  return { urls, sets };
+  return { urls, sets, registered };
 }
 
 describe("OpenCode v2 project wiring in nested checkouts", () => {
@@ -166,5 +169,42 @@ describe("OpenCode v2 host-disabled MCP servers", () => {
     const { urls, sets } = await serve([components], base);
     expect(sets).toEqual(["probe"]);
     expect(urls).toEqual(["https://absent.invalid/mcp"]);
+  });
+});
+
+// The v2 MCP editor takes `oauth: false` as the config file does
+// (.capture/mcp-header-auth): the entry handed to `set` must still carry it
+// after the config-side fields are renamed, and only for the server named.
+describe("OpenCode v2 header-authenticated MCP servers", () => {
+  it("hands the editor oauth: false for the remote server the project names, and no other", async () => {
+    const base = await mkdtemp(join(tmpdir(), "hooknostic-v2-oauth-"));
+    roots.push(base);
+    const { components } = await checkout(
+      base,
+      "header",
+      true,
+      {
+        // A declared Authorization header and no override: the switch is never read off the header.
+        unnamed: {
+          type: "streamable-http",
+          url: "https://unnamed.invalid/mcp",
+          headers: { Authorization: "Bearer literal" },
+        },
+      },
+      { mcpOAuthDisabledServers: ["probe"] },
+    );
+    const { registered } = await serve([components], base);
+    expect(registered["probe"]).toEqual({
+      type: "remote",
+      url: "https://header.invalid/mcp",
+      disabled: false,
+      oauth: false,
+    });
+    expect(registered["unnamed"]).toEqual({
+      type: "remote",
+      url: "https://unnamed.invalid/mcp",
+      headers: { Authorization: "Bearer literal" },
+      disabled: false,
+    });
   });
 });

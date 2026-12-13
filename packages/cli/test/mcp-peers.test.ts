@@ -46,6 +46,13 @@ import { answer as claudeProbeAnswer } from "../../../.capture/claude-project-mc
 import { answer as codexProbeAnswer } from "../../../.capture/codex-project-mcp/mcp-answer.mjs";
 // @ts-expect-error Capture-project helpers are plain JavaScript.
 import { startMcpTransports } from "../../../.capture/copilot/mcp-transport-server.mjs";
+import {
+  startHeaderPeer,
+  summarize as summarizeHeaderRequests,
+  TOKEN as HEADER_TOKEN,
+  WRONG_TOKEN,
+  // @ts-expect-error Capture-project helpers are plain JavaScript.
+} from "../../../.capture/mcp-header-auth/peer.mjs";
 // @ts-expect-error Capture-project helpers are plain JavaScript.
 import { startOAuthMcp } from "../../../.capture/opencode-v2/oauth-mcp.mjs";
 // @ts-expect-error Capture-project helpers are plain JavaScript.
@@ -530,6 +537,54 @@ describe("hand-written HTTP MCP peers are legacy servers", () => {
       });
     } finally {
       await peer.close();
+    }
+  });
+
+  // .capture/mcp-header-auth: nothing is served until the one credential arrives,
+  // in either header, and no path offers a sign-in.
+  it("the header-authenticated peer, once its header is accepted", async () => {
+    const peer = await startHeaderPeer();
+    const challenging = await startHeaderPeer({ challenge: true });
+    try {
+      const url = `${peer.url}/mcp`;
+      const initialize = (headers: Record<string, string>, to = url) =>
+        fetch(to, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(request("initialize", 1)),
+        });
+      for (const headers of [{}, { authorization: `Bearer ${WRONG_TOKEN}` }, { "x-api-key": WRONG_TOKEN }]) {
+        const refused = await initialize(headers);
+        expect(refused.status, JSON.stringify(headers)).toBe(401);
+        expect(refused.headers.get("www-authenticate")).toBeNull();
+        expect(await refused.text()).toBe("");
+      }
+      expect((await initialize({}, `${challenging.url}/mcp`)).headers.get("www-authenticate")).toBe(
+        'Bearer realm="hooknostic"',
+      );
+      for (const path of [
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-authorization-server",
+        "/register",
+      ]) {
+        expect((await fetch(`${peer.url}${path}`)).status, path).toBe(404);
+      }
+      for (const headers of [{ authorization: `Bearer ${HEADER_TOKEN}` }, { "x-api-key": HEADER_TOKEN }]) {
+        await expectLegacyHttpVersions(httpPost(url, headers));
+        await expectLegacyPeer(httpPeer(url, headers), {
+          serves: ["initialize", "ping", "tools/list", "tools/call"],
+          tool: "hooknostic_echo",
+        });
+      }
+      expect(summarizeHeaderRequests(peer.requests.slice(0, 3))).toEqual([
+        "POST /mcp initialize [no credential]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp initialize [x-api-key]",
+      ]);
+    } finally {
+      await peer.close();
+      await challenging.close();
     }
   });
 

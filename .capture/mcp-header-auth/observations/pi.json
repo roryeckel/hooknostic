@@ -1,0 +1,75 @@
+{
+  "harness": "pi",
+  "version": "1.3.0",
+  "platform": "win32",
+  "command": "pi mcp list",
+  "exitCode": 1,
+  "cases": {
+    "accepted": {
+      "peer": "header-only",
+      "header": "Authorization",
+      "credential": "accepted",
+      "status": "connected, 1 tool",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "authRejected": {
+      "peer": "header-only",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "failed: MCP server requires authentication",
+      "requests": [
+        "POST /mcp initialize [Authorization]"
+      ]
+    },
+    "authRejectedChallenge": {
+      "peer": "header-only, challenge",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "failed: MCP server requires authentication",
+      "requests": [
+        "POST /mcp initialize [Authorization]"
+      ]
+    },
+    "apiKeyRejected": {
+      "peer": "header-only",
+      "header": "x-api-key",
+      "credential": "rejected",
+      "status": "needs sign-in: sign in with: pi mcp login apiKeyRejected",
+      "requests": [
+        "POST /mcp initialize [x-api-key]"
+      ]
+    },
+    "noHeaders": {
+      "peer": "header-only",
+      "header": "none",
+      "credential": "none",
+      "status": "needs sign-in: sign in with: pi mcp login noHeaders",
+      "requests": [
+        "POST /mcp initialize [no credential]"
+      ]
+    },
+    "issuerAuthRejected": {
+      "peer": "OAuth issuer",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "failed: MCP server requires authentication",
+      "requests": [
+        "POST /http initialize [Authorization]"
+      ]
+    },
+    "issuerApiKeyRejected": {
+      "peer": "OAuth issuer",
+      "header": "x-api-key",
+      "credential": "rejected",
+      "status": "needs sign-in: sign in with: pi mcp login issuerApiKeyRejected",
+      "requests": [
+        "POST /http initialize [x-api-key]"
+      ]
+    }
+  }
+}

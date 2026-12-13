@@ -1,0 +1,251 @@
+{
+  "harness": "opencode",
+  "version": "1.18.18",
+  "family": "v1",
+  "platform": "win32",
+  "cases": {
+    "accepted": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "accepted",
+      "oauth": "unset",
+      "status": "connected",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "acceptedOauthOff": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "accepted",
+      "oauth": false,
+      "status": "connected",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "rejected": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "GET /.well-known/openid-configuration [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "rejectedOauthOff": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "failed",
+      "error": "SSE error: Non-200 status code (401)",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /mcp [Authorization]"
+      ]
+    },
+    "rejectedChallenge": {
+      "declaredBy": "host layer",
+      "peer": "header-only, challenge",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "GET /.well-known/openid-configuration [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "issuerRejected": {
+      "declaredBy": "host layer",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "requests": [
+        "POST /http initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "issuerRejectedOauthOff": {
+      "declaredBy": "host layer",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "failed",
+      "error": "SSE error: Non-200 status code (401)",
+      "requests": [
+        "POST /http initialize [Authorization]",
+        "GET /http [Authorization]"
+      ]
+    },
+    "pluginRejected": {
+      "declaredBy": "probe plugin",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "GET /.well-known/openid-configuration [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "pluginRejectedOauthOff": {
+      "declaredBy": "probe plugin",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "failed",
+      "error": "SSE error: Non-200 status code (401)",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /mcp [Authorization]"
+      ]
+    },
+    "hostOauthOffPluginReplaced": {
+      "declaredBy": "host layer (oauth: false), replaced by the probe plugin",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": "false in the host layer, unset in the replacement",
+      "status": "needs_auth",
+      "requests": [
+        "POST /http initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "hostOauthOffGeneratedReplaced": {
+      "declaredBy": "host layer (oauth: false), replaced by the generated module",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": "false in the host layer, unset in the replacement",
+      "status": "needs_auth",
+      "requests": [
+        "POST /http initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "generatedAcceptedOauthOff": {
+      "declaredBy": "generated module",
+      "peer": "header-only",
+      "credential": "accepted",
+      "oauth": false,
+      "status": "connected",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "generatedRejected": {
+      "declaredBy": "generated module",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /.well-known/oauth-authorization-server [Authorization]",
+        "GET /.well-known/openid-configuration [Authorization]",
+        "POST /register [Authorization]"
+      ]
+    },
+    "generatedRejectedOauthOff": {
+      "declaredBy": "generated module",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "failed",
+      "error": "SSE error: Non-200 status code (401)",
+      "requests": [
+        "POST /mcp initialize [Authorization]",
+        "GET /mcp [Authorization]"
+      ]
+    },
+    "generatedIssuerRejectedOauthOff": {
+      "declaredBy": "generated module",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "failed",
+      "error": "SSE error: Non-200 status code (401)",
+      "requests": [
+        "POST /http initialize [Authorization]",
+        "GET /http [Authorization]"
+      ]
+    }
+  },
+  "generated": {
+    "generatedAcceptedOauthOff": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_TOKEN}"
+      },
+      "enabled": true,
+      "oauth": false
+    },
+    "generatedRejected": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true
+    },
+    "generatedRejectedOauthOff": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true,
+      "oauth": false
+    },
+    "generatedIssuerRejectedOauthOff": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/http",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true,
+      "oauth": false
+    },
+    "hostOauthOffGeneratedReplaced": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/http",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true
+    }
+  }
+}

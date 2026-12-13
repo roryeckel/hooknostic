@@ -245,6 +245,53 @@ because Codex has no equivalent native field.
   against the journal before restoring anything; directory flushing never
   weakens that check.
 
+## Amendment — 2026-12-13: a header-authenticated server can turn OAuth off
+
+- **A per-server override, `oauth: false`, says a remote server authenticates
+  with its declared headers only.** OpenCode keeps OAuth auto-detection on for
+  every remote server unless its entry carries `oauth: false`, and the generated
+  module had no way to write that. A server whose only credential is a static
+  header therefore ended `needs_auth` when the header was rejected, and on 2.x
+  with an OAuth sign-in listed for it, where its author meant it to fail
+  (`.capture/mcp-header-auth`, issue #374).
+- **It is an override, not a portable declaration.** The source is the Agent
+  Plugins `mcp.json`, which Hooknostic validates and does not redefine, so the
+  setting cannot live there. `components.mcpOverrides` already holds what one
+  target needs said that the standard has no word for, and it is keyed by
+  target, which is how far the evidence reaches: only OpenCode documents a
+  switch, and only OpenCode's was run.
+- **A target without the switch fails the build.** An adapter declares
+  `projectMcpOptions.oauthOptOut`, as it declares startup timeouts, and core
+  raises HN205 for any other target. Dropping the setting would ship a server
+  its author declared header-only with sign-in still offered.
+- **Never inferred from the headers.** A server may send a header and still sign
+  in with OAuth: the verified `project-oauth` drive declares one. Writing
+  `oauth: false` whenever headers are declared would break it. The value is
+  `false` or absent; an OAuth configuration object is not vocabulary.
+- **No deviation is declared for the default.** Without the override OpenCode
+  does what its documentation says a remote server gets, and Agent Plugins 1.0
+  says nothing about sign-in, so there is no departure to report as HN106. The
+  cell's rationale states the behaviour instead.
+- **A host's `oauth: false` is still replaced with its entry.** A same-named
+  declaration replaces the whole inherited entry, URL and headers included, and
+  keeping one field of an entry Hooknostic has otherwise replaced would mix two
+  declarations. The 2026-11-03 exception is narrower on purpose: a disabled
+  entry is one the host asked not to run at all. A project that wants the
+  setting states it in its own override.
+- **Packages are unchanged.** `mcpOverrides` is direct-source-only, and a
+  package's remote declaration stays as the standard defines it.
+- **The other targets, for the record.** With a declared `Authorization` header
+  rejected, Claude Code 2.1.345 and pi 1.3.0 reported the server failed and
+  made no OAuth request, and Codex 0.177.3 made none either, though its session
+  said to sign in where the 401 carried a challenge. With an `x-api-key`
+  header, or none, all three looked for a sign-in: Codex from `mcp list` only.
+  GitHub Copilot CLI 1.0.102 and 1.0.123 requested OAuth metadata in both
+  cases. Their documentation names no per-server switch to turn that off, so
+  there is nothing for the override to write, and it is refused there. It is
+  refused even where an `Authorization` header already has the effect: one
+  header name on three harnesses is not evidence the setting is a no-op, and a
+  refusal is something an author can act on.
+
 ## Boundaries
 
 Hooknostic compiles artifacts and optionally reconciles explicitly configured

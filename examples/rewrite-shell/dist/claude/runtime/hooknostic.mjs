@@ -7310,7 +7310,10 @@ function prototypeKeyShape(input, rejectedAsRecord) {
 var projectMcpServerOverrideSchema = object({
   args: array(string2()).optional(),
   cwd: string2().min(1).optional(),
-  startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional()
+  startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+  // `false` only: the setting turns OAuth auto-detection off. `true` and an
+  // OAuth configuration object are not vocabulary.
+  oauth: literal(false).optional()
 }).strict();
 var projectMcpTargetOverrideSchema = object({
   startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
