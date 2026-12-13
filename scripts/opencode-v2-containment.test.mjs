@@ -111,6 +111,41 @@ function callerWhen(name, when, act) {
   );
   return file;
 }
+/**
+ * A caller acting at a fixed point of a run, preloaded into the drive's
+ * process: it wraps fs.writeSync before the drive loads, and the first time
+ * the drive records `phase` as started (its phases.jsonl line goes through
+ * fs.writeSync, synchronously) it runs `act` (a function body given fs, path
+ * and the run's folder) once, before that record is written. Unlike
+ * callerWhen's poll, it acts while none of the drive's own asynchronous file
+ * operations is in flight: a poll can fire while one (a recursive mkdir of the
+ * folder being replaced, say) runs on another thread and races the caller.
+ */
+function callerAtPhase(name, phase, act) {
+  const file = join(root, `caller-at-${name}.mjs`);
+  writeFileSync(
+    file,
+    [
+      'import fs from "node:fs";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'import path from "node:path";',
+      "const write = fs.writeSync;",
+      "let acted = false;",
+      "fs.writeSync = function (fd, buffer, ...rest) {",
+      `  if (!acted && String(buffer).includes(${JSON.stringify(`"phase":"${phase}","status":"started"`)})) {`,
+      "    acted = true;",
+      "    const caller = process.env.HKN_CAPTURE_ROOT;",
+      '    const root = fs.readdirSync(caller).filter((entry) => entry.startsWith("hooknostic-v2-")).map((entry) => path.join(caller, entry))[0];',
+      `    ((fs, path, root) => { ${act} })(fs, path, root);`,
+      "  }",
+      "  return write.call(this, fd, buffer, ...rest);",
+      "};",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"),
+  );
+  return file;
+}
 /** A caller's replacement of `target`: a new file of the same name, with the caller's bytes. */
 const replaceWith = (target) =>
   `fs.rmSync(path.join(root, ${JSON.stringify(target)})); fs.writeFileSync(path.join(root, ${JSON.stringify(target)}), "the caller's\\n");`;
@@ -1034,9 +1069,11 @@ describe("OpenCode v2's drive and its case root", () => {
     // Renamed aside, not removed: the original still exists, so the new folder
     // must have another inode. A removed folder's number may be reused at
     // once, which the exit check cannot see (and the README says so).
-    const caller = callerWhen(
+    // Replaced when the build into it starts, after the run claimed it and
+    // before anything is written into it, so the build fills the caller's.
+    const caller = callerAtPhase(
       "folder",
-      "package-source",
+      "build-artifact",
       'fs.renameSync(path.join(root, "package-source"), path.join(root, "package-source-aside")); fs.mkdirSync(path.join(root, "package-source")); fs.writeFileSync(path.join(root, "package-source", "caller.txt"), "the caller\'s\\n");',
     );
     const result = await runDrive("folder-replaced", caseRoot, "package", { preload: caller });
@@ -1123,7 +1160,11 @@ describe("OpenCode v2's drive and its case root", () => {
         extra,
       });
       expect(result.code, result.output).not.toBe(0);
-      expect(result.output).toMatch(/it was approved as a stand-in, but it is no longer the file that was approved/);
+      // The exit code too: a drive that printed nothing at all never ran (CI
+      // saw this once on Windows), and its code is what says why.
+      expect(result.output, `the drive's output (exit code ${result.code})`).toMatch(
+        /it was approved as a stand-in, but it is no longer the file that was approved/,
+      );
       const phases = readFileSync(join(result.root, "phases.jsonl"), "utf8");
       expect(phases).toContain(`"phase":"${phase}","status":"started"`);
       expect(phases, "the replacement ran").not.toContain(`"phase":"${phase}","status":"completed"`);
