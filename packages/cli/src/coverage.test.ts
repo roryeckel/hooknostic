@@ -11,7 +11,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -185,10 +185,40 @@ describe("shell dialect evidence (ADR-0029)", () => {
   });
 });
 
+/**
+ * Whether `artifact`, relative to the repository root, is a tracked file or a
+ * folder holding one, as `git ls-files -- <artifact>` would list something
+ * for it, judged against `tracked` (the index, `git ls-files -z`).
+ */
+function isTracked(artifact: string, tracked: ReadonlySet<string>): boolean {
+  const path = posix.normalize(artifact.replaceAll("\\", "/")).replace(/\/+$/, "");
+  if (tracked.has(path)) return true;
+  for (const file of tracked) if (file.startsWith(`${path}/`)) return true;
+  return false;
+}
+
 describe("validation evidence", () => {
+  it("counts a tracked file, or a folder holding one, as tracked, and nothing beside them", () => {
+    const tracked = new Set(["fixtures/codex/0.148/a.json", ".capture/probe/README.md", "docs/x.md"]);
+    expect(isTracked("docs/x.md", tracked)).toBe(true);
+    expect(isTracked("fixtures/codex/0.148", tracked)).toBe(true);
+    expect(isTracked(".capture/probe/", tracked)).toBe(true);
+    expect(isTracked("./.capture/probe", tracked)).toBe(true);
+    expect(isTracked("fixtures/codex/0.14", tracked)).toBe(false);
+    expect(isTracked("docs/x", tracked)).toBe(false);
+    expect(isTracked("fixtures/codex/0.149", tracked)).toBe(false);
+  });
+
   it("points every validatedOn artifact at an existing tracked path", () => {
     // Repo-local (a third party's evidence lives in its own tree): this is
-    // what stops "fixtures/codex/0.148" from outliving the directory.
+    // what stops "fixtures/codex/0.148" from outliving the directory. The
+    // index is read once: one git process per record (well over a hundred)
+    // outran the test's timeout on a loaded Windows runner.
+    const tracked = new Set(
+      execFileSync("git", ["ls-files", "-z"], { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+        .split("\0")
+        .filter(Boolean),
+    );
     for (const adapter of adapters) {
       const resolution = adapter.capabilities({
         id: adapter.id,
@@ -204,12 +234,9 @@ describe("validation evidence", () => {
             `${adapter.id} ${profile.range}: artifact ${record.artifact} does not exist`,
           ).toBe(true);
           expect(
-            execFileSync("git", ["ls-files", "--", record.artifact], {
-              cwd: REPO_ROOT,
-              encoding: "utf8",
-            }).trim(),
+            isTracked(record.artifact, tracked),
             `${adapter.id} ${profile.range}: artifact ${record.artifact} is not tracked`,
-          ).not.toBe("");
+          ).toBe(true);
         }
       }
     }
