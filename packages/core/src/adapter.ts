@@ -34,6 +34,8 @@ export interface ProjectComponentOptions {
   mcpStartupTimeoutMs?: Readonly<Record<string, number>>;
   /** Stdio cwd overrides already validated as contained by the project root. */
   mcpProjectCwdServers?: readonly string[];
+  /** Remote servers whose override turns OAuth auto-detection off (`oauth: false`). */
+  mcpOAuthDisabledServers?: readonly string[];
   /** Ambient variable names declared for MCP servers from an Agent Plugin package source. */
   mcpEnvironment?: Readonly<Record<string, readonly string[]>>;
   /**
@@ -465,7 +467,11 @@ export interface HarnessAdapter {
     configFromRoot: string,
   ): HookProjectIntegration;
   /** Project MCP options this adapter can encode without dropping policy. */
-  projectMcpOptions?: { startupTimeoutMs?: true };
+  projectMcpOptions?: {
+    startupTimeoutMs?: true;
+    /** The harness has a per-server switch that turns OAuth auto-detection off for a remote server. */
+    oauthOptOut?: true;
+  };
   /**
    * A project MCP file this harness reads natively and shares with other
    * harnesses, and the list setting that keeps a named server in it from

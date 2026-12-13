@@ -120,7 +120,7 @@ export function opencodeV1Adapter(): HarnessAdapter {
       discoveryDirectories: [".claude/skills", ".opencode/skills", ".opencode/skill"],
       projectFiles: opencodeSkillPolicy,
     },
-    projectMcpOptions: { startupTimeoutMs: true },
+    projectMcpOptions: { startupTimeoutMs: true, oauthOptOut: true },
     agentPluginProjector: opencodeAgentPluginProjector,
     // OpenCode imports the plugin module in-process.
     shimExecution: "module",

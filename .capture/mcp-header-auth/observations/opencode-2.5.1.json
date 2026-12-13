@@ -1,0 +1,308 @@
+{
+  "harness": "opencode",
+  "version": "2.5.1",
+  "family": "v2",
+  "platform": "win32",
+  "cases": {
+    "accepted": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "accepted",
+      "oauth": "unset",
+      "status": "connected",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /mcp server/discover [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "acceptedOauthOff": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "accepted",
+      "oauth": false,
+      "status": "connected",
+      "signIn": "none offered",
+      "requests": [
+        "POST /mcp server/discover [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "rejected": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "rejectedOauthOff": {
+      "declaredBy": "host layer",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "needs_auth",
+      "error": "Version negotiation failed: the server requires authorization (HTTP 401)",
+      "signIn": "none offered",
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "rejectedChallenge": {
+      "declaredBy": "host layer",
+      "peer": "header-only, challenge",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "issuerRejected": {
+      "declaredBy": "host layer",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /http server/discover [Authorization]"
+      ]
+    },
+    "issuerRejectedOauthOff": {
+      "declaredBy": "host layer",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "needs_auth",
+      "error": "Version negotiation failed: the server requires authorization (HTTP 401)",
+      "signIn": "none offered",
+      "requests": [
+        "POST /http server/discover [Authorization]"
+      ]
+    },
+    "pluginRejected": {
+      "declaredBy": "probe plugin",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "pluginRejectedOauthOff": {
+      "declaredBy": "probe plugin",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "needs_auth",
+      "error": "Version negotiation failed: the server requires authorization (HTTP 401)",
+      "signIn": "none offered",
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "hostOauthOffPluginReplaced": {
+      "declaredBy": "host layer (oauth: false), replaced by the probe plugin",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": "false in the host layer, unset in the replacement",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /http server/discover [Authorization]"
+      ]
+    },
+    "hostOauthOffGeneratedReplaced": {
+      "declaredBy": "host layer (oauth: false), replaced by the generated module",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": "false in the host layer, unset in the replacement",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /http server/discover [Authorization]"
+      ]
+    },
+    "generatedAcceptedOauthOff": {
+      "declaredBy": "generated module",
+      "peer": "header-only",
+      "credential": "accepted",
+      "oauth": false,
+      "status": "connected",
+      "signIn": "none offered",
+      "requests": [
+        "POST /mcp server/discover [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "GET /mcp [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "generatedRejected": {
+      "declaredBy": "generated module",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": "unset",
+      "status": "needs_auth",
+      "error": "Unauthorized",
+      "signIn": [
+        "oauth"
+      ],
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "generatedRejectedOauthOff": {
+      "declaredBy": "generated module",
+      "peer": "header-only",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "needs_auth",
+      "error": "Version negotiation failed: the server requires authorization (HTTP 401)",
+      "signIn": "none offered",
+      "requests": [
+        "POST /mcp server/discover [Authorization]"
+      ]
+    },
+    "generatedIssuerRejectedOauthOff": {
+      "declaredBy": "generated module",
+      "peer": "OAuth issuer",
+      "credential": "rejected",
+      "oauth": false,
+      "status": "needs_auth",
+      "error": "Version negotiation failed: the server requires authorization (HTTP 401)",
+      "signIn": "none offered",
+      "requests": [
+        "POST /http server/discover [Authorization]"
+      ]
+    }
+  },
+  "generated": {
+    "generatedAcceptedOauthOff": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_TOKEN}"
+      },
+      "enabled": true,
+      "oauth": false
+    },
+    "generatedRejected": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true
+    },
+    "generatedRejectedOauthOff": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true,
+      "oauth": false
+    },
+    "generatedIssuerRejectedOauthOff": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/http",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true,
+      "oauth": false
+    },
+    "hostOauthOffGeneratedReplaced": {
+      "type": "remote",
+      "url": "http://127.0.0.1:<port>/http",
+      "headers": {
+        "Authorization": "Bearer ${HKN_HEADER_AUTH_WRONG}"
+      },
+      "enabled": true
+    }
+  },
+  "editor": {
+    "set": [
+      "pluginRejected",
+      "pluginRejectedOauthOff",
+      "hostOauthOffPluginReplaced"
+    ],
+    "read": {
+      "pluginRejected": null,
+      "pluginRejectedOauthOff": null,
+      "hostOauthOffPluginReplaced": {
+        "type": "remote",
+        "url": "http://127.0.0.1:<port>/http",
+        "headers": {
+          "Authorization": "Bearer hooknostic-wrong-token"
+        },
+        "oauth": false,
+        "timeout": {}
+      }
+    },
+    "written": {
+      "pluginRejected": {
+        "type": "remote",
+        "url": "http://127.0.0.1:<port>/mcp",
+        "headers": {
+          "Authorization": "Bearer hooknostic-wrong-token"
+        }
+      },
+      "pluginRejectedOauthOff": {
+        "type": "remote",
+        "url": "http://127.0.0.1:<port>/mcp",
+        "headers": {
+          "Authorization": "Bearer hooknostic-wrong-token"
+        },
+        "oauth": false
+      },
+      "hostOauthOffPluginReplaced": {
+        "type": "remote",
+        "url": "http://127.0.0.1:<port>/http",
+        "headers": {
+          "Authorization": "Bearer hooknostic-wrong-token"
+        }
+      }
+    }
+  }
+}

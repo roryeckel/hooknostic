@@ -67,7 +67,7 @@ const nativeOpenCodeV2ProjectProfiles: readonly AgentPluginProjectionProfile[] =
       "agent-plugin.mcp.streamable-http": {
         level: "exact",
         rationale:
-          "Loopback Streamable HTTP executes MCP tools with declared headers. Direct project environment references expand; package values remain literal. Default OAuth discovery, dynamic registration, PKCE and refresh are verified against a local issuer; provider-specific OAuth options are unverified.",
+          "Loopback Streamable HTTP executes MCP tools with declared headers. Direct project environment references expand; package values remain literal. Default OAuth discovery, dynamic registration, PKCE and refresh are verified against a local issuer; provider-specific OAuth options are unverified. OAuth auto-detection stays on for a server that declares headers: when the server rejects its header, OpenCode reports needs_auth and lists an OAuth sign-in for it instead of failing the server. A direct project source turns it off per server with components.mcpOverrides (oauth: false); a package cannot.",
       },
       "agent-plugin.mcp.sse": {
         level: "unsupported",
@@ -87,6 +87,20 @@ const nativeOpenCodeV2ProjectProfiles: readonly AgentPluginProjectionProfile[] =
     source: {
       date: "2026-09-26",
       validatedOn: [
+        {
+          version: "2.5.1",
+          date: "2026-12-13",
+          method: "live-probe",
+          artifact: ".capture/mcp-header-auth",
+          what: "Same procedure on 2.5.1: a rejected header ended needs_auth (Unauthorized), the status API listed an OAuth sign-in method for the server, and no OAuth metadata was requested at connect. With oauth: false the status was still needs_auth, but its error named the 401 and no sign-in method was listed. The generated module's oauth: false had the same effect as the host layer's, and a host entry's did not survive replacement.",
+        },
+        {
+          version: opencodeV2Harness.referenceVersion,
+          date: "2026-12-13",
+          method: "live-probe",
+          artifact: ".capture/mcp-header-auth",
+          what: "On Windows with isolated state, serve and the MCP status route, no model: a remote server whose declared Authorization header a loopback peer rejected with 401 ended needs_auth, with an OAuth sign-in method listed for it by the status API, after OpenCode requested the peer's protected-resource and authorization-server metadata, though the peer has no issuer. With oauth: false -- in a host layer, through the v2 MCP editor, or written by the generated module from components.mcpOverrides -- it sent one request and ended failed with no sign-in method listed, and a server whose header was accepted still connected. A host entry's oauth: false did not survive replacement by a same-named declaration without it.",
+        },
         {
           version: "2.2.0",
           date: "2026-11-03",

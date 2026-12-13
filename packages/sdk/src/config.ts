@@ -215,6 +215,14 @@ export interface ProjectMcpServerOverride {
   cwd?: string;
   /** Target-native MCP startup timeout. */
   startupTimeoutMs?: number;
+  /**
+   * `false` says this remote server authenticates with its declared headers
+   * only, and turns the target's OAuth auto-detection off for it. Remote
+   * servers only, and only on a target with a per-server switch: OpenCode
+   * writes `oauth: false`, and a target without one fails the build rather
+   * than drop the setting (ADR-0015, `.capture/mcp-header-auth`).
+   */
+  oauth?: false;
 }
 
 export interface ProjectMcpTargetOverride {

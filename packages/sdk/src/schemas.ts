@@ -315,6 +315,9 @@ const projectMcpServerOverrideSchema = z
     args: z.array(z.string()).optional(),
     cwd: z.string().min(1).optional(),
     startupTimeoutMs: z.number().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+    // `false` only: the setting turns OAuth auto-detection off. `true` and an
+    // OAuth configuration object are not vocabulary.
+    oauth: z.literal(false).optional(),
   })
   .strict();
 
