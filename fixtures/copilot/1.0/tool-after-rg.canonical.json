@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.123",
+    "nativeEvent": "postToolUse"
+  },
+  "session": {
+    "id": "ac904615-00c2-405e-808b-db3745149426",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project"
+  },
+  "correlation": {},
+  "event": "tool.after",
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "rg",
+    "input": {
+      "pattern": "alpha",
+      "paths": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project",
+      "output_mode": "content"
+    }
+  },
+  "output": {
+    "resultType": "success",
+    "textResultForLlm": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project\\seed.txt:alpha"
+  }
+}

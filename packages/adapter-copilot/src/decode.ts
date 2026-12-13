@@ -62,6 +62,16 @@ function inputAt(payload: CopilotPayload, canonical: HookEventName): unknown {
   return undefined;
 }
 
+/** A tool event's envelope, with the model's tool call id when the caller reads it. */
+function withToolCallId<T extends { correlation: object }>(
+  base: T,
+  payload: CopilotPayload,
+  options: { toolCallIds?: boolean },
+): T {
+  const toolCallId = options.toolCallIds === true ? stringAt(payload, "toolCallId", "tool_use_id") : undefined;
+  return toolCallId === undefined ? base : { ...base, correlation: { ...base.correlation, toolCallId } };
+}
+
 function toolAt(payload: CopilotPayload, canonical: HookEventName, nativeName: string) {
   const nativeTool = stringAt(payload, "toolName", "tool_name");
   if (nativeTool === undefined) {
@@ -79,11 +89,18 @@ function toolAt(payload: CopilotPayload, canonical: HookEventName, nativeName: s
  * `hook_event_name`, and `permissionRequest` states `hookName`, so both are
  * preferred over the hint when present. `raw` is always the payload exactly as
  * received -- the hint never enters it.
+ *
+ * `toolCallIds` reads the model's tool call id into `correlation.toolCallId`
+ * on tool.before and tool.after: `toolCallId`, or `tool_use_id` in the
+ * PascalCase format, which preToolUse and postToolUse carry from 1.0.106. The
+ * caller sets it where the target's range rates that field, so a target
+ * reaching back before 1.0.106 never sees it.
  */
 export function decodeCopilot(
   nativeEvent: unknown,
   invocation: InvocationContext,
   nativeEventName?: string,
+  options: { toolCallIds?: boolean } = {},
 ): HookEvent {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CopilotDecodeError("native event is not an object");
@@ -137,10 +154,19 @@ export function decodeCopilot(
     case "prompt.before":
       return { ...base, event: "prompt.before", prompt: stringAt(payload, "prompt") ?? "" };
     case "tool.before":
-      return { ...base, event: "tool.before", tool: toolAt(payload, canonical, nativeName) };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.before",
+        tool: toolAt(payload, canonical, nativeName),
+      };
     case "tool.after": {
       const output = payload.toolResult ?? payload.tool_result;
-      return { ...base, event: "tool.after", tool: toolAt(payload, canonical, nativeName), output };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.after",
+        tool: toolAt(payload, canonical, nativeName),
+        output,
+      };
     }
     case "tool.error": {
       const error = payload.error;

@@ -1,0 +1,15 @@
+{
+  "sessionId": "547cf2ae-1ebd-4584-a82f-3916d78fc155",
+  "timestamp": 1796840620063,
+  "cwd": "/drift/drift-session",
+  "toolCallId": "call_playback",
+  "toolName": "bash",
+  "toolArgs": {
+    "command": "node -e \"require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')\"",
+    "description": "Playback probe command"
+  },
+  "toolResult": {
+    "resultType": "success",
+    "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+  }
+}

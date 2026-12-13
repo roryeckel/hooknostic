@@ -1,0 +1,256 @@
+// The logic of interactive-approval-probe.mjs that a test can drive with
+// stand-ins: clearing the probe's folder, reading the approval dialog off the
+// screen, answering it only once the screen shows the answer is ready,
+// confirming a No by the session log, and ending the session. Every process,
+// file and clock operation is passed in; the defaults are the real ones.
+import { rmSync } from "node:fs";
+
+/** The native approval dialog, as 1.0.101 to 1.0.123 title it. */
+export const DIALOG = /Hook permission request|Do you want to allow this tool call/i;
+
+const realSleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Blocks this thread for `ms` (a synchronous wait, for a synchronous retry). */
+const blockFor = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** The codes a folder still held by a process, or just released by one, fails with on Windows. */
+const HELD = new Set(["EPERM", "EBUSY", "ENOTEMPTY", "EACCES"]);
+
+/**
+ * Empties the probe's own folder before a run, retrying, bounded, while
+ * Windows still holds it. rmSync's own maxRetries does not cover this on
+ * Node 24: a folder another process has as its working folder fails with
+ * EPERM at once, with no retry. A folder also stays held for a moment after
+ * the process that held it has ended. On 2026-12-12 a 1.0.110 run's startup
+ * removal failed with EPERM right after a 1.0.106 run, most likely because
+ * that run's Copilot process tree outlived its teardown.
+ */
+export function clearProbeRoot(path, { rm = rmSync, sleep = blockFor, tries = 50, delayMs = 200 } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      rm(path, { recursive: true, force: true });
+      return attempt;
+    } catch (error) {
+      if (attempt < tries && HELD.has(error?.code)) {
+        sleep(delayMs);
+        continue;
+      }
+      throw new Error(
+        `cannot clear ${path} (${error?.code ?? error?.message ?? error}) after ${attempt} attempt(s): a previous ` +
+          "probe's Copilot process tree is probably still running with it as its working folder. Wait for it to " +
+          "exit (or end it), then run the probe again.",
+      );
+    }
+  }
+}
+
+/** Which choice the dialog's cursor (❯) is on: "yes", "no", or undefined when no dialog row has it. */
+export function dialogCursor(screen) {
+  for (const line of screen.split("\n")) {
+    const match = /❯\s*(\d)\.\s*(Yes|No)\b/.exec(line);
+    if (match) return match[2] === "Yes" ? "yes" : "no";
+  }
+  return undefined;
+}
+
+/** A line on `after` that `before` lacked and that asks for a reason or feedback. */
+export function reasonPrompt(before, after) {
+  const seen = new Set(before.split("\n").map((line) => line.trim()));
+  return after
+    .split("\n")
+    .map((line) => line.trim())
+    .find(
+      (line) =>
+        line !== "" &&
+        !seen.has(line) &&
+        /reason|feedback|explain|why|instead|differently|tell (copilot|the agent)/i.test(line),
+    );
+}
+
+/** Polls `read` until `predicate` holds; returns the value it held for, or undefined after `timeoutMs`. */
+export async function waitScreen(read, predicate, timeoutMs, { sleep = realSleep, now = Date.now, pollMs = 100 } = {}) {
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    const value = read();
+    if (predicate(value)) return value;
+    if (now() >= deadline) return undefined;
+    await sleep(pollMs);
+  }
+}
+
+/**
+ * Sends `key` only once the dialog is up with its cursor on `cursor`. Throws
+ * if the screen never shows that, so no key goes to a dialog not yet ready
+ * for it.
+ */
+export async function keyWhenCursor({ write, read }, key, cursor, timeoutMs, clock) {
+  const ready = await waitScreen(read, (screen) => DIALOG.test(screen) && dialogCursor(screen) === cursor, timeoutMs, clock);
+  if (ready === undefined) throw new Error(`the approval dialog's cursor was never on ${cursor}\n${read()}`);
+  write(key);
+  return ready;
+}
+
+/**
+ * Selects No: Down, then, once the screen shows the cursor on No, Enter. Then
+ * it settles what happened, in this order of precedence:
+ * - "reason-prompt": a reason or feedback input is visible, whether or not
+ *   the dialog's title is still shown (an input can replace the list);
+ * - "closed": the session log holds the denial of this very request
+ *   (`denied()`, a correlated permission.completed) and the dialog is gone;
+ * - otherwise, after `settleMs`, "unconfirmed" if the title is gone with no
+ *   denial (a redraw, or something unrecognised), or "unchanged".
+ * A title that disappears is never closure by itself. The answer is passed to
+ * `record` as soon as it is known, before this returns. No reason is typed and
+ * no other key is sent.
+ */
+export async function answerNo(io, { denied, record = () => {}, readyMs = 30_000, settleMs = 15_000, clock } = {}) {
+  await keyWhenCursor(io, "\u001b[B", "yes", readyMs, clock);
+  const before = await keyWhenCursor(io, "\r", "no", readyMs, clock);
+  let last = before;
+  const settled = await waitScreen(
+    () => {
+      last = io.read();
+      const prompt = reasonPrompt(before, last);
+      if (prompt !== undefined) return { outcome: "reason-prompt", prompt };
+      if (!DIALOG.test(last) && denied()) return { outcome: "closed", prompt: null };
+      return undefined;
+    },
+    (state) => state !== undefined,
+    settleMs,
+    clock,
+  );
+  const state = settled ?? { outcome: DIALOG.test(last) ? "unchanged" : "unconfirmed", prompt: null };
+  const answer = { ...state, confirmed: state.outcome === "closed", before, after: last };
+  record(answer);
+  return answer;
+}
+
+/**
+ * Ends the session inside the run. `/exit` is sent only when `confirmed` (the
+ * dialog is known to be closed): typed into an open dialog or a reason field,
+ * it answers it. Then the terminal is killed and its exit awaited, bounded;
+ * `timedOut` when it does not exit. The rest of the tree is the job's: on
+ * Windows the whole run is in a Job Object from its creation (job-launch.mjs),
+ * which ends every process in it once the run exits and confirms it empty.
+ */
+export async function endSession(child, exited, { confirmed, exitMs = 2_500, waitMs = 15_000, clock } = {}) {
+  if (confirmed === true) {
+    try {
+      child.write("/exit\r");
+    } catch {
+      // The TUI may already be gone.
+    }
+    await waitScreen(exited, Boolean, exitMs, clock);
+  }
+  try {
+    child.kill();
+  } catch {
+    // The host may already be gone.
+  }
+  const ended = (await waitScreen(exited, Boolean, waitMs, clock)) !== undefined;
+  return { exitSent: confirmed === true, exited: ended, timedOut: !ended };
+}
+
+/** The input line's typed prompt, as the screen shows it: its first characters. */
+const head = (typed) => typed.slice(0, 40);
+/** A line ending in a clock time, as Copilot shows a sent message (`... 01:23`). */
+const SENT = /\b\d{1,2}:\d{2}\s*[│|]?\s*$/;
+
+/**
+ * Positive evidence that a typed prompt is still unsubmitted: the input line
+ * (starting with ❯) still holds it, it is not shown as a sent message, the
+ * input is not empty again, and no turn has begun (no tool line ●, no
+ * dialog). Anything else, a redraw included, is not evidence.
+ */
+export function unsubmitted(screen, typed) {
+  const lines = screen.split("\n").map((line) => line.trim());
+  const withPrompt = lines.filter((line) => line.includes(head(typed)));
+  if (withPrompt.length === 0) return false;
+  if (withPrompt.some((line) => SENT.test(line))) return false;
+  if (!withPrompt.some((line) => line.startsWith("❯"))) return false;
+  if (lines.some((line) => line === "❯")) return false;
+  if (lines.some((line) => line.startsWith("●"))) return false;
+  return !DIALOG.test(screen);
+}
+
+/** Evidence that the prompt was submitted: shown as a sent message, an empty input again, a turn, or the dialog. */
+export function submitted(screen, typed) {
+  const lines = screen.split("\n").map((line) => line.trim());
+  return (
+    DIALOG.test(screen) ||
+    lines.some((line) => line.includes(head(typed)) && SENT.test(line)) ||
+    lines.some((line) => line === "❯" || line.startsWith("●"))
+  );
+}
+
+/**
+ * After the first Enter: waits, bounded, for evidence the prompt was
+ * submitted. Without it, a second Enter goes only if the screen positively
+ * shows the prompt still unsubmitted; otherwise none. Returns "submitted",
+ * "retried" or "unknown".
+ */
+export async function retrySubmit({ read, write, typed, settleMs = 3_000, clock }) {
+  if ((await waitScreen(read, (screen) => submitted(screen, typed), settleMs, clock)) !== undefined) return "submitted";
+  if (unsubmitted(read(), typed)) {
+    write("\r");
+    return "retried";
+  }
+  return "unknown";
+}
+
+/** The exit code for a run whose teardown timed out. */
+export const TEARDOWN_TIMEOUT_EXIT = 3;
+/**
+ * The exit code for a No that showed a reason/feedback input, recorded and
+ * left unanswered: an inspection result, not a failure. Given only when every
+ * evidence write succeeded and teardown was clean, so nothing else (a failed
+ * write among them, which is 1) can be taken for it.
+ */
+export const REASON_PROMPT_EXIT = 4;
+
+/** The run's stop for a No that showed a reason input (finishRun gives it REASON_PROMPT_EXIT). */
+export function reasonPromptResult(prompt) {
+  return Object.assign(new Error(`after No and Enter: a reason input (${prompt}); recorded, no reason typed`), {
+    inspection: "reason-prompt",
+  });
+}
+
+/**
+ * The end of a run, on every path: each `writes` step (evidence, screens)
+ * runs even if an earlier one or the run itself failed, then `teardown`
+ * always runs. Returns the exit code and labelled messages, in this order of
+ * precedence: a teardown that timed out (or threw) is TEARDOWN_TIMEOUT_EXIT; a
+ * failed write is 1; a reason-prompt inspection result (reasonPromptResult)
+ * is REASON_PROMPT_EXIT; any other failure is 1; otherwise 0.
+ */
+export async function finishRun({ failure, writes = [], teardown }) {
+  const messages = [];
+  const inspection = failure?.inspection === "reason-prompt";
+  if (failure !== undefined) messages.push(`${inspection ? "INSPECTION" : "PROBE FAILED"}: ${failure?.message ?? failure}`);
+  let writesFailed = false;
+  for (const [label, write] of writes) {
+    try {
+      await write();
+    } catch (error) {
+      writesFailed = true;
+      messages.push(`WRITE FAILED (${label}): ${error?.message ?? error}`);
+    }
+  }
+  let ended;
+  try {
+    ended = await teardown();
+  } catch (error) {
+    ended = { timedOut: true, error: String(error?.message ?? error) };
+  }
+  if (ended.timedOut) messages.push(`TEARDOWN TIMED OUT: ${JSON.stringify(ended)}`);
+  const exitCode = ended.timedOut
+    ? TEARDOWN_TIMEOUT_EXIT
+    : writesFailed
+      ? 1
+      : inspection
+        ? REASON_PROMPT_EXIT
+        : failure !== undefined
+          ? 1
+          : 0;
+  return { exitCode, messages, ended };
+}

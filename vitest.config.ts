@@ -32,6 +32,8 @@ export default defineConfig({
     // Refuse a torn dist/ before any test runs, and wait out a build still
     // publishing one (scripts/dist-output.mjs).
     globalSetup: ["./scripts/vitest-dist-check.mjs"],
+    // Each test file's worker tool folder, removed when the file ends.
+    setupFiles: ["./scripts/vitest-tool-folder.mjs"],
     testTimeout: 30_000,
   },
 });

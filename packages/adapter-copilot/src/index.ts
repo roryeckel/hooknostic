@@ -35,7 +35,12 @@ import {
 
 export { copilotHarness } from "./harness.js";
 export { copilotHookEntryProblem } from "./hook-entries.js";
-export { COPILOT_LEGACY_RANGE, COPILOT_PROMPT_CONTEXT_RANGE, copilotCapabilityProfiles } from "./profile.js";
+export {
+  COPILOT_LEGACY_RANGE,
+  COPILOT_PROMPT_CONTEXT_RANGE,
+  COPILOT_TOOL_CALL_ID_RANGE,
+  copilotCapabilityProfiles,
+} from "./profile.js";
 export type { CopilotApplyOptions, CopilotPromptContextChannel } from "./apply.js";
 export { copilotAgentPluginProjector, nativeCopilotAgentPluginProjector } from "./project-agent-plugin.js";
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
@@ -93,6 +98,7 @@ export function copilotShimEntrySource(options: {
   harnessVersion?: string;
   pluginRootOffset?: string;
   promptContext?: CopilotPromptContextChannel;
+  toolCallIds?: boolean;
 }): string {
   return [
     `import { runCopilotCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-copilot/shim";`,
@@ -109,6 +115,7 @@ export function copilotShimEntrySource(options: {
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
     ...(options.promptContext !== undefined ? [`  promptContext: ${JSON.stringify(options.promptContext)},`] : []),
+    ...(options.toolCallIds === true ? [`  toolCallIds: true,`] : []),
     `});`,
     "",
   ].join("\n");
@@ -132,6 +139,21 @@ function copilotPromptContextChannel(level: SupportLevel | undefined): CopilotPr
 function promptContextChannelFor(range: string): CopilotPromptContextChannel {
   const resolved = resolveCapabilityMatrix("copilot", copilotCapabilityProfiles, range);
   return copilotPromptContextChannel(resolved.matrix?.["prompt.before.context.add"]?.level);
+}
+
+/**
+ * Whether the decoder reads the model's tool call id for a target range: where
+ * the range's resolved rating claims it, through the same resolution a build
+ * uses. A range reaching back before 1.0.106 resolves the field absent, and a
+ * decoder that set it there would hand that target a field its build refuses.
+ * Without a range, no.
+ */
+function toolCallIdsFor(range: string | undefined): boolean {
+  if (range === undefined) return false;
+  const fields = resolveCapabilityMatrix("copilot", copilotCapabilityProfiles, range).fields ?? {};
+  return (["tool.before.correlation.toolCallId", "tool.after.correlation.toolCallId"] as const).every(
+    (id) => fields[id]?.level === "exact",
+  );
 }
 
 export function copilotAdapter(): HarnessAdapter {
@@ -185,6 +207,7 @@ export function copilotAdapter(): HarnessAdapter {
       return copilotShimEntrySource({
         ...options,
         promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
+        toolCallIds: toolCallIdsFor(options.targetRange),
       });
     },
 
@@ -269,7 +292,9 @@ export function copilotAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation, nativeEventName?: string) {
-        return decodeCopilot(nativeEvent, invocation, nativeEventName);
+        return decodeCopilot(nativeEvent, invocation, nativeEventName, {
+          toolCallIds: toolCallIdsFor(invocation.targetRange),
+        });
       },
       // The encoding a shim built for the same range uses; without a range,
       // the emulation every supported build honours.

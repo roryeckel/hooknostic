@@ -10,6 +10,24 @@
 // then presses Esc. Each run also records how many model requests followed
 // the answer, which shows whether the agent kept going.
 //
+// Every key goes only once the screen shows the dialog ready for it (the
+// cursor ❯ on the choice it answers; approval-dialog.mjs). After No and Enter
+// the probe waits for the dialog to close or a reason/feedback input to
+// appear, and confirms a close only by the session log's denial of that very
+// request; a visible reason input takes precedence. It records the answer in
+// evidence.json and after-no.txt the moment it is known, and types no reason.
+// On Windows the whole run is created inside a named Job Object, atomically
+// (job-launch.mjs), through an entry point that verifies the job before it
+// does anything, so Copilot's tree is in it from birth; when the run exits the job is ended and must report no active process within a
+// bound. Inside the run, teardown runs on every path, after the evidence
+// writes even if one fails: /exit only when the dialog is known resolved,
+// then the terminal, bounded. A teardown that times out exits 3, labelled.
+// A No that shows a reason input, recorded and left unanswered, exits 4, but
+// only with every evidence write done and a clean teardown; a failed write is 1.
+// A second Enter for the prompt goes only on positive evidence that it is
+// still unsubmitted. The probe's folder is cleared with retries, and a
+// folder still held fails with the likely cause.
+//
 // Without --loopback the session uses the model provider the variables named
 // with --pass configure; the 1.0.101 capture, before this isolation, used the
 // one the shell configured. Either way the session runs under a scratch account
@@ -21,308 +39,19 @@
 // started by startPtyHost in scripts/pty-process.mjs),
 // started with the session's checked environment in its folder, so nothing it
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
-import { startPtyHost } from "../../scripts/pty-process.mjs";
-import { createRequire, register } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { stripVTControlCharacters } from "node:util";
+//
+// This file is the command line. On Windows it runs the probe inside a Job
+// Object from its creation, through the dedicated entry
+// interactive-approval-inner.mjs, which checks the job before anything else;
+// off Windows it runs the probe directly (interactive-approval-run.mjs).
+import { fileURLToPath } from "node:url";
 
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
-import { resolveCopilotBinary } from "./probe.mjs";
+import { runEntryInJob } from "./job-launch.mjs";
 
-const REPO = resolve(import.meta.dirname, "../..");
-const requireFromCli = createRequire(resolve(REPO, "packages/cli/package.json"));
-const { Terminal } = requireFromCli("@xterm/headless");
-const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
-const TEE = resolve(import.meta.dirname, "tee.mjs");
-
-const { pass: PASS, rest: ARGS } = takePass(process.argv.slice(2));
-const mode = ARGS[0];
-const loopback = ARGS.includes("--loopback");
-if (!["allow", "deny", "no", "esc"].includes(mode)) {
-  console.error("usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback]");
-  process.exit(2);
+const args = process.argv.slice(2);
+if (process.platform === "win32") {
+  const entry = fileURLToPath(new URL("./interactive-approval-inner.mjs", import.meta.url));
+  process.exit(await runEntryInJob({ entry, args }));
 }
-
-const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}`);
-const SCRATCH = join(ROOT, "project");
-const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}${loopback ? "-loopback" : ""}`);
-
-// The loopback model: one scripted shell call that writes approval.txt, then
-// text. Loaded only for --loopback, which also supplies the environment.
-if (loopback) register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const playback = loopback
-  ? await (async () => {
-      const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-      const shell = process.platform === "win32" ? "powershell" : "bash";
-      return startModelPlayback("openai-chat", "rewrite", [
-        {
-          kind: "tool",
-          toolName: shell,
-          arguments: { command: `node -e "require('fs').writeFileSync('approval.txt','approval-ok')"`, description: "approval probe" },
-        },
-        { kind: "text", text: "DONE" },
-      ]);
-    })()
-  : undefined;
-const loopbackEnv = loopback
-  ? await (async () => {
-      const { copilotEnv } = await import(pathToFileURL(join(import.meta.dirname, "surface-probe.mjs")).href);
-      return (home, extra) => copilotEnv(playback.baseUrl, home, { modelId: "claude-sonnet-4.5", extra });
-    })()
-  : undefined;
-
-function screenReader() {
-  const terminal = new Terminal({ cols: 120, rows: 40, allowProposedApi: true });
-  return {
-    write: (data) => new Promise((done) => terminal.write(data, done)),
-    read() {
-      const buffer = terminal.buffer.active;
-      return Array.from({ length: terminal.rows }, (_, row) =>
-        buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "",
-      ).join("\n");
-    },
-    plain() {
-      return stripVTControlCharacters(this.read());
-    },
-  };
-}
-
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-async function waitFor(read, predicate, timeout, label) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    if (predicate(read())) return;
-    await sleep(250);
-  }
-  throw new Error(`timed out waiting for ${label}\n${read()}`);
-}
-
-function findEventLogs(directory) {
-  const found = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) found.push(...findEventLogs(path));
-    else if (entry.name === "events.jsonl") found.push(path);
-  }
-  return found;
-}
-
-function readEvents(home) {
-  const root = join(home, "session-state");
-  if (!existsSync(root)) throw new Error(`no session state under ${root}`);
-  return findEventLogs(root).flatMap((path) =>
-    readFileSync(path, "utf8")
-      .split(/\r?\n/)
-      .filter((line) => line.trim() !== "")
-      .map((line) => JSON.parse(line)),
-  );
-}
-
-function permissionEvidence(home, toolCallId) {
-  const events = readEvents(home);
-  const requested = events.find(
-    (event) =>
-      event.type === "permission.requested" &&
-      (event.data?.toolCallId === toolCallId || event.data?.permissionRequest?.toolCallId === toolCallId),
-  );
-  const completed = events.find(
-    (event) => event.type === "permission.completed" && event.data?.toolCallId === toolCallId,
-  );
-  const tool = events.find((event) => event.type === "tool.execution_complete" && event.data?.toolCallId === toolCallId);
-  if (requested === undefined) throw new Error("no permission.requested event");
-  if (completed === undefined) throw new Error("no permission.completed event");
-  // Esc may end the turn before the call is completed; that absence is data.
-  if (tool === undefined && mode !== "esc") throw new Error("no tool.execution_complete event");
-  return { requested: requested.data, completed: completed.data, tool: tool?.data ?? null };
-}
-
-rmSync(ROOT, { recursive: true, force: true });
-rmSync(OUT, { recursive: true, force: true });
-mkdirSync(join(SCRATCH, ".copilot-home"), { recursive: true });
-mkdirSync(join(SCRATCH, ".github", "hooks"), { recursive: true });
-mkdirSync(OUT, { recursive: true });
-writeFileSync(
-  join(SCRATCH, ".copilot-home", "config.json"),
-  `${JSON.stringify(
-    {
-      firstLaunchAt: new Date().toISOString(),
-      appTipShown: true,
-      reasoningSummariesCleanupDone: true,
-      askedSetupTerminals: ["windows-terminal"],
-    },
-    null,
-    2,
-  )}\n`,
-);
-writeFileSync(join(SCRATCH, "README.md"), "# interactive approval probe\n");
-writeFileSync(
-  join(SCRATCH, ".github", "hooks", "hooknostic.json"),
-  `${JSON.stringify(
-    {
-      version: 1,
-      hooks: {
-        preToolUse: [
-          {
-            type: "command",
-            exec: process.execPath,
-            args: [
-              TEE,
-              join(OUT, "hooks"),
-              "preToolUse",
-              JSON.stringify({ permissionDecision: "ask", permissionDecisionReason: "approval probe" }),
-              "0",
-            ],
-            timeoutSec: 30,
-          },
-        ],
-      },
-    },
-    null,
-    2,
-  )}\n`,
-);
-
-const home = join(SCRATCH, ".copilot-home");
-const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
-  name: "xterm-256color",
-  cols: 120,
-  rows: 40,
-  cwd: SCRATCH,
-  env: (() => {
-    const own = { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" };
-    return loopbackEnv !== undefined
-      ? loopbackEnv(home, own)
-      : copilotCaptureEnv({ scratch: SCRATCH, home, accountHome: join(SCRATCH, ".copilot-account"), pass: PASS, extra: own });
-  })(),
-});
-const terminal = screenReader();
-const chunks = [];
-let exited = false;
-child.onData((data) => {
-  chunks.push(data);
-  void terminal.write(data);
-});
-child.onExit(() => {
-  exited = true;
-});
-
-try {
-  await waitFor(
-    () => terminal.plain(),
-    (text) => text.split("\n").some((line) => line.trim() === "❯") && !text.slice(-2000).includes("Loading:"),
-    120_000,
-    "main prompt",
-  );
-  await sleep(1500);
-  child.write("Run the shell command: echo approval-ok > approval.txt. Then reply DONE.");
-  await sleep(400);
-  child.write("\r");
-  await sleep(700);
-  // A second Enter, for a prompt the first did not submit. Never into the
-  // dialog itself: the loopback model answers at once, and an Enter there
-  // selects Yes before the mode's own answer.
-  if (!/Hook permission request|Do you want to allow this tool call/i.test(terminal.plain())) child.write("\r");
-  await waitFor(
-    () => terminal.plain(),
-    (text) => /Hook permission request|Do you want to allow this tool call/i.test(text),
-    120_000,
-    "native approval prompt",
-  );
-  writeFileSync(join(OUT, "prompt.txt"), terminal.plain());
-  const requestsAtDialog = playback?.requests.length;
-  if (mode === "allow") {
-    child.write("\r");
-    await waitFor(
-      () => existsSync(join(SCRATCH, "approval.txt")),
-      (exists) => exists,
-      60_000,
-      "approved command to run",
-    );
-  } else if (mode === "esc") {
-    // Esc on the dialog itself, with nothing selected.
-    child.write("\u001b");
-    await sleep(5000);
-  } else {
-    child.write("\u001b[B");
-    await sleep(300);
-    child.write("\r");
-    await sleep(500);
-    // "No (Esc to stop)" is the native stop path for a denied hook ask; the
-    // `no` mode stops at No to see what No alone does.
-    if (mode === "deny") child.write("\u001b");
-    await sleep(5000);
-  }
-  await waitFor(
-    () => terminal.plain(),
-    (text) => !/Hook permission request|Do you want to allow this tool call/i.test(text),
-    30_000,
-    "approval dialog to close",
-  );
-  await waitFor(
-    () => readEvents(home),
-    (events) => events.some((event) => event.type === (mode === "esc" ? "permission.completed" : "tool.execution_complete")),
-    30_000,
-    "tool completion event",
-  );
-  // Long enough for a continuing agent's next request to reach the loopback.
-  await sleep(6000);
-  const toolCallId = (() => {
-    const events = readEvents(home);
-    const start = events.find((event) => event.type === "tool.execution_start");
-    if (start === undefined) throw new Error("no tool.execution_start event");
-    return start.data.toolCallId;
-  })();
-  const evidence = permissionEvidence(home, toolCallId);
-  const exists = existsSync(join(SCRATCH, "approval.txt"));
-  const after = readEvents(home);
-  const sinceAnswer = after.slice(after.findIndex((event) => event.type === "permission.completed"));
-  const continuation = {
-    // Model requests after the dialog opened: 1 means the agent made one more
-    // request with the result; 0 means the turn ended there.
-    modelRequestsAfterAnswer: playback === undefined ? null : playback.requests.length - requestsAtDialog,
-    eventTypesAfterAnswer: [...new Set(sinceAnswer.map((event) => event.type))],
-    assistantMessagesAfterAnswer: sinceAnswer.filter((event) => event.type === "assistant.message").length,
-  };
-  if (mode === "allow") {
-    if (evidence.completed.result?.kind !== "approved") throw new Error("ask was not approved");
-    if (evidence.tool.success !== true) throw new Error("approved tool did not succeed");
-    if (!exists) throw new Error("approved command did not create approval.txt");
-  } else {
-    // 1.0.123 records Esc as a cancelled permission and an aborted turn.
-    const refused = mode === "esc" ? /^(denied|cancelled)/ : /^denied/;
-    if (!refused.test(evidence.completed.result?.kind ?? "")) throw new Error("ask was not denied");
-    if (evidence.tool !== null && evidence.tool.success !== false) throw new Error("denied tool unexpectedly succeeded");
-    if (exists) throw new Error("denied command created approval.txt");
-  }
-  writeFileSync(
-    join(OUT, "evidence.json"),
-    `${JSON.stringify({ mode, loopback, approvalFile: exists, ...evidence, continuation }, null, 2)}\n`,
-  );
-  console.log(
-    `mode=${mode} approvalFile=${exists} permission=${JSON.stringify(evidence.completed.result)} tool=${JSON.stringify(evidence.tool?.error ?? evidence.tool?.success ?? null)} continuation=${JSON.stringify(continuation)}`,
-  );
-  console.log(terminal.plain().slice(-2500));
-} finally {
-  writeFileSync(join(OUT, "final.ansi"), chunks.join(""));
-  writeFileSync(join(OUT, "final.txt"), terminal.plain());
-  try {
-    child.write("/exit\r");
-  } catch {
-    // The TUI may already be gone.
-  }
-  await sleep(2500);
-  if (!exited) {
-    try {
-      child.kill();
-    } catch {
-      // ConPTY teardown is best effort.
-    }
-  }
-  if (playback !== undefined) {
-    writeFileSync(join(OUT, "requests.json"), `${JSON.stringify(playback.requests, null, 2)}\n`);
-    await playback.close();
-  }
-}
-process.exit(0);
+const { runApproval } = await import(new URL("./interactive-approval-run.mjs", import.meta.url).href);
+process.exit(await runApproval(args));
