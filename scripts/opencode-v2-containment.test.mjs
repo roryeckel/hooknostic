@@ -1086,12 +1086,13 @@ describe("OpenCode v2's drive and its case root", () => {
   }, 400_000);
 
   // The same for OpenCode's XDG folders: state/, claimed before the launch,
-  // replaced as soon as it exists.
+  // replaced when the drive starts resolving the binary it launches: after the
+  // claim, before OpenCode (here the stand-in) is given the folder.
   it("fails a run whose XDG folder another replaced while it ran", async () => {
     const caseRoot = join(root, "case-xdg-replaced");
-    const caller = callerWhen(
+    const caller = callerAtPhase(
       "xdg",
-      "state",
+      "resolve-native-binary",
       'fs.renameSync(path.join(root, "state"), path.join(root, "state-aside")); fs.mkdirSync(path.join(root, "state")); fs.writeFileSync(path.join(root, "state", "caller.txt"), "the caller\'s\\n");',
     );
     const result = await runDrive("xdg-replaced", caseRoot, "observe", { preload: caller });
@@ -1160,8 +1161,8 @@ describe("OpenCode v2's drive and its case root", () => {
         extra,
       });
       expect(result.code, result.output).not.toBe(0);
-      // The exit code too: a drive that printed nothing at all never ran (CI
-      // saw this once on Windows), and its code is what says why.
+      // The exit code too: CI once saw this case on Windows exit non-zero with
+      // no output at all, for a reason not yet known; the code is a clue.
       expect(result.output, `the drive's output (exit code ${result.code})`).toMatch(
         /it was approved as a stand-in, but it is no longer the file that was approved/,
       );
