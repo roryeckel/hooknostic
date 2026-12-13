@@ -1524,81 +1524,215 @@ export interface ListedProcess {
   started: number;
   /** The image name, such as `node.exe`. */
   name: string;
-  /** The command line, or "" when Windows withheld it (another user's process). */
+  /**
+   * The command line, or "" when Windows withheld it (another user's process).
+   * Read only to choose a fixed label ({@link processLabel}); never printed.
+   */
   command: string;
 }
 
-/**
- * Every process on the machine, from Win32_Process, or the reason the listing
- * failed. Windows only. A lookup tool with toolOptions(): it starts no harness.
- */
-export function listWindowsProcesses(): ListedProcess[] | string {
-  const listed = spawnSync(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 })`t$($_.Name)`t$($_.CommandLine)" }',
-    ],
-    { ...toolOptions(), encoding: "utf8", windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (listed.error !== undefined) return `listing processes failed: ${listed.error.message}`;
-  if (listed.status !== 0) return `listing processes failed: exit ${listed.status}`;
-  return listed.stdout
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== "")
-    .map((line) => {
-      const [pid, ppid, started, name, ...command] = line.split("\t");
-      // A FILETIME (100 ns since 1601), in milliseconds since 1970.
-      const time =
-        started !== undefined && /^\d+$/.test(started) && started !== "0"
-          ? Number(BigInt(started) / 10_000n) - 11_644_473_600_000
-          : 0;
-      return { pid: Number(pid), ppid: Number(ppid), started: time, name: name ?? "", command: command.join("\t") };
-    });
-}
+/** How long a timeout report waits for the process listing before it reports without one. */
+export const PROCESS_LISTING_DEADLINE_MS = 5_000;
 
 /**
- * What a listed process is, without its command line, which can name a user's
- * folders: its image, and for Node the file name of the script it runs.
+ * Every process on the machine, from Win32_Process, as structured records
+ * (ConvertTo-Json, so a command line with tabs or line breaks stays one field),
+ * or the reason the listing failed. Asynchronous and best-effort: the listing
+ * is abandoned, and its PowerShell ended, after `deadlineMs`. Windows only. A
+ * lookup tool with toolOptions(): it starts no harness.
  */
-function processLabel(entry: ListedProcess): string {
-  if (!/^node(?:\.exe)?$/i.test(entry.name)) return entry.name;
-  const script = /([^\\/"\s]+\.(?:mjs|cjs|js|ts))(?:"|\s|$)/i.exec(entry.command)?.[1];
-  return script === undefined ? entry.name : `${entry.name} ${script}`;
+export function listWindowsProcesses(deadlineMs = PROCESS_LISTING_DEADLINE_MS): Promise<ListedProcess[] | string> {
+  const script =
+    "Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine | " +
+    "ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; q = $_.ParentProcessId; " +
+    "s = $(if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { '0' }); n = $_.Name; c = $_.CommandLine } } | " +
+    "ConvertTo-Json -Compress";
+  return new Promise((resolveListing) => {
+    let out = "";
+    let done = false;
+    const finish = (value: ListedProcess[] | string): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(deadline);
+      resolveListing(value);
+    };
+    const lister = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      ...toolOptions(),
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    const deadline = setTimeout(() => {
+      lister.kill();
+      finish(`process listing: no answer within ${(deadlineMs / 1000).toFixed(0)}s`);
+    }, deadlineMs);
+    lister.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      out += chunk;
+    });
+    lister.on("error", (error) => finish(`process listing failed: ${error.message}`));
+    lister.on("close", (code) => {
+      if (code !== 0) return finish(`process listing failed: exit ${code}`);
+      try {
+        finish(parseProcessListing(out));
+      } catch (error) {
+        finish(`process listing unreadable: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  });
+}
+
+/** {@link listWindowsProcesses}'s JSON, parsed. Throws on anything else. */
+export function parseProcessListing(json: string): ListedProcess[] {
+  const parsed = JSON.parse(json) as unknown;
+  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  return rows.map((row) => {
+    const { p, q, s, n, c } = row as { p: unknown; q: unknown; s: unknown; n: unknown; c: unknown };
+    if (typeof p !== "number" || typeof q !== "number") throw new Error("a record without numeric ids");
+    // A FILETIME (100 ns since 1601), in milliseconds since 1970.
+    const started =
+      typeof s === "string" && /^\d+$/.test(s) && s !== "0" ? Number(BigInt(s) / 10_000n) - 11_644_473_600_000 : 0;
+    return { pid: p, ppid: q, started, name: typeof n === "string" ? n : "", command: typeof c === "string" ? c : "" };
+  });
+}
+
+/** Images a fixed label may name; any other is "(other image)". */
+const KNOWN_IMAGES = new Set([
+  "codex.exe",
+  "node.exe",
+  "cmd.exe",
+  "conhost.exe",
+  "powershell.exe",
+  "pwsh.exe",
+  "git.exe",
+  "bash.exe",
+  "sh.exe",
+  "copilot.exe",
+  "claude.exe",
+  "opencode.exe",
+  "pi.exe",
+]);
+
+/** Scripts a Node process gets a fixed label for, by the script's own file name. */
+const KNOWN_SCRIPTS: Readonly<Record<string, string>> = {
+  "codex.js": "codex launcher",
+  "hooknostic.mjs": "hook",
+  "hooknostic.js": "hook",
+  "mcp-fixture-server.mjs": "MCP fixture",
+};
+
+/**
+ * A command line's arguments, by the rules Windows programs commonly use:
+ * whitespace separates, double quotes group. Good enough to find a script's
+ * position; a misread only yields a generic label.
+ */
+function splitCommandLine(line: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quoted = false;
+  let any = false;
+  for (const ch of line) {
+    if (ch === '"') {
+      quoted = !quoted;
+      any = true;
+    } else if (/\s/.test(ch) && !quoted) {
+      if (any) args.push(current);
+      current = "";
+      any = false;
+    } else {
+      current += ch;
+      any = true;
+    }
+  }
+  if (any) args.push(current);
+  return args;
+}
+
+/** Node options whose value is the next argument. */
+const NODE_VALUE_OPTIONS = new Set([
+  "--import",
+  "--require",
+  "-r",
+  "--loader",
+  "--experimental-loader",
+  "--conditions",
+  "-C",
+  "--input-type",
+  "--env-file",
+  "--title",
+]);
+
+/**
+ * A fixed label for a listed process, never any text from its command line: a
+ * known image's name or "(other image)", and for Node what it runs, "node
+ * (eval)", a known script's label, or "node (other)".
+ */
+export function processLabel(entry: Pick<ListedProcess, "name" | "command">): string {
+  const image = entry.name.toLowerCase();
+  if (!KNOWN_IMAGES.has(image)) return "(other image)";
+  if (image !== "node.exe") return image;
+  const args = splitCommandLine(entry.command).slice(1);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print" || arg.startsWith("--eval=")) {
+      return "node (eval)";
+    }
+    if (NODE_VALUE_OPTIONS.has(arg)) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    // The first argument that is not an option is the script.
+    const base = arg.split(/[\\/]/).pop()!.toLowerCase();
+    const known = KNOWN_SCRIPTS[base];
+    return known === undefined ? "node (other)" : `node (${known})`;
+  }
+  return "node (other)";
 }
 
 /**
  * Images a playback drive starts on Windows, directly or through a harness: a
- * process of one of these that started after the drive and whose parent is gone
- * is reported as a possible holder of the drive's pipes.
+ * process of one of these that started around or after the drive and whose
+ * parent is gone is listed as a machine-wide candidate.
  */
-const DRIVE_IMAGES = /^(?:codex|node|cmd|powershell|pwsh|git|bash|sh|conhost|copilot|claude|opencode|pi)(?:\.exe)?$/i;
+const DRIVE_IMAGES = /^(?:codex|node|cmd|powershell|pwsh|git|bash|sh|conhost|copilot|claude|opencode|pi)\.exe$/i;
+
+/** At most this many lines per section of a report; the rest are counted. */
+const REPORT_ROWS = 40;
 
 /**
- * The processes still running at a timeout that came from the drive that
- * started at `spawnedAt` as `rootPid`: the root's descendants, linked through
- * parents still running (each started no earlier than its parent), and the
- * processes of {@link DRIVE_IMAGES} that started after the drive and whose
- * parent no longer runs as itself (an orphan, possibly the drive's). Labels
- * only, never command lines.
+ * What a timeout report says about the running processes, from one listing.
+ *
+ * - `tree`: when `rootPid` is given, that process and its descendants, linked
+ *   through parents still running (each started no earlier than its parent),
+ *   its direct children first. The root counts only if the listing shows it
+ *   started no earlier than `spawnedAt` less a second: a pid an exited root
+ *   left and another process reused seeds nothing. A caller passes a root only
+ *   while it still holds the process's handle (its exit not observed).
+ * - `candidates`: machine-wide, processes of {@link DRIVE_IMAGES} not in the
+ *   tree that started from a second before `spawnedAt` and whose parent no
+ *   longer runs as itself. Any user's process can be one; the window also
+ *   admits processes started while the listing ran.
+ *
+ * Fixed labels only ({@link processLabel}), never command-line text. Each
+ * section is cut at {@link REPORT_ROWS} lines, with the rest counted.
  */
 export function heldProcesses(
   listing: readonly ListedProcess[],
-  rootPid: number,
+  rootPid: number | undefined,
   spawnedAt: number,
-): { tree: string[]; orphans: string[] } {
+): { tree: string[]; candidates: string[] } {
   const byPid = new Map(listing.map((entry) => [entry.pid, entry]));
-  const members = new Set<number>();
-  if (byPid.has(rootPid)) members.add(rootPid);
+  const depth = new Map<number, number>();
+  const root = rootPid === undefined ? undefined : byPid.get(rootPid);
+  if (root !== undefined && root.started !== 0 && root.started >= spawnedAt - 1000) depth.set(root.pid, 0);
   for (let grew = true; grew;) {
     grew = false;
     for (const entry of listing) {
-      if (members.has(entry.pid) || !members.has(entry.ppid)) continue;
+      if (depth.has(entry.pid)) continue;
+      const parentDepth = depth.get(entry.ppid);
+      if (parentDepth === undefined) continue;
       const parent = byPid.get(entry.ppid)!;
       if (entry.started !== 0 && parent.started !== 0 && entry.started < parent.started) continue;
-      members.add(entry.pid);
+      depth.set(entry.pid, parentDepth + 1);
       grew = true;
     }
   }
@@ -1606,50 +1740,62 @@ export function heldProcesses(
     entry.started === 0
       ? "start unknown"
       : `started ${((entry.started - spawnedAt) / 1000).toFixed(1)}s after the drive`;
+  const cut = (lines: string[]): string[] =>
+    lines.length <= REPORT_ROWS
+      ? lines
+      : [...lines.slice(0, REPORT_ROWS), `(${lines.length - REPORT_ROWS} more not shown)`];
   const tree = listing
-    .filter((entry) => members.has(entry.pid))
+    .filter((entry) => depth.has(entry.pid))
+    .sort((a, b) => depth.get(a.pid)! - depth.get(b.pid)!)
     .map((entry) => `${processLabel(entry)} pid ${entry.pid} parent ${entry.ppid}, ${age(entry)}`);
-  const orphans = listing
+  const candidates = listing
     .filter((entry) => {
-      if (members.has(entry.pid) || !DRIVE_IMAGES.test(entry.name)) return false;
+      if (depth.has(entry.pid) || !DRIVE_IMAGES.test(entry.name)) return false;
       if (entry.started === 0 || entry.started < spawnedAt - 1000) return false;
       const parent = byPid.get(entry.ppid);
       return parent === undefined || (parent.started !== 0 && parent.started > entry.started);
     })
     .map((entry) => `${processLabel(entry)} pid ${entry.pid} parent ${entry.ppid} (gone), ${age(entry)}`);
-  return { tree, orphans };
+  return { tree: cut(tree), candidates: cut(candidates) };
 }
 
 /**
- * A timed-out child's state, for its error: whether the child itself had
- * exited (then something else still held its output pipes open) and, on
- * Windows, the processes still running that came from it.
+ * A timed-out child's report, for its error: what was observed of its exit
+ * and, given a listing, the processes still running ({@link heldProcesses}).
+ * `listing` is the listing, the reason there is none, or undefined when none
+ * was taken (not Windows). The tree is listed only when the exit was not
+ * observed: an exited root's pid may already name another process.
  */
-function timeoutReport(state: {
-  spawnedAt: number;
-  exitedAt: number | undefined;
-  pid: number | undefined;
-  timedOutAt: number;
-}): string {
+export function describeTimeout(
+  state: { spawnedAt: number; exitedAt: number | undefined; timedOutAt: number; pid: number | undefined },
+  listing: ListedProcess[] | string | undefined,
+): string {
   const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
   const lines = [
     state.exitedAt === undefined
-      ? `the started process was still running at the timeout (${seconds(state.timedOutAt - state.spawnedAt)})`
-      : `the started process exited after ${seconds(state.exitedAt - state.spawnedAt)}; another process still held its output open ${seconds(state.timedOutAt - state.exitedAt)} later`,
+      ? `no exit observed of the started process in ${seconds(state.timedOutAt - state.spawnedAt)}`
+      : state.exitedAt > state.timedOutAt
+        ? `no exit observed of the started process in ${seconds(state.timedOutAt - state.spawnedAt)}; it exited while this report was taken`
+        : `exit observed of the started process after ${seconds(state.exitedAt - state.spawnedAt)}; its stdio had not closed ${seconds(state.timedOutAt - state.exitedAt)} later`,
   ];
-  if (process.platform === "win32" && state.pid !== undefined) {
-    const listing = listWindowsProcesses();
-    if (typeof listing === "string") {
-      lines.push(listing);
-    } else {
-      const { tree, orphans } = heldProcesses(listing, state.pid, state.spawnedAt);
-      lines.push(
-        tree.length === 0 ? "its process tree: none running" : `its process tree:\n  ${tree.join("\n  ")}`,
-        orphans.length === 0
-          ? "orphans started since: none"
-          : `orphans started since (parent gone; possibly the drive's):\n  ${orphans.slice(0, 40).join("\n  ")}`,
-      );
-    }
+  if (typeof listing === "string") {
+    lines.push(listing);
+  } else if (listing !== undefined) {
+    const { tree, candidates } = heldProcesses(
+      listing,
+      state.exitedAt === undefined ? state.pid : undefined,
+      state.spawnedAt,
+    );
+    lines.push(
+      state.exitedAt !== undefined
+        ? "its process tree: not listed (the started process had exited)"
+        : tree.length === 0
+          ? "its process tree: not found in the listing"
+          : `its process tree, direct children first:\n  ${tree.join("\n  ")}`,
+      candidates.length === 0
+        ? "machine-wide candidates (drive images started since, parent gone): none"
+        : `machine-wide candidates (drive images started since, parent gone; any user's):\n  ${candidates.join("\n  ")}`,
+    );
   }
   return lines.join("\n");
 }
@@ -1669,6 +1815,12 @@ export function runProcess(
      * has been seen).
      */
     onSpawn?: (pid: number, child: { exitCode: number | null; signalCode: NodeJS.Signals | null }) => void;
+    /**
+     * The process listing a timeout report reads (a test's own); by default
+     * {@link listWindowsProcesses} on Windows and none elsewhere. Whatever it
+     * returns, the report waits at most {@link PROCESS_LISTING_DEADLINE_MS}.
+     */
+    listProcesses?: () => Promise<ListedProcess[] | string>;
   },
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -1680,9 +1832,8 @@ export function runProcess(
     });
     if (child.pid !== undefined) options.onSpawn?.(child.pid, child);
     const spawnedAt = Date.now();
-    // `close` waits for every holder of the child's stdio pipes, not just the
-    // child: on Windows a process the child starts can inherit them and
-    // outlive it. When the timeout fires, this says which of the two held on.
+    // `close` waits for the child's exit and for its stdio pipes to close; a
+    // timeout report says whether the exit was observed.
     let exitedAt: number | undefined;
     child.on("exit", () => {
       exitedAt ??= Date.now();
@@ -1701,18 +1852,50 @@ export function runProcess(
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      // Before any kill, while the tree is still there to list.
-      const held = timeoutReport({ spawnedAt, exitedAt, pid: child.pid, timedOutAt: Date.now() });
+      void timedOut();
+    }, options.timeoutMs ?? 60_000);
+    const timedOut = async (): Promise<void> => {
+      const timedOutAt = Date.now();
+      // The listing comes before any kill, while the tree is still there, and
+      // is bounded: a listing that is slow, fails or never answers leaves the
+      // report with the observed exit state alone.
+      const lister = options.listProcesses ?? (process.platform === "win32" ? () => listWindowsProcesses() : undefined);
+      let listing: ListedProcess[] | string | undefined;
+      if (lister !== undefined) {
+        let deadline: NodeJS.Timeout | undefined;
+        listing = await Promise.race([
+          lister().catch(
+            (error: unknown) => `process listing failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+          new Promise<string>((resolveDeadline) => {
+            deadline = setTimeout(
+              () =>
+                resolveDeadline(
+                  `process listing: no answer within ${(PROCESS_LISTING_DEADLINE_MS / 1000).toFixed(0)}s`,
+                ),
+              PROCESS_LISTING_DEADLINE_MS,
+            );
+          }),
+        ]);
+        clearTimeout(deadline);
+      }
+      // Whether the exit is observed now, at the kill: while it is not, this
+      // process still holds the child's handle, so its pid names the child.
+      const exitObserved = exitedAt !== undefined || child.exitCode !== null || child.signalCode !== null;
+      const held = describeTimeout({ spawnedAt, exitedAt, timedOutAt, pid: child.pid }, listing);
       if (process.platform === "win32" && child.pid !== undefined) {
         // The whole tree: a .cmd shim (npm, pnpm, a harness) is what started,
-        // and what it started in turn would outlive child.kill().
-        const tool = toolOptions();
-        const killed = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-          ...tool,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        if (killed.status !== 0) child.kill();
+        // and what it started in turn would outlive child.kill(). Never by pid
+        // once the exit is observed: the pid may name another process by now.
+        if (!exitObserved) {
+          const tool = toolOptions();
+          const killed = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+            ...tool,
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          if (killed.status !== 0) child.kill();
+        }
       } else if (child.pid === undefined) {
         child.kill();
       } else {
@@ -1726,7 +1909,7 @@ export function runProcess(
       child.stdout.destroy();
       child.stderr.destroy();
       rejectPromise(new Error(`${command} timed out\n${held}\nstdout:\n${stdout}\nstderr:\n${stderr}`));
-    }, options.timeoutMs ?? 60_000);
+    };
     child.on("error", (error) => {
       if (settled) return;
       settled = true;

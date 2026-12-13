@@ -129,9 +129,9 @@ const INVENTORY = {
   "packages/cli/test/harness-playback.ts": [
     ['const killed = spawnSync("taskkill"', 1, KILL_TREE],
     [
-      "const listed = spawnSync(",
+      'const lister = spawn("powershell.exe"',
       1,
-      "excepted: PowerShell lists the running processes for a timed-out child's report, from toolFolder() with toolEnvironment(); it starts no harness",
+      "excepted: PowerShell lists the running processes for a timed-out child's report, from toolFolder() with toolEnvironment(), under a deadline; it starts no harness",
     ],
     [
       'execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch }), stdio: "ignore" });',
@@ -192,19 +192,19 @@ const INVENTORY = {
       "excepted: tests runProcess's own argument quoting with Node and a fixture script",
     ],
     [
-      'const error = await runProcess("node", [join(dir, "leave-holder.mjs")]',
+      'runProcess("node", [join(dir, "leave-holder.mjs")], {',
       1,
       "excepted: tests runProcess's own timeout report with a Node fixture, with toolEnvironment()",
     ],
     [
-      'const held = spawn(process.execPath, ["-e", ${JSON.stringify(holder)}]',
+      'const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(release))}]',
       1,
-      "excepted: the text of that fixture, a Node child that holds its parent's output; it starts no harness",
+      "excepted: the text of that fixture, a Node child that holds its parent's output until the test releases it; it starts no harness",
     ],
     [
-      'const error = await runProcess("node", [join(dir, "linger.mjs")]',
-      1,
-      "excepted: tests runProcess's own timeout report with a Node fixture, with toolEnvironment()",
+      'runProcess("node", ["-e", lingerer(release)], {',
+      3,
+      "excepted: tests runProcess's own timeout report with a Node fixture the test releases, with toolEnvironment()",
     ],
     [
       'const result = await runProcess("echo-argv", ARGS',
