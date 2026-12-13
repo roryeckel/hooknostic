@@ -601,7 +601,13 @@ const INVENTORY = {
       "excepted: the claude mode's paid frontmatter turn, as the account (README)",
     ],
   ],
-  ".capture/copilot/approval-dialog.mjs": [['const result = spawn("taskkill"', 1, KILL_TREE]],
+  ".capture/copilot/copilot-job.mjs": [
+    [
+      "const helper = spawn(",
+      1,
+      "excepted: the Job Object helper (copilot-job.ps1), Windows PowerShell from toolFolder() with toolEnvironment(); it starts no harness",
+    ],
+  ],
   ".capture/copilot/installed-plugin-probe.mjs": [
     [
       'const child = spawn("copilot", args, {',

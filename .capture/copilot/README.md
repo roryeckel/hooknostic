@@ -168,13 +168,32 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
   inherited `COPILOT_*` variable and spends nothing; without it the session
   uses the environment's provider, as the 1.0.101 capture did. Every key goes
   only once the screen shows the dialog's cursor (`❯`) on the choice it
-  answers (`approval-dialog.mjs`). After No and Enter it waits for the dialog
-  to close or a reason/feedback input to appear, records which (`answer` in
-  `evidence.json`, `after-no.txt`), types no reason, and fails on anything
-  but a close. The session ends with `/exit`, then, if the TUI is still up,
-  Copilot's whole process tree (`taskkill /T /F` on Windows) and a bounded wait.
-  The probe's folder is cleared with retries, and a folder still held fails
-  with the likely cause.
+  answers (`approval-dialog.mjs`).
+  - **After No and Enter**, a visible reason/feedback input takes precedence
+    (`reason-prompt`). A close counts only when the session log holds the
+    `permission.completed` denial of that very request and the dialog is
+    gone. A title that vanishes without one is a redraw or unknown
+    (`unconfirmed`), and an open dialog is `unchanged`.
+  - The answer (`outcome`, `prompt`, `confirmed`, `toolCallId`) goes into
+    `evidence.json`, and the screen into `after-no.txt`, the moment it is
+    known. No reason is typed. Anything but a confirmed close fails the run,
+    and `deny`'s Esc follows only a confirmed close.
+  - **Containment.** On Windows, Copilot's process tree is held in a Windows
+    Job Object (`copilot-job.mjs`, `copilot-job.ps1`: Windows PowerShell and
+    the Win32 job API, no added dependency), kill-on-close, whose only handle
+    the helper holds. The program node-pty started is assigned the moment its
+    pid is known, through a handle opened after checking it was created after
+    the spawn and runs the probed binary, so a reused PID is refused. A
+    descendant started before the assignment is outside the job, and the run
+    refuses to continue rather than run uncontained.
+  - **Teardown** runs on every path, after the evidence writes even if one
+    fails. `/exit` is sent only when the dialog is known to be resolved; it
+    is never typed into an open dialog or a reason field. Then the job is
+    ended and must report no process left, then the terminal is killed and
+    its exit awaited, both bounded. A teardown that times out exits 3,
+    labelled `TEARDOWN TIMED OUT`.
+  - The probe's folder is cleared with retries, and a folder still held fails
+    with the likely cause.
 - `interactive-compact-probe.mjs` — pty driver for a manual `/compact`; it
   attaches a `preCompact` tee and captures the real payload. A mode makes the
   tee answer with a JSON block, exit 2 or `additionalContext`; the probe then
@@ -917,9 +936,10 @@ runs that completed removed those variables from the probe's shell first.
 - On 1.0.110 the probe could not clear its folder (`EPERM`), most likely
   because the 1.0.106 run's process tree outlived its teardown.
 
-The probe now waits on the screen before each key, ends the whole tree, and
-retries clearing its folder (`interactive-approval-probe.mjs` above). No
-remains to be run.
+The probe now waits on the screen before each key, confirms a No by the
+session log, holds Copilot's tree in a Job Object and ends it, and retries
+clearing its folder (`interactive-approval-probe.mjs` above). No remains to
+be run.
 
 So Esc on these builds denies and lets the agent continue, as 1.0.101 did, and
 the 1.0.115 change (Esc ends the turn) is not yet in them. Copilot was signed

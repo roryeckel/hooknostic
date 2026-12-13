@@ -1,12 +1,9 @@
 // The logic of interactive-approval-probe.mjs that a test can drive with
 // stand-ins: clearing the probe's folder, reading the approval dialog off the
-// screen, answering it only once the screen shows the answer is ready, and
-// ending Copilot's whole process tree. Every process, file and clock operation
-// is passed in; the defaults are the real ones.
-import { spawnSync } from "node:child_process";
+// screen, answering it only once the screen shows the answer is ready,
+// confirming a No by the session log, and ending the session. Every process,
+// file and clock operation is passed in; the defaults are the real ones.
 import { rmSync } from "node:fs";
-
-import { toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
 /** The native approval dialog, as 1.0.101 to 1.0.123 title it. */
 export const DIALOG = /Hook permission request|Do you want to allow this tool call/i;
@@ -25,8 +22,7 @@ export function clearProbeRoot(path, { rm = rmSync } = {}) {
   } catch (error) {
     throw new Error(
       `cannot clear ${path} (${error?.code ?? error?.message ?? error}): a previous probe's Copilot process tree is ` +
-        "probably still running with it as its working folder. End that tree (taskkill /PID <pid> /T /F) or wait " +
-        "for it to exit, then run the probe again.",
+        "probably still running with it as its working folder. Wait for it to exit (or end it), then run the probe again.",
     );
   }
 }
@@ -46,7 +42,12 @@ export function reasonPrompt(before, after) {
   return after
     .split("\n")
     .map((line) => line.trim())
-    .find((line) => line !== "" && !seen.has(line) && /reason|feedback|explain|why|tell (copilot|the agent)/i.test(line));
+    .find(
+      (line) =>
+        line !== "" &&
+        !seen.has(line) &&
+        /reason|feedback|explain|why|instead|differently|tell (copilot|the agent)/i.test(line),
+    );
 }
 
 /** Polls `read` until `predicate` holds; returns the value it held for, or undefined after `timeoutMs`. */
@@ -74,61 +75,109 @@ export async function keyWhenCursor({ write, read }, key, cursor, timeoutMs, clo
 
 /**
  * Selects No: Down, then, once the screen shows the cursor on No, Enter. Then
- * waits for one of: the dialog closing, or a reason/feedback prompt
- * appearing. It types no reason and sends no other key. Returns the outcome
- * ("closed", "reason-prompt", or "unchanged" when neither happened in
- * `settleMs`), the prompt line if any, and the screens before and after.
+ * it settles what happened, in this order of precedence:
+ * - "reason-prompt": a reason or feedback input is visible, whether or not
+ *   the dialog's title is still shown (an input can replace the list);
+ * - "closed": the session log holds the denial of this very request
+ *   (`denied()`, a correlated permission.completed) and the dialog is gone;
+ * - otherwise, after `settleMs`, "unconfirmed" if the title is gone with no
+ *   denial (a redraw, or something unrecognised), or "unchanged".
+ * A title that disappears is never closure by itself. The answer is passed to
+ * `record` as soon as it is known, before this returns. No reason is typed and
+ * no other key is sent.
  */
-export async function answerNo(io, { readyMs = 30_000, settleMs = 15_000, clock } = {}) {
+export async function answerNo(io, { denied, record = () => {}, readyMs = 30_000, settleMs = 15_000, clock } = {}) {
   await keyWhenCursor(io, "\u001b[B", "yes", readyMs, clock);
   const before = await keyWhenCursor(io, "\r", "no", readyMs, clock);
-  const after = await waitScreen(
-    io.read,
-    (screen) => !DIALOG.test(screen) || reasonPrompt(before, screen) !== undefined,
+  let last = before;
+  const settled = await waitScreen(
+    () => {
+      last = io.read();
+      const prompt = reasonPrompt(before, last);
+      if (prompt !== undefined) return { outcome: "reason-prompt", prompt };
+      if (!DIALOG.test(last) && denied()) return { outcome: "closed", prompt: null };
+      return undefined;
+    },
+    (state) => state !== undefined,
     settleMs,
     clock,
   );
-  const screen = after ?? io.read();
-  const outcome = after === undefined ? "unchanged" : !DIALOG.test(after) ? "closed" : "reason-prompt";
-  return { outcome, prompt: reasonPrompt(before, screen) ?? null, before, after: screen };
-}
-
-/** Ends a process and everything it started, on Windows (taskkill /T /F). Returns whether taskkill succeeded. */
-export function killTree(pid, { spawn = spawnSync } = {}) {
-  const result = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-    cwd: toolFolder(),
-    env: toolEnvironment(),
-    stdio: "ignore",
-    windowsHide: true,
-  });
-  return result.status === 0;
+  const state = settled ?? { outcome: DIALOG.test(last) ? "unchanged" : "unconfirmed", prompt: null };
+  const answer = { ...state, confirmed: state.outcome === "closed", before, after: last };
+  record(answer);
+  return answer;
 }
 
 /**
- * Ends the session on every path: `/exit`, then, if the TUI has not exited
- * within `exitMs`, Copilot's whole process tree on Windows (the program
- * node-pty started, its hooks and tools included), then the terminal itself,
- * and a bounded wait for its exit. `exited()` reports whether the terminal
- * program has exited. Returns how it ended and whether it had exited by the
- * end of the wait.
+ * Ends the session. `/exit` is sent only when `confirmed` (the dialog is known
+ * to be closed): typed into an open dialog or a reason field, it answers it.
+ * Then, on Windows, the job holding Copilot's tree is ended and must report
+ * no process left within `waitMs`; then the terminal is killed and its exit
+ * awaited, bounded. `timedOut` is true when either wait ran out.
  */
 export async function endSession(
   child,
   exited,
-  { platform = process.platform, kill = killTree, exitMs = 2_500, waitMs = 10_000, clock } = {},
+  { confirmed, job, exitMs = 2_500, waitMs = 15_000, clock } = {},
 ) {
-  try {
-    child.write("/exit\r");
-  } catch {
-    // The TUI may already be gone.
+  if (confirmed === true) {
+    try {
+      child.write("/exit\r");
+    } catch {
+      // The TUI may already be gone.
+    }
+    await waitScreen(exited, Boolean, exitMs, clock);
   }
-  if ((await waitScreen(exited, Boolean, exitMs, clock)) !== undefined) return { how: "exit", exited: true };
-  let how = "terminal-killed";
-  if (platform === "win32" && child.pid !== undefined && kill(child.pid)) how = "tree-killed";
+  let contained;
+  if (job !== undefined) {
+    try {
+      contained = await job.terminate(waitMs);
+    } catch (error) {
+      contained = { ok: false, active: null, error: String(error?.message ?? error) };
+    }
+  }
   try {
     child.kill();
   } catch {
     // The host may already be gone.
   }
-  return { how, exited: (await waitScreen(exited, Boolean, waitMs, clock)) !== undefined };
+  const ended = (await waitScreen(exited, Boolean, waitMs, clock)) !== undefined;
+  return {
+    exitSent: confirmed === true,
+    jobEmpty: contained === undefined ? null : contained.ok === true,
+    jobActive: contained?.active ?? null,
+    exited: ended,
+    timedOut: !ended || (contained !== undefined && contained.ok !== true),
+  };
+}
+
+/** The exit code for a run whose teardown timed out. */
+export const TEARDOWN_TIMEOUT_EXIT = 3;
+
+/**
+ * The end of a run, on every path: each `writes` step (evidence, screens)
+ * runs even if an earlier one or the run itself failed, then `teardown`
+ * always runs. Returns the exit code and labelled messages: a teardown that
+ * timed out (or threw) is TEARDOWN_TIMEOUT_EXIT; any other failure, the run's
+ * own included, is 1.
+ */
+export async function finishRun({ failure, writes = [], teardown }) {
+  const messages = [];
+  if (failure !== undefined) messages.push(`PROBE FAILED: ${failure?.message ?? failure}`);
+  for (const [label, write] of writes) {
+    try {
+      await write();
+    } catch (error) {
+      messages.push(`WRITE FAILED (${label}): ${error?.message ?? error}`);
+    }
+  }
+  let ended;
+  try {
+    ended = await teardown();
+  } catch (error) {
+    ended = { timedOut: true, error: String(error?.message ?? error) };
+  }
+  if (ended.timedOut) messages.push(`TEARDOWN TIMED OUT: ${JSON.stringify(ended)}`);
+  const exitCode = ended.timedOut ? TEARDOWN_TIMEOUT_EXIT : messages.length > 0 ? 1 : 0;
+  return { exitCode, messages, ended };
 }

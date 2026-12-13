@@ -13,11 +13,15 @@
 // Every key goes only once the screen shows the dialog ready for it (the
 // cursor ❯ on the choice it answers; approval-dialog.mjs). After No and Enter
 // the probe waits for the dialog to close or a reason/feedback input to
-// appear, records which (evidence.json `answer`, after-no.txt), and types no
-// reason. The session ends with /exit, then, if the TUI is still up, Copilot's
-// whole process tree (taskkill /T on Windows) and a bounded wait for it. The
-// probe's folder is cleared with retries, and a folder still held fails with
-// the likely cause.
+// appear, and confirms a close only by the session log's denial of that very
+// request; a visible reason input takes precedence. It records the answer in
+// evidence.json and after-no.txt the moment it is known, and types no reason.
+// On Windows Copilot's process tree is held in a Job Object from the moment
+// its program starts (copilot-job.mjs). Teardown runs on every path, after
+// the evidence writes even if one fails: /exit only when the dialog is known
+// resolved, then the job is ended and must report no process left, then the
+// terminal. A teardown that times out exits 3. The probe's folder is cleared
+// with retries, and a folder still held fails with the likely cause.
 //
 // Without --loopback the session uses the model provider the variables named
 // with --pass configure; the 1.0.101 capture, before this isolation, used the
@@ -32,12 +36,13 @@
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire, register } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { answerNo, clearProbeRoot, endSession, keyWhenCursor } from "./approval-dialog.mjs";
+import { answerNo, clearProbeRoot, DIALOG, endSession, finishRun, keyWhenCursor } from "./approval-dialog.mjs";
+import { openJob } from "./copilot-job.mjs";
 import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
@@ -196,6 +201,38 @@ writeFileSync(
 );
 
 const home = join(SCRATCH, ".copilot-home");
+
+/** The toolCallId of the newest permission request in the session log, if any. */
+function requestedCallId() {
+  let events;
+  try {
+    events = readEvents(home);
+  } catch {
+    return undefined;
+  }
+  const requested = events.filter((event) => event.type === "permission.requested").at(-1);
+  return requested?.data?.toolCallId ?? requested?.data?.permissionRequest?.toolCallId;
+}
+
+/** Whether the session log holds the denial of the request the dialog shows. */
+function deniedInLog(callId) {
+  if (callId === undefined) return false;
+  try {
+    return readEvents(home).some(
+      (event) =>
+        event.type === "permission.completed" &&
+        event.data?.toolCallId === callId &&
+        /^denied/.test(event.data?.result?.kind ?? ""),
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Copilot's tree goes in a Windows Job Object the moment its program starts
+// (copilot-job.mjs): teardown ends exactly that tree and confirms it empty.
+const job = await openJob();
+const spawnedAt = Date.now() - 20;
 const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
@@ -219,7 +256,21 @@ child.onExit(() => {
   exited = true;
 });
 
+let answer = null;
+let evidence = { mode, loopback };
+const writeEvidence = () => writeFileSync(join(OUT, "evidence.json"), `${JSON.stringify(evidence, null, 2)}\n`);
+// Whether the dialog is known to be resolved, so /exit cannot answer it.
+let resolved = false;
+let failure;
 try {
+  if (job !== undefined) {
+    const pid = await waitFor(() => child.pid, (value) => value !== undefined, 30_000, "the terminal program's pid").then(
+      () => child.pid,
+    );
+    const assigned = await job.assign(pid, { sinceMs: spawnedAt, image: realpathSync.native(BIN) });
+    evidence.job = assigned;
+    if (assigned.ok !== true) throw new Error(`Copilot's process tree is not contained: ${assigned.reason}`);
+  }
   await waitFor(
     () => terminal.plain(),
     (text) => text.split("\n").some((line) => line.trim() === "❯") && !text.slice(-2000).includes("Loading:"),
@@ -234,20 +285,14 @@ try {
   // A second Enter, for a prompt the first did not submit. Never into the
   // dialog itself: the loopback model answers at once, and an Enter there
   // selects Yes before the mode's own answer.
-  if (!/Hook permission request|Do you want to allow this tool call/i.test(terminal.plain())) child.write("\r");
-  await waitFor(
-    () => terminal.plain(),
-    (text) => /Hook permission request|Do you want to allow this tool call/i.test(text),
-    120_000,
-    "native approval prompt",
-  );
+  if (!DIALOG.test(terminal.plain())) child.write("\r");
+  await waitFor(() => terminal.plain(), (text) => DIALOG.test(text), 120_000, "native approval prompt");
   writeFileSync(join(OUT, "prompt.txt"), terminal.plain());
   const requestsAtDialog = playback?.requests.length;
   const screen = { write: (data) => child.write(data), read: () => terminal.plain() };
   // Each key goes only once the screen shows the dialog ready for it: an Enter
   // or Esc sent before the dialog takes input is lost (a 1.0.106 `no` run on
   // 2026-12-12 left the cursor on No with the dialog still open).
-  let answer = null;
   if (mode === "allow") {
     await keyWhenCursor(screen, "\r", "yes", 30_000);
     await waitFor(
@@ -261,34 +306,37 @@ try {
     await keyWhenCursor(screen, "\u001b", "yes", 30_000);
     await sleep(5000);
   } else {
-    // Down, then Enter once the cursor is on No; then the dialog closes or a
-    // reason/feedback input appears. No reason is typed and no other key is
-    // sent: if neither happens, the timing is what needs fixing.
-    answer = await answerNo(screen);
-    writeFileSync(join(OUT, "after-no.txt"), answer.after);
-    const recorded = { outcome: answer.outcome, prompt: answer.prompt };
-    if (answer.outcome !== "closed") {
-      writeFileSync(join(OUT, "evidence.json"), `${JSON.stringify({ mode, loopback, answer: recorded }, null, 2)}\n`);
-      throw new Error(`after No and Enter: ${answer.outcome}${answer.prompt ? ` (${answer.prompt})` : ""}; no reason typed`);
+    // Down, then Enter once the cursor is on No. Closure is confirmed only by
+    // the session log's denial of this request with the dialog gone; a
+    // visible reason input takes precedence. The answer is written the moment
+    // it is known. No reason is typed and no other key is sent.
+    let callId;
+    answer = await answerNo(screen, {
+      denied: () => deniedInLog((callId ??= requestedCallId())),
+      record: (known) => {
+        evidence = { ...evidence, answer: { outcome: known.outcome, prompt: known.prompt, confirmed: known.confirmed, toolCallId: callId ?? null } };
+        writeFileSync(join(OUT, "after-no.txt"), known.after);
+        writeEvidence();
+      },
+    });
+    if (!answer.confirmed) {
+      throw new Error(`after No and Enter: ${answer.outcome}${answer.prompt ? ` (${answer.prompt})` : ""}; no reason typed, no /exit sent`);
     }
-    answer = recorded;
+    resolved = true;
     // "No (Esc to stop)" is the native stop path for a denied hook ask; the
-    // `no` mode stops at No to see what No alone does.
+    // `no` mode stops at No to see what No alone does. Sent only after the
+    // denial is confirmed.
     if (mode === "deny") child.write("\u001b");
     await sleep(5000);
   }
-  await waitFor(
-    () => terminal.plain(),
-    (text) => !/Hook permission request|Do you want to allow this tool call/i.test(text),
-    30_000,
-    "approval dialog to close",
-  );
+  await waitFor(() => terminal.plain(), (text) => !DIALOG.test(text), 30_000, "approval dialog to close");
   await waitFor(
     () => readEvents(home),
     (events) => events.some((event) => event.type === (mode === "esc" ? "permission.completed" : "tool.execution_complete")),
     30_000,
     "tool completion event",
   );
+  resolved = true;
   // Long enough for a continuing agent's next request to reach the loopback.
   await sleep(6000);
   const toolCallId = (() => {
@@ -297,7 +345,7 @@ try {
     if (start === undefined) throw new Error("no tool.execution_start event");
     return start.data.toolCallId;
   })();
-  const evidence = permissionEvidence(home, toolCallId);
+  const permission = permissionEvidence(home, toolCallId);
   const exists = existsSync(join(SCRATCH, "approval.txt"));
   const after = readEvents(home);
   const sinceAnswer = after.slice(after.findIndex((event) => event.type === "permission.completed"));
@@ -308,36 +356,45 @@ try {
     eventTypesAfterAnswer: [...new Set(sinceAnswer.map((event) => event.type))],
     assistantMessagesAfterAnswer: sinceAnswer.filter((event) => event.type === "assistant.message").length,
   };
+  evidence = { ...evidence, approvalFile: exists, ...permission, continuation };
   if (mode === "allow") {
-    if (evidence.completed.result?.kind !== "approved") throw new Error("ask was not approved");
-    if (evidence.tool.success !== true) throw new Error("approved tool did not succeed");
+    if (permission.completed.result?.kind !== "approved") throw new Error("ask was not approved");
+    if (permission.tool.success !== true) throw new Error("approved tool did not succeed");
     if (!exists) throw new Error("approved command did not create approval.txt");
   } else {
     // 1.0.123 records Esc as a cancelled permission and an aborted turn.
     const refused = mode === "esc" ? /^(denied|cancelled)/ : /^denied/;
-    if (!refused.test(evidence.completed.result?.kind ?? "")) throw new Error("ask was not denied");
-    if (evidence.tool !== null && evidence.tool.success !== false) throw new Error("denied tool unexpectedly succeeded");
+    if (!refused.test(permission.completed.result?.kind ?? "")) throw new Error("ask was not denied");
+    if (permission.tool !== null && permission.tool.success !== false) throw new Error("denied tool unexpectedly succeeded");
     if (exists) throw new Error("denied command created approval.txt");
   }
-  writeFileSync(
-    join(OUT, "evidence.json"),
-    `${JSON.stringify({ mode, loopback, approvalFile: exists, ...evidence, continuation, ...(answer ? { answer } : {}) }, null, 2)}\n`,
-  );
   console.log(
-    `mode=${mode} approvalFile=${exists} permission=${JSON.stringify(evidence.completed.result)} tool=${JSON.stringify(evidence.tool?.error ?? evidence.tool?.success ?? null)} continuation=${JSON.stringify(continuation)}`,
+    `mode=${mode} approvalFile=${exists} permission=${JSON.stringify(permission.completed.result)} tool=${JSON.stringify(permission.tool?.error ?? permission.tool?.success ?? null)} continuation=${JSON.stringify(continuation)}`,
   );
   console.log(terminal.plain().slice(-2500));
-} finally {
-  writeFileSync(join(OUT, "final.ansi"), chunks.join(""));
-  writeFileSync(join(OUT, "final.txt"), terminal.plain());
-  // /exit, then, if the TUI is still up, Copilot's whole process tree
-  // (taskkill /T on Windows), and a bounded wait: a tree that outlived the
-  // terminal kept this folder in use for the next run.
-  const ended = await endSession(child, () => exited);
-  console.log(`teardown: ${ended.how}, exited=${ended.exited}`);
-  if (playback !== undefined) {
-    writeFileSync(join(OUT, "requests.json"), `${JSON.stringify(playback.requests, null, 2)}\n`);
-    await playback.close();
-  }
+} catch (error) {
+  failure = error;
 }
-process.exit(0);
+
+// Every write runs even if one fails, and teardown always runs after them: a
+// failed write must not leave Copilot's tree running. /exit only into a
+// resolved session; otherwise straight to the job. A teardown that times out
+// fails the run with its own exit code.
+const done = await finishRun({
+  failure,
+  writes: [
+    ["evidence.json", () => writeEvidence()],
+    ["final.ansi", () => writeFileSync(join(OUT, "final.ansi"), chunks.join(""))],
+    ["final.txt", () => writeFileSync(join(OUT, "final.txt"), terminal.plain())],
+    ["requests.json", () => playback && writeFileSync(join(OUT, "requests.json"), `${JSON.stringify(playback.requests, null, 2)}\n`)],
+  ],
+  teardown: async () => {
+    const ended = await endSession(child, () => exited, { confirmed: resolved, job });
+    await job?.close();
+    await playback?.close().catch((error) => console.error(`playback close: ${error?.message ?? error}`));
+    console.log(`teardown: ${JSON.stringify(ended)}`);
+    return ended;
+  },
+});
+for (const message of done.messages) console.error(message);
+process.exit(done.exitCode);
