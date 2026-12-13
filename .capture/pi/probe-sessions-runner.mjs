@@ -2,7 +2,7 @@
 // scripts/pi-probe-sessions-runner.test.mjs can check it without a harness:
 // its arguments, the environment each child gets, where that environment may
 // point, and how a committed record is written (.capture/README.md).
-import { execFileSync, fork } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
   linkSync,
@@ -16,9 +16,9 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
+import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { isolatedPiEnvironment, scratchOption, within } from "./isolated-pi.mjs";
 
 /**
@@ -586,49 +586,59 @@ export async function loadInFolder(folder, load) {
 }
 
 /**
- * Starts `command` in a PTY owned by pty-host.mjs, forked in `hostCwd` (a
- * scratch folder) with `env` and no execArgv. node-pty passes no environment
- * or folder to what it starts besides the PTY's own process: under ConPTY the
- * console host, and on kill the conpty_console_list_agent fork
- * (WindowsPtyAgent.kill: `child_process.fork(path, [pid])`, no options). So
- * both inherit the host's isolated environment and scratch folder, not the
- * runner's. `execArgv` is for tests (a fork recorder).
+ * Starts `command` in `cwd` in a PTY owned by the repository's shared PTY
+ * host (scripts/pty-process.mjs startPtyHost, scripts/pty-host.mjs), started
+ * in `hostCwd` (a scratch folder; `cwd` by default) with `env`. node-pty
+ * passes no environment or folder to what it starts besides the PTY's own
+ * process: under ConPTY the console host, and on kill the
+ * conpty_console_list_agent fork (WindowsPtyAgent.kill:
+ * `child_process.fork(path, [pid])`, no options). So both inherit the host's
+ * isolated environment and scratch folder, not the runner's. `startProcess`
+ * is for tests (a fork recorder).
  *
- * Returns `ready` (the PTY's pid and the host's folder), `write`, `kill`, and
- * `exited` (the PTY's exit code).
+ * Returns `ready` (the PTY's pid, once the host has started it; rejected if
+ * it cannot), `write`, `kill`, `hostPid`, and `exited` (the PTY's exit code
+ * and signal).
  */
-export function startPty(command, args, { cwd, env, hostCwd, execArgv = [] }) {
-  const host = fork(fileURLToPath(new URL("./pty-host.mjs", import.meta.url)), [], {
-    cwd: hostCwd,
-    env,
-    execArgv,
-    stdio: ["ignore", "inherit", "inherit", "ipc"],
-  });
+export function startPty(command, args, { cwd, env, hostCwd = cwd, startProcess }) {
   let onReady;
   let onFailure;
   const ready = new Promise((done, fail) => ((onReady = done), (onFailure = fail)));
-  const exited = new Promise((done) => {
-    host.on("message", (message) => {
-      if (message.type === "spawned") onReady({ pid: message.pid, hostCwd: message.hostCwd });
-      else if (message.type === "error") onFailure(new Error(`pty host: ${message.message}`));
-      else if (message.type === "exit") done({ exitCode: message.exitCode, signal: message.signal ?? null });
-    });
-    host.on("exit", (code, signal) => {
-      onFailure(new Error("pty host exited before the PTY started"));
-      done({ exitCode: code, signal, host: true });
-    });
-    host.on("error", (error) => {
-      onFailure(new Error(`pty host did not start: ${error.message}`));
-      done({ exitCode: null, signal: null, host: true });
-    });
+  // A rejection nobody awaits yet is still handled: the caller reads it later.
+  ready.catch(() => {});
+  let started = false;
+  const term = startPtyHost(command, args, {
+    cwd: hostCwd,
+    programCwd: cwd,
+    env,
+    // Before the terminal starts, a refusal or failure is why it did not;
+    // after, it is reported as startPtyHost's default reports it.
+    onError: (message) => (started ? process.stderr.write(`${message}\n`) : onFailure(new Error(message))),
+    // The host reports its terminal's pid in its `ready` message; listen for
+    // it on the host process itself, beside startPtyHost's own listener.
+    startProcess: (file, hostArgs, options) => {
+      const host = (startProcess ?? spawn)(file, hostArgs, options);
+      host.on("message", (message) => {
+        if (message?.type === "ready") {
+          started = true;
+          onReady({ pid: message.pid });
+        }
+      });
+      return host;
+    },
   });
-  if (host.connected) host.send({ type: "spawn", command, args, cwd });
+  const exited = new Promise((done) =>
+    term.onExit(({ exitCode, signal }) => {
+      if (!started) onFailure(new Error("pty host exited before the PTY started"));
+      done({ exitCode, signal: signal ?? null });
+    }),
+  );
   return {
     ready,
     exited,
-    host,
-    write: (data) => host.send({ type: "write", data }),
-    kill: () => host.connected && host.send({ type: "kill" }),
+    hostPid: term.hostPid,
+    write: (data) => term.write(data),
+    kill: () => term.kill(),
   };
 }
 

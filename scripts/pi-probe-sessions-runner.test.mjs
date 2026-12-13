@@ -7,7 +7,7 @@
 // reaches a child, each child starts in its own scratch folder, git reads no
 // outside configuration and writes nothing, and a PTY's helpers start in the
 // PTY host's isolated folder and environment.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -53,19 +53,21 @@ import {
   withProcessEnvironment,
   writeNewRecord,
 } from "../.capture/pi/probe-sessions-runner.mjs";
+import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
 import {
   nodePtyRoot,
   spawnFailureDetails,
   spawnHelperCheck,
   spawnHelperPath,
   spawnHelperProblem,
-} from "../.capture/pi/pty-helper.mjs";
-import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
+} from "./pty-helper.mjs";
+import { PTY_HOST } from "./pty-process.mjs";
 import { removeHeldFolder } from "./remove-held-folder.mjs";
 
 // Why this install's node-pty cannot open a terminal, or undefined. Only on
 // macOS, where node-pty 1.1.0's published spawn-helper is not executable
-// (.capture/pi/pty-helper.mjs); a test that needs a real terminal skips with it.
+// (scripts/pty-helper.mjs, which the shared PTY host the runner uses checks);
+// a test that needs a real terminal skips with it.
 const ptyUnavailable = spawnHelperCheck();
 // Once in the log, whatever the reporter shows of a skip's note.
 if (ptyUnavailable !== undefined) console.warn(`Skipping the PTY host tests: ${ptyUnavailable}`);
@@ -83,6 +85,38 @@ const tempDir = (prefix) => {
 afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await removeHeldFolder(dir);
 }, 30_000);
+
+/**
+ * A startProcess for startPty that starts the shared PTY host with Node
+ * options `execArgv` in front of its script (a fork recorder, a failing
+ * node-pty), and keeps each host process so a test can wait for it to go.
+ */
+const hostStarter = (execArgv = []) => {
+  const hosts = [];
+  const folders = [];
+  return {
+    hosts,
+    folders,
+    startProcess: (file, args, options) => {
+      const host = spawn(file, [...execArgv, ...args], options);
+      hosts.push(host);
+      folders.push(options.cwd);
+      return host;
+    },
+  };
+};
+/** Kills `child` and waits, each wait bounded, for its terminal and then its host to go. */
+const endPty = async (child, { hosts }) => {
+  child.kill();
+  await Promise.race([child.exited, delay(5000)]);
+  // The host stays a moment for node-pty's helper, in its scratch folder.
+  for (const host of hosts) {
+    const gone = new Promise((done) =>
+      host.exitCode !== null || host.signalCode !== null ? done() : host.once("exit", done),
+    );
+    await Promise.race([gone, delay(10_000)]);
+  }
+};
 
 const SESSIONS = {
   basic: {},
@@ -485,7 +519,7 @@ childProcess.fork = function (modulePath, args, options) {
     throw new Error(`Timed out: ${label}`);
   };
 
-  it("runs the PTY from a host in the scratch folder, and node-pty's teardown helper starts there, isolated", async (ctx) => {
+  it("runs the PTY in its project from the shared host in its own scratch folder, and node-pty's teardown helper starts there, isolated", async (ctx) => {
     if (ptyUnavailable !== undefined) ctx.skip(ptyUnavailable);
     const scratch = tempDir("hkn-pi-pty-test-");
     const host = join(scratch, "host");
@@ -498,15 +532,20 @@ childProcess.fork = function (modulePath, args, options) {
       HKN_TEST_MARKER: "isolated",
       HKN_FORK_LOG: forks,
     });
+    const starter = hostStarter(["--import", forkRecorder(scratch)]);
     const child = startPty(process.execPath, [target(scratch), seen], {
       cwd: project,
       env,
       hostCwd: host,
-      execArgv: ["--import", forkRecorder(scratch)],
+      startProcess: starter.startProcess,
     });
     try {
-      const { hostCwd } = await child.ready;
-      expect(realpathSync.native(hostCwd)).toBe(realpathSync.native(host));
+      const { pid } = await child.ready;
+      expect(pid).toEqual(expect.any(Number));
+      // The shared host, started in its own scratch folder.
+      expect(starter.hosts).toHaveLength(1);
+      expect(starter.hosts[0].spawnargs).toContain(PTY_HOST);
+      expect(starter.folders).toEqual([host]);
       await until(() => existsSync(seen), "the PTY's process");
       expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({
         cwd: expect.any(String),
@@ -517,25 +556,22 @@ childProcess.fork = function (modulePath, args, options) {
       child.kill();
       await child.exited;
       if (process.platform === "win32") {
-        // ConPTY's kill forks conpty_console_list_agent, with no options.
+        // ConPTY's kill forks conpty_console_list_agent with no folder or
+        // environment of its own (the host only hides its console).
         await until(() => existsSync(forks), "node-pty's fork");
         const [helper] = readFileSync(forks, "utf8")
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line));
         expect(helper.module).toMatch(/conpty_console_list_agent/);
-        expect(helper.options).toBeNull();
+        expect(helper.options?.cwd).toBeUndefined();
+        expect(helper.options?.env).toBeUndefined();
         expect(realpathSync.native(helper.cwd)).toBe(realpathSync.native(host));
         expect(helper.marker).toBe("isolated");
         expect(helper.secret).toBeNull();
       }
     } finally {
-      child.kill();
-      await Promise.race([child.exited, delay(5000)]);
-      // The host stays a moment for node-pty's helper, in its scratch folder.
-      const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
-      if (child.host.connected) child.host.disconnect();
-      await Promise.race([gone, delay(10_000)]);
+      await endPty(child, starter);
     }
   });
 });
@@ -580,7 +616,8 @@ describe("Node's own variables", () => {
       target,
       `require("node:fs").writeFileSync(${JSON.stringify(started)}, "1");\nsetInterval(() => {}, 1000);\n`,
     );
-    const child = startPty(process.execPath, [target], { cwd: host, env, hostCwd: host });
+    const starter = hostStarter();
+    const child = startPty(process.execPath, [target], { cwd: host, env, startProcess: starter.startProcess });
     try {
       await child.ready;
       const deadline = Date.now() + 20_000;
@@ -590,11 +627,7 @@ describe("Node's own variables", () => {
       await Promise.race([child.exited, delay(5000)]);
       expect(existsSync(marker)).toBe(false);
     } finally {
-      child.kill();
-      await Promise.race([child.exited, delay(5000)]);
-      const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
-      if (child.host.connected) child.host.disconnect();
-      await Promise.race([gone, delay(10_000)]);
+      await endPty(child, starter);
     }
   });
 });
@@ -859,7 +892,8 @@ describe("evidence sources", () => {
       "pnpm-lock.yaml",
       "scripts/ts-resolve-hook.mjs",
       ".capture/pi/hooknostic-capture.ts",
-      ".capture/pi/pty-host.mjs",
+      "scripts/pty-host.mjs",
+      "scripts/pty-process.mjs",
       ".capture/shell-dialects/redaction.mjs",
     ]) {
       expect(isEvidenceSource(path), path).toBe(true);
@@ -919,13 +953,6 @@ describe("observePty", () => {
     writeFileSync(script, body);
     return script;
   };
-  const end = async (child) => {
-    child.kill();
-    await Promise.race([child.exited, delay(5000)]);
-    const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
-    if (child.host.connected) child.host.disconnect();
-    await Promise.race([gone, delay(10_000)]);
-  };
   const watch = async (ms, check) => {
     const stop = Date.now() + ms;
     while (Date.now() < stop) {
@@ -941,16 +968,17 @@ describe("observePty", () => {
     mkdirSync(host);
     // Exits 3 shortly after starting, as a crash after the first settle would.
     const script = standIn(scratch, "setTimeout(() => process.exit(3), 300);\n");
+    const starter = hostStarter();
     const child = startPty(process.execPath, [script], {
       cwd: host,
       env: sessionEnvironment(process.env, host, {}),
-      hostCwd: host,
+      startProcess: starter.startProcess,
     });
     try {
       await child.ready;
       await expect(observePty(child, (check) => watch(4000, check))).rejects.toThrow(/exit code 3/);
     } finally {
-      await end(child);
+      await endPty(child, starter);
     }
   });
 
@@ -960,16 +988,17 @@ describe("observePty", () => {
     const host = join(scratch, "host");
     mkdirSync(host);
     const script = standIn(scratch, "setInterval(() => {}, 1000);\n");
+    const starter = hostStarter();
     const child = startPty(process.execPath, [script], {
       cwd: host,
       env: sessionEnvironment(process.env, host, {}),
-      hostCwd: host,
+      startProcess: starter.startProcess,
     });
     try {
       await child.ready;
       await expect(observePty(child, (check) => watch(1500, check))).resolves.toBeUndefined();
     } finally {
-      await end(child);
+      await endPty(child, starter);
     }
   });
 });
@@ -1203,24 +1232,29 @@ createRequire(${JSON.stringify(pathToFileURL(join(process.cwd(), "packages", "cl
     );
     const missing = join(scratch, "no-such-folder");
     const env = sessionEnvironment(process.env, host, { HKN_TEST_MARKER: "hkn-marker-value-7f3" });
+    const starter = hostStarter(["--import", pathToFileURL(failing).href]);
     const child = startPty(process.execPath, [], {
       cwd: missing,
       env,
       hostCwd: host,
-      execArgv: ["--import", pathToFileURL(failing).href],
+      startProcess: starter.startProcess,
     });
     let message;
     try {
       await child.ready.catch((error) => (message = error.message));
     } finally {
-      if (child.host.connected) child.host.disconnect();
-      await Promise.race([child.exited, delay(10_000)]);
+      await endPty(child, starter);
     }
     expect(message).toBeDefined();
     // On a Mac whose helper cannot run, the host refuses before node-pty fails.
     expect(message).toMatch(ptyUnavailable === undefined ? /posix_spawnp failed\./ : /spawn-helper/);
-    expect(message).toContain(`file: ${process.execPath} (exists, a file`);
-    expect(message).toContain(`working folder: ${missing} (does not exist)`);
+    // node-pty's own failure is described with the PTY's folder, not the
+    // host's. The shared host's spawn-helper refusal on a Mac is the reason
+    // alone (scripts/pty-process.test.mjs).
+    if (ptyUnavailable === undefined) {
+      expect(message).toContain(`file: ${process.execPath} (exists, a file`);
+      expect(message).toContain(`working folder: ${missing} (does not exist)`);
+    }
     expect(message).not.toContain("hkn-marker-value-7f3");
   });
 });

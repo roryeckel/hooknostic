@@ -395,21 +395,9 @@ const INVENTORY = {
       "checked: gitEnvironment, assertInside the case root (#362)",
     ],
     [
-      'const host = fork(fileURLToPath(new URL("./pty-host.mjs"',
-      1,
-      "checked: startPty's env is its caller's session environment (#362)",
-    ],
-    [
       'return String(exec(pi.command, [...pi.args, "--version"], { cwd: root, env,',
       1,
       "checked: sessionEnvironment, assertInside the case root (#362)",
-    ],
-  ],
-  ".capture/pi/pty-host.mjs": [
-    [
-      "child = pty.spawn(message.command, message.args, {",
-      1,
-      "checked: the host's own env (the session environment startPty forked it with) and the cwd its caller sent (#362)",
     ],
   ],
   "scripts/isolated-launch.mjs": [
@@ -424,7 +412,7 @@ const INVENTORY = {
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",
       1,
-      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364)",
+      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364); the one PTY host every runner that drives a terminal from a separate process uses",
     ],
   ],
   "scripts/harness-surface.mjs": [
@@ -990,9 +978,6 @@ const WHOLE_ENV_ALLOWED = {
   ".capture/pi/probe-sessions-runner.mjs": [
     ["const saved = { ...process.env };", 1, "withProcessEnvironment saves this process's environment to restore it"],
   ],
-  ".capture/pi/pty-host.mjs": [
-    ["env: process.env,", 1, "the host's own environment, the session environment startPty forked it with (#362)"],
-  ],
   "scripts/pty-host.mjs": [
     [
       "const env = { ...process.env };",
@@ -1132,6 +1117,27 @@ describe("the launch inventory", () => {
       else if (char === "\n") line += 1;
     }
     expect(found).toEqual([]);
+  });
+
+  // One PTY host (scripts/pty-host.mjs, started by pty-process.mjs's
+  // startPtyHost): a runner that drives a terminal from a separate process
+  // uses it, so its isolation and teardown are pinned in one place
+  // (docs/testing.md, "The shared PTY host"). The pi sessions runner's own
+  // host was the last other one.
+  it("has one PTY host", () => {
+    const hosts = [];
+    const walk = (folder) => {
+      for (const entry of readdirSync(join(repo, folder), { withFileTypes: true })) {
+        const path = `${folder}/${entry.name}`;
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules") walk(path);
+        } else if (/pty[-_]?host/i.test(entry.name) && /\.(?:mjs|cjs|js|ts)$/.test(entry.name)) {
+          if (!/\.test\.(?:mjs|ts)$/.test(entry.name)) hosts.push(path);
+        }
+      }
+    };
+    for (const folder of [".capture", "scripts", "packages/cli/test"]) walk(folder);
+    expect(hosts).toEqual(["scripts/pty-host.mjs"]);
   });
 
   it("names a route for every entry", () => {

@@ -1,8 +1,6 @@
 // Why node-pty cannot start a terminal, for pty-host.mjs to report before it
 // tries and after it fails. Reports paths, modes and existence only: never an
-// environment value. The same check as the pi capture runner's
-// .capture/pi/pty-helper.mjs (a sibling branch); see docs/testing.md,
-// "node-pty on macOS".
+// environment value. See docs/testing.md, "node-pty on macOS".
 //
 // On macOS, node-pty 1.1.0 does not start the terminal's process itself. It
 // posix_spawn()s its `spawn-helper` binary on an absolute path

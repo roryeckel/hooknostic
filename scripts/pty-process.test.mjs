@@ -296,6 +296,46 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
     expect(real(process.cwd())).not.toBe(real(project));
   }, 60_000);
 
+  it("runs the terminal's program in programCwd when the caller names one, and the host in cwd", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-program-cwd-"));
+    made.push(scratch);
+    const host = join(scratch, "host");
+    const project = join(scratch, "project");
+    mkdirSync(host);
+    mkdirSync(project);
+    const log = join(scratch, "processes.jsonl");
+    const probe = join(scratch, "probe.cjs");
+    writeFileSync(
+      probe,
+      `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, script: process.argv[1] ?? null, cwd: process.cwd() }) + "\\n");\n`,
+    );
+    const term = startPtyHost(
+      process.execPath,
+      ["-e", "process.stdout.write('hkn-pty-ready'); setInterval(() => {}, 1000)"],
+      {
+        env: { ...process.env, NODE_OPTIONS: `--require=${probe}` },
+        cwd: host,
+        programCwd: project,
+      },
+    );
+    started.push(term.hostPid);
+    let screen = "";
+    term.onData((data) => (screen += data));
+    const exited = new Promise((resolve) => term.onExit(resolve));
+    await until(() => screen.includes("hkn-pty-ready"), 20_000, "the terminal's program");
+    term.kill();
+    await settles(exited, 20_000);
+    const seen = readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line));
+    const real = (path) => realpathSync.native(path).toLowerCase();
+    const hosts = seen.filter((record) => /pty-host\.mjs$/.test(record.script ?? ""));
+    expect(hosts.map((record) => real(record.cwd))).toEqual([real(host)]);
+    const program = seen.filter((record) => record.pid !== hosts[0].pid && record.script === null);
+    expect(program.map((record) => real(record.cwd))).toEqual([real(project)]);
+  }, 60_000);
+
   // Every way a session ends leaves neither the host nor the terminal's
   // program running, and the caller's wait for the exit settles.
   const session = (args) => {
@@ -576,6 +616,10 @@ if (${JSON.stringify(when)} === "start") say({ host: term.hostPid });
   it("refuses to start without an environment or a working folder", () => {
     expect(() => startPtyHost("x", [], { cwd: tmpdir() })).toThrow("the pty host needs an environment");
     expect(() => startPtyHost("x", [], { env: {} })).toThrow("the pty host needs a working folder");
+    for (const programCwd of ["", 1, null])
+      expect(() => startPtyHost("x", [], { env: {}, cwd: tmpdir(), programCwd })).toThrow(
+        "programCwd, when given, must name a folder",
+      );
   });
 });
 

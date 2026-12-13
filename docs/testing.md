@@ -213,29 +213,30 @@ it only checks that the prebuild folder exists before it skips
 `posix_spawn`s that helper for every terminal, and the kernel refuses it.
 node-pty then reports only `posix_spawnp failed.`, without the errno.
 
-The PTY host the pi capture runner uses (`.capture/pi/pty-host.mjs`) checks
-the helper before it spawns, with `.capture/pi/pty-helper.mjs`. A
-non-executable helper refuses the session, with the path, the mode and the
-fix. Any other failure to spawn is reported with the command, the working
-folder and the helper, and whether each exists. In
-`scripts/pi-probe-sessions-runner.test.mjs` the tests that open a real
-terminal skip with that same reason, printed once to the log. They skip only
-when the check fails, which can happen only on macOS, so they still run on
-Windows and Linux. CI's macOS job therefore does not exercise node-pty. On a
-Mac, `chmod +x` the helper the message names to run those tests, or a capture
-that needs a terminal.
+The PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
+`scripts/pty-process.mjs`) checks the helper before it spawns, with
+`scripts/pty-helper.mjs`. A non-executable helper refuses the session, with
+the path, the mode and the fix. Any other failure to spawn is reported with
+the command, the working folder and the helper, and whether each exists, and
+no environment value. A terminal that cannot start ends the host, and its
+report reaches the runner's `onError` (stderr by default).
 
-The general PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
-`scripts/pty-process.mjs`) does the same with `scripts/pty-helper.mjs`. It is
-the one host every capture runner that drives a terminal uses: the
-`.capture/claude-hook-outputs` runners, and the Copilot terminal runners
-(`.capture/copilot`'s surface, session-start, approval, compact and skill
-probes, and `.capture/interrupt/copilot-pty.mjs`). A terminal that cannot
-start ends the host, and its report reaches the runner's `onError` (stderr by
-default) with the file, the working folder and the helper, and no environment
-value. The tests that open a real terminal through it
-(`scripts/pty-process.test.mjs`, and the coverage test in
-`scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
+It is the one host every capture runner that drives a terminal from a
+separate process uses: the `.capture/claude-hook-outputs` runners, the pi
+sessions runner (`.capture/pi/probe-sessions.mjs`, which keeps the host in
+the case folder and pi in its project with `programCwd`), the OpenCode v2 TUI
+probe (`.capture/opencode-v2-routes/tui-probe.mjs`), and the Copilot terminal
+runners (`.capture/copilot`'s surface, session-start, approval, compact and
+skill probes, and `.capture/interrupt/copilot-pty.mjs`).
+`scripts/launch-inventory.test.mjs` fails if another PTY host appears.
+
+The tests that open a real terminal through it (`scripts/pty-process.test.mjs`,
+`scripts/pi-probe-sessions-runner.test.mjs`, and the coverage test in
+`scripts/claude-hook-outputs-environment.test.mjs`) skip with that same
+reason, printed once to the log. They skip only when the check fails, which
+can happen only on macOS, so they still run on Windows and Linux. CI's macOS
+job therefore does not exercise node-pty. On a Mac, `chmod +x` the helper the
+message names to run those tests, or a capture that needs a terminal.
 
 ### The shared PTY host
 
@@ -383,12 +384,13 @@ text, still reaches a pipe or a file. A console it cannot reach: with the
 caller's stderr on a console, the detached host's writes failed with
 `EBADF`, while `onError` still received its spawn failure.
 
-`.capture/pi/pty-host.mjs`, the pi capture runner's own PTY host, is started
-with a non-detached `fork`, so on Windows it has the same exposure: it is
-ended with its caller, and a terminal program it has just started can
-outlive it. A follow-up tracks converging pi's probe onto the shared host,
-keeping its separate host and program folders and its readiness and error
-reporting. Its host is unchanged here.
+The pi sessions runner had a PTY host of its own, `.capture/pi/pty-host.mjs`,
+started with a non-detached `fork`, so on Windows it had the same exposure:
+it was ended with its caller, and a terminal program it had just started
+could outlive it. The runner now uses this host (`startPty` in
+`.capture/pi/probe-sessions-runner.mjs`). It keeps its separate host and
+program folders (`programCwd`), and its readiness and error reporting
+(`ready` rejects with the host's report), and its own host is gone.
 
 ## Version pinning
 
@@ -839,9 +841,9 @@ runner a test names, and their imports), each `checked`, `runner` or
 - **`.capture/skill-directory/drive.mjs claude`**, the paid mode: it runs the
   account's Claude Code, with the account's environment, against Sonnet on
   purpose (its README). Nothing about it is isolated.
-- **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
-  pass on their own environment, which is the checked one their parent started
-  them with. The one addition is `scripts/pty-host.mjs`'s opt-in private
+- **The process host** (`scripts/pty-host.mjs`, the repository's one PTY
+  host): it passes on its own environment, which is the checked one its parent
+  started it with. The one addition is `scripts/pty-host.mjs`'s opt-in private
   environment: when its caller passes `privateEnv` (only the paid
   auto-mode probe does, for its session token), the host asks for those values
   over IPC and merges them into the terminal's launch only. The host's own

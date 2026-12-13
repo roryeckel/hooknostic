@@ -15,12 +15,12 @@
 // behalf. Owning the terminal here, rather than in the caller, makes all of
 // that inherit this process's environment and working folder.
 //
-// argv[2] is JSON: { file, args, cols, rows, name, module, platform }, where
-// `module` is the node-pty to load and `platform` the one its spawn-helper is
-// checked for (this one's, unless a test simulates a Mac). The terminal's
-// program runs in this process's working folder with this process's
-// environment, less the variables Node adds for this process's own IPC
-// channel.
+// argv[2] is JSON: { file, args, cols, rows, name, module, platform, cwd? },
+// where `module` is the node-pty to load and `platform` the one its
+// spawn-helper is checked for (this one's, unless a test simulates a Mac). The
+// terminal's program runs with this process's environment, less the variables
+// Node adds for this process's own IPC channel, in this process's working
+// folder, or in `cwd` when the caller named one (startPtyHost's `programCwd`).
 //
 // A terminal that cannot start is refused or reported with what it had to
 // work with (pty-helper.mjs): on macOS node-pty's spawn-helper is checked
@@ -170,17 +170,20 @@ if (problem !== undefined) {
 
 /** Start the terminal's program in `programEnv`, then serve it (once). */
 function start(programEnv) {
+  // The program's folder: this process's own, unless the caller named another
+  // (startPtyHost's `programCwd`, checked there like the host's).
+  const programCwd = spec.cwd ?? process.cwd();
   try {
     const pty = createRequire(import.meta.url)(spec.module);
     term = pty.spawn(spec.file, spec.args ?? [], {
       name: spec.name,
       cols: spec.cols,
       rows: spec.rows,
-      cwd: process.cwd(),
+      cwd: programCwd,
       env: programEnv,
     });
   } catch (error) {
-    refuse(`${String(error)}\n${spawnFailureDetails({ command: spec.file, cwd: process.cwd(), platform, root })}`);
+    refuse(`${String(error)}\n${spawnFailureDetails({ command: spec.file, cwd: programCwd, platform, root })}`);
   }
   if (term !== undefined) serve();
 }
