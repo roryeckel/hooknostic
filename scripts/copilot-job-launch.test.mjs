@@ -39,17 +39,20 @@ afterAll(() => {
  * checked by its last test, so the bound's wait overlaps the other tests
  * rather than adding to the file's time. Its folder is outside `made`, and
  * goes with the file's TEMP.
+ *
+ * The bound covers the launcher's own start (PowerShell compiling its helper)
+ * and the tree's, and the tree must be whole before the bound ends it, or
+ * "the tree with it" proves nothing. So the bound is generous, and no other
+ * test here starts until that tree is whole (or the bound has ended it): the
+ * file's own PowerShell and Add-Type work never competes with its start. On a
+ * loaded runner, 30 s alongside that work was not enough.
  */
-const BOUND_MS = 30_000;
+const BOUND_MS = 90_000;
 let bounded;
-beforeAll(() => {
+beforeAll(async () => {
   if (!windows) return;
   const dir = mkdtempSync(join(fileTemp, "hkn-job-launch-bound-"));
   const logged = [];
-  // The bound covers the launcher's own start (PowerShell compiling its
-  // helper) and the tree's, so it leaves a slow runner room for both: the
-  // tree must be whole before the bound ends it, or "the tree with it"
-  // proves nothing.
   let launcher;
   const t = tree(dir, "stay", {
     timeoutMs: BOUND_MS,
@@ -71,7 +74,10 @@ beforeAll(() => {
     return { pids, exit, left: pids === undefined ? undefined : await settle(pids) };
   })();
   bounded = { checked, code, logged, end: () => launcher?.kill() };
-});
+  // The other tests wait for the tree. If the bound ends it first, this does
+  // not throw: the bound's own test reports it.
+  await whole;
+}, BOUND_MS + 30_000);
 // A run of part of the file (-t) ends before the bound: end the launcher, and
 // with it the job, rather than leave the tree to outlive the worker. Hooks
 // run last-registered first, so this goes before the file's TEMP is cleared.
