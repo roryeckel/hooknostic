@@ -107,12 +107,16 @@ const { spawn } = require("node:child_process");
 const { renameSync, writeFileSync } = require("node:fs");
 const [out, exit] = process.argv.slice(2);
 writeFileSync(out + ".given.json", JSON.stringify({ argv: process.argv.slice(4), env: process.env, cwd: process.cwd() }));
+// Every console child here is started hidden (CREATE_NO_WINDOW): the detached
+// middle process has no console, so a console child of it would otherwise get
+// a new console, and with Windows Terminal as the default terminal a visible
+// window, which errors when the job ends it.
 const sleeper = "setInterval(() => {}, 1000)";
-const parentOf = (detached) => "const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', " + JSON.stringify(sleeper) + "], { stdio: 'ignore' }); process.stdout.write(String(c.pid)); setInterval(() => {}, 1000)";
+const parentOf = (detached) => "const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', " + JSON.stringify(sleeper) + "], { stdio: 'ignore', windowsHide: true }); process.stdout.write(String(c.pid)); setInterval(() => {}, 1000)";
 const pids = [process.pid];
 let waiting = 2;
 for (const detached of [false, true]) {
-  const c = spawn(process.execPath, ["-e", parentOf(detached)], { detached, stdio: ["ignore", "pipe", "ignore"] });
+  const c = spawn(process.execPath, ["-e", parentOf(detached)], { detached, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
   pids.push(c.pid);
   c.stdout.on("data", (d) => {
     pids.push(Number(String(d)));
@@ -248,6 +252,7 @@ describe("the inner entry point", () => {
           env,
           encoding: "utf8",
           timeout: 90_000,
+          windowsHide: true,
         });
         expect(result.status, result.stderr).toBe(2);
         expect(result.stderr).toMatch(/started only by job-launch\.ps1|refusing to run: not contained in job/);
@@ -390,7 +395,7 @@ describe.skipIf(!windows)("abrupt death (Windows)", { timeout: 180_000 }, () => 
             `while ($left.Count -gt 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300; $left = @(${scan}) }; ` +
             `$left | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.Name }`,
         ],
-        { stdio: ["ignore", "pipe", "inherit"] },
+        { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
       );
       let out = "";
       scanner.stdout.on("data", (chunk) => (out += chunk));
@@ -424,6 +429,7 @@ process.exit(await runInJob({ file: process.execPath, args: [${JSON.stringify(sc
       cwd: dir,
       stdio: "ignore",
       env: childEnv(dir),
+      windowsHide: true,
     });
     return { child, pids };
   }
