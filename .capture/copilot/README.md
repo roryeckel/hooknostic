@@ -166,7 +166,15 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
   with no marker file. Each run records how many model requests followed the
   answer. `--loopback` scripts the call from the loopback model, drops every
   inherited `COPILOT_*` variable and spends nothing; without it the session
-  uses the environment's provider, as the 1.0.101 capture did.
+  uses the environment's provider, as the 1.0.101 capture did. Every key goes
+  only once the screen shows the dialog's cursor (`❯`) on the choice it
+  answers (`approval-dialog.mjs`). After No and Enter it waits for the dialog
+  to close or a reason/feedback input to appear, records which (`answer` in
+  `evidence.json`, `after-no.txt`), types no reason, and fails on anything
+  but a close. The session ends with `/exit`, then, if the TUI is still up,
+  Copilot's whole process tree (`taskkill /T /F` on Windows) and a bounded wait.
+  The probe's folder is cleared with retries, and a folder still held fails
+  with the likely cause.
 - `interactive-compact-probe.mjs` — pty driver for a manual `/compact`; it
   attaches a `preCompact` tee and captures the real payload. A mode makes the
   tee answer with a JSON block, exit 2 or `additionalContext`; the probe then
@@ -896,6 +904,22 @@ runs that completed removed those variables from the probe's shell first.
 | Build | Yes (`allow`) | Esc (`esc`) | No (`no`) |
 | --- | --- | --- | --- |
 | 1.0.106, 1.0.110 | `approved`, the command ran, one more model request | `denied-interactively-by-user`, the command did not run, one more request carrying the denial: the agent continued | incomplete, twice: after Down and Enter the dialog stayed open on No |
+
+**No, rerun on 2026-12-12** as a Windows user with no stored login (no
+`Signed in to` line in any kept log):
+- On 1.0.106 it timed out again with the dialog open, the cursor on No, and
+  no reason field on screen. The session log's `permission.completed` was
+  `denied-interactively-by-user` with no `feedback`. So the Enter, sent 300 ms
+  after Down, was not taken, and the probe's closing `/exit` most likely
+  selected No. On 2026-12-11 `feedback` was `"/exit"`, most likely the same
+  closing `/exit` taken as feedback; whether a reason field was shown then is
+  not established.
+- On 1.0.110 the probe could not clear its folder (`EPERM`), most likely
+  because the 1.0.106 run's process tree outlived its teardown.
+
+The probe now waits on the screen before each key, ends the whole tree, and
+retries clearing its folder (`interactive-approval-probe.mjs` above). No
+remains to be run.
 
 So Esc on these builds denies and lets the agent continue, as 1.0.101 did, and
 the 1.0.115 change (Esc ends the turn) is not yet in them. Copilot was signed

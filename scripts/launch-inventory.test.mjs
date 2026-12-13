@@ -601,6 +601,7 @@ const INVENTORY = {
       "excepted: the claude mode's paid frontmatter turn, as the account (README)",
     ],
   ],
+  ".capture/copilot/approval-dialog.mjs": [['const result = spawn("taskkill"', 1, KILL_TREE]],
   ".capture/copilot/installed-plugin-probe.mjs": [
     [
       'const child = spawn("copilot", args, {',

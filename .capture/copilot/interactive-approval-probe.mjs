@@ -10,6 +10,15 @@
 // then presses Esc. Each run also records how many model requests followed
 // the answer, which shows whether the agent kept going.
 //
+// Every key goes only once the screen shows the dialog ready for it (the
+// cursor ❯ on the choice it answers; approval-dialog.mjs). After No and Enter
+// the probe waits for the dialog to close or a reason/feedback input to
+// appear, records which (evidence.json `answer`, after-no.txt), and types no
+// reason. The session ends with /exit, then, if the TUI is still up, Copilot's
+// whole process tree (taskkill /T on Windows) and a bounded wait for it. The
+// probe's folder is cleared with retries, and a folder still held fails with
+// the likely cause.
+//
 // Without --loopback the session uses the model provider the variables named
 // with --pass configure; the 1.0.101 capture, before this isolation, used the
 // one the shell configured. Either way the session runs under a scratch account
@@ -23,11 +32,12 @@
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire, register } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { answerNo, clearProbeRoot, endSession, keyWhenCursor } from "./approval-dialog.mjs";
 import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
@@ -138,8 +148,9 @@ function permissionEvidence(home, toolCallId) {
   return { requested: requested.data, completed: completed.data, tool: tool?.data ?? null };
 }
 
-rmSync(ROOT, { recursive: true, force: true });
-rmSync(OUT, { recursive: true, force: true });
+// Retried while Windows still holds a folder; a clear failure otherwise.
+clearProbeRoot(ROOT);
+clearProbeRoot(OUT);
 mkdirSync(join(SCRATCH, ".copilot-home"), { recursive: true });
 mkdirSync(join(SCRATCH, ".github", "hooks"), { recursive: true });
 mkdirSync(OUT, { recursive: true });
@@ -232,8 +243,13 @@ try {
   );
   writeFileSync(join(OUT, "prompt.txt"), terminal.plain());
   const requestsAtDialog = playback?.requests.length;
+  const screen = { write: (data) => child.write(data), read: () => terminal.plain() };
+  // Each key goes only once the screen shows the dialog ready for it: an Enter
+  // or Esc sent before the dialog takes input is lost (a 1.0.106 `no` run on
+  // 2026-12-12 left the cursor on No with the dialog still open).
+  let answer = null;
   if (mode === "allow") {
-    child.write("\r");
+    await keyWhenCursor(screen, "\r", "yes", 30_000);
     await waitFor(
       () => existsSync(join(SCRATCH, "approval.txt")),
       (exists) => exists,
@@ -242,13 +258,20 @@ try {
     );
   } else if (mode === "esc") {
     // Esc on the dialog itself, with nothing selected.
-    child.write("\u001b");
+    await keyWhenCursor(screen, "\u001b", "yes", 30_000);
     await sleep(5000);
   } else {
-    child.write("\u001b[B");
-    await sleep(300);
-    child.write("\r");
-    await sleep(500);
+    // Down, then Enter once the cursor is on No; then the dialog closes or a
+    // reason/feedback input appears. No reason is typed and no other key is
+    // sent: if neither happens, the timing is what needs fixing.
+    answer = await answerNo(screen);
+    writeFileSync(join(OUT, "after-no.txt"), answer.after);
+    const recorded = { outcome: answer.outcome, prompt: answer.prompt };
+    if (answer.outcome !== "closed") {
+      writeFileSync(join(OUT, "evidence.json"), `${JSON.stringify({ mode, loopback, answer: recorded }, null, 2)}\n`);
+      throw new Error(`after No and Enter: ${answer.outcome}${answer.prompt ? ` (${answer.prompt})` : ""}; no reason typed`);
+    }
+    answer = recorded;
     // "No (Esc to stop)" is the native stop path for a denied hook ask; the
     // `no` mode stops at No to see what No alone does.
     if (mode === "deny") child.write("\u001b");
@@ -298,7 +321,7 @@ try {
   }
   writeFileSync(
     join(OUT, "evidence.json"),
-    `${JSON.stringify({ mode, loopback, approvalFile: exists, ...evidence, continuation }, null, 2)}\n`,
+    `${JSON.stringify({ mode, loopback, approvalFile: exists, ...evidence, continuation, ...(answer ? { answer } : {}) }, null, 2)}\n`,
   );
   console.log(
     `mode=${mode} approvalFile=${exists} permission=${JSON.stringify(evidence.completed.result)} tool=${JSON.stringify(evidence.tool?.error ?? evidence.tool?.success ?? null)} continuation=${JSON.stringify(continuation)}`,
@@ -307,19 +330,11 @@ try {
 } finally {
   writeFileSync(join(OUT, "final.ansi"), chunks.join(""));
   writeFileSync(join(OUT, "final.txt"), terminal.plain());
-  try {
-    child.write("/exit\r");
-  } catch {
-    // The TUI may already be gone.
-  }
-  await sleep(2500);
-  if (!exited) {
-    try {
-      child.kill();
-    } catch {
-      // ConPTY teardown is best effort.
-    }
-  }
+  // /exit, then, if the TUI is still up, Copilot's whole process tree
+  // (taskkill /T on Windows), and a bounded wait: a tree that outlived the
+  // terminal kept this folder in use for the next run.
+  const ended = await endSession(child, () => exited);
+  console.log(`teardown: ${ended.how}, exited=${ended.exited}`);
   if (playback !== undefined) {
     writeFileSync(join(OUT, "requests.json"), `${JSON.stringify(playback.requests, null, 2)}\n`);
     await playback.close();
