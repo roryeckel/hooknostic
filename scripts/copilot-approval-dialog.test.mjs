@@ -1,7 +1,9 @@
 // .capture/copilot/approval-dialog.mjs with stand-ins: scripted screens, a
-// recorded keyboard, a fake clock, a fake session log, a fake job and a fake
-// rm. No Copilot, terminal or process runs here.
-import { readFileSync } from "node:fs";
+// recorded keyboard, a fake clock, a fake session log and a fake rm. No Copilot, terminal or process runs here.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -14,7 +16,10 @@ import {
   finishRun,
   keyWhenCursor,
   reasonPrompt,
+  retrySubmit,
+  submitted,
   TEARDOWN_TIMEOUT_EXIT,
+  unsubmitted,
 } from "../.capture/copilot/approval-dialog.mjs";
 
 const PROBE = fileURLToPath(new URL("../.capture/copilot/interactive-approval-probe.mjs", import.meta.url));
@@ -162,7 +167,7 @@ describe("answering No", () => {
 
 describe("ending the session", () => {
   function session({ exitsOnExit = false, exitsOnKill = true } = {}) {
-    const state = { exited: false, writes: [], kills: 0, terminated: [] };
+    const state = { exited: false, writes: [], kills: 0 };
     return {
       state,
       child: {
@@ -176,48 +181,72 @@ describe("ending the session", () => {
         },
       },
       exited: () => state.exited,
-      job: (answer) => ({
-        terminate: async (ms) => {
-          state.terminated.push(ms);
-          if (answer instanceof Error) throw answer;
-          return answer;
-        },
-      }),
     };
   }
 
-  it("never sends /exit into an unresolved dialog, and goes straight to the job", async () => {
+  it("never sends /exit into an unresolved dialog, and goes straight to the terminal's end", async () => {
     const s = session();
-    const result = await endSession(s.child, s.exited, {
-      confirmed: false,
-      job: s.job({ ok: true, active: 0 }),
-      clock: clock(),
-    });
+    const result = await endSession(s.child, s.exited, { confirmed: false, clock: clock() });
     expect(s.state.writes).toEqual([]);
-    expect(s.state.terminated).toHaveLength(1);
-    expect(result).toMatchObject({ exitSent: false, jobEmpty: true, exited: true, timedOut: false });
+    expect(s.state.kills).toBe(1);
+    expect(result).toEqual({ exitSent: false, exited: true, timedOut: false });
   });
 
-  it("sends /exit when the dialog is resolved, then still ends the job and confirms it empty", async () => {
+  it("sends /exit when the dialog is resolved, then ends the terminal", async () => {
     const s = session({ exitsOnExit: true });
-    const result = await endSession(s.child, s.exited, {
-      confirmed: true,
-      job: s.job({ ok: true, active: 0 }),
-      clock: clock(),
-    });
+    const result = await endSession(s.child, s.exited, { confirmed: true, clock: clock() });
     expect(s.state.writes).toEqual(["/exit\r"]);
-    expect(s.state.terminated).toHaveLength(1);
-    expect(result).toMatchObject({ exitSent: true, jobEmpty: true, timedOut: false });
+    expect(result).toEqual({ exitSent: true, exited: true, timedOut: false });
+  });
+
+  it("times out, bounded, on a terminal that never exits", async () => {
+    const s = session({ exitsOnKill: false });
+    const result = await endSession(s.child, s.exited, { confirmed: false, clock: clock() });
+    expect(result.timedOut).toBe(true);
+  });
+});
+
+describe("retrying the prompt's Enter", () => {
+  const TYPED = "Run the shell command: echo approval-ok > approval.txt. Then reply DONE.";
+  const INPUT = `❯ ${TYPED}`;
+  const SENT_ECHO = `❯ ${TYPED}                     01:23\n❯`;
+
+  function screens(sequence) {
+    let i = 0;
+    const keys = [];
+    return { keys, write: (key) => keys.push(key), read: () => sequence[Math.min(i++, sequence.length - 1)] };
+  }
+
+  it("sends a second Enter when the prompt is still on the input line, unsent, with no turn begun", async () => {
+    const s = screens([INPUT]);
+    expect(await retrySubmit({ ...s, typed: TYPED, clock: clock() })).toBe("retried");
+    expect(s.keys).toEqual(["\r"]);
   });
 
   it.each([
-    ["a job still holding processes", { ok: false, active: 2 }, { exitsOnKill: true }],
-    ["a job helper that does not answer", new Error("the job helper did not answer"), { exitsOnKill: true }],
-    ["a terminal that never exits", { ok: true, active: 0 }, { exitsOnKill: false }],
-  ])("times out on %s", async (_, answer, options) => {
-    const s = session(options);
-    const result = await endSession(s.child, s.exited, { confirmed: false, job: s.job(answer), clock: clock() });
-    expect(result.timedOut).toBe(true);
+    ["a redraw that hides everything, title included", ""],
+    ["a screen that shows neither the prompt nor a turn", "● loading\n"],
+    ["the prompt shown as a sent message", `❯ ${TYPED}   01:23`],
+    ["a turn begun with the prompt still visible", `${INPUT}\n● Shell approval probe`],
+  ])("sends none on %s", async (_, screen) => {
+    const s = screens([screen]);
+    const result = await retrySubmit({ ...s, typed: TYPED, settleMs: 1_000, clock: clock() });
+    expect(s.keys).toEqual([]);
+    expect(result).not.toBe("retried");
+  });
+
+  it("sends none once the prompt is seen submitted, even if a redraw then shows it again", async () => {
+    const s = screens([INPUT, SENT_ECHO, INPUT]);
+    expect(await retrySubmit({ ...s, typed: TYPED, clock: clock() })).toBe("submitted");
+    expect(s.keys).toEqual([]);
+  });
+
+  it("reads the evidence directly", () => {
+    expect(unsubmitted(INPUT, TYPED)).toBe(true);
+    expect(unsubmitted(SENT_ECHO, TYPED)).toBe(false);
+    expect(submitted(SENT_ECHO, TYPED)).toBe(true);
+    expect(submitted(dialog("yes"), TYPED)).toBe(true);
+    expect(submitted("", TYPED)).toBe(false);
   });
 });
 
@@ -246,13 +275,13 @@ describe("finishing a run", () => {
   });
 
   it("fails a run whose teardown timed out, nonzero and labelled, whatever else happened", async () => {
-    const done = await finishRun({ writes: [], teardown: async () => ({ timedOut: true, jobActive: 1 }) });
+    const done = await finishRun({ writes: [], teardown: async () => ({ timedOut: true }) });
     expect(done.exitCode).toBe(TEARDOWN_TIMEOUT_EXIT);
     expect(done.exitCode).not.toBe(0);
     expect(done.messages.join("\n")).toMatch(/^TEARDOWN TIMED OUT/m);
     const thrown = await finishRun({
       teardown: async () => {
-        throw new Error("helper gone");
+        throw new Error("terminal host gone");
       },
     });
     expect(thrown.exitCode).toBe(TEARDOWN_TIMEOUT_EXIT);
@@ -269,38 +298,81 @@ describe("finishing a run", () => {
 });
 
 describe("clearing the probe's folder", () => {
-  it("retries a folder Windows still holds", () => {
-    const calls = [];
-    clearProbeRoot("C:\\t\\probe", { rm: (path, options) => calls.push([path, options]) });
-    expect(calls).toEqual([["C:\\t\\probe", { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }]]);
+  const held = () => Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+
+  it("retries, itself, while the folder is held, then clears it", () => {
+    let calls = 0;
+    const sleeps = [];
+    const rm = () => {
+      if (++calls < 3) throw held();
+    };
+    expect(clearProbeRoot("C:\\t\\probe", { rm, sleep: (ms) => sleeps.push(ms) })).toBe(3);
+    expect(sleeps).toEqual([200, 200]);
   });
 
-  it("fails with the likely cause when it still cannot", () => {
+  it("fails, bounded and with the likely cause, when it is still held", () => {
+    let calls = 0;
     const rm = () => {
-      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      calls += 1;
+      throw held();
     };
-    expect(() => clearProbeRoot("C:\\t\\probe", { rm })).toThrow(
-      /EPERM.*Copilot process tree is probably still running/s,
+    expect(() => clearProbeRoot("C:\\t\\probe", { rm, sleep: () => {}, tries: 4 })).toThrow(
+      /EPERM\) after 4 attempt\(s\).*Copilot process tree is probably still running/s,
     );
+    expect(calls).toBe(4);
   });
+
+  it("does not retry an error that is not a held folder", () => {
+    const rm = () => {
+      throw Object.assign(new Error("ENAMETOOLONG"), { code: "ENAMETOOLONG" });
+    };
+    expect(() => clearProbeRoot("C:\\t\\probe", { rm, sleep: () => {} })).toThrow(/after 1 attempt/);
+  });
+
+  // rmSync's own maxRetries does not retry this on Node 24 (EPERM at once).
+  it.skipIf(process.platform !== "win32")(
+    "clears a real folder another process holds as its working folder, once it lets go",
+    { timeout: 30_000 },
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "hkn-clear-held-"));
+      writeFileSync(join(dir, "f.txt"), "x");
+      const holder = spawn(process.execPath, ["-e", "console.log('ready'); setTimeout(() => {}, 2000)"], {
+        cwd: dir,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      // Running, with the folder as its working folder, before the clear starts.
+      await new Promise((running) => holder.stdout.once("data", running));
+      expect(clearProbeRoot(dir)).toBeGreaterThan(1);
+      expect(existsSync(dir)).toBe(false);
+    },
+  );
 });
 
 describe("the probe", () => {
   const source = readFileSync(PROBE, "utf8");
 
-  it("holds Copilot in a job, confirms No by the log, and ends through finishRun", () => {
-    expect(source).toContain("const job = await openJob();");
-    expect(source).toContain("await job.assign(pid, { sinceMs: spawnedAt, image: realpathSync.native(BIN) });");
+  it("runs itself in a job from creation, confirms No by the log, and ends through finishRun", () => {
+    const reexec = source.indexOf("const jobExit = await reexecInJob();");
+    expect(reexec).toBeGreaterThan(-1);
+    // Before anything starts: the playback server, the folder, the terminal.
+    for (const later of ["startModelPlayback", "clearProbeRoot(ROOT);", "startPtyHost(BIN"]) {
+      expect(source.indexOf(later), later).toBeGreaterThan(reexec);
+    }
     expect(source).toContain("denied: () => deniedInLog((callId ??= requestedCallId())),");
-    expect(source).toContain("await endSession(child, () => exited, { confirmed: resolved, job });");
+    expect(source).toContain("await endSession(child, () => exited, { confirmed: resolved });");
     expect(source).toContain("const done = await finishRun({");
     expect(source).toContain("process.exit(done.exitCode);");
   });
 
-  it("sends Esc for deny only after a confirmed close, and nothing by PID or on a timer", () => {
+  it("assigns nothing by PID, and retries the prompt only through retrySubmit", () => {
+    expect(source).not.toMatch(/openJob|assign\(|taskkill|child\.kill\(\)|rmSync\(|\/exit\\r/);
+    expect(source).toContain("evidence.submit = await retrySubmit({");
+    expect(source).not.toMatch(/if \(!DIALOG\.test\(terminal\.plain\(\)\)\) child\.write\("\\r"\)/);
+  });
+
+  it("sends Esc for deny only after a confirmed close, and no key on a timer", () => {
     const deny = source.indexOf('if (mode === "deny") child.write("\\u001b");');
     expect(deny).toBeGreaterThan(source.indexOf("if (!answer.confirmed) {"));
-    expect(source).not.toMatch(/taskkill|child\.kill\(\)|rmSync\(|\/exit\\r/);
     expect(source).not.toMatch(/child\.write\("\\u001b\[B"\);\s*await sleep/);
   });
 });

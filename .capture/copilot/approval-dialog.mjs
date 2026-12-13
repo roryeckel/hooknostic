@@ -10,20 +10,37 @@ export const DIALOG = /Hook permission request|Do you want to allow this tool ca
 
 const realSleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** Blocks this thread for `ms` (a synchronous wait, for a synchronous retry). */
+const blockFor = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** The codes a folder still held by a process, or just released by one, fails with on Windows. */
+const HELD = new Set(["EPERM", "EBUSY", "ENOTEMPTY", "EACCES"]);
+
 /**
- * Empties the probe's own folder before a run, retrying while Windows still
- * holds it. On 2026-12-12 a 1.0.110 run's startup removal failed with EPERM
- * right after a 1.0.106 run, most likely because that run's Copilot process
- * tree outlived its teardown and still had the folder as its working folder.
+ * Empties the probe's own folder before a run, retrying, bounded, while
+ * Windows still holds it. rmSync's own maxRetries does not cover this on
+ * Node 24: a folder another process has as its working folder fails with
+ * EPERM at once, with no retry. A folder also stays held for a moment after
+ * the process that held it has ended. On 2026-12-12 a 1.0.110 run's startup
+ * removal failed with EPERM right after a 1.0.106 run, most likely because
+ * that run's Copilot process tree outlived its teardown.
  */
-export function clearProbeRoot(path, { rm = rmSync } = {}) {
-  try {
-    rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    throw new Error(
-      `cannot clear ${path} (${error?.code ?? error?.message ?? error}): a previous probe's Copilot process tree is ` +
-        "probably still running with it as its working folder. Wait for it to exit (or end it), then run the probe again.",
-    );
+export function clearProbeRoot(path, { rm = rmSync, sleep = blockFor, tries = 50, delayMs = 200 } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      rm(path, { recursive: true, force: true });
+      return attempt;
+    } catch (error) {
+      if (attempt < tries && HELD.has(error?.code)) {
+        sleep(delayMs);
+        continue;
+      }
+      throw new Error(
+        `cannot clear ${path} (${error?.code ?? error?.message ?? error}) after ${attempt} attempt(s): a previous ` +
+          "probe's Copilot process tree is probably still running with it as its working folder. Wait for it to " +
+          "exit (or end it), then run the probe again.",
+      );
+    }
   }
 }
 
@@ -109,17 +126,14 @@ export async function answerNo(io, { denied, record = () => {}, readyMs = 30_000
 }
 
 /**
- * Ends the session. `/exit` is sent only when `confirmed` (the dialog is known
- * to be closed): typed into an open dialog or a reason field, it answers it.
- * Then, on Windows, the job holding Copilot's tree is ended and must report
- * no process left within `waitMs`; then the terminal is killed and its exit
- * awaited, bounded. `timedOut` is true when either wait ran out.
+ * Ends the session inside the run. `/exit` is sent only when `confirmed` (the
+ * dialog is known to be closed): typed into an open dialog or a reason field,
+ * it answers it. Then the terminal is killed and its exit awaited, bounded;
+ * `timedOut` when it does not exit. The rest of the tree is the job's: on
+ * Windows the whole run is in a Job Object from its creation (job-launch.mjs),
+ * which ends every process in it once the run exits and confirms it empty.
  */
-export async function endSession(
-  child,
-  exited,
-  { confirmed, job, exitMs = 2_500, waitMs = 15_000, clock } = {},
-) {
+export async function endSession(child, exited, { confirmed, exitMs = 2_500, waitMs = 15_000, clock } = {}) {
   if (confirmed === true) {
     try {
       child.write("/exit\r");
@@ -128,27 +142,60 @@ export async function endSession(
     }
     await waitScreen(exited, Boolean, exitMs, clock);
   }
-  let contained;
-  if (job !== undefined) {
-    try {
-      contained = await job.terminate(waitMs);
-    } catch (error) {
-      contained = { ok: false, active: null, error: String(error?.message ?? error) };
-    }
-  }
   try {
     child.kill();
   } catch {
     // The host may already be gone.
   }
   const ended = (await waitScreen(exited, Boolean, waitMs, clock)) !== undefined;
-  return {
-    exitSent: confirmed === true,
-    jobEmpty: contained === undefined ? null : contained.ok === true,
-    jobActive: contained?.active ?? null,
-    exited: ended,
-    timedOut: !ended || (contained !== undefined && contained.ok !== true),
-  };
+  return { exitSent: confirmed === true, exited: ended, timedOut: !ended };
+}
+
+/** The input line's typed prompt, as the screen shows it: its first characters. */
+const head = (typed) => typed.slice(0, 40);
+/** A line ending in a clock time, as Copilot shows a sent message (`... 01:23`). */
+const SENT = /\b\d{1,2}:\d{2}\s*[│|]?\s*$/;
+
+/**
+ * Positive evidence that a typed prompt is still unsubmitted: the input line
+ * (starting with ❯) still holds it, it is not shown as a sent message, the
+ * input is not empty again, and no turn has begun (no tool line ●, no
+ * dialog). Anything else, a redraw included, is not evidence.
+ */
+export function unsubmitted(screen, typed) {
+  const lines = screen.split("\n").map((line) => line.trim());
+  const withPrompt = lines.filter((line) => line.includes(head(typed)));
+  if (withPrompt.length === 0) return false;
+  if (withPrompt.some((line) => SENT.test(line))) return false;
+  if (!withPrompt.some((line) => line.startsWith("❯"))) return false;
+  if (lines.some((line) => line === "❯")) return false;
+  if (lines.some((line) => line.startsWith("●"))) return false;
+  return !DIALOG.test(screen);
+}
+
+/** Evidence that the prompt was submitted: shown as a sent message, an empty input again, a turn, or the dialog. */
+export function submitted(screen, typed) {
+  const lines = screen.split("\n").map((line) => line.trim());
+  return (
+    DIALOG.test(screen) ||
+    lines.some((line) => line.includes(head(typed)) && SENT.test(line)) ||
+    lines.some((line) => line === "❯" || line.startsWith("●"))
+  );
+}
+
+/**
+ * After the first Enter: waits, bounded, for evidence the prompt was
+ * submitted. Without it, a second Enter goes only if the screen positively
+ * shows the prompt still unsubmitted; otherwise none. Returns "submitted",
+ * "retried" or "unknown".
+ */
+export async function retrySubmit({ read, write, typed, settleMs = 3_000, clock }) {
+  if ((await waitScreen(read, (screen) => submitted(screen, typed), settleMs, clock)) !== undefined) return "submitted";
+  if (unsubmitted(read(), typed)) {
+    write("\r");
+    return "retried";
+  }
+  return "unknown";
 }
 
 /** The exit code for a run whose teardown timed out. */

@@ -178,22 +178,36 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
     `evidence.json`, and the screen into `after-no.txt`, the moment it is
     known. No reason is typed. Anything but a confirmed close fails the run,
     and `deny`'s Esc follows only a confirmed close.
-  - **Containment.** On Windows, Copilot's process tree is held in a Windows
-    Job Object (`copilot-job.mjs`, `copilot-job.ps1`: Windows PowerShell and
-    the Win32 job API, no added dependency), kill-on-close, whose only handle
-    the helper holds. The program node-pty started is assigned the moment its
-    pid is known, through a handle opened after checking it was created after
-    the spawn and runs the probed binary, so a reused PID is refused. A
-    descendant started before the assignment is outside the job, and the run
-    refuses to continue rather than run uncontained.
-  - **Teardown** runs on every path, after the evidence writes even if one
-    fails. `/exit` is sent only when the dialog is known to be resolved; it
-    is never typed into an open dialog or a reason field. Then the job is
-    ended and must report no process left, then the terminal is killed and
-    its exit awaited, both bounded. A teardown that times out exits 3,
-    labelled `TEARDOWN TIMED OUT`.
-  - The probe's folder is cleared with retries, and a folder still held fails
-    with the likely cause.
+  - **Containment, from creation.** On Windows the probe re-runs itself, the
+    same command line, inside a Windows Job Object before it starts anything
+    (`job-launch.mjs`, `job-launch.ps1`). It uses Windows PowerShell and the
+    Win32 API through Add-Type, with no added dependency:
+    - the launcher creates the inner run with `CREATE_SUSPENDED`, assigns it to
+      a kill-on-close job whose only handle it holds, and only then resumes
+      it, so the PTY host, ConPTY's console host, Copilot and everything they
+      start are in the job from birth. No process is assigned or ended by PID;
+    - the job allows no breakaway. libuv's own job for a run's children nests
+      inside it, and a detached child (how the PTY host starts) stays in it.
+      `scripts/copilot-job-launch.test.mjs` shows both by effect on Node
+      stand-in trees;
+    - the inner run gets exactly the environment the outer one had, plus
+      `HKN_CAPTURE_IN_JOB=1`, and nothing of the launcher's PowerShell.
+  - **Teardown** runs on every path inside the run, after the evidence writes
+    even if one fails. `/exit` is sent only when the dialog is known to be
+    resolved; it is never typed into an open dialog or a reason field. Then
+    the terminal is killed and its exit awaited, bounded. When the run exits,
+    the launcher terminates the job and requires its
+    `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.ActiveProcesses` to reach 0 within
+    a bound. The outer run bounds the launcher too, and ends it past that
+    bound, which closes the job and so ends the tree. Any of these timing out
+    exits 3, labelled `TEARDOWN TIMED OUT`.
+  - **The prompt's second Enter** goes only on positive evidence that the
+    prompt is still unsubmitted: it is on the input line, not shown as a sent
+    message (with its time), the input is not empty again, and no turn has
+    begun. A redraw is not evidence.
+  - The probe's folder is cleared with its own bounded retries (`rmSync`'s
+    `maxRetries` does not retry a held folder's `EPERM` on Node 24), and a
+    folder still held fails with the likely cause.
 - `interactive-compact-probe.mjs` — pty driver for a manual `/compact`; it
   attaches a `preCompact` tee and captures the real payload. A mode makes the
   tee answer with a JSON block, exit 2 or `additionalContext`; the probe then
@@ -937,7 +951,7 @@ runs that completed removed those variables from the probe's shell first.
   because the 1.0.106 run's process tree outlived its teardown.
 
 The probe now waits on the screen before each key, confirms a No by the
-session log, holds Copilot's tree in a Job Object and ends it, and retries
+session log, runs inside a Job Object from its creation and ends it, and retries
 clearing its folder (`interactive-approval-probe.mjs` above). No remains to
 be run.
 

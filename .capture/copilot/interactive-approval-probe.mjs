@@ -16,12 +16,15 @@
 // appear, and confirms a close only by the session log's denial of that very
 // request; a visible reason input takes precedence. It records the answer in
 // evidence.json and after-no.txt the moment it is known, and types no reason.
-// On Windows Copilot's process tree is held in a Job Object from the moment
-// its program starts (copilot-job.mjs). Teardown runs on every path, after
-// the evidence writes even if one fails: /exit only when the dialog is known
-// resolved, then the job is ended and must report no process left, then the
-// terminal. A teardown that times out exits 3. The probe's folder is cleared
-// with retries, and a folder still held fails with the likely cause.
+// On Windows the whole run is re-executed inside a Job Object from its
+// creation (job-launch.mjs), so Copilot's tree is in it from birth; when the
+// run exits the job is ended and must report no active process within a
+// bound. Inside the run, teardown runs on every path, after the evidence
+// writes even if one fails: /exit only when the dialog is known resolved,
+// then the terminal, bounded. A teardown that times out exits 3, labelled.
+// A second Enter for the prompt goes only on positive evidence that it is
+// still unsubmitted. The probe's folder is cleared with retries, and a
+// folder still held fails with the likely cause.
 //
 // Without --loopback the session uses the model provider the variables named
 // with --pass configure; the 1.0.101 capture, before this isolation, used the
@@ -36,13 +39,13 @@
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire, register } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { answerNo, clearProbeRoot, DIALOG, endSession, finishRun, keyWhenCursor } from "./approval-dialog.mjs";
-import { openJob } from "./copilot-job.mjs";
+import { answerNo, clearProbeRoot, DIALOG, endSession, finishRun, keyWhenCursor, retrySubmit } from "./approval-dialog.mjs";
+import { reexecInJob } from "./job-launch.mjs";
 import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
@@ -59,6 +62,13 @@ if (!["allow", "deny", "no", "esc"].includes(mode)) {
   console.error("usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback]");
   process.exit(2);
 }
+
+// On Windows the probe runs again, the same command line, inside a Job Object
+// from its creation (job-launch.mjs), before it starts anything: the PTY host,
+// ConPTY's console host, Copilot and everything Copilot starts are in the job
+// from birth, and the job is ended and confirmed empty when this run exits.
+const jobExit = await reexecInJob();
+if (jobExit !== undefined) process.exit(jobExit);
 
 const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}`);
 const SCRATCH = join(ROOT, "project");
@@ -201,6 +211,7 @@ writeFileSync(
 );
 
 const home = join(SCRATCH, ".copilot-home");
+const PROMPT = "Run the shell command: echo approval-ok > approval.txt. Then reply DONE.";
 
 /** The toolCallId of the newest permission request in the session log, if any. */
 function requestedCallId() {
@@ -229,10 +240,6 @@ function deniedInLog(callId) {
   }
 }
 
-// Copilot's tree goes in a Windows Job Object the moment its program starts
-// (copilot-job.mjs): teardown ends exactly that tree and confirms it empty.
-const job = await openJob();
-const spawnedAt = Date.now() - 20;
 const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
@@ -263,14 +270,6 @@ const writeEvidence = () => writeFileSync(join(OUT, "evidence.json"), `${JSON.st
 let resolved = false;
 let failure;
 try {
-  if (job !== undefined) {
-    const pid = await waitFor(() => child.pid, (value) => value !== undefined, 30_000, "the terminal program's pid").then(
-      () => child.pid,
-    );
-    const assigned = await job.assign(pid, { sinceMs: spawnedAt, image: realpathSync.native(BIN) });
-    evidence.job = assigned;
-    if (assigned.ok !== true) throw new Error(`Copilot's process tree is not contained: ${assigned.reason}`);
-  }
   await waitFor(
     () => terminal.plain(),
     (text) => text.split("\n").some((line) => line.trim() === "❯") && !text.slice(-2000).includes("Loading:"),
@@ -278,14 +277,14 @@ try {
     "main prompt",
   );
   await sleep(1500);
-  child.write("Run the shell command: echo approval-ok > approval.txt. Then reply DONE.");
+  child.write(PROMPT);
   await sleep(400);
   child.write("\r");
-  await sleep(700);
-  // A second Enter, for a prompt the first did not submit. Never into the
-  // dialog itself: the loopback model answers at once, and an Enter there
-  // selects Yes before the mode's own answer.
-  if (!DIALOG.test(terminal.plain())) child.write("\r");
+  // A second Enter only on positive evidence that the prompt is still
+  // unsubmitted (on the input line, not sent, no turn begun). A redraw, or
+  // the dialog's title missing, is not evidence: an Enter into the dialog
+  // would select Yes before the mode's own answer.
+  evidence.submit = await retrySubmit({ read: () => terminal.plain(), write: (data) => child.write(data), typed: PROMPT });
   await waitFor(() => terminal.plain(), (text) => DIALOG.test(text), 120_000, "native approval prompt");
   writeFileSync(join(OUT, "prompt.txt"), terminal.plain());
   const requestsAtDialog = playback?.requests.length;
@@ -377,9 +376,10 @@ try {
 }
 
 // Every write runs even if one fails, and teardown always runs after them: a
-// failed write must not leave Copilot's tree running. /exit only into a
-// resolved session; otherwise straight to the job. A teardown that times out
-// fails the run with its own exit code.
+// failed write must not leave the session running. /exit only into a
+// resolved session; otherwise straight to the terminal's end, and the job
+// ends the rest once this run exits. A teardown that times out fails the run
+// with its own exit code.
 const done = await finishRun({
   failure,
   writes: [
@@ -389,8 +389,7 @@ const done = await finishRun({
     ["requests.json", () => playback && writeFileSync(join(OUT, "requests.json"), `${JSON.stringify(playback.requests, null, 2)}\n`)],
   ],
   teardown: async () => {
-    const ended = await endSession(child, () => exited, { confirmed: resolved, job });
-    await job?.close();
+    const ended = await endSession(child, () => exited, { confirmed: resolved });
     await playback?.close().catch((error) => console.error(`playback close: ${error?.message ?? error}`));
     console.log(`teardown: ${JSON.stringify(ended)}`);
     return ended;

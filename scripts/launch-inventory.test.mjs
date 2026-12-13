@@ -601,11 +601,11 @@ const INVENTORY = {
       "excepted: the claude mode's paid frontmatter turn, as the account (README)",
     ],
   ],
-  ".capture/copilot/copilot-job.mjs": [
+  ".capture/copilot/job-launch.mjs": [
     [
-      "const helper = spawn(",
+      "const launcher = spawn(",
       1,
-      "excepted: the Job Object helper (copilot-job.ps1), Windows PowerShell from toolFolder() with toolEnvironment(); it starts no harness",
+      "excepted: the Job Object launcher (job-launch.ps1), Windows PowerShell from toolFolder() with toolEnvironment(); it starts the same runner again inside the job, whose harness launch is built and checked there",
     ],
   ],
   ".capture/copilot/installed-plugin-probe.mjs": [
