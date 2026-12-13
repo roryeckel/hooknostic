@@ -90,22 +90,101 @@ export async function keyWhenCursor({ write, read }, key, cursor, timeoutMs, clo
   return ready;
 }
 
+/** The arrow key that moves the dialog's cursor from Yes to No. */
+const DOWN = "\u001b[B";
+
 /**
- * Selects No: Down, then, once the screen shows the cursor on No, Enter. Then
- * it settles what happened, in this order of precedence:
+ * The note `down-note-enter` types into the No row: letters only, and none of
+ * the words reasonPrompt looks for, so the typed text is never taken for a
+ * reason input.
+ */
+export const NO_NOTE = "HKNNOTE";
+
+/**
+ * The key sequences the `no` mode can try on the dialog, each step sent only
+ * once the screen shows what its `when` names: the cursor on Yes ("yes") or
+ * on No ("no"), or the dialog showing NO_NOTE ("note"). `pauseMs` is waited
+ * after the screen is ready and before the key.
+ *
+ * On 1.0.106 and 1.0.110, Enter with the cursor on No left the dialog
+ * unchanged (2026-12-13); the terminal's caret was shown at the start of
+ * the No row's text while the cursor was there, and hidden on Yes. The
+ * other plans test what else might take No there:
+ * - `down-enter`: Down, then Enter (the 1.0.101 and 1.0.123 answer);
+ * - `digit`: the choice's number, with the cursor still on Yes;
+ * - `down-lf`: Down, then a line feed instead of a carriage return;
+ * - `down-pause-enter`: Down, then Enter two seconds after the cursor shows
+ *   on No;
+ * - `down-note-enter`: Down, NO_NOTE typed on the No row, then Enter once
+ *   the screen shows it.
+ */
+export const NO_PLANS = Object.freeze({
+  "down-enter": [
+    { key: DOWN, when: "yes" },
+    { key: "\r", when: "no" },
+  ],
+  digit: [{ key: "2", when: "yes" }],
+  "down-lf": [
+    { key: DOWN, when: "yes" },
+    { key: "\n", when: "no" },
+  ],
+  "down-pause-enter": [
+    { key: DOWN, when: "yes" },
+    { key: "\r", when: "no", pauseMs: 2_000 },
+  ],
+  "down-note-enter": [
+    { key: DOWN, when: "yes" },
+    { key: NO_NOTE, when: "no" },
+    { key: "\r", when: "note" },
+  ],
+});
+
+/** Whether the screen is ready for a plan step's key. */
+function readyFor(when, screen) {
+  if (!DIALOG.test(screen)) return false;
+  if (when === "note") return screen.includes(NO_NOTE);
+  return dialogCursor(screen) === when;
+}
+
+/**
+ * Sends one plan step's key once the screen is ready for it, after its
+ * pause. Throws if the screen never is, so the key is never sent.
+ */
+async function sendStep({ write, read }, step, timeoutMs, clock) {
+  const ready = await waitScreen(read, (screen) => readyFor(step.when, screen), timeoutMs, clock);
+  if (ready === undefined) {
+    const what = step.when === "note" ? `the dialog never showed ${NO_NOTE}` : `the approval dialog's cursor was never on ${step.when}`;
+    throw new Error(`${what}\n${read()}`);
+  }
+  if (step.pauseMs) await (clock?.sleep ?? realSleep)(step.pauseMs);
+  write(step.key);
+  return ready;
+}
+
+/**
+ * Selects No by `plan` (a NO_PLANS name; `down-enter` by default): each key
+ * once the screen is ready for it. Then it settles what happened, in this
+ * order of precedence:
  * - "reason-prompt": a reason or feedback input is visible, whether or not
  *   the dialog's title is still shown (an input can replace the list);
  * - "closed": the session log holds the denial of this very request
  *   (`denied()`, a correlated permission.completed) and the dialog is gone;
  * - otherwise, after `settleMs`, "unconfirmed" if the title is gone with no
- *   denial (a redraw, or something unrecognised), or "unchanged".
- * A title that disappears is never closure by itself. The answer is passed to
- * `record` as soon as it is known, before this returns. No reason is typed and
- * no other key is sent.
+ *   denial (a redraw, or something unrecognised), or "unchanged" (the
+ *   dialog still shown; `cursorAfter` says where its cursor is).
+ * A title that disappears is never closure by itself. The answer, with the
+ * plan's name, is passed to `record` as soon as it is known, before this
+ * returns. No key outside the plan is sent, and no reason is typed (the note
+ * of `down-note-enter` is the plan's own).
  */
-export async function answerNo(io, { denied, record = () => {}, readyMs = 30_000, settleMs = 15_000, clock } = {}) {
-  await keyWhenCursor(io, "\u001b[B", "yes", readyMs, clock);
-  const before = await keyWhenCursor(io, "\r", "no", readyMs, clock);
+export async function answerNo(
+  io,
+  { denied, plan = "down-enter", record = () => {}, readyMs = 30_000, settleMs = 15_000, clock } = {},
+) {
+  const steps = NO_PLANS[plan];
+  if (steps === undefined) throw new Error(`unknown No plan ${plan}; one of ${Object.keys(NO_PLANS).join(", ")}`);
+  let before;
+  for (const step of steps) before = await sendStep(io, step, readyMs, clock);
   let last = before;
   const settled = await waitScreen(
     () => {
@@ -120,7 +199,15 @@ export async function answerNo(io, { denied, record = () => {}, readyMs = 30_000
     clock,
   );
   const state = settled ?? { outcome: DIALOG.test(last) ? "unchanged" : "unconfirmed", prompt: null };
-  const answer = { ...state, confirmed: state.outcome === "closed", before, after: last };
+  const answer = {
+    ...state,
+    plan,
+    confirmed: state.outcome === "closed",
+    // Where the cursor ended: a plan whose last key only moved it leaves it on No.
+    cursorAfter: dialogCursor(last) ?? null,
+    before,
+    after: last,
+  };
   record(answer);
   return answer;
 }

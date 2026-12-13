@@ -1063,6 +1063,21 @@ the reason-field follow-up did not run. No is not established on 1.0.106 or
 1.0.110; on 1.0.101 and 1.0.123 it was. Whether these builds need a different
 key to take No is open.
 
+The kept terminal streams (`final.ansi`) show one more thing on both builds:
+once the cursor was on No, Copilot showed the terminal's caret, placed at the
+start of the No row's text, and hid it again on every redraw only to show it
+there once more; with the cursor on Yes it stayed hidden. That is how a text
+input draws its caret, so the No row may take typed text, with Enter on it
+empty doing nothing. It is a lead, not a result: the 2026-12-11 run's
+`feedback` of `"/exit"` fits it, but what that run showed on screen is not
+known. `--no-plan` (approval-dialog.mjs `NO_PLANS`) lets the `no` mode answer
+with other keys to test it: `digit` (`2` with the cursor on Yes), `down-lf`
+(a line feed for Enter), `down-pause-enter` (Enter two seconds after the cursor
+shows on No) and `down-note-enter` (a note typed on the No row, then Enter once
+the screen shows it). Each plan runs in folders of its own, and every run
+records the session log's permission events for the dialog's call as the
+answer settles (`answer.log`), whatever the screen showed.
+
 **The lanes.** `HOOKNOSTIC_PLAYBACK=copilot` at 1.0.106, 1.0.110 and 1.0.123,
 with `HOOKNOSTIC_PLAYBACK_VERSION` naming the build: the call-id test ("carries
 each tool call's own id on its tool.before and tool.after"), the version pin,

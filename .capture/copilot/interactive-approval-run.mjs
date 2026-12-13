@@ -1,6 +1,11 @@
 // Interactive approval capture for GitHub Copilot CLI.
 //
-// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--pass NAME[,NAME...]]
+// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--pass NAME[,NAME...]] [--no-plan PLAN]
+//
+// --no-plan (the no mode only) names the keys No is answered with
+// (approval-dialog.mjs NO_PLANS; down-enter by default). A plan other than the
+// default runs in folders of its own: hooknostic-copilot-approval-no-<plan>
+// under TEMP, captured/interactive-approval-no-<plan>[-loopback].
 //
 // A preToolUse hook returns permissionDecision "ask". The probe drives the
 // real TUI under node-pty, answers the native "Hook permission request"
@@ -51,7 +56,17 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { answerNo, clearProbeRoot, DIALOG, endSession, finishRun, keyWhenCursor, reasonPromptResult, retrySubmit } from "./approval-dialog.mjs";
+import {
+  answerNo,
+  clearProbeRoot,
+  DIALOG,
+  endSession,
+  finishRun,
+  keyWhenCursor,
+  NO_PLANS,
+  reasonPromptResult,
+  retrySubmit,
+} from "./approval-dialog.mjs";
 import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
@@ -66,14 +81,26 @@ const TEE = resolve(import.meta.dirname, "tee.mjs");
 const { pass: PASS, rest: ARGS } = takePass(argv);
 const mode = ARGS[0];
 const loopback = ARGS.includes("--loopback");
+const usage =
+  "usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--no-plan <plan>]";
 if (!["allow", "deny", "no", "esc"].includes(mode)) {
-  console.error("usage: node .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback]");
+  console.error(usage);
   return 2;
 }
+// The keys the no mode answers the dialog with (approval-dialog.mjs NO_PLANS).
+const planAt = ARGS.indexOf("--no-plan");
+const plan = planAt === -1 ? "down-enter" : ARGS[planAt + 1];
+if (planAt !== -1 && (mode !== "no" || !Object.hasOwn(NO_PLANS, plan ?? ""))) {
+  console.error(`${usage}\n--no-plan goes with the no mode only, and names one of: ${Object.keys(NO_PLANS).join(", ")}`);
+  return 2;
+}
+// A plan other than the default gets folders of its own, so one plan's run
+// never clears another's.
+const suffix = mode === "no" && plan !== "down-enter" ? `-${plan}` : "";
 
-const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}`);
+const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}${suffix}`);
 const SCRATCH = join(ROOT, "project");
-const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}${loopback ? "-loopback" : ""}`);
+const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}${suffix}${loopback ? "-loopback" : ""}`);
 
 // The loopback model: one scripted shell call that writes approval.txt, then
 // text. Loaded only for --loopback, which also supplies the environment.
@@ -241,6 +268,28 @@ function deniedInLog(callId) {
   }
 }
 
+/**
+ * The session log's permission events for `callId`: whether it was requested,
+ * and its completion verbatim (null when there is none yet, or the log cannot
+ * be read).
+ */
+function permissionInLog(callId) {
+  if (callId === undefined) return { requested: false, completed: null };
+  try {
+    const events = readEvents(home);
+    return {
+      requested: events.some(
+        (event) =>
+          event.type === "permission.requested" &&
+          (event.data?.toolCallId === callId || event.data?.permissionRequest?.toolCallId === callId),
+      ),
+      completed: events.find((event) => event.type === "permission.completed" && event.data?.toolCallId === callId)?.data ?? null,
+    };
+  } catch (error) {
+    return { requested: false, completed: null, unreadable: String(error?.message ?? error) };
+  }
+}
+
 const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update", "--allow-all-tools"], {
   name: "xterm-256color",
   cols: 120,
@@ -265,7 +314,7 @@ child.onExit(() => {
 });
 
 let answer = null;
-let evidence = { mode, loopback };
+let evidence = { mode, loopback, ...(mode === "no" ? { plan } : {}) };
 const writeEvidence = () => writeFileSync(join(OUT, "evidence.json"), `${JSON.stringify(evidence, null, 2)}\n`);
 // Whether the dialog is known to be resolved, so /exit cannot answer it.
 let resolved = false;
@@ -312,9 +361,25 @@ try {
     // it is known. No reason is typed and no other key is sent.
     let callId;
     answer = await answerNo(screen, {
+      plan,
       denied: () => deniedInLog((callId ??= requestedCallId())),
       record: (known) => {
-        evidence = { ...evidence, answer: { outcome: known.outcome, prompt: known.prompt, confirmed: known.confirmed, toolCallId: callId ?? null } };
+        callId ??= requestedCallId();
+        evidence = {
+          ...evidence,
+          answer: {
+            plan: known.plan,
+            outcome: known.outcome,
+            prompt: known.prompt,
+            confirmed: known.confirmed,
+            cursorAfter: known.cursorAfter,
+            toolCallId: callId ?? null,
+            // What the session log held when the answer settled, whatever the
+            // screen showed: an "unchanged" dialog with no completion here
+            // took no answer at all.
+            log: permissionInLog(callId),
+          },
+        };
         writeFileSync(join(OUT, "after-no.txt"), known.after);
         writeEvidence();
       },
@@ -323,7 +388,7 @@ try {
     // (REASON_PROMPT_EXIT); anything else unconfirmed is a failure.
     if (answer.outcome === "reason-prompt") throw reasonPromptResult(answer.prompt);
     if (!answer.confirmed) {
-      throw new Error(`after No and Enter: ${answer.outcome}${answer.prompt ? ` (${answer.prompt})` : ""}; no reason typed, no /exit sent`);
+      throw new Error(`after the No plan ${plan}: ${answer.outcome}${answer.prompt ? ` (${answer.prompt})` : ""}; no reason typed, no /exit sent`);
     }
     resolved = true;
     // "No (Esc to stop)" is the native stop path for a denied hook ask; the
@@ -377,6 +442,8 @@ try {
   console.log(terminal.plain().slice(-2500));
 } catch (error) {
   failure = error;
+  // Its first line only: the rest is a screen, kept in final.txt.
+  evidence = { ...evidence, failure: String(error?.message ?? error).split("\n")[0] };
 }
 
 // Every write runs even if one fails, and teardown always runs after them: a

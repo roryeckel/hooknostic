@@ -15,6 +15,8 @@ import {
   endSession,
   finishRun,
   keyWhenCursor,
+  NO_NOTE,
+  NO_PLANS,
   REASON_PROMPT_EXIT,
   reasonPrompt,
   reasonPromptResult,
@@ -166,6 +168,112 @@ describe("answering No", () => {
       /cursor was never on no/,
     );
     expect(keys).toEqual(["\u001b[B"]);
+  });
+});
+
+describe("the No plans", () => {
+  // The No row once NO_NOTE is typed into it.
+  const noted = () => dialog("no").replace("2. No (Esc to stop)", `2. ${NO_NOTE}`);
+
+  /**
+   * A dialog that answers the keys as `react` says: given the key and the
+   * screen, the next screen. Keys are recorded with the fake clock's time.
+   */
+  function scripted(react, time) {
+    let screen = dialog("yes");
+    const keys = [];
+    return {
+      keys,
+      write(key) {
+        keys.push({ key, at: time.now() });
+        screen = react(key, screen) ?? screen;
+      },
+      read: () => screen,
+    };
+  }
+  const moves = (key, screen) => (key === "\u001b[B" ? dialog("no") : key === "\r" || key === "\n" ? CLOSED : screen);
+
+  it("lists the plans the batch runs, the 1.0.101 and 1.0.123 answer first", () => {
+    expect(Object.keys(NO_PLANS)).toEqual(["down-enter", "digit", "down-lf", "down-pause-enter", "down-note-enter"]);
+    expect(NO_PLANS["down-enter"].map((step) => step.key)).toEqual(["\u001b[B", "\r"]);
+  });
+
+  it("refuses an unknown plan before sending any key", async () => {
+    const time = clock();
+    const term = scripted(moves, time);
+    await expect(answerNo(term, { plan: "down-tab", denied: log(1), clock: time })).rejects.toThrow(
+      /unknown No plan down-tab/,
+    );
+    expect(term.keys).toEqual([]);
+  });
+
+  it("digit: sends the choice's number alone, with the cursor on Yes", async () => {
+    const time = clock();
+    const term = scripted((key) => (key === "2" ? CLOSED : undefined), time);
+    const result = await answerNo(term, { plan: "digit", denied: log(1), clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["2"]);
+    expect(dialogCursor(result.before)).toBe("yes");
+    expect(result).toMatchObject({ plan: "digit", outcome: "closed", confirmed: true });
+  });
+
+  it("digit: records a cursor that only moved to No as unchanged, cursor on No", async () => {
+    const time = clock();
+    const term = scripted((key) => (key === "2" ? dialog("no") : undefined), time);
+    const result = await answerNo(term, { plan: "digit", denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["2"]);
+    expect(result).toMatchObject({ plan: "digit", outcome: "unchanged", confirmed: false, cursorAfter: "no" });
+  });
+
+  it("down-lf: a line feed, not a carriage return, once the cursor is on No", async () => {
+    const time = clock();
+    const term = scripted(moves, time);
+    const result = await answerNo(term, { plan: "down-lf", denied: log(1), clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", "\n"]);
+    expect(dialogCursor(result.before)).toBe("no");
+    expect(result.outcome).toBe("closed");
+  });
+
+  it("down-pause-enter: Enter two seconds after the cursor shows on No, not before", async () => {
+    const time = clock();
+    const term = scripted(moves, time);
+    await answerNo(term, { plan: "down-pause-enter", denied: log(1), clock: time });
+    const [down, enter] = term.keys;
+    expect([down.key, enter.key]).toEqual(["\u001b[B", "\r"]);
+    expect(enter.at - down.at).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it("down-note-enter: types the note on No, and Enter only once the dialog shows it", async () => {
+    const time = clock();
+    let typed = false;
+    let closed = false;
+    let reads = 0;
+    const term = scripted((key) => {
+      if (key === "\u001b[B") return dialog("no");
+      if (key === NO_NOTE) typed = true;
+      if (key === "\r") closed = true;
+      return undefined;
+    }, time);
+    // The note shows only a few reads after it is typed, as a redraw would.
+    const read = term.read;
+    term.read = () => (closed ? CLOSED : typed && ++reads > 3 ? noted() : read());
+    const result = await answerNo(term, { plan: "down-note-enter", denied: log(1), clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE, "\r"]);
+    expect(reads).toBeGreaterThan(3);
+    expect(result.before).toContain(NO_NOTE);
+    expect(result.outcome).toBe("closed");
+  });
+
+  it("down-note-enter: sends no Enter when the dialog never shows the note", async () => {
+    const time = clock();
+    const term = scripted((key) => (key === "\u001b[B" ? dialog("no") : undefined), time);
+    await expect(
+      answerNo(term, { plan: "down-note-enter", denied: log(1), readyMs: 2_000, clock: time }),
+    ).rejects.toThrow(/never showed HKNNOTE/);
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE]);
+  });
+
+  it("types a note that is never taken for a reason input", () => {
+    expect(reasonPrompt(dialog("no"), noted())).toBeUndefined();
   });
 });
 
@@ -407,6 +515,14 @@ describe("the probe", () => {
     expect(afterImports.startsWith("/** One probe run")).toBe(true);
     expect(afterImports).toMatch(/^\/\*\*[^]*?\*\/\nexport async function runApproval\(argv\) \{[^]*\n\}$/);
     expect(source).not.toMatch(/process\.argv|process\.exit\(/);
+  });
+
+  it("answers No by the plan --no-plan names, in folders of its own, the no mode only", () => {
+    expect(source).toMatch(/answer = await answerNo\(screen, \{\s*plan,/);
+    expect(source).toContain('if (planAt !== -1 && (mode !== "no" || !Object.hasOwn(NO_PLANS, plan ?? ""))) {');
+    expect(source).toContain('const suffix = mode === "no" && plan !== "down-enter" ? `-${plan}` : "";');
+    // The session log's state is recorded with the answer, whatever the screen showed.
+    expect(source).toContain("log: permissionInLog(callId),");
   });
 
   it("confirms No by the log, and ends through finishRun", () => {
