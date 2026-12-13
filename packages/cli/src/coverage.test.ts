@@ -9,9 +9,9 @@
  * per-harness row, the handler-error driver, is itself checked against the
  * registry, so a missing one fails rather than skips.
  */
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { posix, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -185,60 +185,92 @@ describe("shell dialect evidence (ADR-0029)", () => {
   });
 });
 
+/** What git says of a pathspec that matches nothing it tracks. */
+const UNMATCHED = /^error: pathspec '(.*)' did not match any file\(s\) known to git$/;
+
 /**
- * Whether `artifact`, relative to the repository root, is a tracked file or a
- * folder holding one, as `git ls-files -- <artifact>` would list something
- * for it, judged against `tracked` (the index, `git ls-files -z`).
+ * Of `paths` (relative to the repository root), those `git ls-files
+ * --error-unmatch` matches nothing for, by git's own path matching: a tracked
+ * file, or a folder holding one, matches. Each distinct path is asked once, in
+ * as few git processes as Windows' command-line limit allows (one, today): one
+ * per path, well over a hundred, outran the test's timeout on a loaded Windows
+ * runner. Throws if git fails for any other reason.
  */
-function isTracked(artifact: string, tracked: ReadonlySet<string>): boolean {
-  const path = posix.normalize(artifact.replaceAll("\\", "/")).replace(/\/+$/, "");
-  if (tracked.has(path)) return true;
-  for (const file of tracked) if (file.startsWith(`${path}/`)) return true;
-  return false;
+function untrackedPaths(paths: readonly string[]): Set<string> {
+  const distinct = [...new Set(paths)];
+  const untracked = new Set<string>();
+  // Well under Windows' 32,767-character command line.
+  const LIMIT = 8_000;
+  for (let start = 0; start < distinct.length;) {
+    const chunk: string[] = [];
+    let length = 0;
+    while (start < distinct.length && (chunk.length === 0 || length + distinct[start]!.length + 3 < LIMIT)) {
+      length += distinct[start]!.length + 3;
+      chunk.push(distinct[start++]!);
+    }
+    const result = spawnSync("git", ["ls-files", "--error-unmatch", "-z", "--", ...chunk], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.error !== undefined) throw result.error;
+    if (result.status === 0) continue;
+    const lines = result.stderr.split(/\r?\n/).filter((line) => line !== "" && !/^Did you forget/.test(line));
+    const unmatched = lines.map((line) => UNMATCHED.exec(line)?.[1]);
+    if (unmatched.length === 0 || unmatched.some((path) => path === undefined)) {
+      throw new Error(`git ls-files failed (exit ${result.status}): ${result.stderr.slice(0, 500)}`);
+    }
+    for (const path of unmatched) untracked.add(path!);
+  }
+  return untracked;
 }
 
 describe("validation evidence", () => {
   it("counts a tracked file, or a folder holding one, as tracked, and nothing beside them", () => {
-    const tracked = new Set(["fixtures/codex/0.148/a.json", ".capture/probe/README.md", "docs/x.md"]);
-    expect(isTracked("docs/x.md", tracked)).toBe(true);
-    expect(isTracked("fixtures/codex/0.148", tracked)).toBe(true);
-    expect(isTracked(".capture/probe/", tracked)).toBe(true);
-    expect(isTracked("./.capture/probe", tracked)).toBe(true);
-    expect(isTracked("fixtures/codex/0.14", tracked)).toBe(false);
-    expect(isTracked("docs/x", tracked)).toBe(false);
-    expect(isTracked("fixtures/codex/0.149", tracked)).toBe(false);
+    expect(
+      untrackedPaths([
+        "README.md",
+        "docs",
+        ".capture/harness-playback/",
+        "docs/testing.m",
+        "doc",
+        "docs/no-such-file.md",
+      ]),
+    ).toEqual(new Set(["docs/testing.m", "doc", "docs/no-such-file.md"]));
+  });
+
+  it("refuses a tracked file named with a trailing slash, even beside the file itself", () => {
+    expect(untrackedPaths(["README.md/", "README.md"])).toEqual(new Set(["README.md/"]));
+  });
+
+  // On Windows a backslash separates folders in a path git is given; on POSIX
+  // it is part of a file name, and names no other path.
+  it.runIf(process.platform !== "win32")("credits no backslash in a name to the path it would spell on Windows", () => {
+    expect(untrackedPaths(["docs\\testing.md"])).toEqual(new Set(["docs\\testing.md"]));
   });
 
   it("points every validatedOn artifact at an existing tracked path", () => {
     // Repo-local (a third party's evidence lives in its own tree): this is
-    // what stops "fixtures/codex/0.148" from outliving the directory. The
-    // index is read once: one git process per record (well over a hundred)
-    // outran the test's timeout on a loaded Windows runner.
-    const tracked = new Set(
-      execFileSync("git", ["ls-files", "-z"], { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-        .split("\0")
-        .filter(Boolean),
+    // what stops "fixtures/codex/0.148" from outliving the directory. Git is
+    // asked about every artifact at once (untrackedPaths).
+    const records = adapters.flatMap((adapter) =>
+      adapter
+        .capabilities({ id: adapter.id, version: adapter.harness.recommendedRange, delivery: "project", output: "." })
+        .profilesUsed.flatMap((profile) =>
+          profile.source.validatedOn.flatMap((record) =>
+            record.artifact === undefined ? [] : [{ adapter, profile, artifact: record.artifact }],
+          ),
+        ),
     );
-    for (const adapter of adapters) {
-      const resolution = adapter.capabilities({
-        id: adapter.id,
-        version: adapter.harness.recommendedRange,
-        delivery: "project",
-        output: ".",
-      });
-      for (const profile of resolution.profilesUsed) {
-        for (const record of profile.source.validatedOn) {
-          if (record.artifact === undefined) continue;
-          expect(
-            existsSync(resolve(REPO_ROOT, record.artifact)),
-            `${adapter.id} ${profile.range}: artifact ${record.artifact} does not exist`,
-          ).toBe(true);
-          expect(
-            isTracked(record.artifact, tracked),
-            `${adapter.id} ${profile.range}: artifact ${record.artifact} is not tracked`,
-          ).toBe(true);
-        }
-      }
+    const untracked = untrackedPaths(records.map(({ artifact }) => artifact));
+    for (const { adapter, profile, artifact } of records) {
+      expect(
+        existsSync(resolve(REPO_ROOT, artifact)),
+        `${adapter.id} ${profile.range}: artifact ${artifact} does not exist`,
+      ).toBe(true);
+      expect(untracked.has(artifact), `${adapter.id} ${profile.range}: artifact ${artifact} is not tracked`).toBe(
+        false,
+      );
     }
   });
 });
