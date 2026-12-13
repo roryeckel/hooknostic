@@ -482,69 +482,80 @@ describe("runProcess argument passing", () => {
 });
 
 describe("runProcess timeout report", () => {
-  it("says the child exited when another process still holds its output", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
-    const pidFile = join(dir, "holder.pid");
-    try {
-      // The child leaves a holder of its stdout and stderr and exits at once:
-      // `close` waits for the holder, which outlives the timeout.
-      const holder = "setTimeout(() => {}, 30000);";
-      await writeFile(
-        join(dir, "leave-holder.mjs"),
-        [
-          'import { spawn } from "node:child_process";',
-          'import { writeFileSync } from "node:fs";',
-          `const held = spawn(process.execPath, ["-e", ${JSON.stringify(holder)}], { detached: true, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });`,
-          `writeFileSync(${JSON.stringify(pidFile)}, String(held.pid));`,
-          "held.unref();",
-          "",
-        ].join("\n"),
-      );
-      const error = await runProcess("node", [join(dir, "leave-holder.mjs")], {
-        cwd: dir,
-        env: toolOptions().env,
-        timeoutMs: 4_000,
-      }).then(
-        () => undefined,
-        (rejected: unknown) => rejected,
-      );
-      expect(error).toBeInstanceOf(Error);
-      const message = (error as Error).message;
-      expect(message).toMatch(/the started process exited after [\d.]+s; another process still held its output open/);
-      if (process.platform === "win32") {
-        const holderPid = Number(await readFile(pidFile, "utf8"));
-        expect(message).toContain(`pid ${holderPid} parent`);
-        expect(message).toMatch(/orphans started since \(parent gone; possibly the drive's\):\n {2}node\.exe pid/);
-      }
-    } finally {
+  // On a timeout runProcess lists the machine's processes; as CI's offline
+  // Windows user that listing alone took about 17 s.
+  const budget = 90_000;
+  it(
+    "says the child exited when another process still holds its output",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
+      const pidFile = join(dir, "holder.pid");
       try {
-        process.kill(Number(await readFile(pidFile, "utf8")));
-      } catch {
-        // Gone already, or never started.
+        // The child leaves a holder of its stdout and stderr and exits at once:
+        // `close` waits for the holder, which outlives the timeout.
+        const holder = "setTimeout(() => {}, 30000);";
+        await writeFile(
+          join(dir, "leave-holder.mjs"),
+          [
+            'import { spawn } from "node:child_process";',
+            'import { writeFileSync } from "node:fs";',
+            `const held = spawn(process.execPath, ["-e", ${JSON.stringify(holder)}], { detached: true, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });`,
+            `writeFileSync(${JSON.stringify(pidFile)}, String(held.pid));`,
+            "held.unref();",
+            "",
+          ].join("\n"),
+        );
+        const error = await runProcess("node", [join(dir, "leave-holder.mjs")], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 4_000,
+        }).then(
+          () => undefined,
+          (rejected: unknown) => rejected,
+        );
+        expect(error).toBeInstanceOf(Error);
+        const message = (error as Error).message;
+        expect(message).toMatch(/the started process exited after [\d.]+s; another process still held its output open/);
+        if (process.platform === "win32") {
+          const holderPid = Number(await readFile(pidFile, "utf8"));
+          expect(message).toContain(`pid ${holderPid} parent`);
+          expect(message).toMatch(/orphans started since \(parent gone; possibly the drive's\):\n {2}node\.exe pid/);
+        }
+      } finally {
+        try {
+          process.kill(Number(await readFile(pidFile, "utf8")));
+        } catch {
+          // Gone already, or never started.
+        }
+        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       }
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    }
-  });
+    },
+    budget,
+  );
 
-  it("says the child itself was still running", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
-    try {
-      await writeFile(join(dir, "linger.mjs"), "setTimeout(() => {}, 30000);\n");
-      const error = await runProcess("node", [join(dir, "linger.mjs")], {
-        cwd: dir,
-        env: toolOptions().env,
-        timeoutMs: 3_000,
-      }).then(
-        () => undefined,
-        (rejected: unknown) => rejected,
-      );
-      expect((error as Error).message).toMatch(/the started process was still running at the timeout/);
-      if (process.platform === "win32")
-        expect((error as Error).message).toMatch(/its process tree:\n {2}node\.exe linger\.mjs pid/);
-    } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    }
-  });
+  it(
+    "says the child itself was still running",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
+      try {
+        await writeFile(join(dir, "linger.mjs"), "setTimeout(() => {}, 30000);\n");
+        const error = await runProcess("node", [join(dir, "linger.mjs")], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 3_000,
+        }).then(
+          () => undefined,
+          (rejected: unknown) => rejected,
+        );
+        expect((error as Error).message).toMatch(/the started process was still running at the timeout/);
+        if (process.platform === "win32")
+          expect((error as Error).message).toMatch(/its process tree:\n {2}node\.exe linger\.mjs pid/);
+      } finally {
+        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      }
+    },
+    budget,
+  );
 });
 
 describe("heldProcesses", () => {
