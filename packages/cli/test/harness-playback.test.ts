@@ -64,12 +64,14 @@ import {
   copilotAccountEnv,
   expectOpenCodeShellDialect,
   freePort,
+  heldProcesses,
   helperProcessEnv,
   hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
   initScratchRepository,
   launchEnvironment,
+  type ListedProcess,
   openCodeLaunch,
   openCodePlaybackHomeRoot,
   openCodePlaybackHomes,
@@ -476,6 +478,119 @@ describe("runProcess argument passing", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("runProcess timeout report", () => {
+  it("says the child exited when another process still holds its output", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
+    const pidFile = join(dir, "holder.pid");
+    try {
+      // The child leaves a holder of its stdout and stderr and exits at once:
+      // `close` waits for the holder, which outlives the timeout.
+      const holder = "setTimeout(() => {}, 30000);";
+      await writeFile(
+        join(dir, "leave-holder.mjs"),
+        [
+          'import { spawn } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          `const held = spawn(process.execPath, ["-e", ${JSON.stringify(holder)}], { detached: true, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });`,
+          `writeFileSync(${JSON.stringify(pidFile)}, String(held.pid));`,
+          "held.unref();",
+          "",
+        ].join("\n"),
+      );
+      const error = await runProcess("node", [join(dir, "leave-holder.mjs")], {
+        cwd: dir,
+        env: toolOptions().env,
+        timeoutMs: 4_000,
+      }).then(
+        () => undefined,
+        (rejected: unknown) => rejected,
+      );
+      expect(error).toBeInstanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).toMatch(/the started process exited after [\d.]+s; another process still held its output open/);
+      if (process.platform === "win32") {
+        const holderPid = Number(await readFile(pidFile, "utf8"));
+        expect(message).toContain(`pid ${holderPid} parent`);
+        expect(message).toMatch(/orphans started since \(parent gone; possibly the drive's\):\n {2}node\.exe pid/);
+      }
+    } finally {
+      try {
+        process.kill(Number(await readFile(pidFile, "utf8")));
+      } catch {
+        // Gone already, or never started.
+      }
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  });
+
+  it("says the child itself was still running", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
+    try {
+      await writeFile(join(dir, "linger.mjs"), "setTimeout(() => {}, 30000);\n");
+      const error = await runProcess("node", [join(dir, "linger.mjs")], {
+        cwd: dir,
+        env: toolOptions().env,
+        timeoutMs: 3_000,
+      }).then(
+        () => undefined,
+        (rejected: unknown) => rejected,
+      );
+      expect((error as Error).message).toMatch(/the started process was still running at the timeout/);
+      if (process.platform === "win32")
+        expect((error as Error).message).toMatch(/its process tree:\n {2}node\.exe linger\.mjs pid/);
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  });
+});
+
+describe("heldProcesses", () => {
+  const at = 1_000_000;
+  const entry = (pid: number, ppid: number, started: number, name: string, command = ""): ListedProcess => ({
+    pid,
+    ppid,
+    started,
+    name,
+    command,
+  });
+
+  it("follows the tree through running parents and labels without command lines", () => {
+    const listing = [
+      entry(10, 1, at, "cmd.exe", String.raw`C:\Users\someone\cmd.exe /c codex.cmd`),
+      entry(11, 10, at + 100, "node.exe", String.raw`"C:\Users\someone\node.exe" "C:\Users\someone\npm\codex.js" exec`),
+      entry(12, 11, at + 200, "codex.exe"),
+      // A pid the tree's parent number names, but started before it: reused.
+      entry(13, 12, at - 5_000, "node.exe"),
+    ];
+    const { tree, orphans } = heldProcesses(listing, 10, at);
+    expect(tree).toEqual([
+      "cmd.exe pid 10 parent 1, started 0.0s after the drive",
+      "node.exe codex.js pid 11 parent 10, started 0.1s after the drive",
+      "codex.exe pid 12 parent 11, started 0.2s after the drive",
+    ]);
+    expect(orphans).toEqual([]);
+    expect([...tree, ...orphans].join("\n")).not.toContain("someone");
+  });
+
+  it("reports drive-image orphans started since the drive, and nothing older or foreign", () => {
+    const listing = [
+      entry(20, 99, at + 5_000, "node.exe", String.raw`node C:\x\hooknostic.mjs`),
+      // Its parent pid now names a process that started after it: reused.
+      entry(21, 30, at + 6_000, "powershell.exe"),
+      entry(30, 1, at + 7_000, "explorer.exe"),
+      entry(22, 99, at - 60_000, "node.exe"),
+      entry(23, 99, at + 5_000, "notepad.exe"),
+    ];
+    expect(heldProcesses(listing, 10, at)).toEqual({
+      tree: [],
+      orphans: [
+        "node.exe hooknostic.mjs pid 20 parent 99 (gone), started 5.0s after the drive",
+        "powershell.exe pid 21 parent 30 (gone), started 6.0s after the drive",
+      ],
+    });
   });
 });
 
