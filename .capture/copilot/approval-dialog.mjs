@@ -200,21 +200,39 @@ export async function retrySubmit({ read, write, typed, settleMs = 3_000, clock 
 
 /** The exit code for a run whose teardown timed out. */
 export const TEARDOWN_TIMEOUT_EXIT = 3;
+/**
+ * The exit code for a No that showed a reason/feedback input, recorded and
+ * left unanswered: an inspection result, not a failure. Given only when every
+ * evidence write succeeded and teardown was clean, so nothing else (a failed
+ * write among them, which is 1) can be taken for it.
+ */
+export const REASON_PROMPT_EXIT = 4;
+
+/** The run's stop for a No that showed a reason input (finishRun gives it REASON_PROMPT_EXIT). */
+export function reasonPromptResult(prompt) {
+  return Object.assign(new Error(`after No and Enter: a reason input (${prompt}); recorded, no reason typed`), {
+    inspection: "reason-prompt",
+  });
+}
 
 /**
  * The end of a run, on every path: each `writes` step (evidence, screens)
  * runs even if an earlier one or the run itself failed, then `teardown`
- * always runs. Returns the exit code and labelled messages: a teardown that
- * timed out (or threw) is TEARDOWN_TIMEOUT_EXIT; any other failure, the run's
- * own included, is 1.
+ * always runs. Returns the exit code and labelled messages, in this order of
+ * precedence: a teardown that timed out (or threw) is TEARDOWN_TIMEOUT_EXIT; a
+ * failed write is 1; a reason-prompt inspection result (reasonPromptResult)
+ * is REASON_PROMPT_EXIT; any other failure is 1; otherwise 0.
  */
 export async function finishRun({ failure, writes = [], teardown }) {
   const messages = [];
-  if (failure !== undefined) messages.push(`PROBE FAILED: ${failure?.message ?? failure}`);
+  const inspection = failure?.inspection === "reason-prompt";
+  if (failure !== undefined) messages.push(`${inspection ? "INSPECTION" : "PROBE FAILED"}: ${failure?.message ?? failure}`);
+  let writesFailed = false;
   for (const [label, write] of writes) {
     try {
       await write();
     } catch (error) {
+      writesFailed = true;
       messages.push(`WRITE FAILED (${label}): ${error?.message ?? error}`);
     }
   }
@@ -225,6 +243,14 @@ export async function finishRun({ failure, writes = [], teardown }) {
     ended = { timedOut: true, error: String(error?.message ?? error) };
   }
   if (ended.timedOut) messages.push(`TEARDOWN TIMED OUT: ${JSON.stringify(ended)}`);
-  const exitCode = ended.timedOut ? TEARDOWN_TIMEOUT_EXIT : messages.length > 0 ? 1 : 0;
+  const exitCode = ended.timedOut
+    ? TEARDOWN_TIMEOUT_EXIT
+    : writesFailed
+      ? 1
+      : inspection
+        ? REASON_PROMPT_EXIT
+        : failure !== undefined
+          ? 1
+          : 0;
   return { exitCode, messages, ended };
 }

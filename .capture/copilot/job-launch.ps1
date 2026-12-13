@@ -3,7 +3,10 @@
 # through Add-Type: no extra dependency. Started by job-launch.mjs.
 #
 # stdin, UTF-8 JSON, read to its end: { "file", "args": [..], "cwd", "env": {..},
-#   "teardownMs", "jobName" }
+#   "teardownMs" }
+# -JobName names the job (on the command line, so a test can find this
+# process by it); a job that already exists under that name is refused with
+# exit 1 before anything is changed or started.
 # The process is created already in a kill-on-close job, named `jobName`, whose
 # only handle this process holds: PROC_THREAD_ATTRIBUTE_JOB_LIST through
 # STARTUPINFOEX (Windows 10 or later), so there is no moment at which it, or
@@ -20,7 +23,7 @@
 # emptiness check fail on a tree that is still running. -NoKillOnCloseForTest
 # makes a job that is not kill-on-close, so a test can see the inner run's
 # check refuse it.
-param([switch]$NoTerminateForTest, [switch]$NoKillOnCloseForTest)
+param([string]$JobName, [switch]$NoTerminateForTest, [switch]$NoKillOnCloseForTest)
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @'
 using System;
@@ -97,7 +100,14 @@ public static class HknJobLaunch {
 
   public static int Run(string file, string[] args, string cwd, IDictionary<string, string> env, int teardownMs, bool terminate, string jobName, bool killOnClose) {
     IntPtr job = CreateJobObject(IntPtr.Zero, string.IsNullOrEmpty(jobName) ? null : jobName);
-    if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    // Read at once: CreateJobObject returns an existing job of the same name
+    // with ERROR_ALREADY_EXISTS, and its members are not this run's.
+    int jobError = Marshal.GetLastWin32Error();
+    if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(jobError);
+    if (!string.IsNullOrEmpty(jobName) && jobError == 183) {
+      CloseHandle(job);
+      throw new Exception("a job named " + jobName + " already exists: refusing to use it; nothing was started");
+    }
     IntPtr limits = Marshal.AllocHGlobal(144); // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, x64
     try {
       for (int i = 0; i < 144; i++) Marshal.WriteByte(limits, i, 0);
@@ -170,7 +180,7 @@ $spec = $reader.ReadToEnd() | ConvertFrom-Json
 $vars = New-Object 'System.Collections.Generic.Dictionary[string,string]'
 foreach ($p in $spec.env.PSObject.Properties) { $vars[$p.Name] = [string]$p.Value }
 try {
-  $code = [HknJobLaunch]::Run([string]$spec.file, [string[]]@($spec.args), [string]$spec.cwd, $vars, [int]$spec.teardownMs, -not $NoTerminateForTest, [string]$spec.jobName, -not $NoKillOnCloseForTest)
+  $code = [HknJobLaunch]::Run([string]$spec.file, [string[]]@($spec.args), [string]$spec.cwd, $vars, [int]$spec.teardownMs, -not $NoTerminateForTest, $JobName, -not $NoKillOnCloseForTest)
 } catch {
   [Console]::Error.WriteLine("job launch failed: $($_.Exception.Message)")
   $code = 1

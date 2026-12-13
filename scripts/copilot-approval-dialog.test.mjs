@@ -15,7 +15,9 @@ import {
   endSession,
   finishRun,
   keyWhenCursor,
+  REASON_PROMPT_EXIT,
   reasonPrompt,
+  reasonPromptResult,
   retrySubmit,
   submitted,
   TEARDOWN_TIMEOUT_EXIT,
@@ -289,6 +291,37 @@ describe("finishing a run", () => {
     expect(thrown.exitCode).toBe(TEARDOWN_TIMEOUT_EXIT);
   });
 
+  it("gives a reason-input inspection result its own exit code, only with every write done and a clean teardown", async () => {
+    const clean = async () => ({ timedOut: false });
+    const reason = () => reasonPromptResult("│ Tell Copilot why: │");
+    const done = await finishRun({ failure: reason(), writes: [["evidence.json", () => {}]], teardown: clean });
+    expect(done.exitCode).toBe(REASON_PROMPT_EXIT);
+    expect(REASON_PROMPT_EXIT).not.toBe(1);
+    expect(done.messages).toEqual([expect.stringMatching(/^INSPECTION: after No and Enter: a reason input/)]);
+    // A failed write is never taken for the inspection result.
+    const unwritten = await finishRun({
+      failure: reason(),
+      writes: [
+        [
+          "evidence.json",
+          () => {
+            throw new Error("ENOSPC");
+          },
+        ],
+      ],
+      teardown: clean,
+    });
+    expect(unwritten.exitCode).toBe(1);
+    // Nor is a run whose teardown timed out.
+    expect((await finishRun({ failure: reason(), teardown: async () => ({ timedOut: true }) })).exitCode).toBe(
+      TEARDOWN_TIMEOUT_EXIT,
+    );
+    // And no other failure gives it.
+    expect((await finishRun({ failure: new Error("after No and Enter: unconfirmed"), teardown: clean })).exitCode).toBe(
+      1,
+    );
+  });
+
   it("keeps the run's own failure, and passes a clean run", async () => {
     const failed = await finishRun({
       failure: new Error("ask was not denied"),
@@ -381,6 +414,8 @@ describe("the probe", () => {
     expect(source).toContain("await endSession(child, () => exited, { confirmed: resolved });");
     expect(source).toContain("const done = await finishRun({");
     expect(source).toContain("return done.exitCode;");
+    // A reason input stops the run as an inspection result, not a failure.
+    expect(source).toContain('if (answer.outcome === "reason-prompt") throw reasonPromptResult(answer.prompt);');
   });
 
   it("assigns nothing by PID, and retries the prompt only through retrySubmit", () => {

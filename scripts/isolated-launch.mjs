@@ -760,9 +760,21 @@ let toolScratch;
 export function toolFolder() {
   if (toolScratch === undefined) {
     toolScratch = mkdtempSync(join(tmpdir(), "hkn-tool-"));
-    process.once("exit", () => rmSync(toolScratch, { recursive: true, force: true }));
+    process.once("exit", releaseToolFolder);
   }
   return toolScratch;
+}
+
+/**
+ * Removes this process's tool folder now, if it has one; the next toolFolder()
+ * makes a new one. A process that is ended without an `exit` event (a test
+ * runner's worker is) never runs the handler toolFolder registers, so the test
+ * setup (scripts/vitest-tool-folder.mjs) calls this after each test file.
+ */
+export function releaseToolFolder() {
+  if (toolScratch === undefined) return;
+  rmSync(toolScratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  toolScratch = undefined;
 }
 
 /**

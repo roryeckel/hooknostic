@@ -241,7 +241,10 @@ const folder = startStandInRun(env, { base: ${JSON.stringify(base)} });
 process.stdout.write(folder + "\\n");
 ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       ],
-      { stdio: ["ignore", "pipe", "inherit"] },
+      // Its temp folder (and so its toolFolder) inside `base`, under this file's
+      // root: a child this test kills cannot remove its own, and the root is
+      // removed when the file ends.
+      { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, TEMP: base, TMP: base } },
     );
   const folderOf = (child) =>
     new Promise((done) => {

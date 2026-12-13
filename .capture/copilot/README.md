@@ -176,8 +176,11 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
     (`unconfirmed`), and an open dialog is `unchanged`.
   - The answer (`outcome`, `prompt`, `confirmed`, `toolCallId`) goes into
     `evidence.json`, and the screen into `after-no.txt`, the moment it is
-    known. No reason is typed. Anything but a confirmed close fails the run,
-    and `deny`'s Esc follows only a confirmed close.
+    known. No reason is typed. A reason input stops the run with exit 4, an
+    inspection result, but only when every evidence write succeeded and
+    teardown was clean (a failed write is 1, a timed-out teardown 3). Anything
+    else short of a confirmed close fails the run (1), and `deny`'s Esc follows
+    only a confirmed close.
   - **Containment, from creation.** On Windows the command line
     (`interactive-approval-probe.mjs`, unchanged) runs the probe inside a
     named Windows Job Object before it starts anything (`job-launch.mjs`,
@@ -189,6 +192,13 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
       is outside the job, nothing is left suspended, and nothing is assigned
       or ended by PID. The PTY host, ConPTY's console host, Copilot and
       everything they start are in the job from birth;
+    - each run's job has an unguessable name (128 random bits), and the
+      launcher refuses a name that already names a job (`ERROR_ALREADY_EXISTS`)
+      before it changes or starts anything, so a clash can never hand the run,
+      or its teardown, another job's members. The check goes by name, not by
+      an inherited job handle: a handle the run held would keep the job open
+      after the launcher died, defeating kill-on-close, and libuv would pass it
+      to every descendant;
     - the run is a dedicated entry, `interactive-approval-inner.mjs`, which
       only the launcher starts, with `--job <name>` first. Before it loads or
       starts anything else, it checks (`job-check.ps1`) that it is in that

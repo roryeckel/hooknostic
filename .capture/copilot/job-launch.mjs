@@ -10,7 +10,7 @@
 // that job, kill-on-close with no breakaway. There is no setting that skips
 // containment.
 import { spawn as childSpawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import { toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
@@ -64,6 +64,7 @@ export function runInJob({
       "Bypass",
       "-File",
       LAUNCHER,
+      ...(jobName ? ["-JobName", jobName] : []),
       ...(noTerminateForTest ? ["-NoTerminateForTest"] : []),
       ...(noKillOnCloseForTest ? ["-NoKillOnCloseForTest"] : []),
     ],
@@ -80,7 +81,7 @@ export function runInJob({
     launcher.stderr.setEncoding("utf8").on("data", onOutput);
   }
   onLauncher?.(launcher);
-  launcher.stdin.end(JSON.stringify({ file, args, cwd, env, teardownMs, ...(jobName ? { jobName } : {}) }));
+  launcher.stdin.end(JSON.stringify({ file, args, cwd, env, teardownMs }));
   return new Promise((done) => {
     let finished = false;
     let timedOut = false;
@@ -108,9 +109,16 @@ export function runInJob({
   });
 }
 
-/** A fresh name for one run's job, in the session's namespace. */
+/** The form of a job name newJobName makes: the session's namespace and 128 random bits. */
+const JOB_NAME = /^Local\\hooknostic-capture-job-[0-9a-f]{32}$/;
+
+/**
+ * A fresh, unguessable name for one run's job: 128 random bits. The launcher
+ * refuses one that already names a job, so a clash cannot hand the run (or its
+ * teardown) another job's members.
+ */
 export function newJobName() {
-  return `Local\\hooknostic-capture-job-${randomUUID()}`;
+  return `Local\\hooknostic-capture-job-${randomBytes(16).toString("hex")}`;
 }
 
 /**
@@ -131,7 +139,7 @@ export function runEntryInJob({ entry, args, env = process.env, run = runInJob, 
 
 /** The inner entry's `--job <name>` taken off its arguments; throws without it. */
 export function takeJobName(argv) {
-  if (argv[0] !== "--job" || typeof argv[1] !== "string" || !argv[1].startsWith("Local\\hooknostic-capture-job-")) {
+  if (argv[0] !== "--job" || typeof argv[1] !== "string" || !JOB_NAME.test(argv[1])) {
     throw new Error("this entry point is started only by job-launch.ps1, inside its job (--job <name> first)");
   }
   return { jobName: argv[1], rest: argv.slice(2) };
@@ -145,6 +153,12 @@ export function takeJobName(argv) {
  * this process is in that job. The limits are read from the named job itself.
  * Not started detached: Windows PowerShell without a console exits 0 without
  * running.
+ *
+ * By name, not by an inherited job handle: a handle the run held would keep
+ * the job open after the launcher died, so kill-on-close would not end the
+ * tree, and Node cannot close a raw handle. libuv starts every child with
+ * handle inheritance on, so it would also reach every descendant. The name is
+ * 128 random bits, and the launcher refuses one that already names a job.
  */
 export async function assertInOwnJob(jobName, { spawn = childSpawn, timeoutMs = 60_000 } = {}) {
   const env = helperEnvironment();

@@ -22,6 +22,8 @@
 // bound. Inside the run, teardown runs on every path, after the evidence
 // writes even if one fails: /exit only when the dialog is known resolved,
 // then the terminal, bounded. A teardown that times out exits 3, labelled.
+// A No that shows a reason input, recorded and left unanswered, exits 4, but
+// only with every evidence write done and a clean teardown; a failed write is 1.
 // A second Enter for the prompt goes only on positive evidence that it is
 // still unsubmitted. The probe's folder is cleared with retries, and a
 // folder still held fails with the likely cause.
