@@ -34,6 +34,45 @@ afterAll(() => {
   clearProbeRoot(fileTemp);
 });
 
+/**
+ * The launcher's bound, on a tree that stays: started with the file and
+ * checked by its last test, so the bound's wait overlaps the other tests
+ * rather than adding to the file's time. Its folder is outside `made`, and
+ * goes with the file's TEMP.
+ */
+const BOUND_MS = 30_000;
+let bounded;
+beforeAll(() => {
+  if (!windows) return;
+  const dir = mkdtempSync(join(fileTemp, "hkn-job-launch-bound-"));
+  const logged = [];
+  // The bound covers the launcher's own start (PowerShell compiling its
+  // helper) and the tree's, so it leaves a slow runner room for both: the
+  // tree must be whole before the bound ends it, or "the tree with it"
+  // proves nothing.
+  let launcher;
+  const t = tree(dir, "stay", {
+    timeoutMs: BOUND_MS,
+    log: (line) => logged.push(line),
+    onLauncher: (spawned) => (launcher = spawned),
+  });
+  let ended = false;
+  const code = t.run.finally(() => (ended = true));
+  const whole = (async () => {
+    while (!existsSync(t.out) && !ended) await new Promise((wake) => setTimeout(wake, 100));
+    return existsSync(t.out) ? JSON.parse(readFileSync(t.out, "utf8")) : undefined;
+  })();
+  bounded = { code, whole, logged, end: () => launcher?.kill() };
+});
+// A run of part of the file (-t) ends before the bound: end the launcher, and
+// with it the job, rather than leave the tree to outlive the worker. Hooks
+// run last-registered first, so this goes before the file's TEMP is cleared.
+afterAll(async () => {
+  if (bounded === undefined) return;
+  bounded.end();
+  await bounded.code;
+});
+
 /** A stand-in's environment: only what Node needs, its TEMP in the test's folder. */
 const childEnv = (dir) => ({ SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, TEMP: dir, TMP: dir });
 
@@ -50,13 +89,16 @@ function scratch() {
 }
 
 /**
- * The inner run: starts a tree of sleepers, writes its own pid and theirs
- * (atomically, once all are known), then exits `exit` (or never, with "stay").
+ * The inner run: records the arguments after its first two, its environment
+ * and its folder (`<out>.given.json`), starts a tree of sleepers, writes its
+ * own pid and theirs (atomically, once all are known), then exits `exit` (or
+ * never, with "stay").
  */
 const TREE = `
 const { spawn } = require("node:child_process");
 const { renameSync, writeFileSync } = require("node:fs");
 const [out, exit] = process.argv.slice(2);
+writeFileSync(out + ".given.json", JSON.stringify({ argv: process.argv.slice(4), env: process.env, cwd: process.cwd() }));
 const sleeper = "setInterval(() => {}, 1000)";
 const parentOf = (detached) => "const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', " + JSON.stringify(sleeper) + "], { stdio: 'ignore' }); process.stdout.write(String(c.pid)); setInterval(() => {}, 1000)";
 const pids = [process.pid];
@@ -96,46 +138,35 @@ function tree(dir, exit, options = {}) {
   const script = join(dir, "tree.cjs");
   writeFileSync(script, TREE);
   let output = "";
+  const { extraArgs = [], env = childEnv(dir), ...rest } = options;
   const run = runInJob({
     file: process.execPath,
-    args: [script, out, String(exit)],
-    env: childEnv(dir),
+    args: [script, out, String(exit), ...extraArgs],
+    env,
     cwd: dir,
     onOutput: (chunk) => (output += chunk),
-    ...options,
+    ...rest,
   });
   return { run, out, output: () => output };
 }
 
 describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", { timeout: 120_000 }, () => {
-  it("ends every descendant, libuv's, their children and detached ones, and passes the exit code on", async () => {
+  it("ends every descendant, libuv's, their children and detached ones, passes the exit code on, and gives the run exactly its arguments and environment", async () => {
     const dir = scratch();
-    const t = tree(dir, 7);
+    // One launch for both: the tree records what it was given before it starts anything.
+    const extraArgs = ["plain", "with space", 'quote"inside', "trailing\\", 'back\\\\"slash', "", "ü"];
+    const env = { SystemRoot: process.env.SystemRoot, TEMP: dir, TMP: dir, KEEP: "x", Odd: "a=b ü" };
+    const t = tree(dir, 7, { extraArgs, env });
     expect(await t.run).toBe(7);
     const pids = JSON.parse(readFileSync(t.out, "utf8"));
     expect(pids).toHaveLength(5);
     expect(await settle(pids)).toEqual([]);
-  });
-
-  it("gives the run exactly the arguments and environment it was given", async () => {
-    const dir = scratch();
-    const script = join(dir, "echo.cjs");
-    const out = join(dir, "echo.json");
-    writeFileSync(
-      script,
-      `require("node:fs").writeFileSync(process.argv[2], JSON.stringify({ argv: process.argv.slice(3), env: process.env, cwd: process.cwd() }));`,
-    );
-    const args = [out, "plain", "with space", 'quote"inside', "trailing\\", 'back\\\\"slash', "", "ü"];
-    const env = { SystemRoot: process.env.SystemRoot, KEEP: "x", Odd: "a=b ü" };
-    expect(await runInJob({ file: process.execPath, args: [script, ...args], env, cwd: dir, onOutput: () => {} })).toBe(
-      0,
-    );
-    const seen = JSON.parse(readFileSync(out, "utf8"));
-    expect(seen.argv).toEqual(args.slice(1));
-    expect(seen.cwd.toLowerCase()).toBe(dir.toLowerCase());
+    const given = JSON.parse(readFileSync(`${t.out}.given.json`, "utf8"));
+    expect(given.argv).toEqual(extraArgs);
+    expect(given.cwd.toLowerCase()).toBe(dir.toLowerCase());
     // Nothing of the launcher's own PowerShell environment.
-    expect(Object.keys(seen.env).sort()).toEqual(Object.keys(env).sort());
-    expect(seen.env.Odd).toBe("a=b ü");
+    expect(Object.keys(given.env).sort()).toEqual(Object.keys(env).sort());
+    expect(given.env.Odd).toBe("a=b ü");
   });
 
   it("fails nonzero and labelled when the job is not empty within the bound, and still ends the tree", async () => {
@@ -144,25 +175,6 @@ describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", {
     expect(await t.run).toBe(3);
     expect(t.output()).toMatch(/TEARDOWN TIMED OUT: the job still held [1-9]\d* process\(es\)/);
     expect(await settle(JSON.parse(readFileSync(t.out, "utf8")))).toEqual([]);
-  });
-
-  it("bounds the launcher itself: past the timeout it is ended, the tree with it, and the run fails labelled", async () => {
-    const dir = scratch();
-    const logged = [];
-    // The bound covers the launcher's own start (PowerShell compiling its
-    // helper) and the tree's, so it leaves a slow runner room for both: the
-    // tree must be whole before the bound ends it, or "the tree with it"
-    // proves nothing.
-    const t = tree(dir, "stay", { timeoutMs: 30_000, log: (line) => logged.push(line) });
-    let ended = false;
-    const code = t.run.finally(() => (ended = true));
-    while (!existsSync(t.out) && !ended) await new Promise((wake) => setTimeout(wake, 100));
-    expect(existsSync(t.out), "the tree was not whole before the launcher's bound ended it").toBe(true);
-    const pids = JSON.parse(readFileSync(t.out, "utf8"));
-    expect(pids).toHaveLength(5);
-    expect(await code).toBe(3);
-    expect(logged.join("\n")).toMatch(/TEARDOWN TIMED OUT: the job launcher had not finished after 30000 ms/);
-    expect(await settle(pids)).toEqual([]);
   });
 });
 
@@ -284,7 +296,7 @@ describe.skipIf(!windows)("a job name already in use (Windows)", { timeout: 180_
 });
 
 describe.skipIf(!windows)("checking the job from inside (Windows)", { timeout: 180_000 }, () => {
-  /** An inner run that reports what assertInOwnJob says for its first argument into `out`, then exits. */
+  /** An inner run that reports what assertInOwnJob says for each of its arguments into `out` (one entry each), then exits. */
   function checker(dir) {
     const script = join(dir, "check.mjs");
     const out = join(dir, "check.json");
@@ -292,8 +304,12 @@ describe.skipIf(!windows)("checking the job from inside (Windows)", { timeout: 1
       script,
       `import { writeFileSync } from "node:fs";
 const { assertInOwnJob } = await import(${JSON.stringify(pathToFileURL(join(CAPTURE, "job-launch.mjs")).href)});
-try { writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ok: true, result: await assertInOwnJob(process.argv[2]) })); }
-catch (error) { writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ok: false, message: error.message })); }`,
+const seen = [];
+for (const name of process.argv.slice(2)) {
+  try { seen.push({ ok: true, result: await assertInOwnJob(name) }); }
+  catch (error) { seen.push({ ok: false, message: error.message }); }
+}
+writeFileSync(${JSON.stringify(out)}, JSON.stringify(seen));`,
     );
     return { script, out };
   }
@@ -302,29 +318,20 @@ catch (error) { writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ok: false
     const dir = scratch();
     const own = newJobName();
     const { script, out } = checker(dir);
-    const env = childEnv(dir);
-    expect(
-      await runInJob({ file: process.execPath, args: [script, own], env, cwd: dir, jobName: own, onOutput: () => {} }),
-    ).toBe(0);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
-      ok: true,
-      result: { ok: true, inJob: true, killOnClose: true, breakaway: false },
-    });
-    const other = newJobName();
+    // One run, in `own`, checked against its own name and then another's.
     expect(
       await runInJob({
         file: process.execPath,
-        args: [script, newJobName()],
-        env,
+        args: [script, own, newJobName()],
+        env: childEnv(dir),
         cwd: dir,
-        jobName: other,
+        jobName: own,
         onOutput: () => {},
       }),
     ).toBe(0);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({
-      ok: false,
-      message: expect.stringMatching(/no job named/),
-    });
+    const [mine, other] = JSON.parse(readFileSync(out, "utf8"));
+    expect(mine).toEqual({ ok: true, result: { ok: true, inJob: true, killOnClose: true, breakaway: false } });
+    expect(other).toMatchObject({ ok: false, message: expect.stringMatching(/no job named/) });
   });
 
   it("refuses its own job when that job is not kill-on-close", async () => {
@@ -344,10 +351,9 @@ catch (error) { writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ok: false
         onOutput: () => {},
       }),
     ).toBe(0);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({
-      ok: false,
-      message: expect.stringMatching(/"inJob":true,"killOnClose":false/),
-    });
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject([
+      { ok: false, message: expect.stringMatching(/"inJob":true,"killOnClose":false/) },
+    ]);
   });
 
   it("refuses outside any job of its own, even with a real job's name", async () => {
@@ -361,29 +367,32 @@ describe.skipIf(!windows)("abrupt death (Windows)", { timeout: 180_000 }, () => 
    * kill): any whose command line names its folder or its job (the launcher's
    * names the job), PowerShell included. Only the scan itself is left out.
    */
-  function processesNaming(markers) {
+  function processesNaming(markers, waitMs) {
     const like = markers.map((marker) => `$_.CommandLine -like '*${marker}*'`).join(" -or ");
-    const result = spawnSync(
-      join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      [
-        "-NoProfile",
-        "-Command",
-        `$me = $PID; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $me -and (${like}) } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.Name }`,
-      ],
-      { encoding: "utf8" },
-    );
-    return result.stdout.split(/\r?\n/).filter(Boolean);
+    // One PowerShell for the whole wait: it looks again every 300 ms until
+    // none is left or the wait is over, and prints what is left then.
+    const scan = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $me -and (${like}) }`;
+    return new Promise((done, fail) => {
+      const scanner = spawn(
+        join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+        [
+          "-NoProfile",
+          "-Command",
+          `$me = $PID; $until = (Get-Date).AddMilliseconds(${waitMs}); $left = @(${scan}); ` +
+            `while ($left.Count -gt 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300; $left = @(${scan}) }; ` +
+            `$left | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.Name }`,
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      let out = "";
+      scanner.stdout.on("data", (chunk) => (out += chunk));
+      scanner.on("error", fail);
+      scanner.on("close", (code) =>
+        code === 0 ? done(out.split(/\r?\n/).filter(Boolean)) : fail(new Error(`the process scan exited ${code}`)),
+      );
+    });
   }
-  async function noneLeft(dir, jobName) {
-    const markers = [basename(dir), jobName.split("-").at(-1)];
-    const deadline = Date.now() + 15_000;
-    let left = processesNaming(markers);
-    while (left.length > 0 && Date.now() < deadline) {
-      await new Promise((wake) => setTimeout(wake, 300));
-      left = processesNaming(markers);
-    }
-    return left;
-  }
+  const noneLeft = (dir, jobName) => processesNaming([basename(dir), jobName.split("-").at(-1)], 15_000);
   async function waitFor(path) {
     const deadline = Date.now() + 60_000;
     while (!existsSync(path)) {
@@ -452,5 +461,18 @@ process.exit(await runInJob({ file: process.execPath, args: [${JSON.stringify(sc
     expect(launcher.exitCode !== null || launcher.signalCode !== null).toBe(true);
     expect(await noneLeft(dir, jobName)).toEqual([]);
     if (existsSync(pids)) expect(await settle(JSON.parse(readFileSync(pids, "utf8")))).toEqual([]);
+  });
+});
+
+describe.skipIf(!windows)("the launcher's own bound (Windows)", { timeout: 120_000 }, () => {
+  it("bounds the launcher itself: past the timeout it is ended, the tree with it, and the run fails labelled", async () => {
+    const pids = await bounded.whole;
+    expect(pids, "the tree was not whole before the launcher's bound ended it").toBeDefined();
+    expect(pids).toHaveLength(5);
+    expect(await bounded.code).toBe(3);
+    expect(bounded.logged.join("\n")).toMatch(
+      new RegExp(`TEARDOWN TIMED OUT: the job launcher had not finished after ${BOUND_MS} ms`),
+    );
+    expect(await settle(pids)).toEqual([]);
   });
 });
