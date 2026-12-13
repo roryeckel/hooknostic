@@ -212,7 +212,10 @@ describe("the stand-in registry", () => {
 
   it("refuses a run whose recorded pid now belongs to an unrelated live process", async () => {
     // A live process that is not the run: its pid is what the run recorded.
-    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
     try {
       const run = join(root, "recycled-run");
       const file = mentioningLauncher(join(run, "bin"), "claude");
@@ -298,7 +301,10 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
   }, 60_000);
 
   it("asks again for a pid whose process has ended, never answering from an earlier process", async () => {
-    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
     const started = processStartTime(child.pid);
     expect(started, "the live child's start time").toBeTypeOf("string");
     child.kill();

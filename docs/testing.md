@@ -348,10 +348,12 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
 
 **What a detached host changes on a desktop.** A detached host has no
 console, so node-pty's console-list agent, which node-pty forks without
-`windowsHide`, gets a console of its own on every kill. `startPtyHost`
+`windowsHide`, is given a console of its own on every kill. `startPtyHost`
 already starts the host with `windowsHide`, which does not prevent this:
 detachment gives the host no console, hidden or otherwise, for the agent to
 inherit.
+
+Observed before the host hid its forks:
 
 - Where Windows Terminal is the default terminal, each teardown started a
   Windows Terminal process. With the agent held alive for 2.5 s, its window
@@ -361,8 +363,19 @@ inherit.
   agent exited.
 - With the host not detached, the agent had no console and no new window
   appeared.
+- A full suite run opened 8 new visible terminal windows, counted as they
+  appeared.
 - CI runners have no interactive desktop.
 
+Now, on Windows only, the host makes `windowsHide` the default for its own
+forks before node-pty loads (`hideForkedConsoles`, `scripts/pty-helper.mjs`);
+the arguments otherwise reach Node's `fork` unchanged. The agent's console is
+then hidden, and a full suite run opened no new visible window. Nothing about
+the host's job, its `disconnect` handling or its exit changes.
+`pty-process.test.mjs` checks that the agent's fork reaches Node with
+`windowsHide: true`. That check, and the fix, depend on node-pty starting the
+agent with `fork`: after a node-pty update that changes how it starts the
+agent, count the windows a run opens again.
 **Where the host's errors go.** The host's own reports (a refused or failed
 spawn, a failed kill) travel over IPC to `onError`, detached or not. What
 goes to the stderr it inherits, such as the agent's `AttachConsole failed`

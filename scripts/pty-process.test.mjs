@@ -4,6 +4,7 @@
 // in the environment and working folder the caller chose. No harness: the
 // terminal runs Node. A NODE_OPTIONS preload in that environment records every
 // Node process that inherits it.
+import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,7 +16,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { spawnHelperCheck, spawnHelperProblem } from "./pty-helper.mjs";
+import { hideForkedConsoles, spawnHelperCheck, spawnHelperProblem } from "./pty-helper.mjs";
 import { startPtyHost } from "./pty-process.mjs";
 import { removeHeldFolder } from "./remove-held-folder.mjs";
 
@@ -148,6 +149,68 @@ describe("node-pty's macOS spawn-helper", () => {
   }, 40_000);
 });
 
+describe("hideForkedConsoles", () => {
+  // A stand-in module object: its fork records exactly what it is given.
+  const forking = (platform = "win32") => {
+    const calls = [];
+    const module = hideForkedConsoles({ fork: (...args) => (calls.push(args), "child") }, { platform });
+    return { module, calls };
+  };
+
+  it("on Windows, defaults windowsHide in the options however they come, and changes nothing else", () => {
+    const { module, calls } = forking();
+    expect(module.fork("agent.js", ["1"])).toBe("child");
+    module.fork("agent.js");
+    module.fork("agent.js", { cwd: "/c" });
+    module.fork("agent.js", ["2"], { cwd: "/d" });
+    module.fork("agent.js", undefined, { cwd: "/e" });
+    module.fork("agent.js", ["3"], { windowsHide: false });
+    // null options are no options to Node (child_process.fork: `args == null`,
+    // `options != null`), in either position. Recorded here, never started.
+    module.fork("agent.js", ["4"], null);
+    module.fork("agent.js", null);
+    module.fork("agent.js", null, null);
+    expect(calls).toEqual([
+      ["agent.js", ["1"], { windowsHide: true }],
+      ["agent.js", undefined, { windowsHide: true }],
+      ["agent.js", { cwd: "/c", windowsHide: true }],
+      ["agent.js", ["2"], { cwd: "/d", windowsHide: true }],
+      ["agent.js", undefined, { cwd: "/e", windowsHide: true }],
+      ["agent.js", ["3"], { windowsHide: false }],
+      ["agent.js", ["4"], { windowsHide: true }],
+      ["agent.js", null, { windowsHide: true }],
+      ["agent.js", null, { windowsHide: true }],
+    ]);
+  });
+
+  it("leaves fork alone elsewhere", () => {
+    const fork = () => "child";
+    for (const platform of ["linux", "darwin"]) expect(hideForkedConsoles({ fork }, { platform }).fork).toBe(fork);
+  });
+
+  it("on Windows, leaves invalid arguments to Node, which refuses them as it always does", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "hkn-fork-args-"));
+    made.push(scratch);
+    const script = join(scratch, "nothing.cjs");
+    writeFileSync(script, "");
+    const refusal = (fork) => {
+      let child;
+      try {
+        child = fork(script, "bad");
+      } catch (error) {
+        return { code: error.code, message: error.message };
+      }
+      // A start where Node refuses: stop it, and fail below.
+      child.kill();
+      return { started: true };
+    };
+    const native = refusal(childProcess.fork);
+    expect(native.code).toBe("ERR_INVALID_ARG_TYPE");
+    const wrapped = hideForkedConsoles({ fork: childProcess.fork }, { platform: "win32" });
+    expect(refusal((...args) => wrapped.fork(...args))).toEqual(native);
+  });
+});
+
 describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
   it("runs the host, the terminal's program and node-pty's own children in the caller's environment and folder", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-host-"));
@@ -155,10 +218,16 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
     const project = join(scratch, "project");
     mkdirSync(project);
     const log = join(scratch, "processes.jsonl");
+    const forksLog = join(scratch, "forks.jsonl");
     const probe = join(scratch, "probe.cjs");
+    // Every process records itself; each also records the options of every
+    // fork it makes, as they reach Node (after the host's own default, which
+    // is installed after this preload and so wraps this recorder).
     writeFileSync(
       probe,
-      `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, thread: require("node:worker_threads").threadId, script: process.argv[1] ?? null, cwd: process.cwd(), marker: process.env.HKN_PTY_MARKER ?? null, channel: process.env.NODE_CHANNEL_FD ?? null }) + "\\n");\n`,
+      `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, thread: require("node:worker_threads").threadId, script: process.argv[1] ?? null, cwd: process.cwd(), marker: process.env.HKN_PTY_MARKER ?? null, channel: process.env.NODE_CHANNEL_FD ?? null }) + "\\n");\n` +
+        `const cp = require("node:child_process"); const fork = cp.fork;\n` +
+        `cp.fork = function (modulePath, args, options) { const given = Array.isArray(args) ? options : args; require("node:fs").appendFileSync(${JSON.stringify(forksLog)}, JSON.stringify({ pid: process.pid, modulePath: String(modulePath), windowsHide: given?.windowsHide ?? null }) + "\\n"); return fork.apply(this, arguments); };\n`,
     );
     const env = { ...process.env, HKN_PTY_MARKER: "chosen", NODE_OPTIONS: `--require=${probe}` };
     const records = () =>
@@ -212,6 +281,16 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
     expect(program[0].channel).toBeNull();
     if (process.platform === "win32") {
       expect(seen.filter((record) => /conpty_console_list_agent/.test(record.script ?? ""))).toHaveLength(1);
+      // The host has no console (it runs detached), so the agent node-pty forks
+      // from it gets one of its own, a visible window unless the fork is
+      // hidden. node-pty asks for nothing; the host's default must reach Node.
+      const forks = readFileSync(forksLog, "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line))
+        .filter((record) => record.pid === host[0].pid && /conpty_console_list_agent/.test(record.modulePath));
+      expect(forks, "the host's fork of the console-list agent").toHaveLength(1);
+      expect(forks[0].windowsHide, "the agent's fork is hidden").toBe(true);
     }
     // The caller's own folder is not the one they ran in.
     expect(real(process.cwd())).not.toBe(real(project));
