@@ -98,6 +98,7 @@ export async function projectComponents(
     );
     if (translated.omitted.length)
       throw new Error(translated.omitted.map((item) => `${item.name}: ${item.reason}`).join("; "));
+    const oauthDisabled = new Set(options.mcpOAuthDisabledServers);
     const declarations = Object.entries(translated.servers).map(([name, server]) => {
       // Own keys only: a server named `__proto__` must not read an inherited
       // member (#200).
@@ -105,7 +106,17 @@ export async function projectComponents(
         options.mcpStartupTimeoutMs && Object.hasOwn(options.mcpStartupTimeoutMs, name)
           ? options.mcpStartupTimeoutMs[name]
           : undefined;
-      return [name, { ...server, ...(timeout === undefined ? {} : { timeout }) }] as const;
+      return [
+        name,
+        {
+          ...server,
+          ...(timeout === undefined ? {} : { timeout }),
+          // OpenCode's own switch, written only when the project asked for it:
+          // a server may send a header and still sign in with OAuth, so declared
+          // headers alone decide nothing (.capture/mcp-header-auth).
+          ...(server.type === "remote" && oauthDisabled.has(name) ? { oauth: false } : {}),
+        },
+      ] as const;
     });
     const directEnvironmentResolution =
       source.origin === "direct"
@@ -169,7 +180,11 @@ const nativeProjectComponentProfiles: readonly AgentPluginProjectionProfile[] = 
         rationale:
           "A project launcher resolves portable paths and variables at runtime; dependencies are supplied by the project.",
       },
-      "agent-plugin.mcp.streamable-http": { level: "exact" },
+      "agent-plugin.mcp.streamable-http": {
+        level: "exact",
+        rationale:
+          "Declared natively as a remote server with its url and headers. OAuth auto-detection stays on for a server that declares headers: when the server rejects its header, OpenCode looks for an OAuth issuer and reports needs_auth instead of failing the server. A direct project source turns it off per server with components.mcpOverrides (oauth: false).",
+      },
       "agent-plugin.mcp.sse": { level: "exact" },
       // Declared rather than left absent. An absent cell still raises HN205,
       // but behind core's rationale-free fallback, which tells the author
@@ -188,6 +203,13 @@ const nativeProjectComponentProfiles: readonly AgentPluginProjectionProfile[] = 
     source: {
       date: "2026-09-11",
       validatedOn: [
+        {
+          version: opencodeHarness.referenceVersion,
+          date: "2026-12-13",
+          method: "live-probe",
+          artifact: ".capture/mcp-header-auth",
+          what: "On Windows with isolated state, serve and the MCP status route, no model: a remote server whose declared Authorization header a loopback Streamable HTTP peer rejected with 401 ended needs_auth after OpenCode requested the peer's OAuth metadata and tried to register a client, with or without an issuer behind the peer. With oauth: false -- in a host layer, set by a config hook, or written by the generated module from components.mcpOverrides -- it ended failed with no OAuth request, and a server whose header was accepted still connected. A host entry's oauth: false did not survive replacement by a same-named declaration without it. A legacy SSE peer was not run.",
+        },
         {
           version: opencodeHarness.referenceVersion,
           date: "2026-11-03",

@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-13",
+  "platform": "win32",
+  "command": "pnpm exec vitest run packages/sdk/src/schemas.test.ts packages/adapter-opencode/src/project.test.ts packages/adapter-opencode/src/v2/project.test.ts packages/core/src/project.test.ts -t \"oauth|OAuth|rejects invalid target MCP overrides|header-authenticated\"",
+  "mutants": [
+    {
+      "mutation": "The OpenCode projection never writes oauth: false",
+      "file": "packages/adapter-opencode/src/project.ts",
+      "exitCode": 1,
+      "failed": [
+        "writes oauth: false for the remote servers the project names, and no other",
+        "writes oauth: false for the remote server an override names (OpenCode v1)",
+        "writes oauth: false for the remote server an override names (OpenCode v2)",
+        "hands the editor oauth: false for the remote server the project names, and no other"
+      ]
+    },
+    {
+      "mutation": "The OpenCode projection writes oauth: false on every remote server",
+      "file": "packages/adapter-opencode/src/project.ts",
+      "exitCode": 1,
+      "failed": [
+        "writes oauth: false for the remote servers the project names, and no other",
+        "writes oauth: false for the remote server an override names (OpenCode v1)",
+        "writes oauth: false for the remote server an override names (OpenCode v2)",
+        "hands the editor oauth: false for the remote server the project names, and no other"
+      ]
+    },
+    {
+      "mutation": "Core lets an adapter without the switch drop the setting",
+      "file": "packages/core/src/build.ts",
+      "exitCode": 1,
+      "failed": [
+        "rejects invalid target MCP overrides: oauth switch on claude",
+        "rejects invalid target MCP overrides: oauth switch on codex",
+        "rejects invalid target MCP overrides: oauth switch on copilot",
+        "rejects invalid target MCP overrides: oauth switch on pi"
+      ]
+    },
+    {
+      "mutation": "Core accepts the setting on a stdio server",
+      "file": "packages/core/src/build.ts",
+      "exitCode": 1,
+      "failed": ["rejects invalid target MCP overrides: stdio oauth"]
+    },
+    {
+      "mutation": "Core never hands the named servers to the adapter",
+      "file": "packages/core/src/build.ts",
+      "exitCode": 1,
+      "failed": [
+        "rejects invalid target MCP overrides: oauth switch on claude",
+        "rejects invalid target MCP overrides: oauth switch on codex",
+        "rejects invalid target MCP overrides: oauth switch on copilot",
+        "rejects invalid target MCP overrides: oauth switch on pi",
+        "writes oauth: false for the remote server an override names (OpenCode v1)",
+        "writes oauth: false for the remote server an override names (OpenCode v2)"
+      ]
+    },
+    {
+      "mutation": "The schema accepts oauth: true",
+      "file": "packages/sdk/src/schemas.ts",
+      "exitCode": 1,
+      "failed": ["accepts oauth: false on a server override and nothing else under that name"]
+    },
+    {
+      "mutation": "The schema accepts any oauth value",
+      "file": "packages/sdk/src/schemas.ts",
+      "exitCode": 1,
+      "failed": ["accepts oauth: false on a server override and nothing else under that name"]
+    }
+  ],
+  "restored": { "exitCode": 0, "failed": [] }
+}

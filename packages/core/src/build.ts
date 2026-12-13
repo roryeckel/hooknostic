@@ -231,6 +231,7 @@ function applyProjectMcpOverrides(
   source: ProjectComponents;
   startupTimeoutMs: Record<string, number>;
   projectCwdServers: string[];
+  oauthDisabledServers: string[];
   errors: string[];
 } {
   const cloned: ProjectComponents = {
@@ -251,13 +252,14 @@ function applyProjectMcpOverrides(
         }),
   };
   if (override === undefined) {
-    return { source: cloned, startupTimeoutMs: {}, projectCwdServers: [], errors: [] };
+    return { source: cloned, startupTimeoutMs: {}, projectCwdServers: [], oauthDisabledServers: [], errors: [] };
   }
   if (!cloned.mcp) {
     return {
       source: cloned,
       startupTimeoutMs: {},
       projectCwdServers: [],
+      oauthDisabledServers: [],
       errors: ["MCP overrides require a valid direct MCP source"],
     };
   }
@@ -266,6 +268,7 @@ function applyProjectMcpOverrides(
   // `__proto__` is silently ignored and its timeout lost (#200).
   const startupTimeoutMs: Record<string, number> = Object.create(null);
   const projectCwdServers: string[] = [];
+  const oauthDisabledServers: string[] = [];
   if (override.startupTimeoutMs !== undefined) {
     for (const name of Object.keys(servers)) startupTimeoutMs[name] = override.startupTimeoutMs;
   }
@@ -280,6 +283,11 @@ function applyProjectMcpOverrides(
       errors.push(`MCP override for ${JSON.stringify(name)} can replace args or cwd only on a stdio server`);
       continue;
     }
+    // A stdio server has no OAuth to turn off, so the setting there is a mistake, not a no-op.
+    if (settings.oauth !== undefined && server.type === "stdio") {
+      errors.push(`MCP override for ${JSON.stringify(name)} can disable OAuth only on a remote server`);
+      continue;
+    }
     if (server.type === "stdio") {
       servers[name] = {
         ...server,
@@ -289,6 +297,7 @@ function applyProjectMcpOverrides(
       if (settings.cwd !== undefined) projectCwdServers.push(name);
     }
     if (settings.startupTimeoutMs !== undefined) startupTimeoutMs[name] = settings.startupTimeoutMs;
+    if (settings.oauth === false) oauthDisabledServers.push(name);
   }
   return {
     source: {
@@ -297,6 +306,7 @@ function applyProjectMcpOverrides(
     },
     startupTimeoutMs,
     projectCwdServers,
+    oauthDisabledServers,
     errors,
   };
 }
@@ -1645,6 +1655,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 message: `adapter ${JSON.stringify(adapter.id)} cannot represent project MCP startup timeouts`,
               });
             }
+            // No silent drop: a target without a per-server switch would leave OAuth
+            // auto-detection on for a server its author declared header-only.
+            if (selected.oauthDisabledServers.length > 0 && adapter.projectMcpOptions?.oauthOptOut !== true) {
+              diagnostics.push({
+                code: "HN205",
+                severity: "error",
+                target: id,
+                message: `adapter ${JSON.stringify(adapter.id)} cannot turn OAuth auto-detection off for a project MCP server: it declares no per-server switch, so remove oauth from this target's override`,
+              });
+            }
             if (hasTargetFatal()) {
               target.status = "failed";
               continue;
@@ -1794,6 +1814,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 ? {}
                 : { mcpStartupTimeoutMs: selected.startupTimeoutMs }),
               ...(projectCwdServers.length === 0 ? {} : { mcpProjectCwdServers: projectCwdServers }),
+              ...(selected.oauthDisabledServers.length === 0
+                ? {}
+                : { mcpOAuthDisabledServers: selected.oauthDisabledServers }),
               ...(config.components?.mcpEnvironment === undefined
                 ? {}
                 : { mcpEnvironment: config.components.mcpEnvironment }),

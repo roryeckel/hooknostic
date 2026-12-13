@@ -1063,6 +1063,21 @@ describe("complete project integration", { timeout: PROJECT_CYCLES_TIMEOUT_MS },
       "unsupported portable command or working-directory semantics",
     ],
     ["unsupported timeout", { claude: { startupTimeoutMs: 1000 } }, "cannot represent project MCP startup timeouts"],
+    // A stdio server has no OAuth to turn off.
+    [
+      "stdio oauth",
+      { opencode: { servers: { local: { oauth: false } } } },
+      "can disable OAuth only on a remote server",
+    ],
+    // Only OpenCode has a per-server switch (.capture/mcp-header-auth): no other target drops the setting silently.
+    ...["claude", "codex", "copilot", "pi"].map(
+      (id) =>
+        [
+          `oauth switch on ${id}`,
+          { [id]: { servers: { remote: { oauth: false } } } },
+          `adapter ${JSON.stringify(id)} cannot turn OAuth auto-detection off for a project MCP server`,
+        ] as [string, Record<string, unknown>, string],
+    ),
   ])("rejects invalid target MCP overrides: %s", async (_name, mcpOverrides, message) => {
     const { root, config, options } = await fixture({ components: { mcp: "./mcp.json", mcpOverrides } });
     // Through JSON.parse, so a `__proto__` name stays an own key.
@@ -1078,6 +1093,66 @@ describe("complete project integration", { timeout: PROJECT_CYCLES_TIMEOUT_MS },
       }),
     );
     expect((await runProject({ ...options, command: "sync" })).errors.join()).toContain(message);
+  });
+  // A project says a remote server authenticates with its headers only (#374).
+  // The setting reaches OpenCode's module and nothing else: the sibling server
+  // and the canonical source keep no trace of it.
+  it.each([
+    ["OpenCode v1", undefined],
+    ["OpenCode v2", opencodeV2Harness.recommendedRange],
+  ] as const)("writes oauth: false for the remote server an override names (%s)", async (_family, opencodeRange) => {
+    const { root, options } = await fixture({
+      entry: undefined,
+      components: {
+        mcp: "./mcp.json",
+        mcpOverrides: { opencode: { servers: { headerOnly: { oauth: false } } } },
+      },
+      targets: {
+        opencode: {
+          adapter: "opencode",
+          version: opencodeRange ?? registry.opencode!.harness.recommendedRange,
+          delivery: "project",
+          output: ".hooknostic/artifacts/opencode",
+        },
+      },
+    });
+    const source = JSON.stringify({
+      $schema: AGENT_PLUGIN_MCP_SCHEMA,
+      mcpServers: {
+        headerOnly: {
+          type: "streamable-http",
+          url: "https://example.invalid/mcp",
+          headers: { Authorization: "Bearer literal" },
+        },
+        signsIn: { type: "streamable-http", url: "https://example.invalid/oauth" },
+      },
+    });
+    await writeFile(join(root, "mcp.json"), source);
+    // The fixture's registry holds the v1 family alone.
+    if (opencodeRange !== undefined) options.registry = defaultAdapterRegistry();
+    const synced = await runProject({ ...options, command: "sync" });
+    expect(synced.errors).toEqual([]);
+    const plugin = (await import(pathToFileURL(join(root, ".opencode/plugins/hooknostic-components.js")).href)).default;
+    let servers: Record<string, Record<string, unknown>> = {};
+    if (opencodeRange === undefined) {
+      const opencodeConfig: { mcp?: Record<string, Record<string, unknown>> } = {};
+      (await plugin()).config(opencodeConfig);
+      servers = opencodeConfig.mcp!;
+    } else {
+      await plugin.setup({
+        location: { directory: root },
+        mcp: {
+          transform: async (
+            edit: (editor: { get(): undefined; set(name: string, server: Record<string, unknown>): void }) => void,
+          ) => edit({ get: () => undefined, set: (name, server) => (servers[name] = server) }),
+        },
+      });
+    }
+    expect(servers["headerOnly"]).toMatchObject({ type: "remote", url: "https://example.invalid/mcp", oauth: false });
+    expect(servers["signsIn"]).toMatchObject({ type: "remote", url: "https://example.invalid/oauth" });
+    expect(servers["signsIn"]).not.toHaveProperty("oauth");
+    expect(await readFile(join(root, "mcp.json"), "utf8")).toBe(source);
+    expect((await runProject({ ...options, command: "verify" })).ok).toBe(true);
   });
   // Assigning to `__proto__` on a plain object is silently ignored, so a
   // target-wide timeout used to be lost for a server of that name (#200).

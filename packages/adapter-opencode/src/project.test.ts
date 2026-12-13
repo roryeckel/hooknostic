@@ -35,7 +35,7 @@ function source(
 
 async function moduleFor(
   origin: ProjectComponents["origin"],
-  options: { mcpStartupTimeoutMs?: Record<string, number> } = {},
+  options: { mcpStartupTimeoutMs?: Record<string, number>; mcpOAuthDisabledServers?: string[] } = {},
   mcpServers?: Parameters<typeof source>[1],
 ): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "hooknostic-opencode-project-"));
@@ -283,6 +283,45 @@ describe("OpenCode project components", () => {
     const config: { mcp?: Record<string, { timeout?: number }> } = {};
     plugin.config(config);
     expect(config.mcp?.["remote"]?.timeout).toBe(60_000);
+  });
+
+  // OpenCode's own switch (.capture/mcp-header-auth). Two remote servers and a
+  // stdio one make it discriminating: only the named remote server carries it,
+  // and a variable left unset still disables that server with the switch kept.
+  it("writes oauth: false for the remote servers the project names, and no other", async () => {
+    process.env["HOOKNOSTIC_PROJECT_TOKEN"] = "project-token";
+    expect(process.env["HOOKNOSTIC_PROJECT_ABSENT"]).toBeUndefined();
+    const path = await moduleFor(
+      "direct",
+      { mcpOAuthDisabledServers: ["headerOnly", "absent", "local"] },
+      {
+        headerOnly: {
+          type: "streamable-http",
+          url: "https://example.invalid/mcp",
+          headers: { Authorization: "Bearer ${HOOKNOSTIC_PROJECT_TOKEN}" },
+        },
+        signsIn: {
+          type: "streamable-http",
+          url: "https://example.invalid/oauth",
+          headers: { "X-Tenant": "${HOOKNOSTIC_PROJECT_TOKEN}" },
+        },
+        absent: { type: "sse", url: "https://example.invalid/${HOOKNOSTIC_PROJECT_ABSENT}/sse" },
+        local: { type: "stdio", command: "node" },
+      },
+    );
+    const plugin = await (await import(pathToFileURL(path).href + "?oauth")).default();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const config: { mcp?: Record<string, Record<string, unknown>> } = {};
+    plugin.config(config);
+    warn.mockRestore();
+    expect(config.mcp?.["headerOnly"]).toMatchObject({
+      type: "remote",
+      headers: { Authorization: "Bearer project-token" },
+      oauth: false,
+    });
+    expect(config.mcp?.["signsIn"]).not.toHaveProperty("oauth");
+    expect(config.mcp?.["absent"]).toMatchObject({ enabled: false, oauth: false });
+    expect(config.mcp?.["local"]).not.toHaveProperty("oauth");
   });
 
   // An inherited member is not a timeout: `__proto__` used to write `{}` (#200).

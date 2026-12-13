@@ -201,6 +201,13 @@ const nativeProjectComponentProfiles: readonly AgentPluginProjectionProfile[] = 
       date: "2026-09-12",
       validatedOn: [
         {
+          version: "2.1.345",
+          date: "2026-12-13",
+          method: "live-probe",
+          artifact: ".capture/mcp-header-auth",
+          what: "claude mcp list with isolated state, no model: a user-level http server whose declared Authorization header a loopback peer rejected with 401 was reported Failed to connect, with Claude Code's own note that OAuth fallback is disabled when headers.Authorization is set, and it made no OAuth request, with or without an issuer behind the peer. A server declaring an x-api-key header, or none, got OAuth metadata and client-registration requests instead.",
+        },
+        {
           version: "2.1.312",
           date: "2026-10-29",
           method: "live-probe",

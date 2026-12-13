@@ -54,7 +54,7 @@ export function opencodeV2Adapter(
       projectFiles: opencodeV2SkillPolicy,
     },
     agentPluginProjector: opencodeV2Projector,
-    projectMcpOptions: { startupTimeoutMs: true },
+    projectMcpOptions: { startupTimeoutMs: true, oauthOptOut: true },
     shimExecution: "module",
     publishesNpmPackage: true,
     hookRuntimePath: opencodeHookRuntimePath,

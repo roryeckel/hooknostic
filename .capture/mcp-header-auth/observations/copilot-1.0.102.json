@@ -1,0 +1,97 @@
+{
+  "harness": "copilot",
+  "version": "1.0.102",
+  "platform": "win32",
+  "command": "copilot -p, one print-mode session against a loopback model",
+  "exitCode": 0,
+  "cases": {
+    "accepted": {
+      "peer": "header-only",
+      "header": "Authorization",
+      "credential": "accepted",
+      "status": "tool offered to the model",
+      "requests": [
+        "POST /mcp server/discover [Authorization]",
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ]
+    },
+    "authRejected": {
+      "peer": "header-only",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "no tool offered to the model",
+      "requests": [
+        "POST /mcp server/discover [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /mcp/.well-known/oauth-protected-resource [Authorization]"
+      ]
+    },
+    "authRejectedChallenge": {
+      "peer": "header-only, challenge",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "no tool offered to the model",
+      "requests": [
+        "POST /mcp server/discover [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /mcp/.well-known/oauth-protected-resource [Authorization]",
+        "POST /mcp server/discover [Authorization]",
+        "GET /.well-known/oauth-protected-resource/mcp [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]",
+        "GET /mcp/.well-known/oauth-protected-resource [Authorization]"
+      ]
+    },
+    "apiKeyRejected": {
+      "peer": "header-only",
+      "header": "x-api-key",
+      "credential": "rejected",
+      "status": "no tool offered to the model",
+      "requests": [
+        "POST /mcp server/discover [x-api-key]",
+        "GET /.well-known/oauth-protected-resource/mcp [x-api-key]",
+        "GET /.well-known/oauth-protected-resource [x-api-key]",
+        "GET /mcp/.well-known/oauth-protected-resource [x-api-key]",
+        "POST /mcp server/discover [x-api-key]",
+        "GET /.well-known/oauth-protected-resource/mcp [x-api-key]",
+        "GET /.well-known/oauth-protected-resource [x-api-key]",
+        "GET /mcp/.well-known/oauth-protected-resource [x-api-key]"
+      ]
+    },
+    "noHeaders": {
+      "peer": "header-only",
+      "header": "none",
+      "credential": "none",
+      "status": "no tool offered to the model",
+      "requests": [
+        "POST /mcp server/discover [no credential]",
+        "GET /.well-known/oauth-protected-resource/mcp [no credential]",
+        "GET /.well-known/oauth-protected-resource [no credential]",
+        "GET /mcp/.well-known/oauth-protected-resource [no credential]"
+      ]
+    },
+    "issuerAuthRejected": {
+      "peer": "OAuth issuer",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "no tool offered to the model",
+      "requests": [
+        "POST /http server/discover [Authorization]",
+        "GET /.well-known/oauth-protected-resource [Authorization]"
+      ]
+    },
+    "issuerApiKeyRejected": {
+      "peer": "OAuth issuer",
+      "header": "x-api-key",
+      "credential": "rejected",
+      "status": "no tool offered to the model",
+      "requests": [
+        "POST /http server/discover [x-api-key]",
+        "GET /.well-known/oauth-protected-resource [x-api-key]"
+      ]
+    }
+  }
+}

@@ -333,7 +333,10 @@ GET after a failed POST in the captured baseline; from 2.4.0 a
 pair is attempted twice under default protocol selection. Still no GET
 follows. Default MCP OAuth discovery, PKCE and refresh are verified against a
 local issuer through project and packed delivery. Provider OAuth and custom
-OAuth options remain unverified. Context
+OAuth options remain unverified. Both families keep OAuth auto-detection on for
+a remote server that declares headers; a direct project source turns it off per
+server with `components.mcpOverrides` (`oauth: false`), which a package cannot
+([capture](../.capture/mcp-header-auth/README.md)). Context
 coverage includes OpenAI-compatible, Anthropic Messages and OpenAI Responses
 over HTTP; WebSocket and other providers remain unverified. V1 retains its own
 capability matrix.

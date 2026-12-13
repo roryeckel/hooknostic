@@ -899,6 +899,32 @@ describe("canonical schemas", () => {
     ).toBe(false);
   });
 
+  // `oauth` only turns OAuth auto-detection off (#374): `false` is the whole
+  // vocabulary, per server, and neither `true` nor a target-wide default exists.
+  it("accepts oauth: false on a server override and nothing else under that name", () => {
+    const withOverride = (client: unknown) => ({
+      project: { root: "." },
+      components: { mcp: "./mcp.json", mcpOverrides: { client } },
+      targets: { client: { version: ">=1 <2", delivery: "project" as const, output: "./dist/client" } },
+    });
+    const parsed = hooknosticConfigSchema.safeParse(withOverride({ servers: { remote: { oauth: false } } }));
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.components?.mcpOverrides?.["client"]?.servers?.["remote"]).toEqual({ oauth: false });
+    for (const oauth of [true, {}, { clientId: "id" }, "false", null]) {
+      const refused = hooknosticConfigSchema.safeParse(withOverride({ servers: { remote: { oauth } } }));
+      expect(refused.success, JSON.stringify(oauth)).toBe(false);
+      expect(refused.error?.issues.map((issue) => issue.path)).toContainEqual([
+        "components",
+        "mcpOverrides",
+        "client",
+        "servers",
+        "remote",
+        "oauth",
+      ]);
+    }
+    expect(hooknosticConfigSchema.safeParse(withOverride({ oauth: false })).success).toBe(false);
+  });
+
   it("validates hookless Agent Plugin projection target invariants", () => {
     const target = { version: ">=2.1 <3", delivery: "package" as const, output: "./dist/claude" };
     expect(

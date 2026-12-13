@@ -194,6 +194,13 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     artifact: CAPTURE,
     what: 'sessionStart output over the loopback model, headless and in the TUI, camelCase and PascalCase: systemMessage was dropped at parse (absent from hook.end, every output stream, the screen and every model request) for sources new, resume and a TUI /clear; additionalContext reached the model as its own user message; a type:"prompt" entry ran only in the TUI, as an auto-submitted user turn the model answered. The same held on 1.0.101.',
   },
+  {
+    version: "1.0.102",
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: ".capture/mcp-header-auth",
+    what: "One print-mode session over a loopback model with isolated state: a user-level http MCP server whose declared Authorization header a loopback peer rejected with 401 got requests for OAuth protected-resource metadata, the header sent along, and its tool was not offered to the model. A server declaring an x-api-key header, or none, was treated the same. Print mode shows no MCP status, so none was read.",
+  },
   stopNoticeWatch("1.0.101"),
   subagentStopBlock("1.0.101"),
 ];
@@ -264,6 +271,13 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     method: "live-probe",
     artifact: CAPTURE,
     what: "Lifecycle and trust over the loopback model: without --trust-folder or COPILOT_ALLOW_ALL=true a --plugin-dir sessionStart hook ran and a repository one did not, trusted both ran; a TUI session closed with /exit before its first prompt fired neither sessionStart nor sessionEnd, one closed after a prompt fired both (reason user_exit); subagentStop modifiedResponse replaced the text the parent's next request carried as the task result.",
+  },
+  {
+    version: "1.0.123",
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: ".capture/mcp-header-auth",
+    what: "The 1.0.102 remote MCP procedure on 1.0.123, with the same result: a server whose declared Authorization header a loopback peer rejected with 401 got requests for OAuth protected-resource metadata, as one declaring an x-api-key header or none did, and its tool was not offered to the model.",
   },
 ];
 

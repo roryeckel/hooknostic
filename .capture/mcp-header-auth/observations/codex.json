@@ -1,0 +1,127 @@
+{
+  "harness": "codex",
+  "version": "0.177.3",
+  "platform": "win32",
+  "command": "codex mcp list --json, then codex exec against a loopback model answering 503",
+  "session": {
+    "exitCode": 1,
+    "modelAnswered503": true,
+    "reported": [
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"authRejected\" reason=\"HTTP response error\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"authRejectedChallenge\" reason=\"authentication required; sign in to the MCP server\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"issuerAuthRejected\" reason=\"authentication required; sign in to the MCP server\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"bearerEnvRejected\" reason=\"HTTP response error\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"issuerApiKeyRejected\" reason=\"authentication required; sign in to the MCP server\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"apiKeyRejected\" reason=\"HTTP response error\"",
+      "WARN codex_mcp_startup: MCP server unavailable server_name=\"noHeaders\" reason=\"HTTP response error\""
+    ],
+    "requests": {
+      "accepted": [
+        "POST /mcp initialize [Authorization]",
+        "POST /mcp notifications/initialized [Authorization]",
+        "POST /mcp tools/list [Authorization]"
+      ],
+      "authRejected": [
+        "POST /mcp initialize [Authorization]"
+      ],
+      "authRejectedChallenge": [
+        "POST /mcp initialize [Authorization]"
+      ],
+      "apiKeyRejected": [
+        "POST /mcp initialize [x-api-key]"
+      ],
+      "noHeaders": [
+        "POST /mcp initialize [no credential]"
+      ],
+      "issuerAuthRejected": [
+        "POST /http initialize [Authorization]"
+      ],
+      "issuerApiKeyRejected": [
+        "POST /http initialize [x-api-key]"
+      ],
+      "bearerEnvRejected": [
+        "POST /mcp initialize [Authorization]"
+      ]
+    }
+  },
+  "cases": {
+    "accepted": {
+      "peer": "header-only",
+      "header": "Authorization",
+      "credential": "accepted",
+      "status": "auth_status bearer_token",
+      "requests": []
+    },
+    "authRejected": {
+      "peer": "header-only",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "auth_status bearer_token",
+      "requests": []
+    },
+    "authRejectedChallenge": {
+      "peer": "header-only, challenge",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "auth_status bearer_token",
+      "requests": []
+    },
+    "apiKeyRejected": {
+      "peer": "header-only",
+      "header": "x-api-key",
+      "credential": "rejected",
+      "status": "auth_status unsupported",
+      "requests": [
+        "GET /mcp [x-api-key]",
+        "GET /.well-known/oauth-protected-resource/mcp [x-api-key]",
+        "GET /mcp/.well-known/oauth-protected-resource [x-api-key]",
+        "GET /.well-known/oauth-protected-resource [x-api-key]",
+        "GET /.well-known/oauth-authorization-server/mcp [x-api-key]",
+        "GET /.well-known/openid-configuration/mcp [x-api-key]",
+        "GET /mcp/.well-known/openid-configuration [x-api-key]",
+        "GET /.well-known/oauth-authorization-server [x-api-key]"
+      ]
+    },
+    "noHeaders": {
+      "peer": "header-only",
+      "header": "none",
+      "credential": "none",
+      "status": "auth_status unsupported",
+      "requests": [
+        "GET /mcp [no credential]",
+        "GET /.well-known/oauth-protected-resource/mcp [no credential]",
+        "GET /mcp/.well-known/oauth-protected-resource [no credential]",
+        "GET /.well-known/oauth-protected-resource [no credential]",
+        "GET /.well-known/oauth-authorization-server/mcp [no credential]",
+        "GET /.well-known/openid-configuration/mcp [no credential]",
+        "GET /mcp/.well-known/openid-configuration [no credential]",
+        "GET /.well-known/oauth-authorization-server [no credential]"
+      ]
+    },
+    "issuerAuthRejected": {
+      "peer": "OAuth issuer",
+      "header": "Authorization",
+      "credential": "rejected",
+      "status": "auth_status bearer_token",
+      "requests": []
+    },
+    "issuerApiKeyRejected": {
+      "peer": "OAuth issuer",
+      "header": "x-api-key",
+      "credential": "rejected",
+      "status": "auth_status not_logged_in",
+      "requests": [
+        "GET /http [x-api-key]",
+        "GET /.well-known/oauth-protected-resource [x-api-key]",
+        "GET /.well-known/oauth-authorization-server [x-api-key]"
+      ]
+    },
+    "bearerEnvRejected": {
+      "peer": "header-only",
+      "header": "Authorization (bearer_token_env_var)",
+      "credential": "rejected",
+      "status": "auth_status bearer_token",
+      "requests": []
+    }
+  }
+}
