@@ -54,6 +54,10 @@ no stored login; check each run's Copilot process log
 (`<COPILOT_HOME>/logs/process-*.log`) and require that `Signed in to` does not
 appear. CI runners hold no stored login.
 
+On 2026-12-13 the probes ran that way, as a separate local Windows user with
+no stored login: no kept log has a sign-in or an account or policy fetch
+([Runs without a stored login](#runs-without-a-stored-login-2026-12-13)).
+
 The runners that drive a terminal (`surface-probe-pty.mjs`,
 `session-start-notify-pty.mjs`, and the interactive approval, compact and
 skill probes) own none themselves. A host process of its own, the shared one
@@ -674,9 +678,13 @@ scratch `LOCALAPPDATA`.
 On every build that carries it, the id is the one the model gave the call,
 passed through, so how unique it is depends on the model provider. The two
 `view` reads drew no `permissionRequest`, so these runs say nothing about one.
-The only permission requests captured with these builds are 1.0.123's writes
-(`tools` above), and they carry no id. Whether a permission request carries one
-on any other build or tool is not established. The first build was bisected
+The permission requests observed carry no id: 1.0.123's captured writes
+(`tools` above), and on 1.0.110 the two (camelCase and PascalCase) that the
+`create-claude` case's create drew on 2026-12-13, each naming the create
+`edit` with `{file_path, diff}` and no `toolCallId`, `tool_use_id` or other
+call id, while that call's `preToolUse` and `postToolUse` carried the model's
+id (record `copilot-permission-request-ids-1.0.110`). Whether a permission
+request carries one on any other build or tool is not established. The first build was bisected
 among npm releases: 1.0.105 sent none and 1.0.106 did (1.0.108 and 1.0.110
 too).
 
@@ -686,6 +694,12 @@ after, in both spellings, and no `permissionRequest`. Copilot was signed in to
 the account through a stored login, and fetched its managed-settings policy
 (empty). Every model request went to the local playback model; no Copilot
 model credit was spent ([Account isolation](#account-isolation)).
+
+It was run once more on 2026-12-13 without a sign-in
+([Runs without a stored login](#runs-without-a-stored-login-2026-12-13)), with
+the same result: each call's own id before and after, in both spellings, and
+no `permissionRequest`. That run is `copilot-tool-call-ids-clean-1.0.108`,
+cited beside `copilot-tool-call-ids-1.0.108`, which stays as written.
 
 Without those settings, a run can test a different build than the one named.
 The npm launcher, and also the native executable when auto-update is on,
@@ -973,8 +987,9 @@ runs that completed removed those variables from the probe's shell first.
 
 The probe now waits on the screen before each key, confirms a No by the
 session log, runs inside a Job Object from its creation and ends it, and retries
-clearing its folder (`interactive-approval-probe.mjs` above). No remains to
-be run.
+clearing its folder (`interactive-approval-probe.mjs` above). No ran again on
+2026-12-13 and was inconclusive on both builds
+([Runs without a stored login](#runs-without-a-stored-login-2026-12-13)).
 
 So Esc on these builds denies and lets the agent continue, as 1.0.101 did, and
 the 1.0.115 change (Esc ends the turn) is not yet in them. Copilot was signed
@@ -986,20 +1001,82 @@ Copilot model credit was spent ([Account isolation](#account-isolation); the
 No stop probe ran. `turn.stop.prevent`'s evidence, the 1.0.101 effect probe
 and the `stop-prevent` playback drive, is from 1.0.101 and 1.0.123 only.
 
-Consequence: `tool.before.requestApproval` stays `exact` in that profile,
-citing `copilot-interactive-approval-1.0.106` and `-1.0.110` (Yes runs the
-call, Esc refuses it). `turn.stop.prevent` is rated `unsupported` there,
-which a target range reaching into those builds, the recommended one among
-them, resolves to. **That rating is interim**, and No is still unobserved
-here. Local Copilot runs are paused until a Windows user with no stored login
-exists. Before #356 merges, `stop-prevent-probe.mjs`
-([Stop prevention](#stop-prevention-stop-prevent-probemjs)) and the No mode
-are to be run on 1.0.106 and 1.0.110 under that user, and both cells settled
-from what they observe.
+Consequence, as of 2026-12-11: `tool.before.requestApproval` stayed `exact`
+in that profile, citing `copilot-interactive-approval-1.0.106` and `-1.0.110`
+(Yes runs the call, Esc refuses it), and `turn.stop.prevent` was rated
+`unsupported` there as an interim rating, until the stop probe and the No mode
+ran on 1.0.106 and 1.0.110 as a Windows user with no stored login.
+
+They ran on 2026-12-13
+([Runs without a stored login](#runs-without-a-stored-login-2026-12-13)):
+- `turn.stop.prevent` is `approximate` in that profile, citing
+  `copilot-stop-prevent-1.0.106` and `-1.0.110`. The guard was verified on
+  both builds, and that profile's rationale states what was observed there:
+  nine blocks and eight continuations, then the turn ended. The rationale the
+  profiles share states no guard count, since the 1.0.111 and later profile's
+  evidence (the 1.0.123 playback) observed the top-level continuation and the
+  ignored subagent block, but not a count; 1.0.101's profile states its own
+  from the effect probe.
+- `tool.before.requestApproval` stays `exact`, citing the 2026-12-11 records
+  and the clean ones, `copilot-interactive-approval-clean-1.0.106` and
+  `-1.0.110`, which repeat Yes and Esc. No is still not established on these
+  builds: Enter on No left the dialog unchanged on both, and the profile's
+  rationale says so.
+- The 2026-12-11 records stay as written (records are append-only), and the
+  clean ones are cited beside them.
+
+### Runs without a stored login (2026-12-13)
+
+The probes #356 needed before merge, run as its probe list gives them.
+
+How they were isolated:
+- **A separate local Windows user with no stored GitHub login.** No
+  credential or token variable was set, and no `--pass` was given. The only
+  Copilot variable set was `COPILOT_BINARY`, set by the probe list to select
+  the build; the runners read it themselves. Each launch drops every inherited
+  `COPILOT_*` variable and credential from Copilot's environment, and refuses
+  to start Copilot if one remains (`scripts/isolated-launch.mjs`).
+- **The loopback playback model only.** No Copilot model credit was spent.
+- **Each run's folders copied before anything could clean them**, and each
+  kept run's Copilot process logs checked before the next run started
+  (`scripts/copilot-account-check.mjs`): 103 Copilot process logs, every one account-checked, none with
+  `Signed in to`, an account self-fetch or an account policy fetch (every
+  policy line absent, source none).
+- Each build was a native executable in its own scratch npm prefix,
+  selected with `COPILOT_BINARY` (or first on `PATH` for a lane).
+
+| Step | Build | Exit | Result | Record |
+| --- | --- | --- | --- | --- |
+| `surface-probe.mjs tools call-ids` | 1.0.108 | Copilot 0 | each call's own id, pre and post, both spellings | `copilot-tool-call-ids-clean-1.0.108` |
+| `interactive-approval-probe.mjs no --loopback` | 1.0.106, 1.0.110 | probe 1 | inconclusive: `answer.outcome` `unchanged` | none |
+| `interactive-approval-probe.mjs allow --loopback` | 1.0.106, 1.0.110 | probe 0 | `approved`, the command ran, one more model request | `copilot-interactive-approval-clean-<build>` |
+| `interactive-approval-probe.mjs esc --loopback` | 1.0.106, 1.0.110 | probe 0 | `denied-interactively-by-user`, the command did not run, one more model request | `copilot-interactive-approval-clean-<build>` |
+| `stop-prevent-probe.mjs` | 1.0.106, 1.0.110 | probe 0 | no problem; guard verified ([Stop prevention](#stop-prevention-stop-prevent-probemjs)) | `copilot-stop-prevent-<build>` |
+| the Copilot playback lane | 1.0.106, 1.0.110, 1.0.123 | Vitest 0 | 106, 106 and 108 passed, none failed | none (not citable) |
+| `surface-probe.mjs tools create-claude` | 1.0.110 | Copilot 0 | two permission requests, neither carrying an id | `copilot-permission-request-ids-1.0.110` |
+
+**No on the dialog (2a).** The probe ran in its own Job Object (`job-launch.ps1`)
+and confirmed each key on the screen. On both builds, after Down and Enter the
+dialog was unchanged: the cursor on `2. No (Esc to stop)` and no reason field.
+The probe recorded `unchanged` and exited 1, so the run is inconclusive, and
+the reason-field follow-up did not run. No is not established on 1.0.106 or
+1.0.110; on 1.0.101 and 1.0.123 it was. Whether these builds need a different
+key to take No is open.
+
+**The lanes.** `HOOKNOSTIC_PLAYBACK=copilot` at 1.0.106, 1.0.110 and 1.0.123,
+with `HOOKNOSTIC_PLAYBACK_VERSION` naming the build: the call-id test ("carries
+each tool call's own id on its tool.before and tool.after"), the version pin,
+`stop-prevent` and `stop-notify` passed at each. At 1.0.123 this needed the
+native prompt-context case's launch fix in #356; the run before it failed only
+that case, on the launch guard, before Copilot started. A playback result is
+not a citable record (ADR-0043), and only harness-watch automation writes the
+rolling playback record (ADR-0009), so the lanes are reported here and
+nowhere else. They corroborate the call-id ratings and the stop probe.
 
 ### Stop prevention (`stop-prevent-probe.mjs`)
 
-**Not yet run.** It runs only as a Windows user with no stored GitHub login.
+**Run on 1.0.106 and 1.0.110 on 2026-12-13** (results below). It runs only as
+a Windows user with no stored GitHub login.
 The Copilot binary can consult the account's stored Windows credentials
 whatever model the run points it at: a loopback model keeps model credit
 unspent, but does not keep Copilot from signing in. The process-log check
@@ -1066,6 +1143,19 @@ What it writes:
 - each session's requests, hook records and verdict, in the run folder and in
   `captured/surface/<build>/stop-prevent/<run>/`;
 - the session folders, Copilot's logs included, stay in the run folder.
+
+Results, 2026-12-13, as a Windows user with no stored login
+([Runs without a stored login](#runs-without-a-stored-login-2026-12-13)):
+
+| Build | Probe exit | Top-level block | Subagent block | Guard | Problems |
+| --- | --- | --- | --- | --- | --- |
+| 1.0.106, 1.0.110 | 0 | holds: exactly one agent request more than `top-baseline`, and only it carries the reason | ignored: exactly `sub-baseline`'s agent requests, none carrying the reason | verified: nine calls and nine blocks, eight continuations, each correlated to its block, then the turn ended; `stop_hook_active` on calls 2 to 9; no playback error | none |
+
+Each build kept five Copilot process logs, none with a sign-in or an account
+or policy fetch. Records `copilot-stop-prevent-1.0.106` and `-1.0.110`
+(`live-probe`, this README) report these runs, and the 1.0.106 to 1.0.110
+profile's `turn.stop.prevent` cites them at `approximate`, and states this
+count in its own rationale.
 
 ### Plugin hooks and the sandbox (`plugin-env`)
 

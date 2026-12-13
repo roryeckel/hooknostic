@@ -12,6 +12,8 @@ import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { tableCell } from "./markdown-table.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { defaultAdapterRegistry, resolveAgentPluginProjection } = await import(
   new URL("../packages/cli/dist/index.js", import.meta.url).href
@@ -83,7 +85,7 @@ for (const adapter of adapters) {
       printed.add(record);
       lines.push(
         `| ${record.version} | ${record.date} | ${record.method} | ` +
-          `${record.artifact ? `\`${record.artifact}\`` : "—"} | ${record.what} |`,
+          `${record.artifact ? `\`${tableCell(record.artifact)}\`` : "—"} | ${tableCell(record.what)} |`,
       );
     }
   }
@@ -94,7 +96,7 @@ for (const adapter of adapters) {
   lines.push("#### Optional event fields", "");
   lines.push("| Field | Support | Rationale |", "| --- | --- | --- |");
   for (const [field, support] of Object.entries(resolution.fields ?? {})) {
-    lines.push(`| \`${field}\` | ${support.level} | ${support.rationale ?? "—"} |`);
+    lines.push(`| \`${field}\` | ${support.level} | ${tableCell(support.rationale ?? "—")} |`);
   }
   lines.push("", "Fields not listed are never produced; declaring one reports `HN108`.", "");
   if (adapter.projectComponentProfiles) {
@@ -191,7 +193,7 @@ function componentTables(target, projector, recordsLabel) {
 function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
   lines.push("| Component | Support | Rationale |", "| --- | --- | --- |");
   for (const [component, support] of Object.entries(matrix ?? {})) {
-    lines.push(`| \`${component}\` | ${support.level} | ${support.rationale ?? "—"} |`);
+    lines.push(`| \`${component}\` | ${support.level} | ${tableCell(support.rationale ?? "—")} |`);
   }
   // Instance-level departures from Agent Plugins 1.0 (ADR-0019): a package
   // containing the triggering text gets HN106, fatal under onDeviation: "error".
@@ -203,7 +205,7 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
     lines.push("| Deviation | Component | Behavior | Evidence |", "| --- | --- | --- | --- |");
     for (const deviation of deviations) {
       lines.push(
-        `| \`${adapterId}:${deviation.id}\` | \`${deviation.component}\` | ${deviation.summary} | \`${deviation.evidence}\` |`,
+        `| \`${adapterId}:${deviation.id}\` | \`${deviation.component}\` | ${tableCell(deviation.summary)} | \`${tableCell(deviation.evidence)}\` |`,
       );
     }
   }
@@ -217,7 +219,7 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
     lines.push("| Degradation | Component | Behavior | Evidence |", "| --- | --- | --- | --- |");
     for (const degradation of degradations) {
       lines.push(
-        `| \`${adapterId}:${degradation.id}\` | \`${degradation.component}\` | ${degradation.summary} | \`${degradation.evidence}\` |`,
+        `| \`${adapterId}:${degradation.id}\` | \`${degradation.component}\` | ${tableCell(degradation.summary)} | \`${tableCell(degradation.evidence)}\` |`,
       );
     }
   }
@@ -229,7 +231,7 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
     lines.push("| Omission | Component | Behavior | Evidence |", "| --- | --- | --- | --- |");
     for (const omission of omissions) {
       lines.push(
-        `| \`${adapterId}:${omission.id}\` | \`${omission.component}\` | ${omission.summary} | \`${omission.evidence}\` |`,
+        `| \`${adapterId}:${omission.id}\` | \`${omission.component}\` | ${tableCell(omission.summary)} | \`${tableCell(omission.evidence)}\` |`,
       );
     }
   }
@@ -242,7 +244,7 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
       printed.add(record);
       lines.push(
         `| ${record.version} | ${record.date} | ${record.method} | ` +
-          `${record.artifact ? `\`${record.artifact}\`` : "—"} | ${record.what} |`,
+          `${record.artifact ? `\`${tableCell(record.artifact)}\`` : "—"} | ${tableCell(record.what)} |`,
       );
     }
   }

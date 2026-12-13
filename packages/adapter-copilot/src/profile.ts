@@ -49,6 +49,37 @@ function toolCallIdProbe(
 const SIGNED_IN =
   "Copilot was signed in to the account through a stored login, and fetched its managed-settings policy (empty). Every model request went to the local playback model; no Copilot model credit was spent.";
 
+/**
+ * The 2026-12-13 runs on Windows, as a separate local user with no stored
+ * GitHub login (.capture/copilot/README.md, "Runs without a stored login").
+ */
+const NO_LOGIN =
+  "Run as a separate local Windows user with no stored GitHub login: every Copilot process log kept from the run showed no sign-in and no account or policy fetch. Every model request went to the local playback model; no Copilot model credit was spent.";
+
+/** interactive-approval-probe.mjs allow|esc --loopback without a sign-in, on each build of the 1.0.106 to 1.0.110 profile. */
+function cleanApprovalProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    id: `copilot-interactive-approval-clean-${version}`,
+    version,
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Interactive preToolUse approval over the loopback model (interactive-approval-probe.mjs allow and esc, --loopback, Windows), the 2026-12-11 run repeated without a sign-in: permissionDecision ask surfaced the Hook permission request dialog; Yes was recorded approved, ran the command and the agent made one more request; Esc was recorded denied-interactively-by-user, the command did not run, and the agent made one more request (on 1.0.123 Esc cancels and ends the turn). The no mode, run in its own Job Object, was inconclusive: after Down and Enter the dialog was unchanged, the cursor on "2. No (Esc to stop)" and no reason field, so No is not established on this build. ${NO_LOGIN}`,
+  };
+}
+
+/** stop-prevent-probe.mjs, on each build of the 1.0.106 to 1.0.110 profile; cited as copilot-stop-prevent-<version>. */
+function stopPreventProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    id: `copilot-stop-prevent-${version}`,
+    version,
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Stop prevention by effect over the loopback model (stop-prevent-probe.mjs, Windows): five headless sessions, each with a native agentStop hook recording its input and answer. Blocking the top-level agentStop once made exactly one agent request more than a baseline that never blocked, and only that request carried the reason. Blocking only the subagent's agentStop (its payload carrying agentId, agentType and parentAgentId) made exactly the baseline's agent requests, none carrying the reason. Blocking every top-level stop drew nine agentStop calls and nine blocks, and eight continuations: each of the first eight blocks was answered by one continuation carrying that block's own numbered reason, the ninth by none, and the turn ended, with stop_hook_active true on every call after the first and no playback error. The verdict found no problem. ${NO_LOGIN}`,
+  };
+}
+
 /** interactive-approval-probe.mjs --loopback, as it ran on each build of the 1.0.106 to 1.0.110 profile. */
 function loopbackApprovalProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
   return {
@@ -278,6 +309,31 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
     what: "tool-before-view and tool-after-view: the first of two view calls in one turn, its preToolUse and postToolUse both carrying toolCallId call_hkn_first, the id the model gave that call (surface-probe.mjs tools call-ids).",
   },
   loopbackApprovalProbe("1.0.110"),
+  // The 2026-12-13 runs without a sign-in (NO_LOGIN). The 2026-12-11 records
+  // above (copilot-tool-call-ids-1.0.108, copilot-interactive-approval-1.0.106
+  // and -1.0.110), from runs Copilot was signed in for, stay as written:
+  // records are append-only (ADR-0043). These observed the same and are cited
+  // beside them.
+  {
+    id: "copilot-tool-call-ids-clean-1.0.108",
+    version: "1.0.108",
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Tool call ids over the loopback model (surface-probe.mjs tools call-ids), the 2026-12-11 run repeated without a sign-in: two view calls in one turn, the model giving each its own call id, with camelCase and PascalCase tool hooks. Each call's preToolUse and postToolUse carried that call's own id, toolCallId and tool_use_id alike; the reads drew no permissionRequest, and Copilot exited 0. ${NO_LOGIN}`,
+  },
+  cleanApprovalProbe("1.0.106"),
+  cleanApprovalProbe("1.0.110"),
+  stopPreventProbe("1.0.106"),
+  stopPreventProbe("1.0.110"),
+  {
+    id: "copilot-permission-request-ids-1.0.110",
+    version: "1.0.110",
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Permission requests over the loopback model (surface-probe.mjs tools create-claude, Windows: claude-sonnet-4.5, completions, a scripted create): permissionRequest and PermissionRequest each fired once, reporting the create as edit with {file_path, diff}, and neither carried a tool call id (toolCallId or tool_use_id, or any other call id); the same call's preToolUse and postToolUse carried the model's id in both spellings. Copilot exited 0. ${NO_LOGIN}`,
+  },
 ];
 
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
@@ -422,17 +478,24 @@ const COPILOT_FIELDS: CapabilityProfile["fields"] = {
 const TOOL_CALL_ID: CapabilityEntry = {
   level: "exact",
   rationale:
-    "The model's own tool call id, which Copilot passes through as toolCallId (tool_use_id in the PascalCase format) on preToolUse and postToolUse: the same before and after one call, and each call's own when a turn makes two (1.0.106, 1.0.108, 1.0.110 and 1.0.123 over the loopback model; 1.0.105 sent none). It is unique only as far as the model provider makes its call ids unique. The captured permissionRequest payloads (1.0.123 writes) carry none; the two-read probes drew no permissionRequest, so permission.request stays unrated.",
+    "The model's own tool call id, which Copilot passes through as toolCallId (tool_use_id in the PascalCase format) on preToolUse and postToolUse: the same before and after one call, and each call's own when a turn makes two (1.0.106, 1.0.108, 1.0.110 and 1.0.123 over the loopback model; 1.0.105 sent none). It is unique only as far as the model provider makes its call ids unique. No permissionRequest observed carried one: not the captured 1.0.123 writes, nor the two (camelCase and PascalCase) a create drew on 1.0.110; the two-read probes drew none, so permission.request stays unrated.",
 };
 
 /**
  * The fields of a profile from {@link COPILOT_TOOL_CALL_ID_RANGE}, each tool
- * call id citing the two-call probes on that profile's builds (ADR-0043).
+ * call id citing the two-call probes on that profile's builds (ADR-0043), and
+ * any later reruns of them (`reruns`, record ids).
  */
-function toolCallIdFields(builds: readonly string[]): NonNullable<CapabilityProfile["fields"]> {
+function toolCallIdFields(
+  builds: readonly string[],
+  reruns: readonly string[] = [],
+): NonNullable<CapabilityProfile["fields"]> {
   const entry: CapabilityEntry = {
     ...TOOL_CALL_ID,
-    evidence: builds.map((version) => ({ record: `copilot-tool-call-ids-${version}` })),
+    evidence: [
+      ...builds.map((version) => ({ record: `copilot-tool-call-ids-${version}` })),
+      ...reruns.map((record) => ({ record })),
+    ],
   };
   return {
     ...COPILOT_FIELDS,
@@ -533,8 +596,8 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
     "turn.stop.prevent": {
       level: "approximate",
       rationale:
-        'On the top-level turn\'s agentStop, decision "block" with a reason forces another turn; the harness stopped after eight ' +
-        "consecutive blocks and set stop_hook_active. Copilot also fires agentStop when a subagent finishes, with the subagent's " +
+        'On the top-level turn\'s agentStop, decision "block" with a reason forces another turn. Copilot also fires agentStop ' +
+        "when a subagent finishes, with the subagent's " +
         "agentId, agentType and parentAgentId, and the decoder maps it to turn.stop with correlation.agentId and parentAgentId " +
         "set. A block there is ignored: no turn is added and the reason reaches no model request (1.0.101 and 1.0.123, Windows " +
         "and Linux, the stop-prevent playback drive). Check correlation.agentId before preventing, and use agent.stop.prevent " +
@@ -549,6 +612,17 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
       rationale: `systemMessage on subagentStop, and decision "allow" with a reason, showed the user nothing. ${PROGRESS_NOTICE}`,
     },
   };
+}
+
+/**
+ * `matrix` with `sentence` added to turn.stop.prevent's rationale: the
+ * top-level guard as observed on that profile's own builds. The shared
+ * rationale states none, since not every profile's evidence observed one.
+ */
+function withStopGuard(matrix: CapabilityProfile["matrix"], sentence: string): CapabilityProfile["matrix"] {
+  const entry = matrix["turn.stop.prevent"];
+  if (entry === undefined) throw new Error("copilot profile: turn.stop.prevent is not rated");
+  return { ...matrix, "turn.stop.prevent": { ...entry, rationale: `${entry.rationale} ${sentence}` } };
 }
 
 /**
@@ -568,6 +642,45 @@ function citing(
     cited[cell] = { ...entry, evidence: [...(entry.evidence ?? []), ...evidence] };
   }
   return cited;
+}
+
+/**
+ * The matrix of {@link COPILOT_LEGACY_TOOL_CALL_ID_RANGE}. Approval cites the
+ * Yes and Esc runs on 1.0.106 and 1.0.110 and states that No is not
+ * established there; turn.stop.prevent cites the stop probe on both builds,
+ * and states the guard count it verified there.
+ */
+function legacyToolCallIdMatrix(): CapabilityProfile["matrix"] {
+  const cited = citing(
+    citing(
+      copilotMatrix({
+        level: "emulated",
+        rationale:
+          "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+      }),
+      [
+        { record: "copilot-interactive-approval-1.0.106" },
+        { record: "copilot-interactive-approval-1.0.110" },
+        { record: "copilot-interactive-approval-clean-1.0.106" },
+        { record: "copilot-interactive-approval-clean-1.0.110" },
+      ],
+      ["tool.before.requestApproval"],
+    ),
+    [{ record: "copilot-stop-prevent-1.0.106" }, { record: "copilot-stop-prevent-1.0.110" }],
+    ["turn.stop.prevent"],
+  );
+  const matrix = withStopGuard(
+    cited,
+    "On 1.0.106 and 1.0.110 a run of top-level blocks drew nine blocks and eight continuations, then the turn ended, with stop_hook_active on every call after the first (stop-prevent-probe.mjs).",
+  );
+  const approval = matrix["tool.before.requestApproval"]!;
+  return {
+    ...matrix,
+    "tool.before.requestApproval": {
+      ...approval,
+      rationale: `${approval.rationale} No is not established on 1.0.106 or 1.0.110: Enter on No left the dialog unchanged on both builds.`,
+    },
+  };
 }
 
 /**
@@ -595,18 +708,21 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       notes: COPILOT_NOTES,
     },
     fields: COPILOT_FIELDS,
-    matrix: citing(
+    matrix: withStopGuard(
       citing(
-        copilotMatrix({
-          level: "emulated",
-          rationale:
-            "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-        }),
-        [{ record: "copilot-interactive-approval-1.0.101" }],
-        ["tool.before.requestApproval"],
+        citing(
+          copilotMatrix({
+            level: "emulated",
+            rationale:
+              "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+          }),
+          [{ record: "copilot-interactive-approval-1.0.101" }],
+          ["tool.before.requestApproval"],
+        ),
+        [{ record: "copilot-effect-channels-1.0.101" }],
+        ["turn.stop.prevent"],
       ),
-      [{ record: "copilot-effect-channels-1.0.101" }],
-      ["turn.stop.prevent"],
+      "On 1.0.101 the harness stopped after eight consecutive blocks and set stop_hook_active (the effect-channel probe).",
     ),
   },
   {
@@ -616,28 +732,8 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: copilotLegacyToolCallIdValidationRecords,
       notes: COPILOT_NOTES,
     },
-    fields: toolCallIdFields(["1.0.106", "1.0.108", "1.0.110"]),
-    matrix: {
-      ...citing(
-        copilotMatrix({
-          level: "emulated",
-          rationale:
-            "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-        }),
-        [{ record: "copilot-interactive-approval-1.0.106" }, { record: "copilot-interactive-approval-1.0.110" }],
-        ["tool.before.requestApproval"],
-      ),
-      // Interim (ADR-0043: no observation on these builds, and a level never
-      // encodes doubt). The stop probe is to run on 1.0.106 and 1.0.110 under a
-      // Windows user with no stored GitHub login before #356 merges
-      // (.capture/copilot/README.md, "Account isolation"); a run that observes
-      // the prevention re-rates this cell and cites it.
-      "turn.stop.prevent": {
-        level: "unsupported",
-        rationale:
-          "Not observed on 1.0.106 to 1.0.110. The top-level agentStop block and its eight-block guard were observed on 1.0.101 by probe.mjs through a model provider, which cannot run over the loopback model, and the top-level block against the ignored subagent block by the stop-prevent playback drive on 1.0.101 and 1.0.123, which these builds were not run under. Until a capture on one of these builds observes the prevention, the cell is unsupported here, and a target range reaching into them resolves it unsupported.",
-      },
-    },
+    fields: toolCallIdFields(["1.0.106", "1.0.108", "1.0.110"], ["copilot-tool-call-ids-clean-1.0.108"]),
+    matrix: legacyToolCallIdMatrix(),
   },
   {
     range: COPILOT_RANGE,

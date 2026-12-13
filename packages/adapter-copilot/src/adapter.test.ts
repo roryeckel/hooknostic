@@ -79,14 +79,27 @@ describe("Copilot stop prevention", () => {
   // exact: a hook is told to check correlation.agentId, which the decoder sets
   // for exactly that case.
   // Each profile's rating and the records it cites, stated directly. The
-  // 1.0.106 to 1.0.110 line has no stop observation, so it is unsupported
-  // there (ADR-0043), an interim rating until the stop probe runs on it
-  // (.capture/copilot/README.md, "Approval and stop on 1.0.106 and 1.0.110").
+  // 1.0.106 to 1.0.110 line cites the stop probe on both builds, which
+  // verified the eight-block guard (.capture/copilot/README.md, "Stop
+  // prevention").
   it("rates turn.stop.prevent approximate, naming the subagent agentStop a block cannot hold", async () => {
-    const expected: Record<string, { level: string; records: string[] }> = {
-      [COPILOT_NO_TOOL_CALL_ID_RANGE]: { level: "approximate", records: ["copilot-effect-channels-1.0.101"] },
-      [COPILOT_LEGACY_TOOL_CALL_ID_RANGE]: { level: "unsupported", records: [] },
-      [COPILOT_RANGE]: { level: "approximate", records: [] },
+    // `guard`: the top-level guard count, stated only where that profile's own
+    // evidence observed it (the 1.0.101 effect probe; the stop probe on 1.0.106
+    // and 1.0.110), and only for those builds. The current profile's evidence
+    // observed none.
+    const expected: Record<string, { level: string; records: string[]; guard: RegExp }> = {
+      [COPILOT_NO_TOOL_CALL_ID_RANGE]: {
+        level: "approximate",
+        records: ["copilot-effect-channels-1.0.101"],
+        guard: /^(?![\s\S]*1\.0\.1(?:06|10) )[\s\S]*On 1\.0\.101 the harness stopped after eight consecutive blocks/,
+      },
+      [COPILOT_LEGACY_TOOL_CALL_ID_RANGE]: {
+        level: "approximate",
+        records: ["copilot-stop-prevent-1.0.106", "copilot-stop-prevent-1.0.110"],
+        guard:
+          /^(?![\s\S]*On 1\.0\.101 the harness)[\s\S]*On 1\.0\.106 and 1\.0\.110 a run of top-level blocks drew nine blocks and eight continuations/,
+      },
+      [COPILOT_RANGE]: { level: "approximate", records: [], guard: /^(?![\s\S]*\beight\b)/ },
     };
     expect(copilotCapabilityProfiles.map((profile) => profile.range).sort()).toEqual(Object.keys(expected).sort());
     for (const profile of copilotCapabilityProfiles) {
@@ -100,6 +113,7 @@ describe("Copilot stop prevention", () => {
       expect(cell?.rationale, profile.range).toMatch(
         want.level === "approximate" ? /subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/ : /^Not observed/,
       );
+      expect(cell?.rationale, profile.range).toMatch(want.guard);
     }
     const input = loadFixtureFrom(
       resolve(import.meta.dirname, "../../../fixtures/copilot/1.0/turn-stop-subagent.input.json"),
