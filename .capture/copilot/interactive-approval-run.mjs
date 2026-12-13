@@ -65,7 +65,9 @@ import {
   keyWhenCursor,
   NO_PLANS,
   reasonPromptResult,
+  reconcileSession,
   retrySubmit,
+  TEARDOWN_TIMEOUT_EXIT,
 } from "./approval-dialog.mjs";
 import { copilotCaptureEnv, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
@@ -467,5 +469,31 @@ const done = await finishRun({
   },
 });
 for (const message of done.messages) console.error(message);
+// After teardown, on every path: the marker file and the session log as they
+// were left, each permission event with its request and call ids, and the
+// build the session reported (reconcileSession). A result is attributed from
+// this, not from what the screen showed; final.json that cannot be written
+// fails the run.
+let events;
+let unreadable = null;
+try {
+  events = readEvents(home);
+} catch (error) {
+  events = [];
+  unreadable = String(error?.message ?? error).split("\n")[0];
+}
+try {
+  const final = {
+    mode,
+    ...(mode === "no" ? { plan } : {}),
+    exitCode: done.exitCode,
+    unreadable,
+    ...reconcileSession(events, { approvalFile: existsSync(join(SCRATCH, "approval.txt")) }),
+  };
+  writeFileSync(join(OUT, "final.json"), `${JSON.stringify(final, null, 2)}\n`);
+} catch (error) {
+  console.error(`WRITE FAILED (final.json): ${error?.message ?? error}`);
+  return done.exitCode === TEARDOWN_TIMEOUT_EXIT ? done.exitCode : 1;
+}
 return done.exitCode;
 }

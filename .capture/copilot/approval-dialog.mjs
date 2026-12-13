@@ -103,8 +103,9 @@ export const NO_NOTE = "HKNNOTE";
 /**
  * The key sequences the `no` mode can try on the dialog, each step sent only
  * once the screen shows what its `when` names: the cursor on Yes ("yes") or
- * on No ("no"), or the dialog showing NO_NOTE ("note"). `pauseMs` is waited
- * after the screen is ready and before the key.
+ * on No ("no"), or the selected No row showing NO_NOTE ("note"). `pauseMs` is
+ * waited after the screen is ready; the screen is then checked again, and the
+ * key goes only if it is still ready.
  *
  * On 1.0.106 and 1.0.110, Enter with the cursor on No left the dialog
  * unchanged (2026-12-13); the terminal's caret was shown at the start of
@@ -116,7 +117,7 @@ export const NO_NOTE = "HKNNOTE";
  * - `down-pause-enter`: Down, then Enter two seconds after the cursor shows
  *   on No;
  * - `down-note-enter`: Down, NO_NOTE typed on the No row, then Enter once
- *   the screen shows it.
+ *   the selected No row shows it.
  */
 export const NO_PLANS = Object.freeze({
   "down-enter": [
@@ -139,26 +140,54 @@ export const NO_PLANS = Object.freeze({
   ],
 });
 
-/** Whether the screen is ready for a plan step's key. */
-function readyFor(when, screen) {
-  if (!DIALOG.test(screen)) return false;
-  if (when === "note") return screen.includes(NO_NOTE);
-  return dialogCursor(screen) === when;
+/**
+ * The text of the selected No row (`❯ 2. <text>`), or undefined when the
+ * cursor is not on choice 2. A sent prompt line also starts with ❯, so the
+ * choice number is part of the match.
+ */
+export function selectedNoRow(screen) {
+  for (const line of screen.split("\n")) {
+    const match = /❯\s*2\.\s*(.*?)\s*[│|]?\s*$/.exec(line);
+    if (match) return match[1];
+  }
+  return undefined;
 }
 
 /**
+ * Whether the screen is ready for a plan step's key: the dialog shown, and
+ * the cursor on the named choice, or (for "note") NO_NOTE on the selected No
+ * row itself, never elsewhere on the screen.
+ */
+export function readyFor(when, screen) {
+  if (!DIALOG.test(screen)) return false;
+  if (when === "note") return selectedNoRow(screen)?.includes(NO_NOTE) === true;
+  return dialogCursor(screen) === when;
+}
+
+/** The error a step throws when the screen stops being ready for its key; the key is not sent. */
+export const SELECTION_MOVED = "the selection moved before the key";
+
+/**
  * Sends one plan step's key once the screen is ready for it, after its
- * pause. Throws if the screen never is, so the key is never sent.
+ * pause. Throws if the screen never is, so the key is never sent. The screen
+ * is read again immediately before the key: if it is no longer ready (the
+ * selection moved during the pause, or a redraw), the key is not sent and
+ * the step throws SELECTION_MOVED, which the run records as inconclusive.
  */
 async function sendStep({ write, read }, step, timeoutMs, clock) {
   const ready = await waitScreen(read, (screen) => readyFor(step.when, screen), timeoutMs, clock);
   if (ready === undefined) {
-    const what = step.when === "note" ? `the dialog never showed ${NO_NOTE}` : `the approval dialog's cursor was never on ${step.when}`;
+    const what =
+      step.when === "note"
+        ? `the selected No row never showed ${NO_NOTE}`
+        : `the approval dialog's cursor was never on ${step.when}`;
     throw new Error(`${what}\n${read()}`);
   }
   if (step.pauseMs) await (clock?.sleep ?? realSleep)(step.pauseMs);
+  const now = read();
+  if (!readyFor(step.when, now)) throw new Error(`${SELECTION_MOVED} (${step.when})\n${now}`);
   write(step.key);
-  return ready;
+  return now;
 }
 
 /**
@@ -283,6 +312,44 @@ export async function retrySubmit({ read, write, typed, settleMs = 3_000, clock 
     return "retried";
   }
   return "unknown";
+}
+
+/**
+ * The session as it was left, from its log's `events` (every events.jsonl
+ * line, parsed) and whether the marker file exists: the build each
+ * session.start reported, every permission request and completion with its
+ * request and call ids, the kind and decisionSource, and every tool
+ * completion's success. Nothing is inferred: a completion is tied to a request
+ * only by the ids it carries.
+ */
+export function reconcileSession(events, { approvalFile }) {
+  const of = (type) => events.filter((event) => event?.type === type);
+  return {
+    approvalFile,
+    copilotVersions: [...new Set(of("session.start").map((event) => event.data?.copilotVersion ?? null))],
+    requests: of("permission.requested").map((event) => ({
+      requestId: event.data?.requestId ?? null,
+      toolCallId: event.data?.toolCallId ?? event.data?.permissionRequest?.toolCallId ?? null,
+      kind: event.data?.permissionRequest?.kind ?? null,
+    })),
+    completions: of("permission.completed").map((event) => ({
+      requestId: event.data?.requestId ?? null,
+      toolCallId: event.data?.toolCallId ?? null,
+      kind: event.data?.result?.kind ?? null,
+      decisionSource: event.data?.decisionSource ?? null,
+      // Where a 2026-12-11 run's feedback sat is not recorded, so both places are read.
+      feedback:
+        typeof event.data?.feedback === "string"
+          ? event.data.feedback
+          : typeof event.data?.result?.feedback === "string"
+            ? event.data.result.feedback
+            : null,
+    })),
+    toolCompletions: of("tool.execution_complete").map((event) => ({
+      toolCallId: event.data?.toolCallId ?? null,
+      success: event.data?.success ?? null,
+    })),
+  };
 }
 
 /** The exit code for a run whose teardown timed out. */

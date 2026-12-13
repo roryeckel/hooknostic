@@ -1074,9 +1074,13 @@ known. `--no-plan` (approval-dialog.mjs `NO_PLANS`) lets the `no` mode answer
 with other keys to test it: `digit` (`2` with the cursor on Yes), `down-lf`
 (a line feed for Enter), `down-pause-enter` (Enter two seconds after the cursor
 shows on No) and `down-note-enter` (a note typed on the No row, then Enter once
-the screen shows it). Each plan runs in folders of its own, and every run
-records the session log's permission events for the dialog's call as the
-answer settles (`answer.log`), whatever the screen showed.
+the selected No row shows it). The screen is read again immediately before
+each key, and a key whose row is no longer selected is not sent. Each plan runs
+in folders of its own. Every run records the session log's permission events
+for the dialog's call as the answer settles (`answer.log`), and after teardown,
+on every exit, `final.json`: the marker file, the build each `session.start`
+reported, and every permission request and completion with its request and
+call ids, kind and `decisionSource` (`reconcileSession`).
 
 **The lanes.** `HOOKNOSTIC_PLAYBACK=copilot` at 1.0.106, 1.0.110 and 1.0.123,
 with `HOOKNOSTIC_PLAYBACK_VERSION` naming the build: the call-id test ("carries

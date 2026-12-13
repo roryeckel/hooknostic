@@ -17,10 +17,14 @@ import {
   keyWhenCursor,
   NO_NOTE,
   NO_PLANS,
+  readyFor,
   REASON_PROMPT_EXIT,
   reasonPrompt,
   reasonPromptResult,
+  reconcileSession,
   retrySubmit,
+  selectedNoRow,
+  SELECTION_MOVED,
   submitted,
   TEARDOWN_TIMEOUT_EXIT,
   unsubmitted,
@@ -275,6 +279,112 @@ describe("the No plans", () => {
   it("types a note that is never taken for a reason input", () => {
     expect(reasonPrompt(dialog("no"), noted())).toBeUndefined();
   });
+
+  it("down-pause-enter: sends no Enter when the selection moves during the pause", async () => {
+    const time = clock();
+    let screen = dialog("yes");
+    const keys = [];
+    const io = {
+      write(key) {
+        keys.push(key);
+        if (key === "\u001b[B") screen = dialog("no");
+      },
+      read: () => screen,
+    };
+    // The pause's sleep: the cursor goes back to Yes while it lasts.
+    const sleep = async (ms) => {
+      if (ms === 2_000) screen = dialog("yes");
+      await time.sleep(ms);
+    };
+    await expect(answerNo(io, { plan: "down-pause-enter", denied: log(1), clock: { ...time, sleep } })).rejects.toThrow(
+      SELECTION_MOVED,
+    );
+    expect(keys).toEqual(["\u001b[B"]);
+  });
+
+  it("finds the note only on the selected No row", () => {
+    expect(readyFor("note", noted())).toBe(true);
+    // On the No row with the cursor on Yes.
+    const unselected = dialog("yes").replace("2. No (Esc to stop)", `2. ${NO_NOTE}`);
+    expect(readyFor("note", unselected)).toBe(false);
+    // Elsewhere on the screen with the cursor on No.
+    expect(readyFor("note", dialog("no").replace("│ approval probe │", `│ ${NO_NOTE} │`))).toBe(false);
+    // A sent prompt line also starts with ❯; it is not the No row.
+    expect(readyFor("note", `❯ ${NO_NOTE} typed 12:00\n${dialog("no")}`)).toBe(false);
+    expect(selectedNoRow(dialog("no"))).toBe("No (Esc to stop)");
+  });
+
+  it("down-note-enter: sends no Enter when the note shows off the selected row", async () => {
+    const time = clock();
+    const term = scripted(
+      (key) =>
+        key === "\u001b[B"
+          ? dialog("no")
+          : key === NO_NOTE
+            ? dialog("yes").replace("2. No (Esc to stop)", `2. ${NO_NOTE}`)
+            : undefined,
+      time,
+    );
+    await expect(
+      answerNo(term, { plan: "down-note-enter", denied: log(1), readyMs: 2_000, clock: time }),
+    ).rejects.toThrow(/selected No row never showed HKNNOTE/);
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE]);
+  });
+});
+
+describe("reconciling the session", () => {
+  const events = [
+    { type: "session.start", data: { copilotVersion: "1.0.106" } },
+    { type: "permission.requested", data: { requestId: "r1", permissionRequest: { kind: "hook", toolCallId: "c1" } } },
+    {
+      type: "permission.completed",
+      data: {
+        requestId: "r1",
+        toolCallId: "c1",
+        result: { kind: "denied-interactively-by-user" },
+        decisionSource: "human_response",
+      },
+    },
+    { type: "tool.execution_complete", data: { toolCallId: "c1", success: false } },
+    { type: "assistant.message", data: {} },
+  ];
+
+  it("records the build, each request and completion by its ids, and the marker file", () => {
+    expect(reconcileSession(events, { approvalFile: false })).toEqual({
+      approvalFile: false,
+      copilotVersions: ["1.0.106"],
+      requests: [{ requestId: "r1", toolCallId: "c1", kind: "hook" }],
+      completions: [
+        {
+          requestId: "r1",
+          toolCallId: "c1",
+          kind: "denied-interactively-by-user",
+          decisionSource: "human_response",
+          feedback: null,
+        },
+      ],
+      toolCompletions: [{ toolCallId: "c1", success: false }],
+    });
+  });
+
+  it("reads feedback where either form carries it, and keeps a request with no completion open", () => {
+    const withFeedback = [
+      ...events.slice(0, 2),
+      {
+        type: "permission.completed",
+        data: {
+          requestId: "r1",
+          toolCallId: "c1",
+          result: { kind: "denied-interactively-by-user", feedback: "HKNNOTE" },
+        },
+      },
+    ];
+    expect(reconcileSession(withFeedback, { approvalFile: false }).completions[0].feedback).toBe("HKNNOTE");
+    expect(reconcileSession(events.slice(0, 2), { approvalFile: true })).toMatchObject({
+      approvalFile: true,
+      completions: [],
+    });
+  });
 });
 
 describe("ending the session", () => {
@@ -521,8 +631,25 @@ describe("the probe", () => {
     expect(source).toMatch(/answer = await answerNo\(screen, \{\s*plan,/);
     expect(source).toContain('if (planAt !== -1 && (mode !== "no" || !Object.hasOwn(NO_PLANS, plan ?? ""))) {');
     expect(source).toContain('const suffix = mode === "no" && plan !== "down-enter" ? `-${plan}` : "";');
+    // Both folders carry the plan's suffix, so one plan's run never clears another's.
+    expect(source).toContain('join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}${suffix}`)');
+    expect(source).toContain('`interactive-approval-${mode}${suffix}${loopback ? "-loopback" : ""}`');
     // The session log's state is recorded with the answer, whatever the screen showed.
     expect(source).toContain("log: permissionInLog(callId),");
+  });
+
+  it("reconciles the marker file and the session log after teardown, on every path", () => {
+    const finished = source.indexOf("const done = await finishRun({");
+    const final = source.indexOf('writeFileSync(join(OUT, "final.json")');
+    expect(finished).toBeGreaterThan(-1);
+    expect(final).toBeGreaterThan(finished);
+    expect(source).toContain(
+      '...reconcileSession(events, { approvalFile: existsSync(join(SCRATCH, "approval.txt")) }),',
+    );
+    // No return between finishRun's end and the reconcile.
+    const after = source.indexOf("for (const message of done.messages) console.error(message);");
+    expect(after).toBeGreaterThan(finished);
+    expect(source.slice(after, final)).not.toMatch(/\breturn\b/);
   });
 
   it("confirms No by the log, and ends through finishRun", () => {
