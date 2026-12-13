@@ -9,7 +9,8 @@
 // owns the terminal. On Windows, killing a ConPTY terminal (node-pty 1.1.0,
 // lib/windowsPtyAgent.js, kill -> _getConsoleProcessList) runs
 // child_process.fork(lib/conpty_console_list_agent.js, [shell pid]) with no
-// options, so that Node process gets the owner's process.env, process.cwd(),
+// options (this process makes such a fork hidden, below), so that Node process
+// gets the owner's process.env, process.cwd(),
 // execPath and execArgv; and Windows creates the ConPTY host on the owner's
 // behalf. Owning the terminal here, rather than in the caller, makes all of
 // that inherit this process's environment and working folder.
@@ -47,11 +48,19 @@
 // arrive before the terminal starts are kept and handled once it has. Without
 // the flag nothing is asked for and the terminal starts at once, as it always
 // has.
+import childProcess from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 
-import { spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
+import { hideForkedConsoles, spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
+
+// On Windows this process has no console (it is started detached), so a
+// console program it forks is given a new console, which Windows Terminal
+// showed as a window: node-pty's console-list agent, on every kill. There,
+// forks from here default to hidden, set before node-pty loads (pty-helper.mjs,
+// hideForkedConsoles); elsewhere nothing changes.
+hideForkedConsoles(childProcess);
 
 const spec = JSON.parse(process.argv[2] ?? "{}");
 // How long a host with a private environment waits for its caller's answer.

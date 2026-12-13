@@ -109,3 +109,51 @@ export function spawnFailureDetails({ command, cwd, platform = process.platform,
   }
   return lines.join("\n");
 }
+
+/**
+ * On Windows, makes `childProcess.fork` (the module object,
+ * `require("node:child_process")`) default `windowsHide` to true, and returns
+ * it. Elsewhere it returns the module unchanged.
+ *
+ * Why: on Windows the pty host is started detached (pty-process.mjs), which
+ * libuv does with DETACHED_PROCESS, so the host has no console. node-pty
+ * (1.1.0, lib/windowsPtyAgent.js, _getConsoleProcessList) forks its
+ * console-list agent from the host with no options when a terminal is killed.
+ * A console program started by a process without a console is given a new
+ * console; with Windows Terminal as the default terminal, that was a visible
+ * window on every kill. Hidden (SW_HIDE), no window shows. Installed before
+ * node-pty loads; node-pty reads `fork` from this same module object at each
+ * call. Should node-pty stop starting the agent with `fork`, this no longer
+ * applies, and the windows need counting again (docs/testing.md, "What a
+ * detached host changes on a desktop").
+ *
+ * The arguments reach Node's own `fork` as given, so Node validates them as it
+ * always does, except that an options object (or the missing options of a
+ * valid call, `undefined` or `null`) without `windowsHide` gets
+ * `windowsHide: true`.
+ *
+ * @template {{ fork: Function }} ChildProcess
+ * @param {ChildProcess} childProcess
+ * @param {{ platform?: string }} [options]
+ * @returns {ChildProcess}
+ */
+export function hideForkedConsoles(childProcess, { platform = process.platform } = {}) {
+  if (platform !== "win32") return childProcess;
+  const fork = childProcess.fork;
+  childProcess.fork = function forkHidden(...given) {
+    // fork(modulePath[, args][, options]), as Node reads it: options second
+    // when the second argument is a non-array object, else third.
+    const second = given[1];
+    const isOptions = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    const at = isOptions(second) ? 1 : second === undefined || second === null || Array.isArray(second) ? 2 : -1;
+    // Anything else (a string where args go, say) is Node's to refuse.
+    if (at !== -1) {
+      const options = given[at];
+      // No options: undefined, or null, which Node also reads as none.
+      if (options === undefined || options === null) given[at] = { windowsHide: true };
+      else if (isOptions(options) && !("windowsHide" in options)) given[at] = { ...options, windowsHide: true };
+    }
+    return fork.apply(this, given);
+  };
+  return childProcess;
+}
