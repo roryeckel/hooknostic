@@ -49,10 +49,13 @@ function scratch() {
   return dir;
 }
 
-/** The inner run: starts a tree of sleepers, writes its own pid and theirs, then exits `exit` (or never, with "stay"). */
+/**
+ * The inner run: starts a tree of sleepers, writes its own pid and theirs
+ * (atomically, once all are known), then exits `exit` (or never, with "stay").
+ */
 const TREE = `
 const { spawn } = require("node:child_process");
-const { writeFileSync } = require("node:fs");
+const { renameSync, writeFileSync } = require("node:fs");
 const [out, exit] = process.argv.slice(2);
 const sleeper = "setInterval(() => {}, 1000)";
 const parentOf = (detached) => "const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', " + JSON.stringify(sleeper) + "], { stdio: 'ignore' }); process.stdout.write(String(c.pid)); setInterval(() => {}, 1000)";
@@ -64,7 +67,9 @@ for (const detached of [false, true]) {
   c.stdout.on("data", (d) => {
     pids.push(Number(String(d)));
     if (--waiting === 0) {
-      writeFileSync(out, JSON.stringify(pids));
+      // Whole or absent: a test polls for the file, then reads it.
+      writeFileSync(out + ".part", JSON.stringify(pids));
+      renameSync(out + ".part", out);
       if (exit !== "stay") process.exit(Number(exit));
     }
   });
@@ -144,10 +149,20 @@ describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", {
   it("bounds the launcher itself: past the timeout it is ended, the tree with it, and the run fails labelled", async () => {
     const dir = scratch();
     const logged = [];
-    const t = tree(dir, "stay", { timeoutMs: 8_000, log: (line) => logged.push(line) });
-    expect(await t.run).toBe(3);
-    expect(logged.join("\n")).toMatch(/TEARDOWN TIMED OUT: the job launcher had not finished after 8000 ms/);
-    expect(await settle(JSON.parse(readFileSync(t.out, "utf8")))).toEqual([]);
+    // The bound covers the launcher's own start (PowerShell compiling its
+    // helper) and the tree's, so it leaves a slow runner room for both: the
+    // tree must be whole before the bound ends it, or "the tree with it"
+    // proves nothing.
+    const t = tree(dir, "stay", { timeoutMs: 30_000, log: (line) => logged.push(line) });
+    let ended = false;
+    const code = t.run.finally(() => (ended = true));
+    while (!existsSync(t.out) && !ended) await new Promise((wake) => setTimeout(wake, 100));
+    expect(existsSync(t.out), "the tree was not whole before the launcher's bound ended it").toBe(true);
+    const pids = JSON.parse(readFileSync(t.out, "utf8"));
+    expect(pids).toHaveLength(5);
+    expect(await code).toBe(3);
+    expect(logged.join("\n")).toMatch(/TEARDOWN TIMED OUT: the job launcher had not finished after 30000 ms/);
+    expect(await settle(pids)).toEqual([]);
   });
 });
 
@@ -243,6 +258,7 @@ describe.skipIf(!windows)("a job name already in use (Windows)", { timeout: 180_
     const t = tree(dir, "stay", { jobName: name, onLauncher: (spawned) => (holder = spawned) });
     const deadline = Date.now() + 60_000;
     while (!existsSync(t.out) && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 100));
+    expect(existsSync(t.out), "the holding tree was not whole within 60 s").toBe(true);
     const held = JSON.parse(readFileSync(t.out, "utf8"));
     // The probe's entry, under the same name: it would write `ran` if started.
     const entry = join(dir, "entry.mjs");
