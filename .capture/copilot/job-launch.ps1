@@ -27,14 +27,16 @@
 # cannot be written makes the result 3 (-NotifyFailForTest makes the write
 # fail, so a test can see that). Without -Notify nothing changes.
 #
-# The job is ended and checked whatever happens after the process starts; a
-# check that fails also gives 3.
+# The job is ended and checked whatever happens after the process starts, and
+# its handle closed. A check that fails is reported as before without -Notify
+# ("job launch failed", exit 1), and with -Notify as "TEARDOWN FAILED", exit 3.
+# -CheckFailForTest makes the check fail, so a test can see both.
 #
 # -NoTerminateForTest skips the termination, so a test can see the bounded
 # emptiness check fail on a tree that is still running. -NoKillOnCloseForTest
 # makes a job that is not kill-on-close, so a test can see the inner run's
 # check refuse it.
-param([string]$JobName, [switch]$NoTerminateForTest, [switch]$NoKillOnCloseForTest, [switch]$Notify, [switch]$NotifyFailForTest)
+param([string]$JobName, [switch]$NoTerminateForTest, [switch]$NoKillOnCloseForTest, [switch]$Notify, [switch]$NotifyFailForTest, [switch]$CheckFailForTest)
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @'
 using System;
@@ -109,7 +111,7 @@ public static class HknJobLaunch {
     } finally { Marshal.FreeHGlobal(info); }
   }
 
-  public static int Run(string file, string[] args, string cwd, IDictionary<string, string> env, int teardownMs, bool terminate, string jobName, bool killOnClose, bool notify, bool notifyFailForTest) {
+  public static int Run(string file, string[] args, string cwd, IDictionary<string, string> env, int teardownMs, bool terminate, string jobName, bool killOnClose, bool notify, bool notifyFailForTest, bool checkFailForTest) {
     IntPtr job = CreateJobObject(IntPtr.Zero, string.IsNullOrEmpty(jobName) ? null : jobName);
     // Read at once: CreateJobObject returns an existing job of the same name
     // with ERROR_ALREADY_EXISTS, and its members are not this run's.
@@ -191,6 +193,7 @@ public static class HknJobLaunch {
     uint code = 1;
     bool notifyFailed = false;
     int active = 1;
+    Exception checkError = null;
     try {
       CloseHandle(pi.hThread);
       WaitForSingleObject(pi.hProcess, 0xFFFFFFFF);
@@ -218,14 +221,23 @@ public static class HknJobLaunch {
       try {
         if (terminate) TerminateJobObject(job, 1);
         DateTime deadline = DateTime.UtcNow.AddMilliseconds(teardownMs);
+        if (checkFailForTest) throw new Exception("the job check is made to fail for a test");
         active = Active(job);
         while (active > 0 && DateTime.UtcNow < deadline) { System.Threading.Thread.Sleep(50); active = Active(job); }
       } catch (Exception e) {
-        active = -1;
-        Console.Error.WriteLine("TEARDOWN FAILED: " + e.Message);
+        if (notify) {
+          active = -1;
+          Console.Error.WriteLine("TEARDOWN FAILED: " + e.Message);
+        } else {
+          // Without -Notify the contract is as before: the error leaves Run,
+          // and the caller reports "job launch failed" and exits 1. Only
+          // after the job's handle is closed below.
+          checkError = e;
+        }
       }
       CloseHandle(job); // kill-on-close: whatever is still in it ends here
     }
+    if (checkError != null) throw checkError;
     if (active != 0) {
       if (active > 0) Console.Error.WriteLine("TEARDOWN TIMED OUT: the job still held " + active + " process(es) " + teardownMs + " ms after the probe exited");
       return 3;
@@ -243,7 +255,7 @@ $spec = $reader.ReadToEnd() | ConvertFrom-Json
 $vars = New-Object 'System.Collections.Generic.Dictionary[string,string]'
 foreach ($p in $spec.env.PSObject.Properties) { $vars[$p.Name] = [string]$p.Value }
 try {
-  $code = [HknJobLaunch]::Run([string]$spec.file, [string[]]@($spec.args), [string]$spec.cwd, $vars, [int]$spec.teardownMs, -not $NoTerminateForTest, $JobName, -not $NoKillOnCloseForTest, [bool]$Notify, [bool]$NotifyFailForTest)
+  $code = [HknJobLaunch]::Run([string]$spec.file, [string[]]@($spec.args), [string]$spec.cwd, $vars, [int]$spec.teardownMs, -not $NoTerminateForTest, $JobName, -not $NoKillOnCloseForTest, [bool]$Notify, [bool]$NotifyFailForTest, [bool]$CheckFailForTest)
 } catch {
   [Console]::Error.WriteLine("job launch failed: $($_.Exception.Message)")
   $code = 1

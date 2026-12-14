@@ -1469,8 +1469,9 @@ into the scratch home:
   two writes is never read short. The server must still be running a moment
   after it reports. That is judged by the server process's own exit, not by
   the end of its teardown, which a descendant can delay. On Windows the job
-  launcher reports that exit on a channel no process in the job can write
-  to (`job-launch.ps1 -Notify`), before it empties the job:
+  launcher reports that exit on a channel to which no process in the job
+  inherits a write handle (`job-launch.ps1 -Notify`), before it empties the
+  job:
   - its own stdout carries `exited <code>`;
   - the run's stdout and stderr both go to the launcher's stderr;
   - the run inherits exactly its stdin and stderr

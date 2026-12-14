@@ -194,6 +194,21 @@ describe.skipIf(!windows)("a run in a Job Object from its creation (Windows)", {
     expect(t.output()).toMatch(/TEARDOWN TIMED OUT: the job still held [1-9]\d* process\(es\)/);
     expect(await settle(JSON.parse(readFileSync(t.out, "utf8")))).toEqual([]);
   });
+
+  it("reports a failed job check as it always has without -Notify (1, job launch failed), and as 3 with it, ending the tree either way", async () => {
+    const plain = tree(scratch(), 0, { checkFailForTest: true });
+    expect(await plain.run).toBe(1);
+    // PowerShell wraps the error as a method call's, as it always has.
+    expect(plain.output()).toMatch(/job launch failed: .*the job check is made to fail for a test/);
+    expect(plain.output()).not.toContain("TEARDOWN FAILED");
+    expect(await settle(JSON.parse(readFileSync(plain.out, "utf8")))).toEqual([]);
+
+    const notified = tree(scratch(), 0, { checkFailForTest: true, onNotify: () => {} });
+    expect(await notified.run).toBe(3);
+    expect(notified.output()).toContain("TEARDOWN FAILED: the job check is made to fail for a test");
+    expect(notified.output()).not.toContain("job launch failed");
+    expect(await settle(JSON.parse(readFileSync(notified.out, "utf8")))).toEqual([]);
+  });
 });
 
 describe("the launcher's creation of the run", () => {

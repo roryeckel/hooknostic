@@ -43,7 +43,11 @@ function helperEnvironment() {
  * reach `onOutput` (through the launcher's stderr), and the launcher's own
  * stdout, which no process in the job holds a handle to, reaches `onNotify`:
  * "exited <code>" as soon as the run's process exits, before the job is
- * emptied. Without it nothing changes.
+ * emptied. Without it the run's stdio, and every exit status and message,
+ * are as before; the job is now ended, checked and closed whatever happens
+ * once the run has started. A failing check still reports "job launch
+ * failed" and 1 without it, and "TEARDOWN FAILED" and 3 with it
+ * (`checkFailForTest` makes the check fail, for a test).
  */
 export function runInJob({
   file,
@@ -58,6 +62,7 @@ export function runInJob({
   jobName,
   onNotify,
   notifyFailForTest = false,
+  checkFailForTest = false,
   onLauncher,
   spawn = childSpawn,
   log = (line) => console.error(line),
@@ -77,6 +82,7 @@ export function runInJob({
       ...(noKillOnCloseForTest ? ["-NoKillOnCloseForTest"] : []),
       ...(onNotify ? ["-Notify"] : []),
       ...(notifyFailForTest ? ["-NotifyFailForTest"] : []),
+      ...(checkFailForTest ? ["-CheckFailForTest"] : []),
     ],
     {
       cwd: toolFolder(),
