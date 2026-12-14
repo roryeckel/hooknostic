@@ -260,9 +260,12 @@ jobs:
           - harness: codex
             os: ubuntu-latest
           # Codex on Windows reads the profile's .agents\skills and runs hooks
-          # through cmd.exe. Six runs offline as here (49176105151) took 117 to
-          # 143 s; six with network allowed (49188872813) took 159 to 276 s.
-          # None hung (docs/testing.md, "The local Windows Codex lane can hang").
+          # through cmd.exe. Two six-job experiments ran the Codex lane on
+          # windows-latest, and neither reproduced the local SessionEnd hang:
+          # 49176105151 offline, as here (slowest lane step 2m58s, job 4m25s;
+          # five jobs failed only on a since-replaced timeout-report test) and
+          # 49188872813 with network allowed (6/6 passed). See docs/testing.md,
+          # "The local Windows Codex lane can hang".
           - harness: codex
             os: windows-latest
           # Copilot's shell tool is bash on Linux and powershell on Windows, so

@@ -555,16 +555,20 @@ HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playbac
 
 On one developer's Windows machine, the Codex lane (codex-cli 0.148.0) hung
 after `SessionEnd` in about 1 run in 3: Codex's output never closed and the
-drive hit its 90 s timeout. CI's Windows runners have not shown it in 12 runs
-of the lane, 6 offline (run 49176105151, as the CI lane runs) and 6 with the
-network allowed (run 49188872813). The cause is not established.
+drive hit its 90 s timeout. No hang appeared in 12 runs of the Codex lane on
+CI's Windows runners: 6 offline (run 49176105151, as the CI lane runs; five of
+those jobs failed only on a since-replaced timeout-report test) and 6 with the
+network allowed (run 49188872813, all passed). The cause is not established.
 
 A drive that times out says which kind of hang it was: either no exit of the
 started process was observed, with its process tree still running, or its exit
 was observed but its stdio had not closed, with the machine-wide candidates
 that could hold it. Processes are named by fixed labels such as `codex.exe` or
-`node (hook)`, never by command line. If you hit it, paste that report into an
-issue.
+`node (hook)`, never by command line. The process listing is best-effort: the
+exit observation is always there, even when the listing returns no tree or
+candidates. If you hit it, paste only the timeout summary above the first
+`stdout:` line into an issue. What follows it is the drive's raw output and,
+for Codex, hook diagnostics, which can hold local paths.
 
 ### Which harness a test may start
 
