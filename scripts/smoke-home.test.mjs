@@ -31,6 +31,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runInJob } from "../.capture/copilot/job-launch.mjs";
+import { resolveExecutable } from "./harness-launch.mjs";
 import { canonicalPath, toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 import {
   aclProblem,
@@ -39,6 +40,7 @@ import {
   opencodeV1Version,
   OWNER_FILE,
   privateRoot,
+  processRuns,
   procGroupStates,
   psGroupStates,
   resolveCommand,
@@ -211,48 +213,17 @@ function alive(pid) {
   }
 }
 
-/** The state of a /proc stat file, read after the command's last parenthesis, or undefined when it is gone. */
-function procState(path) {
-  try {
-    const text = readFileSync(path, "utf8");
-    return text.slice(text.lastIndexOf(")") + 2).split(" ")[0];
-  } catch {
-    return undefined;
-  }
-}
-
 /**
- * Whether `pid` can still run: it exists and is not a zombie. Where PID 1
- * does not reap orphans, an ended descendant stays a zombie, so existence
- * alone would say a tree the teardown ended is still there. On Linux a
- * process whose leader thread is Z still runs while any of its threads is
- * not Z or X; on macOS ps gives the state; elsewhere existence is all there is.
+ * Whether `pid` can still run (processRuns): false once it is gone or a
+ * zombie, true while it runs. Where PID 1 does not reap orphans, an ended
+ * descendant stays a zombie, so existence alone would say a tree the teardown
+ * ended is still there. A state that cannot be told throws: an inspection
+ * error never passes for an end.
  */
 function executing(pid) {
-  if (!alive(pid)) return false;
-  if (process.platform === "linux") {
-    const state = procState(`/proc/${pid}/stat`);
-    if (state === undefined) return false;
-    if (!/^[ZX]/.test(state)) return true;
-    try {
-      return readdirSync(`/proc/${pid}/task`).some((tid) => {
-        const task = procState(`/proc/${pid}/task/${tid}/stat`);
-        return task !== undefined && !/^[ZX]/.test(task);
-      });
-    } catch {
-      return false;
-    }
-  }
-  if (process.platform === "darwin") {
-    const listed = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
-      cwd: toolFolder(),
-      env: toolEnvironment(),
-      encoding: "utf8",
-    });
-    const state = listed.stdout.trim();
-    return state !== "" && !state.startsWith("Z");
-  }
-  return true;
+  const runs = processRuns(pid);
+  if (runs === undefined) throw new Error(`cannot tell whether process ${pid} still runs`);
+  return runs;
 }
 
 async function until(condition, ms, what) {
@@ -931,8 +902,10 @@ function fakeJob({
 }
 
 describe("a POSIX group's live members", () => {
-  // /proc/<pid>/stat: pid (comm) state ppid pgrp ...; comm may hold spaces and parentheses.
-  const stat = (pid, comm, state, pgrp) => `${pid} (${comm}) ${state} 1 ${pgrp} ${pgrp} 0 -1 4194560`;
+  // /proc/<pid>/stat: pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime
+  // cutime cstime priority nice num_threads ...; comm may hold spaces and parentheses.
+  const stat = (pid, comm, state, pgrp, threads = 1) =>
+    `${pid} (${comm}) ${state} 1 ${pgrp} ${pgrp} 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 ${threads} 0 1000`;
   const failing = (code) => {
     throw Object.assign(new Error(code), { code });
   };
@@ -978,10 +951,48 @@ describe("a POSIX group's live members", () => {
     // As seen under WSL: the main thread exited (stat Z), a worker thread sleeps.
     const states = procGroupStates(
       700,
-      proc({ 700: { stat: stat(700, "python3", "Z", 700), tasks: { 700: "Z", 702: "S" } } }),
+      proc({ 700: { stat: stat(700, "python3", "Z", 700, 2), tasks: { 700: "Z", 702: "S" } } }),
     );
     expect(states).toEqual(["S"]);
     expect(liveMembers(states)).toBe(true);
+  });
+
+  it("does not confirm while a thread turns over: a worker that started a replacement and exited after the task list", () => {
+    // Tasks listed: the leader (Z) and worker 702. Before 702's stat is read it starts 703 and exits: 702 reads
+    // ENOENT, 703 was never listed. The leader's stat still counts two threads.
+    const turnover = proc({
+      700: { stat: stat(700, "python3", "Z", 700, 2), tasks: { 700: "Z", 702: "!ENOENT" } },
+    });
+    const states = procGroupStates(700, turnover);
+    expect(states).toEqual(["?"]);
+    expect(liveMembers(states)).toBe(true);
+    // The leader alone left: confirmed.
+    const alone = proc({ 700: { stat: stat(700, "python3", "Z", 700, 1), tasks: { 700: "Z", 702: "!ENOENT" } } });
+    expect(procGroupStates(700, alone)).toEqual(["Z"]);
+  });
+
+  it("tells a process that went from one whose state cannot be read (processRuns)", () => {
+    const linux = (entries, signal = () => {}) => ({ platform: "linux", signal, ...proc(entries) });
+    const esrch = () => failing("ESRCH");
+    expect(processRuns(700, linux({}, esrch))).toBe(false);
+    expect(processRuns(700, linux({ 700: { stat: stat(700, "node", "S", 700) } }))).toBe(true);
+    expect(processRuns(700, linux({ 700: { stat: stat(700, "node", "Z", 700), tasks: { 700: "Z" } } }))).toBe(false);
+    expect(
+      processRuns(700, linux({ 700: { stat: stat(700, "node", "Z", 700, 2), tasks: { 700: "Z", 702: "S" } } })),
+    ).toBe(true);
+    // Gone between the signal and the read: ended. Not readable: not known.
+    expect(processRuns(700, linux({}))).toBe(false);
+    expect(processRuns(700, linux({ 700: { error: "EACCES" } }))).toBeUndefined();
+    expect(
+      processRuns(700, linux({ 700: { stat: stat(700, "node", "Z", 700), tasksError: "EACCES" } })),
+    ).toBeUndefined();
+    // macOS: ps's state, and a ps that fails or says nothing of a process the signal reaches is not known.
+    const mac = (status, stdout) => ({ platform: "darwin", signal: () => {}, ps: () => ({ status, stdout }) });
+    expect(processRuns(700, mac(0, "S\n"))).toBe(true);
+    expect(processRuns(700, mac(0, "Z\n"))).toBe(false);
+    expect(processRuns(700, mac(0, ""))).toBeUndefined();
+    expect(processRuns(700, mac(1, ""))).toBeUndefined();
+    expect(processRuns(700, mac(null, "S\n"))).toBeUndefined();
   });
 
   it("never confirms on a partial read: only a process or thread that went is passed over", () => {
@@ -1070,46 +1081,59 @@ with open(sys.argv[1], "w") as out:
 sys.exit(0)
 `;
 
-describe.skipIf(windows)("a POSIX group left with a zombie only", () => {
-  it("is confirmed gone at once, not after the 15 s SIGTERM and SIGKILL waits", SLOW, async () => {
-    const dir = temp("hkn-smoke-zombie-");
-    const leader = join(dir, "leader.py");
-    writeFileSync(leader, ZOMBIE_LEADER);
-    const report = join(dir, "pids");
-    const began = Date.now();
-    const run = startContained({
-      file: "python3",
-      prefix: [],
-      args: [leader, report],
-      cwd: dir,
-      env: toolEnvironment(process.env),
-      timeoutMs: 60_000,
-      platform: process.platform,
-    });
-    try {
-      const result = await run.exited;
-      const pids = readPids(report);
-      expect(pids, "the fixture's report").toBeDefined();
-      const [, z, group] = pids;
-      // The case is the one meant: Z still exists, as a zombie in the leader's group.
-      const states = process.platform === "linux" ? procGroupStates(group) : psGroupStates(group);
-      expect(states).toEqual([expect.stringMatching(/^Z/)]);
-      expect(alive(z)).toBe(true);
-      expect(result).toMatchObject({ code: 0, teardown: "confirmed" });
-      expect(Date.now() - began).toBeLessThan(5_000);
-    } finally {
-      // P, outside the contained group, is ended here; it would end itself within 60 s.
-      const pids = readPids(report);
-      if (pids !== undefined) {
-        try {
-          process.kill(pids[0], "SIGKILL");
-        } catch {
-          // Already gone.
+/**
+ * The POSIX fixtures are Python scripts: python3 found on PATH by the same
+ * lookup a launch makes (resolveExecutable, which starts nothing), or
+ * undefined, and those fixtures skip, saying so. The parser tests above need
+ * no python3.
+ */
+const PYTHON3 = windows ? undefined : resolveExecutable("python3", { env: process.env, cwd: tmpdir() });
+const NO_PYTHON3 = "skipped: python3 is not on PATH, and the fixture is a Python script";
+if (!windows && PYTHON3 === undefined) process.stderr.write(`[smoke-home.test] POSIX process fixtures ${NO_PYTHON3}\n`);
+
+describe.skipIf(windows || PYTHON3 === undefined)(
+  `a POSIX group left with a zombie only${PYTHON3 === undefined && !windows ? ` (${NO_PYTHON3})` : ""}`,
+  () => {
+    it("is confirmed gone at once, not after the 15 s SIGTERM and SIGKILL waits", SLOW, async () => {
+      const dir = temp("hkn-smoke-zombie-");
+      const leader = join(dir, "leader.py");
+      writeFileSync(leader, ZOMBIE_LEADER);
+      const report = join(dir, "pids");
+      const began = Date.now();
+      const run = startContained({
+        file: PYTHON3,
+        prefix: [],
+        args: [leader, report],
+        cwd: dir,
+        env: toolEnvironment(process.env),
+        timeoutMs: 60_000,
+        platform: process.platform,
+      });
+      try {
+        const result = await run.exited;
+        const pids = readPids(report);
+        expect(pids, "the fixture's report").toBeDefined();
+        const [, z, group] = pids;
+        // The case is the one meant: Z still exists, as a zombie in the leader's group.
+        const states = process.platform === "linux" ? procGroupStates(group) : psGroupStates(group);
+        expect(states).toEqual([expect.stringMatching(/^Z/)]);
+        expect(alive(z)).toBe(true);
+        expect(result).toMatchObject({ code: 0, teardown: "confirmed" });
+        expect(Date.now() - began).toBeLessThan(5_000);
+      } finally {
+        // P, outside the contained group, is ended here; it would end itself within 60 s.
+        const pids = readPids(report);
+        if (pids !== undefined) {
+          try {
+            process.kill(pids[0], "SIGKILL");
+          } catch {
+            // Already gone.
+          }
         }
       }
-    }
-  });
-});
+    });
+  },
+);
 
 /**
  * A process whose main thread exits (pthread_exit, through ctypes) while a
@@ -1125,43 +1149,60 @@ time.sleep(0.2)
 ctypes.CDLL(None).pthread_exit(None)
 `;
 
-describe.skipIf(process.platform !== "linux")("a Linux process whose main thread has exited", () => {
-  it("is a live member of its group while another of its threads runs", SLOW, async () => {
-    const dir = temp("hkn-smoke-threads-");
-    const script = join(dir, "threads.py");
-    writeFileSync(script, MAIN_THREAD_EXITS);
-    // A group of its own, so the group it leads holds only it.
-    const child = spawn("python3", [script], {
-      cwd: dir,
-      env: toolEnvironment(process.env),
-      detached: true,
-      stdio: "ignore",
-    });
-    const pid = child.pid;
-    try {
-      expect(pid).toBeGreaterThan(1);
-      const leaderState = () => {
-        try {
-          const text = readFileSync(`/proc/${pid}/stat`, "utf8");
-          return text.slice(text.lastIndexOf(")") + 2).split(" ")[0];
-        } catch {
-          return undefined;
-        }
-      };
-      await until(() => leaderState() === "Z", 20_000, "the main thread to exit");
-      // The case is the one meant: the leader is Z, the process is not.
-      expect(readdirSync(`/proc/${pid}/task`).length).toBeGreaterThan(1);
-      expect(executing(pid)).toBe(true);
-      expect(liveMembers(procGroupStates(pid))).toBe(true);
-    } finally {
+describe.skipIf(process.platform !== "linux" || PYTHON3 === undefined)(
+  `a Linux process whose main thread has exited${process.platform === "linux" && PYTHON3 === undefined ? ` (${NO_PYTHON3})` : ""}`,
+  () => {
+    it("is a live member of its group while another of its threads runs", SLOW, async () => {
+      const dir = temp("hkn-smoke-threads-");
+      const script = join(dir, "threads.py");
+      writeFileSync(script, MAIN_THREAD_EXITS);
+      // A group of its own, so the group it leads holds only it.
+      const child = spawn(PYTHON3, [script], {
+        cwd: dir,
+        env: toolEnvironment(process.env),
+        detached: true,
+        stdio: "ignore",
+      });
+      // A start that fails is reported, not left to an unhandled event.
+      let failed;
+      child.once("error", (error) => (failed = error));
+      const pid = child.pid;
       try {
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        // Already gone.
+        if (failed !== undefined) throw failed;
+        expect(pid).toBeGreaterThan(1);
+        const leaderState = () => {
+          try {
+            const text = readFileSync(`/proc/${pid}/stat`, "utf8");
+            return text.slice(text.lastIndexOf(")") + 2).split(" ")[0];
+          } catch {
+            return undefined;
+          }
+        };
+        await until(
+          () => {
+            if (failed !== undefined) throw failed;
+            return leaderState() === "Z";
+          },
+          20_000,
+          "the main thread to exit",
+        );
+        // The case is the one meant: the leader is Z, the process is not.
+        expect(readdirSync(`/proc/${pid}/task`).length).toBeGreaterThan(1);
+        expect(executing(pid)).toBe(true);
+        expect(liveMembers(procGroupStates(pid))).toBe(true);
+      } finally {
+        // Only a group the fixture really leads is signalled.
+        if (Number.isSafeInteger(pid) && pid > 1) {
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
       }
-    }
-  });
-});
+    });
+  },
+);
 
 describe("a Windows run's output", () => {
   it("is read once the launcher's streams close, not when it exits (exit, then the last data, then close)", async () => {

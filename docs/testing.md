@@ -1392,7 +1392,11 @@ the owner starts them: they spend model credits.
       whose main thread has exited shows `Z` there while another of its
       threads still runs (seen under WSL: stat `Z`, tasks `Z` and `S`). So a
       `Z` or `X` member counts as ended only when every task in
-      `/proc/<pid>/task` is `Z` or `X`.
+      `/proc/<pid>/task` is `Z` or `X`. The task list is read once, so a
+      worker could start a replacement and exit between that listing and its
+      own read. So a final read of the leader's `stat` must also show `Z` or
+      `X` with `num_threads` (field 20) at 1, as a zombie's does; otherwise
+      the group is looked at again.
     - Only a process or thread that went while it was read (`ENOENT`,
       `ESRCH`) is passed over. Any other read error, or a task list that
       cannot be read or is empty, counts as live. Making the runner a

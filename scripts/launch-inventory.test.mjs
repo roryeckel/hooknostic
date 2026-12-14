@@ -434,6 +434,11 @@ const INVENTORY = {
       "excepted: windowsAcl runs smoke-home-acl.ps1 (Windows PowerShell) from toolFolder() with toolEnvironment(); it starts no harness",
     ],
     [
+      'spawnSync("/bin/ps", ["-o", "stat=", "-p", String(target)], {',
+      1,
+      "excepted: processRuns reads one process's state with /bin/ps (macOS) from toolFolder() with toolEnvironment(); it starts no harness",
+    ],
+    [
       'const listed = spawnSync("/bin/ps", ["-A", "-o", "stat=,pgid="], {',
       1,
       "excepted: psGroupStates lists process states and groups with /bin/ps (macOS) from toolFolder() with toolEnvironment(); it starts no harness",

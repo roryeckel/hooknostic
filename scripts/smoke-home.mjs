@@ -660,10 +660,21 @@ export function procGroupStates(
   return states;
 }
 
+/** num_threads, field 20 of /proc/<pid>/stat: index 17 after the command (statFields). */
+const NUM_THREADS = 17;
+
 /**
- * For a process whose leader is Z or X: Z when every task is Z or X (or went
- * while read), else the first live task's state, or "?" when the tasks cannot
- * be read.
+ * For a process whose leader is Z or X: the first live task's state, or "?"
+ * when the tasks cannot be read, or "Z" when the leader is known to be the
+ * process's last thread.
+ *
+ * The task list is read once, so a worker can start a replacement and exit
+ * between that listing and its own stat read: its ENOENT is passed over and
+ * the replacement was never listed. So no live task listed is not enough. A
+ * final read of the leader's stat must still show Z or X with num_threads 1
+ * (a zombie shows 1, a process with a live worker 2, seen under WSL);
+ * anything else is "?", and the caller looks again. A leader whose stat is
+ * gone by then went with its process.
  */
 function taskState(pid, { list, read }) {
   let tasks;
@@ -683,7 +694,68 @@ function taskState(pid, { list, read }) {
     }
     if (!ENDED.test(state)) return state;
   }
-  return "Z";
+  let leader;
+  try {
+    leader = statFields(read(`${pid}/stat`));
+  } catch (error) {
+    return GONE.has(error?.code) ? "Z" : "?";
+  }
+  return ENDED.test(leader[0]) && Number(leader[NUM_THREADS]) === 1 ? "Z" : "?";
+}
+
+/**
+ * Whether process `pid` can still run, for a check that a teardown ended it:
+ * false once it is gone or a zombie (on Linux one whose every thread has
+ * ended, by the same reading as procGroupStates; on macOS from ps), true while
+ * it runs, and undefined when that cannot be told (a state that cannot be
+ * read, a ps that fails or says nothing of a process the signal still
+ * reaches). Elsewhere existence is all there is.
+ *
+ * @param {number} pid
+ * @param {{ platform?: string, signal?: (pid: number) => void, list?: (path: string) => string[],
+ *   read?: (path: string) => string, ps?: (pid: number) => { status: number | null, stdout: string } }} [io] for tests
+ * @returns {boolean | undefined}
+ */
+export function processRuns(
+  pid,
+  {
+    platform = process.platform,
+    signal = (target) => process.kill(target, 0),
+    list = (path) => readdirSync(`/proc/${path}`),
+    read = (path) => readFileSync(`/proc/${path}`, "utf8"),
+    ps = (target) =>
+      spawnSync("/bin/ps", ["-o", "stat=", "-p", String(target)], {
+        cwd: toolFolder(),
+        env: toolEnvironment(),
+        encoding: "utf8",
+      }),
+  } = {},
+) {
+  try {
+    signal(pid);
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    if (error.code !== "EPERM") return undefined;
+  }
+  if (platform === "linux") {
+    let state;
+    try {
+      state = statFields(read(`${pid}/stat`))[0];
+    } catch (error) {
+      return GONE.has(error?.code) ? false : undefined;
+    }
+    if (!ENDED.test(state)) return true;
+    const tasks = taskState(String(pid), { list, read });
+    return tasks === "?" ? undefined : !ENDED.test(tasks);
+  }
+  if (platform === "darwin") {
+    const listed = ps(pid);
+    const state = listed.status === 0 ? listed.stdout.trim() : "";
+    // The signal reached it, so a ps that says nothing of it is an error, not an end.
+    if (state === "") return undefined;
+    return !state.startsWith("Z");
+  }
+  return true;
 }
 
 /**
