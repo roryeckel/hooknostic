@@ -10,8 +10,9 @@
  * registry, so a missing one fails rather than skips.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -194,9 +195,10 @@ const UNMATCHED = /^error: pathspec '(.*)' did not match any file\(s\) known to 
  * file, or a folder holding one, matches. Each distinct path is asked once, in
  * as few git processes as Windows' command-line limit allows (one, today): one
  * per path, well over a hundred, outran the test's timeout on a loaded Windows
- * runner. Throws if git fails for any other reason.
+ * runner. Throws if git fails for any other reason. `git` is the command and
+ * the arguments before git's own, for a test.
  */
-function untrackedPaths(paths: readonly string[]): Set<string> {
+function untrackedPaths(paths: readonly string[], git: readonly string[] = ["git"]): Set<string> {
   const distinct = [...new Set(paths)];
   const untracked = new Set<string>();
   // Well under Windows' 32,767-character command line.
@@ -208,8 +210,10 @@ function untrackedPaths(paths: readonly string[]): Set<string> {
       length += distinct[start]!.length + 3;
       chunk.push(distinct[start++]!);
     }
-    const result = spawnSync("git", ["ls-files", "--error-unmatch", "-z", "--", ...chunk], {
+    const result = spawnSync(git[0]!, [...git.slice(1), "ls-files", "--error-unmatch", "-z", "--", ...chunk], {
       cwd: REPO_ROOT,
+      // Git's own words, untranslated: the verdict is read from them.
+      env: { ...process.env, LC_ALL: "C", LANGUAGE: "C" },
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
     });
@@ -247,6 +251,41 @@ describe("validation evidence", () => {
   // it is part of a file name, and names no other path.
   it.runIf(process.platform !== "win32")("credits no backslash in a name to the path it would spell on Windows", () => {
     expect(untrackedPaths(["docs\\testing.md"])).toEqual(new Set(["docs\\testing.md"]));
+  });
+
+  it("reads git's verdict whatever language the host's git speaks", () => {
+    // A git that answers in German unless it is run in the C locale, as a
+    // translated install does: the verdict is read from its English text.
+    const folder = mkdtempSync(join(tmpdir(), "hkn-coverage-git-"));
+    try {
+      const script = join(folder, "git.mjs");
+      writeFileSync(
+        script,
+        [
+          'const paths = process.argv.slice(process.argv.indexOf("--") + 1).filter((path) => path !== "README.md");',
+          'const english = process.env.LC_ALL === "C" && process.env.LANGUAGE === "C";',
+          "for (const path of paths)",
+          "  process.stderr.write(english",
+          "    ? `error: pathspec '${path}' did not match any file(s) known to git\\n`",
+          "    : `Fehler: Pfadspezifikation '${path}' stimmte mit keiner git bekannten Datei überein\\n`);",
+          "process.exit(paths.length === 0 ? 0 : 1);",
+          "",
+        ].join("\n"),
+      );
+      const german = { LC_ALL: "de_DE.UTF-8", LANGUAGE: "de" };
+      const saved = { LC_ALL: process.env["LC_ALL"], LANGUAGE: process.env["LANGUAGE"] };
+      Object.assign(process.env, german);
+      try {
+        expect(untrackedPaths(["README.md", "nope.txt"], [process.execPath, script])).toEqual(new Set(["nope.txt"]));
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("points every validatedOn artifact at an existing tracked path", () => {
