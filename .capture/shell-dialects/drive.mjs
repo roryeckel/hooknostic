@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Evidence-only shell interpreter probe; model replies and argument values are scripted.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
 import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { removeHeldFolderSync } from "../../scripts/remove-held-folder.mjs";
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const { checkHarnessLaunch, launchHarness } = await import("../../scripts/harness-launch.mjs");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -65,7 +66,29 @@ const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINA
 // The version probe runs as the drives do, in a launch of its own and a
 // project folder outside the checkout: `--version` alone makes OpenCode's
 // folders in the homes it is given.
-const versionRoot = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-version-"));
+// Every temporary folder this run makes is removed when it is done with, and
+// any still here when the process exits (an uncaught error or a refused launch
+// included; not a process killed outright): what a session records is copied
+// into `out` first. One Windows still holds is retried, waiting, for about
+// fifteen seconds (removeHeldFolderSync), then stays, named on stderr.
+const temporary = new Set();
+function temporaryFolder(prefix) {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  temporary.add(folder);
+  return folder;
+}
+function removeTemporary(folder) {
+  try {
+    removeHeldFolderSync(folder);
+    temporary.delete(folder);
+  } catch (error) {
+    console.error(error.message + "; remove it by hand");
+  }
+}
+process.on("exit", () => {
+  for (const folder of [...temporary]) removeTemporary(folder);
+});
+const versionRoot = temporaryFolder("hkn-shell-dialect-version-");
 const versionProject = join(versionRoot, "project");
 mkdirSync(versionProject);
 const harnessState = {
@@ -89,7 +112,7 @@ const versionFile = checkHarnessLaunch(harness.startsWith("opencode") ? "opencod
 // stand-in with its prefix, still the file approved.
 const versionStart = launchHarness(versionFile, harness === "copilot" ? ["--version", "--no-auto-update"] : ["--version"]);
 const versionResult = await runLaunched(versionLaunch, versionStart.command, versionStart.args, { timeoutMs: 30000, extra: versionExtra });
-rmSync(versionRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+removeTemporary(versionRoot);
 if (versionResult.code !== 0) throw new Error("Version detection failed");
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (!version) throw new Error("No version in binary output");
@@ -138,7 +161,15 @@ function pwshOnPath() {
 }
 
 async function session(label, script, configuration = {}) {
-  const root = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-"));
+  const root = temporaryFolder("hkn-shell-dialect-");
+  try {
+    return await sessionIn(root, label, script, configuration);
+  } finally {
+    removeTemporary(root);
+  }
+}
+
+async function sessionIn(root, label, script, configuration) {
   const scratch = join(root, "project");
   if (harness === "opencode-v2") {
     mkdirSync(join(scratch, ".opencode/plugins"), { recursive: true });
@@ -292,7 +323,7 @@ function configuredCases(name) {
     // The nearest this host comes to having no Git for Windows: every variable an
     // install location could be derived from names an empty directory.
     const hidden = () => {
-      const empty = mkdtempSync(join(tmpdir(), "hkn-shell-dialect-empty-"));
+      const empty = temporaryFolder("hkn-shell-dialect-empty-");
       return { SHELL: null, PATH: withoutGit, ProgramFiles: empty, "ProgramFiles(x86)": empty, ProgramW6432: empty, LOCALAPPDATA: empty };
     };
     const elsewhere = [

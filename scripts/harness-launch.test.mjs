@@ -3,13 +3,14 @@
 // by name while HOOKNOSTIC_PLAYBACK selects its lane (scripts/harness-launch.mjs).
 // The check is at the launch itself: the file the launch would start, however
 // the drive is reached and wherever the name resolves.
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { runProcess } from "../packages/cli/test/harness-playback.js";
+import { deleteNames } from "./environment-names.mjs";
 import { checkHarnessLaunch } from "./harness-launch.mjs";
 import { DRIFT_HARNESS_BINARIES, registerStandIns, writeStandIns } from "./harness-stand-ins.mjs";
 import { standInTemp } from "./stand-in-run.mjs";
@@ -85,6 +86,16 @@ const envWith = (name, folders, extra = {}) => {
 };
 const run = (args, env, cwd = REPO) =>
   runProcess(process.execPath, ["--experimental-strip-types", ...args], { cwd, env, timeoutMs: 120_000 });
+/**
+ * `env` with a temporary folder of its own, named `name` in this file's root,
+ * and what the process left there afterwards (`left()`).
+ */
+const withTemp = (name, env) => {
+  const temp = join(root, `${name}-temp`);
+  mkdirSync(temp);
+  const own = deleteNames({ ...env }, ["TEMP", "TMP", "TMPDIR"]);
+  return { env: { ...own, TEMP: temp, TMP: temp, TMPDIR: temp }, left: () => readdirSync(temp) };
+};
 
 describe("a harness launch under a test runner", () => {
   it("refuses a real-looking harness in the child's working folder, and starts it nowhere", async () => {
@@ -151,15 +162,18 @@ describe("a harness launch under a test runner", () => {
   }, 150_000);
 
   it("refuses a drive reached through a wrapper that computes its command (shell-dialects' version check)", async () => {
-    const result = await run(
-      [join(REPO, ".capture/shell-dialects/drive.mjs"), "claude"],
+    const temp = withTemp(
+      "wrapped",
       envWith("wrapped", [real, stand], { HKN_CAPTURE_ROOT: join(root, "wrapped-captured") }),
     );
+    const result = await run([join(REPO, ".capture/shell-dialects/drive.mjs"), "claude"], temp.env);
     expect(result.code).not.toBe(0);
     expect(result.stdout + result.stderr).toMatch(
       /Refusing to start .*claude under the test runner: it is not a stand-in registered/,
     );
     expect(ran("wrapped")).toEqual([]);
+    // The version check's folder goes with the refused run.
+    expect(temp.left()).toEqual([]);
   }, 150_000);
 
   it("refuses the real pi to a case that inherited HOOKNOSTIC_PLAYBACK=pi without granting it", async () => {
@@ -283,17 +297,29 @@ childProcess.spawn = function (...args) {
 syncBuiltinESMExports();
 `,
     );
-    const result = await run(
-      ["--import", pathToFileURL(preload).href, join(REPO, ".capture/shell-dialects/drive.mjs"), "opencode-v2"],
+    const temp = withTemp(
+      "v2-session",
       envWith("v2-session", [stand], {
         HKN_OPENCODE_BINARY: join(stand, launcherName("opencode")),
         HKN_SWAP_BINARY: join(real, launcherName("opencode")),
         HKN_CAPTURE_ROOT: join(root, "v2-session-captured"),
       }),
     );
+    const result = await run(
+      ["--import", pathToFileURL(preload).href, join(REPO, ".capture/shell-dialects/drive.mjs"), "opencode-v2"],
+      temp.env,
+    );
     // The version check and the session both ran the checked stand-in.
     expect(ran("v2-session"), result.stdout + result.stderr).not.toContain("installed");
     expect(ran("v2-session")).toContain("stand-in");
+    // A session ran (its record is in the capture folder), and its scratch
+    // project went once that record was copied.
+    const captured = join(root, "v2-session-captured");
+    const sessions = (existsSync(captured) ? readdirSync(captured, { recursive: true }) : []).filter((path) =>
+      String(path).replaceAll("\\", "/").endsWith("discovery/drive.json"),
+    );
+    expect(sessions, result.stdout + result.stderr).toHaveLength(1);
+    expect(temp.left(), result.stdout + result.stderr).toEqual([]);
   }, 150_000);
 
   it("starts the real harness a case granted while its lane is selected, with no offline wrapper", async () => {
